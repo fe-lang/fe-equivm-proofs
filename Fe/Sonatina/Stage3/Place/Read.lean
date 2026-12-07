@@ -28,7 +28,9 @@ Field by field (`Record`, `FuncRec`):
   `dynSpClamp` is whether some heap malloc of the function has `needs_dyn_sp_clamp` (the
   compiler's flag is per function and copied to each heap malloc); `reserves` are the spill
   reserves `spill_reserve.scratch` and `spill_reserve.stable` (unless `null`) as frame word
-  ranges `[start, start + words)`, without the empty ones; `blockMap` is `lowered_blocks`.
+  ranges `[start, start + words)`, without the empty ones; `slots` are the words below `64` of the
+  function's memory spills (`spills[].location` `{"memory": w}`, each once): its fixed spill
+  slots; `blockMap` is `lowered_blocks`.
 - Not read into the `Record`: `allocas[].words` (the checker sizes an `alloca` by its type,
   `rangesOf`; `Placement.words` keeps them for the measurement to compare) and a heap malloc's
   `free_ptr_floor` (the translation accepts the heap template with and without the raise to
@@ -94,6 +96,10 @@ def readFuncRec (f : Json) : Except String (FuncRec × List (Nat × Nat)) := do
   let stable ← match ← sr.getObjVal? "stable" with
     | .null => pure none
     | r => some <$> readRange s!"stable reserve of {name}" r
+  let slots ← (← f.getObjValAs? (Array Json) "spills").toList.filterMapM fun sp => do
+    match ← Parse.parseLocation (← sp.getObjVal? "location") with
+    | .memory w => return if w < 64 then some w else none
+    | _ => return none
   let blockMap ← (← f.getObjValAs? (Array Json) "lowered_blocks").toList.mapM fun p => do
     let some #[s, l] := p.getArr?.toOption | throw s!"lowered_blocks of {name}: {p.compress}"
     return (← s.getNat?, ← l.getNat?)
@@ -106,6 +112,7 @@ def readFuncRec (f : Json) : Except String (FuncRec × List (Nat × Nat)) := do
             callPreserves := (← frame.getObjValAs? (Array Json) "call_preserves").size
             dynSpClamp := mallocs.any (·.2)
             reserves := (scratch :: stable.toList).filter fun (lo, hi) => lo != hi
+            slots := slots.eraseDups
             blockMap := some blockMap }, allocas.map (·.2))
 
 /-- The placement record of a section, from its `lowering` JSON (sidecar version 13). -/

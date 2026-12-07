@@ -60,7 +60,8 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
     {E : SpEnv} {fname : String} {F : Frame} {L L' : List Nat} {c : FCtx} {k : Nat} {s : HStmt}
     {mb mb' : Nat} {ms ms' : List Stmt} {callee? : Option Nat} {vm' : VM} {ds : List Nat}
     {gn : String} {args : List Operand}
-    (hRs : ResOk S (E.Res fname)) (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf)
+    (hRs : ResOk S (E.Res fname) (E.Slots fname))
+    (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf)
     (hA : At S F c Dr k s callee? L L' ds) (hnd : (defsOf ms).Nodup)
     (hi : s.inst = .base (.call gn args))
     (h : stmt c true F.vm s mb ms callee? = some (vm', mb', ms', ds))
@@ -75,9 +76,9 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
     ∃ ds' args', ms = ⟨ds', .call gn args'⟩ :: ms' ∧ mb' = mb ∧
       ∀ (inh : List Nat) (g : Ghost) (hst : H.State) (w : World) (envH : HEnv) (envM : Env)
         (vs : List Val) (ws : List Nat),
-        Inv S hst w g → ProtOk S F.fpf (E.Res fname) inh g hst → EnvRel S.z F g hst envH envM L →
+        Inv S hst w g → ProtOk S E F.fpf fname inh g hst → EnvRel S.z F g hst envH envM L →
         (args'.mapM (evalOperand envM)).exec E.I w = some (.ok (vs, w)) →
-        (∀ x ∈ ws, ∃ r ∈ E.Res fname, r.1 ≤ x ∧ x + 32 ≤ r.2) →
+        (∀ x ∈ ws, (∃ r ∈ E.Res fname, r.1 ≤ x ∧ x + 32 ≤ r.2) ∨ x ∈ E.Slots fname) →
         (∀ x ∈ ws, ∀ r ∈ E.FP gn, r.2 ≤ x ∨ x + 32 ≤ r.1) →
         (∀ e, CallPSp P E S Dr fns (inh ++ ws) gn vs w (.error e) →
           CallOk P E.I S F g hst w envH s L' (.error e)) ∧
@@ -150,14 +151,18 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
     | var y => exact hA2 y (Or.inr (List.mem_of_getElem? haj)) o' ho'
     | imm => simp [origOf] at ho'
   -- What the callee is given.
-  have hInh : InhOk S fg.F.fpf (inh ++ ws) g hst := by
-    refine { inh_lo := ?_, inh_fp := ?_, inh_live := ?_, inh_spills := fun hne => ?_ }
+  have hInh : InhOk S E fg.F.fpf (inh ++ ws) g hst := by
+    refine { inh_lo := ?_, inh_fp := ?_, inh_live := ?_, inh_res := ?_ }
     · intro x hx
       rcases List.mem_append.mp hx with hx | hx
       · exact hP.inh_lo x hx
-      · obtain ⟨r, hr, h1, h2⟩ := hws x hx
-        have := hRs.lo r hr
-        exact ⟨by omega, fun hh => by have := this.2 hh; omega⟩
+      · rcases hws x hx with ⟨r, hr, h1, h2⟩ | hx'
+        · have := hRs.lo r hr
+          refine Or.inl ⟨?_, fun hh => by have := this.2 hh; omega⟩
+          rcases this.1 with h3 | ⟨h3, h4⟩
+          · exact Or.inl (by omega)
+          · exact Or.inr ⟨h3, by omega⟩
+        · exact Or.inr (hRs.slots x hx')
     · intro x hx r hr
       rcases List.mem_append.mp hx with hx | hx
       · exact hP.inh_fp x hx r (hfp r hr)
@@ -165,14 +170,15 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
     · intro x hx b hb
       rcases List.mem_append.mp hx with hx | hx
       · exact hP.inh_live x hx b hb
-      · obtain ⟨r, hr, h1, h2⟩ := hws x hx
-        exact (hP.res_live r hr b hb).of_word ⟨h1, h2⟩
-    · cases inh with
-      | cons x xs => exact hP.inh_spills (List.cons_ne_nil x xs)
-      | nil =>
-        obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil ws (by simpa using hne)
-        obtain ⟨r, hr, -⟩ := hws x hx
-        exact hRs.spills (List.ne_nil_of_mem hr)
+      · rcases hws x hx with ⟨r, hr, h1, h2⟩ | hx'
+        · exact (hP.res_live r hr b hb).of_word ⟨h1, h2⟩
+        · exact hP.slot_live x hx' b hb
+    · intro x hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact hP.inh_res x hx
+      · rcases hws x hx with hr | hx'
+        · exact Or.inl ⟨fname, hr⟩
+        · exact Or.inr ⟨fname, hx'⟩
   have hrun := fun r (hcall : CallPSp P E S Dr fns (inh ++ ws) gn (mws.map (Val.int 256 ·)) w r) =>
     hcall kg fg hfns hname vsH g hst hI hInh hArgSp fun hx => absurd hx hnex
   refine ⟨fun e hcall => ?_, fun vals w' env' hcall hb => ?_⟩

@@ -185,7 +185,7 @@ theorem FnUnp.storeTail {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         ExecBody src I envH (s :: rest) hst o' := fun rest o' hr => ExecBody.step hstep hbv hr
     have hA := U.at hS hb hs hp hstm
     -- The machine writes the cells' bytes into the buffer only.
-    have hwb : WriteBuf base n w { w with memory := m' } := fun k _ hk => by
+    have hwb : WriteBuf base n w { w with memory := m' } := fun k hk => by
       show mem m' k = mem w.memory k
       rw [hm k]
       split

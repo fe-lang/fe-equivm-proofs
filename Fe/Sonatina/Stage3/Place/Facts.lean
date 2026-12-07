@@ -211,18 +211,14 @@ theorem fpOk_get {r : Record} {P : List (Nat × HFunc × FuncRec)} {ranges : Nat
     (∀ x ∈ reserveRanges r fr, x ∈ fpOf fp k) ∧
     (∀ kg ∈ callees fr f, ∀ x ∈ fpOf fp kg, x ∈ fpOf fp k) ∧
     (∀ x ∈ fixedRanges fr ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
-    ∀ x ∈ termRanges fr f, x ∈ fpOf fp k := by
+    (∀ x ∈ termRanges fr f, x ∈ fpOf fp k) ∧
+    (r.fixedSlots = true → ∀ x ∈ slotRanges fr.slots ++ scratchRanges f, x ∈ fpOf fp k) := by
   unfold fpOk fpInput at h
   simp only [List.all_eq_true, List.mem_map, Bool.and_eq_true, List.contains_iff_mem] at h
   have := h _ ⟨(k, f, fr), hm, rfl⟩
-  exact ⟨fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_left _ (List.mem_append_left _ hx)))),
-    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_right _ hx))),
-    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_right _ hx)), this.2,
-    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_left _ (List.mem_append_right _ hx)))),
-    fun x hx => this.1 x (List.mem_append_right _ hx)⟩
+  exact ⟨fun x hx => this.1 x (by simp [hx]), fun x hx => this.1 x (by simp [hx]),
+    fun x hx => this.1 x (by simp [hx]), this.2, fun x hx => this.1 x (by simp [hx]),
+    fun x hx => this.1 x (by simp [hx]), fun hfs x hx => this.1 x (by simp [hfs, hx])⟩
 
 theorem ruleS7_call {R : NatMap Range} {fr : FuncRec} {P : FP} {O : Orig}
     {pts : NatMap (List (List Nat))} {f : HFunc} (h : ruleS7 R fr P O pts f = true) {b : HBlock}

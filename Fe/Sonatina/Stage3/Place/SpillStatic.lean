@@ -3,10 +3,10 @@ import Fe.Sonatina.Stage3.Place.Facts
 /-!
 # What the checks give about the reserves and footprints (S-3)
 
-Rule S9 on a section with a reserve (`SecFacts.spills`), and the tables `resTable` and `fpTable`
-read at a function's name: the reserves of the function are those of its record, its footprint the
-one the analysis computes.  Every range of the function's own frame, fixed blocks, heap region and
-terminal buffers misses the reserve; a section with `evm_return_code` has no reserve.
+Rule S9, and the tables `resTable`, `slotTable` and `fpTable` read at a function's name: the
+reserves and fixed slots of the function are those of its record, its footprint the one the analysis
+computes.  Every range of the function's own frame, fixed blocks, heap region and terminal buffers
+misses the reserve, and the fixed slots; a section with `evm_return_code` has neither.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -127,19 +127,39 @@ theorem fpTable_get (U : FnUnp src low r fn fr fl e me be rs) :
   rw [this]
   simp [U.hfpf]
 
-/-- A function with a nonempty reserve: the section has a spill reserve. -/
-theorem spills_of_mem {src : HSection} {r : Record} {efp : Option Nat} {kf : Nat × HFunc × FuncRec}
-    (hkf : kf ∈ secP src r) (h : kf.2.2.reserves ≠ []) : (secS src r efp).spills = true := by
-  show (!(secP src r).all fun (_, _, fr) => fr.reserves.isEmpty) = true
-  rw [Bool.not_eq_true', List.all_eq_false]
-  exact ⟨kf, hkf, by simpa [List.isEmpty_iff] using h⟩
+theorem slotTable_eq (src : HSection) (r : Record) :
+    slotTable src r = src.module.funcs.zipIdx.map fun (y, j) =>
+      (y.name, ((r.funcs[j]?).getD { name := y.name }).slots) := by
+  unfold slotTable placed
+  rw [List.map_map]
+  rfl
 
-/-- Rule S9 on a section with a spill reserve. -/
+theorem slotTable_get (U : FnUnp src low r fn fr fl e me be rs) :
+    (slotTable src r).get fn.f.name = fr.slots := by
+  have := lookup_zipIdx (fun y j => ((r.funcs[j]?).getD { name := y.name }).slots)
+    src.module.funcs 0 fn.k fn.f U.hf (first_all U)
+  rw [slotTable_eq]
+  unfold SlotTable.get
+  rw [this]
+  simp [U.hfr]
+
+/-- Rule S9: the fixed slots are the words at 0 and 32, and only in a section whose record says it
+    has fixed slots; a section with `evm_return_code` has no reserve and no fixed slot; with fixed
+    slots no range of a site starts below `64`; each reserve starts at or above `0x60` (or `0x40`
+    without a heap), ends at or below the heap floor with a heap, and misses its function's own
+    ranges. -/
 theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
-    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none)
-    (hsp : (secS src r efp).spills = true) :
-    (∀ kf ∈ secP src r, ∀ b ∈ kf.2.1.blocks, ∀ o l, b.term ≠ .returnCode o l) ∧
-    (∀ kf ∈ secP src r, ∀ rg ∈ reserveRanges r kf.2.2, 0x60 ≤ rg.1 ∧
+    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) :
+    (∀ kf ∈ secP src r, ∀ x ∈ kf.2.2.slots, x = 0 ∨ x = 32) ∧
+    (∀ kf ∈ secP src r, kf.2.2.slots ≠ [] → r.fixedSlots = true) ∧
+    (∀ kf ∈ secP src r, ∀ b ∈ kf.2.1.blocks, ∀ o l, b.term = .returnCode o l →
+      ∀ kf' ∈ secP src r, kf'.2.2.reserves = [] ∧ kf'.2.2.slots = []) ∧
+    (r.fixedSlots = true → ∀ kf ∈ secP src r, ∀ x ∈ ownRanges ((secX src r).rangesAt kf.1) kf.2.1 ++
+        fixedRanges kf.2.2 ((secX src r).rangesAt kf.1) kf.2.1 ++
+        heapRanges kf.2.2 ((secX src r).rangesAt kf.1) kf.2.1 ++ termRanges kf.2.2 kf.2.1,
+        x.1 = x.2 ∨ 64 ≤ x.1) ∧
+    (∀ kf ∈ secP src r, ∀ rg ∈ reserveRanges r kf.2.2,
+      (0x60 ≤ rg.1 ∨ (hasHeap (secP src r) = false ∧ 0x40 ≤ rg.1)) ∧
       (hasHeap (secP src r) = true → rg.2 ≤ efp.getD 0) ∧
       (ownRanges ((secX src r).rangesAt kf.1) kf.2.1 ++
         fixedRanges kf.2.2 ((secX src r).rangesAt kf.1) kf.2.1 ++
@@ -147,11 +167,25 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
           (disjoint rg) = true) := by
   unfold ruleS9 at hs9
   split at hs9
-  · cases hs9
-  have hne : ¬ ((secP src r).all fun (_, _, fr) => fr.reserves.isEmpty) = true := fun h => by
-    simp [secS, h] at hsp
-  split at hs9
-  · next hall => exact absurd hall hne
+  · next hall =>
+    -- No reserve, no fixed slot, and the flag off.
+    simp only [Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at hall
+    have hnil : ∀ kf ∈ secP src r, kf.2.2.reserves = [] ∧ kf.2.2.slots = [] := by
+      rintro ⟨k, f, fr⟩ hkf
+      exact hall.1 _ hkf
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
+    · intro kf hkf x hx
+      rw [(hnil kf hkf).2] at hx
+      cases hx
+    · intro kf hkf hne
+      exact absurd (hnil kf hkf).2 hne
+    · intro _ _ _ _ _ _ _ kf' hkf'
+      exact hnil kf' hkf'
+    · intro h
+      rw [hall.2] at h
+      cases h
+    · intro kf hkf rg hrg
+      simp [reserveRanges, (hnil kf hkf).1] at hrg
   split at hs9
   · cases hs9
   next h1 =>
@@ -160,49 +194,41 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
   next h3 =>
   split at hs9
   · cases hs9
-  · next hfind =>
-    refine ⟨?_, ?_⟩
-    · intro kf hkf b hb o l ht
-      apply h3
-      refine List.any_eq_true.mpr ⟨kf, hkf, List.any_eq_true.mpr ⟨b, hb, ?_⟩⟩
-      rw [ht]
-    · intro kf hkf rg hrg
-      have := List.find?_eq_none.mp hfind kf hkf
-      simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true, Bool.and_eq_true,
-        Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true] at this
-      obtain ⟨⟨⟨h60, -⟩, hh⟩, hdis⟩ := this rg hrg
-      refine ⟨h60, fun hH => ?_, List.all_eq_true.mpr hdis⟩
-      rcases hh with hh | hh
-      · rw [hh] at hH; cases hH
-      · exact hh
-
-/-- No function of a section rule S9 accepts has fixed slots in the record. -/
-theorem slots_nil_of_s9 {src : HSection} {r : Record} {efp : Option Nat}
-    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) :
-    ∀ kf ∈ secP src r, kf.2.2.slots = [] := by
-  unfold ruleS9 at hs9
+  next h4 =>
   split at hs9
   · cases hs9
-  next h =>
-    rintro ⟨k, f, fr⟩ hkf
-    by_contra hne
-    exact h (List.any_eq_true.mpr ⟨(k, f, fr), hkf, by simpa [List.isEmpty_iff] using hne⟩)
-
-/-- The slot table of a section rule S9 accepts is empty. -/
-theorem slotTable_nil {src : HSection} {r : Record} {efp : Option Nat}
-    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) (n : String) :
-    (slotTable src r).get n = [] := by
-  have h : ∀ kf ∈ placed src r, kf.2.2.slots = [] := slots_nil_of_s9 hs9
-  unfold slotTable SlotTable.get
-  generalize placed src r = P at h ⊢
-  induction P with
-  | nil => rfl
-  | cons kf P ih =>
-    obtain ⟨k, f, fr⟩ := kf
-    simp only [List.map_cons, List.lookup]
-    split
-    · simpa using h _ List.mem_cons_self
-    · exact ih fun kf hkf => h kf (List.mem_cons_of_mem _ hkf)
+  next hfind =>
+  have hfl : r.fixedSlots = (secP src r).any fun (_, _, fr) => !fr.slots.isEmpty := by
+    by_contra hc
+    exact h1 (by simp [bne_iff_ne, hc])
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · rintro ⟨k, f, fr⟩ hkf x hx
+    by_contra hc
+    apply h1
+    have h2 : (fr.slots.all fun x => x == 0 || x == 32) = false :=
+      List.all_eq_false.mpr ⟨x, hx, by simpa using hc⟩
+    have h3 : ((secP src r).all fun (_, _, fr) => fr.slots.all fun x => x == 0 || x == 32) =
+        false := List.all_eq_false.mpr ⟨(k, f, fr), hkf, by simp [h2]⟩
+    simp [h3]
+  · rintro ⟨k, f, fr⟩ hkf hne
+    rw [hfl]
+    exact List.any_eq_true.mpr ⟨(k, f, fr), hkf, by simpa [List.isEmpty_iff] using hne⟩
+  · intro kf hkf b hb o l ht
+    exact absurd (List.any_eq_true.mpr ⟨kf, hkf, List.any_eq_true.mpr ⟨b, hb, by rw [ht]⟩⟩) h3
+  · intro hfs kf hkf x hx
+    simp only [hfs, Bool.true_and, Bool.not_eq_true', List.all_eq_false, not_exists, not_and] at h4
+    have := List.all_eq_true.mp (not_not.mp (h4 kf hkf)) x hx
+    simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
+    exact this
+  · intro kf hkf rg hrg
+    have := List.find?_eq_none.mp hfind kf hkf
+    simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true, Bool.and_eq_true,
+      Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true] at this
+    obtain ⟨⟨⟨h60, -⟩, hh⟩, hdis⟩ := this rg hrg
+    refine ⟨h60, fun hH => ?_, List.all_eq_true.mpr hdis⟩
+    rcases hh with hh | hh
+    · rw [hh] at hH; cases hH
+    · exact hh
 
 /-- A terminal fixed buffer's site gives its function a terminal range. -/
 theorem mem_termRanges {fr : FuncRec} {f : HFunc} {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt}
@@ -211,14 +237,59 @@ theorem mem_termRanges {fr : FuncRec} {f : HFunc} {b : HBlock} (hb : b ∈ f.blo
     (base, fixedEnd base a) ∈ termRanges fr f :=
   List.mem_flatMap.mpr ⟨b, hb, List.mem_filterMap.mpr ⟨s, hs, by simp [hi, hd, hl]⟩⟩
 
-/-- A section with `evm_return_code` has no spill reserve (rule S9). -/
-theorem spills_false_of_returnCode {src : HSection} {r : Record} {efp : Option Nat}
+/-- A range of the reserve table is one of a function's reserve. -/
+theorem resTable_mem {src : HSection} {r : Record} {n : String} {rg : Range}
+    (h : rg ∈ (resTable src r).get n) : ∃ kf ∈ secP src r, rg ∈ reserveRanges r kf.2.2 := by
+  unfold resTable RangeTable.get at h
+  change ∃ kf ∈ placed src r, _
+  generalize placed src r = P at h ⊢
+  induction P with
+  | nil => simp at h
+  | cons kf P ih =>
+    obtain ⟨k, f, fr⟩ := kf
+    simp only [List.map_cons, List.lookup] at h
+    split at h
+    · exact ⟨_, List.mem_cons_self, by simpa using h⟩
+    · obtain ⟨kf, hkf, hx⟩ := ih h
+      exact ⟨kf, List.mem_cons_of_mem _ hkf, hx⟩
+
+/-- A word of the slot table is one of a function's fixed slots. -/
+theorem slotTable_mem {src : HSection} {r : Record} {n : String} {x : Nat}
+    (h : x ∈ (slotTable src r).get n) : ∃ kf ∈ secP src r, x ∈ kf.2.2.slots := by
+  unfold slotTable SlotTable.get at h
+  change ∃ kf ∈ placed src r, _
+  generalize placed src r = P at h ⊢
+  induction P with
+  | nil => simp at h
+  | cons kf P ih =>
+    obtain ⟨k, f, fr⟩ := kf
+    simp only [List.map_cons, List.lookup] at h
+    split at h
+    · exact ⟨_, List.mem_cons_self, by simpa using h⟩
+    · obtain ⟨kf, hkf, hx⟩ := ih h
+      exact ⟨kf, List.mem_cons_of_mem _ hkf, hx⟩
+
+/-- A section with `evm_return_code` has no reserve and no fixed slot (rule S9). -/
+theorem nil_of_returnCode {src : HSection} {r : Record} {efp : Option Nat}
     (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) {kf : Nat × HFunc × FuncRec}
     (hkf : kf ∈ secP src r) {b : HBlock} (hb : b ∈ kf.2.1.blocks) {o l : Operand}
-    (ht : b.term = .returnCode o l) : (secS src r efp).spills = false := by
-  cases h : (secS src r efp).spills
-  · rfl
-  · exact absurd ht ((s9_facts hs9 h).1 kf hkf b hb o l)
+    (ht : b.term = .returnCode o l) :
+    ∀ n, (resTable src r).get n = [] ∧ (slotTable src r).get n = [] := by
+  have h := (s9_facts hs9).2.2.1 kf hkf b hb o l ht
+  intro n
+  unfold resTable slotTable RangeTable.get SlotTable.get
+  change ∀ kf' ∈ placed src r, _ at h
+  generalize placed src r = P at h ⊢
+  induction P with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons kf' P ih =>
+    obtain ⟨k, f, fr⟩ := kf'
+    have hk := h _ List.mem_cons_self
+    have ih := ih fun kf hkf => h kf (List.mem_cons_of_mem _ hkf)
+    simp only [List.map_cons, List.lookup]
+    split
+    · simp_all [reserveRanges]
+    · exact ih
 
 end tables
 

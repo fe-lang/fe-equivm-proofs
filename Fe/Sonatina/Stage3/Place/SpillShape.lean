@@ -148,40 +148,44 @@ theorem wkeep_clz (c : Ctx) (I : ExecutionEnv) (ds : List (Nat × Ty)) (a : Oper
         · exact nomatch a
 
 
-theorem shape_pure1 {c : Ctx} {I : ExecutionEnv} {r : Nat} {inst : Inst} (h : inst.pure = true) :
-    TemplShape c I [⟨[(r, .int 256)], inst⟩] :=
+theorem shape_pure1 {hh : Bool} {c : Ctx} {I : ExecutionEnv} {r : Nat} {inst : Inst}
+    (h : inst.pure = true) :
+    TemplShape hh c I [⟨[(r, .int 256)], inst⟩] :=
   Or.inl fun s hs => by rw [List.mem_singleton] at hs; subst hs; exact LowRO.pure h
 
-theorem shape_keep1 {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {inst : Inst}
-    (hk : WKeepStmt c I ⟨ds, inst⟩) (hnc : ∀ g a, inst ≠ .call g a) : TemplShape c I [⟨ds, inst⟩] :=
+theorem shape_keep1 {hh : Bool} {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {inst : Inst}
+    (hk : WKeepStmt c I ⟨ds, inst⟩) (hnc : ∀ g a, inst ≠ .call g a) :
+    TemplShape hh c I [⟨ds, inst⟩] :=
   Or.inr ⟨[], ⟨ds, inst⟩, [], rfl, by simp, by simp, hnc,
     Or.inl fun env w vals w' h => by rw [hk env w vals w' h]⟩
 
-theorem shape_low {c : Ctx} {I : ExecutionEnv} {l : List Stmt} (h : ∀ s ∈ l, LowRO s) :
-    TemplShape c I l := Or.inl h
+theorem shape_low {hh : Bool} {c : Ctx} {I : ExecutionEnv} {l : List Stmt}
+    (h : ∀ s ∈ l, LowRO hh s) :
+    TemplShape hh c I l := Or.inl h
 
 /-! ## One lemma per kind of statement -/
 
 section kinds
 
-variable {c : FCtx} {cM : Ctx} {I : ExecutionEnv} {vm vm' : VM} {s : HStmt} {mb mb' : Nat}
+variable {hh : Bool} {c : FCtx} {cM : Ctx} {I : ExecutionEnv} {vm vm' : VM} {s : HStmt}
+  {mb mb' : Nat}
   {ms ms' : List Stmt} {callee? : Option Nat} {ds : List Nat}
 
 theorem shape_pure {ds : List (Nat × Ty)} {inst : Inst} (h : inst.pure = true) :
-    TemplShape cM I [⟨ds, inst⟩] :=
+    TemplShape hh cM I [⟨ds, inst⟩] :=
   Or.inl fun s hs => by rw [List.mem_singleton] at hs; subst hs; exact LowRO.pure h
 
 theorem shape_bin {op : BinOp} {a b : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.bin op a b)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   obtain ⟨ta, tb, a', b', r, -, -, -, -, -, hms, -, -, -, -⟩ := stmt_bin hi hd h
   exact ⟨[_], by rw [hms]; rfl, shape_pure rfl⟩
 
 theorem shape_cmp {op : CmpOp} {a b : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.cmp op a b)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -208,7 +212,7 @@ theorem shape_cmp {op : CmpOp} {a b : Operand} {x : Nat} {tx : Ty}
 theorem shape_isZero {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.isZero a)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -218,7 +222,7 @@ theorem shape_isZero {a : Operand} {x : Nat} {tx : Ty}
 theorem shape_blackBox {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.blackBox a)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -228,7 +232,7 @@ theorem shape_blackBox {a : Operand} {x : Nat} {tx : Ty}
 theorem shape_sat {op : SatOp} {a b : Operand} {t : Ty} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.sat op a b t)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -239,7 +243,7 @@ theorem shape_sat {op : SatOp} {a b : Operand} {t : Ty} {x : Nat} {tx : Ty}
 theorem shape_symAddr {sym : String} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.symAddr sym)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -249,7 +253,7 @@ theorem shape_symAddr {sym : String} {x : Nat} {tx : Ty}
 theorem shape_symSize {sym : String} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.symSize sym)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -259,7 +263,7 @@ theorem shape_symSize {sym : String} {x : Nat} {tx : Ty}
 theorem shape_not {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.not a)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -269,7 +273,7 @@ theorem shape_not {a : Operand} {x : Nat} {tx : Ty}
 theorem shape_neg {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.neg a)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -279,7 +283,7 @@ theorem shape_neg {a : Operand} {x : Nat} {tx : Ty}
 theorem shape_clz {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.clz a)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -289,7 +293,7 @@ theorem shape_clz {a : Operand} {x : Nat} {tx : Ty}
 theorem shape_ovf {op : OvfOp} {a b : Operand} {x y : Nat} {tx ty : Ty}
     (hi : s.inst = .base (.ovf op a b)) (hd : s.dsts = [(x, tx), (y, ty)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -309,7 +313,7 @@ theorem shape_ovf {op : OvfOp} {a b : Operand} {x y : Nat} {tx ty : Ty}
 theorem shape_cast {op : CastOp} {a : Operand} {t : Ty} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.cast op a t)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -327,7 +331,7 @@ theorem shape_cast {op : CastOp} {a : Operand} {t : Ty} {x : Nat} {tx : Ty}
 theorem shape_truncNuw {a : Operand} {t : Ty} {x : Nat} {tx : Ty}
     (hi : s.inst = .truncNuw a t) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -337,7 +341,7 @@ theorem shape_truncNuw {a : Operand} {t : Ty} {x : Nat} {tx : Ty}
 theorem shape_mload {a : Operand} {t : Ty} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.mload a t)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -347,7 +351,7 @@ theorem shape_mload {a : Operand} {t : Ty} {x : Nat} {tx : Ty}
 theorem shape_mstore {a v : Operand} {t : Ty}
     (hi : s.inst = .base (.mstore a v t)) (hd : s.dsts = [])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -357,7 +361,7 @@ theorem shape_mstore {a v : Operand} {t : Ty}
 theorem shape_memzero {d l : Operand}
     (hi : s.inst = .base (.memzero d l)) (hd : s.dsts = [])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -374,7 +378,7 @@ theorem shape_memzero {d l : Operand}
 theorem shape_alloca {t : Ty} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.alloca t)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -384,7 +388,7 @@ theorem shape_alloca {t : Ty} {x : Nat} {tx : Ty}
 theorem shape_evm {op : EvmOp} {args : List Operand}
     (hi : s.inst = .base (.evm op args))
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -395,7 +399,7 @@ theorem shape_evm {op : EvmOp} {args : List Operand}
 theorem shape_bytesImm {a : Operand} {bits n : Nat} {x : Nat} {tx : Ty}
     (hi : s.inst = .mloadBytes a (.imm bits n)) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   cases n with
   | zero =>
     simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff,
@@ -436,7 +440,7 @@ theorem shape_bytesImm {a : Operand} {bits n : Nat} {x : Nat} {tx : Ty}
 theorem shape_gep {bt : Ty} {base : Operand} {idxs : List Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .gep bt base idxs) (hd : s.dsts = [(x, tx)])
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   simp only [stmt, hi, hd, bindV, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.bind_none,
     Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq, beq_iff_eq, reduceCtorEq,
     false_and, exists_false, and_false, ite_true, ite_false, ↓reduceIte] at h
@@ -447,17 +451,17 @@ theorem shape_gep {bt : Ty} {base : Operand} {idxs : List Operand} {x : Nat} {tx
 theorem shape_trans {a : Operand} {x : Nat} {tx : Ty} {minBase : Nat}
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)])
     (hl : c.frec.mallocs.lookup x = some (.heap minBase none false))
-    (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) (hhh : hh = true) :
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   obtain ⟨-, -, -, b0, hms, -⟩ := stmt_trans hi hd hl h
-  exact ⟨[_], by rw [hms]; rfl, Or.inl fun s hs => by simp at hs; subst hs; exact LowRO.mload64⟩
+  exact ⟨[_], by rw [hms]; rfl, Or.inl fun s hs => by simp at hs; subst hs; exact LowRO.mload64 hhh⟩
 
 /-- The statements `mallocSize` takes are pure. -/
 theorem mallocSize_pure {vm : VM} {a szo : Operand} {ms ms2 : List Stmt} {dsz : List Nat}
     (h : mallocSize vm a ms = some (szo, ms2, dsz)) :
-    ∃ pre, ms = pre ++ ms2 ∧ ∀ s ∈ pre, LowRO s := by
+    ∃ pre, ms = pre ++ ms2 ∧ ∀ s ∈ pre, LowRO hh s := by
   have dyn : mallocSize.dyn vm a ms = some (szo, ms2, dsz) → ∃ pre, ms = pre ++ ms2 ∧
-      ∀ s ∈ pre, LowRO s := by
+      ∀ s ∈ pre, LowRO hh s := by
     intro h
     simp only [mallocSize.dyn, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq,
       Prod.mk.injEq] at h
@@ -483,8 +487,8 @@ theorem shape_heap {a : Operand} {b0 : Nat} {rest1 : List Stmt} {szo : Operand}
     (hms : ms = ⟨[(b0, .int 256)], .evm .mload [imm 64]⟩ :: rest1)
     (hsz : mallocSize vm a rest1 = some (szo, ms2, dsz))
     (hms2 : ms2 = ⟨[(nf, .int 256)], .bin .add (.var b0) szo⟩ :: ms3)
-    (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms') :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms') (hhh : hh = true) :
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   obtain ⟨pre2, hpre2, hp2⟩ := mallocSize_pure hsz
   refine ⟨⟨[(b0, .int 256)], .evm .mload [imm 64]⟩ :: (pre2 ++ [⟨[(nf, .int 256)],
     .bin .add (.var b0) szo⟩, ⟨[], .evm .mstore [imm 64, .var nf]⟩]),
@@ -495,7 +499,7 @@ theorem shape_heap {a : Operand} {b0 : Nat} {rest1 : List Stmt} {szo : Operand}
   intro s' hs'
   simp only [List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hs'
   rcases hs' with rfl | hs' | rfl
-  · exact LowRO.mload64
+  · exact LowRO.mload64 hhh
   · exact hp2 s' hs'
   · exact LowRO.pure rfl
 
@@ -503,8 +507,8 @@ theorem shape_heap {a : Operand} {b0 : Nat} {rest1 : List Stmt} {szo : Operand}
 theorem shape_exactB {a szo : Operand} {ms2 ms3 : List Stmt} {dsz : List Nat} {nf b : Nat}
     (hsz : mallocSize vm a ms = some (szo, ms2, dsz))
     (hms2 : ms2 = ⟨[(nf, .int 256)], .bin .add (imm b) szo⟩ :: ms3)
-    (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms') :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms') (hhh : hh = true) :
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   obtain ⟨pre2, hpre2, hp2⟩ := mallocSize_pure hsz
   refine ⟨pre2 ++ [⟨[(nf, .int 256)], .bin .add (imm b) szo⟩, ⟨[], .evm .mstore [imm 64, .var nf]⟩],
     by rw [hpre2, hms2, hms3]; simp, ?_⟩
@@ -519,7 +523,7 @@ theorem shape_exactB {a szo : Operand} {ms2 ms3 : List Stmt} {dsz : List Nat} {n
 
 /-- The template of the dynamic `evm_mload_bytes`' arm keeps the world. -/
 theorem keepShape_bytesDyn {w t1 t2 sh : Nat} {a' l' : Operand} :
-    KeepShape cM I [⟨[(w, .int 256)], .evm .mload [a']⟩, ⟨[(t1, .int 256)], .bin .shl (imm 3) l'⟩,
+    KeepShape hh cM I [⟨[(w, .int 256)], .evm .mload [a']⟩, ⟨[(t1, .int 256)], .bin .shl (imm 3) l'⟩,
       ⟨[(t2, .int 256)], .bin .sub (imm 256) (.var t1)⟩,
       ⟨[(sh, .int 256)], .bin .shr (.var t2) (.var w)⟩] := by
   refine ⟨Or.inr ⟨[], ⟨[(w, .int 256)], .evm .mload [a']⟩,
@@ -534,19 +538,19 @@ theorem keepShape_bytesDyn {w t1 t2 sh : Nat} {a' l' : Operand} :
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
   rcases hs with rfl | rfl | rfl | rfl
   · exact fun env w vals w' hr => runInst_mload_keep hr
-  all_goals exact (LowRO.pure rfl).wkeep
+  all_goals exact (LowRO.pure (h := hh) rfl).wkeep
 
 /-- The first block's statements of the heap base clamp: `b0 = evm_mload 64` and the comparison. -/
-theorem lowRO_clampMs {b0 cnd minBase : Nat} :
+theorem lowRO_clampMs {b0 cnd minBase : Nat} (hhh : hh = true) :
     ∀ s ∈ [(⟨[(b0, .int 256)], .evm .mload [imm 64]⟩ : Stmt),
-      ⟨[(cnd, .int 256)], .cmp .gt (.var b0) (imm (minBase - 1))⟩], LowRO s := by
+      ⟨[(cnd, .int 256)], .cmp .gt (.var b0) (imm (minBase - 1))⟩], LowRO hh s := by
   intro s hs
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
   rcases hs with rfl | rfl
-  · exact LowRO.mload64
+  · exact LowRO.mload64 hhh
   · exact LowRO.pure rfl
 
-theorem keepShape_nil : KeepShape cM I [] := ⟨Or.inl (by simp), by simp⟩
+theorem keepShape_nil : KeepShape hh cM I [] := ⟨Or.inl (by simp), by simp⟩
 
 /-- The shape of the heap base clamp's blocks, whatever data `DiaOk` chose for them. -/
 theorem clampShape {a : Operand} {minBase b0 : Nat} {rest1 : List Stmt} {base : Operand}
@@ -556,10 +560,10 @@ theorem clampShape {a : Operand} {minBase b0 : Nat} {rest1 : List Stmt} {base : 
     (hcl : ClampAt c mb minBase b0 rest1 base mb1 ms1 dc)
     (hsz : mallocSize vm a ms1 = some (szo, ms2, dsz))
     (hms2 : ms2 = ⟨[(nf, .int 256)], .bin .add base szo⟩ :: ms3)
-    (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms') :
+    (hms3 : ms3 = ⟨[], .evm .mstore [imm 64, .var nf]⟩ :: ms') (hhh : hh = true) :
     ∀ mblk cv t₁ t₂ jb pre₂, c.mf.block? mb = some mblk → mblk.term = .br cv t₁ t₂ →
       c.mf.block? mb1 = some jb → jb.body = pre₂ ++ ms' →
-      DiaShape cM I c.mf ms t₁ t₂ mb1 pre₂ := by
+      DiaShape hh cM I c.mf ms t₁ t₂ mb1 pre₂ := by
   intro mblk cv t₁ t₂ jb' pre₂ h1 h2 h3 h4
   obtain ⟨hmb0, cnd, cur, lb, rb, mlb, mrb, jn, jb, φ, hcnd, hcur, hterm, hlr, hmlb, hmrb, hjl, hjr,
     hjb, hφ, hφt, hinc, rfl, hmb1, rfl, rfl⟩ := hcl
@@ -584,7 +588,7 @@ theorem clampShape {a : Operand} {minBase b0 : Nat} {rest1 : List Stmt} {base : 
     intro s hs
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
     rcases hs with rfl | rfl
-    · exact LowRO.mload64
+    · exact LowRO.mload64 hhh
     · exact LowRO.pure rfl
   · intro a ha hne ab hab
     rcases ha with rfl | rfl
@@ -613,7 +617,7 @@ theorem dynShape {mb jn ld w t1 t2 sh : Nat} {a' l' : Operand} {cur lb jb : Bloc
     (hjb : c.mf.block? jn = some jb) :
     ∀ mblk cv t₁ t₂ jb' pre₂, c.mf.block? mb = some mblk → mblk.term = .br cv t₁ t₂ →
       c.mf.block? jn = some jb' → jb'.body = pre₂ ++ jb.body →
-      DiaShape cM I c.mf [] t₁ t₂ jn pre₂ := by
+      DiaShape hh cM I c.mf [] t₁ t₂ jn pre₂ := by
   intro mblk cv t₁ t₂ jb' pre₂ h1 h2 h3 h4
   obtain rfl : mblk = cur := Option.some.inj (h1.symm.trans hcur)
   rw [hterm] at h2

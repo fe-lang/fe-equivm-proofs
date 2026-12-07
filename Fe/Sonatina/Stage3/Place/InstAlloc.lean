@@ -437,7 +437,7 @@ theorem heap_tail {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F :
     fun rest o hr => ExecBody.malloc hi hva (H.Val.isScalar_of_fits hfa) (by rw [hwa]; exact hbud) (by rw [hwa]; exact haddr)
       (by rw [hwa]; exact freshAt_length w.memory B ma) hb (by rw [hwa]; exact hr),
     StepOk.tail_nc (fun _ _ h => by simp [hi] at h)
-      ⟨WriteLocalB.window (lo := 64) (n := 32) (Or.inr (by omega))
+      ⟨WriteLocalB.window (lo := 64) (n := 32) (Or.inr ⟨by omega, by omega⟩)
         (fun i hi => by rw [mem_write, if_neg hi]),
         NewLive.add (fun b hb => hb.1) (Or.inl trivial),
         fun h => absurd h (by simp [Frame.bumpsStmt, hi, hd, hbump.1])⟩⟩

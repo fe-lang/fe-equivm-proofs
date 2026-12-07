@@ -252,19 +252,22 @@ def placeCheckOf (text : String) : Except String Bool := do
 def q (s : String) : String := s.replace "'" "\""
 
 /-- A section lowering with one function `f`, as version 11 writes it, with the given `allocas`,
-    `mallocs` and `frame.stable`. -/
-def lowering (allocas mallocs stable : String) : String := q s!"
+    `mallocs`, `frame.stable` and `spills`. -/
+def lowering (allocas mallocs stable : String) (spills : String := "") : String := q s!"
 \{'arena_base': 160, 'fixed_slot_spills': true, 'funcs': [\{'name': 'f',
   'allocas': [{allocas}], 'mallocs': [{mallocs}], 'restores_free_ptr': false,
+  'spills': [{spills}],
   'lowered_blocks': [[0, 0], [2, 1]],
   'spill_reserve': \{'scratch': \{'start': 0, 'words': 0}, 'stable': \{'start': 8, 'words': 2}},
   'frame': \{'stable': {stable}, 'lazy_frame': false, 'call_preserves': []}}]}"
 
-def readL (allocas mallocs : String) (stable : String := "'none'") : Except String Record :=
-  (Lean.Json.parse (lowering allocas mallocs stable) >>= readPlacement).map (·.record)
+def readL (allocas mallocs : String) (stable : String := "'none'") (spills : String := "") :
+    Except String Record :=
+  (Lean.Json.parse (lowering allocas mallocs stable spills) >>= readPlacement).map (·.record)
 
-def okL (allocas mallocs : String) (stable : String := "'none'") : Option FuncRec :=
-  match readL allocas mallocs stable with
+def okL (allocas mallocs : String) (stable : String := "'none'") (spills : String := "") :
+    Option FuncRec :=
+  match readL allocas mallocs stable spills with
   | .ok r => r.funcs.head?
   | .error _ => none
 
@@ -291,6 +294,12 @@ def readFR : FuncRec :=
 #guard (okL "" (heapJ true)).map (·.dynSpClamp) == some true
 #guard (okL "" "" "'dynamic_frame'").map (·.dynFrame) == some true
 #guard (okL "" "" "{'abs': {'base_word': 3}}").map (·.dynFrame) == some false
+-- The fixed slots: the memory words below 64 of the spills, each once; a word at 64, a frame
+-- slot and a rematerialized value are none.
+def spillJ (loc : String) : String := s!"\{'value': 7, 'location': {loc}, 'stores': [], 'reloads': []}"
+#guard (okL "" "" (spills := ", ".intercalate (["{'memory': 0}", "{'memory': 32}", "{'memory': 0}",
+    "{'memory': 64}", "{'frame': 3}", "'rematerialized'"].map spillJ))).map (·.slots) == some [0, 32]
+#guard (okL "" "" (spills := spillJ "{'memory': 8}")).map (·.slots) == some [8]
 -- The fixed rules.
 #guard (okL "" (fixedJ "exact_entry")).map (·.mallocs) == some [(5, .fixed 3104 .exactEntry)]
 #guard (okL "" (fixedJ "private_static")).map (·.mallocs) == some [(5, .fixed 3104 .privateStatic)]

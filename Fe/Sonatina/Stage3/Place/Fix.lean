@@ -36,11 +36,12 @@ theorem fixStmtOk_cases {O : Orig} {M : List Nat} {t : Nat} {s : HStmt}
 
 /-- The template of a statement allowed after a terminal fixed buffer has the shape `sandwich`
     takes. -/
-theorem sfx_shape {c : FCtx} {cM : Ctx} {I : Ethereum.ExecutionEnv} {vm vm' : VM} {s : HStmt}
+theorem sfx_shape {hh : Bool} {c : FCtx} {cM : Ctx} {I : Ethereum.ExecutionEnv} {vm vm' : VM}
+    {s : HStmt}
     {mb mb' : Nat} {ms ms' : List Stmt} {callee? : Option Nat} {ds : List Nat} {O : Orig}
     {M : List Nat} {t : Nat} (hok : fixStmtOk O M t s = true)
     (h : stmt c true vm s mb ms callee? = some (vm', mb', ms', ds)) :
-    ∃ pre, ms = pre ++ ms' ∧ TemplShape cM I pre := by
+    ∃ pre, ms = pre ++ ms' ∧ TemplShape hh cM I pre := by
   have h0 := h
   unfold stmt at h0
   split at h0
@@ -89,9 +90,9 @@ theorem termOk_returnCode {c : FCtx} {vm : VM} {rets : List Ty} {o l : Operand} 
 
 /-- The machine statements of a word terminator are stores below `0x60`, and its terminator reads
     below `0x60`. -/
-theorem termOk_low {c : FCtx} {vm : VM} {rets : List Ty} {t : HTerm} {ms : List Stmt} {mt : Term}
-    (h : termOk c vm rets t ms mt = true) (hb : ∀ tm, t ≠ .base tm)
-    (hc : ∀ o l, t ≠ .returnCode o l) : (∀ s ∈ ms, LowStmt s) ∧ LowTerm mt := by
+theorem termOk_low {hh : Bool} {c : FCtx} {vm : VM} {rets : List Ty} {t : HTerm} {ms : List Stmt}
+    {mt : Term} (h : termOk c vm rets t ms mt = true) (hb : ∀ tm, t ≠ .base tm)
+    (hc : ∀ o l, t ≠ .returnCode o l) : (∀ s ∈ ms, LowStmt hh s) ∧ LowTerm mt := by
   cases t with
   | base tm => exact absurd rfl (hb tm)
   | returnCode o l => exact absurd rfl (hc o l)
@@ -130,6 +131,44 @@ theorem termOk_low {c : FCtx} {vm : VM} {rets : List Ty} {t : HTerm} {ms : List 
     subst hst
     exact LowStmt.store (a := 0) (by norm_num)
 
+/-- The stores before a word terminator lie in `[0, 36)` for `evm_revert_word`, in `[0, 32)` for
+    the word return and the bare revert. -/
+theorem termOk_stores {c : FCtx} {vm : VM} {rets : List Ty} {t : HTerm} {ms : List Stmt}
+    {mt : Term} (h : termOk c vm rets t ms mt = true) :
+    ∀ s ∈ ms, ∀ ds a v, s = ⟨ds, .evm .mstore [imm a, v]⟩ →
+      ((∃ s' wd, t = .revertWord s' wd) ∧ a + 32 ≤ 36) ∨
+      ((∃ wd, t = .returnWord wd ∨ t = .revertBareWord wd) ∧ a + 32 ≤ 32) := by
+  intro st hst ds a v he
+  subst he
+  cases t with
+  | base tm =>
+    simp only [termOk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h
+    rw [h.1] at hst; cases hst
+  | returnCode o l =>
+    obtain ⟨o', l', rfl, -⟩ := termOk_returnCode h
+    simp at hst
+  | revertWord s wd =>
+    have h' : revertWordOk c vm s wd ms mt = true := h
+    obtain ⟨w', hw', hmt, -, -, hsel⟩ := revertWordOk_some h'
+    refine Or.inl ⟨⟨s, wd, rfl⟩, ?_⟩
+    rcases hsel with ⟨b', v', -, rfl⟩ | ⟨x, s', t', -, -, -, rfl⟩
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+      rcases hst with h1 | h1 <;> (simp [imm] at h1; omega)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+      rcases hst with h1 | h1 | h1 <;> (simp [imm] at h1; try omega)
+  | returnWord wd =>
+    have h' : wordTermOk c vm wd ms mt returnWordTerm = true := h
+    obtain ⟨w', -, -, -, rfl⟩ := wordTermOk_some h'
+    refine Or.inr ⟨⟨wd, Or.inl rfl⟩, ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+    simp [imm] at hst; omega
+  | revertBareWord wd =>
+    have h' : wordTermOk c vm wd ms mt revertBareWordTerm = true := h
+    obtain ⟨w', -, -, -, rfl⟩ := wordTermOk_some h'
+    refine Or.inr ⟨⟨wd, Or.inr rfl⟩, ?_⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hst
+    simp [imm] at hst; omega
+
 section rel
 
 variable {S : SecFacts} {fn : Fn} {kt base n t : Nat} {b : HBlock} {j : Nat} {L : List Nat}
@@ -157,22 +196,19 @@ theorem SR.havoc (hR : SR S fn kt base n t b j L g hst w envH envM) {Rs : List (
 
 end rel
 
-/-- A step that writes the buffer and below `0x60` only keeps a reserve and protected words that
-    lie at or above `0x60` and miss the buffer. -/
-theorem WriteBuf.kept {Rs : List (Nat × Nat)} {inh : List Nat} {base n : Nat} {w w' : World}
-    (hR : ∀ r ∈ Rs, 0x60 ≤ r.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x)
-    (hnr : ∀ k, k < n → ¬ InRanges Rs (base + k)) (hni : ∀ k, k < n → ¬ InWords inh (base + k))
-    (h : WriteBuf base n w w') : Kept (fun b => InWords inh b ∨ InRanges Rs b) w w' := by
+/-- A step that writes the buffer only keeps a reserve, fixed slots and protected words that miss
+    the buffer. -/
+theorem WriteBuf.kept {E : SpEnv} {f : String} {inh : List Nat} {s : Stmt} {base n : Nat}
+    {w w' : World} (hnr : ∀ k, k < n → ¬ InRanges (E.Res f ++ slotRanges (E.Slots f)) (base + k))
+    (hni : ∀ k, k < n → ¬ InWords inh (base + k)) (h : WriteBuf base n w w') :
+    Kept (KeptBy E f inh s) w w' := by
   intro x hx
-  have h60 : 0x60 ≤ x := by
-    rcases hx with ⟨y, hy, h1, -⟩ | ⟨r, hr, h1, -⟩
-    · have := hinh y hy; omega
-    · have := hR r hr; omega
-  refine h x h60 fun ⟨h1, h2⟩ => ?_
+  refine h x fun ⟨h1, h2⟩ => ?_
   obtain ⟨k, rfl⟩ : ∃ k, x = base + k := ⟨x - base, by omega⟩
-  rcases hx with hx | hx
+  rcases hx with hx | ⟨r, hr, hx⟩ | ⟨-, y, hy, hx⟩
   · exact hni k (by omega) hx
-  · exact hnr k (by omega) hx
+  · exact hnr k (by omega) ⟨r, List.mem_append_left _ hr, hx⟩
+  · exact hnr k (by omega) ⟨(y, y + 32), List.mem_append_right _ (List.mem_map_of_mem hy), hx⟩
 
 theorem enter_other {structs : List (String × List Ty)} {env env₁ : HEnv} {p : Option Nat}
     {db : HBlock} (h : H.enter structs env p db = some env₁) {y : Nat} (hy : y ∉ db.phis.map (·.dst)) :
@@ -212,10 +248,10 @@ variable {src : HSection} {low : Module} {r : Record} {fn : Fn} {fr : FuncRec} {
 
 /-- What follows a block's statements: nothing; the stores of `evm_revert_word` and of the word
     terminals; or `evm_return_code`'s `codecopy` and its return. -/
-theorem FnUnp.termShape (U : FnUnp src low r fn fr fl e me be rs) :
+theorem FnUnp.termShape {hh : Bool} (U : FnUnp src low r fn fr fl e me be rs) :
     ∀ b ∈ fn.f.blocks, ∀ mb ms cs, fn.pos b b.body.length = some (mb, ms, cs) →
       ∀ mblk, fn.c.mf.block? mb = some mblk →
-        ms = [] ∨ ((∀ s ∈ ms, LowStmt s) ∧ LowTerm mblk.term) ∨
+        ms = [] ∨ ((∀ s ∈ ms, LowStmt hh s) ∧ LowTerm mblk.term) ∨
         ((∃ o l, b.term = .returnCode o l) ∧ ∃ o l, ms = [⟨[], .evm .codeCopy [imm 0, o, l]⟩] ∧
           mblk.term = .evmReturn (imm 0) l) := by
   intro b hb mb ms cs hp mblk hmblk
@@ -270,11 +306,15 @@ theorem FnUnp.sfxStmt {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
 theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) {E : SpEnv} {Cl : SpCallRel}
     (hcM : E.c.symbol = fun s => src.symbols.lookup s) {inh : List Nat}
-    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l → inh = [] ∧ E.Res fn.c.mf.name = [])
-    (hd : ∀ x ∈ E.Res fn.c.mf.name, 0x60 ≤ x.1) (hSl : E.Slots fn.c.mf.name = [])
-    (hinh : ∀ x ∈ inh, 0x60 ≤ x)
+    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l →
+      inh = [] ∧ E.Res fn.c.mf.name = [] ∧ E.Slots fn.c.mf.name = [])
+    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name))
+    (hstI : ∀ b ∈ fn.f.blocks, ∀ mb ms cs, fn.pos b b.body.length = some (mb, ms, cs) →
+      (∀ s ∈ ms, LowStmt (secS src r efp).hasHeap s) →
+      ∀ s ∈ ms, ∀ ds a v, s = ⟨ds, .evm .mstore [imm a, v]⟩ → ∀ x ∈ inh, x + 32 ≤ a ∨ a + 32 ≤ x)
     {bt : HBlock} {it t : Nat} (hF : FixSite fn bt it t) {kt base n N : Nat}
-    (hnr : ∀ k, k < n → ¬ InRanges (E.Res fn.c.mf.name) (base + k))
+    (hnr : ∀ k, k < n →
+      ¬ InRanges (E.Res fn.c.mf.name ++ slotRanges (E.Slots fn.c.mf.name)) (base + k))
     (hni : ∀ k, k < n → ¬ InWords inh (base + k))
     (hG : ∀ m, m < N → ∀ env prev id w r', SzB E Cl fn.c.mf inh env prev id w r' m →
       RBQ src E.I (secS src r efp) fn kt base n t bt env prev id w r')
@@ -301,45 +341,51 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     obtain rfl : mblk = tblk := Option.some.inj (hmb.symm.trans htblk)
     refine ⟨.cont envH hst, ExecBody.nil, ?_⟩
     -- The stores of a word terminator, and its terminator.
-    have hword : (∀ s ∈ ms₀, LowStmt s) → LowTerm mblk.term →
-        (∀ res', (runBodyO Ostuck E.c envM ms₀ >>= fun e => runTerm e mblk.term).exec E.I w =
+    have hword : (∀ s ∈ ms₀, LowStmt (secS src r efp).hasHeap s) → LowTerm mblk.term →
+        (∀ W, SlotHavoc E fn.c.mf.name inh w W → ∀ res',
+          (runBodyO Ostuck E.c envM ms₀ >>= fun e => runTerm e mblk.term).exec E.I W =
           some res' → ∃ o', stepTerm E.I envH hst b.term = .halt o' ∧ Excuses o' res') →
         ∃ o, TermRun src E.I fn.f b envH hst (.halt o) ∧ Excuses o res := by
       intro hlow hrev hX
-      rcases h with ⟨e', D, -⟩ | ⟨env₂, w₂', w₂, D, hs₂, -, hterm⟩
-      · exact (ExecSpBody.low_noErr hd hSl hinh _ ms₀ envM w e' hlow D).elim
-      obtain ⟨W₂, hrun, hvW₂⟩ := ExecSpBody.low_run Ostuck hd hSl hinh _ ms₀ envM w env₂ w₂' hlow D
-      have hle : LowEq W₂ w₂ := Havoc.lowEq hd (hvW₂.trans (SlotHavoc.res hSl hs₂))
+      rcases h with ⟨e', D, -⟩ | ⟨env₂, w₂', w₂, D, hs₂, hsf, hterm⟩
+      · exact (ExecSpBody.low_noErr hRs _ ms₀ envM w e' hlow (hstI b hb _ _ _ hpos hlow) D).elim
+      obtain rfl := hsf (by simp [Block.slotFree, LowTerm.memFree hrev])
+      obtain ⟨W₀, W₂, hv₀, hrun, hvW₂⟩ := ExecSpBody.low_run Ostuck hRs _ ms₀ envM w env₂ w₂ hlow D
+      have hle : LowEqT W₂ w₂ := Havoc.lowEqT hRs.lo40 hvW₂
       rcases hterm with ⟨vals, hd', hr⟩ | ⟨e', hd', hr⟩ | ⟨dest, m, hgo, hh, hm⟩
       · obtain ⟨e'', he'⟩ := lowTerm_exec hrev env₂ E.I w₂
         rw [he'] at hd'; cases hd'
       · obtain ⟨e₀, he₀, htr⟩ := lowTerm_excuses hrev hle hd'
-        obtain ⟨o', ho, hx⟩ := hX _ (by rw [exec_bind_ok hrun]; exact he₀)
+        obtain ⟨o', ho, hx⟩ := hX W₀ hv₀ _ (by rw [exec_bind_ok hrun]; exact he₀)
         subst hr
         exact ⟨o', Or.inr (Or.inr ⟨o', ho, rfl⟩), htr hx⟩
       · obtain ⟨e'', he'⟩ := lowTerm_exec hrev env₂ E.I w₂
         rw [he'] at hgo; cases hgo
     cases htb' : b.term with
     | returnCode o l =>
-      obtain ⟨rfl, hR0⟩ := hrc b hb o l htb'
+      obtain ⟨rfl, hR0, hS0⟩ := hrc b hb o l htb'
+      have hRS0 : E.Res fn.c.mf.name ++ slotRanges (E.Slots fn.c.mf.name) = [] := by
+        simp [hR0, hS0, slotRanges]
       obtain ⟨o', l', rfl, hmt⟩ := termOk_returnCode (o := o) (l := l) (by rw [htb'] at hto; exact hto)
       have hT' : BTail E Cl fn.c.mf [] sl tbk mblk ([⟨[], .evm .codeCopy [imm 0, o', l']⟩] ++ [])
           envM w res N := h
-      obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hd hSl (shape_evm1 (nA := 3) rfl) hT'
+      obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hRs (shape_evm1 (nA := 3) rfl) hT'
       have hR₁ := hR.havoc hv₁ hnr
-      rcases hcase with ⟨env₂, w₂, w₃, hrun, hv₃, hT₂⟩ | ⟨e', hrun, rfl⟩ | ⟨env₂, w₂, hrun, hnk, -⟩
+      rcases hcase with ⟨env₂, w₂, w₃, hrun, hv₃, hT₂⟩ | ⟨e', hrun, rfl⟩ |
+        ⟨env₂, w₂, s₂, hrun, hnk, -⟩
       · rcases hT₂ with ⟨e', D, -⟩ | ⟨env₄, w₄', w₄, D, hs₂, -, hterm⟩
         · obtain ⟨_, _, ho⟩ := ExecSpBody.nil_inv D
           cases ho
         obtain ⟨w₅, hv₅, ho⟩ := ExecSpBody.nil_inv D
         simp only [Except.ok.injEq, Prod.mk.injEq] at ho
         obtain ⟨rfl, rfl⟩ := ho
-        have hv := (hv₃.trans hv₅).trans (SlotHavoc.res hSl hs₂)
+        have hv := (hv₃.trans hv₅.slot).trans hs₂
         rw [hmt] at hterm
         rcases hterm with ⟨vals, hd', -⟩ | ⟨e', hd', hr⟩ | ⟨dest, m, hgo, -⟩
         · exact absurd hd' evmReturn_not_ok
         · obtain ⟨e₀, he₀, htr⟩ :=
-            evmReturn_excuses (Havoc.lowEq hd hv) (Havoc.nil_byteAt hR0 hv) hd'
+            evmReturn_excuses (Havoc.lowEqT (fun r hr => by rw [hRS0] at hr; cases hr) hv)
+              (Havoc.nil_byteAt hRS0 hv) hd'
           have hres : (runBodyO Ostuck E.c envM [⟨[], .evm .codeCopy [imm 0, o', l']⟩] >>= fun e =>
               runTerm e mblk.term).exec E.I w₁ = some (.error e₀) := by
             rw [exec_bind_ok hrun, hmt]; exact he₀
@@ -350,21 +396,22 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
       · obtain ⟨o₁, ho₁, hx⟩ :=
           U.sfxTermCode E.I E.c hb htb' hto Ostuck hR₁ (exec_bind_error hrun)
         exact ⟨o₁, Or.inr (Or.inr ⟨o₁, ho₁, rfl⟩), Excuses.of_error hx⟩
-      · exact absurd (fun x hx => absurd hx (by rw [hR0]; simp [InWords, InRanges])) hnk
+      · exact absurd (fun x hx => absurd hx (by simp [KeptBy, hR0, hS0, InWords, InRanges])) hnk
     | revertWord s wd =>
       obtain ⟨hlow, hrev⟩ := termOk_low (t := .revertWord s wd) (by rw [htb'] at hto; exact hto)
         (fun _ h => by cases h) fun _ _ h => by cases h
-      exact hword hlow hrev fun res' h' => U.sfxTermWord E.I E.c hb htb' (htb' ▸ hto) Ostuck hR h'
+      exact hword hlow hrev fun W hv res' h' =>
+        U.sfxTermWord E.I E.c hb htb' (htb' ▸ hto) Ostuck (hR.havoc hv hnr) h'
     | returnWord wd =>
       obtain ⟨hlow, hrev⟩ := termOk_low (t := .returnWord wd) (by rw [htb'] at hto; exact hto)
         (fun _ h => by cases h) fun _ _ h => by cases h
-      exact hword hlow hrev fun res' h' =>
-        U.sfxTermReturnWord E.I E.c hb htb' (htb' ▸ hto) Ostuck hR h'
+      exact hword hlow hrev fun W hv res' h' =>
+        U.sfxTermReturnWord E.I E.c hb htb' (htb' ▸ hto) Ostuck (hR.havoc hv hnr) h'
     | revertBareWord wd =>
       obtain ⟨hlow, hrev⟩ := termOk_low (t := .revertBareWord wd) (by rw [htb'] at hto; exact hto)
         (fun _ h => by cases h) fun _ _ h => by cases h
-      exact hword hlow hrev fun res' h' =>
-        U.sfxTermRevertBareWord E.I E.c hb htb' (htb' ▸ hto) Ostuck hR h'
+      exact hword hlow hrev fun W hv res' h' =>
+        U.sfxTermRevertBareWord E.I E.c hb htb' (htb' ▸ hto) Ostuck (hR.havoc hv hnr) h'
     | base tm =>
       rw [htb'] at hto
       simp only [termOk, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hto
@@ -377,7 +424,7 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
       obtain ⟨henv, hw₂⟩ := ho
       rw [henv] at hterm
       rw [hw₂] at hs₂
-      have hR₁ := hR.havoc (hv₁.trans (SlotHavoc.res hSl hs₂)) hnr
+      have hR₁ := hR.havoc (hv₁.slot.trans hs₂) hnr
       rcases hterm with ⟨vals, hd', hr⟩ | ⟨e', hd', hr⟩ | ⟨dest, m, hgo, hh, hm⟩
       · rcases U.sfxTermBase E.I hb htb' hmt htm hR₁ hd' with ⟨o', ho, hx⟩ | ⟨_, _, heq, _⟩
         · subst hr
@@ -425,11 +472,12 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     rw [hmm] at hp'
     rw [drop_cons hs]
     rw [hpre] at h
-    obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hd hSl hsh h
+    obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hRs hsh h
     obtain ⟨pre'', hpre'', -, hT₁⟩ := U.sfxStmt hS hcM E.I hb hs hp hstm hF hokj (hR.havoc hv₁ hnr)
       Ostuck
     obtain rfl : pre = pre'' := List.append_cancel_right (hpre.symm.trans hpre'')
-    rcases hcase with ⟨env₂, w₂, w₃, hrun, hv₃, hT₂⟩ | ⟨e', hrun, rfl⟩ | ⟨env₂, w₂, hrun, hnk, -⟩
+    rcases hcase with ⟨env₂, w₂, w₃, hrun, hv₃, hT₂⟩ | ⟨e', hrun, rfl⟩ |
+      ⟨env₂, w₂, s₂, hrun, hnk, -⟩
     · rcases hT₁ _ hrun with ⟨o, hall, hx⟩ | ⟨envM', w', heq, -, envH', hst', hR', hc⟩
       · exact ⟨.halt o, hall _, Excuses.of_ok hx res⟩
       · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
@@ -445,17 +493,21 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
       · exact ⟨.halt o, hall _, Excuses.of_ok hx res⟩
       · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
         obtain ⟨rfl, rfl⟩ := heq
-        exact absurd (hwb.kept hd hinh hnr hni) hnk
+        exact absurd (WriteBuf.kept (s := s₂) hnr hni hwb) hnk
 
 /-- The blocks after the site, by induction on the number of blocks a run goes through. -/
 theorem FnUnp.sfxBlocksSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) {E : SpEnv} {Cl : SpCallRel}
     (hcM : E.c.symbol = fun s => src.symbols.lookup s) {inh : List Nat}
-    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l → inh = [] ∧ E.Res fn.c.mf.name = [])
-    (hd : ∀ x ∈ E.Res fn.c.mf.name, 0x60 ≤ x.1) (hSl : E.Slots fn.c.mf.name = [])
-    (hinh : ∀ x ∈ inh, 0x60 ≤ x)
+    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l →
+      inh = [] ∧ E.Res fn.c.mf.name = [] ∧ E.Slots fn.c.mf.name = [])
+    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name))
+    (hstI : ∀ b ∈ fn.f.blocks, ∀ mb ms cs, fn.pos b b.body.length = some (mb, ms, cs) →
+      (∀ s ∈ ms, LowStmt (secS src r efp).hasHeap s) →
+      ∀ s ∈ ms, ∀ ds a v, s = ⟨ds, .evm .mstore [imm a, v]⟩ → ∀ x ∈ inh, x + 32 ≤ a ∨ a + 32 ≤ x)
     {bt : HBlock} {it t : Nat} (hF : FixSite fn bt it t) {kt base n : Nat}
-    (hnr : ∀ k, k < n → ¬ InRanges (E.Res fn.c.mf.name) (base + k))
+    (hnr : ∀ k, k < n →
+      ¬ InRanges (E.Res fn.c.mf.name ++ slotRanges (E.Slots fn.c.mf.name)) (base + k))
     (hni : ∀ k, k < n → ¬ InWords inh (base + k)) :
     ∀ N env prev id w res, SzB E Cl fn.c.mf inh env prev id w res N →
       RBQ src E.I (secS src r efp) fn kt base n t bt env prev id w res := by
@@ -502,11 +554,11 @@ theorem FnUnp.sfxBlocksSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     obtain ⟨cb, hcb, -, hcok, hctm⟩ := (U.s6 hF).reach _ hdR
     rw [U.blk hdb] at hcb
     cases hcb
-    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hrc hd hSl hinh hF hnr hni (N := N)
+    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hrc hRs hstI hF hnr hni (N := N)
       (fun m hm env prev id w r' hD' => ih m hm env prev id w r' hD') hdb (Or.inl hdR) (j₀ := 0)
       (fun j s _ hs => hcok s (List.mem_of_getElem? hs)) hctm db.body.length 0 (by omega) le_rfl
       id b'.body (fn.cs db.id) (pos_zero hstart) b' hblk g hst w₀ envH₁ env₁
-      (hR₁.havoc (SlotHavoc.res hSl hs₀) hnr) true res hbt
+      (hR₁.havoc hs₀ hnr) true res hbt
     rw [List.drop_zero] at hbody
     cases ob with
     | halt o => exact ⟨o, .bodyHalt (U.blk hdb) he hbody, hk⟩
@@ -524,32 +576,43 @@ theorem FnUnp.sfxBlocksSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     `evm_return_code` is in a section with no reserve (rule S9). -/
 theorem FnUnp.fixOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) {E : SpEnv} (hcM : E.c.symbol = fun s => src.symbols.lookup s)
-    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name)) (hSl : E.Slots fn.c.mf.name = [])
-    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l → (secS src r efp).spills = false)
+    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name))
+    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l →
+      ∀ n, E.Res n = [] ∧ E.Slots n = [])
+    (hstores : StoresOk E fn)
     {fns : Nat → Option Fn} {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat} {s : HStmt}
     (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}
     (hp : fn.pos b i = some (mb, ms, cs)) {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {base : Nat}
     (hl : fr.mallocs.lookup x = some (.fixed base .terminal))
     (hRt : ∀ rg ∈ E.Res fn.c.mf.name, Disj rg (base, fixedEnd base a))
+    (hSt : ∀ x ∈ E.Slots fn.c.mf.name, Disj (x, x + 32) (base, fixedEnd base a))
     (hfp : (base, fixedEnd base a) ∈ fn.F.fpf) {vm' : VM} {mb' : Nat} {ms' : List Stmt}
     {ds : List Nat} (hstm : stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds)) :
     FixKSp src (secS src r efp) (secX src r).derived FixInv E fns fn b i mb ms := by
   intro inh g₀ hst₀ fe g hst w envH envM N hI hP hE hQ mblk hmblk sl res hres
-  have hd60 : ∀ y ∈ E.Res fn.c.mf.name, 0x60 ≤ y.1 := fun y hy => (hRs.lo y hy).1
-  have hinh : ∀ y ∈ inh, 0x60 ≤ y := fun y hy => (hP.inh_lo y hy).1
   have hrc' : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l →
-      inh = [] ∧ E.Res fn.c.mf.name = [] := fun b hb o l ht => hP.nil hRs (hrc b hb o l ht)
+      inh = [] ∧ E.Res fn.c.mf.name = [] ∧ E.Slots fn.c.mf.name = [] := fun b hb o l ht =>
+    ⟨hP.nil_of (hrc b hb o l ht), (hrc b hb o l ht _).1, (hrc b hb o l ht _).2⟩
+  have hstI : ∀ b ∈ fn.f.blocks, ∀ mb ms cs, fn.pos b b.body.length = some (mb, ms, cs) →
+      (∀ s ∈ ms, LowStmt (secS src r efp).hasHeap s) → ∀ s ∈ ms, ∀ ds a v,
+        s = ⟨ds, .evm .mstore [imm a, v]⟩ → ∀ x ∈ inh, x + 32 ≤ a ∨ a + 32 ≤ x :=
+    fun b hb mb ms cs hp hlow => hstores.inh hP.toInhOk hb hp hlow
   obtain ⟨hF, hmb, hms, hsite⟩ := U.fixSiteStep hS E.I hb hs hp hi hd hl hstm hI hE hQ
   rw [hmb, hms] at hstm
   rw [drop_cons hs]
   rcases hsite with hex | ⟨n, g', hst', envH', hR, hend, hexec⟩
   · exact ⟨.halt .exhausted, hex _, Or.inr (Or.inl rfl)⟩
   · -- H's buffer lies in the static range: its bytes miss the reserve and the protected words.
-    have hnr : ∀ k, k < n → ¬ InRanges (E.Res fn.c.mf.name) (base + k) := by
+    have hnr : ∀ k, k < n →
+        ¬ InRanges (E.Res fn.c.mf.name ++ slotRanges (E.Slots fn.c.mf.name)) (base + k) := by
       rintro k hk ⟨rg, hrg, h1, h2⟩
-      have := hRt rg hrg
-      unfold Disj at this; simp only at this; omega
+      rcases List.mem_append.mp hrg with hrg | hrg
+      · have := hRt rg hrg
+        unfold Disj at this; simp only at this; omega
+      · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hrg
+        have := hSt x hx
+        unfold Disj at this; simp only at this; omega
     have hni : ∀ k, k < n → ¬ InWords inh (base + k) := by
       rintro k hk ⟨y, hy, h1, h2⟩
       have := hP.inh_fp y hy _ hfp
@@ -559,8 +622,8 @@ theorem FnUnp.fixOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be 
     simp only [Option.some.injEq, Prod.mk.injEq] at hstm'
     obtain ⟨-, rfl, rfl, -⟩ := hstm'
     have h6 := U.s6 hF
-    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hrc' hd60 hSl hinh hF hnr hni (N := N)
-      (fun m _ env prev id w r' hD => U.sfxBlocksSp hS hcM hrc' hd60 hSl hinh hF hnr hni m env prev
+    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hrc' hRs hstI hF hnr hni (N := N)
+      (fun m _ env prev id w r' hD => U.sfxBlocksSp hS hcM hrc' hRs hstI hF hnr hni m env prev
         id w r' hD) hb
       (Or.inr rfl) (j₀ := i + 1)
       (fun j s' hj hs' => h6.rest s' (by

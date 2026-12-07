@@ -65,8 +65,17 @@ def mapFn (rec : Record) (name : String) (f : FuncRec → FuncRec) : Record :=
   let some (_, loc) := al.allocas.head? | throw (IO.userError "no alloca")
   let rAlloca := mapFn rr al.name fun fr => { fr with reserves := [(loc.word, loc.word + 1)] }
   startsS9 "reserve meets an alloca" (s9Of hs efp rAlloca)
-  -- fixed spill slots with a reserve
-  startsS9 "fixed spill slots" (s9Of hs efp { rr with fixedSlots := true })
+  -- fixed slots: a slot word other than 0 and 32; the record's flag without slots; slots without
+  -- the flag (the footprint certificate dropped, so that the footprints are computed with the slots)
+  let rSlot (ws : List Nat) (flag : Bool) : Record :=
+    { mapFn { rr with fixedSlots := flag } sp.name fun fr => { fr with slots := ws } with
+      fpCert := none }
+  startsS9 "slot word other than 0 and 32" (s9Of hs efp (rSlot [8] true))
+  startsS9 "slot flag without slots" (s9Of hs efp { rr with fixedSlots := true })
+  startsS9 "slots without the flag" (s9Of hs efp (rSlot [0] false))
+  -- an extra slot word the plan does not use: rule S9 and the link accept it
+  expect "extra unused slot word: S9" ((s9Of hs efp (rSlot [32] true)).isNone)
+  expect "extra unused slot word: link" (spillLinkSec s hs "runtime" (rSlot [32] true))
   -- `evm_return_code` with a reserve
   let hsRet : HSection := { hs with module := { hs.module with funcs := hs.module.funcs.map fun f =>
     { f with blocks := f.blocks.map fun b => { b with term := .returnCode (.imm 256 0) (.imm 256 0) } } } }
@@ -89,6 +98,9 @@ def mapFn (rec : Record) (name : String) (f : FuncRec → FuncRec) : Record :=
   -- a plan word outside its function's reserve
   expect "plan word outside the reserve" (!spillPlanOk (plan.map fun (n, p) =>
     (n, p.map fun x => { x with word := x.word + 1000000 })) m res sls fp)
+  -- a plan word below 64 the record's slots omit
+  expect "plan word not a slot" (!spillPlanOk (plan.map fun (n, p) =>
+    (n, p.map fun x => { x with word := 32 })) m res sls fp)
   -- two spilled values at one word: a spill store onto a guarded word
   let w0 := (plan.head?.bind fun (_, p) => p.head?.map (·.word)).getD 0
   expect "spill store onto a guarded word" (!spillPlanOk (plan.map fun (n, p) =>

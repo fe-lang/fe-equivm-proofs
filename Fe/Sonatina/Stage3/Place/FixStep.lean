@@ -113,13 +113,14 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     have hjj : ∀ bb, bb < hst.blocks.size → g'.j bb = g.j bb := fun bb hbb =>
       hgl.j bb (by rw [hsz]; exact hbb)
     have hlkt : g'.live kt := hgl.live kt ⟨hR.hkt, by rw [hR.jt]; have := hR.bn; omega⟩ (fun _ h => by cases h)
-    -- The template writes below `0x60` and in the virtual state's one block, the buffer.
+    -- The template writes in the virtual state's one block only, the buffer: it moves no free
+    -- pointer.
     have hwb : WriteBuf base n w w' := by
-      intro x h60 hx
-      refine (hwl.1 fun c a h => by rw [h] at hpure; simp [sfxPure] at hpure).1 x ?_
-      rintro (hlt | ⟨bb, -, h1, h2⟩)
-      · omega
-      · simp only [vG] at h1 h2
+      intro x hx
+      refine ((hwl.1 fun c a h => by rw [h] at hpure; simp [sfxPure] at hpure).2.2 ?_) x ?_
+      · unfold Frame.bumpsStmt; split <;> simp_all [sfxPure]
+      · rintro ⟨bb, -, h1, h2⟩
+        simp only [vG] at h1 h2
         rw [vSt_bsize] at h2
         split at h2
         · next h => obtain ⟨rfl, -⟩ := h; rw [hR.jt] at h1 h2; exact hx ⟨h1, h2⟩

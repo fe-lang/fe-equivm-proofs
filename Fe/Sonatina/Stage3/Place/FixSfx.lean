@@ -118,11 +118,11 @@ structure SR (S : SecFacts) (fn : Fn) (kt base n t : Nat) (b : HBlock) (j : Nat)
   q : FixInv fn b j envH
   must : ∀ y ∈ fixM fn.f t, ∀ v, envH[y]? = some v → ∃ o, v = .ptr kt o
 
-/-- The machine's step after the site, from `w` to `w'`, changes no byte at or above `0x60` outside
-    the buffer `[base, base + n)`: it keeps a spill reserve and the words the function's callers
-    protect, which lie at or above `0x60` and miss the buffer. -/
+/-- The machine's step after the site, from `w` to `w'`, changes no byte outside the buffer
+    `[base, base + n)`: it keeps a spill reserve, the fixed slots and the words the function's
+    callers protect, which miss the buffer. -/
 def WriteBuf (base n : Nat) (w w' : World) : Prop :=
-  ∀ x, 0x60 ≤ x → ¬ (base ≤ x ∧ x < base + n) → mem w'.memory x = mem w.memory x
+  ∀ x, ¬ (base ≤ x ∧ x < base + n) → mem w'.memory x = mem w.memory x
 
 /-! ## The virtual state -/
 

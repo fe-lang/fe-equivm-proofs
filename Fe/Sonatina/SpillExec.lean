@@ -100,9 +100,6 @@ def Term.memFree : Term → Bool
   | .unreachable => true
   | .evmReturn .. | .evmRevert .. => false
 
-/-- The byte ranges of fixed slot words. -/
-def slotRanges (sl : List Nat) : List (Nat × Nat) := sl.map fun x => (x, x + 32)
-
 /-- `w'` is `w` with some bytes of the reserve or of the fixed slots of `f` changed, none of a
     protected word: what a chain of spill stores writes where the instrumentation puts one (one
     havoc of both covers a chain that mixes reserve and slot words in any order). -/
@@ -219,6 +216,18 @@ inductive ExecSpBlocks (E : SpEnv) (Cl : SpCallRel) :
       ExecSpBlocks E Cl f inh env prev id w (.error e)
 
 end
+
+/-- A derivation after a havoc (of the reserve where no slot havoc may come) is one after a front
+    slot havoc where one may come, which the statement before it or its block's start takes. -/
+theorem ExecSpBody.front {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {sl : Bool}
+    {env : Env} {ss : List Stmt} {w wi : World} {out : Except (Exit World) (Env × World)}
+    (hv : SlotHavoc E f inh w wi) (hvr : sl = false → Havoc (E.Res f) inh w wi)
+    (D : ExecSpBody E Cl f inh sl env ss wi out) :
+    ∃ w₀, SlotHavoc E f inh w w₀ ∧ (sl = false → w₀ = w) ∧
+      ExecSpBody E Cl f inh sl env ss w₀ out := by
+  cases sl
+  · exact ⟨w, Havoc.refl _ _ _, fun _ => rfl, .havoc (hvr rfl) D⟩
+  · exact ⟨wi, hv, (fun h => nomatch h), D⟩
 
 /-- The run of function `name` of `E.m` on `args` with the words `inh` protected, its calls ending as
     `Cl` says. -/

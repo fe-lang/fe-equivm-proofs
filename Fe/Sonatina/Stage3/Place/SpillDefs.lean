@@ -133,7 +133,7 @@ def ArgRelSp (fn : Fn) (g : Ghost) (hst : H.State) (vs : List H.Val) (args : Lis
     end fresh returns the free pointer where the call found it. -/
 def CallPSp (fns : Nat → Option Fn) : SpCallRel :=
   fun inh name args w r => ∀ kg fg, fns kg = some fg → fg.f.name = name →
-    ∀ vs g hst, Inv S hst w g → InhOk S fg.F.fpf inh g hst → ArgRelSp S fg g hst vs args →
+    ∀ vs g hst, Inv S hst w g → InhOk S E fg.F.fpf inh g hst → ArgRelSp S fg g hst vs args →
       (fg.exactFn → fpWord w.memory = S.e) →
       ∃ fo, ExecFunc P E.I name vs hst fo ∧ FRelSp S Dr fg g hst (fpWord w.memory) fo r
 

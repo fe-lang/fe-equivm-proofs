@@ -100,54 +100,115 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
   have hS := check_facts hc
   obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
   have hname : fn.c.mf.name = fn.f.name := Module.func_name (U.hname hS.hints)
-  have hSl : E.Slots fn.c.mf.name = [] := by
-    rcases hRes with h | h
-    · rw [h.2]; exact slotTable_nil hS.s9 _
-    · rw [h.2]
-  -- A range of the function's reserve is one of its record's, in a section with a reserve.
-  have hres : ∀ rg ∈ E.Res fn.c.mf.name,
-      (secS src r efp).spills = true ∧ rg ∈ reserveRanges r fr := by
+  have h9 := s9_facts hS.s9
+  -- The function's reserve and slots are its record's; every function's are some record's.
+  have hres : ∀ rg ∈ E.Res fn.c.mf.name, rg ∈ reserveRanges r fr := by
     intro rg hrg
     rcases hRes with ⟨h, -⟩ | ⟨h, -⟩
-    · rw [hname, h, resTable_get U] at hrg
-      refine ⟨spills_of_mem U.memP fun h0 => ?_, hrg⟩
-      have h0' : fr.reserves = [] := h0
-      simp [reserveRanges, h0'] at hrg
-    · rw [h] at hrg
-      cases hrg
-  have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) := by
-    refine ⟨fun rg hrg => ?_, fun hne => ?_⟩
-    · obtain ⟨hsp, hrg'⟩ := hres rg hrg
-      obtain ⟨h60, hh, -⟩ := (s9_facts hS.s9 hsp).2 _ U.memP rg hrg'
-      exact ⟨h60, hh⟩
-    · obtain ⟨rg, hrg⟩ := List.exists_mem_of_ne_nil _ hne
-      exact (hres rg hrg).1
+    · rwa [hname, h, resTable_get U] at hrg
+    · rw [h] at hrg; cases hrg
+  have hsl : ∀ x ∈ E.Slots fn.c.mf.name, x ∈ fr.slots := by
+    intro x hx
+    rcases hRes with ⟨-, h⟩ | ⟨-, h⟩
+    · rwa [hname, h, slotTable_get U] at hx
+    · rw [h] at hx; cases hx
+  have hresA : ∀ n, ∀ rg ∈ E.Res n, ∃ kf ∈ secP src r, rg ∈ reserveRanges r kf.2.2 := by
+    intro n rg hrg
+    rcases hRes with ⟨h, -⟩ | ⟨h, -⟩
+    · rw [h] at hrg; exact resTable_mem hrg
+    · rw [h] at hrg; cases hrg
+  have hslA : ∀ n, ∀ x ∈ E.Slots n, ∃ kf ∈ secP src r, x ∈ kf.2.2.slots := by
+    intro n x hx
+    rcases hRes with ⟨-, h⟩ | ⟨-, h⟩
+    · rw [h] at hx; exact slotTable_mem hx
+    · rw [h] at hx; cases hx
+  -- With a slot, the section has fixed slots: no site starts below `64`, and the footprint has the
+  -- slots and the scratch bytes.
+  have hfs : ∀ x ∈ E.Slots fn.c.mf.name, r.fixedSlots = true := fun x hx =>
+    h9.2.1 _ U.memP (List.ne_nil_of_mem (hsl x hx))
+  have hx64 : ∀ x ∈ E.Slots fn.c.mf.name, x + 32 ≤ 0x40 := fun x hx => by
+    rcases h9.1 _ U.memP x (hsl x hx) with rfl | rfl <;> norm_num
+  have hsite : ∀ x ∈ E.Slots fn.c.mf.name, ∀ rr ∈ ownRanges ((secX src r).rangesAt fn.k) fn.f ++
+      fixedRanges fr ((secX src r).rangesAt fn.k) fn.f ++
+      heapRanges fr ((secX src r).rangesAt fn.k) fn.f ++ termRanges fr fn.f,
+      Disj (x, x + 32) rr := by
+    intro x hx rr hrr
+    have h1 := h9.2.2.2.1 (hfs x hx) _ U.memP rr hrr
+    have h2 := hx64 x hx
+    unfold Disj
+    rcases h1 with h1 | h1
+    · exact Or.inr (Or.inl h1)
+    · exact Or.inr (Or.inr (Or.inl (by simp only; omega)))
+  have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name) := by
+    refine ⟨fun rg hrg => ?_, hx64⟩
+    obtain ⟨hlo, hh, -⟩ := h9.2.2.2.2 _ U.memP rg (hres rg hrg)
+    exact ⟨hlo, hh⟩
   -- Each range of the reserve misses the function's own ranges, fixed blocks, heap region and
   -- terminal buffers (rule S9).
   have hR9 : ∀ rg ∈ E.Res fn.c.mf.name, ∀ rr ∈ ownRanges ((secX src r).rangesAt fn.k) fn.f ++
       fixedRanges fr ((secX src r).rangesAt fn.k) fn.f ++
       heapRanges fr ((secX src r).rangesAt fn.k) fn.f ++ termRanges fr fn.f, Disj rg rr := by
     intro rg hrg rr hrr
-    obtain ⟨hsp, hrg'⟩ := hres rg hrg
     exact (disjoint_iff _ _).mp (List.all_eq_true.mp
-      ((s9_facts hS.s9 hsp).2 _ U.memP rg hrg').2.2 rr hrr)
+      (h9.2.2.2.2 _ U.memP rg (hres rg hrg)).2.2 rr hrr)
+  -- A section with `evm_return_code` has no reserve and no slot.
+  have hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l →
+      ∀ n, E.Res n = [] ∧ E.Slots n = [] := by
+    intro b hb o l ht n
+    have hn := nil_of_returnCode hS.s9 U.memP hb ht n
+    rcases hRes with ⟨h1, h2⟩ | ⟨h1, h2⟩
+    · rw [h1, h2]; exact hn
+    · rw [h1, h2]; exact ⟨rfl, rfl⟩
+  -- The stores of the word terminators lie in the footprint's scratch ranges, or no word below
+  -- `0x40` is protected.
+  have hstores : StoresOk E fn := by
+    intro b hb mb ms cs hp s hs ds a v he
+    by_cases hfx : r.fixedSlots = true
+    · left
+      obtain ⟨mb₀, mblk₀, tbk, ms₀, cs₀, dss, tblk, -, hpos, htb, -, htblk, hto, -⟩ := U.walkOk hb
+      rw [hpos] at hp
+      simp only [Option.some.injEq, Prod.mk.injEq] at hp
+      obtain ⟨-, rfl, -⟩ := hp
+      have hsc := (fpOk_get hS.fp U.memP).2.2.2.2.2.2 hfx
+      rw [U.hfpf]
+      rcases termOk_stores hto s hs ds a v he with ⟨⟨s', wd, ht⟩, hlt⟩ | ⟨⟨wd, ht⟩, hlt⟩
+      · exact ⟨(0, 36),
+          hsc _ (List.mem_append_right _ (List.mem_filterMap.mpr ⟨b, hb, by simp [ht]⟩)),
+          by simp, by simpa using hlt⟩
+      · refine ⟨(0, 32), hsc _ (List.mem_append_right _ (List.mem_filterMap.mpr ⟨b, hb, ?_⟩)),
+          by simp, by simpa using hlt⟩
+        rcases ht with ht | ht <;> simp [ht]
+    · right
+      intro n
+      refine ⟨?_, fun rg hrg => ?_⟩
+      · rcases hE : E.Slots n with _ | ⟨x, xs⟩
+        · rfl
+        · obtain ⟨kf, hkf, hx⟩ := hslA n x (by rw [hE]; exact List.mem_cons_self)
+          exact absurd (h9.2.1 kf hkf (List.ne_nil_of_mem hx)) hfx
+      · obtain ⟨kf, hkf, hrg'⟩ := hresA n rg hrg
+        rcases (h9.2.2.2.2 kf hkf rg hrg').1 with h1 | ⟨-, h1⟩ <;> omega
   refine ⟨U.hname hS.hints, U.hsrc, fun b hb => U.blk hb, fun b hb => U.walks hb, U.entryObl E.I,
-    U.phiObl hS E.I, U.stmtOblSp hc hcd hcM hRs hSl (fun rg hrg t ht => hR9 rg hrg t
-      (List.mem_append_right _ ht)) fun kg fg hkg => by rw [hFP]; exact mkFn_fp hc hkg,
-    U.termObl hS E.I E.c, ?_, U.fixEntry, U.fixStep E.I, U.fixEdge E.I, hRs, hSl, ?_, ?_, U.bumpsEq,
-    U.freshHeap, U.freshEdge hS⟩
+    U.phiObl hS E.I, U.stmtOblSp hc hcd hcM hRs hrc hstores (fun rg hrg t ht => hR9 rg hrg t
+      (List.mem_append_right _ ht)) (fun x hx t ht => hsite x hx t (List.mem_append_right _ ht))
+      fun kg fg hkg => by rw [hFP]; exact mkFn_fp hc hkg,
+    U.termObl hS E.I E.c, ?_, U.fixEntry, U.fixStep E.I, U.fixEdge E.I, hstores, hRs, ?_, ?_, ?_,
+    ?_, U.bumpsEq, U.freshHeap, U.freshEdge hS⟩
   · intro b hb mb ms cs hp mblk hmblk
     rcases U.termShape b hb mb ms cs hp mblk hmblk with h | h | ⟨⟨o, l, ht⟩, h⟩
     · exact Or.inl h
     · exact Or.inr (Or.inl h)
-    · exact Or.inr (Or.inr ⟨spills_false_of_returnCode hS.s9 U.memP hb ht, h⟩)
+    · exact Or.inr (Or.inr ⟨hrc b hb o l ht, h⟩)
   · intro rg hrg
     rw [U.hfpf]
-    exact (fpOk_get hS.fp U.memP).2.2.1 rg (hres rg hrg).2
+    exact (fpOk_get hS.fp U.memP).2.2.1 rg (hres rg hrg)
+  · intro x hx
+    rw [U.hfpf]
+    exact (fpOk_get hS.fp U.memP).2.2.2.2.2.2 (hfs x hx) _
+      (List.mem_append_left _ (List.mem_map_of_mem (hsl x hx)))
   · intro s rr hf
     rw [U.hR] at hf
-    have hsite := rangesOf_sites (by rwa [rangesAt_eq U.memP] at hf)
-    have hmem := mem_ranges (fr := fr) hsite hf
+    have hsite' := rangesOf_sites (by rwa [rangesAt_eq U.memP] at hf)
+    have hmem := mem_ranges (fr := fr) hsite' hf
     refine ⟨?_, fun rg hrg => ?_⟩
     · rw [U.hfpf]
       have h := fpOk_get hS.fp U.memP
@@ -160,6 +221,14 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
       · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hm))
       · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hm))
       · exact List.mem_append_left _ (List.mem_append_right _ hm)
+  · intro s rr hf x hx
+    rw [U.hR] at hf
+    have hsite' := rangesOf_sites (by rwa [rangesAt_eq U.memP] at hf)
+    refine hsite x hx rr ?_
+    rcases mem_ranges (fr := fr) hsite' hf with hm | hm | hm
+    · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hm))
+    · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hm))
+    · exact List.mem_append_left _ (List.mem_append_right _ hm)
 
 /-- The memory after the entry free-pointer store. -/
 def entryMem (efp : Option Nat) (m : ByteArray) : ByteArray :=
@@ -242,7 +311,7 @@ theorem place_lower_sound_spills {src : HSection} {low : Module} {efp : Option N
   have hen : fnE.f.name = entry := by rw [hfE, hname, hentry]
   obtain ⟨fo, hex, hfo⟩ := callPSp_execSp (E := E) rfl hall hFP hrun kE fnE hmk hen [] _ _ hinv
     ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil,
-      fun _ h => absurd h List.not_mem_nil, fun h => absurd rfl h⟩ hArg hfr
+      fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩ hArg hfr
   rw [hentry] at hex
   rcases hfo with ⟨o, rfl, hx⟩ | ⟨_, _, _, _, _, heq, _⟩
   · refine ⟨o, hex, ?_⟩

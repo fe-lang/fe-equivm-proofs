@@ -458,18 +458,6 @@ theorem ExecSpBody.append_err {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : L
     .call hi ha hws hdis hg hb hs hsl (ExecSpBody.append_err h _ _ ho)
   | .callExit hi ha hws hdis hg => fun _ _ ho => by cases ho; exact .callExit hi ha hws hdis hg
 
-/-- A derivation after a havoc (of the reserve where no slot havoc may come) is one after a front
-    slot havoc where one may come, which the statement before it or its block's start takes. -/
-theorem ExecSpBody.front {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {sl : Bool}
-    {env : Env} {ss : List Stmt} {w wi : World} {out : Except (Exit World) (Env × World)}
-    (hv : SlotHavoc E f inh w wi) (hvr : sl = false → Havoc (E.Res f) inh w wi)
-    (D : ExecSpBody E Cl f inh sl env ss wi out) :
-    ∃ w₀, SlotHavoc E f inh w w₀ ∧ (sl = false → w₀ = w) ∧
-      ExecSpBody E Cl f inh sl env ss w₀ out := by
-  cases sl
-  · exact ⟨w, Havoc.refl _ _ _, fun _ => rfl, .havoc (hvr rfl) D⟩
-  · exact ⟨wi, hv, (fun h => nomatch h), D⟩
-
 /-- A derivation over statements that ends `ok` takes a slot havoc at its end where one may follow
     its last statement. -/
 theorem ExecSpBody.slot_end {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat} {sl : Bool}
