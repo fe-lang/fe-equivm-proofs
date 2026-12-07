@@ -1,4 +1,5 @@
 import Fe.Sonatina.Steps.Wf
+import Fe.Sonatina.Steps.SlotWrite
 
 /-!
 # `coalesce_copies` (design §4.10, review H-6)
@@ -161,7 +162,11 @@ def runOk (win : List Stmt) (mc : Stmt) : Bool :=
       -- snapshot, or constant ranges in bounds and disjoint in `Nat`
       (loadsFirst win ||
          (sb.1.isNone && db.1.isNone && decide (sb.2 + L ≤ W256) && decide (db.2 + L ≤ W256) &&
-           (decide (sb.2 + L ≤ db.2) || decide (db.2 + L ≤ sb.2))))
+           (decide (sb.2 + L ≤ db.2) || decide (db.2 + L ≤ sb.2)))) &&
+      -- a store at an immediate address below `64` only if the copy writes at one: the fixed spill
+      -- slots there hold IR data from such a write to the end of the block (`Stmt.slotWrite`),
+      -- which is syntactic, where `X.norm` sees through arithmetic (`Steps/NOTES.md`)
+      (!win.any Stmt.slotWrite || mc.slotWrite)
   | _, _, _ => false
 
 /-- `kept` is a subsequence of `win`'s arithmetic, and the window's other statements have no

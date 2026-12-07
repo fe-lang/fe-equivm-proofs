@@ -490,6 +490,20 @@ write("kc_unreach_any.json", unr(["evm_sstore 0.i256 1.i256", RET], [6, 7]))
 write("kc_bad_unreach_term.json", unr(["evm_mcopy v1 v0 64.i256", "return 1.i256"], [6, 7]))
 write("kc_bad_unreach_used.json", unr(["evm_mstore 0.i256 v3", RET], [6, 7]))
 write("kc_bad_reach_any.json", unr(["evm_sstore 0.i256 1.i256", RET], [6, 7], b0="jump block1"))
+# Fixed spill slots (`Stmt.slotWrite`): a window with a store at an immediate address below 64 only
+# if the copy's destination is one too.  Accepted: both addresses immediate (0 and 32); the first
+# through an add (to 512) and none below 64.  Rejected: the first through an add (to 0) and the
+# second the immediate 32, which the check accepted before.
+slot_imm = ["v1.i256 = evm_mload 256.i256", "v2.i256 = evm_mload 288.i256",
+            "evm_mstore 0.i256 v1", "evm_mstore 32.i256 v2"]
+write("kc_slot_imm.json", kc(run_in(slot_imm), run_out(["evm_mcopy 0.i256 256.i256 64.i256"], [3, 4])))
+def slot_add(lo):
+    add = f"v3.i256 = add {lo}.i256 0.i256"
+    lines = ["v1.i256 = evm_mload 256.i256", "v2.i256 = evm_mload 288.i256", add,
+             "evm_mstore v3 v1", f"evm_mstore {lo + 32}.i256 v2"]
+    return kc(run_in(lines), [(0, [add, "evm_mcopy v3 256.i256 64.i256", RET], [2, 4, 5])])
+write("kc_slot_high.json", slot_add(512))
+write("kc_bad_slot_mixed.json", slot_add(0))
 
 # lower_switches.  `ls_real.json` and `ls_real_phi.json` are real records (corpus v6, the 265:
 # `abi_dynamic_payload` BytesViewBounds and `enum_state_machine` Order, runtime sections), cut to

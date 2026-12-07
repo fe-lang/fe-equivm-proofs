@@ -223,6 +223,9 @@ machine_steps_file kc_unreach_any "Fe/Sonatina/Steps/Tests/kc_unreach_any.json"
 machine_steps_file kc_bad_unreach_term "Fe/Sonatina/Steps/Tests/kc_bad_unreach_term.json"
 machine_steps_file kc_bad_unreach_used "Fe/Sonatina/Steps/Tests/kc_bad_unreach_used.json"
 machine_steps_file kc_bad_reach_any "Fe/Sonatina/Steps/Tests/kc_bad_reach_any.json"
+machine_steps_file kc_slot_imm "Fe/Sonatina/Steps/Tests/kc_slot_imm.json"
+machine_steps_file kc_slot_high "Fe/Sonatina/Steps/Tests/kc_slot_high.json"
+machine_steps_file kc_bad_slot_mixed "Fe/Sonatina/Steps/Tests/kc_bad_slot_mixed.json"
 
 abbrev KC := validateWith [.coalesceCopies] []
 
@@ -274,6 +277,14 @@ example : KC kc_unreach_any (replay kc_unreach_any) = true := by decide +kernel
 example : KC kc_bad_unreach_term (replay kc_bad_unreach_term) = false := by decide +kernel
 example : KC kc_bad_unreach_used (replay kc_bad_unreach_used) = false := by decide +kernel
 example : KC kc_bad_reach_any (replay kc_bad_reach_any) = false := by decide +kernel
+
+/-- Fixed spill slots (`Stmt.slotWrite`, `NOTES.md`): a window with a store at an immediate address
+below `64` only if the copy's destination is one too.  Accepted: both addresses immediate (0 and
+32); the first through an `add` (to 512) and none below `64`.  Rejected: the first through an `add`
+(to 0) and the second the immediate 32, which the check accepted before. -/
+example : KC kc_slot_imm (replay kc_slot_imm) = true := by decide +kernel
+example : KC kc_slot_high (replay kc_slot_high) = true := by decide +kernel
+example : KC kc_bad_slot_mixed (replay kc_bad_slot_mixed) = false := by decide +kernel
 
 /-! ## `lower_switches` -/
 

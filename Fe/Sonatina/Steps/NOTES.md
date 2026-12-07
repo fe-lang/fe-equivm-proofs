@@ -437,6 +437,23 @@ unique (`ssa`).  (2) The snapshot test is `loadsFirst` (no load after the first 
 of "the last load's index is below the first store's"; with a load in the window (`n ≥ 2` is
 checked) the two agree.  The tests (`Tests.lean`, `kc_*`) are unchanged and pass.
 
+**Fixed spill slots (S9-S): a known limit, the one place an existing checker accepts less.**
+`ExecSp` (`SpillExec.lean`) lets a slot havoc change the fixed spill slots (words below `64`) after
+each statement of a block until one that writes memory at an immediate address below `64`
+(`Stmt.slotWrite`), from which the block's IR data there is kept (a word terminator's stores).
+`Stmt.slotWrite` is syntactic; `addrNorm` sees through arithmetic.  So in the pair
+`v3 = add 0 0; mstore v3 v1; mstore 32 v2` → `v3 = add 0 0; mcopy v3 256 64` (`kc_bad_slot_mixed`),
+which the check accepted before, the output's copy is no slot write: a slot havoc may follow it and
+change the word at 32, which the input, after its store at the immediate 32, keeps, and the
+simulation (output to input) fails.  `runOk` now refuses a window with a store at an immediate
+address below `64` unless the copy's destination (the first store's address) is one too:
+`!win.any Stmt.slotWrite || mc.slotWrite`.  That is a little more than the pair: it also refuses a
+first store at an immediate at or above `64` with a later one at an immediate below `64` (only by a
+wrap modulo `2 ^ 256`).  Tests: `kc_slot_imm` (both immediate), `kc_slot_high` (the first address
+through an `add`, none below `64`), accepted; `kc_bad_slot_mixed`, rejected.  On the whole corpus
+(v21) no `coalesce_copies` window has a store at an immediate below `64`, and the `MachineSteps`
+outputs are byte-identical before and after.
+
 ## `lower_switches` (design §4.9, review H-5 and M-4)
 
 What Sonatina does (`crates/codegen/src/isa/evm/machine/switch.rs` at `machine-steps-main`

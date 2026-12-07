@@ -756,6 +756,7 @@ structure WinFacts (X : KCtx) (win : List Stmt) (mc : Stmt) (bs bd : Option Nat)
   copy : ∃ sa ra da va, (win.filterMap asLoad)[0]? = some (sa, ra) ∧
     (win.filterMap asStore)[0]? = some (da, va) ∧
     mc = ⟨[], .evm .mcopy [da, sa, .imm 256 (32 * (win.filterMap asLoad).length)]⟩
+  slot : win.any Stmt.slotWrite = true → mc.slotWrite = true
 
 theorem atOff_spec {X : KCtx} {base : Option Nat × Nat} {i : Nat} {o : Operand}
     (h : X.atOff base i o = true) (hb : base.1 = none) (hlt : base.2 + 32 * i < W256) :
@@ -782,12 +783,13 @@ theorem runOk_spec {X : KCtx} {win : List Stmt} {mc : Stmt} (h : X.runOk win mc 
   · rename_i s r0 d v0 last hl hs _
     simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true,
       decide_eq_true_eq, beq_iff_eq, Option.isNone_iff_eq_none, ge_iff_le] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hshape, _⟩, _⟩, hnst⟩, hmc⟩, hlds⟩, hsts⟩, hlen⟩, hsnap⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hshape, _⟩, _⟩, hnst⟩, hmc⟩, hlds⟩, hsts⟩, hlen⟩, hsnap⟩, hslot⟩ := h
     refine ⟨(X.norm s).1, (X.norm d).1, (X.norm s).2, (X.norm d).2, fun st hst => ?_, hnst,
       fun i ld hi => ?_, fun i st hi => ?_, hlen,
       hsnap.imp_right fun ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ => ⟨h1, h2, h3, h4, h5⟩,
       ⟨s, r0, d, v0, by rw [← List.head?_eq_getElem?]; exact hl,
-        by rw [← List.head?_eq_getElem?]; exact hs, hmc⟩⟩
+        by rw [← List.head?_eq_getElem?]; exact hs, hmc⟩,
+      fun hw => by simpa [hw] using hslot⟩
     · rcases hshape st hst with (h | h) | h
       · exact Or.inl h
       · exact Or.inr (Or.inl h)
