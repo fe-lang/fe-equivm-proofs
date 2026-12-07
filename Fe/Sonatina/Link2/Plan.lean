@@ -1,0 +1,144 @@
+import Fe.IR.Program
+import Fe.Sonatina.Syntax
+
+/-!
+# Link 2's per-function plan (`s4/link2/POC-PLAN.md` §2.2)
+
+The record the compiler will write (C2) for each function of the handover module U: where each value and root of the
+normalized body it lowers lives in U, which U instructions carry each statement, and how its parameters carry the
+body's inputs.  Tip T2 writes these records by hand as Lean values for four functions; the reader (T1) fills the same
+type from the sidecar.  Everything here is a hint: the checker (`Link2/FuncSim.lean`) verifies every field it uses, and
+no soundness proof depends on a field being right.
+
+The fields are §2.2's.  One representation choice: `Origin.body` names the body by its `FuncId` in the program, the
+index `fe_program` gives the spec-ir key, because the loaded `Program` keeps no key table; the reader resolves the key.
+-/
+
+namespace Fe.Link2
+
+open Fe.IR
+
+/-- How a value of the specification is carried in U (`POC-PLAN` §3.1): given by the plan, checked against the value's
+    N type.  These are slice S1's classes; the plan's `agg` and `snap` (T4), `obj` and `memWord` (T5) come with their
+    templates. -/
+inductive Class where
+  /-- An integer, or a `bool` at width 1: its bit pattern, as an `i{bits}`. -/
+  | word (bits : Nat) (signed : Bool)
+  /-- Nothing: unit, a zero-sized type. -/
+  | erased
+  /-- A whole-slot place in contract state space `space`, carried as its slot word (an `i256`). -/
+  | stateRef (space : AddressSpace)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a U parameter carries (§2.2 `params[].input`): the body's argument `index`, or the caller's effect argument of
+    provider `provider`. -/
+inductive InputSrc where
+  | param (index : Nat)
+  | effect (provider : Nat)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- A U parameter: what it carries, and how. -/
+structure ParamRec where
+  input : InputSrc
+  cls : Class
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The entry functions the compiler synthesizes (§2.2 `origin.synthetic`, templates B1–B5, tip T3). -/
+inductive Synthetic where
+  | initRoot
+  | initAbi (userInit : Bool)
+  | runtimeRoot
+  | recvAbi (arm : Nat)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a U function lowers (§2.2 `origin`): a normalized body, with the class of each of its arguments and whether it
+    unwinds, or an entry function. -/
+inductive Origin where
+  | body (func : FuncId) (params : List Class) (unwinds : Bool)
+  | synthetic (kind : Synthetic)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a U helper block is (§2.2 `helpers`): a panic with its code, or a revert with no data. -/
+inductive Helper where
+  | panic (code : Nat)
+  | emptyRevert
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Where U holds an N value (§2.2 `values[].u`): the U value `vk`, an immediate, or nothing. -/
+inductive ValSrc where
+  | value (k : Nat)
+  | imm (bits word : Nat)
+  | erased
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Where U holds an N root (§2.2 `roots[].u`): the U parameter value `vk` (a whole-slot place in state space, as its
+    slot word), a local slot promoted to SSA, the object the prologue allocates as U value `vk`, or nothing. -/
+inductive RootSrc where
+  | param (k : Nat)
+  | ssa
+  | obj (k : Nat)
+  | erased
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a U phi carries (§2.2 `phis[].n`): an N block's parameter, or a promoted slot's value. -/
+inductive PhiSrc where
+  | blockParam (block param : Nat)
+  | slot (root : Nat)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- U instructions `start ≤ i < stop` of U block `block`. -/
+structure URange where
+  block : Nat
+  start : Nat
+  stop : Nat
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The plan of one U function (§2.2). -/
+structure FnRec where
+  /-- The U function. -/
+  symbol : String
+  origin : Origin
+  /-- Per U parameter, in order. -/
+  params : List ParamRec
+  /-- The class of the returned value. -/
+  ret : Class
+  /-- U block 0: the objects allocated for slot roots, as (root, U value). -/
+  prologue : List (Nat × Nat)
+  /-- Per N block, the chain of U blocks that carries it. -/
+  blocks : List (Nat × List Nat)
+  helpers : List (Nat × Helper)
+  values : List (Nat × ValSrc)
+  roots : List (Nat × RootSrc)
+  /-- Per N statement (by its id), the U instructions that carry it. -/
+  stmts : List (Nat × List URange)
+  /-- Per U phi (U block, index), what it carries. -/
+  phis : List ((Nat × Nat) × PhiSrc)
+  deriving Repr, DecidableEq, Inhabited
+
+namespace FnRec
+
+/-- Where U holds the N value `v`: an operand, or nothing (erased, or not recorded). -/
+def val (r : FnRec) (v : ValueId) : Option Fe.Sonatina.Operand :=
+  match r.values.lookup v with
+  | some (.value k) => some (.var k)
+  | some (.imm bits word) => some (.imm bits word)
+  | _ => none
+
+/-- Where U holds the N root `k`. -/
+def root (r : FnRec) (k : RootId) : Option RootSrc := r.roots.lookup k
+
+/-- The body the function lowers, if it lowers one. -/
+def func? (r : FnRec) : Option FuncId :=
+  match r.origin with
+  | .body f _ _ => some f
+  | .synthetic _ => none
+
+/-- The number of the body's arguments (an erased one included). -/
+def arity (r : FnRec) : Nat :=
+  match r.origin with
+  | .body _ ps _ => ps.length
+  | .synthetic _ => 0
+
+end FnRec
+
+end Fe.Link2
