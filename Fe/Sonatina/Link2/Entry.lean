@@ -1,0 +1,554 @@
+import Fe.Sonatina.Link2.Templates
+
+/-!
+# Template A7: a body's entry (`s4/link2/POC-PLAN.md` §3.4, tip T2b)
+
+The frame `enter` makes for a call of a normalized body, against the H environment its U function's parameters bind:
+each `param index → value v` input of the body is the U parameter the plan says carries argument `index` (or nothing,
+for an erased value), and each root is a provider root held by the U parameter that carries the caller's effect
+argument of its provider, as a whole-slot place in the root's space (`entryOk`).  `enter_sound`: from arguments related
+to the U values (`ArgsRel`), `enter` makes, with no host operation and no cell, a frame at the body's entry block that
+`Inv` relates to the parameters' environment, the inputs' values defined and the parameters bound.
+-/
+
+namespace Fe.Link2
+
+open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
+open Fe.Sonatina.H (HEnv bindVals evalOp)
+
+/-! ## Monadic folds that do nothing but compute -/
+
+theorem list_mapM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = pure (g x)) → l.mapM f = pure (l.map g)
+  | [], _ => by simp
+  | x :: l, h => by
+    rw [List.mapM_cons, h x List.mem_cons_self, list_mapM_of (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+    simp
+
+theorem array_mapM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → β}
+    {xs : Array α} (h : ∀ x ∈ xs, f x = pure (g x)) : xs.mapM f = pure (xs.map g) := by
+  obtain ⟨l⟩ := xs
+  rw [Array.mapM_eq_mapM_toList, list_mapM_of (fun x hx => h x (by simpa using hx))]
+  simp
+
+theorem list_foldlM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : β → α → m β}
+    {g : β → α → β} {Q : β → Prop} :
+    ∀ {l : List α} {b : β}, (∀ x ∈ l, ∀ b, Q b → f b x = pure (g b x) ∧ Q (g b x)) → Q b →
+      l.foldlM f b = pure (l.foldl g b)
+  | [], _, _, _ => rfl
+  | x :: l, b, h, hq => by
+    obtain ⟨he, hq'⟩ := h x List.mem_cons_self b hq
+    rw [List.foldlM_cons, he, pure_bind,
+      list_foldlM_of (fun y hy b' hb' => h y (List.mem_cons_of_mem _ hy) b' hb') hq']
+    rfl
+
+/-! ## The check -/
+
+/-- The effect argument of provider `q`. -/
+def effectOf (effects : Array (Nat × Ref)) (q : Nat) : Option Ref := (effects.find? (·.1 == q)).map (·.2)
+
+/-- U holds the value `v` of class `c`, argument `index`, as the U parameter that carries that argument, or nowhere
+    if it is erased. -/
+def argHeld (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (index : Nat) (v : ValueId) (c : Class) : Bool :=
+  (c == .erased && valIs r v none) || (List.range params.length).any fun j =>
+    match params[j]? with
+    | some (k, _) => r.params[j]? == some ⟨.param index, c⟩ && valIs r v (some (.var k))
+    | none => false
+
+/-- An input of the body: argument `index` (no session copy) taken as a value of a class, held as the plan says. -/
+def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (input : Input) : Bool :=
+  match input.input, input.target with
+  | .param index _ sc, .value v =>
+    !sc && decide (v < b.values.size) && decide (index < r.arity) &&
+      match valClass P b v with
+      | some c => argHeld r params index v c
+      | none => false
+  | _, _ => false
+
+/-- A root of the body: a provider root, of a `uses` parameter or a contract field, held by the U parameter that carries
+    the caller's effect argument of its provider, as a whole-slot place in the root's space. -/
+def rootOk (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (k : RootId) (info : RootInfo) : Bool :=
+  match info.kind, r.root k with
+  | .provider bd, some (.param p) =>
+    (match bd.source with
+      | .usesParam _ | .contractField _ => true
+      | .rootProvider => false) &&
+    (List.range params.length).any fun j =>
+      params[j]?.map (·.1) == some p && r.params[j]? == some ⟨.effect bd.provider, .stateRef info.space⟩
+  | _, _ => false
+
+/-- A7: the body against its U function's parameters `params`: as many arguments as the plan's origin, one plan
+    parameter per U parameter, the U parameters distinct, every root and input as above, no drop flag updated, and every
+    root the plan names held by a U parameter. -/
+def entryOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Bool :=
+  b.paramCount == r.arity && r.params.length == params.length && decide (params.map (·.1)).Nodup &&
+    b.drops.all (·.updates.isEmpty) &&
+    (List.range b.roots.size).all (fun k => match b.roots[k]? with
+      | some info => rootOk r params k info
+      | none => false) &&
+    b.inputs.all (inputOk P b r params) &&
+    r.roots.all fun (_, src) => match src with
+      | .param p => (params.map (·.1)).contains p
+      | _ => true
+
+/-- The N values the inputs define. -/
+def inputTargets (b : Body) : List ValueId :=
+  b.inputs.toList.filterMap fun input => match input.target with
+    | .value v => some v
+    | .root _ => none
+
+/-! ## The frame `enter` makes -/
+
+/-- Where a provider root is: its provider's effect argument. -/
+def rootRefOf (effects : Array (Nat × Ref)) (info : RootInfo) : Option Ref :=
+  match info.kind with
+  | .provider bd => effectOf effects bd.provider
+  | _ => none
+
+/-- The frame of a call of `func`, before its inputs. -/
+def frame0 (func : FuncId) (b : Body) (effects : Array (Nat × Ref)) : Frame :=
+  { func, body := b, block := b.entry, stmt := 0, env := Array.replicate b.values.size none,
+    roots := b.roots.map (rootRefOf effects), borrows := #[], pending := none, sessions := #[],
+    flags := (b.drops.map (·.flags)).getD #[] }
+
+/-- The frame after an input: argument `index` defines value `v`. -/
+def stepInput (args : Array Value) (fr : Frame) (input : Input) : Frame :=
+  match input.input, input.target with
+  | .param index _ _, .value v => fr.setVal v (args[index]?.getD default)
+  | _, _ => fr
+
+theorem noFlags_of {b : Body} (h : b.drops.all (·.updates.isEmpty) = true) : NoFlags b := by
+  intro d hd
+  rw [hd] at h
+  simpa using h
+
+/-- A value of a class is no access: `materialize` keeps it. -/
+theorem materialize_of {P : Program} {ty : TypeId} {c : Class} {x : Value} (h : classOf P ty = some c) :
+    (materialize P ty x : InterpM Env World Value) = pure x := by
+  unfold classOf at h
+  cases hi : P.types[ty]? with
+  | none => rw [hi] at h; cases h
+  | some info =>
+    rw [hi] at h
+    simp only at h
+    cases hkd : info.kind <;> simp [hkd] at h <;> simp [materialize, typeInfo, hi, hkd]
+
+/-- The bound value of the `j`-th of distinct parameters. -/
+theorem bindVals_get {structs : List (String × List Fe.Sonatina.Ty)} {params : List (Nat × Fe.Sonatina.Ty)}
+    {vs : List Fe.Sonatina.H.Val} {env : HEnv} (hp : bindVals structs {} params vs = some env)
+    (hnd : (params.map (·.1)).Nodup) {j k : Nat} {ty : Fe.Sonatina.Ty} {x : Fe.Sonatina.H.Val}
+    (hj : params[j]? = some (k, ty)) (hx : vs[j]? = some x) : env[k]? = some x := by
+  unfold bindVals at hp
+  split at hp
+  · next hc =>
+    cases hp
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    have hlen := hc.1
+    -- the pair `((k, ty), x)` of the zip, whose key no later pair has
+    suffices ∀ (L : List ((Nat × Fe.Sonatina.Ty) × Fe.Sonatina.H.Val)) (e : HEnv),
+        (L.map (·.1.1)).Nodup → ((k, ty), x) ∈ L →
+        (L.foldl (fun env (d, v) => env.insert d.1 v) e)[k]? = some x by
+      apply this
+      · have hz : (params.zip vs).map Prod.fst = params := List.map_fst_zip (by omega)
+        rw [show (fun x : (Nat × Fe.Sonatina.Ty) × Fe.Sonatina.H.Val => x.1.1) = Prod.fst ∘ Prod.fst from rfl,
+          ← List.map_map, hz]
+        exact hnd
+      · exact List.mem_iff_getElem?.mpr ⟨j, by simp [List.getElem?_zip_eq_some, hj, hx]⟩
+    intro L
+    induction L with
+    | nil => intro _ _ h; cases h
+    | cons p L ih =>
+      intro e hnd' hm
+      simp only [List.map_cons, List.nodup_cons] at hnd'
+      simp only [List.foldl_cons]
+      rcases List.mem_cons.mp hm with rfl | hm
+      · -- the key is not in the rest: the rest leaves it
+        have keep : ∀ (L' : List ((Nat × Fe.Sonatina.Ty) × Fe.Sonatina.H.Val)) (e' : HEnv),
+            k ∉ L'.map (·.1.1) → (L'.foldl (fun env (d, v) => env.insert d.1 v) e')[k]? = e'[k]? := by
+          intro L'
+          induction L' with
+          | nil => intro _ _; rfl
+          | cons q L' ih' =>
+            intro e' hk
+            simp only [List.map_cons, List.mem_cons, not_or] at hk
+            simp only [List.foldl_cons]
+            rw [ih' _ hk.2, insert_ne (Ne.symm hk.1)]
+        rw [keep _ _ hnd'.1]
+        exact Std.TreeMap.getElem?_insert_self
+      · exact ih _ hnd'.2 hm
+  · cases hp
+
+/-- An input `entryOk` accepts: argument `index` taken as value `v`, of a class. -/
+theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {input : Input}
+    (h : inputOk P b r params input = true) :
+    ∃ index sp v c, input = ⟨.param index sp false, .value v⟩ ∧ v < b.values.size ∧ index < r.arity ∧
+      valClass P b v = some c ∧ argHeld r params index v c = true := by
+  obtain ⟨inp, tgt⟩ := input
+  cases inp with
+  | effect => cases tgt <;> simp [inputOk] at h
+  | param index sp sc =>
+    cases tgt with
+    | root => simp [inputOk] at h
+    | value v =>
+      simp only [inputOk, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+      obtain ⟨⟨⟨hsc, hv⟩, hi⟩, hc⟩ := h
+      subst hsc
+      split at hc
+      · next c hcl => exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc⟩
+      · cases hc
+
+theorem mem_of_lookup {β : Type} {l : List (Nat × β)} {k : Nat} {x : β} (h : l.lookup k = some x) : (k, x) ∈ l := by
+  induction l with
+  | nil => simp at h
+  | cons p l ih =>
+    obtain ⟨k', x'⟩ := p
+    simp only [List.lookup_cons] at h
+    split at h
+    · next he =>
+      cases h
+      simp only [beq_iff_eq] at he
+      subst he
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+/-- The checks of `entryOk`, as propositions. -/
+structure EntryFacts (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Prop where
+  arity : b.paramCount = r.arity
+  plen : r.params.length = params.length
+  nodup : (params.map (·.1)).Nodup
+  flags : NoFlags b
+  roots : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → rootOk r params k info = true
+  inputs : ∀ input ∈ b.inputs.toList, inputOk P b r params input = true
+  rootsIn : ∀ (k p : Nat), r.root k = some (.param p) → p ∈ params.map (·.1)
+
+theorem entryFacts {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)}
+    (h : entryOk P b r params = true) : EntryFacts P b r params := by
+  simp only [entryOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true, List.mem_range,
+    Array.all_eq_true_iff_forall_mem] at h
+  obtain ⟨⟨⟨⟨⟨⟨ha, hl⟩, hnd⟩, hf⟩, hroots⟩, hinp⟩, hrin⟩ := h
+  refine ⟨ha, hl, hnd, noFlags_of hf, ?_, fun x hx => hinp x (by simpa using hx), ?_⟩
+  · intro k info hk
+    have hlt : k < b.roots.size := by
+      rcases Nat.lt_or_ge k b.roots.size with h | h
+      · exact h
+      · simp [Array.getElem?_eq_none h] at hk
+    have := hroots k hlt
+    rw [hk] at this
+    exact this
+  · intro k p hk
+    have hm : (k, RootSrc.param p) ∈ r.roots := by
+      unfold FnRec.root at hk
+      exact mem_of_lookup hk
+    have := hrin _ hm
+    simpa using this
+
+/-- `enter` of a body `entryOk` accepts, on arguments `ArgsRel` relates to U values: no host operation, no cell, the
+    frame `frame0` with its inputs defined. -/
+theorem enter_eq {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {func : Func} {owner : Owner}
+    {proj dimpl : Bool} {res : TypeId} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {W : W}
+    {s : InterpState} {args : Array Value} {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val}
+    (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
+    (he : EntryFacts P b r params) (ha : ArgsRel W s r args effects vs) :
+    (enter P host fid args effects : InterpM Env World Frame) =
+      pure (b.inputs.toList.foldl (stepInput args) (frame0 fid b effects)) := by
+  have hpc : b.paramCount = args.size := he.arity.trans ha.1.symm
+  have hroots : ∀ info ∈ b.roots, ∃ bd ref, info.kind = .provider bd ∧
+      (bd.source matches .usesParam _ | .contractField _) ∧ effectOf effects bd.provider = some ref := by
+    intro info hin
+    obtain ⟨k, hk', rfl⟩ := Array.getElem_of_mem hin
+    have hro := he.roots k _ (Array.getElem?_eq_getElem hk')
+    unfold rootOk at hro
+    split at hro
+    · next bd p hkind hrk =>
+      simp only [Bool.and_eq_true, List.any_eq_true, List.mem_range, beq_iff_eq] at hro
+      obtain ⟨hsrc, j, hj, hpj, hrj⟩ := hro
+      obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x := by
+        have : j < vs.length := by rw [ha.2.1, he.plen]; exact hj
+        exact ⟨_, List.getElem?_eq_getElem this⟩
+      have hin := ha.2.2 j _ x hrj hx
+      simp only [InputRel] at hin
+      obtain ⟨ref, href, -⟩ := hin
+      refine ⟨bd, ref, hkind, ?_, href⟩
+      revert hsrc
+      cases bd.source <;> simp
+    · cases hro
+  unfold enter
+  simp only [hf, expectSome_some, pure_bind, hk, hpc, bne_self_eq_false, Bool.false_eq_true, ite_false]
+  rw [array_mapM_of (g := rootRefOf effects)]
+  · simp only [pure_bind]
+    have hfl : ∀ fr : Frame, fr.body = b → (fr.applyFlags (.blockStart b.entry) : InterpM Env World Frame) = pure fr :=
+      fun fr hb => applyFlags_eq (hb ▸ he.flags) _
+    rw [hfl _ rfl, pure_bind, ← Array.foldlM_toList]
+    refine list_foldlM_of (Q := fun fr => fr.body = b ∧ fr.env.size = b.values.size) ?_ ⟨rfl, by simp⟩
+    intro input hin fr hq
+    obtain ⟨index, sp, v, c, rfl, hv, hi, hcl, -⟩ := inputOk_cases (he.inputs input hin)
+    obtain ⟨info, hinfo⟩ : ∃ info, b.values[v]? = some info := ⟨_, Array.getElem?_eq_getElem hv⟩
+    have hcls : classOf P info.ty = some c := by
+      simp only [valClass, hinfo, Option.bind_some] at hcl
+      exact hcl
+    obtain ⟨a, harg⟩ : ∃ a, args[index]? = some a :=
+      ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hi)⟩
+    have hv' : v < fr.env.size := hq.2 ▸ hv
+    refine ⟨?_, ?_⟩
+    · simp only [Frame.valueTy, hq.1, hinfo, expectSome_some, map_pure, pure_bind, harg]
+      split
+      all_goals
+        first
+          | contradiction
+          | simp only [pure_bind, materialize_of hcls, define_eq hv', stepInput, harg, Option.getD_some]
+    · simp only [stepInput, harg, Option.getD_some, setVal_body, setVal_env_size]
+      exact hq
+  · intro info hin
+    obtain ⟨bd, ref, hkind, hsrc, href⟩ := hroots info hin
+    simp only [hkind, rootRefOf, href]
+    split at hsrc
+    · next hs => simp only [hs, effectOf] at href ⊢; simp [href]
+    · next hs => simp only [hs, effectOf] at href ⊢; simp [href]
+    · simp at hsrc
+
+/-! ## The inputs' frame -/
+
+section Inputs
+
+variable {args : Array Value}
+
+theorem stepInput_fields (fr : Frame) (input : Input) :
+    (stepInput args fr input).body = fr.body ∧ (stepInput args fr input).block = fr.block ∧
+      (stepInput args fr input).stmt = fr.stmt ∧ (stepInput args fr input).work = fr.work ∧
+      (stepInput args fr input).pending = fr.pending ∧ (stepInput args fr input).borrows = fr.borrows ∧
+      (stepInput args fr input).sessions = fr.sessions ∧ (stepInput args fr input).env.size = fr.env.size := by
+  unfold stepInput
+  split <;> simp
+
+theorem foldl_fields : ∀ (L : List Input) (fr : Frame),
+    (L.foldl (stepInput args) fr).body = fr.body ∧ (L.foldl (stepInput args) fr).block = fr.block ∧
+      (L.foldl (stepInput args) fr).stmt = fr.stmt ∧ (L.foldl (stepInput args) fr).work = fr.work ∧
+      (L.foldl (stepInput args) fr).pending = fr.pending ∧ (L.foldl (stepInput args) fr).borrows = fr.borrows ∧
+      (L.foldl (stepInput args) fr).sessions = fr.sessions ∧
+      (L.foldl (stepInput args) fr).env.size = fr.env.size
+  | [], _ => by simp
+  | x :: L, fr => by
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := foldl_fields L (stepInput args fr x)
+    obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8⟩ := stepInput_fields (args := args) fr x
+    simp only [List.foldl_cons]
+    exact ⟨h1.trans g1, h2.trans g2, h3.trans g3, h4.trans g4, h5.trans g5, h6.trans g6, h7.trans g7, h8.trans g8⟩
+
+/-- A root located after the inputs was located before them. -/
+theorem foldl_roots : ∀ (L : List Input) (fr : Frame) {k : Nat} {ref : Ref},
+    (L.foldl (stepInput args) fr).roots[k]? = some (some ref) → fr.roots[k]? = some (some ref)
+  | [], _, _, _, h => h
+  | x :: L, fr, _, _, h => by
+    have := foldl_roots L _ h
+    unfold stepInput at this
+    split at this
+    · exact setVal_roots this
+    · exact this
+
+/-- A provider root stays located through the inputs. -/
+theorem foldl_roots_keep : ∀ (L : List Input) (fr : Frame) {k : Nat} {ref : Ref} {info : RootInfo}
+    {bd : ProviderBinding}, fr.body.roots[k]? = some info → info.kind = .provider bd →
+    fr.roots[k]? = some (some ref) → (L.foldl (stepInput args) fr).roots[k]? = some (some ref)
+  | [], _, _, _, _, _, _, _, h => h
+  | x :: L, fr, _, _, _, _, hi, hk, h => by
+    simp only [List.foldl_cons]
+    have hb : (stepInput args fr x).body = fr.body := (stepInput_fields fr x).1
+    refine foldl_roots_keep L _ (hb ▸ hi) hk ?_
+    unfold stepInput
+    split
+    · exact setVal_roots_keep h hi hk
+    · exact h
+
+/-- A value the inputs define is an argument an input takes as it, or was defined before them. -/
+theorem foldl_env : ∀ (L : List Input) (fr : Frame) {v : ValueId} {x : Value},
+    (L.foldl (stepInput args) fr).env[v]? = some (some x) →
+    (∃ index sp sc, (⟨.param index sp sc, .value v⟩ : Input) ∈ L ∧ args[index]?.getD default = x) ∨
+      fr.env[v]? = some (some x)
+  | [], _, _, _, h => .inr h
+  | y :: L, fr, v, x, h => by
+    rcases foldl_env L _ h with ⟨index, sp, sc, hm, hx⟩ | h'
+    · exact .inl ⟨index, sp, sc, List.mem_cons_of_mem _ hm, hx⟩
+    · unfold stepInput at h'
+      split at h'
+      · next index sp sc u hin htg =>
+        by_cases hvu : v = u
+        · subst hvu
+          obtain ⟨inp, tgt⟩ := y
+          simp only at hin htg
+          subst hin htg
+          left
+          refine ⟨index, sp, sc, List.mem_cons_self, ?_⟩
+          have hlt : v < fr.env.size := by
+            rcases Nat.lt_or_ge v fr.env.size with hl | hl
+            · exact hl
+            · simp [Frame.setVal, hl] at h'
+          rw [setVal_env_self hlt] at h'
+          cases h'
+          rfl
+        · rw [setVal_env_ne hvu] at h'
+          exact .inr h'
+      · exact .inr h'
+
+/-- A value defined before the inputs stays defined. -/
+theorem foldl_env_keep : ∀ (L : List Input) (fr : Frame) {v : ValueId} {x : Value},
+    fr.env[v]? = some (some x) → ∃ y, (L.foldl (stepInput args) fr).env[v]? = some (some y)
+  | [], _, _, x, h => ⟨x, h⟩
+  | y :: L, fr, v, x, h => by
+    simp only [List.foldl_cons]
+    unfold stepInput
+    split
+    · next index sp sc u _ _ =>
+      by_cases hvu : v = u
+      · subst hvu
+        have hlt : v < fr.env.size := by
+          rcases Nat.lt_or_ge v fr.env.size with hl | hl
+          · exact hl
+          · simp [Array.getElem?_eq_none hl] at h
+        exact foldl_env_keep L _ (setVal_env_self hlt)
+      · exact foldl_env_keep L _ (by rw [setVal_env_ne hvu]; exact h)
+    · exact foldl_env_keep L _ h
+
+/-- An input's value is defined after the inputs. -/
+theorem foldl_env_input : ∀ (L : List Input) (fr : Frame) {index : Nat} {sp : AddressSpace} {sc : Bool}
+    {v : ValueId}, (⟨.param index sp sc, .value v⟩ : Input) ∈ L → v < fr.env.size →
+    ∃ y, (L.foldl (stepInput args) fr).env[v]? = some (some y)
+  | [], _, _, _, _, _, h, _ => by cases h
+  | y :: L, fr, index, sp, sc, v, hm, hv => by
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact foldl_env_keep L _ (by simp only [stepInput]; exact setVal_env_self hv)
+    · exact foldl_env_input L _ hm (by rw [(stepInput_fields fr y).2.2.2.2.2.2.2]; exact hv)
+
+end Inputs
+
+/-- A7: `enter` of a body `entryOk` accepts, on arguments `ArgsRel` relates to the U values `vs`, makes, with no host
+    operation and no cell, a frame at the body's entry, its first statement, that `Inv` relates to the environment the
+    U function's parameters bind to `vs`: the inputs' values defined, the parameters bound. -/
+theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fid : FuncId} {func : Func}
+    {owner : Owner} {proj dimpl : Bool} {res : TypeId} {b : Body} {r : FnRec}
+    {params : List (Nat × Fe.Sonatina.Ty)} {W : W} {s : InterpState} {w : World} {args : Array Value}
+    {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val} {structs : List (String × List Fe.Sonatina.Ty)}
+    {env : HEnv}
+    (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
+    (hok : entryOk P b r params = true) (ha : ArgsRel W s r args effects vs)
+    (hp : bindVals structs {} params vs = some env) :
+    ∃ fr, EnterOk P host I fid args effects s w fr s w ∧ fr.block = b.entry ∧ fr.stmt = 0 ∧
+      Inv W s P b r fr env (inputTargets b) (params.map (·.1)) := by
+  have he := entryFacts hok
+  refine ⟨_, by unfold EnterOk; rw [enter_eq hf hk he ha]; rfl, ?_⟩
+  obtain ⟨hb, hbl, hst, hw, hpe, hbr, hss, hsz⟩ := foldl_fields (args := args) b.inputs.toList (frame0 fid b effects)
+  -- each argument U holds, related
+  have harg : ∀ {index : Nat} {v : ValueId} {c : Class}, argHeld r params index v c = true →
+      ∀ a, args[index]? = some a → ValRel W s c a ((r.val v).bind (evalOp env)) := by
+    intro index v c hh a ha'
+    simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
+    rcases hh with ⟨rfl, hvi⟩ | ⟨j, hj, hjj⟩
+    · rw [valIs_eq hvi]; trivial
+    · split at hjj
+      · next k ty hpj =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hjj
+        obtain ⟨hrj, hvi⟩ := hjj
+        obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
+          ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, he.plen]; exact hj)⟩
+        have hin := ha.2.2 j _ x hrj hx
+        simp only [InputRel] at hin
+        obtain ⟨a', ha'', hrel⟩ := hin
+        rw [ha'] at ha''
+        cases ha''
+        rw [valIs_eq hvi]
+        simp only [Option.bind_some, evalOp, bindVals_get hp he.nodup hpj hx]
+        exact hrel
+      · cases hjj
+  -- each root, located where U holds it
+  have hroot : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → ∃ bd p ref, info.kind = .provider bd ∧
+      r.root k = some (.param p) ∧ rootRefOf effects info = some ref ∧
+      RootRel W s info.space (.param p) ref env := by
+    intro k info hk
+    have hro := he.roots k info hk
+    unfold rootOk at hro
+    split at hro
+    · next bd p hkind hrk =>
+      simp only [Bool.and_eq_true, List.any_eq_true, List.mem_range, beq_iff_eq] at hro
+      obtain ⟨-, j, hj, hpj, hrj⟩ := hro
+      obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
+        ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, he.plen]; exact hj)⟩
+      have hin := ha.2.2 j _ x hrj hx
+      simp only [InputRel] at hin
+      obtain ⟨ref, href, hrel⟩ := hin
+      obtain ⟨⟨p', ty⟩, hpj'⟩ : ∃ q, params[j]? = some q :=
+        ⟨_, List.getElem?_eq_getElem hj⟩
+      rw [hpj'] at hpj
+      simp only [Option.map_some, Option.some.injEq] at hpj
+      subst hpj
+      refine ⟨bd, p', ref, hkind, hrk, by simp only [rootRefOf, hkind]; exact href, ?_⟩
+      simp only [RootRel, bindVals_get hp he.nodup hpj' hx]
+      exact hrel
+    · cases hro
+  refine ⟨hbl, hst, ⟨⟨hw.trans rfl, hpe.trans rfl, hbr.trans rfl, hss.trans rfl, ?_, ?_⟩, hb.trans rfl, he.flags,
+    by rw [hsz]; simp [frame0], ?_, ?_, ?_, he.rootsIn, ?_, ?_⟩⟩
+  · -- the inputs' values
+    intro v x hv
+    rcases foldl_env _ _ hv with ⟨index, sp, sc, hm, hx⟩ | h0
+    · obtain ⟨index', sp', v', c, heq, hvlt, hilt, hcl, hh⟩ := inputOk_cases (he.inputs _ hm)
+      simp only [Input.mk.injEq, InputKind.param.injEq, InputTarget.value.injEq] at heq
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := heq
+      obtain ⟨a, ha'⟩ : ∃ a, args[index]? = some a := ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hilt)⟩
+      rw [ha'] at hx
+      simp only [Option.getD_some] at hx
+      subst hx
+      exact ⟨c, by rw [hb]; exact hcl, harg hh a ha'⟩
+    · simp [frame0, Array.getElem?_replicate] at h0
+  · -- the roots
+    intro k ref hk
+    have h0 := foldl_roots _ _ hk
+    simp only [frame0, Array.getElem?_map] at h0
+    cases hbk : b.roots[k]? with
+    | none => rw [hbk] at h0; cases h0
+    | some info =>
+      rw [hbk] at h0
+      simp only [Option.map_some, Option.some.injEq] at h0
+      obtain ⟨bd, p, ref', hkind, hrk, href, hrr⟩ := hroot k info hbk
+      rw [href] at h0
+      cases h0
+      exact ⟨info, .param p, by rw [hb]; exact hbk, hrk, hrr⟩
+  · -- the inputs' values are defined
+    intro v hv
+    simp only [inputTargets, List.mem_filterMap] at hv
+    obtain ⟨input, hm, htg⟩ := hv
+    obtain ⟨index, sp, v', c, rfl, hvlt, -, -, -⟩ := inputOk_cases (he.inputs _ hm)
+    simp only [Option.some.injEq] at htg
+    subst htg
+    exact foldl_env_input _ _ hm (by simp [frame0, hvlt])
+  · -- only they
+    intro v x hv
+    rcases foldl_env _ _ hv with ⟨index, sp, sc, hm, -⟩ | h0
+    · simp only [inputTargets, List.mem_filterMap]
+      exact ⟨_, hm, rfl⟩
+    · simp [frame0, Array.getElem?_replicate] at h0
+  · -- each value held in a parameter
+    intro v hv k hk
+    simp only [inputTargets, List.mem_filterMap] at hv
+    obtain ⟨input, hm, htg⟩ := hv
+    obtain ⟨index, sp, v', c, rfl, -, -, -, hh⟩ := inputOk_cases (he.inputs _ hm)
+    simp only [Option.some.injEq] at htg
+    subst htg
+    simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
+    rcases hh with ⟨-, hvi⟩ | ⟨j, hj, hjj⟩
+    · rw [valIs_eq hvi] at hk; cases hk
+    · split at hjj
+      · next k' ty hpj =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hjj
+        rw [valIs_eq hjj.2] at hk
+        cases hk
+        exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hpj, rfl⟩
+      · cases hjj
+  · -- provider roots
+    intro k info hk
+    obtain ⟨bd, -, -, hkind, -⟩ := hroot k info hk
+    exact ⟨bd, hkind⟩
+  · -- located
+    intro k info hk
+    obtain ⟨bd, p, ref, hkind, -, href, -⟩ := hroot k info hk
+    refine ⟨ref, foldl_roots_keep _ _ (by simpa [frame0] using hk) hkind ?_⟩
+    simp [frame0, Array.getElem?_map, hk, href]
+
+end Fe.Link2
