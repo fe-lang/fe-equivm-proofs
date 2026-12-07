@@ -39,6 +39,9 @@ def Stmt.slotWrite (s : Stmt) : Bool :=
   | some (.imm _ a) => a % 2 ^ 256 < 64
   | _ => false
 
+/-- The byte ranges of fixed slot words. -/
+def slotRanges (sl : List Nat) : List (Nat × Nat) := sl.map fun x => (x, x + 32)
+
 /-- A call writes at no immediate address. -/
 theorem Stmt.slotWrite_call {s : Stmt} {g : String} {args : List Operand}
     (h : s.inst = .call g args) : s.slotWrite = false := by

@@ -115,7 +115,7 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
       simp [reserveRanges, h0'] at hrg
     · rw [h] at hrg
       cases hrg
-  have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) := by
+  have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name) := by
     refine ⟨fun rg hrg => ?_, fun hne => ?_⟩
     · obtain ⟨hsp, hrg'⟩ := hres rg hrg
       obtain ⟨h60, hh, -⟩ := (s9_facts hS.s9 hsp).2 _ U.memP rg hrg'

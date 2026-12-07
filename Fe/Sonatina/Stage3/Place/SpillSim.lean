@@ -73,7 +73,7 @@ def CallKSp (fns : Nat → Option Fn) (fn : Fn) (b : HBlock) (i : Nat) (s : HStm
     mb' = mb ∧
     ∀ (inh : List Nat) (g : Ghost) (hst : H.State) (w : World) (envH : HEnv) (envM : Env)
       (vs : List Val) (ws : List Nat),
-      Inv S hst w g → ProtOk S fn.F.fpf (E.Res fn.c.mf.name) inh g hst →
+      Inv S hst w g → ProtOk S E fn.F.fpf fn.c.mf.name inh g hst →
       EnvRel S.z fn.F g hst envH envM (fn.live b i) →
       (args'.mapM (evalOperand envM)).exec E.I w = some (.ok (vs, w)) →
       (∀ x ∈ ws, ∃ r ∈ E.Res fn.c.mf.name, r.1 ≤ x ∧ x + 32 ≤ r.2) →
@@ -89,7 +89,7 @@ def CallKSp (fns : Nat → Option Fn) (fn : Fn) (b : HBlock) (i : Nat) (s : HStm
     invariant `Q` of H's runs of the function. -/
 def FixKSp (fns : Nat → Option Fn) (fn : Fn) (b : HBlock) (i mb : Nat) (ms : List Stmt) : Prop :=
   ∀ inh g₀ hst₀ fe g hst w envH envM n, Inv S hst w g →
-    ProtOk S fn.F.fpf (E.Res fn.c.mf.name) inh g hst →
+    ProtOk S E fn.F.fpf fn.c.mf.name inh g hst →
     EnvRel S.z fn.F g hst envH envM (fn.live b i) → Q fn b i envH →
     ∀ mblk, fn.c.mf.block? mb = some mblk →
     ∀ sl r, BTail E (CallPSp P E S Dr fns) fn.c.mf inh sl mb mblk ms envM w r n →
@@ -224,7 +224,7 @@ structure FnOkSp (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock
   qEdge : ∀ b ∈ fn.f.blocks, ∀ envH hst d, Q fn b b.body.length envH →
     stepTerm E.I envH hst b.term = .goto d → ∀ db ∈ fn.f.blocks, db.id = d →
     ∀ envH₁, H.enter P.module.structs envH (some b.id) db = some envH₁ → Q fn db 0 envH₁
-  hRs : ResOk S (E.Res fn.c.mf.name)
+  hRs : ResOk S (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name)
   /-- The function has no fixed slots. -/
   hSl : E.Slots fn.c.mf.name = []
   hRfp : ∀ r ∈ E.Res fn.c.mf.name, r ∈ fn.F.fpf
@@ -252,7 +252,7 @@ def RS (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock → Nat �
     (w : World) (r : Except (Exit World) (List Val × World)) : Prop :=
   ∀ b ∈ fn.f.blocks, ∀ mblk pH envH g g₀ hst hst₀, fn.start b = some (id, mblk) →
     PrevOk fn pH prev → EdgeRel S fn g hst pH b envH env → Inv S hst w g →
-    ProtOk S fn.F.fpf (E.Res fn.c.mf.name) inh g hst → GhostLe fn.F.fpf g₀ g hst₀ hst →
+    ProtOk S E fn.F.fpf fn.c.mf.name inh g hst → GhostLe fn.F.fpf g₀ g hst₀ hst →
     (∀ b, g₀.live b → b < hst₀.blocks.size) →
     (∀ envH₁, H.enter P.module.structs envH pH b = some envH₁ → Q fn b 0 envH₁) →
     (fn.startFresh b.id = true → fpWord w.memory = fe) →
@@ -270,7 +270,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
     ∀ k i, i + k = b.body.length → ∀ mb ms cs, fn.pos b i = some (mb, ms, cs) →
     ∀ mblk, fn.c.mf.block? mb = some mblk →
     ∀ g₀ hst₀ g hst w envH envM, Inv S hst w g →
-      ProtOk S fn.F.fpf (E.Res fn.c.mf.name) inh g hst →
+      ProtOk S E fn.F.fpf fn.c.mf.name inh g hst →
       EnvRel S.z fn.F g hst envH envM (fn.live b i) → GhostLe fn.F.fpf g₀ g hst₀ hst →
       (∀ b, g₀.live b → b < hst₀.blocks.size) → Q fn b i envH →
       (fn.fp b i = true → fpWord w.memory = fe) →
@@ -592,7 +592,7 @@ theorem func_sim_sp {low : Module} (hEm : E.m = low)
   obtain rfl := Option.some.inj he.symm
   -- What the callee is given.
   have hI₁ : Inv S hst w (gCall fg.F.fpf g hst) := gCall_inv _ hI
-  have hP₁ : ProtOk S fg.F.fpf (E.Res fg.c.mf.name) inh (gCall fg.F.fpf g hst) hst :=
+  have hP₁ : ProtOk S E fg.F.fpf fg.c.mf.name inh (gCall fg.F.fpf g hst) hst :=
     protOk_gCall hI hInh hfn.hRfp hfn.hRs
   have hArg₁ := argRel_shrink hArg
   obtain ⟨envH, hbv, hedge⟩ := hbind' args vs _ hst env w hArg₁ hbind

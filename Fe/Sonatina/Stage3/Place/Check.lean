@@ -145,25 +145,43 @@ def ruleS45 (P : List (Nat × HFunc × FuncRec)) (rs fx : List Range) (efp : Opt
 def reserveRanges (r : Record) (fr : FuncRec) : List Range :=
   fr.reserves.map fun (lo, hi) => (r.wordAddr lo, r.wordAddr hi)
 
-/-- Rule S9 (spill reserves): a section whose functions have spill reserves has no fixed spill
-    slots and no `evm_return_code` (the machine's `codecopy` to 0 writes the reserves where H is not
-    undefined), and each reserve starts at or above `0x60` and below `2 ^ 32`, ends at or below the
-    heap floor if the section has a heap, and meets none of its function's own ranges, fixed
-    blocks, heap region or terminal buffers.  An exact-base malloc (rule E) needs nothing more: its
-    block is a heap block, above every reserve, and the free-pointer word it reads lies below
-    every reserve, so a write in a reserve keeps it.  A terminal buffer is in its function's
-    footprint (`fpInput`), so the words the function's callers protect miss it as well.  No
-    function has fixed slots in the record. -/
+/-- The bytes below `0x60` a function's word terminators write (machine lowering's stores before
+    the halt): `[0, 36)` for `evm_revert_word`, `[0, 32)` for the word return and the bare revert. -/
+def scratchRanges (f : HFunc) : List Range :=
+  f.blocks.filterMap fun b => match b.term with
+    | .revertWord .. => some (0, 36)
+    | .returnWord .. | .revertBareWord .. => some (0, 32)
+    | _ => none
+
+/-- Rule S9 (spill reserves and fixed spill slots): in a section whose functions have spill
+    reserves or fixed slots, each fixed slot is the word at 0 or 32, the record's `fixedSlots` says
+    whether there are any, no function has `evm_return_code` (the machine's `codecopy` to 0 writes
+    where H is not undefined), and with fixed slots no range of a site starts below `64`; each
+    reserve starts at or above `0x60` (or `0x40` in a section without a heap) and below `2 ^ 32`,
+    ends at or below the heap floor if the section has a heap, and meets none of its function's
+    own ranges, fixed blocks, heap region or terminal buffers.  An exact-base malloc (rule E) needs
+    nothing more: its block is a heap block, above every reserve, and the free-pointer word it reads
+    lies below every reserve, so a write in a reserve keeps it.  A terminal buffer is in its
+    function's footprint (`fpInput`), as are, with fixed slots, its slot words and the bytes its
+    word terminators write, so the words the function's callers protect miss them as well. -/
 def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range))
     (efp : Option Nat) : Option String :=
-  if P.any fun (_, _, fr) => !fr.slots.isEmpty then some "S9: fixed spill slots in the record"
-  else if P.all fun (_, _, fr) => fr.reserves.isEmpty then none
-  else if r.fixedSlots then some "S9: fixed spill slots in a section with spill reserves"
+  if (P.all fun (_, _, fr) => fr.reserves.isEmpty && fr.slots.isEmpty) && !r.fixedSlots then none
+  else if !(P.all fun (_, _, fr) => fr.slots.all fun x => x == 0 || x == 32) ||
+      (r.fixedSlots != P.any fun (_, _, fr) => !fr.slots.isEmpty) then
+    some "S9: a fixed slot is not a scratch word, or the record's flag disagrees"
   else if P.any fun (_, f, _) => f.blocks.any fun b => b.term matches .returnCode .. then
-    some "S9: evm_return_code in a section with spill reserves"
+    some "S9: evm_return_code in a section with spill reserves or fixed slots"
+  else if r.fixedSlots && !(P.all fun (k, f, fr) =>
+      (ownRanges ((ranges.find? k).getD .empty) f ++
+        fixedRanges fr ((ranges.find? k).getD .empty) f ++
+        heapRanges fr ((ranges.find? k).getD .empty) f ++ termRanges fr f).all fun x =>
+          x.1 == x.2 || 64 ≤ x.1) then
+    some "S9: a site below 64 in a section with fixed spill slots"
   else
     match P.find? fun (k, f, fr) => !(reserveRanges r fr).all fun rg =>
-        0x60 ≤ rg.1 && rg.2 < 2 ^ 32 && (!hasHeap P || rg.2 ≤ efp.getD 0) &&
+        (0x60 ≤ rg.1 || !hasHeap P && 0x40 ≤ rg.1) && rg.2 < 2 ^ 32 &&
+          (!hasHeap P || rg.2 ≤ efp.getD 0) &&
           (ownRanges ((ranges.find? k).getD .empty) f ++
             fixedRanges fr ((ranges.find? k).getD .empty) f ++
             heapRanges fr ((ranges.find? k).getD .empty) f ++ termRanges fr f).all (disjoint rg) with
@@ -352,12 +370,14 @@ def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
 def Facts.freshAt (X : Facts) (k : Nat) : NatMap Bool := (X.fresh.find? k).getD .empty
 
 /-- The functions with place, own ranges (the frame's, the fixed blocks, the heap region, the spill
-    reserves, the terminal buffers) and callees, for footprints. -/
+    reserves, the terminal buffers, and in a section with fixed slots the slot words and the bytes
+    of the word terminators) and callees, for footprints. -/
 def fpInput (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range)) :
     List (Nat × List Range × List Nat) :=
   P.map fun (k, f, fr) => (k, ownRanges ((ranges.find? k).getD .empty) f ++
     fixedRanges fr ((ranges.find? k).getD .empty) f ++ heapRanges fr ((ranges.find? k).getD .empty) f ++
-    reserveRanges r fr ++ termRanges fr f, callees fr f)
+    reserveRanges r fr ++ termRanges fr f ++
+    (if r.fixedSlots then slotRanges fr.slots ++ scratchRanges f else []), callees fr f)
 
 def derivedInput (P : List (Nat × HFunc × FuncRec)) :
     List (Nat × HFunc × List (List (HStmt × Option Nat))) :=

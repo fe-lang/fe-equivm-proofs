@@ -291,7 +291,7 @@ theorem inst_mstore {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {F
       (m' := (Ethereum.UInt256.ofNat mv).toByteArray.write 0 w.memory ma 32) (fun i => ?_)
       (cells_ne_poison vv) (fun cc hc b' o' k' he => ?_)
     · exact stepOk_st0 hI hE hA hd (by simp [stepInst, hi, hva, hvv, hvt, hfvt, hr, H.Val.isScalar_of_fits hfa]) hI'
-        (WriteLocal.window (lo := ma) (n := 32) (Or.inl ⟨b, hlive, by omega, by omega⟩)
+        (WriteLocal.window (lo := ma) (n := 32) ⟨b, hlive, by omega, by omega⟩
           (fun i hi => by rw [mem_write, if_neg hi])) (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
         (fun _ _ => rfl)
     · rw [mem_write, cells_length vv (H.Val.isScalar_of_fits hfv), hmaddr]
@@ -407,7 +407,7 @@ theorem inst_memzero {P : HSection} {I : Fe.EVM.Env} {cM : Ctx} {S : SecFacts} {
         (m' := I.calldata.write I.calldata.size w.memory md ml) (fun i => ?_)
         (map_byte_ne_poison _) (fun cc hc b' o' k' he => ?_)
       · exact stepOk_st0 hI hE hA hdd (by simp only [stepInst, hi, hvd', hvl', hwl, hr, H.Val.isScalar_of_fits hfd, H.Val.isScalar_of_fits hfl, ↓reduceIte]; rfl)
-          hI' (WriteLocal.window (lo := md) (n := ml) (Or.inl ⟨b, hlive, by omega, by omega⟩)
+          hI' (WriteLocal.window (lo := md) (n := ml) ⟨b, hlive, by omega, by omega⟩
             (fun i hi => by rw [mem_write, if_neg hi]))
           (write_blocks_size ..) (fun b' _ => bsize_write ..) (fun b' _ => by rw [addrOf_write])
           hkeep

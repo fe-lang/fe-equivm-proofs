@@ -21,27 +21,58 @@ namespace Fe.Sonatina.Stage3.Place
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
-/-! ## Worlds that agree below `0x60` -/
+/-! ## Worlds that agree on the free-pointer word -/
 
-/-- The worlds agree but for the memory at `0x60` and above. -/
-def LowEq (w₁ w₂ : World) : Prop :=
-  { w₂ with memory := w₁.memory } = w₁ ∧ ∀ b, b < 0x60 → byteAt w₂.memory b = byteAt w₁.memory b
+/-- The worlds agree but for the memory, and, with a heap (`h`), on the free-pointer word
+    `[0x40, 0x60)`. -/
+def LowEq (h : Bool) (w₁ w₂ : World) : Prop :=
+  { w₂ with memory := w₁.memory } = w₁ ∧
+    (h = true → ∀ b, 0x40 ≤ b → b < 0x60 → byteAt w₂.memory b = byteAt w₁.memory b)
 
-theorem LowEq.refl (w : World) : LowEq w w := ⟨rfl, fun _ _ => rfl⟩
+theorem LowEq.refl (h : Bool) (w : World) : LowEq h w w := ⟨rfl, fun _ _ _ _ => rfl⟩
 
-theorem LowEq.symm {w₁ w₂ : World} (h : LowEq w₁ w₂) : LowEq w₂ w₁ :=
-  ⟨by have := congrArg (fun x : World => { x with memory := w₂.memory }) h.1; exact this.symm,
-    fun b hb => (h.2 b hb).symm⟩
+theorem LowEq.symm {h : Bool} {w₁ w₂ : World} (hl : LowEq h w₁ w₂) : LowEq h w₂ w₁ :=
+  ⟨by have := congrArg (fun x : World => { x with memory := w₂.memory }) hl.1; exact this.symm,
+    fun hh b h1 h2 => (hl.2 hh b h1 h2).symm⟩
 
-theorem LowEq.trans {w₁ w₂ w₃ : World} (h₁ : LowEq w₁ w₂) (h₂ : LowEq w₂ w₃) : LowEq w₁ w₃ :=
+theorem LowEq.trans {h : Bool} {w₁ w₂ w₃ : World} (h₁ : LowEq h w₁ w₂) (h₂ : LowEq h w₂ w₃) :
+    LowEq h w₁ w₃ :=
   ⟨by
     have := congrArg (fun x : World => { x with memory := w₁.memory }) h₂.1
     exact this.trans h₁.1,
-    fun b hb => (h₂.2 b hb).trans (h₁.2 b hb)⟩
+    fun hh b hb1 hb2 => (h₂.2 hh b hb1 hb2).trans (h₁.2 hh b hb1 hb2)⟩
 
-/-- A havoc of a reserve at or above `0x60` leaves the world as it was below it. -/
-theorem Havoc.lowEq {Rs : List (Nat × Nat)} {inh : List Nat} {w w' : World}
-    (hR : ∀ r ∈ Rs, 0x60 ≤ r.1) (hv : Havoc Rs inh w w') : LowEq w w' := by
+/-- A havoc of ranges that, with a heap, miss the free-pointer word leaves it as it was. -/
+theorem Havoc.lowEq {h : Bool} {Rs : List (Nat × Nat)} {inh : List Nat} {w w' : World}
+    (hR : h = true → ∀ r ∈ Rs, 0x60 ≤ r.1 ∨ r.2 ≤ 0x40) (hv : Havoc Rs inh w w') :
+    LowEq h w w' := by
+  refine ⟨?_, fun hh b hb1 hb2 => ?_⟩
+  · have := congrArg (fun x : World => { x with memory := w.memory }) hv.1
+    exact this
+  · by_contra hne
+    obtain ⟨⟨r, hr, h1, h2⟩, -⟩ := hv.2 b hne
+    rcases hR hh r hr with h3 | h3 <;> omega
+
+/-- A slot havoc keeps the free-pointer word where there is a heap. -/
+theorem SlotHavoc.lowEq {S : SecFacts} {E : SpEnv} {f : String} {inh : List Nat} {w w' : World}
+    (hRs : ResOk S (E.Res f) (E.Slots f)) (hv : SlotHavoc E f inh w w') :
+    LowEq S.hasHeap w w' := by
+  refine Havoc.lowEq (fun hh r hr => ?_) hv
+  rcases List.mem_append.mp hr with hr | hr
+  · exact Or.inl (hRs.lo60 hh r hr)
+  · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hr
+    exact Or.inr (hRs.slots x hx)
+
+theorem LowEq.fpWord {w w' : World} (h : LowEq true w w') : fpWord w'.memory = fpWord w.memory :=
+  fpWord_congr fun k hk => h.2 rfl (64 + k) (by omega) (by omega)
+
+/-- The worlds agree but for the memory at `0x40` and above: what the word terminators read. -/
+def LowEqT (w₁ w₂ : World) : Prop :=
+  { w₂ with memory := w₁.memory } = w₁ ∧ ∀ b, b < 0x40 → byteAt w₂.memory b = byteAt w₁.memory b
+
+/-- A havoc of ranges at or above `0x40` leaves the world as it was below it. -/
+theorem Havoc.lowEqT {Rs : List (Nat × Nat)} {inh : List Nat} {w w' : World}
+    (hR : ∀ r ∈ Rs, 0x40 ≤ r.1) (hv : Havoc Rs inh w w') : LowEqT w w' := by
   refine ⟨?_, fun b hb => ?_⟩
   · have := congrArg (fun x : World => { x with memory := w.memory }) hv.1
     exact this
@@ -50,58 +81,41 @@ theorem Havoc.lowEq {Rs : List (Nat × Nat)} {inh : List Nat} {w w' : World}
     have := hR r hr
     omega
 
-theorem LowEq.fpWord {w w' : World} (h : LowEq w w') : fpWord w'.memory = fpWord w.memory :=
-  fpWord_congr fun k hk => h.2 (64 + k) (by omega)
-
 /-! ## The statements that read below `0x60` and change nothing -/
 
-/-- Statements of a template that run the same at every world that agrees below `0x60`, and end
-    in the world they start in. -/
-inductive LowRO : Stmt → Prop
-  | pure {s : Stmt} : s.inst.pure = true → LowRO s
-  | calldataSize {ds : List (Nat × Ty)} : LowRO ⟨ds, .evm .calldataSize []⟩
-  | mload64 {ds : List (Nat × Ty)} : LowRO ⟨ds, .evm .mload [imm 64]⟩
+/-- Statements of a template that run the same at every world that agrees on the free-pointer word
+    where there is a heap (`h`: a read of it is a heap template's), and end in the world they start
+    in. -/
+inductive LowRO (h : Bool) : Stmt → Prop
+  | pure {s : Stmt} : s.inst.pure = true → LowRO h s
+  | calldataSize {ds : List (Nat × Ty)} : LowRO h ⟨ds, .evm .calldataSize []⟩
+  | mload64 {ds : List (Nat × Ty)} : h = true → LowRO h ⟨ds, .evm .mload [imm 64]⟩
 
-theorem LowRO.slotWrite {s : Stmt} (h : LowRO s) : s.slotWrite = false := by
-  cases h with
+theorem LowRO.slotWrite {h : Bool} {s : Stmt} (hs : LowRO h s) : s.slotWrite = false := by
+  cases hs with
   | pure hp => exact Stmt.slotWrite_pure hp
   | calldataSize => rfl
   | mload64 => rfl
 
-theorem LowRO.slAfter {ks : List Stmt} (h : ∀ s ∈ ks, LowRO s) (sl : Bool) :
+theorem LowRO.slAfter {h : Bool} {ks : List Stmt} (hs : ∀ s ∈ ks, LowRO h s) (sl : Bool) :
     slAfter sl ks = sl := by
   have : ks.any Stmt.slotWrite = false :=
-    List.any_eq_false.mpr fun s hs => by rw [(h s hs).slotWrite]; exact Bool.false_ne_true
+    List.any_eq_false.mpr fun s h' => by rw [(hs s h').slotWrite]; exact Bool.false_ne_true
   rw [Fe.Sonatina.slAfter, this, Bool.not_false, Bool.and_true]
 
-/-- With no fixed slots, a slot havoc is a havoc of the reserve. -/
-theorem SlotHavoc.res {E : SpEnv} {f : String} {inh : List Nat} {w w' : World}
-    (hSl : E.Slots f = []) (h : SlotHavoc E f inh w w') : Havoc (E.Res f) inh w w' := by
-  simpa [SlotHavoc, slotRanges, hSl] using h
-
-/-- With no fixed slots, a statement keeps what it keeps of the reserve and the protected words. -/
-theorem KeptBy.res {E : SpEnv} {f : String} {inh : List Nat} {s : Stmt} {w w' : World}
-    (hSl : E.Slots f = []) (h : ¬ Kept (KeptBy E f inh s) w w') :
-    ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w w' := fun hk =>
-  h fun b hb => hk b (by
-    rcases hb with hb | hb | ⟨-, x, hx, -⟩
-    · exact Or.inl hb
-    · exact Or.inr hb
-    · rw [hSl] at hx; cases hx)
-
-theorem LowRO.noCall {s : Stmt} (h : LowRO s) : ∀ g args, s.inst ≠ .call g args := by
+theorem LowRO.noCall {h : Bool} {s : Stmt} (hs : LowRO h s) : ∀ g args, s.inst ≠ .call g args := by
   intro g args e
-  cases h with
+  cases hs with
   | pure hp => rw [e] at hp; simp [Inst.pure] at hp
   | calldataSize => cases e
   | mload64 => cases e
 
-theorem LowRO.run {c : Ctx} {I : ExecutionEnv} {s : Stmt} (h : LowRO s) (env : Env) :
+theorem LowRO.run {c : Ctx} {I : ExecutionEnv} {h : Bool} {s : Stmt} (hs : LowRO h s) (env : Env) :
     (∀ w e, (runInst c env s.inst).exec I w ≠ some (.error e)) ∧
-    (∀ w w₂ vals, LowEq w w₂ → (runInst c env s.inst).exec I w = some (.ok (vals, w)) →
+    (∀ w w₂ vals, LowEq h w w₂ → (runInst c env s.inst).exec I w = some (.ok (vals, w)) →
       (runInst c env s.inst).exec I w₂ = some (.ok (vals, w₂))) ∧
     (∀ w vals w', (runInst c env s.inst).exec I w = some (.ok (vals, w')) → w' = w) := by
-  cases h with
+  cases hs with
   | pure hp =>
     rw [runInst_pure _ _ _ hp]
     cases hv : pureVals env s.inst with
@@ -114,13 +128,14 @@ theorem LowRO.run {c : Ctx} {I : ExecutionEnv} {s : Stmt} (h : LowRO s) (env : E
       rw [(Prod.mk.inj (Except.ok.inj (Option.some.inj h))).1]
     · rw [run_calldataSize] at h; simp only [Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
       exact h.2.symm
-  | mload64 =>
+  | mload64 hh =>
     have hm : mval env (imm 64) = some 64 := by simp [mval, imm]
     have hW : 64 < W := by unfold W; norm_num
     refine ⟨fun w e h => ?_, fun w w₂ vals hle h => ?_, fun w vals w' h => ?_⟩
     · rw [run_mload c I w hm hW] at h; cases h
     · rw [run_mload c I w hm hW] at h
       rw [run_mload c I w₂ hm hW]
+      subst hh
       have hv := hle.fpWord
       unfold fpWord at hv
       rw [hv, (Prod.mk.inj (Except.ok.inj (Option.some.inj h))).1]
@@ -129,9 +144,9 @@ theorem LowRO.run {c : Ctx} {I : ExecutionEnv} {s : Stmt} (h : LowRO s) (env : E
       exact h.2.symm
 
 /-- A run of `LowRO` statements ends in the world it started in, and runs the same at the
-    worlds that agree below `0x60`. -/
-theorem runBodyO_lowRO (o : Oracle) (c : Ctx) (I : ExecutionEnv) :
-    ∀ (ks : List Stmt) (env env' : Env) (w w₂ : World), (∀ s ∈ ks, LowRO s) → LowEq w w₂ →
+    worlds that agree on the free-pointer word. -/
+theorem runBodyO_lowRO (o : Oracle) (c : Ctx) (I : ExecutionEnv) {h : Bool} :
+    ∀ (ks : List Stmt) (env env' : Env) (w w₂ : World), (∀ s ∈ ks, LowRO h s) → LowEq h w w₂ →
       (runBodyO o c env ks).exec I w = some (.ok (env', w)) →
       (runBodyO o c env ks).exec I w₂ = some (.ok (env', w₂))
   | [], env, env', w, w₂, _, _, h => by
@@ -157,14 +172,14 @@ theorem runBodyO_lowRO (o : Oracle) (c : Ctx) (I : ExecutionEnv) :
     rw [hbw w₂]
     exact runBodyO_lowRO o c I ks e₁ env' w₃ w₂ (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) hle h
 
-/-- A derivation over `LowRO` statements and then more is a havoc, the statements' run from
+/-- A derivation over `LowRO` statements and then more is a slot havoc, the statements' run from
     the world it ends in, and a derivation over the rest from there. -/
-theorem ExecSpBody.low_prefix {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String}
-    {inh : List Nat} (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hSl : E.Slots f = []) :
+theorem ExecSpBody.low_prefix {S : SecFacts} {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String}
+    {inh : List Nat} (hRs : ResOk S (E.Res f) (E.Slots f)) :
     ∀ (sl : Bool) (ks os : List Stmt) (env : Env) (w : World)
       (out : Except (Exit World) (Env × World)),
-      (∀ s ∈ ks, LowRO s) → ExecSpBody E Cl f inh sl env (ks ++ os) w out →
-      ∃ w₁ env₁, Havoc (E.Res f) inh w w₁ ∧
+      (∀ s ∈ ks, LowRO S.hasHeap s) → ExecSpBody E Cl f inh sl env (ks ++ os) w out →
+      ∃ w₁ env₁, SlotHavoc E f inh w w₁ ∧
         (runBodyO o E.c env ks).exec E.I w₁ = some (.ok (env₁, w₁)) ∧
         ExecSpBody E Cl f inh sl env₁ os w₁ out
   | _, [], os, env, w, out, _, D =>
@@ -177,11 +192,11 @@ theorem ExecSpBody.low_prefix {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : Str
     · rw [hs.slotWrite, Bool.not_false, Bool.and_true] at D'
       obtain rfl := (hs.run (c := E.c) (I := E.I) env).2.2 w1 vals w' hr
       obtain ⟨hbw, hbx⟩ := bind_world hb
-      obtain ⟨w₃, env₃, hv', hrun', D''⟩ := ExecSpBody.low_prefix o hR hSl sl ks os env' w'' out
+      obtain ⟨w₃, env₃, hv', hrun', D''⟩ := ExecSpBody.low_prefix o hRs sl ks os env' w'' out
         (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
-      have hv' := (SlotHavoc.res hSl hsv).trans hv'
-      refine ⟨w₃, env₃, hv.trans hv', ?_, D''⟩
-      have hle := Havoc.lowEq hR hv'
+      have hv' := hsv.trans hv'
+      refine ⟨w₃, env₃, hv.slot.trans hv', ?_, D''⟩
+      have hle := SlotHavoc.lowEq hRs hv'
       simp only [List.cons_append, runBodyO, runStmtO_inst hs.noCall, Fe.M.exec_bind]
       rw [(hs.run (c := E.c) (I := E.I) env).2.1 _ w₃ vals hle hr]
       dsimp only
@@ -236,16 +251,16 @@ def MidOk (c : Ctx) (I : ExecutionEnv) (m : Stmt) (pre₂ : List Stmt) : Prop :=
   (pre₂ = [] ∧ ∃ ds op args nA, m = ⟨ds, .evm op args⟩ ∧ op.arity = some (nA, ds.length))
 
 /-- The shape of the machine statements of a template that is no call and no diamond: all of them
-    `LowRO`, or one statement `m` between `LowRO` ones. -/
-def TemplShape (c : Ctx) (I : ExecutionEnv) (pre : List Stmt) : Prop :=
-  (∀ s ∈ pre, LowRO s) ∨
-  ∃ pre₁ m pre₂, pre = pre₁ ++ m :: pre₂ ∧ (∀ s ∈ pre₁, LowRO s) ∧ (∀ s ∈ pre₂, LowRO s) ∧
+    `LowRO`, or one statement `m` between `LowRO` ones (`h`: the section has a heap). -/
+def TemplShape (h : Bool) (c : Ctx) (I : ExecutionEnv) (pre : List Stmt) : Prop :=
+  (∀ s ∈ pre, LowRO h s) ∨
+  ∃ pre₁ m pre₂, pre = pre₁ ++ m :: pre₂ ∧ (∀ s ∈ pre₁, LowRO h s) ∧ (∀ s ∈ pre₂, LowRO h s) ∧
     (∀ g args, m.inst ≠ .call g args) ∧ MidOk c I m pre₂
 
 /-- One EVM operation that binds as many results as it has. -/
-theorem shape_evm1 {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {op : EvmOp}
+theorem shape_evm1 {hh : Bool} {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {op : EvmOp}
     {args : List Operand} {nA : Nat} (h : op.arity = some (nA, ds.length)) :
-    TemplShape c I [⟨ds, .evm op args⟩] :=
+    TemplShape hh c I [⟨ds, .evm op args⟩] :=
   Or.inr ⟨[], ⟨ds, .evm op args⟩, [], rfl, by simp, by simp, fun _ _ e => Inst.noConfusion e,
     Or.inr ⟨rfl, ds, op, args, nA, rfl, h⟩⟩
 
@@ -253,28 +268,28 @@ theorem shape_evm1 {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {op : Ev
     and the statements after it: a havoc, the template's run at the world it ends in, and a
     havoc and the derivation over the rest; or the run ends in an exit; or a statement changes the
     reserve. -/
-theorem ExecSpBody.sandwich {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String} {inh : List Nat}
-    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hSl : E.Slots f = []) {sl : Bool} {pre rest : List Stmt}
+theorem ExecSpBody.sandwich {S : SecFacts} {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String}
+    {inh : List Nat} (hRs : ResOk S (E.Res f) (E.Slots f)) {sl : Bool} {pre rest : List Stmt}
     {env : Env} {w : World} {out : Except (Exit World) (Env × World)}
-    (hsh : TemplShape E.c E.I pre) (D : ExecSpBody E Cl f inh sl env (pre ++ rest) w out) :
-    ∃ w₁, Havoc (E.Res f) inh w w₁ ∧
+    (hsh : TemplShape S.hasHeap E.c E.I pre) (D : ExecSpBody E Cl f inh sl env (pre ++ rest) w out) :
+    ∃ w₁, SlotHavoc E f inh w w₁ ∧
       ((∃ env₂ w₂ w₃, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
-          Havoc (E.Res f) inh w₂ w₃ ∧ ExecSpBody E Cl f inh (slAfter sl pre) env₂ rest w₃ out) ∨
+          SlotHavoc E f inh w₂ w₃ ∧ ExecSpBody E Cl f inh (slAfter sl pre) env₂ rest w₃ out) ∨
         (∃ e, (runBodyO o E.c env pre).exec E.I w₁ = some (.error e) ∧ out = .error e) ∨
-        (∃ env₂ w₂, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
-          ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w₁ w₂ ∧
-          out = .error (.panic spillClobbered))) := by
+        (∃ env₂ w₂ s, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
+          ¬ Kept (KeptBy E f inh s) w₁ w₂ ∧ out = .error (.panic spillClobbered))) := by
   rcases hsh with hall | ⟨pre₁, m, pre₂, rfl, h1, h2, hnc, hmid⟩
-  · obtain ⟨w₁, env₁, hv, hrun, D'⟩ := ExecSpBody.low_prefix o hR hSl sl pre rest env w out hall D
+  · obtain ⟨w₁, env₁, hv, hrun, D'⟩ := ExecSpBody.low_prefix o hRs sl pre rest env w out hall D
     exact ⟨w₁, hv, Or.inl ⟨env₁, w₁, w₁, hrun, Havoc.refl _ _ _, by rwa [LowRO.slAfter hall]⟩⟩
   · have D0 : ExecSpBody E Cl f inh sl env (pre₁ ++ (m :: (pre₂ ++ rest))) w out := by
       simpa only [List.append_assoc, List.cons_append] using D
     have hsa : slAfter sl (pre₁ ++ m :: pre₂) = (sl && !m.slotWrite) := by
       rw [slAfter_append, LowRO.slAfter h1, slAfter_cons, LowRO.slAfter h2]
-    obtain ⟨W, env₁, hvW, hrun₁, D₁⟩ := ExecSpBody.low_prefix o hR hSl sl pre₁ _ env w out h1 D0
+    obtain ⟨W, env₁, hvW, hrun₁, D₁⟩ := ExecSpBody.low_prefix o hRs sl pre₁ _ env w out h1 D0
     obtain ⟨w₃, hv₃, hcase⟩ := ExecSpBody.cons_nc D₁ hnc
-    have hrun₁' := runBodyO_lowRO o E.c E.I pre₁ env env₁ W w₃ h1 (Havoc.lowEq hR hv₃) hrun₁
-    refine ⟨w₃, hvW.trans hv₃, ?_⟩
+    have hrun₁' := runBodyO_lowRO o E.c E.I pre₁ env env₁ W w₃ h1
+      (SlotHavoc.lowEq hRs hv₃.slot) hrun₁
+    refine ⟨w₃, hvW.trans hv₃.slot, ?_⟩
     have hT : (runBodyO o E.c env (pre₁ ++ m :: pre₂)).exec E.I w₃ =
         ((runInst E.c env₁ m.inst) >>= fun vals => bind env₁ m.dsts vals >>= fun e' =>
           runBodyO o E.c e' pre₂).exec E.I w₃ := by
@@ -283,22 +298,21 @@ theorem ExecSpBody.sandwich {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : Strin
     rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, hsv, -, D'⟩ | ⟨e, hr, rfl⟩ |
       ⟨vals, w', hr, hnk, rfl⟩
     · obtain ⟨-, hbx⟩ := bind_world hb
-      obtain ⟨w₄, env₄, hv₄, hrun₂, D''⟩ := ExecSpBody.low_prefix o hR hSl _ pre₂ rest env' w'' out
+      obtain ⟨w₄, env₄, hv₄, hrun₂, D''⟩ := ExecSpBody.low_prefix o hRs _ pre₂ rest env' w'' out
         h2 D'
-      have hv₄ := (SlotHavoc.res hSl hsv).trans hv₄
+      have hv₄ := hsv.trans hv₄
       have hrun₂' := runBodyO_lowRO o E.c E.I pre₂ env' env₄ w₄ w' h2
-        (Havoc.lowEq hR hv₄).symm hrun₂
+        (SlotHavoc.lowEq hRs hv₄).symm hrun₂
       refine Or.inl ⟨env₄, w', w₄, ?_, hv₄, by rw [hsa]; exact D''⟩
       rw [hT, exec_bind_ok hr, exec_bind_ok hb]
       exact hrun₂'
     · exact Or.inr (Or.inl ⟨e, by rw [hT]; exact exec_bind_error hr, rfl⟩)
-    · replace hnk := KeptBy.res hSl hnk
-      rcases hmid with hkeep | ⟨hp2, ds, op, args, nA, hm, har⟩
+    · rcases hmid with hkeep | ⟨hp2, ds, op, args, nA, hm, har⟩
       · exact absurd (fun b _ => by simp only [byteAt, hkeep env₁ w₃ vals w' hr]) hnk
       · subst hp2
         subst hm
         have hl : ds.length = vals.length := (runInst_evm_len har hr).symm
-        refine Or.inr (Or.inr ⟨(ds.zip vals).foldl bindStep env₁, w', ?_, hnk, rfl⟩)
+        refine Or.inr (Or.inr ⟨(ds.zip vals).foldl bindStep env₁, w', _, ?_, hnk, rfl⟩)
         rw [hT, exec_bind_ok hr, exec_bind_ok (bind_exec_of (env := env₁) (I := E.I) (w := w') hl)]
         simp [runBodyO, Fe.M.exec_pure]
 
@@ -338,24 +352,25 @@ theorem Havoc.symm {Rs : List (Nat × Nat)} {inh : List Nat} {w w' : World}
     fun b hb => h.2 b fun e => hb e.symm⟩
 
 /-- The statements of a revert: `LowRO` ones and the stores below `0x60`. -/
-inductive LowStmt : Stmt → Prop
-  | ro {s : Stmt} : LowRO s → LowStmt s
+inductive LowStmt (h : Bool) : Stmt → Prop
+  | ro {s : Stmt} : LowRO h s → LowStmt h s
   | store {ds : List (Nat × Ty)} {a : Nat} {v : Operand} :
-      a + 32 ≤ 0x60 → LowStmt ⟨ds, .evm .mstore [imm a, v]⟩
+      a + 32 ≤ 0x40 → LowStmt h ⟨ds, .evm .mstore [imm a, v]⟩
 
-theorem LowStmt.noCall {s : Stmt} (h : LowStmt s) : ∀ g args, s.inst ≠ .call g args := by
+theorem LowStmt.noCall {h : Bool} {s : Stmt} (hs : LowStmt h s) :
+    ∀ g args, s.inst ≠ .call g args := by
   intro g args e
-  cases h with
+  cases hs with
   | ro h => exact h.noCall g args e
   | store => cases e
 
-/-- A store below `0x60` writes no byte at or above it. -/
-theorem LowStmt.kept {c : Ctx} {I : ExecutionEnv} {s : Stmt} (h : LowStmt s) (env : Env)
-    {w w' : World} {vals : List Val}
+/-- A store below `0x40` writes no byte at or above it. -/
+theorem LowStmt.kept {c : Ctx} {I : ExecutionEnv} {h : Bool} {s : Stmt} (hs : LowStmt h s)
+    (env : Env) {w w' : World} {vals : List Val}
     (hr : (runInst c env s.inst).exec I w = some (.ok (vals, w'))) :
-    ∀ b, 0x60 ≤ b → byteAt w'.memory b = byteAt w.memory b := by
+    ∀ b, 0x40 ≤ b → byteAt w'.memory b = byteAt w.memory b := by
   intro b hb
-  cases h with
+  cases hs with
   | ro h => rw [(h.run env).2.2 w vals w' hr]
   | @store ds a v hlt =>
     obtain ⟨x, y, hx, -, -, rfl⟩ := mstore_inv hr
@@ -367,9 +382,9 @@ theorem LowStmt.kept {c : Ctx} {I : ExecutionEnv} {s : Stmt} (h : LowStmt s) (en
     rw [mem_write, hxn, if_neg (by omega)]
 
 /-- Such a statement never ends in an exit. -/
-theorem LowStmt.noErr {c : Ctx} {I : ExecutionEnv} {s : Stmt} (h : LowStmt s) (env : Env) :
-    ∀ w e, (runInst c env s.inst).exec I w ≠ some (.error e) := by
-  cases h with
+theorem LowStmt.noErr {c : Ctx} {I : ExecutionEnv} {h : Bool} {s : Stmt} (hs : LowStmt h s)
+    (env : Env) : ∀ w e, (runInst c env s.inst).exec I w ≠ some (.error e) := by
+  cases hs with
   | ro h => exact (h.run env).1
   | @store ds a v hlt =>
     intro w e he
@@ -380,16 +395,17 @@ theorem LowStmt.noErr {c : Ctx} {I : ExecutionEnv} {s : Stmt} (h : LowStmt s) (e
     · simp [runInst, EvmOp.run, hx, stuck] at he
 
 /-- Such a statement run at a world a havoc away runs the same: the worlds are a havoc apart. -/
-theorem LowStmt.comm {c : Ctx} {I : ExecutionEnv} {Rs : List (Nat × Nat)} {inh : List Nat}
-    {s : Stmt} (hR : ∀ r ∈ Rs, 0x60 ≤ r.1) (h : LowStmt s) (env : Env) {a b : World}
-    (hv : Havoc Rs inh a b) {vals : List Val} {b' : World}
+theorem LowStmt.comm {c : Ctx} {I : ExecutionEnv} {hh : Bool} {Rs : List (Nat × Nat)}
+    {inh : List Nat} {s : Stmt} (hR : ∀ r ∈ Rs, 0x40 ≤ r.1)
+    (hR' : hh = true → ∀ r ∈ Rs, 0x60 ≤ r.1 ∨ r.2 ≤ 0x40) (h : LowStmt hh s) (env : Env)
+    {a b : World} (hv : Havoc Rs inh a b) {vals : List Val} {b' : World}
     (hb : (runInst c env s.inst).exec I b = some (.ok (vals, b'))) :
     ∃ a', (runInst c env s.inst).exec I a = some (.ok (vals, a')) ∧ Havoc Rs inh a' b' := by
   cases h with
   | ro h =>
     have hw := (h.run env).2.2 b vals b' hb
     subst hw
-    exact ⟨a, (h.run env).2.1 b' a vals (Havoc.lowEq hR (Havoc.symm hv)) hb, hv⟩
+    exact ⟨a, (h.run env).2.1 b' a vals (Havoc.lowEq hR' (Havoc.symm hv)) hb, hv⟩
   | @store ds a₀ v hlt =>
     obtain ⟨x, y, hx, hy, rfl, rfl⟩ := mstore_inv hb
     refine ⟨_, mstore_exec hx hy I a, ?_, fun i hi => ?_⟩
@@ -404,9 +420,10 @@ theorem LowStmt.comm {c : Ctx} {I : ExecutionEnv} {Rs : List (Nat × Nat)} {inh 
       · rw [if_pos hw, if_pos hw] at hi'; exact absurd rfl hi'
       · rw [if_neg hw, if_neg hw] at hi'; exact hv.2 i hi'
 
-theorem runBodyO_low_comm (o : Oracle) (c : Ctx) (I : ExecutionEnv) {Rs : List (Nat × Nat)}
-    {inh : List Nat} (hR : ∀ r ∈ Rs, 0x60 ≤ r.1) :
-    ∀ (ks : List Stmt) (env env₂ : Env) (a b b₂ : World), (∀ s ∈ ks, LowStmt s) →
+theorem runBodyO_low_comm (o : Oracle) (c : Ctx) (I : ExecutionEnv) {hh : Bool}
+    {Rs : List (Nat × Nat)} {inh : List Nat} (hR : ∀ r ∈ Rs, 0x40 ≤ r.1)
+    (hR' : hh = true → ∀ r ∈ Rs, 0x60 ≤ r.1 ∨ r.2 ≤ 0x40) :
+    ∀ (ks : List Stmt) (env env₂ : Env) (a b b₂ : World), (∀ s ∈ ks, LowStmt hh s) →
       Havoc Rs inh a b → (runBodyO o c env ks).exec I b = some (.ok (env₂, b₂)) →
       ∃ a₂, (runBodyO o c env ks).exec I a = some (.ok (env₂, a₂)) ∧ Havoc Rs inh a₂ b₂
   | [], env, env₂, a, b, b₂, _, hv, h => by
@@ -421,14 +438,14 @@ theorem runBodyO_low_comm (o : Oracle) (c : Ctx) (I : ExecutionEnv) {Rs : List (
     · rw [hx] at h; cases h
     rw [hx] at h
     dsimp only at h
-    obtain ⟨a₁, ha₁, hv₁⟩ := hs.comm hR env hv hx
+    obtain ⟨a₁, ha₁, hv₁⟩ := hs.comm hR hR' env hv hx
     rcases hy : (bind env s.dsts vals).exec I b₁ with _ | (_ | ⟨e₁, b₃⟩)
     · rw [hy] at h; cases h
     · rw [hy] at h; cases h
     rw [hy] at h
     dsimp only at h
     obtain ⟨rfl, hbw⟩ := bind_world hy
-    obtain ⟨a₂, ha₂, hv₂⟩ := runBodyO_low_comm o c I hR ks e₁ env₂ a₁ b₃ b₂
+    obtain ⟨a₂, ha₂, hv₂⟩ := runBodyO_low_comm o c I hR hR' ks e₁ env₂ a₁ b₃ b₂
       (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) hv₁ h
     refine ⟨a₂, ?_, hv₂⟩
     simp only [runBodyO, runStmtO_inst hs.noCall, Fe.M.exec_bind]
@@ -437,29 +454,34 @@ theorem runBodyO_low_comm (o : Oracle) (c : Ctx) (I : ExecutionEnv) {Rs : List (
     rw [hbw a₁]
     exact ha₂
 
-/-- The run of such statements from a world is the derivation's, with a havoc after. -/
-theorem ExecSpBody.low_run {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String} {inh : List Nat}
-    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hSl : E.Slots f = []) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
-    ∀ (sl : Bool) (ks : List Stmt) (env : Env) (w : World) (env₂ : Env) (w₂ : World),
-      (∀ s ∈ ks, LowStmt s) → ExecSpBody E Cl f inh sl env ks w (.ok (env₂, w₂)) →
+/-- The run of such statements from a world where no slot havoc may come is the derivation's,
+    with a havoc of the reserve after. -/
+theorem ExecSpBody.low_run_res {S : SecFacts} {E : SpEnv} {Cl : SpCallRel} (o : Oracle)
+    {f : String} {inh : List Nat} (hRs : ResOk S (E.Res f) (E.Slots f)) :
+    ∀ (ks : List Stmt) (env : Env) (w : World) (env₂ : Env) (w₂ : World),
+      (∀ s ∈ ks, LowStmt S.hasHeap s) → ExecSpBody E Cl f inh false env ks w (.ok (env₂, w₂)) →
       ∃ W₂, (runBodyO o E.c env ks).exec E.I w = some (.ok (env₂, W₂)) ∧
         Havoc (E.Res f) inh W₂ w₂
-  | _, [], env, w, env₂, w₂, _, D => by
+  | [], env, w, env₂, w₂, _, D => by
     obtain ⟨w1, hv, ho⟩ := ExecSpBody.nil_inv D
     simp only [Except.ok.injEq, Prod.mk.injEq] at ho
     obtain ⟨rfl, rfl⟩ := ho
     exact ⟨w, by simp [runBodyO, Fe.M.exec_pure], hv⟩
-  | sl, s :: ks, env, w, env₂, w₂, hp, D => by
+  | s :: ks, env, w, env₂, w₂, hp, D => by
     have hs := hp s (List.mem_cons_self ..)
+    have hR : ∀ r ∈ E.Res f, 0x40 ≤ r.1 := hRs.lo40
+    have hR' : S.hasHeap = true → ∀ r ∈ E.Res f, 0x60 ≤ r.1 ∨ r.2 ≤ 0x40 :=
+      fun hh r hr => Or.inl (hRs.lo60 hh r hr)
     obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hs.noCall
-    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, hsv, -, D'⟩ | ⟨e, hr, he⟩ |
+    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, -, hsl, D'⟩ | ⟨e, hr, he⟩ |
       ⟨vals, w', hr, hnk, he⟩
-    · obtain ⟨W₂', hrun', hv'⟩ := ExecSpBody.low_run o hR hSl hinh _ ks env' w'' env₂ w₂
-        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
-      obtain ⟨a', ha', hva⟩ := hs.comm hR env hv hr
+    · rw [hsl (Bool.false_and _)] at D'
+      obtain ⟨W₂', hrun', hv'⟩ := ExecSpBody.low_run_res o hRs ks env' w' env₂ w₂
+        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) (by simpa using D')
+      obtain ⟨a', ha', hva⟩ := hs.comm hR hR' env hv hr
       obtain ⟨-, hbx⟩ := bind_world hb
-      obtain ⟨W₂, hrun, hvW⟩ := runBodyO_low_comm o E.c E.I hR ks env' env₂ a' w'' W₂'
-        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) (hva.trans (SlotHavoc.res hSl hsv)) hrun'
+      obtain ⟨W₂, hrun, hvW⟩ := runBodyO_low_comm o E.c E.I hR hR' ks env' env₂ a' w' W₂'
+        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) hva hrun'
       refine ⟨W₂, ?_, hvW.trans hv'⟩
       simp only [runBodyO, runStmtO_inst hs.noCall, Fe.M.exec_bind]
       rw [ha']
@@ -468,6 +490,100 @@ theorem ExecSpBody.low_run {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String
       exact hrun
     · exact absurd hr (hs.noErr env w1 e)
     · cases he
+
+/-- The run of such statements from a world is the derivation's: a slot havoc before (the slot
+    havocs come before the first store, which writes below `0x40`, and the statements before it
+    read no slot), the run, and a havoc of the reserve after. -/
+theorem ExecSpBody.low_run {S : SecFacts} {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String}
+    {inh : List Nat} (hRs : ResOk S (E.Res f) (E.Slots f)) :
+    ∀ (sl : Bool) (ks : List Stmt) (env : Env) (w : World) (env₂ : Env) (w₂ : World),
+      (∀ s ∈ ks, LowStmt S.hasHeap s) → ExecSpBody E Cl f inh sl env ks w (.ok (env₂, w₂)) →
+      ∃ W₀ W₂, SlotHavoc E f inh w W₀ ∧
+        (runBodyO o E.c env ks).exec E.I W₀ = some (.ok (env₂, W₂)) ∧ Havoc (E.Res f) inh W₂ w₂
+  | false, ks, env, w, env₂, w₂, hp, D => by
+    obtain ⟨W₂, hrun, hv⟩ := ExecSpBody.low_run_res o hRs ks env w env₂ w₂ hp D
+    exact ⟨w, W₂, Havoc.refl _ _ _, hrun, hv⟩
+  | true, [], env, w, env₂, w₂, _, D => by
+    obtain ⟨w1, hv, ho⟩ := ExecSpBody.nil_inv D
+    simp only [Except.ok.injEq, Prod.mk.injEq] at ho
+    obtain ⟨rfl, rfl⟩ := ho
+    exact ⟨w, w, Havoc.refl _ _ _, by simp [runBodyO, Fe.M.exec_pure], hv⟩
+  | true, s :: ks, env, w, env₂, w₂, hp, D => by
+    have hs := hp s (List.mem_cons_self ..)
+    obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hs.noCall
+    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, hsv, hsl, D'⟩ | ⟨e, hr, he⟩ |
+      ⟨vals, w', hr, hnk, he⟩
+    · obtain ⟨-, hbx⟩ := bind_world hb
+      cases hs with
+      | ro h =>
+        -- A statement that reads no slot: its havocs move before it.
+        obtain rfl := (h.run (c := E.c) (I := E.I) env).2.2 w1 vals w' hr
+        rw [h.slotWrite, Bool.not_false, Bool.and_true] at D'
+        obtain ⟨W₀, W₂, hv₀, hrun, hv₂⟩ := ExecSpBody.low_run o hRs true ks env' w'' env₂ w₂
+          (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
+        have hv₀' := hsv.trans hv₀
+        refine ⟨W₀, W₂, hv.slot.trans hv₀', ?_, hv₂⟩
+        simp only [runBodyO, runStmtO_inst h.noCall, Fe.M.exec_bind]
+        rw [(h.run (c := E.c) (I := E.I) env).2.1 _ W₀ vals (SlotHavoc.lowEq hRs hv₀') hr]
+        dsimp only
+        rw [hbx W₀]
+        exact hrun
+      | @store ds a v hlt =>
+        -- The first store: no slot havoc after it.
+        have hsw : Stmt.slotWrite ⟨ds, .evm .mstore [imm a, v]⟩ = true := by
+          simp [Stmt.slotWrite, Inst.memDest, EvmOp.destArg, imm]; omega
+        rw [hsw] at hsl D'
+        rw [hsl rfl] at D'
+        obtain ⟨W₂, hrun, hv₂⟩ := ExecSpBody.low_run_res o hRs ks env' w' env₂ w₂
+          (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) (by simpa using D')
+        refine ⟨w1, W₂, hv.slot, ?_, hv₂⟩
+        simp only [runBodyO, runStmtO_inst (LowStmt.store (h := S.hasHeap) hlt).noCall,
+          Fe.M.exec_bind]
+        rw [hr]
+        dsimp only
+        rw [hb]
+        exact hrun
+    · exact absurd hr (hs.noErr env w1 e)
+    · cases he
+
+/-- Such statements whose stores miss the protected words do not end in an exit. -/
+theorem ExecSpBody.low_noErr {S : SecFacts} {E : SpEnv} {Cl : SpCallRel} {f : String}
+    {inh : List Nat} (hRs : ResOk S (E.Res f) (E.Slots f)) :
+    ∀ (sl : Bool) (ks : List Stmt) (env : Env) (w : World) (e : Exit World),
+      (∀ s ∈ ks, LowStmt S.hasHeap s) →
+      (∀ s ∈ ks, ∀ ds a v, s = ⟨ds, .evm .mstore [imm a, v]⟩ → ∀ x ∈ inh, x + 32 ≤ a ∨ a + 32 ≤ x) →
+      ExecSpBody E Cl f inh sl env ks w (.error e) → False
+  | _, [], env, w, e, _, _, D => by
+    obtain ⟨w1, hv, ho⟩ := ExecSpBody.nil_inv D
+    cases ho
+  | _, s :: ks, env, w, e, hp, hst, D => by
+    have hs := hp s (List.mem_cons_self ..)
+    obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hs.noCall
+    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, -, -, D'⟩ | ⟨e', hr, he⟩ |
+      ⟨vals, w', hr, hnk, he⟩
+    · exact ExecSpBody.low_noErr hRs _ ks env' w'' e
+        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs'))
+        (fun s' hs' => hst s' (List.mem_cons_of_mem _ hs')) D'
+    · exact hs.noErr env w1 e' hr
+    · apply hnk
+      intro b hb
+      cases hs with
+      | ro h => rw [(h.run env).2.2 w1 vals w' hr]
+      | @store ds a v hlt =>
+        obtain ⟨x, y, hx, -, -, rfl⟩ := mstore_inv hr
+        have h1 := hx.symm.trans (mval_evalWord (env := env) (o := imm a) (m := a)
+          (by simp [imm, mval]))
+        have h2 := congrArg (fun m : FeM UInt256 => m.exec E.I w1) h1
+        simp only [Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq,
+          and_true] at h2
+        have hxn : x.toNat = a := by rw [h2]; exact toNat_ofNat_lt (by unfold W; omega)
+        show mem _ b = mem w1.memory b
+        rw [mem_write, hxn, if_neg]
+        rintro ⟨hb1, hb2⟩
+        rcases hb with ⟨y', hy, h3, h4⟩ | ⟨r, hr', h3, h4⟩ | ⟨hsw, -⟩
+        · rcases hst _ (List.mem_cons_self ..) ds a v rfl y' hy with h5 | h5 <;> omega
+        · have := hRs.lo40 r hr'; omega
+        · simp [Stmt.slotWrite, Inst.memDest, EvmOp.destArg, imm] at hsw; omega
 
 /-- The run of the terminator `evm_revert 0 36`. -/
 theorem exec_revert036 (env : Env) (I : ExecutionEnv) (w : World) :
@@ -479,8 +595,8 @@ theorem exec_revert036 (env : Env) (I : ExecutionEnv) (w : World) :
   have h36' : (UInt256.ofNat 36).toNat = 36 := toNat_ofNat_lt (by unfold W; norm_num)
   simp [runTerm, hi, revertData, Fe.M.revert, h0', h36', -Nat.reducePow]
 
-/-- The revert reads only below `0x60`. -/
-theorem revert036_lowEq {env : Env} {I : ExecutionEnv} {W w' : World} (h : LowEq W w')
+/-- The revert reads only below `0x40`. -/
+theorem revert036_lowEq {env : Env} {I : ExecutionEnv} {W w' : World} (h : LowEqT W w')
     {X : Except (Exit World) (Next × World)}
     (hx : (runTerm env (.evmRevert (imm 0) (imm 36))).exec I w' = some X) :
     (runTerm env (.evmRevert (imm 0) (imm 36))).exec I W = some X := by

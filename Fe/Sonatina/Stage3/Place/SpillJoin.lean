@@ -189,7 +189,7 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
     low.machine.structs⟩, I, (resTable hs rec).get, (fpTable hs rec).get, (slotTable hs rec).get⟩
   have H1 : BridgeHyp (s.spillPlan name) low.machine E (resTable hs rec) (slotTable hs rec)
       (fpTable hs rec) :=
-    ⟨rfl, fun _ => rfl, fun _ => rfl, slotTable_nil (check_facts hcheck).s9, fun _ => rfl, hpo, hfc⟩
+    ⟨rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, hpo, hfc⟩
   obtain ⟨r1, hr1, hr1'⟩ := spilled_run_execSp H1 (inh := []) (name := sec.entry) (args := [])
     (fun _ h => absurd h (List.not_mem_nil)) hrun
   have hsy : s.symbolsOf name = code.symbols.map (·.1) := by simp [Sidecar.symbolsOf, hcode]

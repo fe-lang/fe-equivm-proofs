@@ -524,7 +524,7 @@ theorem FnUnp.sfxBlocksSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     `evm_return_code` is in a section with no reserve (rule S9). -/
 theorem FnUnp.fixOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) {E : SpEnv} (hcM : E.c.symbol = fun s => src.symbols.lookup s)
-    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name)) (hSl : E.Slots fn.c.mf.name = [])
+    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name)) (hSl : E.Slots fn.c.mf.name = [])
     (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l → (secS src r efp).spills = false)
     {fns : Nat → Option Fn} {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat} {s : HStmt}
     (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}

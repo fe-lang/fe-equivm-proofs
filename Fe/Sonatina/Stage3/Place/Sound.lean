@@ -169,7 +169,7 @@ theorem place_lower_sound {src : HSection} {low : Module} {efp : Option Nat} {re
   -- The entry's run is an `ExecSp` run with no reserve (S-1 at the empty plan).
   let E₀ : SpEnv := ⟨low, cM, I, fun _ => [], (fpEmpty low).get, fun _ => []⟩
   have H₀ : BridgeHyp [] low E₀ [] [] (fpEmpty low) :=
-    ⟨rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fpClosed_empty low⟩
+    ⟨rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fpClosed_empty low⟩
   obtain ⟨r', hr', hrr⟩ := spilled_run_execSp H₀ (inh := []) (name := entry) (args := [])
     (fun _ h => absurd h List.not_mem_nil) h1
   have hr'' := ExecSp.fp_irrel (E := E₀) (fun _ => rfl) (fun _ => rfl) (fpTable src rec).get hr'

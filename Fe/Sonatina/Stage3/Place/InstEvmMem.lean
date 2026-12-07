@@ -100,7 +100,7 @@ theorem inv_write_at {S : SecFacts} {st : H.State} {w : World} {g : Ghost} (hI :
   · have hm' : ∀ i, mem m' i = mem w.memory i := fun i => hmo i (by omega)
     exact ⟨hI.mem_congr hm', WriteLocal.of_mem hm'⟩
   · exact ⟨inv_write hI hb (by omega) (by rw [hcs]; exact hmo) hmi hfr,
-      WriteLocal.window (lo := g.j b + o) (n := len) (Or.inl ⟨b, hb, by omega, by omega⟩)
+      WriteLocal.window (lo := g.j b + o) (n := len) ⟨b, hb, by omega, by omega⟩
         (fun i hi => hmo i hi)⟩
 
 /-- A write of cells none of which is poison, the machine writing their byte values. -/

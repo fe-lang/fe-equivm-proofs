@@ -59,7 +59,7 @@ theorem ncall {s : HStmt} {x : HInst} (hi : s.inst = x) (hx : ∀ g a, x ≠ .ba
 theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hc : check src low efp r = true) {E : SpEnv} (hcd : E.I.calldata.size < W)
     (hcM : E.c.symbol = fun s => src.symbols.lookup s)
-    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name)) (hSl : E.Slots fn.c.mf.name = [])
+    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) (E.Slots fn.c.mf.name)) (hSl : E.Slots fn.c.mf.name = [])
     (hRt : ∀ rg ∈ E.Res fn.c.mf.name, ∀ t ∈ termRanges fr fn.f, Disj rg t)
     (hFP : ∀ kg fg, mkFn src low r kg = some fg → E.FP fg.f.name = fg.F.fpf) :
     StmtOblSp src (secS src r efp) (secX src r).derived FixInv E (mkFn src low r) fn := by
