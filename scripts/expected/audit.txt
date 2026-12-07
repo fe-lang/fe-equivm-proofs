@@ -685,7 +685,6 @@ Fe.Sonatina.Stage3.Place.slice3e_sound: [Classical.choice, Quot.sound, propext] 
 Fe.Sonatina.Stage3.Place.slice3f_deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3f_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3f_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Stage3.Place.slice3f_sound_unoptimized: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

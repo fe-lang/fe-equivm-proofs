@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Place.ExamplesConstData
 import Fe.Sonatina.Stage3.Steps.S13Examples
 import Fe.Sonatina.Stage3.Steps.SelectExamples
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
 # FieldProj's bytes to the module `ir` (`s3/constdata`)
@@ -77,13 +77,15 @@ theorem FieldProj.refines_bin_ir :
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_init]
   exact FieldProj.refines_code_ir
 
-/-- `FieldProj.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
-(`FieldProj.irU_eq`). -/
+/-- FieldProj's bytes refine the object its module `ir_unoptimized` denotes (`slice3g_sound`), with the module optimizer's record
+in which nothing changed: `ir` and `ir_unoptimized` are the same text at `-O0` (`FieldProj.irU_eq`, `ModOpt.check_of_eq`). -/
 theorem FieldProj.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.runtimeBin (Object.ofModule FieldProj.irU.module FieldProj.irU.initEntry FieldProj.irU.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.initBin (Object.ofModule FieldProj.irU.module FieldProj.irU.initEntry FieldProj.irU.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
-  rw [FieldProj.irU_eq]
-  exact FieldProj.refines_bin_ir
+  rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_init]
+  exact slice3g_sound _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.check _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.placeCheck FieldProj.s13_check_h FieldProj.pre_check
+    FieldProj.mem_check FieldProj.early_check FieldProj.head_check FieldProj.front_check FieldProj.select_check
+    (ModOpt.check_of_eq (mo := []) FieldProj.irU_eq rfl _ _)
 
 /-- A deployment by FieldProj's init bytes that succeeds deploys its runtime bytes, unless the init section of the object its module
 denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/

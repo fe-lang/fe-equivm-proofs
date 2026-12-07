@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.S13ExamplesHead
 import Fe.Sonatina.Stage3.Steps.SelectExamples
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
 # FeConstant's and FeERC20's bytes to the module `ir` (`s3/front1`)
@@ -56,13 +56,15 @@ theorem FeConstant.refines_bin_ir :
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
   exact FeConstant.refines_code_ir
 
-/-- `FeConstant.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
-(`FeConstant.irU_eq`). -/
+/-- FeConstant's bytes refine the object its module `ir_unoptimized` denotes (`slice3g_sound`), with the module optimizer's record
+in which nothing changed: `ir` and `ir_unoptimized` are the same text at `-O0` (`FeConstant.irU_eq`, `ModOpt.check_of_eq`). -/
 theorem FeConstant.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.runtimeBin (Object.ofModule FeConstant.irU.module FeConstant.irU.initEntry FeConstant.irU.runtimeEntry (FeConstant.front.before (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))))).init.symbols (FeConstant.front.before (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))))).runtime.symbols) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin (Object.ofModule FeConstant.irU.module FeConstant.irU.initEntry FeConstant.irU.runtimeEntry (FeConstant.front.before (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))))).init.symbols (FeConstant.front.before (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
-  rw [FeConstant.irU_eq]
-  exact FeConstant.refines_bin_ir
+  rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init]
+  exact slice3g_sound _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck FeConstant.s13_check_h FeConstant.pre_check
+    FeConstant.mem_check FeConstant.early_check FeConstant.head_check FeConstant.front_check FeConstant.select_check
+    (ModOpt.check_of_eq (mo := []) FeConstant.irU_eq rfl _ _)
 
 /-- A deployment by FeConstant's init bytes that succeeds deploys its runtime bytes, unless the init section of the object its
 module denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/
@@ -125,13 +127,15 @@ theorem FeERC20.refines_bin_ir :
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
   exact FeERC20.refines_code_ir
 
-/-- `FeERC20.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
-(`FeERC20.irU_eq`). -/
+/-- FeERC20's bytes refine the object its module `ir_unoptimized` denotes (`slice3g_sound`), with the module optimizer's record
+in which nothing changed: `ir` and `ir_unoptimized` are the same text at `-O0` (`FeERC20.irU_eq`, `ModOpt.check_of_eq`). -/
 theorem FeERC20.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.runtimeBin (Object.ofModule FeERC20.irU.module FeERC20.irU.initEntry FeERC20.irU.runtimeEntry (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).init.symbols (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).runtime.symbols) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.initBin (Object.ofModule FeERC20.irU.module FeERC20.irU.initEntry FeERC20.irU.runtimeEntry (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).init.symbols (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
-  rw [FeERC20.irU_eq]
-  exact FeERC20.refines_bin_ir
+  rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init]
+  exact slice3g_sound _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck FeERC20.s13_check_h FeERC20.pre_check
+    FeERC20.mem_check FeERC20.early_check FeERC20.head_check FeERC20.front_check FeERC20.select_check
+    (ModOpt.check_of_eq (mo := []) FeERC20.irU_eq rfl _ _)
 
 /-- A deployment by FeERC20's init bytes that succeeds deploys its runtime bytes, unless the init section of the object its
 module denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/

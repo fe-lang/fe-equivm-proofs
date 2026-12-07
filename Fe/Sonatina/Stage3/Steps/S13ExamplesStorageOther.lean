@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Place.Examples
 import Fe.Sonatina.Stage3.Steps.S13Examples
 import Fe.Sonatina.Stage3.Steps.SelectExamples
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
 # StorageOther's bytes to the module `ir` (`s3/select`)
@@ -116,13 +116,15 @@ theorem StorageOther.refines_bin_ir :
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_init]
   exact StorageOther.refines_code_ir
 
-/-- `StorageOther.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
-(`StorageOther.irU_eq`). -/
+/-- StorageOther's bytes refine the object its module `ir_unoptimized` denotes (`slice3g_sound`), with the module optimizer's record
+in which nothing changed: `ir` and `ir_unoptimized` are the same text at `-O0` (`StorageOther.irU_eq`, `ModOpt.check_of_eq`). -/
 theorem StorageOther.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.runtimeBin (Object.ofModule StorageOther.irU.module StorageOther.irU.initEntry StorageOther.irU.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.initBin (Object.ofModule StorageOther.irU.module StorageOther.irU.initEntry StorageOther.irU.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
-  rw [StorageOther.irU_eq]
-  exact StorageOther.refines_bin_ir
+  rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_init]
+  exact slice3g_sound _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.validate _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.check _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.placeCheck StorageOther.s13_check_h StorageOther.pre_check
+    StorageOther.mem_check StorageOther.early_check StorageOther.head_check StorageOther.front_check StorageOther.select_check
+    (ModOpt.check_of_eq (mo := []) StorageOther.irU_eq rfl _ _)
 
 /-- A deployment by StorageOther's init bytes that succeeds deploys its runtime bytes, unless the init section of the object
 its module denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/

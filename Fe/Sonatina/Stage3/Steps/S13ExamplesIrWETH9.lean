@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
 import Fe.Sonatina.Stage3.Steps.SelectExamples
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
 # WETH9's bytes to the module `ir` (`s3/front1`)
@@ -58,13 +58,15 @@ theorem WETH9.refines_bin_ir :
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init]
   exact WETH9.refines_code_ir
 
-/-- `WETH9.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
-(`WETH9.irU_eq`). -/
+/-- WETH9's bytes refine the object its module `ir_unoptimized` denotes (`slice3g_sound`), with the module optimizer's record
+in which nothing changed: `ir` and `ir_unoptimized` are the same text at `-O0` (`WETH9.irU_eq`, `ModOpt.check_of_eq`). -/
 theorem WETH9.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.runtimeBin (Object.ofModule WETH9.irU.module WETH9.irU.initEntry WETH9.irU.runtimeEntry (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).init.symbols (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).runtime.symbols) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.initBin (Object.ofModule WETH9.irU.module WETH9.irU.initEntry WETH9.irU.runtimeEntry (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).init.symbols (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
-  rw [WETH9.irU_eq]
-  exact WETH9.refines_bin_ir
+  rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init]
+  exact slice3g_sound _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.validate _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.check _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.placeCheck WETH9.s13_check_h WETH9.pre_check
+    WETH9.mem_check WETH9.early_check WETH9.head_check WETH9.front_check WETH9.select_check
+    (ModOpt.check_of_eq (mo := []) WETH9.irU_eq rfl _ _)
 
 /-- A deployment by WETH9's init bytes that succeeds deploys its runtime bytes, unless the init section of the object its
 module denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/

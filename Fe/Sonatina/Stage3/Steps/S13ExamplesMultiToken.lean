@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Place.ExamplesSpill
 import Fe.Sonatina.Stage3.Steps.S13Examples
 import Fe.Sonatina.Stage3.Steps.SelectExamples
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
 # MultiToken's bytes to the module `ir` (`s3/front2`)
@@ -77,13 +77,15 @@ theorem MultiToken.refines_bin_ir :
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_init]
   exact MultiToken.refines_code_ir
 
-/-- `MultiToken.refines_bin_ir` against the module read from `ir_unoptimized`: `ir` and `ir_unoptimized` are the same text at `-O0`
-(`MultiToken.irU_eq`). -/
+/-- MultiToken's bytes refine the object its module `ir_unoptimized` denotes (`slice3g_sound`), with the module optimizer's record
+in which nothing changed: `ir` and `ir_unoptimized` are the same text at `-O0` (`MultiToken.irU_eq`, `ModOpt.check_of_eq`). -/
 theorem MultiToken.refines_bin_ir_unoptimized :
     RefinesOnH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.runtimeBin (Object.ofModule MultiToken.irU.module MultiToken.irU.initEntry MultiToken.irU.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) CalldataFits ∧
       RefinesDeployH .P1 _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.initBin (Object.ofModule MultiToken.irU.module MultiToken.irU.initEntry MultiToken.irU.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
-  rw [MultiToken.irU_eq]
-  exact MultiToken.refines_bin_ir
+  rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_runtime, ← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_init]
+  exact slice3g_sound _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.check _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.placeCheck MultiToken.s13_check_h MultiToken.pre_check
+    MultiToken.mem_check MultiToken.early_check MultiToken.head_check MultiToken.front_check MultiToken.select_check
+    (ModOpt.check_of_eq (mo := []) MultiToken.irU_eq rfl _ _)
 
 /-- A deployment by MultiToken's init bytes that succeeds deploys its runtime bytes, unless the init section of the object its module
 denotes has a run that is `ub` or `exhausted` under the call's real feed (`slice3f_deploy_code`). -/
