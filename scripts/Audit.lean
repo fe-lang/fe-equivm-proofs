@@ -106,6 +106,8 @@ import Fe.Sonatina.Stage3.Steps.ObjLowerTests
 import Fe.Sonatina.Stage3.Steps.ObjByvalKernel
 import Fe.Sonatina.Stage3.Steps.Unoptimized
 import Fe.Sonatina.Stage3.Steps.Slice3g
+import Fe.Sonatina.Link2.Statement
+import Fe.Sonatina.Link2.FeConstant
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -266,7 +268,10 @@ value and the load that reads them back, `Val.cellsOf_length`, `State.loadV_of_c
 `State.loadV_hType`, are in `Cfg/AggFactsV.lean`), and the call lemma with the output's
 blocks allocated before the call (`Cfg.injW_call_conv_before`, `Cfg.StRelW.freeze_before`); and the EVM legalization
 (`s3/s7a`, `Place.EvmLeg`: `secCheck_sound`, `check_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`, `secCheck_globalsRead`,
-`check_globalsRead` and `checkUpdate_globalsRead`).  Run:
+`check_globalsRead` and `checkUpdate_globalsRead`); and link 2 (`s4/link2`): its composition with the chain's top,
+`Fe.Sonatina.H.RefinesOnH.toFe` and `Fe.Sonatina.H.RefinesDeployH.toFe`, and FeConstant's deployment against fe-spec's
+meaning of its program, `Fe.Link2.FeConstant.deploy_hrefines_fe` (link 2 by hand) and `deploy_refines_fe` (composed with
+the chain instance).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -310,6 +315,8 @@ open Lean
         || has "conserves")
       || (`Fe.Sonatina).isPrefixOf n && (machine.contains last || last.endsWith "_stepSound")
       || [``Fe.EVM.RefinesDeployFut.toH, ``Fe.Sonatina.H.RefinesOnH.exact,
+          ``Fe.Sonatina.H.RefinesOnH.toFe, ``Fe.Sonatina.H.RefinesDeployH.toFe,
+          ``Fe.Link2.FeConstant.deploy_hrefines_fe, ``Fe.Link2.FeConstant.deploy_refines_fe,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
