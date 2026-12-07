@@ -75,7 +75,7 @@ theorem ps_body {En : SpEnv} {Cl : SpCallRel} {env : Env} {prev : Option Nat} {b
     {blk : Block} (hS : PS sig syms f F E dead PU cls (env, prev, b)) (hb : f.block? b = some blk)
     {inh : List Nat} {w w₂ : World} {e₁ e₂ : Env}
     (hen : (enter env prev blk).exec En.I w = some (.ok (e₁, w)))
-    (hbody : ExecSpBody En (SpCallRel.int Cl) f.name inh e₁ blk.body w (.ok (e₂, w₂))) :
+    (hbody : ExecSpBody En (SpCallRel.int Cl) f.name inh true e₁ blk.body w (.ok (e₂, w₂))) :
     PPt sig syms f F E PU cls e₂ b blk.body.length :=
   ExecSpBody.inv (blk := blk) (Q := fun k e => PPt sig syms f F E PU cls e b k)
     (fun _ _ _ hst H _ hoi => ps_stmt P hoi En.c H hb hst) hbody 0 rfl (Nat.zero_le _)
@@ -94,10 +94,11 @@ theorem ps_sp (En : SpEnv) (Cl : SpCallRel) :
   body _ _ _ _ _ _ _ _ _ hS hb hen hbody := ps_termLive P hb (ps_body P hS hb hen hbody)
   step s _ _ _ _ _ hS hst := by
     obtain ⟨env, prev, b⟩ := s
-    obtain ⟨blk, e₁, hb, hen, out, hbody, ht⟩ := hst
-    rcases out with x | ⟨e₂, w₃⟩
+    obtain ⟨blk, e₁, hb, hen, w₀, hs₀, out, hbody, ht⟩ := hst
+    rcases out with x | ⟨e₂, w₂⟩
     · cases ht
-    exact ps_term P hb (ps_body P hS hb hen hbody) En.I w₃ _ _ ht
+    obtain ⟨w₃, -, -, ht⟩ := ht
+    exact ps_term P hb (ps_body P hS hb (enter_world hen) hbody) En.I w₃ _ _ ht
 
 /-- The output of the cleanup check from the pruned input is simulated by the input. -/
 theorem ps_funcSim {is : List (List Nat)} {s : FuncSnap}
@@ -105,8 +106,7 @@ theorem ps_funcSim {is : List (List Nat)} {s : FuncSnap}
     (hcc : checkCfgCleanup none (pruneFunc f dead) (some is) s = true) (En : SpEnv)
     (hname : s.func.name = f.name) :
     ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp En Cl' Cl s.func f R := by
-  obtain ⟨R, hR⟩ := cc_funcSim (pruneFunc_wf P.wf hcfg) (checkCfgCleanup_facts hcc) En
-    (congrArg En.Res hname)
+  obtain ⟨R, hR⟩ := cc_funcSim (pruneFunc_wf P.wf hcfg) (checkCfgCleanup_facts hcc) En hname
   refine ⟨fun s' s₀ => ∃ s₁, R s' s₁ ∧ s₁ = s₀ ∧ PS sig syms f F E dead PU cls s₀,
     fun Cl' Cl hcall => ?_⟩
   refine ((((hR Cl' (SpCallRel.int Cl) hcall.int fun _ _ _ _ _ _ hn => by simp [noRet] at hn).lock

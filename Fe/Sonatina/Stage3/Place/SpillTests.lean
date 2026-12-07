@@ -79,25 +79,26 @@ def mapFn (rec : Record) (name : String) (f : FuncRec → FuncRec) : Record :=
     | none => none).isSome)
   -- the plan against the record
   let res := resTable hs rr
+  let sls := slotTable hs rr
   let fp := fpTable hs rr
   let m := s.machineOf "runtime"
   let plan := s.spillPlan "runtime"
-  expect "baseline: plan" (spillPlanOk plan m res fp)
-  expect "baseline: footprints" (fpClosed m res fp)
+  expect "baseline: plan" (spillPlanOk plan m res sls fp)
+  expect "baseline: footprints" (fpClosed m res sls fp)
   expect "baseline: link" (spillLinkSec s hs "runtime" rr)
   -- a plan word outside its function's reserve
   expect "plan word outside the reserve" (!spillPlanOk (plan.map fun (n, p) =>
-    (n, p.map fun x => { x with word := x.word + 1000000 })) m res fp)
+    (n, p.map fun x => { x with word := x.word + 1000000 })) m res sls fp)
   -- two spilled values at one word: a spill store onto a guarded word
   let w0 := (plan.head?.bind fun (_, p) => p.head?.map (·.word)).getD 0
   expect "spill store onto a guarded word" (!spillPlanOk (plan.map fun (n, p) =>
-    (n, p.map fun x => { x with word := w0 })) m res fp)
+    (n, p.map fun x => { x with word := w0 })) m res sls fp)
   -- a call whose guarded word meets the callee's footprint
   let r0 := res.get sp.name
-  expect "guarded word meets the callee's footprint" (!spillPlanOk plan m res
+  expect "guarded word meets the callee's footprint" (!spillPlanOk plan m res sls
     (fp.map fun (n, rs) => (n, if n == sp.name then rs else rs ++ r0)))
   -- a footprint without the reserve
-  expect "footprint without the reserve" (!fpClosed m res
+  expect "footprint without the reserve" (!fpClosed m res sls
     (fp.map fun (n, rs) => (n, if n == sp.name then [] else rs)))
 
 -- The spills in the frame, not memory: `secNoSpills` is false, the plan is empty, the link has

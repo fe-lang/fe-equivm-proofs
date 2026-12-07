@@ -272,7 +272,7 @@ theorem qs_body {En : SpEnv} {Cl : SpCallRel} {env : Env} {prev : Option Nat} {b
     {blk : Block} (hS : QS f X F (env, prev, b)) (hb : f.block? b = some blk)
     {inh : List Nat} {w w₂ : World} {e₁ e₂ : Env}
     (hen : (enter env prev blk).exec En.I w = some (.ok (e₁, w)))
-    (hbody : ExecSpBody En (SpCallRel.int Cl) f.name inh e₁ blk.body w (.ok (e₂, w₂))) :
+    (hbody : ExecSpBody En (SpCallRel.int Cl) f.name inh true e₁ blk.body w (.ok (e₂, w₂))) :
     QPt sig syms f X F e₂ b blk.body.length :=
   ExecSpBody.inv (blk := blk) (Q := fun k e => QPt sig syms f X F e b k)
     (fun _ _ _ hst H _ hoi => qs_stmt P hoi En.c H hb hst) hbody 0 rfl (Nat.zero_le _)
@@ -287,10 +287,11 @@ theorem qs_sp (En : SpEnv) (Cl : SpCallRel) :
   body _ _ _ _ _ _ _ _ _ hS hb hen hbody := qs_termLive P hb (qs_body P hS hb hen hbody)
   step s _ _ _ _ _ hS hst := by
     obtain ⟨env, prev, b⟩ := s
-    obtain ⟨blk, e₁, hb, hen, out, hbody, ht⟩ := hst
-    rcases out with x | ⟨e₂, w₃⟩
+    obtain ⟨blk, e₁, hb, hen, w₀, hs₀, out, hbody, ht⟩ := hst
+    rcases out with x | ⟨e₂, w₂⟩
     · cases ht
-    exact qs_term P hb (qs_body P hS hb hen hbody) En.I w₃ _ _ ht
+    obtain ⟨w₃, -, -, ht⟩ := ht
+    exact qs_term P hb (qs_body P hS hb (enter_world hen) hbody) En.I w₃ _ _ ht
 
 /-- The output of the cleanup check from the pruned input is simulated by the input. -/
 theorem qs_funcSim {is : List (List Nat)} {s : FuncSnap}
@@ -298,8 +299,7 @@ theorem qs_funcSim {is : List (List Nat)} {s : FuncSnap}
     (hcc : checkCfgCleanup none (pruneFunc f X.dead) (some is) s = true) (En : SpEnv)
     (hname : s.func.name = f.name) :
     ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → FuncSimSp En Cl' Cl s.func f R := by
-  obtain ⟨R, hR⟩ := cc_funcSim (pruneFunc_wf P.wf hcfg) (checkCfgCleanup_facts hcc) En
-    (congrArg En.Res hname)
+  obtain ⟨R, hR⟩ := cc_funcSim (pruneFunc_wf P.wf hcfg) (checkCfgCleanup_facts hcc) En hname
   refine ⟨fun s' s₀ => ∃ s₁, R s' s₁ ∧ s₁ = s₀ ∧ QS f X F s₀, fun Cl' Cl hcall => ?_⟩
   refine ((((hR Cl' (SpCallRel.int Cl) hcall.int fun _ _ _ _ _ _ hn => by simp [noRet] at hn).lock
     (prune_lock (qs_sp P En Cl) P.wf) rfl fun e₁ he₁ => ?_).mono fun _ _ _ _ _ h => h.1)).funcSimSp

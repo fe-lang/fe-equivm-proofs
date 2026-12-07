@@ -5,15 +5,15 @@ import Fe.Sonatina.Steps.Record
 # The link between a spill plan and the placement record
 
 `ExecSp` (`SpillExec.lean`) runs the machine IR with arbitrary writes in each function's spill
-reserve, and calls protect words of the caller's reserve.  What ties the instrumented run to it is
-decided here, on tables read from the placement record: for each function name, its reserve and its
-footprint, as byte ranges.
+reserve and fixed slots, and calls protect words of the caller's reserve and slots.  What ties the
+instrumented run to it is decided here, on tables read from the placement record: for each function
+name, its reserve and its footprint, as byte ranges, and its fixed slot words.
 
-- `spillPlanOk`: each spilled word is a whole word of its function's reserve; no spill store of the
-  instrumented function hits a word its statement guards; at each call the guarded words miss the
-  callee's footprint;
-- `fpClosed`: each function's footprint holds its reserve and each callee's footprint, and each
-  callee has an entry in the table.
+- `spillPlanOk`: each spilled word is a whole word of its function's reserve, or one of its slot
+  words; no spill store of the instrumented function hits a word its statement guards; at each call
+  the guarded words miss the callee's footprint;
+- `fpClosed`: each function's footprint holds its reserve, its slot words and each callee's
+  footprint, and each callee has an entry in the table.
 -/
 
 namespace Fe.Sonatina
@@ -23,6 +23,12 @@ abbrev RangeTable := List (String × List (Nat × Nat))
 
 /-- The entry of a table, empty if the name has none. -/
 def RangeTable.get (t : RangeTable) (n : String) : List (Nat × Nat) := (t.lookup n).getD []
+
+/-- A table of fixed slot words by function name. -/
+abbrev SlotTable := List (String × List Nat)
+
+/-- The entry of a table, empty if the name has none. -/
+def SlotTable.get (t : SlotTable) (n : String) : List Nat := (t.lookup n).getD []
 
 /-- The word at `w` lies in range `r`. -/
 def wordIn (r : Nat × Nat) (w : Nat) : Bool := r.1 ≤ w && w + 32 ≤ r.2
@@ -46,27 +52,30 @@ def Block.stmtsOk (f : Func) (words : List (Nat × Nat)) (b : Block) (fp : Range
       | _ => true) &&
     Block.stmtsOk f words b fp L ps.tail
 
-/-- Function `f` under its plan `p`, with reserve `res` and the footprints `fp`: each spilled word
-    lies in the reserve, below `2 ^ 32`, and each block of the instrumented function satisfies `Block.stmtsOk`
-    under the guard the plan gives it. -/
-def Func.spillOk (f : Func) (p : FuncPlan) (res : List (Nat × Nat)) (fp : RangeTable) : Bool :=
+/-- Function `f` under its plan `p`, with reserve `res`, slot words `sl` and the footprints `fp`:
+    each spilled word lies in the reserve or is a slot word, below `2 ^ 32`, and each block of the
+    instrumented function satisfies `Block.stmtsOk` under the guard the plan gives it. -/
+def Func.spillOk (f : Func) (p : FuncPlan) (res : List (Nat × Nat)) (sl : List Nat)
+    (fp : RangeTable) : Bool :=
   let fi := f.instrument p.words
   let G := p.guardOf fi
-  p.all (fun sp => res.any (wordIn · sp.word) && sp.word + 32 < 2 ^ 32) &&
+  p.all (fun sp => (res.any (wordIn · sp.word) || sl.contains sp.word) && sp.word + 32 < 2 ^ 32) &&
   fi.blocks.all fun b => Block.stmtsOk fi p.words b fp b.body ((G.lookup b.id).getD [])
 
-/-- The spill plan is consistent with the reserves `res` and the footprints `fp` of the functions
-    of `m` it names. -/
-def spillPlanOk (plan : SpillPlan) (m : Module) (res fp : RangeTable) : Bool :=
+/-- The spill plan is consistent with the reserves `res`, the slot words `slots` and the footprints
+    `fp` of the functions of `m` it names. -/
+def spillPlanOk (plan : SpillPlan) (m : Module) (res : RangeTable) (slots : SlotTable)
+    (fp : RangeTable) : Bool :=
   plan.all fun (name, p) => match m.func? name with
-    | some f => f.spillOk p (res.get name) fp
+    | some f => f.spillOk p (res.get name) (slots.get name) fp
     | none => false
 
 /-- Each function of `m` and each function it calls has an entry in the footprint table, and a
-    function's footprint holds its reserve and its callees' footprints. -/
-def fpClosed (m : Module) (res fp : RangeTable) : Bool :=
+    function's footprint holds its reserve, its slot words and its callees' footprints. -/
+def fpClosed (m : Module) (res : RangeTable) (slots : SlotTable) (fp : RangeTable) : Bool :=
   m.funcs.all fun f =>
     (fp.lookup f.name).isSome && (res.get f.name).all ((fp.get f.name).contains ·) &&
+    (slots.get f.name).all (fun x => (fp.get f.name).contains (x, x + 32)) &&
     f.blocks.all fun b => b.body.all fun s => match s.inst with
       | .call g _ => (fp.lookup g).isSome && (fp.get g).all ((fp.get f.name).contains ·)
       | _ => true

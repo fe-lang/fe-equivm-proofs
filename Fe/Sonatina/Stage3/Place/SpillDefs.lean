@@ -31,74 +31,85 @@ def Ostuck : Oracle := fun _ _ => stuck
     further blocks. -/
 inductive SzB (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) :
     Env → Option Nat → Nat → World → Except (Exit World) (List Val × World) → Nat → Prop
-  | goto {env env₁ env₂ : Env} {prev : Option Nat} {id dest : Nat} {w w₂ : World} {b : Block}
+  | goto {env env₁ env₂ : Env} {prev : Option Nat} {id dest : Nat} {w w₀ w₂ w₃ : World} {b : Block}
       {out : Except (Exit World) (List Val × World)} {n : Nat}
       (hb : f.block? id = some b) (he : (enter env prev b).exec E.I w = some (.ok (env₁, w)))
-      (hbody : ExecSpBody E Cl f.name inh env₁ b.body w (.ok (env₂, w₂)))
-      (ht : (runTerm env₂ b.term).exec E.I w₂ = some (.ok (.goto env₂ dest, w₂)))
-      (h : SzB E Cl f inh env₂ (some id) dest w₂ out n) : SzB E Cl f inh env prev id w out (n + 1)
-  | done {env env₁ env₂ : Env} {prev : Option Nat} {id : Nat} {w w₂ : World} {b : Block}
+      (hs₀ : SlotHavoc E f.name inh w w₀)
+      (hbody : ExecSpBody E Cl f.name inh true env₁ b.body w₀ (.ok (env₂, w₂)))
+      (hs₂ : SlotHavoc E f.name inh w₂ w₃) (hsf : b.slotFree = false → w₃ = w₂)
+      (ht : (runTerm env₂ b.term).exec E.I w₃ = some (.ok (.goto env₂ dest, w₃)))
+      (h : SzB E Cl f inh env₂ (some id) dest w₃ out n) : SzB E Cl f inh env prev id w out (n + 1)
+  | done {env env₁ env₂ : Env} {prev : Option Nat} {id : Nat} {w w₀ w₂ w₃ : World} {b : Block}
       {vals : List Val}
       (hb : f.block? id = some b) (he : (enter env prev b).exec E.I w = some (.ok (env₁, w)))
-      (hbody : ExecSpBody E Cl f.name inh env₁ b.body w (.ok (env₂, w₂)))
-      (ht : (runTerm env₂ b.term).exec E.I w₂ = some (.ok (.done vals, w₂))) :
-      SzB E Cl f inh env prev id w (.ok (vals, w₂)) 0
-  | termExit {env env₁ env₂ : Env} {prev : Option Nat} {id : Nat} {w w₂ : World} {b : Block}
+      (hs₀ : SlotHavoc E f.name inh w w₀)
+      (hbody : ExecSpBody E Cl f.name inh true env₁ b.body w₀ (.ok (env₂, w₂)))
+      (hs₂ : SlotHavoc E f.name inh w₂ w₃) (hsf : b.slotFree = false → w₃ = w₂)
+      (ht : (runTerm env₂ b.term).exec E.I w₃ = some (.ok (.done vals, w₃))) :
+      SzB E Cl f inh env prev id w (.ok (vals, w₃)) 0
+  | termExit {env env₁ env₂ : Env} {prev : Option Nat} {id : Nat} {w w₀ w₂ w₃ : World} {b : Block}
       {e : Exit World}
       (hb : f.block? id = some b) (he : (enter env prev b).exec E.I w = some (.ok (env₁, w)))
-      (hbody : ExecSpBody E Cl f.name inh env₁ b.body w (.ok (env₂, w₂)))
-      (ht : (runTerm env₂ b.term).exec E.I w₂ = some (.error e)) :
+      (hs₀ : SlotHavoc E f.name inh w w₀)
+      (hbody : ExecSpBody E Cl f.name inh true env₁ b.body w₀ (.ok (env₂, w₂)))
+      (hs₂ : SlotHavoc E f.name inh w₂ w₃) (hsf : b.slotFree = false → w₃ = w₂)
+      (ht : (runTerm env₂ b.term).exec E.I w₃ = some (.error e)) :
       SzB E Cl f inh env prev id w (.error e) 0
-  | bodyExit {env env₁ : Env} {prev : Option Nat} {id : Nat} {w : World} {b : Block}
+  | bodyExit {env env₁ : Env} {prev : Option Nat} {id : Nat} {w w₀ : World} {b : Block}
       {e : Exit World}
       (hb : f.block? id = some b) (he : (enter env prev b).exec E.I w = some (.ok (env₁, w)))
-      (hbody : ExecSpBody E Cl f.name inh env₁ b.body w (.error e)) :
+      (hs₀ : SlotHavoc E f.name inh w w₀)
+      (hbody : ExecSpBody E Cl f.name inh true env₁ b.body w₀ (.error e)) :
       SzB E Cl f inh env prev id w (.error e) 0
 
 /-- Every run of the blocks has a length. -/
 theorem ExecSpBlocks.toSz {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env}
     {prev : Option Nat} {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)} :
     ExecSpBlocks E Cl f inh env prev id w out → ∃ n, SzB E Cl f inh env prev id w out n
-  | .goto hb he hbody ht h =>
+  | .goto hb he hs₀ hbody hs₂ hsf ht h =>
     let ⟨n, hn⟩ := ExecSpBlocks.toSz h
-    ⟨n + 1, .goto hb he hbody ht hn⟩
-  | .done hb he hbody ht => ⟨0, .done hb he hbody ht⟩
-  | .termExit hb he hbody ht => ⟨0, .termExit hb he hbody ht⟩
-  | .bodyExit hb he hbody => ⟨0, .bodyExit hb he hbody⟩
+    ⟨n + 1, .goto hb he hs₀ hbody hs₂ hsf ht hn⟩
+  | .done hb he hs₀ hbody hs₂ hsf ht => ⟨0, .done hb he hs₀ hbody hs₂ hsf ht⟩
+  | .termExit hb he hs₀ hbody hs₂ hsf ht => ⟨0, .termExit hb he hs₀ hbody hs₂ hsf ht⟩
+  | .bodyExit hb he hs₀ hbody => ⟨0, .bodyExit hb he hs₀ hbody⟩
 
 /-- The rest of machine block `mb` (block `mblk`) from its statements `ms`, run from `env` in
-    world `w`: the statements end in an exit, or end, and the terminator ends the function or
-    goes on to blocks with at most `n - 1` more blocks. -/
-def BTail (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (mb : Nat) (mblk : Block)
-    (ms : List Stmt) (env : Env) (w : World) (out : Except (Exit World) (List Val × World))
-    (n : Nat) : Prop :=
-  (∃ e, ExecSpBody E Cl f.name inh env ms w (.error e) ∧ out = .error e) ∨
-  ∃ env₂ w₂, ExecSpBody E Cl f.name inh env ms w (.ok (env₂, w₂)) ∧
-    ((∃ vals, (runTerm env₂ mblk.term).exec E.I w₂ = some (.ok (.done vals, w₂)) ∧
-        out = .ok (vals, w₂)) ∨
-      (∃ e, (runTerm env₂ mblk.term).exec E.I w₂ = some (.error e) ∧ out = .error e) ∨
-      (∃ dest m, (runTerm env₂ mblk.term).exec E.I w₂ = some (.ok (.goto env₂ dest, w₂)) ∧
-        SzB E Cl f inh env₂ (some mb) dest w₂ out m ∧ m < n))
+    world `w` (`sl`: no statement of the block before `ms` writes below `64`): the statements end
+    in an exit, or end, and the terminator, after a slot havoc where the block is `slotFree`, ends
+    the function or goes on to blocks with at most `n - 1` more blocks. -/
+def BTail (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (sl : Bool) (mb : Nat)
+    (mblk : Block) (ms : List Stmt) (env : Env) (w : World)
+    (out : Except (Exit World) (List Val × World)) (n : Nat) : Prop :=
+  (∃ e, ExecSpBody E Cl f.name inh sl env ms w (.error e) ∧ out = .error e) ∨
+  ∃ env₂ w₂ w₃, ExecSpBody E Cl f.name inh sl env ms w (.ok (env₂, w₂)) ∧
+    SlotHavoc E f.name inh w₂ w₃ ∧ (mblk.slotFree = false → w₃ = w₂) ∧
+    ((∃ vals, (runTerm env₂ mblk.term).exec E.I w₃ = some (.ok (.done vals, w₃)) ∧
+        out = .ok (vals, w₃)) ∨
+      (∃ e, (runTerm env₂ mblk.term).exec E.I w₃ = some (.error e) ∧ out = .error e) ∨
+      (∃ dest m, (runTerm env₂ mblk.term).exec E.I w₃ = some (.ok (.goto env₂ dest, w₃)) ∧
+        SzB E Cl f inh env₂ (some mb) dest w₃ out m ∧ m < n))
 
-/-- A run from the start of a block is a run of its statements. -/
+/-- A run from the start of a block is a slot havoc and a run of its statements. -/
 theorem SzB.btail {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env}
     {prev : Option Nat} {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}
     {n : Nat} (h : SzB E Cl f inh env prev id w out n) :
-    ∃ b env₁, f.block? id = some b ∧ (enter env prev b).exec E.I w = some (.ok (env₁, w)) ∧
-      BTail E Cl f inh id b b.body env₁ w out n := by
+    ∃ b env₁ w₀, f.block? id = some b ∧ (enter env prev b).exec E.I w = some (.ok (env₁, w)) ∧
+      SlotHavoc E f.name inh w w₀ ∧ BTail E Cl f inh true id b b.body env₁ w₀ out n := by
   cases h with
-  | goto hb he hbody ht h =>
-    exact ⟨_, _, hb, he, Or.inr ⟨_, _, hbody, Or.inr (Or.inr ⟨_, _, ht, h, by omega⟩)⟩⟩
-  | done hb he hbody ht => exact ⟨_, _, hb, he, Or.inr ⟨_, _, hbody, Or.inl ⟨_, ht, rfl⟩⟩⟩
-  | termExit hb he hbody ht =>
-    exact ⟨_, _, hb, he, Or.inr ⟨_, _, hbody, Or.inr (Or.inl ⟨_, ht, rfl⟩)⟩⟩
-  | bodyExit hb he hbody => exact ⟨_, _, hb, he, Or.inl ⟨_, hbody, rfl⟩⟩
+  | goto hb he hs₀ hbody hs₂ hsf ht h =>
+    exact ⟨_, _, _, hb, he, hs₀,
+      Or.inr ⟨_, _, _, hbody, hs₂, hsf, Or.inr (Or.inr ⟨_, _, ht, h, by omega⟩)⟩⟩
+  | done hb he hs₀ hbody hs₂ hsf ht =>
+    exact ⟨_, _, _, hb, he, hs₀, Or.inr ⟨_, _, _, hbody, hs₂, hsf, Or.inl ⟨_, ht, rfl⟩⟩⟩
+  | termExit hb he hs₀ hbody hs₂ hsf ht =>
+    exact ⟨_, _, _, hb, he, hs₀, Or.inr ⟨_, _, _, hbody, hs₂, hsf, Or.inr (Or.inl ⟨_, ht, rfl⟩)⟩⟩
+  | bodyExit hb he hs₀ hbody => exact ⟨_, _, _, hb, he, hs₀, Or.inl ⟨_, hbody, rfl⟩⟩
 
 /-! ## The call contract -/
 
 section contract
 
-variable (P : HSection) (I : Fe.EVM.Env) (S : SecFacts) (Dr : Derived)
+variable (P : HSection) (E : SpEnv) (S : SecFacts) (Dr : Derived)
 
 /-- `FRel`, and the blocks of the ghost it returns are the heap blocks and those the caller had:
     the callee's own blocks are dropped. -/
@@ -124,7 +135,7 @@ def CallPSp (fns : Nat → Option Fn) : SpCallRel :=
   fun inh name args w r => ∀ kg fg, fns kg = some fg → fg.f.name = name →
     ∀ vs g hst, Inv S hst w g → InhOk S fg.F.fpf inh g hst → ArgRelSp S fg g hst vs args →
       (fg.exactFn → fpWord w.memory = S.e) →
-      ∃ fo, ExecFunc P I name vs hst fo ∧ FRelSp S Dr fg g hst (fpWord w.memory) fo r
+      ∃ fo, ExecFunc P E.I name vs hst fo ∧ FRelSp S Dr fg g hst (fpWord w.memory) fo r
 
 end contract
 

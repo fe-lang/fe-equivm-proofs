@@ -171,8 +171,9 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
     (hM : M = (s.stepsOf name).module (s.machineOf name).structs)
     (hv : Steps.validate (s.symbolsOf name) (s.stepsOf name) (s.machineOf name) = true)
     (hp : placeSec t hs name rec = true)
-    (hfc : fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true)
-    (hpo : spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true)
+    (hfc : fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) = true)
+    (hpo : spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (slotTable hs rec)
+      (fpTable hs rec) = true)
     {I : ExecutionEnv} {σ : AccountMap} {A : Substate} {feed : List Supply}
     {r : Except (Exit World) (ByteArray × World)} (hcd : I.calldata.size < 2 ^ 256)
     (hr : (s.runSectionWith name .machine (s.spillPlan name).prepare).exec I
@@ -185,9 +186,10 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
   have hmach : s.machineOf name = low.machine := by simp [Sidecar.machineOf, hcode, hlow]
   rw [hmach] at hv hfc hpo hM
   let E : SpEnv := ⟨low.machine, ⟨(code.symbols.lookup ·), low.machine.fixedEnd,
-    low.machine.structs⟩, I, (resTable hs rec).get, (fpTable hs rec).get⟩
-  have H1 : BridgeHyp (s.spillPlan name) low.machine E (resTable hs rec) (fpTable hs rec) :=
-    ⟨rfl, fun _ => rfl, fun _ => rfl, hpo, hfc⟩
+    low.machine.structs⟩, I, (resTable hs rec).get, (fpTable hs rec).get, (slotTable hs rec).get⟩
+  have H1 : BridgeHyp (s.spillPlan name) low.machine E (resTable hs rec) (slotTable hs rec)
+      (fpTable hs rec) :=
+    ⟨rfl, fun _ => rfl, fun _ => rfl, slotTable_nil (check_facts hcheck).s9, fun _ => rfl, hpo, hfc⟩
   obtain ⟨r1, hr1, hr1'⟩ := spilled_run_execSp H1 (inh := []) (name := sec.entry) (args := [])
     (fun _ h => absurd h (List.not_mem_nil)) hrun
   have hsy : s.symbolsOf name = code.symbols.map (·.1) := by simp [Sidecar.symbolsOf, hcode]
@@ -203,7 +205,8 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
   have hr3 := ExecSp.ctx (c' := ⟨(hs.symbols.lookup ·), M.fixedEnd, M.structs⟩)
     (E := { E with m := M }) (by rw [hsym]) (by simpa [hM] using hMm) (by rw [hM]; exact hr2)
   obtain ⟨out, hx, hm⟩ := place_lower_sound_spills (src := hs) (low := M) (efp := low.entryFreePtr)
-    (rec := rec) (symbols := hs.symbols) (entry := hs.entry) hcheck (Or.inl rfl) rfl rfl I σ A feed
+    (rec := rec) (symbols := hs.symbols) (entry := hs.entry) hcheck (Or.inl ⟨rfl, rfl⟩) rfl rfl I σ A
+    feed
     (.error e'') hcd ⟨w₁, hpre, e'', rfl, by rw [hentry]; exact hr3⟩
   exact ⟨out, hx, matches_spill (ExecFunc.np hx) hm hr1' hres⟩
 
@@ -259,8 +262,9 @@ theorem spilledModel_init_nil {s : Sidecar} (h : s.spillPlan "init" = []) :
 
 theorem spillLinkSec_spec {s : Sidecar} {hs : HSection} {name : String} {rec : Record}
     (h : spillLinkSec s hs name rec = true) (hns : s.secNoSpills name = false) :
-    fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true ∧
-      spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (fpTable hs rec) = true := by
+    fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) = true ∧
+      spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (slotTable hs rec)
+        (fpTable hs rec) = true := by
   simpa only [spillLinkSec, hns, Bool.false_or, Bool.and_eq_true, Sidecar.plans_lookup] using h
 
 /-! ## The spilled model implements the handover object -/

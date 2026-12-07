@@ -60,42 +60,46 @@ theorem runBodyO_wkeep (o : Oracle) (c : Ctx) (I : ExecutionEnv) :
     statements from `pre` on are a run of the rest from the world the havocs of `pre` end in, or the
     run ends in an exit, or a statement of `pre` changes the reserve. -/
 theorem btail_sandwich {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} (o : Oracle)
-    (hR : ∀ r ∈ E.Res f.name, 0x60 ≤ r.1) {mb : Nat} {mblk : Block} {pre rest : List Stmt}
+    (hR : ∀ r ∈ E.Res f.name, 0x60 ≤ r.1) (hSl : E.Slots f.name = []) {sl : Bool} {mb : Nat}
+    {mblk : Block} {pre rest : List Stmt}
     {env : Env} {w : World} {out : Except (Exit World) (List Val × World)} {n : Nat}
-    (hsh : TemplShape E.c E.I pre) (hT : BTail E Cl f inh mb mblk (pre ++ rest) env w out n) :
+    (hsh : TemplShape E.c E.I pre) (hT : BTail E Cl f inh sl mb mblk (pre ++ rest) env w out n) :
     ∃ w₁, Havoc (E.Res f.name) inh w w₁ ∧
       ((∃ env₂ w₂ w₃, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
-          Havoc (E.Res f.name) inh w₂ w₃ ∧ BTail E Cl f inh mb mblk rest env₂ w₃ out n) ∨
+          Havoc (E.Res f.name) inh w₂ w₃ ∧
+          BTail E Cl f inh (slAfter sl pre) mb mblk rest env₂ w₃ out n) ∨
         (∃ e, (runBodyO o E.c env pre).exec E.I w₁ = some (.error e) ∧ out = .error e) ∨
         (∃ env₂ w₂, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
           ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res f.name) b) w₁ w₂ ∧
           out = .error (.panic spillClobbered))) := by
-  rcases hT with ⟨e, D, rfl⟩ | ⟨env₂, w₂, D, hterm⟩
-  · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.sandwich o hR hsh D
+  rcases hT with ⟨e, D, rfl⟩ | ⟨env₂, w₂, w₂', D, hs₂, hsf, hterm⟩
+  · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.sandwich o hR hSl hsh D
     refine ⟨w₁, hv, ?_⟩
     rcases hcase with ⟨env₃, w₃, w₄, hrun, hv', D'⟩ | ⟨e', hrun, he'⟩ | ⟨env₃, w₃, hrun, hnk, he'⟩
     · exact Or.inl ⟨env₃, w₃, w₄, hrun, hv', Or.inl ⟨e, D', rfl⟩⟩
     · exact Or.inr (Or.inl ⟨e', hrun, by rw [Except.error.inj he']⟩)
     · exact Or.inr (Or.inr ⟨env₃, w₃, hrun, hnk, by rw [Except.error.inj he']⟩)
-  · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.sandwich o hR hsh D
+  · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.sandwich o hR hSl hsh D
     refine ⟨w₁, hv, ?_⟩
     rcases hcase with ⟨env₃, w₃, w₄, hrun, hv', D'⟩ | ⟨e', hrun, he'⟩ | ⟨env₃, w₃, hrun, hnk, he'⟩
-    · exact Or.inl ⟨env₃, w₃, w₄, hrun, hv', Or.inr ⟨env₂, w₂, D', hterm⟩⟩
+    · exact Or.inl ⟨env₃, w₃, w₄, hrun, hv', Or.inr ⟨env₂, w₂, w₂', D', hs₂, hsf, hterm⟩⟩
     · cases he'
     · cases he'
 
 /-- `btail_sandwich` for a template whose statements keep the memory: no statement changes the
     reserve. -/
 theorem btail_sandwichK {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} (o : Oracle)
-    (hR : ∀ r ∈ E.Res f.name, 0x60 ≤ r.1) {mb : Nat} {mblk : Block} {pre rest : List Stmt}
+    (hR : ∀ r ∈ E.Res f.name, 0x60 ≤ r.1) (hSl : E.Slots f.name = []) {sl : Bool} {mb : Nat}
+    {mblk : Block} {pre rest : List Stmt}
     {env : Env} {w : World} {out : Except (Exit World) (List Val × World)} {n : Nat}
     (hsh : KeepShape E.c E.I pre) (hnc : ∀ s ∈ pre, ∀ g args, s.inst ≠ .call g args)
-    (hT : BTail E Cl f inh mb mblk (pre ++ rest) env w out n) :
+    (hT : BTail E Cl f inh sl mb mblk (pre ++ rest) env w out n) :
     ∃ w₁, Havoc (E.Res f.name) inh w w₁ ∧
       ((∃ env₂ w₂ w₃, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
-          Havoc (E.Res f.name) inh w₂ w₃ ∧ BTail E Cl f inh mb mblk rest env₂ w₃ out n) ∨
+          Havoc (E.Res f.name) inh w₂ w₃ ∧
+          BTail E Cl f inh (slAfter sl pre) mb mblk rest env₂ w₃ out n) ∨
         (∃ e, (runBodyO o E.c env pre).exec E.I w₁ = some (.error e) ∧ out = .error e)) := by
-  obtain ⟨w₁, hv, hcase⟩ := btail_sandwich o hR hsh.1 hT
+  obtain ⟨w₁, hv, hcase⟩ := btail_sandwich o hR hSl hsh.1 hT
   refine ⟨w₁, hv, ?_⟩
   rcases hcase with h | h | ⟨env₂, w₂, hrun, hnk, -⟩
   · exact Or.inl h
@@ -277,13 +281,14 @@ theorem diaRun_arm_error {cM : Ctx} {O : Oracle} {mf : Func} {mb : Nat} {ms : Li
   simp only [bind_assoc]
   exact exec_bind_error harm
 
-theorem BTail.mono {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {mb : Nat} {mblk : Block}
-    {ms : List Stmt} {env : Env} {w : World} {out : Except (Exit World) (List Val × World)}
-    {n n' : Nat} (h : BTail E Cl f inh mb mblk ms env w out n) (hn : n ≤ n') :
-    BTail E Cl f inh mb mblk ms env w out n' := by
-  rcases h with h | ⟨env₂, w₂, D, h⟩
+theorem BTail.mono {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {sl : Bool} {mb : Nat}
+    {mblk : Block} {ms : List Stmt} {env : Env} {w : World}
+    {out : Except (Exit World) (List Val × World)}
+    {n n' : Nat} (h : BTail E Cl f inh sl mb mblk ms env w out n) (hn : n ≤ n') :
+    BTail E Cl f inh sl mb mblk ms env w out n' := by
+  rcases h with h | ⟨env₂, w₂, w₃, D, hs₂, hsf, h⟩
   · exact Or.inl h
-  · refine Or.inr ⟨env₂, w₂, D, ?_⟩
+  · refine Or.inr ⟨env₂, w₂, w₃, D, hs₂, hsf, ?_⟩
     rcases h with h | h | ⟨dest, m, h1, h2, h3⟩
     · exact Or.inl h
     · exact Or.inr (Or.inl h)
@@ -293,7 +298,7 @@ theorem BTail.mono {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {mb 
     branch takes one) end in the join's block, entered from the world they start in; the join's body
     from there is still to be run. -/
 theorem dia_front {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o : Oracle)
-    (hR : ∀ r ∈ E.Res mf.name, 0x60 ≤ r.1)
+    (hR : ∀ r ∈ E.Res mf.name, 0x60 ≤ r.1) (hSl : E.Slots mf.name = []) {sl : Bool}
     {mb : Nat} {mblk : Block} {ms : List Stmt} {cv : Operand} {t₁ t₂ jn : Nat} {jb : Block}
     {pre₂ ms' : List Stmt} {env : Env} {w : World} {out : Except (Exit World) (List Val × World)}
     {n : Nat} (hterm : mblk.term = .br cv t₁ t₂) (hjb : mf.block? jn = some jb)
@@ -301,21 +306,22 @@ theorem dia_front {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o :
     (harms : ∀ a, (a = t₁ ∨ a = t₂) → a ≠ jn →
       ∃ ab, mf.block? a = some ab ∧ ab.phis = [] ∧ ab.term = .jump jn)
     (hsh : DiaShape E.c E.I mf ms t₁ t₂ jn pre₂)
-    (hT : BTail E Cl mf inh mb mblk ms env w out n) :
+    (hT : BTail E Cl mf inh sl mb mblk ms env w out n) :
     (∃ Wp env₃ wj N, Havoc (E.Res mf.name) inh w Wp ∧
         (diaPre E.c o mf mb ms cv t₁ t₂ jn jb env).exec E.I Wp = some (.ok (env₃, Wp)) ∧
         ((∀ a, (a = t₁ ∨ a = t₂) → a ≠ jn → ∀ ab, mf.block? a = some ab → ∀ s ∈ ab.body, LowRO s) →
           ∀ W', LowEq Wp W' → (diaPre E.c o mf mb ms cv t₁ t₂ jn jb env).exec E.I W' =
             some (.ok (env₃, W'))) ∧
         Havoc (E.Res mf.name) inh Wp wj ∧
-        BTail E Cl mf inh jn jb (pre₂ ++ ms') env₃ wj out N ∧ N ≤ n) ∨
+        BTail E Cl mf inh true jn jb (pre₂ ++ ms') env₃ wj out N ∧ N ≤ n) ∨
     (∃ Wp e, Havoc (E.Res mf.name) inh w Wp ∧
         (diaRun E.c o mf mb ms cv t₁ t₂ jn jb pre₂ env).exec E.I Wp = some (.error e) ∧
         out = .error e) := by
   obtain ⟨hmsLow, harmsK, hjoin⟩ := hsh
   -- The first block's statements.
-  have hT0 : BTail E Cl mf inh mb mblk (ms ++ []) env w out n := by rw [List.append_nil]; exact hT
-  obtain ⟨Wa, hva, hc0⟩ := btail_sandwich o hR (Or.inl hmsLow) hT0
+  have hT0 : BTail E Cl mf inh sl mb mblk (ms ++ []) env w out n := by
+    rw [List.append_nil]; exact hT
+  obtain ⟨Wa, hva, hc0⟩ := btail_sandwich o hR hSl (Or.inl hmsLow) hT0
   rcases hc0 with ⟨env₁, w₂, w₃, hrun0, hv3, hT1⟩ | ⟨e, hrun0, -⟩ | ⟨env₁, w₂, hrun0, hnk, -⟩
   swap
   · exact absurd hrun0 (runBodyO_lowRO_noErr o E.c E.I ms env Wa e hmsLow)
@@ -325,13 +331,15 @@ theorem dia_front {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o :
   have hw2 : w₂ = Wa := runBodyO_lowRO_world o E.c E.I ms env env₁ Wa w₂ hmsLow hrun0
   rw [hw2] at hv3 hrun0
   -- The branch.
-  rcases hT1 with ⟨e, D, -⟩ | ⟨env₂, w₄, D, hterm'⟩
+  rcases hT1 with ⟨e, D, -⟩ | ⟨env₂, w₄, w5, D, hs₂, -, hterm'⟩
   · obtain ⟨w1', hv1', ho'⟩ := ExecSpBody.nil_inv D
     cases ho'
-  obtain ⟨w5, hv5, ho⟩ := ExecSpBody.nil_inv D
+  obtain ⟨w5', hv5, ho⟩ := ExecSpBody.nil_inv D
   simp only [Except.ok.injEq, Prod.mk.injEq] at ho
   obtain ⟨henv, hw4⟩ := ho
-  rw [henv, hw4] at hterm'
+  rw [henv] at hterm'
+  rw [hw4] at hs₂
+  have hv5 := hv5.trans (SlotHavoc.res hSl hs₂)
   rcases hterm' with ⟨vals, hd, -⟩ | ⟨e, hd, -⟩ | ⟨dest, m, hgo, hh, hm⟩
   · rw [hterm] at hd; obtain ⟨p, -, hp⟩ := runTerm_br_inv hd; cases hp
   · rw [hterm] at hd; obtain ⟨p, -, hp⟩ := runTerm_br_inv hd; cases hp
@@ -352,39 +360,43 @@ theorem dia_front {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o :
   by_cases hdj : (if p.2 != 0 then t₁ else t₂) = jn
   · -- To the join.
     rw [hdj] at hh
-    obtain ⟨b', env₃, hb', hen, hbt⟩ := hh.btail
+    obtain ⟨b', env₃, w₀, hb', hen, hs₀, hbt⟩ := hh.btail
     have hbj : b' = jb := Option.some.inj (hb'.symm.trans hjb)
     rw [hbj, hjbody] at hbt
     rw [hbj] at hen
     have hen' := fun W' => enter_world (w₂ := W') hen
-    refine Or.inl ⟨Wa, env₃, w5, m, hva, ?_, ?_, hch, hbt, by omega⟩
+    refine Or.inl ⟨Wa, env₃, w₀, m, hva, ?_, ?_, hch.trans (SlotHavoc.res hSl hs₀), hbt,
+      by omega⟩
     · exact diaPre_join (hmsEnv Wa (LowEq.refl _)) (hevAll Wa) hdj (hen' Wa)
     · exact fun _ W' hle => diaPre_join (hmsEnv W' hle) (hevAll W') hdj (hen' W')
   · -- To an arm.
     obtain ⟨ab, hab, hphis, habterm⟩ := harms _ hdest hdj
-    obtain ⟨b', env₃, hb', hen, hbt⟩ := hh.btail
+    obtain ⟨b', env₃, w₀, hb', hen, hs₀, hbt⟩ := hh.btail
     have hbab : b' = ab := Option.some.inj (hb'.symm.trans hab)
     rw [hbab] at hbt hen
     rw [enter_nil hphis] at hen
     simp only [Fe.M.exec_pure, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at hen
     obtain ⟨rfl, -⟩ := hen
     have hK := harmsK _ hdest hdj ab hab
-    have hbt' : BTail E Cl mf inh (if p.2 != 0 then t₁ else t₂) ab (ab.body ++ []) env₁ w5 out m := by
+    have hbt' : BTail E Cl mf inh true (if p.2 != 0 then t₁ else t₂) ab (ab.body ++ []) env₁ w₀ out
+        m := by
       rw [List.append_nil]; exact hbt
-    obtain ⟨wA, hvA, hcA⟩ := btail_sandwichK o hR hK (TemplShape.noCall hK.1) hbt'
-    have hchA : Havoc (E.Res mf.name) inh Wa wA := hch.trans hvA
+    obtain ⟨wA, hvA, hcA⟩ := btail_sandwichK o hR hSl hK (TemplShape.noCall hK.1) hbt'
+    have hchA : Havoc (E.Res mf.name) inh Wa wA := (hch.trans (SlotHavoc.res hSl hs₀)).trans hvA
     have hleA : LowEq Wa wA := Havoc.lowEq hR hchA
     rcases hcA with ⟨env₄, w₆, w₇, hrunA, hv7, hT2⟩ | ⟨e, hrunA, he⟩
     · have hw6 : w₆ = wA := runBodyO_wkeep o E.c E.I ab.body env₁ env₄ wA w₆ hK.2
         (TemplShape.noCall hK.1) hrunA
       rw [hw6] at hrunA hv7
-      rcases hT2 with ⟨e, D2, -⟩ | ⟨env₅, w₈, D2, hterm2⟩
+      rcases hT2 with ⟨e, D2, -⟩ | ⟨env₅, w₈, w₉, D2, hs₂', -, hterm2⟩
       · obtain ⟨w1', hv1', ho'⟩ := ExecSpBody.nil_inv D2
         cases ho'
-      obtain ⟨w₉, hv9, ho2⟩ := ExecSpBody.nil_inv D2
+      obtain ⟨w₉', hv9, ho2⟩ := ExecSpBody.nil_inv D2
       simp only [Except.ok.injEq, Prod.mk.injEq] at ho2
       obtain ⟨henv2, hw8⟩ := ho2
-      rw [henv2, hw8] at hterm2
+      rw [henv2] at hterm2
+      rw [hw8] at hs₂'
+      have hv9 := hv9.trans (SlotHavoc.res hSl hs₂')
       rcases hterm2 with ⟨vals, hd, -⟩ | ⟨e, hd, -⟩ | ⟨dest', m', hgo2, hh2, hm2⟩
       · rw [habterm] at hd; cases runTerm_jump_inv hd
       · rw [habterm] at hd; cases runTerm_jump_inv hd
@@ -392,11 +404,12 @@ theorem dia_front {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o :
       have hj2 := runTerm_jump_inv hgo2
       simp only [Except.ok.injEq, Prod.mk.injEq, Next.goto.injEq] at hj2
       rw [hj2.1.2] at hh2
-      obtain ⟨b'', env₆, hb'', hen2, hbt2⟩ := hh2.btail
+      obtain ⟨b'', env₆, w₀', hb'', hen2, hs₀', hbt2⟩ := hh2.btail
       have hbj : b'' = jb := Option.some.inj (hb''.symm.trans hjb)
       rw [hbj, hjbody] at hbt2
       rw [hbj] at hen2
-      refine Or.inl ⟨wA, env₆, w₉, m', hva.trans hchA, ?_, ?_, hv7.trans hv9, hbt2, by omega⟩
+      refine Or.inl ⟨wA, env₆, w₀', m', hva.trans hchA, ?_, ?_,
+        (hv7.trans hv9).trans (SlotHavoc.res hSl hs₀'), hbt2, by omega⟩
       · exact diaPre_arm (hmsEnv wA hleA) (hevAll wA) hdj hab hrunA (enter_world hen2)
       · intro harmLow W' hle
         have harmW : (runBodyO o E.c env₁ ab.body).exec E.I W' = some (.ok (env₄, W')) :=
@@ -409,7 +422,7 @@ theorem dia_front {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o :
     a world a havoc from the first block's, ends in the statement's result and the join's rest,
     after a havoc; or ends in an exit, or a statement of it changes the reserve. -/
 theorem dia_sp {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o : Oracle)
-    (hR : ∀ r ∈ E.Res mf.name, 0x60 ≤ r.1)
+    (hR : ∀ r ∈ E.Res mf.name, 0x60 ≤ r.1) (hSl : E.Slots mf.name = []) {sl : Bool}
     {mb : Nat} {mblk : Block} {ms : List Stmt} {cv : Operand} {t₁ t₂ jn : Nat} {jb : Block}
     {pre₂ ms' : List Stmt} {env : Env} {w : World} {out : Except (Exit World) (List Val × World)}
     {n : Nat} (hterm : mblk.term = .br cv t₁ t₂) (hjb : mf.block? jn = some jb)
@@ -417,25 +430,25 @@ theorem dia_sp {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o : Or
     (harms : ∀ a, (a = t₁ ∨ a = t₂) → a ≠ jn →
       ∃ ab, mf.block? a = some ab ∧ ab.phis = [] ∧ ab.term = .jump jn)
     (hsh : DiaShape E.c E.I mf ms t₁ t₂ jn pre₂)
-    (hT : BTail E Cl mf inh mb mblk ms env w out n) :
+    (hT : BTail E Cl mf inh sl mb mblk ms env w out n) :
     ∃ W, Havoc (E.Res mf.name) inh w W ∧
       ((∃ env₂ w₂ w₃, (diaRun E.c o mf mb ms cv t₁ t₂ jn jb pre₂ env).exec E.I W =
           some (.ok (env₂, w₂)) ∧ Havoc (E.Res mf.name) inh w₂ w₃ ∧
-          BTail E Cl mf inh jn jb ms' env₂ w₃ out n) ∨
+          BTail E Cl mf inh (slAfter true pre₂) jn jb ms' env₂ w₃ out n) ∨
         (∃ e, (diaRun E.c o mf mb ms cv t₁ t₂ jn jb pre₂ env).exec E.I W = some (.error e) ∧
           out = .error e) ∨
         (∃ env₂ w₂, (diaRun E.c o mf mb ms cv t₁ t₂ jn jb pre₂ env).exec E.I W =
             some (.ok (env₂, w₂)) ∧
           ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res mf.name) b) W w₂ ∧
           out = .error (.panic spillClobbered))) := by
-  rcases dia_front o hR hterm hjb hjbody harms hsh hT with
+  rcases dia_front o hR hSl hterm hjb hjbody harms hsh hT with
     ⟨Wp, env₃, wj, N, hvp, hpre, hall, hvj, hbt, hN⟩ | ⟨Wp, e, hvp, hrun, he⟩
   swap
   · exact ⟨Wp, hvp, Or.inr (Or.inl ⟨e, hrun, he⟩)⟩
   obtain ⟨-, -, hjoin⟩ := hsh
   rcases hjoin with ⟨harmLow, hT₂⟩ | hLow
   · -- The join's start is the template.
-    obtain ⟨Wj, hvJ, hcJ⟩ := btail_sandwich o hR hT₂ hbt
+    obtain ⟨Wj, hvJ, hcJ⟩ := btail_sandwich o hR hSl hT₂ hbt
     have hpreJ := hall harmLow Wj (Havoc.lowEq hR (hvj.trans hvJ))
     refine ⟨Wj, hvp.trans (hvj.trans hvJ), ?_⟩
     rcases hcJ with ⟨env₄, w₂, w₃, hrun, hv₃, hT₃⟩ | ⟨e, hrun, he⟩ | ⟨env₄, w₂, hrun, hnk, he⟩
@@ -444,7 +457,7 @@ theorem dia_sp {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o : Or
     · exact Or.inr (Or.inl ⟨e, by rw [diaRun_eq, exec_bind_ok hpreJ]; exact hrun, he⟩)
     · exact Or.inr (Or.inr ⟨env₄, w₂, by rw [diaRun_eq, exec_bind_ok hpreJ]; exact hrun, hnk, he⟩)
   · -- The join's start is `LowRO`: the arm's world is the diamond's.
-    obtain ⟨Wj, hvJ, hcJ⟩ := btail_sandwich o hR (Or.inl hLow) hbt
+    obtain ⟨Wj, hvJ, hcJ⟩ := btail_sandwich o hR hSl (Or.inl hLow) hbt
     have hleW : LowEq Wp Wj := Havoc.lowEq hR (hvj.trans hvJ)
     refine ⟨Wp, hvp, ?_⟩
     rcases hcJ with ⟨env₄, w₂, w₃, hrun, hv₃, hT₃⟩ | ⟨e, hrun, he⟩ | ⟨env₄, w₂, hrun, hnk, he⟩
@@ -461,50 +474,59 @@ theorem dia_sp {E : SpEnv} {Cl : SpCallRel} {mf : Func} {inh : List Nat} (o : Or
 /-! ## A call, and statements below `0x60` -/
 
 /-- A derivation whose first statement is a call: after a havoc, the callee's run, and the rest. -/
-theorem btail_call {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {mb : Nat}
+theorem btail_call {E : SpEnv} {Cl : SpCallRel} {f : Func} {inh : List Nat} {sl : Bool} {mb : Nat}
     {mblk : Block} {s : Stmt} {ms' : List Stmt} {g : String} {args : List Operand} {env : Env}
     {w : World} {out : Except (Exit World) (List Val × World)} {n : Nat}
-    (hi : s.inst = .call g args) (hT : BTail E Cl f inh mb mblk (s :: ms') env w out n) :
+    (hSl : E.Slots f.name = [])
+    (hi : s.inst = .call g args) (hT : BTail E Cl f inh sl mb mblk (s :: ms') env w out n) :
     ∃ w₁, Havoc (E.Res f.name) inh w w₁ ∧
-      ((∃ vs vals ws w' env', (args.mapM (evalOperand env)).exec E.I w₁ = some (.ok (vs, w₁)) ∧
+      ((∃ vs vals ws w' w'' env', (args.mapM (evalOperand env)).exec E.I w₁ = some (.ok (vs, w₁)) ∧
           (∀ x ∈ ws, ∃ r ∈ E.Res f.name, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
           (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
           Cl (inh ++ ws) g vs w₁ (.ok (vals, w')) ∧
           (bind env s.dsts vals).exec E.I w' = some (.ok (env', w')) ∧
-          BTail E Cl f inh mb mblk ms' env' w' out n) ∨
+          Havoc (E.Res f.name) inh w' w'' ∧ BTail E Cl f inh sl mb mblk ms' env' w'' out n) ∨
         (∃ vs ws e, (args.mapM (evalOperand env)).exec E.I w₁ = some (.ok (vs, w₁)) ∧
           (∀ x ∈ ws, ∃ r ∈ E.Res f.name, r.1 ≤ x ∧ x + 32 ≤ r.2) ∧
           (∀ x ∈ ws, ∀ r ∈ E.FP g, r.2 ≤ x ∨ x + 32 ≤ r.1) ∧
           Cl (inh ++ ws) g vs w₁ (.error e) ∧ out = .error e)) := by
-  rcases hT with ⟨e, D, rfl⟩ | ⟨env₂, w₂, D, hterm⟩
+  have hres : ∀ {ws : List Nat}, (∀ x ∈ ws, (∃ r ∈ E.Res f.name, r.1 ≤ x ∧ x + 32 ≤ r.2) ∨
+      x ∈ E.Slots f.name) → ∀ x ∈ ws, ∃ r ∈ E.Res f.name, r.1 ≤ x ∧ x + 32 ≤ r.2 :=
+    fun hws x hx => (hws x hx).resolve_right (by rw [hSl]; exact List.not_mem_nil)
+  rcases hT with ⟨e, D, rfl⟩ | ⟨env₂, w₂, w₃, D, hs₂, hsf, hterm⟩
   · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.cons_call D hi
     refine ⟨w₁, hv, ?_⟩
-    rcases hcase with ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, D'⟩ |
+    rcases hcase with ⟨vs, vals, ws, w', w'', env', ha, hws, hdis, hg, hb, hs, -, D'⟩ |
       ⟨vs, ws, e', ha, hws, hdis, hg, he'⟩
-    · exact Or.inl ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, Or.inl ⟨e, D', rfl⟩⟩
-    · exact Or.inr ⟨vs, ws, e', ha, hws, hdis, hg, by rw [Except.error.inj he']⟩
+    · exact Or.inl ⟨vs, vals, ws, w', w'', env', ha, hres hws, hdis, hg, hb,
+        SlotHavoc.res hSl hs, Or.inl ⟨e, D', rfl⟩⟩
+    · exact Or.inr ⟨vs, ws, e', ha, hres hws, hdis, hg, by rw [Except.error.inj he']⟩
   · obtain ⟨w₁, hv, hcase⟩ := ExecSpBody.cons_call D hi
     refine ⟨w₁, hv, ?_⟩
-    rcases hcase with ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, D'⟩ |
+    rcases hcase with ⟨vs, vals, ws, w', w'', env', ha, hws, hdis, hg, hb, hs, -, D'⟩ |
       ⟨vs, ws, e', ha, hws, hdis, hg, he'⟩
-    · exact Or.inl ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb, Or.inr ⟨env₂, w₂, D', hterm⟩⟩
+    · exact Or.inl ⟨vs, vals, ws, w', w'', env', ha, hres hws, hdis, hg, hb,
+        SlotHavoc.res hSl hs, Or.inr ⟨env₂, w₂, w₃, D', hs₂, hsf, hterm⟩⟩
     · cases he'
 
 /-- Statements below `0x60` do not end in an exit. -/
 theorem ExecSpBody.low_noErr {E : SpEnv} {Cl : SpCallRel} {f : String} {inh : List Nat}
-    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
-    ∀ (ks : List Stmt) (env : Env) (w : World) (e : Exit World), (∀ s ∈ ks, LowStmt s) →
-      ExecSpBody E Cl f inh env ks w (.error e) → False
-  | [], env, w, e, _, D => by
+    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hSl : E.Slots f = []) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
+    ∀ (sl : Bool) (ks : List Stmt) (env : Env) (w : World) (e : Exit World),
+      (∀ s ∈ ks, LowStmt s) → ExecSpBody E Cl f inh sl env ks w (.error e) → False
+  | _, [], env, w, e, _, D => by
     obtain ⟨w1, hv, ho⟩ := ExecSpBody.nil_inv D
     cases ho
-  | s :: ks, env, w, e, hp, D => by
+  | _, s :: ks, env, w, e, hp, D => by
     have hs := hp s (List.mem_cons_self ..)
     obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hs.noCall
-    rcases hcase with ⟨vals, w', env', hr, hk, hb, D'⟩ | ⟨e', hr, he⟩ | ⟨vals, w', hr, hnk, he⟩
-    · exact ExecSpBody.low_noErr hR hinh ks env' w' e (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
+    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, -, -, D'⟩ | ⟨e', hr, he⟩ |
+      ⟨vals, w', hr, hnk, he⟩
+    · exact ExecSpBody.low_noErr hR hSl hinh _ ks env' w'' e
+        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
     · exact hs.noErr env w1 e' hr
-    · apply hnk
+    · replace hnk := KeptBy.res hSl hnk
+      apply hnk
       intro b hb
       have hb60 : 0x60 ≤ b := by
         rcases hb with ⟨y, hy, h1, h2⟩ | ⟨r, hr', h1, h2⟩

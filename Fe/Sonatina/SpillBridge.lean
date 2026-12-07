@@ -385,10 +385,11 @@ theorem stmtsOk_nil_words (f : Func) (b : Block) (fp : RangeTable) :
     cases s.inst <;> simpa using stmtsOk_nil_words f b fp L
 
 /-- What `spillPlanOk` gives about function `name` of `m`, instrumented by its plan entry. -/
-theorem fn_facts {plan : SpillPlan} {m : Module} {res fp : RangeTable} {name : String} {f : Func}
-    (hok : spillPlanOk plan m res fp = true) (hf : m.func? name = some f) :
-    (∀ sp ∈ (plan.lookup name).getD [], ∃ r ∈ res.get name, wordIn r sp.word = true ∧
-      sp.word + 32 < 2 ^ 32) ∧
+theorem fn_facts {plan : SpillPlan} {m : Module} {res : RangeTable} {slots : SlotTable}
+    {fp : RangeTable} {name : String} {f : Func}
+    (hok : spillPlanOk plan m res slots fp = true) (hf : m.func? name = some f) :
+    (∀ sp ∈ (plan.lookup name).getD [], ((∃ r ∈ res.get name, wordIn r sp.word = true) ∨
+      sp.word ∈ slots.get name) ∧ sp.word + 32 < 2 ^ 32) ∧
     (∀ b ∈ (f.instrument ((plan.lookup name).getD []).words).blocks,
       Block.stmtsOk (f.instrument ((plan.lookup name).getD []).words)
         ((plan.lookup name).getD []).words b fp b.body
@@ -408,12 +409,11 @@ theorem fn_facts {plan : SpillPlan} {m : Module} {res fp : RangeTable} {name : S
     have h1 := List.all_eq_true.mp hok (name, p) hmem
     simp only [hf] at h1
     unfold Func.spillOk at h1
-    simp only [Bool.and_eq_true, List.all_eq_true, List.any_eq_true, decide_eq_true_eq] at h1
+    simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.any_eq_true,
+      List.contains_iff_mem, decide_eq_true_eq] at h1
     have hg := guard_lookup_some hp hfi
     simp only [hp, Option.getD_some, Guard.at, hg, Option.bind_some]
-    refine ⟨fun sp hsp => ?_, fun b hb => h1.2 b hb, fun id => guardOf_psWords _ _ _⟩
-    obtain ⟨⟨r, hr, hw⟩, hb⟩ := h1.1 sp hsp
-    exact ⟨r, hr, hw, hb⟩
+    exact ⟨fun sp hsp => h1.1 sp hsp, fun b hb => h1.2 b hb, fun id => guardOf_psWords _ _ _⟩
 
 /-- A spill store keeps the words that miss its own. -/
 theorem store_words_kept {a : Nat} {v : UInt256} {w : World} {ws : List Nat} (ha : a + 32 < 2 ^ 32)
@@ -432,20 +432,21 @@ theorem store_words_kept {a : Nat} {v : UInt256} {w : World} {ws : List Nat} (ha
   omega
 
 /-- The case of a spill store at the head of the instrumented statements: a havoc, then the rest. -/
-theorem store_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List Nat)} {env : Env}
-    {ss rest : List Stmt} {a : Nat} {o : Operand} {w : World}
+theorem store_case {E : SpEnv} {name : String} {inh : List Nat} {sl : Bool} {ps : List (List Nat)}
+    {env : Env} {ss rest : List Stmt} {a : Nat} {o : Operand} {w : World}
     {F : List Nat → List (List Nat) → Env → List Stmt → FeM Env}
     {r : Except (Exit World) (Env × World)}
     (ha : a + 32 < 2 ^ 32) (hr : ∃ r ∈ E.Res name, r.1 ≤ a ∧ a + 32 ≤ r.2)
     (hinh : ∀ x ∈ inh, x + 32 ≤ a ∨ a + 32 ≤ x) (hps : ∀ q ∈ ps.headD [], q + 32 ≤ a ∨ a + 32 ≤ q)
     (hrest : ∀ w', Havoc (E.Res name) inh w w' → ∀ r',
       (F inh ps.tail env rest).exec E.I w' = some r' →
-        ∃ out, ExecSpBody E (ExecSp E) name inh env ss w' out ∧
+        ∃ out, ExecSpBody E (ExecSp E) name inh sl env ss w' out ∧
           (out = r' ∨ out = .error (.panic spillClobbered)))
     (h : ((guarded (inh ++ ps.headD []) (runInst E.c env (spillStore a o).inst)) >>= fun vals =>
         Fe.Sonatina.bind env (spillStore a o).dsts vals >>= fun env' => F inh ps.tail env' rest).exec
           E.I w = some r) :
-    ∃ out, ExecSpBody E (ExecSp E) name inh env ss w out ∧ (out = r ∨ out = .error (.panic spillClobbered)) := by
+    ∃ out, ExecSpBody E (ExecSp E) name inh sl env ss w out ∧
+      (out = r ∨ out = .error (.panic spillClobbered)) := by
   rw [Fe.M.exec_bind] at h
   rcases hx : (guarded (inh ++ ps.headD []) (runInst E.c env (spillStore a o).inst)).exec E.I w
     with _ | r1
@@ -471,10 +472,10 @@ theorem store_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List
       exact absurd (store_words_kept (v := v) (w := w) ha hdis p hp) hne
 
 /-- The bytes of a word a guard saw change are not kept. -/
-theorem not_kept_of_words {E : SpEnv} {name : String} {inh ws : List Nat} {w w' : World}
+theorem not_kept_of_words {E : SpEnv} {name : String} {inh ws : List Nat} {s : Stmt} {w w' : World}
     (hws : ∀ q ∈ ws, ∃ r ∈ E.Res name, r.1 ≤ q ∧ q + 32 ≤ r.2)
     (hne : ∃ p ∈ inh ++ ws, w'.memory.readWithPadding p 32 ≠ w.memory.readWithPadding p 32) :
-    ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res name) b) w w' := by
+    ¬ Kept (KeptBy E name inh s) w w' := by
   intro hk
   obtain ⟨p, hp, hne⟩ := hne
   apply hne
@@ -484,23 +485,23 @@ theorem not_kept_of_words {E : SpEnv} {name : String} {inh ws : List Nat} {w w' 
   rcases List.mem_append.mp hp with hp | hp
   · exact Or.inl ⟨p, hp, by omega, by omega⟩
   · obtain ⟨r, hr, h1, h2⟩ := hws p hp
-    exact Or.inr ⟨r, hr, by omega, by omega⟩
+    exact Or.inr (Or.inl ⟨r, hr, by omega, by omega⟩)
 
 /-- The case of an original statement that is no call. -/
-theorem stmt_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List Nat)} {env : Env}
-    {s : Stmt} {rest ss' : List Stmt} {w : World}
+theorem stmt_case {E : SpEnv} {name : String} {inh : List Nat} {sl : Bool} {ps : List (List Nat)}
+    {env : Env} {s : Stmt} {rest ss' : List Stmt} {w : World}
     {F : List Nat → List (List Nat) → Env → List Stmt → FeM Env}
     {r : Except (Exit World) (Env × World)}
     (hc : ∀ g args, s.inst ≠ .call g args)
     (hws : ∀ q ∈ ps.headD [], ∃ r ∈ E.Res name, r.1 ≤ q ∧ q + 32 ≤ r.2)
-    (hrest : ∀ env' w1, Kept (fun b => InWords inh b ∨ InRanges (E.Res name) b) w w1 →
+    (hrest : ∀ env' w1, Kept (KeptBy E name inh s) w w1 →
       ∀ r', (F inh ps.tail env' rest).exec E.I w1 = some r' →
-        ∃ out, ExecSpBody E (ExecSp E) name inh env' ss' w1 out ∧
+        ∃ out, ExecSpBody E (ExecSp E) name inh (sl && !s.slotWrite) env' ss' w1 out ∧
           (out = r' ∨ out = .error (.panic spillClobbered)))
     (h : ((guarded (inh ++ ps.headD []) (runInst E.c env s.inst)) >>= fun vals =>
         Fe.Sonatina.bind env s.dsts vals >>= fun env' => F inh ps.tail env' rest).exec
           E.I w = some r) :
-    ∃ out, ExecSpBody E (ExecSp E) name inh env (s :: ss') w out ∧
+    ∃ out, ExecSpBody E (ExecSp E) name inh sl env (s :: ss') w out ∧
       (out = r ∨ out = .error (.panic spillClobbered)) := by
   rw [Fe.M.exec_bind] at h
   rcases hx : (guarded (inh ++ ps.headD []) (runInst E.c env s.inst)).exec E.I w with _ | r1
@@ -513,9 +514,9 @@ theorem stmt_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List 
       · rw [hb] at h; cases h
       · rw [hb] at h
         obtain ⟨env', rfl⟩ := (QuietM.bindEnv env s.dsts vals) E.I w1 r2 hb
-        by_cases hk : Kept (fun b => InWords inh b ∨ InRanges (E.Res name) b) w w1
+        by_cases hk : Kept (KeptBy E name inh s) w w1
         · obtain ⟨out, hout, hrel⟩ := hrest env' w1 hk r h
-          exact ⟨out, ExecSpBody.step hc hx1 hk hb hout, hrel⟩
+          exact ⟨out, ExecSpBody.step hc hx1 hk hb (Havoc.refl _ _ _) (fun _ => rfl) hout, hrel⟩
         · exact ⟨_, ExecSpBody.clobber hc hx1 hk, Or.inr rfl⟩
     · simp only [Option.some.injEq] at h
       exact ⟨_, ExecSpBody.exit hc hx1, Or.inl h⟩
@@ -535,8 +536,8 @@ theorem call_decomp {α : Type} {env : Env} {args : List Operand} {k : List Val 
     exact ⟨vs, rfl, h⟩
 
 /-- The case of a call statement. -/
-theorem call_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List Nat)} {env : Env}
-    {s : Stmt} {g : String} {args : List Operand} {rest ss' : List Stmt} {w : World}
+theorem call_case {E : SpEnv} {name : String} {inh : List Nat} {sl : Bool} {ps : List (List Nat)}
+    {env : Env} {s : Stmt} {g : String} {args : List Operand} {rest ss' : List Stmt} {w : World}
     {F : List Nat → List (List Nat) → Env → List Stmt → FeM Env}
     {G : List Nat → String → List Val → FeM (List Val)}
     {r : Except (Exit World) (Env × World)}
@@ -549,15 +550,17 @@ theorem call_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List 
         ∃ r', ExecSp E inh' g vs w r' ∧ (r' = r ∨ r' = .error (.panic spillClobbered)))
     (hrest : ∀ vals w1 env', (Fe.Sonatina.bind env s.dsts vals).exec E.I w1 = some (.ok (env', w1)) →
       ∀ r', (F inh ps.tail env' rest).exec E.I w1 = some r' →
-        ∃ out, ExecSpBody E (ExecSp E) name inh env' ss' w1 out ∧
+        ∃ out, ExecSpBody E (ExecSp E) name inh sl env' ss' w1 out ∧
           (out = r' ∨ out = .error (.panic spillClobbered)))
     (h : ((guarded (inh ++ ps.headD []) (do
           let vs ← args.mapM (evalOperand env)
           G (inh ++ ps.headD []) g vs)) >>= fun vals =>
         Fe.Sonatina.bind env s.dsts vals >>= fun env' => F inh ps.tail env' rest).exec
           E.I w = some r) :
-    ∃ out, ExecSpBody E (ExecSp E) name inh env (s :: ss') w out ∧
+    ∃ out, ExecSpBody E (ExecSp E) name inh sl env (s :: ss') w out ∧
       (out = r ∨ out = .error (.panic spillClobbered)) := by
+  have hws' : ∀ q ∈ ps.headD [], (∃ r ∈ E.Res name, r.1 ≤ q ∧ q + 32 ≤ r.2) ∨ q ∈ E.Slots name :=
+    fun q hq => Or.inl (hws q hq)
   have hinh' : ∀ x ∈ inh ++ ps.headD [], ∀ q ∈ E.FP g, q.2 ≤ x ∨ x + 32 ≤ q.1 := fun x hx q hq => by
     rcases List.mem_append.mp hx with hx | hx
     · exact hinh x hx q hq
@@ -579,14 +582,15 @@ theorem call_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List 
         · rw [hb] at h
           obtain ⟨env', rfl⟩ := (QuietM.bindEnv env s.dsts vals) E.I w1 r2 hb
           obtain ⟨out, hout, hrel⟩ := hrest vals w1 env' hb r h
-          exact ⟨out, ExecSpBody.call hi ha hws hdis hg hb hout, hrel⟩
-      · exact ⟨_, ExecSpBody.callExit hi ha hws hdis hg, Or.inr rfl⟩
+          exact ⟨out, ExecSpBody.call hi ha hws' hdis hg hb (Havoc.refl _ _ _) (fun _ => rfl) hout,
+            hrel⟩
+      · exact ⟨_, ExecSpBody.callExit hi ha hws' hdis hg, Or.inr rfl⟩
     · obtain ⟨vs, ha, hc⟩ := call_decomp hx1
       obtain ⟨r'', hg, hrel⟩ := hG _ vs w _ hinh' hc
       simp only [Option.some.injEq] at h
       rcases hrel with rfl | rfl
-      · exact ⟨_, ExecSpBody.callExit hi ha hws hdis hg, Or.inl h⟩
-      · exact ⟨_, ExecSpBody.callExit hi ha hws hdis hg, Or.inr rfl⟩
+      · exact ⟨_, ExecSpBody.callExit hi ha hws' hdis hg, Or.inl h⟩
+      · exact ⟨_, ExecSpBody.callExit hi ha hws' hdis hg, Or.inr rfl⟩
     · obtain ⟨vs, ha, hc⟩ := call_decomp hx1
       obtain ⟨r'', hg, hrel⟩ := hG _ vs w _ hinh' hc
       simp only [Option.some.injEq] at h
@@ -594,11 +598,11 @@ theorem call_case {E : SpEnv} {name : String} {inh : List Nat} {ps : List (List 
       · obtain ⟨p, hp, hne⟩ := hne
         exact absurd ((words_eq_iff (m := w.memory) (m' := w1.memory)).mpr
           (ExecSp.kept hg _ _ rfl) p hp) hne
-      · exact ⟨_, ExecSpBody.callExit hi ha hws hdis hg, Or.inr rfl⟩
+      · exact ⟨_, ExecSpBody.callExit hi ha hws' hdis hg, Or.inr rfl⟩
 
 /-- What `fpClosed` gives about function `name` of `m`. -/
-theorem fpClosed_facts {m : Module} {res fp : RangeTable} {name : String} {f : Func}
-    (hcl : fpClosed m res fp = true) (hf : m.func? name = some f) :
+theorem fpClosed_facts {m : Module} {res fp : RangeTable} {slots : SlotTable}
+    {name : String} {f : Func} (hcl : fpClosed m res slots fp = true) (hf : m.func? name = some f) :
     (∀ r ∈ res.get name, r ∈ fp.get name) ∧
     ∀ b ∈ f.blocks, ∀ s ∈ b.body, ∀ g args, s.inst = .call g args →
       (fp.lookup g).isSome = true ∧ ∀ q ∈ fp.get g, q ∈ fp.get name := by
@@ -607,7 +611,7 @@ theorem fpClosed_facts {m : Module} {res fp : RangeTable} {name : String} {f : F
   have h1 := List.all_eq_true.mp hcl f hmem
   subst hn
   simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h1
-  refine ⟨fun r hr => h1.1.2 r hr, fun b hb s hs g args hi => ?_⟩
+  refine ⟨fun r hr => h1.1.1.2 r hr, fun b hb s hs g args hi => ?_⟩
   have h2 := h1.2 b hb s hs
   simp only [hi, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at h2
   exact ⟨h2.1, h2.2⟩
@@ -661,13 +665,17 @@ theorem paramStores_isStore {fi : Func} {p : FuncPlan} {b : Block} {f : Func} {b
 /-- The entry of the plan for `name`, empty if it has none. -/
 def planOf (plan : SpillPlan) (name : String) : FuncPlan := (plan.lookup name).getD []
 
-/-- What the bridge asks of the plan, the reserves and the footprints. -/
-structure BridgeHyp (plan : SpillPlan) (m : Module) (E : SpEnv) (res fp : RangeTable) : Prop where
+/-- What the bridge asks of the plan, the reserves, the slot words and the footprints.  Here the
+    slot table is empty. -/
+structure BridgeHyp (plan : SpillPlan) (m : Module) (E : SpEnv) (res : RangeTable)
+    (slots : SlotTable) (fp : RangeTable) : Prop where
   hm : E.m = m
   hres : ∀ n, E.Res n = res.get n
+  hslots : ∀ n, E.Slots n = slots.get n
+  hslots0 : ∀ n, slots.get n = []
   hfp : ∀ n, E.FP n = fp.get n
-  hok : spillPlanOk plan m res fp = true
-  hcl : fpClosed m res fp = true
+  hok : spillPlanOk plan m res slots fp = true
+  hcl : fpClosed m res slots fp = true
 
 /-- What is left of a block's statements: an original statement, with the stores that follow it, or a
     store the instrumentation inserted. -/
@@ -700,7 +708,8 @@ theorem ItemOk.of_orig {fi : Func} {p : FuncPlan} {b b0 : Block} {s : Stmt} (h :
 
 /-- The block `b0` of function `name` with the instrumented body `L` as the items `Q`. -/
 structure BodyK {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
-    (H : BridgeHyp plan m E res fp) (inh : List Nat) (ps : List (List Nat)) (L : List Stmt) where
+    {slots : SlotTable} (H : BridgeHyp plan m E res slots fp) (inh : List Nat)
+    (ps : List (List Nat)) (L : List Stmt) where
   name : String
   f : Func
   b0 : Block
@@ -716,10 +725,10 @@ structure BodyK {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable
   hinh : ∀ x ∈ inh, ∀ q ∈ E.FP name, q.2 ≤ x ∨ x + 32 ≤ q.1
 
 /-- What a body run is bridged to. -/
-def BodyConcl {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
-    {H : BridgeHyp plan m E res fp} {inh : List Nat} {ps : List (List Nat)} {L : List Stmt}
+def BodyConcl {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable} {slots : SlotTable}
+    {H : BridgeHyp plan m E res slots fp} {inh : List Nat} {ps : List (List Nat)} {L : List Stmt}
     (K : BodyK H inh ps L) (env : Env) (w : World) (r : Except (Exit World) (Env × World)) : Prop :=
-  ∃ out, ExecSpBody E (ExecSp E) K.name inh env (origs K.Q) w out ∧
+  ∀ sl, ∃ out, ExecSpBody E (ExecSp E) K.name inh sl env (origs K.Q) w out ∧
     (out = r ∨ out = .error (.panic spillClobbered))
 
 theorem operand_beq_self (o : Operand) : (o == o) = true := by
@@ -789,14 +798,17 @@ theorem edgeStores_isStore {f : Func} {p : FuncPlan} {b0 : Block} {st : Stmt}
 
 /-- A spilled word of the plan is a whole word of the function's reserve, which no protected word
     meets. -/
-theorem word_facts {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
-    (H : BridgeHyp plan m E res fp) {name : String} {f : Func} (hf : m.func? name = some f)
+theorem word_facts {plan : SpillPlan} {m : Module} {E : SpEnv} {res : RangeTable}
+    {slots : SlotTable} {fp : RangeTable} (H : BridgeHyp plan m E res slots fp) {name : String}
+    {f : Func} (hf : m.func? name = some f)
     {inh : List Nat} (hinh : ∀ x ∈ inh, ∀ q ∈ E.FP name, q.2 ≤ x ∨ x + 32 ≤ q.1) {a : Nat}
     (hsp : ∃ sp ∈ planOf plan name, sp.word = a) :
     a + 32 < 2 ^ 32 ∧ (∃ r ∈ E.Res name, r.1 ≤ a ∧ a + 32 ≤ r.2) ∧
       ∀ x ∈ inh, x + 32 ≤ a ∨ a + 32 ≤ x := by
   obtain ⟨sp, hsp, rfl⟩ := hsp
-  obtain ⟨r, hr, hw, hb⟩ := (fn_facts H.hok hf).1 sp hsp
+  obtain ⟨⟨r, hr, hw⟩ | hsl, hb⟩ := (fn_facts H.hok hf).1 sp hsp
+  swap
+  · rw [H.hslots0] at hsl; cases hsl
   simp only [wordIn, Bool.and_eq_true, decide_eq_true_eq] at hw
   have hrfp : r ∈ E.FP name := by
     rw [H.hfp]; exact (fpClosed_facts H.hcl hf).1 r hr
@@ -806,7 +818,8 @@ theorem word_facts {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTa
 
 /-- The words a guard list names are whole words of the reserve. -/
 theorem psw_res {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
-    (H : BridgeHyp plan m E res fp) {name : String} {f : Func} (hf : m.func? name = some f)
+    {slots : SlotTable} (H : BridgeHyp plan m E res slots fp) {name : String} {f : Func}
+    (hf : m.func? name = some f)
     {inh : List Nat} (hinh : ∀ x ∈ inh, ∀ q ∈ E.FP name, q.2 ≤ x ∨ x + 32 ≤ q.1)
     {ps : List (List Nat)} (hpsw : PsWords (planOf plan name) ps) :
     ∀ q ∈ ps.headD [], ∃ r ∈ E.Res name, r.1 ≤ q ∧ q + 32 ≤ r.2 := fun q hq =>
@@ -903,8 +916,8 @@ theorem blockTail_spec (K : Env → Nat → FeM (List Val)) (env : Env) (t : Ter
 
 section motives
 
-variable {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
-  (H : BridgeHyp plan m E res fp)
+variable {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable} {slots : SlotTable}
+  (H : BridgeHyp plan m E res slots fp)
 
 /-- Calls are bridged. -/
 def FuncMotive (G : List Nat → String → List Val → FeM (List Val)) : Prop :=
@@ -1014,6 +1027,8 @@ theorem body_step (F : List Nat → List (List Nat) → Env → List Stmt → Fe
   intro inh ps env L K w r hr
   obtain ⟨name, f, b0, Q, hf, hb0, hQ, hL, hsafe, hpsw, hinh⟩ := K
   subst hL
+  unfold BodyConcl
+  intro sl
   rcases Q with _ | ⟨it, Q'⟩
   · simp only [flatten, List.flatMap_nil] at hr
     simp only [Fe.M.exec_pure, Option.some.injEq] at hr
@@ -1034,7 +1049,7 @@ theorem body_step (F : List Nat → List (List Nat) → Env → List Stmt → Fe
           (F := F) (r := r) ha hres hinha hps (fun w' hv r' hr' => hF inh ps.tail env
             (flatten (planOf plan name).words Q')
             ⟨name, f, b0, Q', hf, hb0, fun it hit => hQ it (List.mem_cons_of_mem _ hit), rfl,
-              hsafe', hpsw.tail, hinh⟩ w' r' hr') hr
+              hsafe', hpsw.tail, hinh⟩ w' r' hr' sl) hr
         exact this
     | orig s0 =>
       have hs0 : s0 ∈ b0.body := hQ (.orig s0) (List.mem_cons_self ..)
@@ -1042,9 +1057,9 @@ theorem body_step (F : List Nat → List (List Nat) → Env → List Stmt → Fe
       have hrest : ∀ env' w1 r', (F inh ps.tail env'
           (stmtStores (planOf plan name).words s0 ++
             List.flatMap (Item.stmts (planOf plan name).words) Q')).exec E.I w1 = some r' →
-          ∃ out, ExecSpBody E (ExecSp E) name inh env' (origs Q') w1 out ∧
+          ∀ sl', ∃ out, ExecSpBody E (ExecSp E) name inh sl' env' (origs Q') w1 out ∧
             (out = r' ∨ out = .error (.panic spillClobbered)) := by
-        intro env' w1 r' hr'
+        intro env' w1 r' hr' sl'
         have hsafe' : Block.stmtsOk (Func.instrument (planOf plan name).words f)
             (planOf plan name).words (instrBlock f (planOf plan name).words b0) fp
             (stmtStores (planOf plan name).words s0 ++
@@ -1060,15 +1075,16 @@ theorem body_step (F : List Nat → List (List Nat) → Env → List Stmt → Fe
               · obtain ⟨st, hst, rfl⟩ := List.mem_map.mp hit
                 exact stmtStores_isStore hst
               · exact hQ it (List.mem_cons_of_mem _ hit),
-            (flatten_store_map _ _ _).symm, hsafe', hpsw.tail, hinh⟩ w1 r' hr'
-        simpa [BodyConcl, origs_store_map] using this
+            (flatten_store_map _ _ _).symm, hsafe', hpsw.tail, hinh⟩ w1 r' hr' sl'
+        simpa [origs_store_map] using this
       split at hr
       · next callee args heq =>
         have hcf := ((fpClosed_facts H.hcl hf).2 b0 hb0 s0 hs0 callee args heq).2
         have hsafe2 := hsafe
         simp only [Block.stmtsOk, heq, Bool.and_eq_true, List.all_eq_true] at hsafe2
         obtain ⟨⟨-, hdis⟩, -⟩ := hsafe2
-        have := call_case (E := E) (name := name) (inh := inh) (ps := ps) (env := env) (s := s0)
+        have := call_case (E := E) (name := name) (inh := inh) (sl := sl) (ps := ps) (env := env)
+          (s := s0)
           (g := callee) (args := args) (rest := stmtStores (planOf plan name).words s0 ++
             List.flatMap (Item.stmts (planOf plan name).words) Q') (ss' := origs Q') (w := w)
           (F := F) (G := G) (r := r) heq (psw_res H hf hinh hpsw)
@@ -1083,14 +1099,15 @@ theorem body_step (F : List Nat → List (List Nat) → Env → List Stmt → Fe
               exact hcf q hq
             exact hinh x hx q hq')
           (fun inh' vs w r hinh' hexec => hG inh' callee vs hinh' w r hexec)
-          (fun vals w1 env' hb r' hr' => hrest env' w1 r' hr') hr
+          (fun vals w1 env' hb r' hr' => hrest env' w1 r' hr' _) hr
         exact this
       · next hnc =>
-        have := stmt_case (E := E) (name := name) (inh := inh) (ps := ps) (env := env) (s := s0)
+        have := stmt_case (E := E) (name := name) (inh := inh) (sl := sl) (ps := ps) (env := env)
+          (s := s0)
           (rest := stmtStores (planOf plan name).words s0 ++
             List.flatMap (Item.stmts (planOf plan name).words) Q') (ss' := origs Q') (w := w)
           (F := F) (r := r) (fun g args h => hnc g args h) (psw_res H hf hinh hpsw)
-          (fun env' w1 _ r' hr' => hrest env' w1 r' hr') hr
+          (fun env' w1 _ r' hr' => hrest env' w1 r' hr' _) hr
         exact this
 
 include H in
@@ -1217,25 +1234,31 @@ theorem blocks_step (F : List Nat → List (List Nat) → Env → List Stmt → 
                   exact ItemOk.of_orig hs
                 · obtain ⟨st, hst, rfl⟩ := List.mem_map.mp hit
                   exact ItemOk.of_store (edgeStores_isStore hst),
-            (flatten_blockQ _ _ _ _).symm.trans rfl, hsafe, hpsw, hinh⟩ w rb₂ hbody
-        have hout : ExecSpBody E (ExecSp E) name inh env₁ b0.body w out := by simpa [origs_blockQ] using hout
-        have hout : ExecSpBody E (ExecSp E) f.name inh env₁ b0.body w out := by rw [hn]; exact hout
+            (flatten_blockQ _ _ _ _).symm.trans rfl, hsafe, hpsw, hinh⟩ w rb₂ hbody true
+        have hout : ExecSpBody E (ExecSp E) name inh true env₁ b0.body w out := by
+          simpa [origs_blockQ] using hout
+        have hout : ExecSpBody E (ExecSp E) f.name inh true env₁ b0.body w out := by
+          rw [hn]; exact hout
+        have hs₀ : SlotHavoc E f.name inh w w := Havoc.refl _ _ _
         have hen' : (enter env prev b0).exec E.I w = some (.ok (env₁, w)) := hen
         rcases rb₂ with e | ⟨env₂, w₂⟩
         · simp only [Option.some.injEq] at hr
           subst hr
           rcases hrel with rfl | rfl
-          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hout, Or.inl rfl⟩
-          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hout, Or.inr rfl⟩
+          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hs₀ hout, Or.inl rfl⟩
+          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hs₀ hout, Or.inr rfl⟩
         · rcases hrel with rfl | rfl
           swap
-          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hout, Or.inr rfl⟩
+          · exact ⟨_, ExecSpBlocks.bodyExit hbl hen' hs₀ hout, Or.inr rfl⟩
           · rcases blockTail_spec _ _ _ hr with ⟨e, ht, rfl⟩ | ⟨vals, ht, rfl⟩ | ⟨dest, ht, hk⟩
-            · exact ⟨_, ExecSpBlocks.termExit hbl hen' hout ht, Or.inl rfl⟩
-            · exact ⟨_, ExecSpBlocks.done hbl hen' hout ht, Or.inl rfl⟩
+            · exact ⟨_, ExecSpBlocks.termExit hbl hen' hs₀ hout (Havoc.refl _ _ _) (fun _ => rfl)
+                ht, Or.inl rfl⟩
+            · exact ⟨_, ExecSpBlocks.done hbl hen' hs₀ hout (Havoc.refl _ _ _) (fun _ => rfl) ht,
+                Or.inl rfl⟩
             · obtain ⟨out', hout', hrel'⟩ :=
                 hB inh _ env₂ (some id) dest ⟨name, f, hf, rfl, hinh⟩ w₂ r hk
-              exact ⟨out', ExecSpBlocks.goto hbl hen' hout ht hout', hrel'⟩
+              exact ⟨out', ExecSpBlocks.goto hbl hen' hs₀ hout (Havoc.refl _ _ _) (fun _ => rfl) ht
+                hout', hrel'⟩
 
 end motives
 
@@ -1250,7 +1273,8 @@ theorem BlocksMotive.congr {plan : SpillPlan} {m : Module} {E : SpEnv}
 /-- A run of the instrumented module under its plan's guard that ends is a run of `ExecSp`, or
     `ExecSp` has a run that ends in the panic `spillClobbered`. -/
 theorem spilled_run_execSp {plan : SpillPlan} {m : Module} {E : SpEnv} {res fp : RangeTable}
-    (H : BridgeHyp plan m E res fp) {inh : List Nat} {name : String} {args : List Val}
+    {slots : SlotTable} (H : BridgeHyp plan m E res slots fp) {inh : List Nat} {name : String}
+    {args : List Val}
     (hinh : ∀ x ∈ inh, ∀ q ∈ E.FP name, q.2 ≤ x ∨ x + 32 ≤ q.1) {w : World}
     {r : Except (Exit World) (List Val × World)}
     (hr : (runFuncG (plan.guard (m.instrument plan)) (m.instrument plan) E.c inh name args).exec

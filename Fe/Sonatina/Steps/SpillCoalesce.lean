@@ -126,17 +126,36 @@ theorem win_noncall {X : KCtx} {win : List Stmt} {mc : Stmt} {bs bd : Option Nat
   · obtain ⟨op, a, b, x, ty, hi, -⟩ := isArith_spec h
     rw [hi] at hcall; cases hcall
 
-/-- An output block's statements against the input block's, from point `k`. -/
+/-- The copy writes at an immediate address below `64` where a statement of its window does: its
+    destination is the first store's address, and a window writes only by its stores. -/
+theorem win_slot {X : KCtx} {win : List Stmt} {mc : Stmt} {bs bd : Option Nat} {ks kd : Nat}
+    (W : WinFacts X win mc bs bd ks kd) : win.any Stmt.slotWrite = mc.slotWrite := by
+  cases hm : mc.slotWrite
+  · cases hw : win.any Stmt.slotWrite
+    · rfl
+    · rw [W.slot hw] at hm; cases hm
+  · obtain ⟨sa, ra, da, va, -, hda, hmc⟩ := W.copy
+    obtain ⟨st, hst, hsa⟩ := List.mem_filterMap.mp (List.mem_of_getElem? hda)
+    have hi := (asStore_spec hsa).1
+    refine List.any_eq_true.mpr ⟨st, hst, ?_⟩
+    have : st.slotWrite = mc.slotWrite := by
+      rw [hmc]; simp [Stmt.slotWrite, Inst.memDest, EvmOp.destArg, hi]
+    rw [this, hm]
+
+/-- An output block's statements against the input block's, from point `k`: the input's run after
+    a slot havoc at its front where one may come (a window's copy reads after the output's havocs
+    over its kept arithmetic, which the input has before the window's first load). -/
 theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl' Cl : SpCallRel}
     (hcall : CallLift Cl' Cl) {fn : String} {inh : List Nat} {b : Nat} {blk : Block}
     (hb : f.block? b = some blk) {ob : Block} (hob : ob ∈ f'.blocks) :
-    ∀ (n : Nat) (is os : List Stmt) (k : Nat) (e' e : Env), blk.body.drop k = is →
+    ∀ (n : Nat) (is os : List Stmt) (k : Nat) (e' e : Env) (sl : Bool), blk.body.drop k = is →
       k ≤ blk.body.length → (KCtx.of f f').cbodyOk n os is = true → (∀ s ∈ os, s ∈ ob.body) →
       BMid f f' e' e b k → ∀ w' w, WRel w' w → ∀ out',
-      ExecSpBody E Cl' fn inh e' os w' out' →
-        ∃ out, ExecSpBody E Cl fn inh e is w out ∧
+      ExecSpBody E Cl' fn inh sl e' os w' out' →
+        ∃ w₀ out, SlotHavoc E fn inh w w₀ ∧ (sl = false → w₀ = w) ∧
+          ExecSpBody E Cl fn inh sl e is w₀ out ∧
           SpResV (fun e₂' e₂ => BMid f f' e₂' e₂ b blk.body.length) out' out
-  | _, [], os, k, e', e, hd, hk, hok, _, hm, w', w, hw, out', D => by
+  | _, [], os, k, e', e, sl, hd, hk, hok, _, hm, w', w, hw, out', D => by
     have hkl : k = blk.body.length := by
       have := List.drop_eq_nil_iff.mp hd; omega
     subst hkl
@@ -144,10 +163,10 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
     | nil =>
       obtain ⟨w1, hv, rfl⟩ := ExecSpBody.nil_inv D
       obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
-      exact ⟨_, .havoc hvi .nil, Or.inr ⟨hm, hw1⟩⟩
+      exact ⟨w, _, Havoc.refl _ _ _, fun _ => rfl, .havoc hvi .nil, Or.inr ⟨hm, hw1⟩⟩
     | cons _ _ => simp [KCtx.cbodyOk] at hok
-  | 0, _ :: _, _, _, _, _, _, _, hok, _, _, _, _, _, _, _ => by simp [KCtx.cbodyOk] at hok
-  | n + 1, i :: is, os, k, e', e, hd, hk, hok, hin, hm, w', w, hw, out', D => by
+  | 0, _ :: _, _, _, _, _, _, _, _, hok, _, _, _, _, _, _, _ => by simp [KCtx.cbodyOk] at hok
+  | n + 1, i :: is, os, k, e', e, sl, hd, hk, hok, hin, hm, w', w, hw, out', D => by
     have hlt : k < blk.body.length := by
       rcases Nat.lt_or_ge k blk.body.length with h | h
       · exact h
@@ -180,7 +199,7 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
       · obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hc
         obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
         obtain ⟨hsv, hse⟩ := stmt_sim (c := E.c) hes hmach (I := E.I) hw1
-        rcases hcase with ⟨vals, w2, env₂', hr', hk', hb', D'⟩ | ⟨ex, hr', rfl⟩ |
+        rcases hcase with ⟨vals, w2, w2', env₂', hr', hk', hb', hs', hsl', D'⟩ | ⟨ex, hr', rfl⟩ |
           ⟨vals, w2, hr', hnk, rfl⟩
         · obtain ⟨w2i, hx, hw2⟩ := hsv vals w2 hr'
           have hiv := returns_runInst hint E.c s'.inst hmach E.I _ _ _ hx
@@ -201,25 +220,30 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
                 Prod.mk.injEq] at hx
               rw [hx.1]
           have hbm := bmid_step hwf F hb hob hsk hsob hm hiv hl hpv
-          obtain ⟨out, hout, hres⟩ := kc_stmts_sp hwf F hcall hb hob n is os' (k + 1) _ _ hdk
-            (by omega) hok hin' hbm _ _ hw3 _ D'
-          exact ⟨out, .havoc hvi (.step hc hx (Kept.wrel hw1 hw2 hk') hy hout), hres⟩
+          obtain ⟨w4i, hs4, hsl4, hw4⟩ := WRel.slotHavoc id hw3 hs' hsl'
+          obtain ⟨w₀, out, hfr, hfrc, hout, hres⟩ := kc_stmts_sp hwf F hcall hb hob n is os' (k + 1)
+            _ _ _ hdk (by omega) hok hin' hbm _ _ hw4 _ D'
+          refine ⟨w, out, Havoc.refl _ _ _, fun _ => rfl, .havoc hvi (.step hc hx
+            (Kept.wrel hw1 hw2 hk') hy (hs4.trans hfr) (fun h => ?_) hout), hres⟩
+          rw [hfrc h, hsl4 h]
         · obtain ⟨ey, hx, hee⟩ := hse ex hr'
-          exact ⟨_, .havoc hvi (.exit hc hx), Or.inr hee⟩
+          exact ⟨w, _, Havoc.refl _ _ _, fun _ => rfl, .havoc hvi (.exit hc hx), Or.inr hee⟩
         · obtain ⟨w2i, hx, hw2⟩ := hsv vals w2 hr'
-          exact ⟨_, .havoc hvi (.clobber hc hx (Kept.wrel_not hw1 hw2 hnk)), SpResV.panic _⟩
-      · push_neg at hc
+          exact ⟨w, _, Havoc.refl _ _ _, fun _ => rfl,
+            .havoc hvi (.clobber hc hx (Kept.wrel_not hw1 hw2 hnk)), SpResV.panic _⟩
+      · push Not at hc
         obtain ⟨g, args, hi⟩ := hc
         obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_call D hi
         obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
-        rcases hcase with ⟨vs, vals, ws, w2, env₂', ha, hws, hdis, hg, hb', D'⟩ |
+        rcases hcase with ⟨vs, vals, ws, w2, w2', env₂', ha, hws, hdis, hg, hb', hs', hsl', D'⟩ |
           ⟨vs, ws, ex, ha, hws, hdis, hg, rfl⟩
         · obtain ⟨w₁', hxa, hwa⟩ := args_sim hes hw1 ha
           rw [QuietM.world (QuietM.mapM (QuietM.evalOperand e) args) hxa] at hxa
           have hvsi := returns_evalOperands hint args E.I _ _ _ hxa
           obtain ⟨r, hr, hres, hintr⟩ := hcall _ _ _ _ _ hg _ hw1 hvsi
           rcases hres with rfl | hres
-          · exact ⟨_, .havoc hvi (.callExit hi hxa hws hdis hr), SpResV.panic _⟩
+          · exact ⟨w, _, Havoc.refl _ _ _, fun _ => rfl, .havoc hvi (.callExit hi hxa hws hdis hr),
+              SpResV.panic _⟩
           rcases r with ex | ⟨vals₂, w2i⟩
           · exact hres.elim
           obtain ⟨rfl, hw2⟩ := hres
@@ -234,17 +258,22 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
           obtain rfl := (bind_world hy).1
           have hbm := bmid_step hwf F hb hob hsk hsob hm hiv hl
             (fun hp => by rw [hi] at hp; simp [Inst.pure] at hp)
-          obtain ⟨out, hout, hres⟩ := kc_stmts_sp hwf F hcall hb hob n is os' (k + 1) _ _ hdk
-            (by omega) hok hin' hbm _ _ hw3 _ D'
-          exact ⟨out, .havoc hvi (.call hi hxa hws hdis hr hy hout), hres⟩
+          obtain ⟨w4i, hs4, hsl4, hw4⟩ := WRel.slotHavoc id hw3 hs' hsl'
+          obtain ⟨w₀, out, hfr, hfrc, hout, hres⟩ := kc_stmts_sp hwf F hcall hb hob n is os' (k + 1)
+            _ _ _ hdk (by omega) hok hin' hbm _ _ hw4 _ D'
+          refine ⟨w, out, Havoc.refl _ _ _, fun _ => rfl, .havoc hvi (.call hi hxa hws hdis hr hy
+            (hs4.trans hfr) (fun h => ?_) hout), hres⟩
+          rw [hfrc h, hsl4 h]
         · obtain ⟨w₁', hxa, hwa⟩ := args_sim hes hw1 ha
           rw [QuietM.world (QuietM.mapM (QuietM.evalOperand e) args) hxa] at hxa
           have hvsi := returns_evalOperands hint args E.I _ _ _ hxa
           obtain ⟨r, hr, hres, -⟩ := hcall _ _ _ _ _ hg _ hw1 hvsi
           rcases hres with rfl | hres
-          · exact ⟨_, .havoc hvi (.callExit hi hxa hws hdis hr), SpResV.panic _⟩
+          · exact ⟨w, _, Havoc.refl _ _ _, fun _ => rfl, .havoc hvi (.callExit hi hxa hws hdis hr),
+              SpResV.panic _⟩
           rcases r with ey | ⟨vals₂, w2i⟩
-          · exact ⟨_, .havoc hvi (.callExit hi hxa hws hdis hr), Or.inr hres⟩
+          · exact ⟨w, _, Havoc.refl _ _ _, fun _ => rfl, .havoc hvi (.callExit hi hxa hws hdis hr),
+              Or.inr hres⟩
           · exact hres.elim
     · -- a window, its kept arithmetic and its copy
       obtain ⟨m, hmr, hwin⟩ := List.any_eq_true.mp hwin
@@ -279,15 +308,30 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
         obtain ⟨sa, ra, da, va, hsa0, hda0, hmcdef⟩ := W.copy
         have hmcn : ∀ g args, mc.inst ≠ .call g args := fun g args h => by
           rw [hmcdef] at h; cases h
+        have hslw := win_slot W
+        have hwne : (i :: is).take (m + 2) ≠ [] := by simp
+        -- what the copy keeps, every statement of the window keeps
+        have hQ : ∀ st ∈ (i :: is).take (m + 2), ∀ b, KeptBy E fn inh mc b →
+            KeptBy E fn inh st b := by
+          intro st hst b' hb'
+          rcases hb' with h | h | ⟨hs0, h⟩
+          · exact Or.inl h
+          · exact Or.inr (Or.inl h)
+          · refine Or.inr (Or.inr ⟨?_, h⟩)
+            rw [← hslw] at hs0
+            cases hx : st.slotWrite
+            · rfl
+            · exact absurd hx (List.any_eq_false.mp hs0 st hst)
         rw [hos] at D
-        obtain ⟨w1, e1', hv, hrunk, D1⟩ := ExecSpBody.pure_prefix (fun _ _ => stuck) (os.take kk)
-          (mc :: os.drop (kk + 1)) e' w' out' (keptOk_pure _ _ _ hkept) D
+        obtain ⟨w1, e1', hv1, hv1r, hrunk, D1⟩ := ExecSpBody.pure_prefix (fun _ _ => stuck) sl
+          (os.take kk) (mc :: os.drop (kk + 1)) e' w' out' (keptOk_pure _ _ _ hkept) D
         obtain ⟨w2, hv2, hcase⟩ := ExecSpBody.cons_nc D1 hmcn
-        obtain ⟨wi, hvi, hwi⟩ := WRel.havoc hw (hv.trans hv2)
+        obtain ⟨wi, hvi, hvir, hwi⟩ := WRel.havoc_c (c := sl) hw (hv1.trans hv2.slot)
+          fun h => (hv1r h).trans hv2
         have hwex := win_exec hwf F (fun _ _ => stuck) E.c hb hob hd' W hm hkept hinkept E.I w2 wi
           hwi
         have hwnc := win_noncall W
-        rcases hcase with ⟨vals, w3, env₃', hr', hk', hb', D'⟩ | ⟨ex, hr', rfl⟩ |
+        rcases hcase with ⟨vals, w3, w3', env₃', hr', hk', hb', hs', hsl', D'⟩ | ⟨ex, hr', rfl⟩ |
           ⟨vals, w3, hr', hnk, rfl⟩
         · -- the copy steps
           have hbm : (runBodyO (fun _ _ => stuck) E.c e1' [mc]).exec E.I w2 =
@@ -299,17 +343,26 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
           rw [hout_run] at hwex
           obtain ⟨e₂, w₁, hwrun, hmid, hw₁⟩ := hwex
           obtain ⟨ow, Dw, hresw⟩ := ExecSpBody.of_exec (E := E) (f := fn) (inh := inh) Cl
-            (fun _ _ => stuck) ((i :: is).take (m + 2)) e wi e₂ w₁ hwnc hwrun
-          obtain ⟨out, Dr, hres⟩ := kc_stmts_sp hwf F hcall hb hob n ((i :: is).drop (m + 2))
-            (os.drop (kk + 1)) (k + ((i :: is).take (m + 2)).length) env₃' e₂ hd2 hk2 hrest
-            hinrest hmid w3 w₁ hw₁ out' D'
+            (fun _ _ => stuck) sl ((i :: is).take (m + 2)) e wi e₂ w₁ hwnc hQ hwrun
+          obtain ⟨w₁', hs₁, hsl₁, hw₁'⟩ := WRel.slotHavoc id hw₁ hs' hsl'
+          obtain ⟨w₀, out, hfr, hfrc, Dr, hres⟩ := kc_stmts_sp hwf F hcall hb hob n
+            ((i :: is).drop (m + 2)) (os.drop (kk + 1)) (k + ((i :: is).take (m + 2)).length) env₃'
+            e₂ _ hd2 hk2 hrest hinrest hmid w3' w₁' hw₁' out' D'
+          have hsla : slAfter sl ((i :: is).take (m + 2)) = (sl && !mc.slotWrite) := by
+            rw [slAfter, hslw]
           rcases hresw with ⟨rfl, -⟩ | rfl
-          · refine ⟨out, .havoc hvi ?_, hres⟩
-            have := ExecSpBody.append_ok Dw e₂ w₁ _ out rfl Dr
-            rwa [List.take_append_drop] at this
-          · refine ⟨_, .havoc hvi ?_, SpResV.panic _⟩
-            have := ExecSpBody.append_err Dw _ ((i :: is).drop (m + 2)) rfl
-            rwa [List.take_append_drop] at this
+          · have Dw' := Dw.slot_end hwne e₂ w₁ w₀ rfl (hs₁.trans hfr) fun h => by
+              rw [hsla] at h; rw [hfrc h, hsl₁ h]
+            obtain ⟨wf, hf, hfc, Df⟩ := ExecSpBody.front (sl := sl) (env := e) hvi hvir
+              (by
+                have := ExecSpBody.append_ok Dw' e₂ w₀ _ out rfl (by rw [hsla]; exact Dr)
+                rwa [List.take_append_drop] at this)
+            exact ⟨wf, out, hf, hfc, Df, hres⟩
+          · obtain ⟨wf, hf, hfc, Df⟩ := ExecSpBody.front (sl := sl) (env := e) hvi hvir
+              (by
+                have := ExecSpBody.append_err Dw _ ((i :: is).drop (m + 2)) rfl
+                rwa [List.take_append_drop] at this)
+            exact ⟨wf, _, hf, hfc, Df, SpResV.panic _⟩
         · -- the copy exits: it does not
           have hbm : (runBodyO (fun _ _ => stuck) E.c e1' [mc]).exec E.I w2 =
               some (.error ex) := by
@@ -319,7 +372,7 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
             rw [Fe.M.exec_bind, hrunk w2]; exact hbm
           rw [hout_run] at hwex
           exact hwex.elim
-        · -- the copy changes a protected byte: so does a store of the input
+        · -- the copy changes a byte it keeps: so does a statement of the input
           have hvals : vals = [] := mcopy_vals (by rw [hmcdef] at hr'; exact hr')
           subst hvals
           have hbm : (runBodyO (fun _ _ => stuck) E.c e1' [mc]).exec E.I w2 =
@@ -334,12 +387,47 @@ theorem kc_stmts_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {
           rw [hout_run] at hwex
           obtain ⟨e₂, w₁, hwrun, hmid, hw₁⟩ := hwex
           obtain ⟨ow, Dw, hresw⟩ := ExecSpBody.of_exec (E := E) (f := fn) (inh := inh) Cl
-            (fun _ _ => stuck) ((i :: is).take (m + 2)) e wi e₂ w₁ hwnc hwrun
+            (fun _ _ => stuck) sl ((i :: is).take (m + 2)) e wi e₂ w₁ hwnc hQ hwrun
           rcases hresw with ⟨rfl, hk⟩ | rfl
           · exact absurd hk (Kept.wrel_not hwi hw₁ hnk)
-          · refine ⟨_, .havoc hvi ?_, SpResV.panic _⟩
-            have := ExecSpBody.append_err Dw _ ((i :: is).drop (m + 2)) rfl
-            rwa [List.take_append_drop] at this
+          · obtain ⟨wf, hf, hfc, Df⟩ := ExecSpBody.front (sl := sl) (env := e) hvi hvir
+              (by
+                have := ExecSpBody.append_err Dw _ ((i :: is).drop (m + 2)) rfl
+                rwa [List.take_append_drop] at this)
+            exact ⟨wf, _, hf, hfc, Df, SpResV.panic _⟩
+      · cases hwin
+
+/-- Statements `cbodyOk` relates: the input's write at an immediate address below `64` where the
+    output's does. -/
+theorem cbodyOk_slot {X : KCtx} :
+    ∀ (n : Nat) (os is : List Stmt), X.cbodyOk n os is = true →
+      is.any Stmt.slotWrite = true → os.any Stmt.slotWrite = true
+  | _, [], [], _, h => by simp at h
+  | _, _ :: _, [], hok, _ => by simp [KCtx.cbodyOk] at hok
+  | 0, _, _ :: _, hok, _ => by simp [KCtx.cbodyOk] at hok
+  | n + 1, os, i :: is, hok, h => by
+    unfold KCtx.cbodyOk at hok
+    simp only [Bool.or_eq_true] at hok
+    rcases hok with hsame | hwin
+    · cases os with
+      | nil => simp at hsame
+      | cons o os' =>
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hsame
+        obtain ⟨rfl, hok⟩ := hsame
+        simp only [List.any_cons, Bool.or_eq_true] at h ⊢
+        exact h.imp_right (cbodyOk_slot n os' is hok)
+    · obtain ⟨m, -, hwin⟩ := List.any_eq_true.mp hwin
+      split at hwin
+      · next mc hmc =>
+        simp only [Bool.and_eq_true] at hwin
+        obtain ⟨⟨hrun, -⟩, hrest⟩ := hwin
+        obtain ⟨bs, bd, ks, kd, W⟩ := runOk_spec hrun
+        have hmo : mc ∈ os := List.mem_of_getElem? hmc
+        rw [← List.take_append_drop (m + 2) (i :: is), List.any_append, Bool.or_eq_true] at h
+        rcases h with h | h
+        · exact List.any_eq_true.mpr ⟨mc, hmo, by rw [← win_slot W]; exact h⟩
+        · obtain ⟨o, ho, ho'⟩ := List.any_eq_true.mp (cbodyOk_slot n _ _ hrest h)
+          exact List.any_eq_true.mpr ⟨o, List.mem_of_mem_drop ho, ho'⟩
       · cases hwin
 
 /-- Entering an output block of a reachable id against the input's. -/
@@ -374,7 +462,8 @@ theorem enter_sim (hwf : f.wf sig syms = true) (F : KFacts f f') {b : Nat} {ob i
 /-- `BR` is a simulation of the input by the output of a `coalesce_copies` check. -/
 theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl' Cl : SpCallRel}
     (hcall : CallLift Cl' Cl) (hname : f'.name = f.name) : SimSp E Cl' Cl f' f (BR f f') := by
-  rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out, hbody', hterm'⟩
+  rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r'
+    ⟨ob, env₁', hob, he', w₀', hs₀', out, hbody', hterm'⟩
   obtain ⟨hbb, hes, hds, hbi, hbp⟩ := hR
   simp only [Prod.mk.injEq] at hbb
   obtain ⟨rfl, rfl⟩ := hbb
@@ -382,25 +471,37 @@ theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl
   have hobm := List.mem_of_find?_eq_some hob
   obtain ⟨ib, hib, _, hph, hterm, hbody⟩ := kc_block F hob hbi.2.2.1
   obtain ⟨e₁, hex, hmid₀⟩ := enter_sim hwf F hobm hib hph hes hds hbi hbp he'
-  obtain ⟨out_in, hbody_in, hres⟩ := kc_stmts_sp hwf F hcall hib hobm (ib.body.length + 1)
-    ib.body ob.body 0 env₁' e₁ rfl (Nat.zero_le _) hbody (fun _ h => h) hmid₀ w' w hw out hbody'
-  have hbody_in : ExecSpBody E Cl f.name inh e₁ ib.body w out_in := by
+  obtain ⟨w₀i, hs₀i, hw₀⟩ := WRel.havoc hw hs₀'
+  obtain ⟨w₀, out_in, hfr, -, hbody_in, hres⟩ := kc_stmts_sp hwf F hcall hib hobm
+    (ib.body.length + 1) ib.body ob.body 0 env₁' e₁ true rfl (Nat.zero_le _) hbody (fun _ h => h)
+    hmid₀ w₀' w₀i hw₀ out hbody'
+  have hbody_in : ExecSpBody E Cl f.name inh true e₁ ib.body w₀ out_in := by
     rw [← hname]; exact hbody_in
+  have hs₀ : SlotHavoc E f.name inh w w₀ := by rw [← hname]; exact hs₀i.trans hfr
+  have hsf : ib.slotFree = false → ob.slotFree = false := fun h => by
+    unfold Block.slotFree at h ⊢
+    rw [hterm]
+    cases hi : ib.body.any Stmt.slotWrite
+    · rw [hi] at h; simp only [Bool.not_false, Bool.true_and] at h; simp [h]
+    · simp [cbodyOk_slot _ _ _ hbody hi]
   rcases out with ex | ⟨e₂', w₂'⟩
   · simp only at hterm'
     subst hterm'
     rcases hres with rfl | hres
-    · exact Or.inl (.bodyExit hib hex hbody_in)
+    · exact Or.inl (.bodyExit hib hex hs₀ hbody_in)
     · rcases out_in with ey | ⟨a, wa⟩
-      · exact Or.inr ⟨ey, .bodyExit hib hex hbody_in, hres⟩
+      · exact Or.inr ⟨ey, .bodyExit hib hex hs₀ hbody_in, hres⟩
       · exact hres.elim
   · simp only at hterm'
     rcases hres with rfl | hres
-    · exact Or.inl (.bodyExit hib hex hbody_in)
+    · exact Or.inl (.bodyExit hib hex hs₀ hbody_in)
     rcases out_in with ey | ⟨e₂, w₂⟩
     · exact hres.elim
     obtain ⟨hmid, hw₂⟩ := hres
     obtain ⟨hes₂, hds₂, hpi₂, hpu₂, hr₂⟩ := hmid
+    rw [hname] at hterm'
+    obtain ⟨w₃', hs₂', hsf', hterm'⟩ := hterm'
+    obtain ⟨w₂i, hs₂, hsf₂, hw₂i⟩ := WRel.slotHavoc hsf hw₂ hs₂' hsf'
     have hdef : ∀ op ∈ ib.term.args, ∃ v, intVal e₂ op = some v := fun op hop => by
       obtain ⟨n, hn⟩ := term_defined hwf F.ssa hib hr₂ hpi₂ op hop
       exact ⟨_, hn⟩
@@ -411,20 +512,20 @@ theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl
         · exact ⟨h.1, by simpa using h.2⟩
         · exact h
     rw [hterm] at hterm'
-    have ht := happ E.I w₂' w₂ hw₂
+    have ht := happ E.I w₃' w₂i hw₂i
     rw [hterm'] at ht
     rcases r' with ex | ⟨n', w₁'⟩
-    · rcases hx : (runTerm e₂ ib.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩)
+    · rcases hx : (runTerm e₂ ib.term).exec E.I w₂i with _ | (ey | ⟨n, w₃⟩)
       · rw [hx] at ht; exact ht.elim
       · rw [hx] at ht
-        exact Or.inr ⟨ey, .termExit hib hex hbody_in hx, ht⟩
+        exact Or.inr ⟨ey, .termExit hib hex hs₀ hbody_in hs₂ hsf₂ hx, ht⟩
       · rw [hx] at ht; exact ht.elim
-    · rcases hx : (runTerm e₂ ib.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩)
+    · rcases hx : (runTerm e₂ ib.term).exec E.I w₂i with _ | (ey | ⟨n, w₃⟩)
       · rw [hx] at ht; exact ht.elim
       · rw [hx] at ht; exact ht.elim
       rw [hx] at ht
       obtain ⟨hn, hw₃⟩ := ht
-      obtain ⟨rfl, hnok⟩ := runTerm_okQ e₂ ib.term E.I w₂ n w₃ hx
+      obtain ⟨rfl, hnok⟩ := runTerm_okQ e₂ ib.term E.I w₂i n w₃ hx
       have hok := (returns_runTerm hpi₂.1.int ib.term) E.I _ _ _ hx
       right
       cases n' with
@@ -434,7 +535,7 @@ theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl
           simp only [NextTgt] at hn
           obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hn
           obtain ⟨-, hd⟩ := hok
-          exact ⟨(e₄, some b, d'), w₃, fun out h => .goto hib hex hbody_in hx h,
+          exact ⟨(e₄, some b, d'), w₃, fun out h => .goto hib hex hs₀ hbody_in hs₂ hsf₂ hx h,
             ⟨rfl, hes₂, hds₂, blockInv_of_point F.valid hib hr₂ hpi₂ hd,
               fun pblk hp => by rw [hib] at hp; cases hp; exact hpu₂⟩, hw₃⟩
         | done v => exact hn.elim
@@ -444,7 +545,7 @@ theorem kc_sim_sp (hwf : f.wf sig syms = true) (F : KFacts f f') {E : SpEnv} {Cl
         | done v =>
           simp only [NextTgt] at hn
           subst hn
-          exact ⟨w₃, .done hib hex hbody_in hx, hw₃, hok⟩
+          exact ⟨w₃, .done hib hex hs₀ hbody_in hs₂ hsf₂ hx, hw₃, hok⟩
 
 /-- A function a `coalesce_copies` check accepts is simulated by the input. -/
 theorem kc_funcSim (hwf : f.wf sig syms = true) (F : KFacts f f') (E : SpEnv) :

@@ -29,9 +29,9 @@ section plain
 
 variable {m : Module} {c : Ctx} {I : ExecutionEnv}
 
-theorem kept_plain (fn : String) (w w' : World) :
-    Kept (fun b => InWords [] b ∨ InRanges ((plainEnv m c I).Res fn) b) w w' := by
-  rintro b (⟨x, hx, -⟩ | ⟨x, hx, -⟩) <;> cases hx
+theorem kept_plain (fn : String) (s : Stmt) (w w' : World) :
+    Kept (KeptBy (plainEnv m c I) fn [] s) w w' := by
+  rintro b (⟨x, hx, -⟩ | ⟨x, hx, -⟩ | ⟨-, x, hx, -⟩) <;> cases hx
 
 /-- A havoc with no reserve changes no byte: the worlds are related. -/
 theorem Havoc.nil_wrel {inh : List Nat} {w w' : World} (h : Havoc [] inh w w') : WRel w w' := by
@@ -60,12 +60,13 @@ theorem runStmtO_call {o : Oracle} {env : Env} {s : Stmt} {g : String} {args : L
 /-- A plain run of statements that ends is a derivation with no reserve, nothing protected and
     the oracle's graph as its calls. -/
 theorem embed_body (o : Oracle) (fn : String) :
-    ∀ (ss : List Stmt) (env : Env) (w : World) (r : Except (Exit World) (Env × World)),
-      (runBodyO o c env ss).exec I w = some r → ExecSpBody (plainEnv m c I) (oCl o I) fn [] env ss w r
-  | [], env, w, r, h => by
+    ∀ (sl : Bool) (ss : List Stmt) (env : Env) (w : World) (r : Except (Exit World) (Env × World)),
+      (runBodyO o c env ss).exec I w = some r →
+        ExecSpBody (plainEnv m c I) (oCl o I) fn [] sl env ss w r
+  | _, [], env, w, r, h => by
     simp only [runBodyO, Fe.M.exec_pure, Option.some.injEq] at h
     subst h; exact .nil
-  | s :: ss, env, w, r, h => by
+  | sl, s :: ss, env, w, r, h => by
     simp only [runBodyO, Fe.M.exec_bind] at h
     rcases hs : (runStmtO o c env s).exec I w with _ | (e | ⟨vals, w₁⟩) <;> rw [hs] at h <;>
       dsimp only at h
@@ -84,14 +85,15 @@ theorem embed_body (o : Oracle) (fn : String) :
       · obtain ⟨_, he⟩ := QuietM.bindEnv env s.dsts vals I w₁ _ hb; cases he
       · have hw₂ := QuietM.world (QuietM.bindEnv env s.dsts vals) hb
         subst w₂
-        have hrest := embed_body o fn ss env' w₁ r h
         by_cases hc : ∃ g args, s.inst = .call g args
         · obtain ⟨g, args, hi⟩ := hc
           obtain ⟨vs, ha, hg⟩ := runStmtO_call hi hs
-          exact .call (ws := []) hi ha (fun x hx => by cases hx) (fun x hx => by cases hx) hg hb hrest
+          exact .call (ws := []) hi ha (fun x hx => by cases hx) (fun x hx => by cases hx) hg hb
+            (Havoc.refl _ _ _) (fun _ => rfl) (embed_body o fn sl ss env' w₁ r h)
         · have hnc : ∀ g args, s.inst ≠ .call g args := fun g args e => hc ⟨g, args, e⟩
           rw [runStmtO_inst hnc] at hs
-          exact .step hnc hs (kept_plain fn w w₁) hb hrest
+          exact .step hnc hs (kept_plain fn s w w₁) hb (Havoc.refl _ _ _) (fun _ => rfl)
+            (embed_body o fn _ ss env' w₁ r h)
 
 /-- One block's run that ends: its entry, its statements, its terminator. -/
 theorem stepBlock_exec {o : Oracle} {f : Func} {env : Env} {prev : Option Nat} {id : Nat}
@@ -146,19 +148,22 @@ theorem embed_blocks (o : Oracle) (f : Func) :
     · obtain ⟨b, env₁, hb, he, ⟨x, hbody, hx⟩ | ⟨env₂, w₂, hbody, ht⟩⟩ := stepBlock_exec hs
       · cases hx
         simp only [Option.some.injEq] at h; subst h
-        exact .bodyExit hb he (embed_body o f.name _ _ _ _ hbody)
+        exact .bodyExit hb he (Havoc.refl _ _ _) (embed_body o f.name _ _ _ _ _ hbody)
       · simp only [Option.some.injEq] at h; subst h
-        exact .termExit hb he (embed_body o f.name _ _ _ _ hbody) ht
+        exact .termExit hb he (Havoc.refl _ _ _) (embed_body o f.name _ _ _ _ _ hbody)
+          (Havoc.refl _ _ _) (fun _ => rfl) ht
     · obtain ⟨b, env₁, hb, he, ⟨x, hbody, hx⟩ | ⟨env₂, w₂, hbody, ht⟩⟩ := stepBlock_exec hs
       · cases hx
       obtain ⟨rfl, hn⟩ := runTerm_okQ env₂ b.term I' w₂ n w₁ ht
       cases n with
       | goto env' d =>
         obtain rfl := hn env' d rfl
-        exact .goto hb he (embed_body o f.name _ _ _ _ hbody) ht (hG env' (some id) d I' _ r h)
+        exact .goto hb he (Havoc.refl _ _ _) (embed_body o f.name _ _ _ _ _ hbody)
+          (Havoc.refl _ _ _) (fun _ => rfl) ht (hG env' (some id) d I' _ r h)
       | done vals =>
         simp only [Fe.M.exec_pure, Option.some.injEq] at h; subst h
-        exact .done hb he (embed_body o f.name _ _ _ _ hbody) ht
+        exact .done hb he (Havoc.refl _ _ _) (embed_body o f.name _ _ _ _ _ hbody)
+          (Havoc.refl _ _ _) (fun _ => rfl) ht
 
 theorem envInt_bind {env env' : Env} {dsts : List (Nat × Ty)} {vals : List Val} (he : EnvInt env)
     (hv : IntVals vals) (hfold : env' = (dsts.zip vals).foldl bindStep env) : EnvInt env' := by
@@ -167,8 +172,8 @@ theorem envInt_bind {env env' : Env} {dsts : List (Nat × Ty)} {vals : List Val}
 /-- A derivation with no reserve and the oracle's graph as its calls is, from a related world, the
     plain run of its statements. -/
 theorem proj_body {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {fn : String} {inh : List Nat}
-    {env : Env} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
-    (D : ExecSpBody (plainEnv m c I) (oCl o I) fn inh env ss w out) :
+    {sl : Bool} {env : Env} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody (plainEnv m c I) (oCl o I) fn inh sl env ss w out) :
     inh = [] → (∀ s ∈ ss, s.inst.machine = true) → EnvInt env → ∀ wp, WRel w wp →
       ResRel Eq (some out) ((runBodyO o c env ss).exec I wp) :=
   match D with
@@ -176,7 +181,7 @@ theorem proj_body {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {fn : String} {
     simp only [runBodyO, Fe.M.exec_pure, ResRel]; exact ⟨trivial, hw⟩
   | .havoc hv h => fun hi hm he wp hw =>
     proj_body hmono hoi h hi hm he wp ((Havoc.nil_wrel (show Havoc [] _ _ _ from hv)).symm.trans hw)
-  | .step (s := s) (vals := vals) hc hr _ hb h => fun hi hm he wp hw => by
+  | .step (s := s) (vals := vals) hc hr _ hb hs _ h => fun hi hm he wp hw => by
     have hmach := hm s (List.mem_cons_self ..)
     have h1 := (Approx.runInst (EnvSub.refl env) (c' := c) (c := c) rfl s.inst hmach) I _ wp hw
     rw [show (runInst c env s.inst).exec I w = some (.ok (vals, _)) from hr] at h1
@@ -190,7 +195,7 @@ theorem proj_body {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {fn : String} {
     simp only [runBodyO, Fe.M.exec_bind, runStmtO_inst hc, hx, bind_exec_of hl]
     rw [← hfold]
     exact proj_body hmono hoi h hi (fun s' hs' => hm s' (List.mem_cons_of_mem _ hs'))
-      (envInt_bind he hvi hfold) w₂ hw₂
+      (envInt_bind he hvi hfold) w₂ ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs)).symm.trans hw₂)
   | .exit hc hr => fun _ hm he wp hw => by
     have hmach := hm _ (List.mem_cons_self ..)
     have h1 := (Approx.runInst (EnvSub.refl env) (c' := c) (c := c) rfl _ hmach) I _ wp hw
@@ -201,8 +206,8 @@ theorem proj_body {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {fn : String} {
       simp only [runBodyO, Fe.M.exec_bind, runStmtO_inst hc, hx, ResRel]
       exact h1
     · rw [hx] at h1; exact h1.elim
-  | .clobber _ _ hk => fun hi _ _ _ _ => by subst hi; exact absurd (kept_plain fn _ _) hk
-  | .call (args := args) (vs := vs) (vals := vals) (s := s) (g := g) hi ha _ _ hg hb h =>
+  | .clobber _ _ hk => fun hi _ _ _ _ => by subst hi; exact absurd (kept_plain fn _ _ _) hk
+  | .call (args := args) (vs := vs) (vals := vals) (s := s) (g := g) hi ha _ _ hg hb hs' _ h =>
     fun hih hm he wp hw => by
     have h1 := (Approx.mapM' (Approx.evalOperand (EnvSub.refl env)) args) I _ wp hw
     rw [show (args.mapM (evalOperand env)).exec I w = some (.ok (vs, w)) from ha] at h1
@@ -228,7 +233,7 @@ theorem proj_body {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {fn : String} {
     simp only [runBodyO, Fe.M.exec_bind, hs, hx, hy, bind_exec_of hl]
     rw [← hfold]
     exact proj_body hmono hoi h hih (fun s' hs' => hm s' (List.mem_cons_of_mem _ hs'))
-      (envInt_bind he hvr hfold) w₂ hw₂
+      (envInt_bind he hvr hfold) w₂ ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs')).symm.trans hw₂)
   | .callExit (args := args) (vs := vs) (s := s) (g := g) hi ha _ _ hg => fun _ _ he wp hw => by
     have h1 := (Approx.mapM' (Approx.evalOperand (EnvSub.refl env)) args) I _ wp hw
     rw [show (args.mapM (evalOperand env)).exec I w = some (.ok (vs, w)) from ha] at h1
@@ -260,18 +265,21 @@ theorem proj_blocks {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {f : Func} (h
     inh = [] → EnvInt env → ∀ wp, WRel w wp →
       ResRel Eq (some out) ((runBlocksO o c f env prev id).exec I wp) :=
   match D with
-  | .goto (b := b) (env₁ := env₁) (env₂ := env₂) (w₂ := w₂) (dest := dest) hb he hbody ht h =>
+  | .goto (b := b) (env₁ := env₁) (env₂ := env₂) (w₃ := w₂) (dest := dest) hb he hs₀ hbody hs₂ _
+      ht h =>
     fun hi hint wp hw => by
     have he' : (enter env prev b).exec I wp = some (.ok (env₁, wp)) := enter_world he
     have hint₁ := returns_enter_int hint prev b I w env₁ w he
-    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp hw
+    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp
+      ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs₀)).symm.trans hw)
     rcases hx : (runBodyO o c env₁ b.body).exec I wp with _ | (_ | ⟨env₂', wp₂⟩)
     · rw [hx] at h2; exact h2.elim
     · rw [hx] at h2; exact h2.elim
     rw [hx] at h2
     obtain ⟨rfl, hw₂⟩ := h2
     have hint₂ := returns_runBodyO hoi c env₁ b.body hint₁ (Func.machine_block hf hb) I wp env₂ wp₂ hx
-    have h3 := Approx.runTerm env₂ b.term I w₂ wp₂ hw₂
+    have h3 := Approx.runTerm env₂ b.term I w₂ wp₂
+      ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs₂)).symm.trans hw₂)
     rw [show (runTerm env₂ b.term).exec I w₂ = some (.ok (.goto env₂ dest, w₂)) from ht] at h3
     rcases hy : (runTerm env₂ b.term).exec I wp₂ with _ | (_ | ⟨n, wp₃⟩)
     · rw [hy] at h3; exact h3.elim
@@ -281,17 +289,20 @@ theorem proj_blocks {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {f : Func} (h
     rw [runBlocksO, Fe.M.exec_bind]
     simp only [stepBlock, hb, Fe.M.exec_bind, he', hx, hy]
     exact proj_blocks hmono hoi hf h hi hint₂ wp₃ hw₃
-  | .done (b := b) (env₁ := env₁) (env₂ := env₂) (w₂ := w₂) (vals := vals) hb he hbody ht =>
+  | .done (b := b) (env₁ := env₁) (env₂ := env₂) (w₃ := w₂) (vals := vals) hb he hs₀ hbody hs₂ _
+      ht =>
     fun hi hint wp hw => by
     have he' : (enter env prev b).exec I wp = some (.ok (env₁, wp)) := enter_world he
     have hint₁ := returns_enter_int hint prev b I w env₁ w he
-    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp hw
+    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp
+      ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs₀)).symm.trans hw)
     rcases hx : (runBodyO o c env₁ b.body).exec I wp with _ | (_ | ⟨env₂', wp₂⟩)
     · rw [hx] at h2; exact h2.elim
     · rw [hx] at h2; exact h2.elim
     rw [hx] at h2
     obtain ⟨rfl, hw₂⟩ := h2
-    have h3 := Approx.runTerm env₂ b.term I w₂ wp₂ hw₂
+    have h3 := Approx.runTerm env₂ b.term I w₂ wp₂
+      ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs₂)).symm.trans hw₂)
     rw [show (runTerm env₂ b.term).exec I w₂ = some (.ok (.done vals, w₂)) from ht] at h3
     rcases hy : (runTerm env₂ b.term).exec I wp₂ with _ | (_ | ⟨n, wp₃⟩)
     · rw [hy] at h3; exact h3.elim
@@ -301,17 +312,19 @@ theorem proj_blocks {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {f : Func} (h
     rw [runBlocksO, Fe.M.exec_bind]
     simp only [stepBlock, hb, Fe.M.exec_bind, he', hx, hy, Fe.M.exec_pure, ResRel]
     exact ⟨trivial, hw₃⟩
-  | .termExit (b := b) (env₁ := env₁) (env₂ := env₂) (w₂ := w₂) hb he hbody ht =>
+  | .termExit (b := b) (env₁ := env₁) (env₂ := env₂) (w₃ := w₂) hb he hs₀ hbody hs₂ _ ht =>
     fun hi hint wp hw => by
     have he' : (enter env prev b).exec I wp = some (.ok (env₁, wp)) := enter_world he
     have hint₁ := returns_enter_int hint prev b I w env₁ w he
-    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp hw
+    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp
+      ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs₀)).symm.trans hw)
     rcases hx : (runBodyO o c env₁ b.body).exec I wp with _ | (_ | ⟨env₂', wp₂⟩)
     · rw [hx] at h2; exact h2.elim
     · rw [hx] at h2; exact h2.elim
     rw [hx] at h2
     obtain ⟨rfl, hw₂⟩ := h2
-    have h3 := Approx.runTerm env₂ b.term I w₂ wp₂ hw₂
+    have h3 := Approx.runTerm env₂ b.term I w₂ wp₂
+      ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs₂)).symm.trans hw₂)
     rw [show (runTerm env₂ b.term).exec I w₂ = some (.error _) from ht] at h3
     rcases hy : (runTerm env₂ b.term).exec I wp₂ with _ | (e | ⟨n, wp₃⟩)
     · rw [hy] at h3; exact h3.elim
@@ -320,10 +333,11 @@ theorem proj_blocks {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {f : Func} (h
       simp only [stepBlock, hb, Fe.M.exec_bind, he', hx, hy, ResRel]
       exact h3
     · rw [hy] at h3; exact h3.elim
-  | .bodyExit (b := b) (env₁ := env₁) hb he hbody => fun hi hint wp hw => by
+  | .bodyExit (b := b) (env₁ := env₁) hb he hs₀ hbody => fun hi hint wp hw => by
     have he' : (enter env prev b).exec I wp = some (.ok (env₁, wp)) := enter_world he
     have hint₁ := returns_enter_int hint prev b I w env₁ w he
-    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp hw
+    have h2 := proj_body hmono hoi hbody hi (Func.machine_block hf hb) hint₁ wp
+      ((Havoc.nil_wrel (show Havoc [] _ _ _ from hs₀)).symm.trans hw)
     rcases hx : (runBodyO o c env₁ b.body).exec I wp with _ | (e | ⟨env₂', wp₂⟩)
     · rw [hx] at h2; exact h2.elim
     · rw [hx] at h2
@@ -333,19 +347,19 @@ theorem proj_blocks {o : Oracle} (hmono : o.Mono) (hoi : o.IntRet) {f : Func} (h
     · rw [hx] at h2; exact h2.elim
 
 /-- Under the renamed oracle, with no reserve, no statement ends in the reserved panic. -/
-theorem noClob_body {o : Oracle} {fn : String} {inh : List Nat} {env : Env} {ss : List Stmt}
-    {w : World} {out : Except (Exit World) (Env × World)}
-    (D : ExecSpBody (plainEnv m c I) (oCl (renameOracle o) I) fn inh env ss w out) :
+theorem noClob_body {o : Oracle} {fn : String} {inh : List Nat} {sl : Bool} {env : Env}
+    {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody (plainEnv m c I) (oCl (renameOracle o) I) fn inh sl env ss w out) :
     inh = [] → out ≠ .error (.panic spillClobbered) :=
   match D with
   | .nil => fun _ h => by cases h
   | .havoc _ h => noClob_body h
-  | .step _ _ _ _ h => noClob_body h
+  | .step _ _ _ _ _ _ h => noClob_body h
   | .exit _ hr => fun _ h => by
     cases h
     exact noPanic_runInst c env _ I w spillClobbered hr
-  | .clobber _ _ hk => fun hi => by subst hi; exact absurd (kept_plain fn _ _) hk
-  | .call _ _ _ _ _ _ h => noClob_body h
+  | .clobber _ _ hk => fun hi => by subst hi; exact absurd (kept_plain fn _ _ _) hk
+  | .call _ _ _ _ _ _ _ _ h => noClob_body h
   | .callExit _ _ _ _ hg => fun _ h => by
     cases h
     exact renameOracle_ne o _ _ I w hg
@@ -356,12 +370,12 @@ theorem noClob_blocks {o : Oracle} {f : Func} {inh : List Nat} {env : Env} {prev
     (D : ExecSpBlocks (plainEnv m c I) (oCl (renameOracle o) I) f inh env prev id w out) :
     inh = [] → out ≠ .error (.panic spillClobbered) :=
   match D with
-  | .goto _ _ _ _ h => noClob_blocks h
-  | .done _ _ _ _ => fun _ h => by cases h
-  | .termExit (env₂ := env₂) (w₂ := w₂) _ _ _ ht => fun _ h => by
+  | .goto _ _ _ _ _ _ _ h => noClob_blocks h
+  | .done _ _ _ _ _ _ _ => fun _ h => by cases h
+  | .termExit (env₂ := env₂) (w₃ := w₃) _ _ _ _ _ _ ht => fun _ h => by
     cases h
-    exact noPanic_runTerm env₂ _ I w₂ spillClobbered ht
-  | .bodyExit _ _ hbody => fun hi h => by
+    exact noPanic_runTerm env₂ _ I w₃ spillClobbered ht
+  | .bodyExit _ _ _ hbody => fun hi h => by
     cases h
     exact noClob_body hbody hi rfl
 

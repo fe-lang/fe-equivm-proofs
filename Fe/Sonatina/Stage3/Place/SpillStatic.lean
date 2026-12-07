@@ -146,6 +146,8 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
         heapRanges kf.2.2 ((secX src r).rangesAt kf.1) kf.2.1 ++ termRanges kf.2.2 kf.2.1).all
           (disjoint rg) = true) := by
   unfold ruleS9 at hs9
+  split at hs9
+  · cases hs9
   have hne : ¬ ((secP src r).all fun (_, _, fr) => fr.reserves.isEmpty) = true := fun h => by
     simp [secS, h] at hsp
   split at hs9
@@ -173,6 +175,34 @@ theorem s9_facts {src : HSection} {r : Record} {efp : Option Nat}
       rcases hh with hh | hh
       · rw [hh] at hH; cases hH
       · exact hh
+
+/-- No function of a section rule S9 accepts has fixed slots in the record. -/
+theorem slots_nil_of_s9 {src : HSection} {r : Record} {efp : Option Nat}
+    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) :
+    ∀ kf ∈ secP src r, kf.2.2.slots = [] := by
+  unfold ruleS9 at hs9
+  split at hs9
+  · cases hs9
+  next h =>
+    rintro ⟨k, f, fr⟩ hkf
+    by_contra hne
+    exact h (List.any_eq_true.mpr ⟨(k, f, fr), hkf, by simpa [List.isEmpty_iff] using hne⟩)
+
+/-- The slot table of a section rule S9 accepts is empty. -/
+theorem slotTable_nil {src : HSection} {r : Record} {efp : Option Nat}
+    (hs9 : ruleS9 r (secP src r) (secX src r).ranges efp = none) (n : String) :
+    (slotTable src r).get n = [] := by
+  have h : ∀ kf ∈ placed src r, kf.2.2.slots = [] := slots_nil_of_s9 hs9
+  unfold slotTable SlotTable.get
+  generalize placed src r = P at h ⊢
+  induction P with
+  | nil => rfl
+  | cons kf P ih =>
+    obtain ⟨k, f, fr⟩ := kf
+    simp only [List.map_cons, List.lookup]
+    split
+    · simpa using h _ List.mem_cons_self
+    · exact ih fun kf hkf => h kf (List.mem_cons_of_mem _ hkf)
 
 /-- A terminal fixed buffer's site gives its function a terminal range. -/
 theorem mem_termRanges {fr : FuncRec} {f : HFunc} {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt}

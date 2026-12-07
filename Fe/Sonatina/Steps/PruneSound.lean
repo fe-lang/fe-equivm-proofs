@@ -449,6 +449,19 @@ theorem enter_prune {f : Func} {dead : List (Nat × Nat)} {env : Env} {prev : Op
 
 /-! ## The simulation on `ExecSp` -/
 
+/-- A pruned terminator reads memory where the terminator does. -/
+theorem pruneTerm_memFree (dead : List (Nat × Nat)) (b : Nat) (t : Fe.Sonatina.Term) :
+    (pruneTerm dead b t).memFree = t.memFree := by
+  cases t with
+  | br c nz z => simp only [pruneTerm]; split_ifs <;> rfl
+  | brTable s d cs =>
+    cases d with
+    | none => rfl
+    | some D =>
+      simp only [pruneTerm]
+      split_ifs <;> (try split) <;> rfl
+  | _ => rfl
+
 /-- What the prune's simulation on `ExecSp` needs of an invariant of the input's block states, its
     calls `Cl`: the entry has no phis; a block entered over a slot not claimed dead; at a block's
     end, the slot taken not claimed dead; the invariant kept by a block. -/
@@ -459,7 +472,7 @@ structure PruneSp (E : SpEnv) (Cl : SpCallRel) (f : Func) (dead : List (Nat × N
     qblk.term.succs[k]? = some b ∧ dead.contains (q, k) = false
   body : ∀ env prev b blk inh w e₁ e₂ w₂, Inv (env, prev, b) → f.block? b = some blk →
     (enter env prev blk).exec E.I w = some (.ok (e₁, w)) →
-    ExecSpBody E Cl f.name inh e₁ blk.body w (.ok (e₂, w₂)) → TermLive dead b e₂ blk.term
+    ExecSpBody E Cl f.name inh true e₁ blk.body w (.ok (e₂, w₂)) → TermLive dead b e₂ blk.term
   step : ∀ s inh w env d w₂, Inv s → BlockStep E Cl f inh s w (.ok (.goto env d, w₂)) →
     Inv (env, some s.2.2, d)
 
@@ -467,7 +480,7 @@ structure PruneSp (E : SpEnv) (Cl : SpCallRel) (f : Func) (dead : List (Nat × N
 theorem prune_lock {E : SpEnv} {Cl : SpCallRel} {f : Func} {dead : List (Nat × Nat)}
     {Inv : BState → Prop} (P : PruneSp E Cl f dead Inv) (hwf : f.wf sig syms = true) :
     Lock E Cl (pruneFunc f dead) f (fun s₁ s => s₁ = s ∧ Inv s) := by
-  rintro s₁ ⟨env, prev, b⟩ ⟨rfl, hS⟩ inh w r₁ ⟨pb, e₁, hpb, hen, out, hbody, hterm⟩
+  rintro s₁ ⟨env, prev, b⟩ ⟨rfl, hS⟩ inh w r₁ ⟨pb, e₁, hpb, hen, w₀, hs₀, out, hbody, hterm⟩
   dsimp only at hpb hen
   rw [pruneFunc_block?] at hpb
   rcases hb : f.block? b with _ | blk
@@ -479,7 +492,7 @@ theorem prune_lock {E : SpEnv} {Cl : SpCallRel} {f : Func} {dead : List (Nat × 
   rw [enter_prune hb (fun h => by subst h; exact P.root env b blk hS hb)
     fun q h => by subst h; exact P.edge env q b hS] at hen
   have hstep : BlockStep E Cl f inh (env, prev, b) w r₁ := by
-    refine ⟨blk, e₁, hb, hen, out, hbody, ?_⟩
+    refine ⟨blk, e₁, hb, hen, w₀, hs₀, out, hbody, ?_⟩
     rcases out with x | ⟨e₂, w₂⟩
     · exact hterm
     · have htw : blk.term.wf f.rets.length = true := by
@@ -487,10 +500,14 @@ theorem prune_lock {E : SpEnv} {Cl : SpCallRel} {f : Func} {dead : List (Nat × 
         unfold Func.wf at hw
         simp only [Bool.and_eq_true, List.all_eq_true] at hw
         exact (hw.2 blk (List.mem_of_find?_eq_some hb)).2
-      have ht := prune_term_of htw (P.body env prev b blk inh w e₁ e₂ w₂ hS hb hen hbody)
+      have ht := prune_term_of htw (P.body env prev b blk inh w₀ e₁ e₂ w₂ hS hb (enter_world hen)
+        hbody)
       rw [← hid] at ht
-      change (runTerm e₂ (pruneTerm dead blk.id blk.term)).exec E.I w₂ = some r₁ at hterm
-      show (runTerm e₂ blk.term).exec E.I w₂ = some r₁
+      obtain ⟨w₃, hs₂, hsf, hterm⟩ := hterm
+      refine ⟨w₃, hs₂, fun h => hsf (by
+        rw [← h]; exact Block.slotFree_eq rfl (pruneTerm_memFree _ _ _)), ?_⟩
+      change (runTerm e₂ (pruneTerm dead blk.id blk.term)).exec E.I w₃ = some r₁ at hterm
+      show (runTerm e₂ blk.term).exec E.I w₃ = some r₁
       rw [← ht]; exact hterm
   refine ⟨r₁, hstep, ?_⟩
   rcases r₁ with x | ⟨⟨e', d⟩ | v, w₂⟩

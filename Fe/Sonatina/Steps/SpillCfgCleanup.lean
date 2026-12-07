@@ -27,8 +27,9 @@ theorem tunnel_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {env : Env} {r t
     {tb : Block} (htb : f.block? t = some tb) (hbody : tb.body = []) (hterm : tb.term = .jump t₂)
     {e₂ : Env} (he : enterOpt env (some r) tb = some e₂) (w : World) :
     Reach E Cl f inh (env, some r, t) w (e₂, some t, t₂) w :=
-  .step ⟨tb, e₂, htb, by rw [enter_eq, he]; simp only [lift, Fe.M.exec_pure], .ok (e₂, w),
-    by rw [hbody]; exact .nil, by rw [hterm]; simp only [runTerm, Fe.M.exec_pure]⟩ (.refl _ _)
+  .step ⟨tb, e₂, htb, by rw [enter_eq, he]; simp only [lift, Fe.M.exec_pure], w, Havoc.refl _ _ _,
+    .ok (e₂, w), by rw [hbody]; exact .nil,
+    TermSp.of_run (by rw [hterm]; simp only [runTerm, Fe.M.exec_pure])⟩ (.refl _ _)
 
 /-- From a slot target, the input runs through the tunnel blocks the check walked, to the state
     entering the output's target, keeping the invariants; the operands there read as `θ'` says at
@@ -109,19 +110,19 @@ theorem stmts_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     (F : CCFacts O f f') {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {fn : String}
     {inh : List Nat} {b : Nat} {blk : Block} (hb : f.block? b = some blk) {ob : Block}
     (hob : ob ∈ f'.blocks) :
-    ∀ n k e' e, k + n ≤ blk.body.length →
+    ∀ n k e' e (sl : Bool), k + n ≤ blk.body.length →
       (∀ s ∈ (blk.body.drop k).take n, s.mapOps (CCtx.of O f f').hat ∈ ob.body) →
       Mid O f f' e' e b k → ∀ w' w, WRel w' w → ∀ out',
-      ExecSpBody E Cl' fn inh e'
+      ExecSpBody E Cl' fn inh sl e'
         (((blk.body.drop k).take n).map (Stmt.mapOps (CCtx.of O f f').hat)) w' out' →
-      ∃ out, ExecSpBody E Cl fn inh e ((blk.body.drop k).take n) w out ∧
+      ∃ out, ExecSpBody E Cl fn inh sl e ((blk.body.drop k).take n) w out ∧
         SpResV (fun e₂' e₂ => Mid O f f' e₂' e₂ b (k + n)) out' out
-  | 0, k, e', e, _, _, hm, w', w, hw, out', D => by
+  | 0, k, e', e, _, _, _, hm, w', w, hw, out', D => by
     simp only [List.take_zero, List.map_nil] at D ⊢
     obtain ⟨w1, hv, rfl⟩ := ExecSpBody.nil_inv D
     obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
     exact ⟨_, .havoc hvi .nil, Or.inr ⟨hm, hw1⟩⟩
-  | n + 1, k, e', e, hk, hin, hm, w', w, hw, out', D => by
+  | n + 1, k, e', e, sl, hk, hin, hm, w', w, hw, out', D => by
     have hmem := List.mem_of_find?_eq_some hb
     have hid : blk.id = b := by simpa using List.find?_some hb
     have hlt : k < blk.body.length := by omega
@@ -140,9 +141,9 @@ theorem stmts_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     have hcong : ∀ a ∈ s.inst.args, opVal e ((CCtx.of O f f').hat a) = opVal e a := fun a ha =>
       hat_congr hwf F htp (hid ▸ (ssa_block F.ssa hmem (hid ▸ hr)).2.1 k s hs a ha)
     simp only [List.map_cons] at D
-    refine ExecSpBody.step_map hcall hes hpi.1.int hsm hmach hcong
+    refine ExecSpBody.step_map hcall (fun _ _ => rfl) hes hpi.1.int hsm hmach hcong
       (fun vals w₂' w₂ out'' hiv hl _ _ hw₂ D'' => ?_) hw D
-    refine stmts_sp hwf F hcall hb hob n (k + 1) _ _ (by omega)
+    refine stmts_sp hwf F hcall hb hob n (k + 1) _ _ _ (by omega)
       (fun s' hs' => hin s' (List.mem_cons_of_mem _ hs')) ⟨EnvSub.fold hes _, fun k' hk' => ?_,
         point_succ' hwf hb hs hpi hiv hl,
         tpi_stmt hwf F hb hr hs htp _ fun y hy => (List.of_mem_zip hy).1, hr⟩ w₂' w₂ hw₂ out'' D''
@@ -152,15 +153,17 @@ theorem stmts_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
       exact defsOf_isSome (stmt_def hob hj (List.of_mem_zip hx).1)
     · exact hds k' (by rw [he]; rfl)
 
-/-- The input's run from inside block `b` (`cb`), entered with `e` at `w`. -/
+/-- The input's run from inside block `b` (`cb`), entered with `e`, its slot havoc at its start
+    done, at `w`. -/
 def InFrom (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (b : Nat) (cb : Block)
     (e : Env) (w : World) (out : Except (Exit World) (List Val × World)) : Prop :=
-  ∃ ob, ExecSpBody E Cl f.name inh e cb.body w ob ∧ AfterBody E Cl f inh b cb ob out
+  ∃ ob, ExecSpBody E Cl f.name inh true e cb.body w ob ∧ AfterBody E Cl f inh b cb ob out
 
-/-- The states the input reaches from inside block `b` (`cb`), entered with `e` at `w`. -/
+/-- The states the input reaches from inside block `b` (`cb`), entered with `e`, its slot havoc at
+    its start done, at `w`. -/
 def InReach (E : SpEnv) (Cl : SpCallRel) (f : Func) (inh : List Nat) (b : Nat) (cb : Block)
     (e : Env) (w : World) (t : BState) (w₁ : World) : Prop :=
-  ∃ ob, ExecSpBody E Cl f.name inh e cb.body w ob ∧ AfterBodyR E Cl f inh b cb ob t w₁
+  ∃ ob, ExecSpBody E Cl f.name inh true e cb.body w ob ∧ AfterBodyR E Cl f inh b cb ob t w₁
 
 /-- The last block's terminator against the output's: each slot through its tunnel blocks to
     a state related to the output's target. -/
@@ -172,8 +175,8 @@ theorem term_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
       (cmb.term.mapOps (CCtx.of O f f').hat) = true)
     {e' e : Env} (hm : Mid O f f' e' e cm cmb.body.length) {w' w : World} (hw : WRel w' w)
     {r' : Except (Exit World) (Next × World)} (hr' : (runTerm e' ob.term).exec E.I w' = some r') :
-    SimOut (CR O f f') ob.id (AfterBody E Cl f inh cm cmb (.ok (e, w)))
-      (AfterBodyR E Cl f inh cm cmb (.ok (e, w))) r' := by
+    SimOut (CR O f f') ob.id (AfterTerm E Cl f inh cm cmb e w)
+      (AfterTermR E Cl f inh cm cmb e w) r' := by
   obtain ⟨hes, hds, hpi, htp, hr⟩ := hm
   have hmem := List.mem_of_find?_eq_some hcm
   have hid : cmb.id = cm := by simpa using List.find?_some hcm
@@ -222,15 +225,15 @@ theorem chain_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
       ((cid :: ch).getLast? >>= (CCtx.of O f f').B.find?) = some cmb →
       (CCtx.of O f f').termOk ob cmb = true →
       (∀ s ∈ (CCtx.of O f f').chainBody (cid :: ch), s.mapOps (CCtx.of O f f').hat ∈ ob.body) →
-      ∀ e' e, Mid O f f' e' e cid 0 → ∀ w' w, WRel w' w → ∀ out',
-      ExecSpBody E Cl' f.name inh e'
+      ∀ e' e (sl : Bool), Mid O f f' e' e cid 0 → ∀ w' w, WRel w' w → ∀ out',
+      ExecSpBody E Cl' f.name inh sl e'
         (((CCtx.of O f f').chainBody (cid :: ch)).map (Stmt.mapOps (CCtx.of O f f').hat)) w' out' →
-      ∀ r', TermOut E.I ob.term out' r' →
+      ∀ r', TermOut E f.name inh ob out' r' →
       SimOut (CR O f f') ob.id (InFrom E Cl f inh cid cb e w) (InReach E Cl f inh cid cb e w) r' := by
   intro ch
   induction ch with
   | nil =>
-    intro cid cb hcb hlinks cmb hlast hterm hin e' e hm w' w hw out' D r' hout'
+    intro cid cb hcb hlinks cmb hlast hterm hin e' e sl hm w' w hw out' D r' hout'
     simp only [List.getLast?_singleton, Option.bind_eq_bind, Option.bind_some, CCtx.find_B, hcb,
       Option.some.injEq] at hlast
     subst hlast
@@ -243,9 +246,10 @@ theorem chain_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     | some k =>
       simp only [htr] at hin D
       obtain ⟨hk, hck, _⟩ := List.findIdx?_eq_some_iff_getElem.mp htr
-      obtain ⟨out, hout, hres⟩ := stmts_sp hwf F hcall hcb hob (k + 1) 0 e' e (by omega)
+      obtain ⟨out, hout, hres⟩ := stmts_sp hwf F hcall hcb hob (k + 1) 0 e' e sl (by omega)
         (by simpa using hin) hm w' w hw out' (by simpa using D)
       simp only [List.drop_zero] at hout
+      replace hout := hout.sl_mono (sl₂ := true) fun _ => rfl
       have hmk : cb.body[k] ∈ cb.body.take (k + 1) := by
         rw [List.mem_iff_getElem]
         exact ⟨k, by rw [List.length_take]; omega, by rw [List.getElem_take]⟩
@@ -266,14 +270,23 @@ theorem chain_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
         exact (ExecSpBody.noRet hnr hout ⟨_, hmk, hck⟩ _ _ rfl).elim
     | none =>
       simp only [htr] at hin D hterm
-      obtain ⟨out, hout, hres⟩ := stmts_sp hwf F hcall hcb hob cb.body.length 0 e' e (by omega)
+      obtain ⟨out, hout, hres⟩ := stmts_sp hwf F hcall hcb hob cb.body.length 0 e' e sl (by omega)
         (by simpa using hin) hm w' w hw out' (by simpa using D)
       simp only [List.drop_zero, List.take_length, Nat.zero_add] at hout hres
+      replace hout := hout.sl_mono (sl₂ := true) fun _ => rfl
+      have hsf : cb.slotFree = false → ob.slotFree = false := fun h => by
+        unfold Block.slotFree at h ⊢
+        rw [termRel_memFree hterm, Term.memFree_mapOps]
+        cases hi : cb.body.any Stmt.slotWrite
+        · rw [hi] at h; simp only [Bool.not_false, Bool.true_and] at h; simp [h]
+        · obtain ⟨s, hs, hsw⟩ := List.any_eq_true.mp hi
+          have := hin s (by simpa using hs)
+          simp [List.any_eq_true.mpr ⟨_, this, Stmt.slotWrite_mapOps (fun _ _ => rfl) hsw⟩]
       exact SimOut.of_body (fun ob out hb ha => ⟨ob, hb, ha⟩) (fun ob t w₁ hb ha => ⟨ob, hb, ha⟩)
-        hout hres hout' fun e₂' e₂ w₂' w₂ r' hm₂ hw₂ hr' =>
+        hout hres hsf hout' fun e₂' e₂ w₂' w₂ r' hm₂ hw₂ hr' =>
           term_sp hwf F hcb (linksOk_live hlinks) (htr : trimIdx O cb = none) hterm hm₂ hw₂ hr'
   | cons n ch ih =>
-    intro cid cb hcb hlinks cmb hlast hterm hin e' e hm w' w hw out' D r' hout'
+    intro cid cb hcb hlinks cmb hlast hterm hin e' e sl hm w' w hw out' D r' hout'
     have hlinks' := hlinks
     simp only [CCtx.linksOk, Bool.and_eq_true] at hlinks'
     obtain ⟨hlink, hrest⟩ := hlinks'
@@ -289,10 +302,11 @@ theorem chain_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     rw [hcbody] at hin D
     rw [List.map_append] at D
     obtain ⟨mid, D1, D2⟩ := ExecSpBody.split D
-    obtain ⟨out, hout, hres⟩ := stmts_sp hwf F hcall hcb hob cb.body.length 0 e' e (by omega)
+    obtain ⟨out, hout, hres⟩ := stmts_sp hwf F hcall hcb hob cb.body.length 0 e' e sl (by omega)
       (by simpa using fun s hs => hin s (List.mem_append_left _ hs)) hm w' w hw mid
       (by simpa using D1)
     simp only [List.drop_zero, List.take_length, Nat.zero_add] at hout hres
+    replace hout := hout.sl_mono (sl₂ := true) fun _ => rfl
     rcases hres with rfl | hres
     · exact Or.inl ⟨_, hout, rfl⟩
     rcases mid with x' | ⟨e₁', w₁'⟩ <;> rcases out with x | ⟨e₁, w₁⟩
@@ -337,21 +351,24 @@ theorem chain_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     have hpz : PointInv f (domTree f) n 0 e₃ := returns_lift_some
       (by rw [← he₃, ← enter_eq]; exact point_zero hwf F.valid hbi₂ hnb)
     have hih := ih n nb hnb hrest cmb (by simpa using hlast) hterm
-      (fun s hs => hin s (List.mem_append_right _ hs)) e₁' e₃
+      (fun s hs => hin s (List.mem_append_right _ hs)) e₁' e₃ _
       ⟨envSub_enter_gone F hes₂ hds₁ hnb (linksOk_live hrest) hno he₃, hds₁, hpz,
         tpi_enter hwf F hbi₂ htp₂ hl₂ hc₂ hnb he₃, hbi₂.2.2.1⟩ w₁' w₁ hw₁ out' D2 r' hout'
     have hen : (enter env₂ (some q) nb).exec E.I w₁ = some (.ok (e₃, w₁)) := by
       rw [enter_eq, he₃]; simp only [lift, Fe.M.exec_pure]
     exact hih.mono (fun out ⟨ob0, hb0, ha⟩ =>
-        ⟨_, hout, _, hx, (hpre w₁).spFrom (spFrom_of_body hnb hen hb0 ha)⟩)
-      fun t w₂ ⟨ob0, hb0, ha⟩ => ⟨_, hout, _, _, _, hx, (hpre w₁).trans (reach_of_body hnb hen hb0 ha)⟩
+        ⟨_, hout, w₁, Havoc.refl _ _ _, fun _ => rfl, _, hx,
+          (hpre w₁).spFrom (spFrom_of_body hnb hen (Havoc.refl _ _ _) hb0 ha)⟩)
+      fun t w₂ ⟨ob0, hb0, ha⟩ => ⟨_, hout, w₁, Havoc.refl _ _ _, fun _ => rfl, _, _, _, hx,
+        (hpre w₁).trans (reach_of_body hnb hen (Havoc.refl _ _ _) hb0 ha)⟩
 
 /-- `CR` is a simulation of the input by the output of a `cfg_cleanup` check. -/
 theorem cc_sim_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     (F : CCFacts O f f') {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl)
-    (hnr : NoRetSp O Cl) (hres : E.Res f'.name = E.Res f.name) :
+    (hnr : NoRetSp O Cl) (hname : f'.name = f.name) :
     SimSpR E Cl' Cl f' f (CR O f f') := by
-  rintro ⟨env', prev', b⟩ ⟨env, prev, b'⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out', hbody', hterm'⟩
+  rintro ⟨env', prev', b⟩ ⟨env, prev, b'⟩ hR inh w' w hw r'
+    ⟨ob, env₁', hob, he', w₀', hs₀', out', hbody', hterm'⟩
   obtain ⟨hbb, hes, hds, hbi, hprev⟩ := hR
   simp only at hbb hes hds hbi hprev hob he' ⊢
   subst hbb
@@ -363,20 +380,23 @@ theorem cc_sim_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
   obtain ⟨e₁, hex, hm⟩ := enter_of_approx
     (enter_rel hwf F hob hc0 (linksOk_live hlinks) hes hds hbi hprev) hw he'
   rw [hbody] at hbody'
+  rw [hname] at hs₀'
+  obtain ⟨w₀, hs₀, hw₀⟩ := WRel.havoc hw hs₀'
   have := chain_sp hwf F hcall hnr hobm rest b c0 hc0 hlinks cmb hlast hterm
-    (fun s hs => by rw [hbody]; exact List.mem_map_of_mem hs) env₁' e₁ hm w' w hw out'
-    (ExecSpBody.rename hres hbody') r' (by rcases out' with _ | ⟨_, _⟩ <;> exact hterm')
+    (fun s hs => by rw [hbody]; exact List.mem_map_of_mem hs) env₁' e₁ true hm w₀' w₀ hw₀ out'
+    (ExecSpBody.rename (congrArg E.Res hname) (congrArg E.Slots hname) hbody') r'
+    (by rcases out' with _ | ⟨_, _⟩ <;> exact hname ▸ hterm')
   rw [hobid] at this
-  exact this.mono (fun out ⟨ob0, hb0, ha⟩ => spFrom_of_body hc0 hex hb0 ha)
-    fun t w₁ ⟨ob0, hb0, ha⟩ => reach_of_body hc0 hex hb0 ha
+  exact this.mono (fun out ⟨ob0, hb0, ha⟩ => spFrom_of_body hc0 hex hs₀ hb0 ha)
+    fun t w₁ ⟨ob0, hb0, ha⟩ => reach_of_body hc0 hex hs₀ hb0 ha
 
 /-- A function a `cfg_cleanup` check accepts is simulated by the input, for calls of which the
     table holds. -/
 theorem cc_funcSim {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
-    (F : CCFacts O f f') (E : SpEnv) (hres : E.Res f'.name = E.Res f.name) :
+    (F : CCFacts O f f') (E : SpEnv) (hname : f'.name = f.name) :
     ∃ R, ∀ Cl' Cl, CallLift Cl' Cl → NoRetSp O Cl → FuncSimSpR E Cl' Cl f' f R := by
   obtain ⟨e, e', he, he', hid⟩ := F.head
-  refine ⟨CR O f f', fun Cl' Cl hcall hnr => ⟨F.params, cc_sim_sp hwf F hcall hnr hres,
+  refine ⟨CR O f f', fun Cl' Cl hcall hnr => ⟨F.params, cc_sim_sp hwf F hcall hnr hname,
     fun entry' hent' => ?_⟩⟩
   rw [he'] at hent'
   cases hent'
@@ -396,7 +416,7 @@ end cc
 theorem cfgCleanup_stepSp : StepSp .cfgCleanup :=
   StepSp.of_func fun _ _ _ E f _ s _ _ hw h hname => by
     simp only [checkFunc, Bool.and_eq_true] at h
-    obtain ⟨R, hR⟩ := cc_funcSim hw (checkCfgCleanup_facts h.2) E (by rw [hname])
+    obtain ⟨R, hR⟩ := cc_funcSim hw (checkCfgCleanup_facts h.2) E hname
     exact ⟨R, fun Cl' Cl hcl hnr => (hR Cl' Cl hcl hnr).funcSimSp⟩
 
 theorem cfgCleanup_stepSound : StepSound .cfgCleanup := stepSound_of_stepSp cfgCleanup_stepSp

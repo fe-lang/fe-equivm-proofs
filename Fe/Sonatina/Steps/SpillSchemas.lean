@@ -21,6 +21,42 @@ open Ethereum Fe Fe.EVM Fe.Sonatina.Steps
 
 variable {sig : Sigs} {syms : List String}
 
+/-- A statement of a schema operation writes no memory. -/
+theorem slotWrite_pureInst {s : Stmt} {p : PureInst} (h : pureInst? s.inst = some p) :
+    s.slotWrite = false := by
+  have hi := pureInst?_toInst h
+  unfold Stmt.slotWrite
+  rw [← hi]
+  rcases p with ⟨o, a⟩ | ⟨o, a, b⟩ | ⟨o, a, b, c⟩ <;> cases o <;> rfl
+
+/-- A statement a step may delete writes no memory. -/
+theorem slotWrite_deletableIn {m : Mode} {s : Stmt} (h : deletableIn m (.stmt s) = true) :
+    s.slotWrite = false := by
+  simp only [deletableIn, deletable, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨-, h⟩ | ⟨-, -, h⟩
+  · cases hp : pureInst? s.inst with
+    | none => rw [hp] at h; cases h
+    | some p => exact slotWrite_pureInst hp
+  · unfold Stmt.slotWrite
+    cases hi : s.inst <;> rw [hi] at h <;> simp_all [Inst.isSym, Inst.memDest]
+
+/-- Statements related as `Sub` relates them, kept ones writing at an immediate address below
+    `64` where the input's do and deleted ones not at all: the input writes there where the output
+    does. -/
+theorem Sub.slot {K : Stmt → Stmt → Prop} {Dl : Stmt → Prop}
+    (hK : ∀ a b, K a b → a.slotWrite = true → b.slotWrite = true)
+    (hD : ∀ a, Dl a → a.slotWrite = false) :
+    ∀ {l l' : List Stmt}, Sub K Dl l l' → l.any Stmt.slotWrite = true → l'.any Stmt.slotWrite = true
+  | _, _, .nil, h => h
+  | _, _, .keep hk hs, h => by
+    simp only [List.any_cons, Bool.or_eq_true] at h ⊢
+    exact h.imp (hK _ _ hk) (Sub.slot hK hD hs)
+  | _, _, .drop hd hs, h => by
+    simp only [List.any_cons, Bool.or_eq_true] at h
+    rcases h with h | h
+    · rw [hD _ hd] at h; cases h
+    · exact Sub.slot hK hD hs h
+
 section sim
 
 variable {m : Mode} {f : Func} {s : FuncSnap} {F : StepFacts} {pairs : List (Line × Line)}
@@ -31,18 +67,19 @@ include Sf
 
 /-- A kept statement against the input's. -/
 theorem SF.keep_sp {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {fn : String}
-    {inh : List Nat} {b : Nat} {ib ob : Block} (hib : f.block? b = some ib)
+    {inh : List Nat} {sl : Bool} {b : Nat} {ib ob : Block} (hib : f.block? b = some ib)
     (hob : s.func.block? b = some ob) {Q : Env → Env → Prop} {is os : List Stmt} {st : Stmt}
     {k k' : Nat} {e' e : Env} (hsk : ib.body[k]? = some st)
     (hsk' : ob.body[k']? = some (st.mapOps (subst σ)))
     (hp : (Line.stmt st, Line.stmt (st.mapOps (subst σ))) ∈ pairs)
     (hm : Mid sig syms m f s F E.c e' e b k k')
     (ih : ∀ e₁' e₁, Mid sig syms m f s F E.c e₁' e₁ b (k + 1) (k' + 1) → ∀ w' w, WRel w' w →
-      ∀ out', ExecSpBody E Cl' fn inh e₁' os w' out' →
-        ∃ out, ExecSpBody E Cl fn inh e₁ is w out ∧ SpResV Q out' out)
+      ∀ out', ExecSpBody E Cl' fn inh (sl && !(st.mapOps (subst σ)).slotWrite) e₁' os w' out' →
+        ∃ out, ExecSpBody E Cl fn inh (sl && !(st.mapOps (subst σ)).slotWrite) e₁ is w out ∧
+          SpResV Q out' out)
     {w' w : World} (hw : WRel w' w) {out' : Except (Exit World) (Env × World)}
-    (D : ExecSpBody E Cl' fn inh e' (st.mapOps (subst σ) :: os) w' out') :
-    ∃ out, ExecSpBody E Cl fn inh e (st :: is) w out ∧ SpResV Q out' out := by
+    (D : ExecSpBody E Cl' fn inh sl e' (st.mapOps (subst σ) :: os) w' out') :
+    ∃ out, ExecSpBody E Cl fn inh sl e (st :: is) w out ∧ SpResV Q out' out := by
   have hal := Sf.stmt_alias E.c hm hib hob hsk hsk' hp
   obtain ⟨hes, hds, H, H'⟩ := hm
   have hobm := List.mem_of_find?_eq_some hob
@@ -51,7 +88,7 @@ theorem SF.keep_sp {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {f
     Func.machine_block (Func.wf_machine Sf.wf) hib st (List.mem_of_getElem? hsk)
   have hmach' : (st.mapOps (subst σ)).inst.machine = true :=
     Func.machine_block Sf.A.machine' hob _ hsob
-  refine ExecSpBody.step_map hcall hes H.side.pi.1.int hmach hmach' hal
+  refine ExecSpBody.step_map hcall (fun _ _ => rfl) hes H.side.pi.1.int hmach hmach' hal
     (fun vals w₂' w₂ out'' hiv hl hret hret' hw₂ D'' => ?_) hw D
   obtain ⟨-, hpv⟩ := hret _ fun o hoi => returns_runStmtO_pure hoi E.c H.side.pi.1.int hmach
   have hkbv := hret _ fun o _ =>
@@ -63,18 +100,19 @@ theorem SF.keep_sp {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {f
     w₂' w₂ hw₂ out'' D''
 
 /-- A deleted statement: the input steps alone, leaving the world as it was. -/
-theorem SF.del_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Nat}
+theorem SF.del_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Nat} {sl : Bool}
     (hc : m.symDel = true → E.c.Has syms) {b : Nat} {ib : Block} (hib : f.block? b = some ib)
     {Q : Env → Env → Prop} {is os : List Stmt} {st : Stmt} {k k' : Nat} {e' e : Env}
     (hsk : ib.body[k]? = some st) (hdel : Line.stmt st ∈ deleted)
     (hm : Mid sig syms m f s F E.c e' e b k k')
     (ih : ∀ e₁, Mid sig syms m f s F E.c e' e₁ b (k + 1) k' → ∀ w' w, WRel w' w →
-      ∀ out', ExecSpBody E Cl' fn inh e' os w' out' →
-        ∃ out, ExecSpBody E Cl fn inh e₁ is w out ∧ SpResV Q out' out)
+      ∀ out', ExecSpBody E Cl' fn inh sl e' os w' out' →
+        ∃ out, ExecSpBody E Cl fn inh sl e₁ is w out ∧ SpResV Q out' out)
     {w' w : World} (hw : WRel w' w) {out' : Except (Exit World) (Env × World)}
-    (D : ExecSpBody E Cl' fn inh e' os w' out') :
-    ∃ out, ExecSpBody E Cl fn inh e (st :: is) w out ∧ SpResV Q out' out := by
+    (D : ExecSpBody E Cl' fn inh sl e' os w' out') :
+    ∃ out, ExecSpBody E Cl fn inh sl e (st :: is) w out ∧ SpResV Q out' out := by
   obtain ⟨hes, hds, H, H'⟩ := hm
+  have hsw := slotWrite_deletableIn (Sf.A.deletable _ hdel)
   have hd := Sf.A.deletable _ hdel
   simp only [deletableIn, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hd
   have hmem := List.mem_of_find?_eq_some hib
@@ -108,7 +146,8 @@ theorem SF.del_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Nat
     obtain ⟨out, hout, hres⟩ := ih _ ⟨hsub _, hds, Sf.in_step E.c H hib hsk
       (by simp [IntVals, hsvx, Val.isInt]) (fun h => by rw [pure_of_isSym hsym] at h; cases h)
       (by rw [hlen]; rfl) (fun _ => ⟨sv, hsv, rfl⟩) (hkb (by rw [hlen]; rfl)), H'⟩ w' w hw out' D
-    exact ⟨out, ExecSpBody.cons_quiet hnc hx (by rw [hlen]; rfl) hout, hres⟩
+    exact ⟨out, ExecSpBody.cons_quiet hnc hx (by rw [hlen]; rfl)
+      (by rw [hsw, Bool.not_false, Bool.and_true]; exact hout), hres⟩
   simp only [Schemas.deletable, Bool.and_eq_true, beq_iff_eq] at hd
   obtain ⟨hlen, hd⟩ := hd
   rcases hp : pureInst? st.inst with _ | p
@@ -138,23 +177,27 @@ theorem SF.del_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Nat
   obtain ⟨out, hout, hres⟩ := ih _ ⟨hsub _, hds, Sf.in_step E.c H hib hsk
     (by simp [IntVals, Val.isInt]) hpv (by rw [hlen]; rfl)
     (fun h => by rw [isSym_pure hp] at h; cases h) (hkb (by rw [hlen]; rfl)), H'⟩ w' w hw out' D
-  exact ⟨out, ExecSpBody.cons_quiet hnc hx (by rw [hlen]; rfl) hout, hres⟩
+  exact ⟨out, ExecSpBody.cons_quiet hnc hx (by rw [hlen]; rfl)
+    (by rw [hsw, Bool.not_false, Bool.and_true]; exact hout), hres⟩
 
 /-- A statement replaced in place (`sccp_fold`'s `is_zero`, a `scalar_canonicalize` rewrite):
     both pure, its schema gives the input's word. -/
-theorem SF.repl_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Nat} {b : Nat}
+theorem SF.repl_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Nat} {sl : Bool}
+    {b : Nat}
     {ib ob : Block} (hib : f.block? b = some ib) (hob : s.func.block? b = some ob)
     {Q : Env → Env → Prop} {is os : List Stmt} {st st' : Stmt} {k k' : Nat} {e' e : Env}
     (hsk : ib.body[k]? = some st) (hsk' : ob.body[k']? = some st')
     (hr : replaceOk m (ctxOf m f s F) st st' = true) (hm : Mid sig syms m f s F E.c e' e b k k')
     (ih : ∀ e₁' e₁, Mid sig syms m f s F E.c e₁' e₁ b (k + 1) (k' + 1) → ∀ w' w, WRel w' w →
-      ∀ out', ExecSpBody E Cl' fn inh e₁' os w' out' →
-        ∃ out, ExecSpBody E Cl fn inh e₁ is w out ∧ SpResV Q out' out)
+      ∀ out', ExecSpBody E Cl' fn inh sl e₁' os w' out' →
+        ∃ out, ExecSpBody E Cl fn inh sl e₁ is w out ∧ SpResV Q out' out)
     {w' w : World} (hw : WRel w' w) {out' : Except (Exit World) (Env × World)}
-    (D : ExecSpBody E Cl' fn inh e' (st' :: os) w' out') :
-    ∃ out, ExecSpBody E Cl fn inh e (st :: is) w out ∧ SpResV Q out' out := by
+    (D : ExecSpBody E Cl' fn inh sl e' (st' :: os) w' out') :
+    ∃ out, ExecSpBody E Cl fn inh sl e (st :: is) w out ∧ SpResV Q out' out := by
   obtain ⟨hes, hds, H, H'⟩ := hm
   obtain ⟨hdsts, p, p', G, d', hp, hc, hp', hc', hG, hce⟩ := replaceOk_spec hr
+  have hsw := slotWrite_pureInst hp
+  have hsw' := slotWrite_pureInst hp'
   have hmem := List.mem_of_find?_eq_some hib
   have hsm := List.mem_of_getElem? hsk
   have hobm := List.mem_of_find?_eq_some hob
@@ -200,11 +243,14 @@ theorem SF.repl_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Na
     simp only [Fe.M.exec_pure]
   obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hnc'
   obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
-  rcases hcase with ⟨vals, w2, env₂', hr', -, hb', D'⟩ | ⟨ex, hr', -⟩ | ⟨vals, w2, hr', hnk, -⟩
-  · rw [hx' w1] at hr'
+  rcases hcase with ⟨vals, w2, w2', env₂', hr', -, hb', hs', hsl', D'⟩ | ⟨ex, hr', -⟩ |
+    ⟨vals, w2, hr', hnk, -⟩
+  · rw [hsw', Bool.not_false, Bool.and_true] at hsl' D'
+    rw [hx' w1] at hr'
     simp only [Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at hr'
     obtain ⟨rfl, rfl⟩ := hr'
     obtain ⟨hl, rfl, -⟩ := bind_ok_spec hb'
+    obtain ⟨w2i, hs₂, hsl₂, hw2⟩ := WRel.slotHavoc id hw1 hs' hsl'
     rw [← hdsts] at hl D'
     rcases hdd : st.dsts with _ | ⟨d1, _ | ⟨d2, rest⟩⟩ <;> rw [hdd] at hl
     · simp at hl
@@ -230,9 +276,10 @@ theorem SF.repl_sp {E : SpEnv} {Cl' Cl : SpCallRel} {fn : String} {inh : List Na
     rw [← hdsts, hdd] at hst'
     obtain ⟨out, hout, hres⟩ := ih _ _
       ⟨envSub_bind1 hes d1 (by rw [hty, Val.as_word hlt, Val.as_word hlt', heq]), hds', hin, hst'⟩
-      w1 w1i hw1 out' D'
-    exact ⟨out, .havoc hvi (ExecSpBody.cons_quiet hnc (hx w1i) (by rw [hdd]; rfl)
-      (by rw [hdd]; exact hout)), hres⟩
+      w2' w2i hw2 out' D'
+    exact ⟨out, .havoc hvi (.step hnc (hx w1i) (Kept.refl _ _) (bind_exec_of (by rw [hdd]; rfl))
+      hs₂ (by rw [hsw, Bool.not_false, Bool.and_true]; exact hsl₂)
+      (by rw [hsw, Bool.not_false, Bool.and_true, hdd]; exact hout)), hres⟩
   · rw [hx' w1] at hr'; cases hr'
   · rw [hx' w1] at hr'
     simp only [Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at hr'
@@ -245,33 +292,34 @@ theorem SF.body_sp {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) {f
     (hib : f.block? b = some ib) (hob : s.func.block? b = some ob) :
     ∀ {is os : List Stmt}, Sub (fun st st' => (Line.stmt st, Line.stmt st') ∈ pairs)
       (fun st => Line.stmt st ∈ deleted) is os →
-    ∀ (k k' : Nat) (e' e : Env), ib.body.drop k = is → ob.body.drop k' = os →
+    ∀ (k k' : Nat) (e' e : Env) (sl : Bool), ib.body.drop k = is → ob.body.drop k' = os →
       k ≤ ib.body.length → k' ≤ ob.body.length → Mid sig syms m f s F E.c e' e b k k' →
-      ∀ w' w, WRel w' w → ∀ out', ExecSpBody E Cl' fn inh e' os w' out' →
-        ∃ out, ExecSpBody E Cl fn inh e is w out ∧
+      ∀ w' w, WRel w' w → ∀ out', ExecSpBody E Cl' fn inh sl e' os w' out' →
+        ∃ out, ExecSpBody E Cl fn inh sl e is w out ∧
           SpResV (fun e₂' e₂ => Mid sig syms m f s F E.c e₂' e₂ b ib.body.length ob.body.length)
             out' out
-  | _, _, .nil, k, k', e', e, hd, hd', _, _, hm, w', w, hw, out', D => by
+  | _, _, .nil, k, k', e', e, _, hd, hd', _, _, hm, w', w, hw, out', D => by
     have h1 : k = ib.body.length := by have := List.drop_eq_nil_iff.mp hd; omega
     have h2 : k' = ob.body.length := by have := List.drop_eq_nil_iff.mp hd'; omega
     subst h1 h2
     obtain ⟨w1, hv, rfl⟩ := ExecSpBody.nil_inv D
     obtain ⟨w1i, hvi, hw1⟩ := WRel.havoc hw hv
     exact ⟨_, .havoc hvi .nil, Or.inr ⟨hm, hw1⟩⟩
-  | _, _, .keep (a := st) (b := st') hp hS, k, k', e', e, hd, hd', _, _, hm, w', w, hw, out', D => by
+  | _, _, .keep (a := st) (b := st') hp hS, k, k', e', e, sl, hd, hd', _, _, hm, w', w, hw, out',
+      D => by
     obtain ⟨hlt, hsk, hdk⟩ := drop_cons_spec hd
     obtain ⟨hlt', hsk', hdk'⟩ := drop_cons_spec hd'
     rcases Sf.A.stmt hp with rfl | ⟨_, hr⟩
     · exact Sf.keep_sp hcall hib hob hsk hsk' hp hm (fun e₁' e₁ hm₁ =>
-        SF.body_sp hcall hc hib hob hS (k + 1) (k' + 1) e₁' e₁ hdk hdk' (by omega) (by omega) hm₁)
-        hw D
+        SF.body_sp hcall hc hib hob hS (k + 1) (k' + 1) e₁' e₁ _ hdk hdk' (by omega) (by omega)
+          hm₁) hw D
     · exact Sf.repl_sp hib hob hsk hsk' hr hm (fun e₁' e₁ hm₁ =>
-        SF.body_sp hcall hc hib hob hS (k + 1) (k' + 1) e₁' e₁ hdk hdk' (by omega) (by omega) hm₁)
-        hw D
-  | _, _, .drop (a := st) hdel hS, k, k', e', e, hd, hd', _, hk', hm, w', w, hw, out', D => by
+        SF.body_sp hcall hc hib hob hS (k + 1) (k' + 1) e₁' e₁ _ hdk hdk' (by omega) (by omega)
+          hm₁) hw D
+  | _, _, .drop (a := st) hdel hS, k, k', e', e, sl, hd, hd', _, hk', hm, w', w, hw, out', D => by
     obtain ⟨hlt, hsk, hdk⟩ := drop_cons_spec hd
     exact Sf.del_sp hc hib hsk hdel hm (fun e₁ hm₁ =>
-      SF.body_sp hcall hc hib hob hS (k + 1) k' e' e₁ hdk hd' (by omega) hk' hm₁) hw D
+      SF.body_sp hcall hc hib hob hS (k + 1) k' e' e₁ _ hdk hd' (by omega) hk' hm₁) hw D
 
 /-- The terminators, from the ends of the two blocks. -/
 theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib ob : Block}
@@ -279,8 +327,8 @@ theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib o
     {e' e : Env} {w' w : World} (hw : WRel w' w)
     (hm : Mid sig syms m f s F E.c e' e b ib.body.length ob.body.length)
     {r' : Except (Exit World) (Next × World)} (hr' : (runTerm e' ob.term).exec E.I w' = some r') :
-    SimOut (RS m f s F E.c) b (AfterBody E Cl f inh b ib (.ok (e, w)))
-      (AfterBodyR E Cl f inh b ib (.ok (e, w))) r' := by
+    SimOut (RS m f s F E.c) b (AfterTerm E Cl f inh b ib e w)
+      (AfterTermR E Cl f inh b ib e w) r' := by
   obtain ⟨hes, hds, H, H'⟩ := hm
   have hmem := List.mem_of_find?_eq_some hib
   have hobm := List.mem_of_find?_eq_some hob
@@ -344,19 +392,34 @@ theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib o
 /-- `RS` is a simulation of the input by the output. -/
 theorem SF.sim_sp {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl)
     (hc : m.symDel = true → E.c.Has syms) : SimSpR E Cl' Cl s.func f (RS m f s F E.c) := by
-  rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r' ⟨ob, env₁', hob, he', out', hbody', hterm'⟩
+  rintro ⟨env', prev', b⟩ ⟨env, prev, b₀⟩ hR inh w' w hw r'
+    ⟨ob, env₁', hob, he', w₀', hs₀', out', hbody', hterm'⟩
   have hbb := hR.1
   simp only [Prod.mk.injEq] at hbb
   obtain ⟨rfl, rfl⟩ := hbb
   simp only at hob he' hbody' hterm' ⊢
   obtain ⟨ib, hib, B⟩ := Sf.A.block hob
   obtain ⟨e₁, hex, hm⟩ := enter_of_approx (Sf.enter_approx E.c hR hib hob B) hw he'
-  obtain ⟨out, hbody_in, hres⟩ := Sf.body_sp hcall hc hib hob B.body 0 0 env₁' e₁ rfl rfl
-    (Nat.zero_le _) (Nat.zero_le _) hm w' w hw out'
-    (ExecSpBody.rename (congrArg E.Res Sf.A.name) hbody')
-  exact SimOut.of_body (fun ob out hb ha => spFrom_of_body hib hex hb ha)
-    (fun ob t w₁ hb ha => reach_of_body hib hex hb ha) hbody_in hres
-    (by rcases out' with _ | ⟨_, _⟩ <;> exact hterm')
+  rw [Sf.A.name] at hs₀'
+  obtain ⟨w₀, hs₀, hw₀⟩ := WRel.havoc hw hs₀'
+  obtain ⟨out, hbody_in, hres⟩ := Sf.body_sp hcall hc hib hob B.body 0 0 env₁' e₁ true rfl rfl
+    (Nat.zero_le _) (Nat.zero_le _) hm w₀' w₀ hw₀ out'
+    (ExecSpBody.rename (congrArg E.Res Sf.A.name) (congrArg E.Slots Sf.A.name) hbody')
+  have hsf : ib.slotFree = false → ob.slotFree = false := fun h => by
+    unfold Block.slotFree at h ⊢
+    rw [Sf.A.term B.term, Term.memFree_mapOps]
+    cases hi : ib.body.any Stmt.slotWrite
+    · rw [hi] at h; simp only [Bool.not_false, Bool.true_and] at h; simp [h]
+    · have := Sub.slot (fun a b hk hsw => by
+          rcases Sf.A.stmt hk with rfl | ⟨_, hr⟩
+          · exact Stmt.slotWrite_mapOps (fun _ _ => rfl) hsw
+          · obtain ⟨-, p, -, -, -, hp, -⟩ := replaceOk_spec hr
+            rw [slotWrite_pureInst hp] at hsw; cases hsw)
+        (fun a hd => slotWrite_deletableIn (Sf.A.deletable _ hd)) B.body hi
+      simp [this]
+  exact SimOut.of_body (fun ob out hb ha => spFrom_of_body hib hex hs₀ hb ha)
+    (fun ob t w₁ hb ha => reach_of_body hib hex hs₀ hb ha) hbody_in hres hsf
+    (by rcases out' with _ | ⟨_, _⟩ <;> exact Sf.A.name ▸ hterm')
     fun e₂' e₂ w₂' w₂ r' hm₂ hw₂ hr' => Sf.term_sp hib hob B hw₂ hm₂ hr'
 
 /-- The output function is simulated by the input function from the entry. -/

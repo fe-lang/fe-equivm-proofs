@@ -79,9 +79,9 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
         (args'.mapM (evalOperand envM)).exec E.I w = some (.ok (vs, w)) →
         (∀ x ∈ ws, ∃ r ∈ E.Res fname, r.1 ≤ x ∧ x + 32 ≤ r.2) →
         (∀ x ∈ ws, ∀ r ∈ E.FP gn, r.2 ≤ x ∨ x + 32 ≤ r.1) →
-        (∀ e, CallPSp P E.I S Dr fns (inh ++ ws) gn vs w (.error e) →
+        (∀ e, CallPSp P E S Dr fns (inh ++ ws) gn vs w (.error e) →
           CallOk P E.I S F g hst w envH s L' (.error e)) ∧
-        (∀ vals w' env', CallPSp P E.I S Dr fns (inh ++ ws) gn vs w (.ok (vals, w')) →
+        (∀ vals w' env', CallPSp P E S Dr fns (inh ++ ws) gn vs w (.ok (vals, w')) →
           (bind envM ds' vals).exec E.I w' = some (.ok (env', w')) →
           CallOk P E.I S F g hst w envH s L' (.ok (env', w'))) := by
   obtain ⟨kg, callee, tas, args', ds', rfl, hcal, hname, htas, hc, hargs', hms, hlen, hty, rfl, hvmx,
@@ -173,7 +173,7 @@ theorem inst_call_sp {P : HSection} {S : SecFacts} {Dr : Derived} {fns : Nat →
         obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil ws (by simpa using hne)
         obtain ⟨r, hr, -⟩ := hws x hx
         exact hRs.spills (List.ne_nil_of_mem hr)
-  have hrun := fun r (hcall : CallPSp P E.I S Dr fns (inh ++ ws) gn (mws.map (Val.int 256 ·)) w r) =>
+  have hrun := fun r (hcall : CallPSp P E S Dr fns (inh ++ ws) gn (mws.map (Val.int 256 ·)) w r) =>
     hcall kg fg hfns hname vsH g hst hI hInh hArgSp fun hx => absurd hx hnex
   refine ⟨fun e hcall => ?_, fun vals w' env' hcall hb => ?_⟩
   · obtain ⟨fo, hex, hfr⟩ := hrun _ hcall

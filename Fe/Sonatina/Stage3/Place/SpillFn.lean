@@ -89,20 +89,26 @@ theorem mkFn_fp {src : HSection} {low : Module} {r : Record} {efp : Option Nat} 
   exact fpTable_get U
 
 /-- Every function of a section the check accepts satisfies the obligations of the simulation
-    against `ExecSp`, with the section's spill reserves or with none. -/
+    against `ExecSp`, with the section's spill reserves and fixed slots or with none. -/
 theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat} {k : Nat}
     {fn : Fn} (hc : check src low efp r = true) (hk : mkFn src low r k = some fn) {E : SpEnv}
     (hcd : E.I.calldata.size < W) (hcM : E.c.symbol = fun s => src.symbols.lookup s)
-    (hRes : E.Res = (resTable src r).get ∨ E.Res = fun _ => []) (hFP : E.FP = (fpTable src r).get) :
+    (hRes : (E.Res = (resTable src r).get ∧ E.Slots = (slotTable src r).get) ∨
+      (E.Res = (fun _ => []) ∧ E.Slots = fun _ => []))
+    (hFP : E.FP = (fpTable src r).get) :
     FnOkSp src (secS src r efp) (secX src r).derived FixInv low E (mkFn src low r) fn := by
   have hS := check_facts hc
   obtain ⟨-, fr, fl, e, me, be, rs, U⟩ := fn_unp hc hk
   have hname : fn.c.mf.name = fn.f.name := Module.func_name (U.hname hS.hints)
+  have hSl : E.Slots fn.c.mf.name = [] := by
+    rcases hRes with h | h
+    · rw [h.2]; exact slotTable_nil hS.s9 _
+    · rw [h.2]
   -- A range of the function's reserve is one of its record's, in a section with a reserve.
   have hres : ∀ rg ∈ E.Res fn.c.mf.name,
       (secS src r efp).spills = true ∧ rg ∈ reserveRanges r fr := by
     intro rg hrg
-    rcases hRes with h | h
+    rcases hRes with ⟨h, -⟩ | ⟨h, -⟩
     · rw [hname, h, resTable_get U] at hrg
       refine ⟨spills_of_mem U.memP fun h0 => ?_, hrg⟩
       have h0' : fr.reserves = [] := h0
@@ -126,9 +132,9 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
     exact (disjoint_iff _ _).mp (List.all_eq_true.mp
       ((s9_facts hS.s9 hsp).2 _ U.memP rg hrg').2.2 rr hrr)
   refine ⟨U.hname hS.hints, U.hsrc, fun b hb => U.blk hb, fun b hb => U.walks hb, U.entryObl E.I,
-    U.phiObl hS E.I, U.stmtOblSp hc hcd hcM hRs (fun rg hrg t ht => hR9 rg hrg t
+    U.phiObl hS E.I, U.stmtOblSp hc hcd hcM hRs hSl (fun rg hrg t ht => hR9 rg hrg t
       (List.mem_append_right _ ht)) fun kg fg hkg => by rw [hFP]; exact mkFn_fp hc hkg,
-    U.termObl hS E.I E.c, ?_, U.fixEntry, U.fixStep E.I, U.fixEdge E.I, hRs, ?_, ?_, U.bumpsEq,
+    U.termObl hS E.I E.c, ?_, U.fixEntry, U.fixStep E.I, U.fixEdge E.I, hRs, hSl, ?_, ?_, U.bumpsEq,
     U.freshHeap, U.freshEdge hS⟩
   · intro b hb mb ms cs hp mblk hmblk
     rcases U.termShape b hb mb ms cs hp mblk hmblk with h | h | ⟨⟨o, l, ht⟩, h⟩
@@ -180,21 +186,23 @@ theorem entry_store_world {efp : Option Nat} {I : ExecutionEnv} {w w₁ : World}
     rfl
 
 /-- S-3 for one section: every `ExecSp` run of the lowered section from the entry free-pointer
-    store, with the section's spill reserves or with none, is matched by a run of H of the section
-    on the same call and feed. -/
+    store, with the section's spill reserves and fixed slots or with none, is matched by a run of H
+    of the section on the same call and feed. -/
 theorem place_lower_sound_spills {src : HSection} {low : Module} {efp : Option Nat} {rec : Record}
     {symbols : List (String × Nat × Nat)} {entry : String} {res : String → List (Nat × Nat)}
-    (hc : check src low efp rec = true) (hres : res = (resTable src rec).get ∨ res = fun _ => [])
+    {slots : String → List Nat} (hc : check src low efp rec = true)
+    (hres : (res = (resTable src rec).get ∧ slots = (slotTable src rec).get) ∨
+      (res = (fun _ => []) ∧ slots = fun _ => []))
     (hsym : symbols = src.symbols) (hentry : entry = src.entry) :
     ∀ I σ A feed r, I.calldata.size < 2 ^ 256 →
       ExecSpRun ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I, res,
-        (fpTable src rec).get⟩ efp entry (World.init σ A feed) r →
+        (fpTable src rec).get, slots⟩ efp entry (World.init σ A feed) r →
       ∃ out, ExecFunc src I src.entry [] (State.init (World.init σ A feed)) (.halt out) ∧
         Matches out r := by
   intro I σ A feed r hcd h
   have hS := check_facts hc
   set E : SpEnv := ⟨low, ⟨(symbols.lookup ·), low.fixedEnd, low.structs⟩, I, res,
-    (fpTable src rec).get⟩ with hE
+    (fpTable src rec).get, slots⟩ with hE
   have hcM : E.c.symbol = fun s => src.symbols.lookup s := by rw [hE]; subst hsym; rfl
   obtain ⟨kE, e₀, hkE, he₀, hpar⟩ := hS.entry
   obtain ⟨hname, hfirst⟩ := firstOf_of_findIdx hkE he₀

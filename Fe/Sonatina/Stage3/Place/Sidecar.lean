@@ -83,8 +83,9 @@ def _root_.Fe.Sonatina.Sidecar.embedsGlobals (s : Sidecar) (h : H.Object) : Bool
     (`fpClosed`, `spillPlanOk`). -/
 def spillLinkSec (s : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool :=
   s.secNoSpills name ||
-    (fpClosed (s.machineOf name) (resTable hs rec) (fpTable hs rec) &&
-      spillPlanOk ((s.plans.lookup name).getD []) (s.machineOf name) (resTable hs rec) (fpTable hs rec))
+    (fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) &&
+      spillPlanOk ((s.plans.lookup name).getD []) (s.machineOf name) (resTable hs rec)
+        (slotTable hs rec) (fpTable hs rec))
 
 /-- Slice 1's check of a sidecar against the handover object `h`, with the placement records
     of its runtime and init sections: S14 of each section against its lowered machine IR, the

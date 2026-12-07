@@ -33,45 +33,51 @@ def runLowered (low : Module) (efp : Option Nat) (symbols : List (String × Nat 
 
 mutual
 
-theorem ExecSpBody.fp_irrel {E : SpEnv} (hR : ∀ n, E.Res n = []) (FP : String → List (Nat × Nat))
-    {Cl : SpCallRel} {f : String} {inh : List Nat} {env : Env} {ss : List Stmt} {w : World}
-    {out : Except (Exit World) (Env × World)} (h : ExecSpBody E Cl f inh env ss w out) :
-    ExecSpBody { E with FP } Cl f inh env ss w out :=
+theorem ExecSpBody.fp_irrel {E : SpEnv} (hR : ∀ n, E.Res n = []) (hS : ∀ n, E.Slots n = [])
+    (FP : String → List (Nat × Nat)) {Cl : SpCallRel} {f : String} {inh : List Nat} {sl : Bool}
+    {env : Env} {ss : List Stmt} {w : World} {out : Except (Exit World) (Env × World)}
+    (h : ExecSpBody E Cl f inh sl env ss w out) :
+    ExecSpBody { E with FP } Cl f inh sl env ss w out :=
   match h with
   | .nil => .nil
-  | .havoc hv h => .havoc hv (ExecSpBody.fp_irrel hR FP h)
-  | .step hc hr hk hb h => .step hc hr hk hb (ExecSpBody.fp_irrel hR FP h)
+  | .havoc hv h => .havoc hv (ExecSpBody.fp_irrel hR hS FP h)
+  | .step hc hr hk hb hs hsl h => .step hc hr hk hb hs hsl (ExecSpBody.fp_irrel hR hS FP h)
   | .exit hc hr => .exit hc hr
   | .clobber hc hr hk => .clobber hc hr hk
-  | .call hi ha hws _ hg hb h =>
-    .call hi ha hws (fun x hx => by obtain ⟨r, hr, -⟩ := hws x hx; rw [hR] at hr; cases hr) hg hb
-      (ExecSpBody.fp_irrel hR FP h)
+  | .call hi ha hws _ hg hb hs hsl h =>
+    .call hi ha hws (fun x hx => by
+      rcases hws x hx with ⟨r, hr, -⟩ | hx' <;> simp [hR, hS] at *) hg hb hs hsl
+      (ExecSpBody.fp_irrel hR hS FP h)
   | .callExit hi ha hws _ hg =>
-    .callExit hi ha hws (fun x hx => by obtain ⟨r, hr, -⟩ := hws x hx; rw [hR] at hr; cases hr) hg
+    .callExit hi ha hws (fun x hx => by
+      rcases hws x hx with ⟨r, hr, -⟩ | hx' <;> simp [hR, hS] at *) hg
 
-theorem ExecSpBlocks.fp_irrel {E : SpEnv} (hR : ∀ n, E.Res n = []) (FP : String → List (Nat × Nat))
-    {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env} {prev : Option Nat} {id : Nat}
-    {w : World} {out : Except (Exit World) (List Val × World)}
+theorem ExecSpBlocks.fp_irrel {E : SpEnv} (hR : ∀ n, E.Res n = []) (hS : ∀ n, E.Slots n = [])
+    (FP : String → List (Nat × Nat)) {Cl : SpCallRel} {f : Func} {inh : List Nat} {env : Env}
+    {prev : Option Nat} {id : Nat} {w : World} {out : Except (Exit World) (List Val × World)}
     (h : ExecSpBlocks E Cl f inh env prev id w out) :
     ExecSpBlocks { E with FP } Cl f inh env prev id w out :=
   match h with
-  | .goto hb he hbody ht h =>
-    .goto hb he (ExecSpBody.fp_irrel hR FP hbody) ht (ExecSpBlocks.fp_irrel hR FP h)
-  | .done hb he hbody ht => .done hb he (ExecSpBody.fp_irrel hR FP hbody) ht
-  | .termExit hb he hbody ht => .termExit hb he (ExecSpBody.fp_irrel hR FP hbody) ht
-  | .bodyExit hb he hbody => .bodyExit hb he (ExecSpBody.fp_irrel hR FP hbody)
+  | .goto hb he hs₀ hbody hs₂ hsf ht h =>
+    .goto hb he hs₀ (ExecSpBody.fp_irrel hR hS FP hbody) hs₂ hsf ht
+      (ExecSpBlocks.fp_irrel hR hS FP h)
+  | .done hb he hs₀ hbody hs₂ hsf ht =>
+    .done hb he hs₀ (ExecSpBody.fp_irrel hR hS FP hbody) hs₂ hsf ht
+  | .termExit hb he hs₀ hbody hs₂ hsf ht =>
+    .termExit hb he hs₀ (ExecSpBody.fp_irrel hR hS FP hbody) hs₂ hsf ht
+  | .bodyExit hb he hs₀ hbody => .bodyExit hb he hs₀ (ExecSpBody.fp_irrel hR hS FP hbody)
 
 end
 
-/-- With no reserve no call protects a word, so the footprints do not matter: a run `ExecSp`
-    allows is one under any footprint table. -/
-theorem ExecSp.fp_irrel {E : SpEnv} (hR : ∀ n, E.Res n = []) (FP : String → List (Nat × Nat))
-    {inh : List Nat} {name : String} {args : List Val} {w : World}
-    {r : Except (Exit World) (List Val × World)} (h : ExecSp E inh name args w r) :
+/-- With no reserve and no fixed slots no call protects a word, so the footprints do not matter: a
+    run `ExecSp` allows is one under any footprint table. -/
+theorem ExecSp.fp_irrel {E : SpEnv} (hR : ∀ n, E.Res n = []) (hS : ∀ n, E.Slots n = [])
+    (FP : String → List (Nat × Nat)) {inh : List Nat} {name : String} {args : List Val}
+    {w : World} {r : Except (Exit World) (List Val × World)} (h : ExecSp E inh name args w r) :
     ExecSp { E with FP } inh name args w r :=
   ExecSp.induction (E := E) (P := ExecSp { E with FP })
     (fun _ _ _ _ _ ⟨f, entry, env, hf, he, hb, hr⟩ =>
-      ExecSp.run ⟨f, entry, env, hf, he, hb, ExecSpBlocks.fp_irrel hR FP hr⟩) h
+      ExecSp.run ⟨f, entry, env, hf, he, hb, ExecSpBlocks.fp_irrel hR hS FP hr⟩) h
 
 /-- A footprint table with an empty entry for every function of `m` and every function it calls. -/
 def fpEmpty (m : Module) : RangeTable :=
@@ -115,13 +121,14 @@ theorem RangeTable.lookup_isSome : ∀ {l : RangeTable} {n : String} {v : List (
       · exact RangeTable.lookup_isSome h
 
 /-- The table of empty footprints is closed. -/
-theorem fpClosed_empty (m : Module) : fpClosed m [] (fpEmpty m) = true := by
+theorem fpClosed_empty (m : Module) : fpClosed m [] [] (fpEmpty m) = true := by
   have hget := RangeTable.get_nil (fpEmpty_vals (m := m))
   unfold fpClosed
   simp only [List.all_eq_true, Bool.and_eq_true]
   intro f hf
-  refine ⟨⟨RangeTable.lookup_isSome (v := [])
-    (List.mem_flatMap.mpr ⟨f, hf, List.mem_cons_self⟩), by simp [RangeTable.get]⟩, fun b hb s hs => ?_⟩
+  refine ⟨⟨⟨RangeTable.lookup_isSome (v := [])
+    (List.mem_flatMap.mpr ⟨f, hf, List.mem_cons_self⟩), by simp [RangeTable.get]⟩,
+    by simp [SlotTable.get]⟩, fun b hb s hs => ?_⟩
   split
   · next g args hi =>
     simp only [Bool.and_eq_true]
@@ -160,12 +167,12 @@ theorem place_lower_sound {src : HSection} {low : Module} {efp : Option Nat} {re
   swap
   · simp [stuck] at h2
   -- The entry's run is an `ExecSp` run with no reserve (S-1 at the empty plan).
-  let E₀ : SpEnv := ⟨low, cM, I, fun _ => [], (fpEmpty low).get⟩
-  have H₀ : BridgeHyp [] low E₀ [] (fpEmpty low) :=
-    ⟨rfl, fun _ => rfl, fun _ => rfl, rfl, fpClosed_empty low⟩
+  let E₀ : SpEnv := ⟨low, cM, I, fun _ => [], (fpEmpty low).get, fun _ => []⟩
+  have H₀ : BridgeHyp [] low E₀ [] [] (fpEmpty low) :=
+    ⟨rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl, fpClosed_empty low⟩
   obtain ⟨r', hr', hrr⟩ := spilled_run_execSp H₀ (inh := []) (name := entry) (args := [])
     (fun _ h => absurd h List.not_mem_nil) h1
-  have hr'' := ExecSp.fp_irrel (E := E₀) (fun _ => rfl) (fpTable src rec).get hr'
+  have hr'' := ExecSp.fp_irrel (E := E₀) (fun _ => rfl) (fun _ => rfl) (fpTable src rec).get hr'
   -- Its end: the run's, or S-1's panic, which only an outcome that excuses everything matches.
   obtain ⟨e', rfl, hm'⟩ : ∃ e', r' = .error e' ∧
       ∀ out : Outcome, out.NP → Matches out (.error e') → Matches out (.error ex) := by
@@ -179,7 +186,8 @@ theorem place_lower_sound {src : HSection} {low : Module} {efp : Option Nat} {re
         rw [Option.some.injEq] at this
         subst this
         exact hnp.elim
-  obtain ⟨out, hx, hm⟩ := place_lower_sound_spills (res := fun _ => []) hc (Or.inr rfl) hsym hentry
+  obtain ⟨out, hx, hm⟩ := place_lower_sound_spills (res := fun _ => []) (slots := fun _ => []) hc
+    (Or.inr ⟨rfl, rfl⟩) hsym hentry
     I σ A feed (.error e') hcd ⟨w₁, hpre, e', rfl, hr''⟩
   exact ⟨out, hx, hm' out (ExecFunc.np hx) hm⟩
 

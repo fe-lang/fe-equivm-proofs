@@ -278,8 +278,9 @@ theorem runFuncO_unrename (o : Oracle) (c : Ctx) (f : Option Func) (args : List 
 /-- The calls of a plain run under oracle `o`, as a call relation: the oracle's graph. -/
 def oCl (o : Oracle) (I : ExecutionEnv) : SpCallRel := fun _ g vs w r => (o g vs).exec I w = some r
 
-/-- The environment of a plain run: no reserve, no footprints. -/
-def plainEnv (m : Module) (c : Ctx) (I : ExecutionEnv) : SpEnv := ⟨m, c, I, fun _ => [], fun _ => []⟩
+/-- The environment of a plain run: no reserve, no footprints, no fixed slots. -/
+def plainEnv (m : Module) (c : Ctx) (I : ExecutionEnv) : SpEnv :=
+  ⟨m, c, I, fun _ => [], fun _ => [], fun _ => []⟩
 
 /-- The oracle of the counterexample: `h` ends in the reserved code, every other call returns `0`. -/
 def escO : Oracle := fun g _ => if g = "h" then Fe.M.panic spillClobbered else pure [.int 256 0]
@@ -334,7 +335,7 @@ theorem escape_breaks_funcRef (m : Module) (c : Ctx) :
     obtain ⟨rfl, -⟩ := escF_block "g" hb
     left
     refine .bodyExit (b := ⟨0, [], [⟨[(1, .int 256)], .call "h" []⟩], .ret [.var 1]⟩)
-      (by simp [escF, Func.block?]) (escF_enter "h" env prev I w)
+      (by simp [escF, Func.block?]) (escF_enter "h" env prev I w) (Havoc.refl _ _ _)
       (.callExit (vs := []) (ws := []) rfl ?_ (fun x hx => by cases hx) (fun x hx => by cases hx) ?_)
     · simp [Fe.M.exec_pure]
     · show (escO "h" []).exec I w = some (.error (.panic spillClobbered))

@@ -236,35 +236,35 @@ def AgreeOut (X : LSCtx) : Except (Exit World) (Env × World) → Except (Exit W
 /-- Statements run from agreeing environments, with the same calls and worlds, to agreeing
     environments. -/
 theorem ExecSpBody.agree {X : LSCtx} {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat}
-    {e₁ : Env} {ss : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
-    (D : ExecSpBody E Cl fn inh e₁ ss w out₁) (hv : ∀ s ∈ ss, ∀ a ∈ s.inst.args, X.inV a) :
-    ∀ e, X.Agree e₁ e → ∃ out, ExecSpBody E Cl fn inh e ss w out ∧ AgreeOut X out₁ out :=
+    {sl : Bool} {e₁ : Env} {ss : List Stmt} {w : World} {out₁ : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl fn inh sl e₁ ss w out₁) (hv : ∀ s ∈ ss, ∀ a ∈ s.inst.args, X.inV a) :
+    ∀ e, X.Agree e₁ e → ∃ out, ExecSpBody E Cl fn inh sl e ss w out ∧ AgreeOut X out₁ out :=
   match D with
   | .nil => fun e ha => ⟨_, .nil, ha, rfl⟩
   | .havoc hh h => fun e ha => by
     obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h hv e ha
     exact ⟨out, .havoc hh hout, hres⟩
-  | .step (s := s) hc hr hk hb h => fun e ha => by
+  | .step (s := s) hc hr hk hb hs' hsl h => fun e ha => by
     have hs := hv s (List.mem_cons_self ..)
     rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hs o ho)] at hr
     obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
     obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h (fun s' hs' => hv s' (List.mem_cons_of_mem _ hs'))
       _ (hfold ▸ ha.fold _)
-    exact ⟨out, .step hc hr hk (bind_exec_of hl) hout, hres⟩
+    exact ⟨out, .step hc hr hk (bind_exec_of hl) hs' hsl hout, hres⟩
   | .exit (s := s) hc hr => fun e ha => by
     rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hv s (List.mem_cons_self ..) o ho)] at hr
     exact ⟨_, .exit hc hr, rfl⟩
   | .clobber (s := s) hc hr hk => fun e ha => by
     rw [runInst_congr E.c s.inst fun o ho => ha.opVal (hv s (List.mem_cons_self ..) o ho)] at hr
     exact ⟨_, .clobber hc hr hk, rfl⟩
-  | .call (s := s) (args := args) hi ha' hws hdis hg hb h => fun e ha => by
+  | .call (s := s) (args := args) hi ha' hws hdis hg hb hs' hsl h => fun e ha => by
     have hs := hv s (List.mem_cons_self ..)
     simp only [hi, Inst.args] at hs
     rw [mapM_congr' fun a hm => (ev_congr_env (ha.opVal (hs a hm))).1] at ha'
     obtain ⟨hl, hfold, -⟩ := bind_ok_spec hb
     obtain ⟨out, hout, hres⟩ := ExecSpBody.agree h (fun s' hs' => hv s' (List.mem_cons_of_mem _ hs'))
       _ (hfold ▸ ha.fold _)
-    exact ⟨out, .call hi ha' hws hdis hg (bind_exec_of hl) hout, hres⟩
+    exact ⟨out, .call hi ha' hws hdis hg (bind_exec_of hl) hs' hsl hout, hres⟩
   | .callExit (s := s) (args := args) hi ha' hws hdis hg => fun e ha => by
     have hs := hv s (List.mem_cons_self ..)
     simp only [hi, Inst.args] at hs
@@ -483,21 +483,22 @@ theorem br_run (env : Env) (d x lo hi : Nat) :
     rw [evalInt_eq]; simp [intVal, opVal]; rfl
   simp only [runTerm, h3, pure_bind]
 
-/-- A derivation over the `lt` of a tree node: some havocs, and the comparison bound. -/
-theorem ExecSpBody.lt_inv {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat} {env : Env}
-    {d : Nat} {sc : Operand} {k v : Nat} (hs : intVal env sc = some (256, v)) {w : World}
-    {out : Except (Exit World) (Env × World)}
-    (D : ExecSpBody E Cl fn inh env [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩] w out) :
-    ∃ w₂, Havoc (E.Res fn) inh w w₂ ∧
+/-- A derivation over the `lt` of a tree node: a slot havoc (one of the reserve where none may
+    follow a statement), and the comparison bound. -/
+theorem ExecSpBody.lt_inv {E : SpEnv} {Cl : SpCallRel} {fn : String} {inh : List Nat} {sl : Bool}
+    {env : Env} {d : Nat} {sc : Operand} {k v : Nat} (hs : intVal env sc = some (256, v))
+    {w : World} {out : Except (Exit World) (Env × World)}
+    (D : ExecSpBody E Cl fn inh sl env [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩] w out) :
+    ∃ w₂, SlotHavoc E fn inh w w₂ ∧ (sl = false → Havoc (E.Res fn) inh w w₂) ∧
       out = .ok (env.insert d (.int 256 (if v < k then 1 else 0)), w₂) := by
-  obtain ⟨w1, env1, hv, hrun, D'⟩ := ExecSpBody.pure_prefix (constO [])
+  obtain ⟨w1, env1, hv, hvr, hrun, D'⟩ := ExecSpBody.pure_prefix (constO []) sl
     [⟨[(d, .int 256)], .cmp .lt sc (.imm 256 k)⟩] [] env w out (by simp [Inst.pure]) D
   obtain ⟨w2, hv2, rfl⟩ := ExecSpBody.nil_inv D'
   have h := hrun w
   rw [lt_run (constO []) E.c env d sc k v hs, Fe.M.exec_pure] at h
   simp only [Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
   rw [← h.1]
-  exact ⟨w2, hv.trans hv2, rfl⟩
+  exact ⟨w2, hv.trans hv2.slot, fun h0 => (hvr h0).trans hv2, rfl⟩
 
 /-! ## The simulation -/
 
@@ -521,11 +522,11 @@ theorem ls_body {sig : Sigs} {syms : List String} {f : Func} {T : DomTree} {X : 
     {E : SpEnv} {Cl' Cl : SpCallRel} (hcall : CallLift Cl' Cl) (hwf : f.wf sig syms = true)
     {b : Nat} {bb : Block} (hbb : f.block? b = some bb)
     (hin : ∀ s ∈ bb.body, ∀ a ∈ s.inst.args, X.inV a) {fn' fn : String}
-    (hfn : E.Res fn' = E.Res fn) {inh : List Nat} {env₁' env₁ : Env} (ha : X.Agree env₁' env₁)
+    (hfn : fn' = fn) {inh : List Nat} {env₁' env₁ : Env} (ha : X.Agree env₁' env₁)
     (hpi : PointInv f T b 0 env₁) {w' w : World} (hw : WRel w' w)
     {out' : Except (Exit World) (Env × World)}
-    (D : ExecSpBody E Cl' fn' inh env₁' bb.body w' out') :
-    ∃ out, ExecSpBody E Cl fn inh env₁ bb.body w out ∧
+    (D : ExecSpBody E Cl' fn' inh true env₁' bb.body w' out') :
+    ∃ out, ExecSpBody E Cl fn inh true env₁ bb.body w out ∧
       SpResV (fun a' a => X.Agree a' a ∧ PointInv f T b bb.body.length a) out' out := by
   obtain ⟨out₂, D₂, hag⟩ := ExecSpBody.agree D hin env₁ ha
   let Inv : List Stmt → Env → Prop := fun ss e =>
@@ -548,7 +549,7 @@ theorem ls_body {sig : Sigs} {syms : List String} {f : Func} {T : DomTree} {X : 
     exact ⟨k + 1, hdk, by omega, point_succ' hwf hbb hsk hp hv hl⟩
   obtain ⟨out, hout, hres⟩ := ExecSpBody.refl_inv hcall Inv (fun _ _ ⟨_, _, _, hp⟩ => hp.1.int)
     hstep D₂ (Func.machine_block (Func.wf_machine hwf) hbb) w hw ⟨0, rfl, Nat.zero_le _, hpi⟩
-  refine ⟨out, ExecSpBody.rename hfn hout, ?_⟩
+  refine ⟨out, ExecSpBody.rename (congrArg E.Res hfn) (congrArg E.Slots hfn) hout, ?_⟩
   rcases hres with rfl | hres
   · exact SpResV.panic _
   right
@@ -571,7 +572,6 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
   let X := LSCtx.of f f'
   let T := domTree f
   have hm := Func.wf_machine hwf
-  have hres : E.Res f'.name = E.Res f.name := congrArg E.Res hname
   have hinStmt : ∀ {b : Block}, b ∈ f.blocks → ∀ st ∈ b.body, ∀ a ∈ st.inst.args, X.inV a :=
     fun hb st hst a ha u hu => LSCtx.of_V (vars_stmt hb hst ha hu)
   have hinTerm : ∀ {b : Block}, b ∈ f.blocks → ∀ a ∈ b.term.args, X.inV a :=
@@ -579,8 +579,9 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
   have hinPhi : ∀ {b : Block}, b ∈ f.blocks → ∀ φ ∈ b.phis, ∀ p ∈ φ.incoming, X.inV p.1 :=
     fun hb φ hφ p hp u hu => LSCtx.of_V (vars_phi hb hφ hp hu)
   rintro ⟨env', prev', b'⟩ ⟨env, prev, b⟩ ⟨⟨ha, hR⟩, hinv⟩ inh w' w hw r'
-    ⟨ob, env₁', hob, he', out, hbody', hterm'⟩
+    ⟨ob, env₁', hob, he', w₀', hs₀', out, hbody', hterm'⟩
   simp only at ha hR hinv hob he' ⊢
+  rw [hname] at hs₀' hterm'
   have hobid : ob.id = b' := by simpa using List.find?_some hob
   have hok := hblocks ob (List.mem_of_find?_eq_some hob)
   rcases hR with ⟨horig, hbe, hprev⟩ | ⟨r, sc, D, cs, fuel, a, bnd, v, hnode, hprev, hsc, hvv,
@@ -598,27 +599,33 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
     obtain ⟨e₁, hen, hae₁⟩ := enter_of_approx (LSCtx.approx_enter hphis (hinPhi hbbm) ha prev') hw he'
     rw [hprev] at hen
     have hpi₀ : PointInv f T b 0 e₁ := (point_zero hwf hv hinv hbb') E.I w e₁ w hen
+    obtain ⟨w₀, hs₀, hw₀⟩ := WRel.havoc hw hs₀'
     split at hrest
     · -- an unchanged block
       next hterm =>
       simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hrest
       obtain ⟨hbody, hsuccs⟩ := hrest
+      have hsfe : ob.slotFree = bb.slotFree := Block.slotFree_eq hbody (by rw [hterm])
       rw [hbody] at hbody'
-      obtain ⟨out_in, hbody_in, hres'⟩ := ls_body hcall hwf hbb' (hinStmt hbbm) hres hae₁ hpi₀ hw hbody'
-      rcases out with ex | ⟨e₂', w₂'⟩
+      obtain ⟨out_in, hbody_in, hres'⟩ := ls_body hcall hwf hbb' (hinStmt hbbm) hname hae₁ hpi₀ hw₀
+        hbody'
+      rcases out with ex | ⟨e₂', w₂''⟩
       · simp only at hterm'
         subst hterm'
         rcases hres' with rfl | hres'
-        · exact Or.inl (.bodyExit hbb' hen hbody_in)
+        · exact Or.inl (.bodyExit hbb' hen hs₀ hbody_in)
         · rcases out_in with ey | ⟨a, wa⟩
-          · exact Or.inr ⟨ey, .bodyExit hbb' hen hbody_in, hres'⟩
+          · exact Or.inr ⟨ey, .bodyExit hbb' hen hs₀ hbody_in, hres'⟩
           · exact hres'.elim
       · simp only at hterm'
         rcases hres' with rfl | hres'
-        · exact Or.inl (.bodyExit hbb' hen hbody_in)
-        rcases out_in with ey | ⟨e₂, w₂⟩
+        · exact Or.inl (.bodyExit hbb' hen hs₀ hbody_in)
+        rcases out_in with ey | ⟨e₂, w₂''i⟩
         · exact hres'.elim
-        obtain ⟨⟨ha₂, hpi₂⟩, hw₂⟩ := hres'
+        obtain ⟨⟨ha₂, hpi₂⟩, hw₂''⟩ := hres'
+        obtain ⟨w₂', hs₂', hsf', hterm'⟩ := hterm'
+        obtain ⟨w₂, hs₂, hsf, hw₂⟩ := WRel.slotHavoc (fun h => by rw [hsfe]; exact h) hw₂'' hs₂'
+          hsf'
         rw [hterm] at hterm'
         have ht := approx_runTerm_agree (fun a hx => ha₂.opVal (hinTerm hbbm a hx)) hpi₂.1.int
           E.I w₂' w₂ hw₂
@@ -626,7 +633,7 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
         rcases r' with ex | ⟨n', w₁'⟩
         · rcases hx : (runTerm e₂ bb.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩) <;> rw [hx] at ht
           · exact ht.elim
-          · exact Or.inr ⟨ey, .termExit hbb' hen hbody_in hx, ht⟩
+          · exact Or.inr ⟨ey, .termExit hbb' hen hs₀ hbody_in hs₂ hsf hx, ht⟩
           · exact ht.elim
         · rcases hx : (runTerm e₂ bb.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩) <;> rw [hx] at ht
           · exact ht.elim
@@ -641,7 +648,7 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
             | goto e₄ d =>
               simp only at hn
               obtain ⟨rfl, rfl, rfl, hd⟩ := hn
-              refine ⟨(e₄, some b, d'), w₃, fun out h => .goto hbb' hen hbody_in hx h,
+              refine ⟨(e₄, some b, d'), w₃, fun out h => .goto hbb' hen hs₀ hbody_in hs₂ hsf hx h,
                 ⟨⟨ha₂, Or.inl ⟨hsuccs _ (hterm ▸ hd), rfl, ?_⟩⟩,
                   blockInv_of_point hv hbb' hreach hpi₂ hd⟩, hw₃⟩
               simp [LSCtx.lab, horig]
@@ -652,7 +659,7 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
             | done v =>
               simp only at hn
               subst hn
-              exact ⟨w₃, .done hbb' hen hbody_in hx, hw₃, hok⟩
+              exact ⟨w₃, .done hbb' hen hs₀ hbody_in hs₂ hsf hx, hw₃, hok⟩
     · -- a lowered switch
       next hterm =>
       unfold LSCtx.rootOk at hrest
@@ -665,22 +672,28 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hrest
           obtain ⟨⟨⟨hk0, hk1⟩, hlo⟩, hhi⟩ := hrest
           obtain ⟨d, rfl, rfl, hfresh⟩ := LSCtx.pivot?_spec hpiv
+          have hsfb : bb.slotFree = slAfter true bb.body := by
+            simp [Block.slotFree, slAfter, hbt, Term.memFree]
+          have hsfo : ob.slotFree = bb.slotFree := by
+            rw [hsfb]
+            simp [Block.slotFree, slAfter, hbody, hbt', Term.memFree, Stmt.slotWrite, Inst.memDest]
           rw [hbody] at hbody'
           obtain ⟨mid, D₁, hmid⟩ := ExecSpBody.split hbody'
-          obtain ⟨out_in, hbody_in, hres'⟩ := ls_body hcall hwf hbb' (hinStmt hbbm) hres hae₁ hpi₀ hw D₁
+          obtain ⟨out_in, hbody_in, hres'⟩ := ls_body hcall hwf hbb' (hinStmt hbbm) hname hae₁ hpi₀
+            hw₀ D₁
           rcases mid with ex | ⟨e₂', w₂'⟩
           · simp only at hmid
             subst hmid
             simp only at hterm'
             subst hterm'
             rcases hres' with rfl | hres'
-            · exact Or.inl (.bodyExit hbb' hen hbody_in)
+            · exact Or.inl (.bodyExit hbb' hen hs₀ hbody_in)
             · rcases out_in with ey | ⟨a, wa⟩
-              · exact Or.inr ⟨ey, .bodyExit hbb' hen hbody_in, hres'⟩
+              · exact Or.inr ⟨ey, .bodyExit hbb' hen hs₀ hbody_in, hres'⟩
               · exact hres'.elim
           · simp only at hmid
             rcases hres' with rfl | hres'
-            · exact Or.inl (.bodyExit hbb' hen hbody_in)
+            · exact Or.inl (.bodyExit hbb' hen hs₀ hbody_in)
             rcases out_in with ey | ⟨e₂, w₂⟩
             · exact hres'.elim
             obtain ⟨⟨ha₂, hpi₂⟩, hw₂⟩ := hres'
@@ -690,32 +703,36 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
               intVal_lt hpi₂.1 ((Func.wf_operands hwf hbbm).2.2 sc hsc) hvv
             have hv' : intVal e₂' sc = some (256, v) := by
               unfold intVal; rw [ha₂.opVal (hinTerm hbbm sc hsc)]; exact hvv
-            obtain ⟨w₃', hvh, rfl⟩ := ExecSpBody.lt_inv hv' hmid
+            obtain ⟨w₃', hvh, hvhr, rfl⟩ := ExecSpBody.lt_inv hv' hmid
+            rw [hname] at hvh hvhr
             simp only at hterm'
+            obtain ⟨w₄', hs₂', hsf', hterm'⟩ := hterm'
             rw [hbt'] at hterm'
             rw [br_run] at hterm'
             simp only [Fe.M.exec_pure, Option.some.injEq] at hterm'
             subst hterm'
-            obtain ⟨w₃, hvh', hw₃⟩ := WRel.havoc hw₂ hvh
-            rw [hres] at hvh'
-            have hbody_in' := ExecSpBody.havoc_end hbody_in _ _ _ rfl hvh'
+            obtain ⟨w₄, hvh', hvhr', hw₃⟩ := WRel.havoc_c (c := bb.slotFree) hw₂ (hvh.trans hs₂')
+              fun h => by
+                rw [hsf' (by rw [hsfo]; exact h)]
+                exact hvhr (by rw [← hsfb]; exact h)
+            obtain ⟨w₃, hbody_in', hs₂, hsf⟩ := ExecSpBody.term_front hbody_in hvh' hvhr'
             have hkeys : ∀ c ∈ cs, c.1.immVal?.isSome = true := fun c hc => (hcs c hc).2
-            have hx : (runTerm e₂ bb.term).exec E.I w₃ =
-                some (.ok (.goto e₂ ((look cs v).getD D), w₃)) := by
+            have hx : (runTerm e₂ bb.term).exec E.I w₄ =
+                some (.ok (.goto e₂ ((look cs v).getD D), w₄)) := by
               rw [hbt, runTerm_table hvv hkeys (t := (look cs v).getD D)
                 (by cases look cs v <;> rfl), Fe.M.exec_pure]
             have hok := (returns_runTerm hpi₂.1.int bb.term) E.I _ _ _ hx
             right
             by_cases hvk : v < k
             · simp only [hvk, ↓reduceIte]
-              exact ⟨(e₂, some b, (look cs v).getD D), w₃,
-                fun out h => .goto hbb' hen hbody_in' hx h,
+              exact ⟨(e₂, some b, (look cs v).getD D), w₄,
+                fun out h => .goto hbb' hen hs₀ hbody_in' hs₂ hsf hx h,
                 ⟨⟨ha₂.insert_fresh hfresh _, Or.inr ⟨b, sc, D, cs, X.fuel, 0, k, v, hobid ▸ hlo, rfl,
                   hinTerm hbbm sc hsc, hvv, Nat.zero_le _, hvk, rfl⟩⟩,
                   blockInv_of_point hv hbb' hreach hpi₂ hok.2⟩, hw₃⟩
             · simp only [hvk, ↓reduceIte]
-              exact ⟨(e₂, some b, (look cs v).getD D), w₃,
-                fun out h => .goto hbb' hen hbody_in' hx h,
+              exact ⟨(e₂, some b, (look cs v).getD D), w₄,
+                fun out h => .goto hbb' hen hs₀ hbody_in' hs₂ hsf hx h,
                 ⟨⟨ha₂.insert_fresh hfresh _, Or.inr ⟨b, sc, D, cs, X.fuel, k, 2 ^ 256, v,
                   hobid ▸ hhi, rfl, hinTerm hbbm sc hsc, hvv, Nat.le_of_not_lt hvk, hvlt, rfl⟩⟩,
                   blockInv_of_point hv hbb' hreach hpi₂ hok.2⟩, hw₃⟩
@@ -755,12 +772,14 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
         revert this; cases c.1.immVal? <;> simp
       rw [hbo] at hbody'
       obtain ⟨w₁, hvh, rfl⟩ := ExecSpBody.nil_inv hbody'
+      rw [hname] at hvh
       simp only at hterm'
+      obtain ⟨w₂', hs₂', -, hterm'⟩ := hterm'
       rw [htm, runTerm_table hv' hkeys hsel, Fe.M.exec_pure, Option.some.injEq] at hterm'
       subst hterm'
-      obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw hvh
+      obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw ((hs₀'.trans hvh.slot).trans hs₂')
       right
-      refine ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front (by rw [← hname]; exact hvi) h,
+      refine ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front hvi h,
         ⟨⟨ha, Or.inl ⟨?_, ht, ?_⟩⟩, hinv⟩, hw1⟩
       · show X.orig ((look cs v).getD D') = true
         rcases hl' : look cs' v with _ | t'
@@ -780,19 +799,21 @@ theorem lowerSwitches_sim_sp {sig : Sigs} {syms : List String} {f f' : Func}
         obtain ⟨⟨_, hlo⟩, hhi⟩ := hnode
         obtain ⟨d, rfl, rfl, hfresh⟩ := LSCtx.pivot?_spec hpiv
         rw [hbo] at hbody'
-        obtain ⟨w₂, hvh, rfl⟩ := ExecSpBody.lt_inv hv' hbody'
+        obtain ⟨w₂, hvh, -, rfl⟩ := ExecSpBody.lt_inv hv' hbody'
+        rw [hname] at hvh
         simp only at hterm'
+        obtain ⟨w₂', hs₂', -, hterm'⟩ := hterm'
         rw [htm, br_run, Fe.M.exec_pure, Option.some.injEq] at hterm'
         subst hterm'
-        obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw hvh
+        obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw ((hs₀'.trans hvh).trans hs₂')
         right
         by_cases hvk : v < k
         · simp only [hvk, ↓reduceIte]
-          exact ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front (by rw [← hname]; exact hvi) h,
+          exact ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front hvi h,
             ⟨⟨ha.insert_fresh hfresh _, Or.inr ⟨r, sc, D, cs, fuel, a, k, v, hlo, hprev, hsc, hvv, hav,
               hvk, ht⟩⟩, hinv⟩, hw1⟩
         · simp only [hvk, ↓reduceIte]
-          exact ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front (by rw [← hname]; exact hvi) h,
+          exact ⟨(env, prev, b), wi, fun out h => ExecSpBlocks.havoc_front hvi h,
             ⟨⟨ha.insert_fresh hfresh _, Or.inr ⟨r, sc, D, cs, fuel, k, bnd, v, hhi, hprev, hsc, hvv,
               Nat.le_of_not_lt hvk, hvb, ht⟩⟩, hinv⟩, hw1⟩
       · cases hnode

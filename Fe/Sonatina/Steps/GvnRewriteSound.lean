@@ -35,7 +35,8 @@ theorem insPhis_lock {f : Func} {news : List (List Phi)} (h : insOk f news = tru
     simp only [bne_iff_ne, ne_eq]
     intro hpe
     exact (hn nw hnw φ hφ).1 (hpe ▸ hu)
-  rintro ⟨env₁, prev, b⟩ ⟨env, prev₀, b₀⟩ ⟨he, ha⟩ inh w r₁ ⟨ob, e₁, hob, hen, out₁, hbody, hterm⟩
+  rintro ⟨env₁, prev, b⟩ ⟨env, prev₀, b₀⟩ ⟨he, ha⟩ inh w r₁
+    ⟨ob, e₁, hob, hen, w₀, hs₀, out₁, hbody, hterm⟩
   simp only [Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
   dsimp only at ha hob hen hbody hterm ⊢
@@ -52,19 +53,20 @@ theorem insPhis_lock {f : Func} {news : List (List Phi)} (h : insOk f news = tru
   · subst hres
     simp only at hterm
     subst hterm
-    exact ⟨.error x₁, ⟨bk, e, h1, hen', _, hbody', rfl⟩, rfl⟩
+    exact ⟨.error x₁, ⟨bk, e, h1, hen', w₀, hs₀, _, hbody', rfl⟩, rfl⟩
   obtain ⟨ha₂, rfl⟩ := hres
   have ht := runTerm_congr bk.term fun o ho => ha₂.opVal fun u hu => LSCtx.of_V (vars_term hbm ho hu)
   simp only at hterm
+  obtain ⟨w₃, hs₂, hsf, hterm⟩ := hterm
   rw [ht, Fe.M.exec_bind] at hterm
-  rcases hx : (runTerm a bk.term).exec E.I w₁ with _ | (x | ⟨n, w₂⟩) <;> rw [hx] at hterm
+  rcases hx : (runTerm a bk.term).exec E.I w₃ with _ | (x | ⟨n, w₂⟩) <;> rw [hx] at hterm
   · cases hterm
   · cases hterm
-    exact ⟨.error x, ⟨bk, e, h1, hen', _, hbody', hx⟩, rfl⟩
+    exact ⟨.error x, ⟨bk, e, h1, hen', w₀, hs₀, _, hbody', w₃, hs₂, hsf, hx⟩, rfl⟩
   simp only [Fe.M.exec_pure, Option.some.injEq] at hterm
   subst hterm
-  refine ⟨.ok (n, w₂), ⟨bk, e, h1, hen', _, hbody', hx⟩, ?_⟩
-  obtain ⟨rfl, hq⟩ := runTerm_okQ a bk.term E.I w₁ n w₂ hx
+  refine ⟨.ok (n, w₂), ⟨bk, e, h1, hen', w₀, hs₀, _, hbody', w₃, hs₂, hsf, hx⟩, ?_⟩
+  obtain ⟨rfl, hq⟩ := runTerm_okQ a bk.term E.I w₃ n w₂ hx
   cases n with
   | goto e' d =>
     obtain rfl := hq e' d rfl

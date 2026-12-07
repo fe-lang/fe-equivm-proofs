@@ -62,6 +62,9 @@ structure FuncRec where
   dynSpClamp : Bool := false
   /-- The spill reserves of the function, as absolute word ranges `[lo, hi)` (S9). -/
   reserves : List (Nat × Nat) := []
+  /-- The fixed spill slots of the function: the addresses below `64` of the words its memory spills
+      use (S9). -/
+  slots : List Nat := []
   /-- Source block ↦ machine block; when absent the checker takes the `k`-th source block to
       machine block `k`, as machine lowering numbers them (`create_source_blocks`). -/
   blockMap : Option (List (Nat × Nat)) := none

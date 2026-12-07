@@ -62,6 +62,33 @@ inductive LowRO : Stmt → Prop
   | calldataSize {ds : List (Nat × Ty)} : LowRO ⟨ds, .evm .calldataSize []⟩
   | mload64 {ds : List (Nat × Ty)} : LowRO ⟨ds, .evm .mload [imm 64]⟩
 
+theorem LowRO.slotWrite {s : Stmt} (h : LowRO s) : s.slotWrite = false := by
+  cases h with
+  | pure hp => exact Stmt.slotWrite_pure hp
+  | calldataSize => rfl
+  | mload64 => rfl
+
+theorem LowRO.slAfter {ks : List Stmt} (h : ∀ s ∈ ks, LowRO s) (sl : Bool) :
+    slAfter sl ks = sl := by
+  have : ks.any Stmt.slotWrite = false :=
+    List.any_eq_false.mpr fun s hs => by rw [(h s hs).slotWrite]; exact Bool.false_ne_true
+  rw [Fe.Sonatina.slAfter, this, Bool.not_false, Bool.and_true]
+
+/-- With no fixed slots, a slot havoc is a havoc of the reserve. -/
+theorem SlotHavoc.res {E : SpEnv} {f : String} {inh : List Nat} {w w' : World}
+    (hSl : E.Slots f = []) (h : SlotHavoc E f inh w w') : Havoc (E.Res f) inh w w' := by
+  simpa [SlotHavoc, slotRanges, hSl] using h
+
+/-- With no fixed slots, a statement keeps what it keeps of the reserve and the protected words. -/
+theorem KeptBy.res {E : SpEnv} {f : String} {inh : List Nat} {s : Stmt} {w w' : World}
+    (hSl : E.Slots f = []) (h : ¬ Kept (KeptBy E f inh s) w w') :
+    ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w w' := fun hk =>
+  h fun b hb => hk b (by
+    rcases hb with hb | hb | ⟨-, x, hx, -⟩
+    · exact Or.inl hb
+    · exact Or.inr hb
+    · rw [hSl] at hx; cases hx)
+
 theorem LowRO.noCall {s : Stmt} (h : LowRO s) : ∀ g args, s.inst ≠ .call g args := by
   intro g args e
   cases h with
@@ -133,22 +160,26 @@ theorem runBodyO_lowRO (o : Oracle) (c : Ctx) (I : ExecutionEnv) :
 /-- A derivation over `LowRO` statements and then more is a havoc, the statements' run from
     the world it ends in, and a derivation over the rest from there. -/
 theorem ExecSpBody.low_prefix {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String}
-    {inh : List Nat} (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) :
-    ∀ (ks os : List Stmt) (env : Env) (w : World) (out : Except (Exit World) (Env × World)),
-      (∀ s ∈ ks, LowRO s) → ExecSpBody E Cl f inh env (ks ++ os) w out →
+    {inh : List Nat} (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hSl : E.Slots f = []) :
+    ∀ (sl : Bool) (ks os : List Stmt) (env : Env) (w : World)
+      (out : Except (Exit World) (Env × World)),
+      (∀ s ∈ ks, LowRO s) → ExecSpBody E Cl f inh sl env (ks ++ os) w out →
       ∃ w₁ env₁, Havoc (E.Res f) inh w w₁ ∧
         (runBodyO o E.c env ks).exec E.I w₁ = some (.ok (env₁, w₁)) ∧
-        ExecSpBody E Cl f inh env₁ os w₁ out
-  | [], os, env, w, out, _, D =>
+        ExecSpBody E Cl f inh sl env₁ os w₁ out
+  | _, [], os, env, w, out, _, D =>
     ⟨w, env, Havoc.refl _ _ _, by simp [runBodyO, Fe.M.exec_pure], D⟩
-  | s :: ks, os, env, w, out, hp, D => by
+  | sl, s :: ks, os, env, w, out, hp, D => by
     have hs := hp s (List.mem_cons_self ..)
     obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hs.noCall
-    rcases hcase with ⟨vals, w', env', hr, hk, hb, D'⟩ | ⟨e, hr, -⟩ | ⟨vals, w', hr, hnk, -⟩
-    · obtain rfl := (hs.run (c := E.c) (I := E.I) env).2.2 w1 vals w' hr
+    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, hsv, -, D'⟩ | ⟨e, hr, -⟩ |
+      ⟨vals, w', hr, hnk, -⟩
+    · rw [hs.slotWrite, Bool.not_false, Bool.and_true] at D'
+      obtain rfl := (hs.run (c := E.c) (I := E.I) env).2.2 w1 vals w' hr
       obtain ⟨hbw, hbx⟩ := bind_world hb
-      obtain ⟨w₃, env₃, hv', hrun', D''⟩ := ExecSpBody.low_prefix o hR ks os env' w' out
+      obtain ⟨w₃, env₃, hv', hrun', D''⟩ := ExecSpBody.low_prefix o hR hSl sl ks os env' w'' out
         (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
+      have hv' := (SlotHavoc.res hSl hsv).trans hv'
       refine ⟨w₃, env₃, hv.trans hv', ?_, D''⟩
       have hle := Havoc.lowEq hR hv'
       simp only [List.cons_append, runBodyO, runStmtO_inst hs.noCall, Fe.M.exec_bind]
@@ -223,22 +254,24 @@ theorem shape_evm1 {c : Ctx} {I : ExecutionEnv} {ds : List (Nat × Ty)} {op : Ev
     havoc and the derivation over the rest; or the run ends in an exit; or a statement changes the
     reserve. -/
 theorem ExecSpBody.sandwich {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String} {inh : List Nat}
-    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) {pre rest : List Stmt} {env : Env} {w : World}
-    {out : Except (Exit World) (Env × World)} (hsh : TemplShape E.c E.I pre)
-    (D : ExecSpBody E Cl f inh env (pre ++ rest) w out) :
+    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hSl : E.Slots f = []) {sl : Bool} {pre rest : List Stmt}
+    {env : Env} {w : World} {out : Except (Exit World) (Env × World)}
+    (hsh : TemplShape E.c E.I pre) (D : ExecSpBody E Cl f inh sl env (pre ++ rest) w out) :
     ∃ w₁, Havoc (E.Res f) inh w w₁ ∧
       ((∃ env₂ w₂ w₃, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
-          Havoc (E.Res f) inh w₂ w₃ ∧ ExecSpBody E Cl f inh env₂ rest w₃ out) ∨
+          Havoc (E.Res f) inh w₂ w₃ ∧ ExecSpBody E Cl f inh (slAfter sl pre) env₂ rest w₃ out) ∨
         (∃ e, (runBodyO o E.c env pre).exec E.I w₁ = some (.error e) ∧ out = .error e) ∨
         (∃ env₂ w₂, (runBodyO o E.c env pre).exec E.I w₁ = some (.ok (env₂, w₂)) ∧
           ¬ Kept (fun b => InWords inh b ∨ InRanges (E.Res f) b) w₁ w₂ ∧
           out = .error (.panic spillClobbered))) := by
   rcases hsh with hall | ⟨pre₁, m, pre₂, rfl, h1, h2, hnc, hmid⟩
-  · obtain ⟨w₁, env₁, hv, hrun, D'⟩ := ExecSpBody.low_prefix o hR pre rest env w out hall D
-    exact ⟨w₁, hv, Or.inl ⟨env₁, w₁, w₁, hrun, Havoc.refl _ _ _, D'⟩⟩
-  · have D0 : ExecSpBody E Cl f inh env (pre₁ ++ (m :: (pre₂ ++ rest))) w out := by
+  · obtain ⟨w₁, env₁, hv, hrun, D'⟩ := ExecSpBody.low_prefix o hR hSl sl pre rest env w out hall D
+    exact ⟨w₁, hv, Or.inl ⟨env₁, w₁, w₁, hrun, Havoc.refl _ _ _, by rwa [LowRO.slAfter hall]⟩⟩
+  · have D0 : ExecSpBody E Cl f inh sl env (pre₁ ++ (m :: (pre₂ ++ rest))) w out := by
       simpa only [List.append_assoc, List.cons_append] using D
-    obtain ⟨W, env₁, hvW, hrun₁, D₁⟩ := ExecSpBody.low_prefix o hR pre₁ _ env w out h1 D0
+    have hsa : slAfter sl (pre₁ ++ m :: pre₂) = (sl && !m.slotWrite) := by
+      rw [slAfter_append, LowRO.slAfter h1, slAfter_cons, LowRO.slAfter h2]
+    obtain ⟨W, env₁, hvW, hrun₁, D₁⟩ := ExecSpBody.low_prefix o hR hSl sl pre₁ _ env w out h1 D0
     obtain ⟨w₃, hv₃, hcase⟩ := ExecSpBody.cons_nc D₁ hnc
     have hrun₁' := runBodyO_lowRO o E.c E.I pre₁ env env₁ W w₃ h1 (Havoc.lowEq hR hv₃) hrun₁
     refine ⟨w₃, hvW.trans hv₃, ?_⟩
@@ -247,16 +280,20 @@ theorem ExecSpBody.sandwich {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : Strin
           runBodyO o E.c e' pre₂).exec E.I w₃ := by
       rw [runBodyO_append, exec_bind_ok hrun₁']
       simp only [runBodyO, runStmtO_inst hnc]
-    rcases hcase with ⟨vals, w', env', hr, hk, hb, D'⟩ | ⟨e, hr, rfl⟩ | ⟨vals, w', hr, hnk, rfl⟩
+    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, hsv, -, D'⟩ | ⟨e, hr, rfl⟩ |
+      ⟨vals, w', hr, hnk, rfl⟩
     · obtain ⟨-, hbx⟩ := bind_world hb
-      obtain ⟨w₄, env₄, hv₄, hrun₂, D''⟩ := ExecSpBody.low_prefix o hR pre₂ rest env' w' out h2 D'
+      obtain ⟨w₄, env₄, hv₄, hrun₂, D''⟩ := ExecSpBody.low_prefix o hR hSl _ pre₂ rest env' w'' out
+        h2 D'
+      have hv₄ := (SlotHavoc.res hSl hsv).trans hv₄
       have hrun₂' := runBodyO_lowRO o E.c E.I pre₂ env' env₄ w₄ w' h2
         (Havoc.lowEq hR hv₄).symm hrun₂
-      refine Or.inl ⟨env₄, w', w₄, ?_, hv₄, D''⟩
+      refine Or.inl ⟨env₄, w', w₄, ?_, hv₄, by rw [hsa]; exact D''⟩
       rw [hT, exec_bind_ok hr, exec_bind_ok hb]
       exact hrun₂'
     · exact Or.inr (Or.inl ⟨e, by rw [hT]; exact exec_bind_error hr, rfl⟩)
-    · rcases hmid with hkeep | ⟨hp2, ds, op, args, nA, hm, har⟩
+    · replace hnk := KeptBy.res hSl hnk
+      rcases hmid with hkeep | ⟨hp2, ds, op, args, nA, hm, har⟩
       · exact absurd (fun b _ => by simp only [byteAt, hkeep env₁ w₃ vals w' hr]) hnk
       · subst hp2
         subst hm
@@ -402,26 +439,27 @@ theorem runBodyO_low_comm (o : Oracle) (c : Ctx) (I : ExecutionEnv) {Rs : List (
 
 /-- The run of such statements from a world is the derivation's, with a havoc after. -/
 theorem ExecSpBody.low_run {E : SpEnv} {Cl : SpCallRel} (o : Oracle) {f : String} {inh : List Nat}
-    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
-    ∀ (ks : List Stmt) (env : Env) (w : World) (env₂ : Env) (w₂ : World),
-      (∀ s ∈ ks, LowStmt s) → ExecSpBody E Cl f inh env ks w (.ok (env₂, w₂)) →
+    (hR : ∀ r ∈ E.Res f, 0x60 ≤ r.1) (hSl : E.Slots f = []) (hinh : ∀ x ∈ inh, 0x60 ≤ x) :
+    ∀ (sl : Bool) (ks : List Stmt) (env : Env) (w : World) (env₂ : Env) (w₂ : World),
+      (∀ s ∈ ks, LowStmt s) → ExecSpBody E Cl f inh sl env ks w (.ok (env₂, w₂)) →
       ∃ W₂, (runBodyO o E.c env ks).exec E.I w = some (.ok (env₂, W₂)) ∧
         Havoc (E.Res f) inh W₂ w₂
-  | [], env, w, env₂, w₂, _, D => by
+  | _, [], env, w, env₂, w₂, _, D => by
     obtain ⟨w1, hv, ho⟩ := ExecSpBody.nil_inv D
     simp only [Except.ok.injEq, Prod.mk.injEq] at ho
     obtain ⟨rfl, rfl⟩ := ho
     exact ⟨w, by simp [runBodyO, Fe.M.exec_pure], hv⟩
-  | s :: ks, env, w, env₂, w₂, hp, D => by
+  | sl, s :: ks, env, w, env₂, w₂, hp, D => by
     have hs := hp s (List.mem_cons_self ..)
     obtain ⟨w1, hv, hcase⟩ := ExecSpBody.cons_nc D hs.noCall
-    rcases hcase with ⟨vals, w', env', hr, hk, hb, D'⟩ | ⟨e, hr, he⟩ | ⟨vals, w', hr, hnk, he⟩
-    · obtain ⟨W₂', hrun', hv'⟩ := ExecSpBody.low_run o hR hinh ks env' w' env₂ w₂
+    rcases hcase with ⟨vals, w', w'', env', hr, hk, hb, hsv, -, D'⟩ | ⟨e, hr, he⟩ |
+      ⟨vals, w', hr, hnk, he⟩
+    · obtain ⟨W₂', hrun', hv'⟩ := ExecSpBody.low_run o hR hSl hinh _ ks env' w'' env₂ w₂
         (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) D'
       obtain ⟨a', ha', hva⟩ := hs.comm hR env hv hr
       obtain ⟨-, hbx⟩ := bind_world hb
-      obtain ⟨W₂, hrun, hvW⟩ := runBodyO_low_comm o E.c E.I hR ks env' env₂ a' w' W₂'
-        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) hva hrun'
+      obtain ⟨W₂, hrun, hvW⟩ := runBodyO_low_comm o E.c E.I hR ks env' env₂ a' w'' W₂'
+        (fun s' hs' => hp s' (List.mem_cons_of_mem _ hs')) (hva.trans (SlotHavoc.res hSl hsv)) hrun'
       refine ⟨W₂, ?_, hvW.trans hv'⟩
       simp only [runBodyO, runStmtO_inst hs.noCall, Fe.M.exec_bind]
       rw [ha']

@@ -55,9 +55,11 @@ theorem es_sim_sp (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f 
     SimSp E Cl' Cl f' f (ESQ f (ESCtx.of mSyn f f')) := by
   obtain ⟨hparams, hentry, hvalid, hssa, hblocks⟩ := edgeSplit_facts hc
   rintro ⟨env', prev', b'⟩ ⟨env, prev, b⟩ ⟨hee, hinv, hpos⟩ inh w' w hw r'
-    ⟨ob, env₁', hob, he', out, hbody', hterm'⟩
+    ⟨ob, env₁', hob, he', w₀', hs₀', out, hbody', hterm'⟩
   simp only at hee hinv hpos hob he' ⊢
   subst hee
+  rw [hname] at hs₀'
+  obtain ⟨w₀, hs₀, hw₀⟩ := WRel.havoc hw hs₀'
   rcases hpos with ⟨horig, hbe, hprev⟩ | ⟨q, hsplit, hpred, rfl, rfl⟩
   · -- an input block: its statements, and its terminator slot by slot
     obtain rfl : b = b' := hbe
@@ -120,24 +122,28 @@ theorem es_sim_sp (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f 
         exact hk.2
       exact ⟨k + 1, hdk, by omega, point_succ' hwf hib' hsk hp hv hl⟩
     rw [hbody] at hbody'
-    obtain ⟨out_in, hbody_in, hres⟩ := ExecSpBody.refl_inv hcall Inv hIE hstep hbody' hmach w hw
+    obtain ⟨out_in, hbody_in, hres⟩ := ExecSpBody.refl_inv hcall Inv hIE hstep hbody' hmach w₀ hw₀
       ⟨0, rfl, Nat.zero_le _, hpi₀⟩
-    have hbody_in : ExecSpBody E Cl f.name inh e ib.body w out_in := by
+    have hbody_in : ExecSpBody E Cl f.name inh true e ib.body w₀ out_in := by
       rw [← hname]; exact hbody_in
-    rcases out with ex | ⟨e₂, w₂'⟩
+    rcases out with ex | ⟨e₂, w₂''⟩
     · simp only at hterm'
       subst hterm'
       rcases hres with rfl | hres
-      · exact Or.inl (.bodyExit hib' hex hbody_in)
+      · exact Or.inl (.bodyExit hib' hex hs₀ hbody_in)
       · rcases out_in with ey | ⟨a, wa⟩
-        · exact Or.inr ⟨ey, .bodyExit hib' hex hbody_in, hres⟩
+        · exact Or.inr ⟨ey, .bodyExit hib' hex hs₀ hbody_in, hres⟩
         · exact hres.elim
     · simp only at hterm'
       rcases hres with rfl | hres
-      · exact Or.inl (.bodyExit hib' hex hbody_in)
+      · exact Or.inl (.bodyExit hib' hex hs₀ hbody_in)
       rcases out_in with ey | ⟨e₂i, w₂⟩
       · exact hres.elim
-      obtain ⟨⟨rfl, hI₂⟩, hw₂⟩ := hres
+      obtain ⟨⟨rfl, hI₂⟩, hw₂'⟩ := hres
+      rw [hname] at hterm'
+      obtain ⟨w₂', hs₂', hsf', hterm'⟩ := hterm'
+      obtain ⟨w₂, hs₂, hsf, hw₂⟩ := WRel.slotHavoc
+        (fun h => by rwa [Block.slotFree_eq hbody (termRel_memFree hterm)]) hw₂' hs₂' hsf'
       obtain ⟨k₂, hk₂, hk₂le, hpi₂⟩ := hI₂
       have hk2 : k₂ = ib.body.length := by
         have := List.drop_eq_nil_iff.mp hk₂; omega
@@ -153,7 +159,7 @@ theorem es_sim_sp (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f 
       · rcases hx : (runTerm e₂ ib.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩)
         · rw [hx] at ht; exact ht.elim
         · rw [hx] at ht
-          exact Or.inr ⟨ey, .termExit hib' hex hbody_in hx, ht⟩
+          exact Or.inr ⟨ey, .termExit hib' hex hs₀ hbody_in hs₂ hsf hx, ht⟩
         · rw [hx] at ht; exact ht.elim
       · rcases hx : (runTerm e₂ ib.term).exec E.I w₂ with _ | (ey | ⟨n, w₃⟩)
         · rw [hx] at ht; exact ht.elim
@@ -170,7 +176,7 @@ theorem es_sim_sp (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f 
             simp only [NextTgt] at hn
             obtain ⟨⟨rfl, rfl⟩, htg⟩ := hn
             obtain ⟨-, hd⟩ := hok
-            exact ⟨(_, some b, d), w₃, fun out h => .goto hib' hex hbody_in hx h,
+            exact ⟨(_, some b, d), w₃, fun out h => .goto hib' hex hs₀ hbody_in hs₂ hsf hx h,
               ⟨rfl, blockInv_of_point hvalid hib' hinv.2.2.1 hpi₂ hd,
                 ESCtx.pos_of_tgt horig htg⟩, hw₃⟩
           | done v => exact hn.elim
@@ -180,7 +186,7 @@ theorem es_sim_sp (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f 
           | done v =>
             simp only [NextTgt] at hn
             subst hn
-            exact ⟨w₃, .done hib' hex hbody_in hx, hw₃, hok⟩
+            exact ⟨w₃, .done hib' hex hs₀ hbody_in hs₂ hsf hx, hw₃, hok⟩
   · -- a new block, entered from its one predecessor: the input stays put
     have hs' := hsplit
     simp only [ESCtx.split, Bool.and_eq_true, Bool.not_eq_true'] at hs'
@@ -212,12 +218,14 @@ theorem es_sim_sp (hwf : f.wf sig syms = true) (hc : checkEdgeSplit mSyn mPre f 
     rw [hbo'] at hbody'
     obtain ⟨w1, hv, rfl⟩ := ExecSpBody.nil_inv hbody'
     simp only at hterm'
+    obtain ⟨w₃', hs₂', -, hterm'⟩ := hterm'
     rw [hT] at hterm'
     simp only [runTerm, Fe.M.exec_pure, Option.some.injEq] at hterm'
     subst hterm'
-    obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw hv
+    rw [hname] at hv hs₂'
+    obtain ⟨wi, hvi, hw1⟩ := WRel.havoc hw ((hs₀'.trans hv.slot).trans hs₂')
     right
-    exact ⟨(env₁', some q, d), wi, fun out h => ExecSpBlocks.havoc_front (by rw [← hname]; exact hvi) h,
+    exact ⟨(env₁', some q, d), wi, fun out h => ExecSpBlocks.havoc_front hvi h,
       ⟨rfl, hinv, Or.inl ⟨hobig, rfl, by simp [ESCtx.lab, hno, hpred]⟩⟩, hw1⟩
 
 /-- A function an accepted `edge_split` check relates is simulated by the input. -/

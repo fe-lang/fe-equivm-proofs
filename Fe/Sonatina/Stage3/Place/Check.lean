@@ -152,10 +152,12 @@ def reserveRanges (r : Record) (fr : FuncRec) : List Range :=
     blocks, heap region or terminal buffers.  An exact-base malloc (rule E) needs nothing more: its
     block is a heap block, above every reserve, and the free-pointer word it reads lies below
     every reserve, so a write in a reserve keeps it.  A terminal buffer is in its function's
-    footprint (`fpInput`), so the words the function's callers protect miss it as well. -/
+    footprint (`fpInput`), so the words the function's callers protect miss it as well.  No
+    function has fixed slots in the record. -/
 def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range))
     (efp : Option Nat) : Option String :=
-  if P.all fun (_, _, fr) => fr.reserves.isEmpty then none
+  if P.any fun (_, _, fr) => !fr.slots.isEmpty then some "S9: fixed spill slots in the record"
+  else if P.all fun (_, _, fr) => fr.reserves.isEmpty then none
   else if r.fixedSlots then some "S9: fixed spill slots in a section with spill reserves"
   else if P.any fun (_, f, _) => f.blocks.any fun b => b.term matches .returnCode .. then
     some "S9: evm_return_code in a section with spill reserves"
@@ -435,6 +437,10 @@ def ruleExact (src : HSection) (P : List (Nat × HFunc × FuncRec)) (efp : Optio
 /-- The spill reserves of the section's functions by name, as byte ranges. -/
 def resTable (src : HSection) (r : Record) : RangeTable :=
   (placed src r).map fun (_, f, fr) => (f.name, reserveRanges r fr)
+
+/-- The fixed spill slots of the section's functions by name. -/
+def slotTable (src : HSection) (r : Record) : SlotTable :=
+  (placed src r).map fun (_, f, fr) => (f.name, fr.slots)
 
 /-- The footprints of the section's functions by name. -/
 def fpTable (src : HSection) (r : Record) : RangeTable :=

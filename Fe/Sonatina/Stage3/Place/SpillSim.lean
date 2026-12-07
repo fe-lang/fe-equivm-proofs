@@ -78,9 +78,9 @@ def CallKSp (fns : Nat → Option Fn) (fn : Fn) (b : HBlock) (i : Nat) (s : HStm
       (args'.mapM (evalOperand envM)).exec E.I w = some (.ok (vs, w)) →
       (∀ x ∈ ws, ∃ r ∈ E.Res fn.c.mf.name, r.1 ≤ x ∧ x + 32 ≤ r.2) →
       (∀ x ∈ ws, ∀ r ∈ E.FP gn, r.2 ≤ x ∨ x + 32 ≤ r.1) →
-      (∀ e, CallPSp P E.I S Dr fns (inh ++ ws) gn vs w (.error e) →
+      (∀ e, CallPSp P E S Dr fns (inh ++ ws) gn vs w (.error e) →
         CallOk P E.I S fn.F g hst w envH s (fn.live b (i + 1)) (.error e)) ∧
-      (∀ vals w' env', CallPSp P E.I S Dr fns (inh ++ ws) gn vs w (.ok (vals, w')) →
+      (∀ vals w' env', CallPSp P E S Dr fns (inh ++ ws) gn vs w (.ok (vals, w')) →
         (bind envM ds' vals).exec E.I w' = some (.ok (env', w')) →
         CallOk P E.I S fn.F g hst w envH s (fn.live b (i + 1)) (.ok (env', w')))
 
@@ -92,7 +92,7 @@ def FixKSp (fns : Nat → Option Fn) (fn : Fn) (b : HBlock) (i mb : Nat) (ms : L
     ProtOk S fn.F.fpf (E.Res fn.c.mf.name) inh g hst →
     EnvRel S.z fn.F g hst envH envM (fn.live b i) → Q fn b i envH →
     ∀ mblk, fn.c.mf.block? mb = some mblk →
-    ∀ r, BTail E (CallPSp P E.I S Dr fns) fn.c.mf inh mb mblk ms envM w r n →
+    ∀ sl r, BTail E (CallPSp P E S Dr fns) fn.c.mf inh sl mb mblk ms envM w r n →
       Tail P E.I S Dr fn g₀ hst₀ fe b (b.body.drop i) envH hst r
 
 /-- Every statement of every block, where the walk reaches it, is one of the four kinds. -/
@@ -225,6 +225,8 @@ structure FnOkSp (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock
     stepTerm E.I envH hst b.term = .goto d → ∀ db ∈ fn.f.blocks, db.id = d →
     ∀ envH₁, H.enter P.module.structs envH (some b.id) db = some envH₁ → Q fn db 0 envH₁
   hRs : ResOk S (E.Res fn.c.mf.name)
+  /-- The function has no fixed slots. -/
+  hSl : E.Slots fn.c.mf.name = []
   hRfp : ∀ r ∈ E.Res fn.c.mf.name, r ∈ fn.F.fpf
   hRn : ∀ s rr, fn.F.R.find? s = some rr → rr ∈ fn.F.fpf ∧ ∀ r ∈ E.Res fn.c.mf.name, Disj r rr
   /-- The frame's bump flags are the record's (rule E). -/
@@ -262,7 +264,7 @@ def RS (P : HSection) (S : SecFacts) (Dr : Derived) (Q : Fn → HBlock → Nat �
 theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn)
     (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf) {fe : Nat}
     (hfe : fn.exactFn → fe = S.e) {inh : List Nat} {n : Nat}
-    (hG : ∀ m, m < n → ∀ env prev id w r, SzB E (CallPSp P E.I S Dr fns) fn.c.mf inh env prev id w r m →
+    (hG : ∀ m, m < n → ∀ env prev id w r, SzB E (CallPSp P E S Dr fns) fn.c.mf inh env prev id w r m →
       RS P S Dr Q E fn fe inh env prev id w r)
     {b : HBlock} (hb : b ∈ fn.f.blocks) :
     ∀ k i, i + k = b.body.length → ∀ mb ms cs, fn.pos b i = some (mb, ms, cs) →
@@ -272,13 +274,14 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       EnvRel S.z fn.F g hst envH envM (fn.live b i) → GhostLe fn.F.fpf g₀ g hst₀ hst →
       (∀ b, g₀.live b → b < hst₀.blocks.size) → Q fn b i envH →
       (fn.fp b i = true → fpWord w.memory = fe) →
-      ∀ r, BTail E (CallPSp P E.I S Dr fns) fn.c.mf inh mb mblk ms envM w r n →
+      ∀ sl r, BTail E (CallPSp P E S Dr fns) fn.c.mf inh sl mb mblk ms envM w r n →
         Tail P E.I S Dr fn g₀ hst₀ fe b (b.body.drop i) envH hst r := by
   have hd : ∀ r ∈ E.Res fn.c.mf.name, 0x60 ≤ r.1 := fun r hr => (hfn.hRs.lo r hr).1
+  have hSl := hfn.hSl
   intro k
   induction k with
   | zero =>
-    intro i hi mb ms cs hp mblk hmb g₀ hst₀ g hst w envH envM hI hP hE hgl hlt hQ hfr r hT
+    intro i hi mb ms cs hp mblk hmb g₀ hst₀ g hst w envH envM hI hP hE hgl hlt hQ hfr sl r hT
     simp only [Nat.add_zero] at hi
     subst hi
     obtain ⟨htb, hTerm⟩ := hfn.term b hb mb ms cs hp
@@ -289,13 +292,15 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
     rcases hfn.tshape b hb mb ms cs hp mblk hmb with hms0 | ⟨hlow, hrev⟩ | ⟨hsp, o, l, hms0, hret⟩
     · -- No statement before the terminator.
       subst hms0
-      rcases hT with ⟨e, D, -⟩ | ⟨env₂, w₂, D, hterm⟩
+      rcases hT with ⟨e, D, -⟩ | ⟨env₂, w₂, w₁, D, hs₂, -, hterm⟩
       · obtain ⟨w₁, hv₁, ho⟩ := ExecSpBody.nil_inv D
         cases ho
-      obtain ⟨w₁, hv₁, ho⟩ := ExecSpBody.nil_inv D
+      obtain ⟨w₁', hv₁, ho⟩ := ExecSpBody.nil_inv D
       simp only [Except.ok.injEq, Prod.mk.injEq] at ho
       obtain ⟨henv, hw₂⟩ := ho
-      rw [henv, hw₂] at hterm
+      rw [henv] at hterm
+      rw [hw₂] at hs₂
+      have hv₁ := hv₁.trans (SlotHavoc.res hSl hs₂)
       have hI₁ := inv_havoc hI hP hd hv₁
       have hfr₁ : fn.fp b b.body.length = true → fpWord w₁.memory = fe := fun h => by
         rw [(Havoc.lowEq hd hv₁).fpWord]; exact hfr h
@@ -345,10 +350,10 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
           exact ⟨_, nil, fo, Or.inl ⟨db.id, hgo', hex⟩, hfo⟩
         · cases heq
     · -- The stores of `evm_revert_word` and of the word terminals.
-      rcases hT with ⟨e, D, -⟩ | ⟨env₂, w₂, D, hterm⟩
-      · exact (ExecSpBody.low_noErr hd hinh ms envM w e hlow D).elim
-      obtain ⟨W₂, hrun, hvW₂⟩ := ExecSpBody.low_run Ostuck hd hinh ms envM w env₂ w₂ hlow D
-      have hle : LowEq W₂ w₂ := Havoc.lowEq hd hvW₂
+      rcases hT with ⟨e, D, -⟩ | ⟨env₂, w₂', w₂, D, hs₂, -, hterm⟩
+      · exact (ExecSpBody.low_noErr hd hSl hinh _ ms envM w e hlow D).elim
+      obtain ⟨W₂, hrun, hvW₂⟩ := ExecSpBody.low_run Ostuck hd hSl hinh _ ms envM w env₂ w₂' hlow D
+      have hle : LowEq W₂ w₂ := Havoc.lowEq hd (hvW₂.trans (SlotHavoc.res hSl hs₂))
       rcases hterm with ⟨vals, hd', hr⟩ | ⟨e, hd', hr⟩ | ⟨dest, m, hgo, hh, hm⟩
       · obtain ⟨e', he'⟩ := lowTerm_exec hrev env₂ E.I w₂
         rw [he'] at hd'; cases hd'
@@ -368,18 +373,18 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       -- byte changes between the statements.
       obtain ⟨rfl, hR0⟩ := hP.nil hfn.hRs hsp
       subst hms0
-      have hT' : BTail E (CallPSp P E.I S Dr fns) fn.c.mf [] mb mblk
+      have hT' : BTail E (CallPSp P E S Dr fns) fn.c.mf [] sl mb mblk
           ([⟨[], .evm .codeCopy [imm 0, o, l]⟩] ++ []) envM w r n := hT
-      obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hd (shape_evm1 (nA := 3) rfl) hT'
+      obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hd hSl (shape_evm1 (nA := 3) rfl) hT'
       have hI₁ := inv_havoc hI hP hd hv₁
       rcases hcase with ⟨env₂, w₂, w₃, hrun, hv₃, hT₂⟩ | ⟨e, hrun, rfl⟩ | ⟨env₂, w₂, hrun, hnk, -⟩
-      · rcases hT₂ with ⟨e, D, -⟩ | ⟨env₄, w₄, D, hterm⟩
+      · rcases hT₂ with ⟨e, D, -⟩ | ⟨env₄, w₄', w₄, D, hs₂, -, hterm⟩
         · obtain ⟨_, _, ho⟩ := ExecSpBody.nil_inv D
           cases ho
         obtain ⟨w₅, hv₅, ho⟩ := ExecSpBody.nil_inv D
         simp only [Except.ok.injEq, Prod.mk.injEq] at ho
         obtain ⟨rfl, rfl⟩ := ho
-        have hv := hv₃.trans hv₅
+        have hv := (hv₃.trans hv₅).trans (SlotHavoc.res hSl hs₂)
         rw [hret] at hterm
         rcases hterm with ⟨vals, hd', -⟩ | ⟨e, hd', hr⟩ | ⟨dest, m, hgo, -⟩
         · exact absurd hd' evmReturn_not_ok
@@ -401,7 +406,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
         · cases heq
       · exact absurd (fun x hx => absurd hx (by rw [hR0]; simp [InWords, InRanges])) hnk
   | succ k ih =>
-    intro i hi mb ms cs hp mblk hmb g₀ hst₀ g hst w envH envM hI hP hE hgl hlt hQ hfr r hT
+    intro i hi mb ms cs hp mblk hmb g₀ hst₀ g hst w envH envM hI hP hE hgl hlt hQ hfr sl r hT
     obtain ⟨s, hs⟩ : ∃ s, b.body[i]? = some s :=
       ⟨b.body[i]'(by omega), List.getElem?_eq_getElem (by omega)⟩
     obtain ⟨vm', mb', ms', ds, hstm, hp'⟩ := pos_succ hp hs (hfn.walks b hb)
@@ -411,7 +416,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       obtain ⟨pre, hmsEq, hmb', hsh, -⟩ := hK g hst w envH envM hI hE
         fun hx h => (hfr h).trans (hfe hx)
       rw [hmsEq] at hT
-      obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hd hsh hT
+      obtain ⟨w₁, hv₁, hcase⟩ := btail_sandwich Ostuck hd hSl hsh hT
       have hI₁ := inv_havoc hI hP hd hv₁
       have hfr₁ : fn.fp b i = true → fpWord w₁.memory = fe := fun h => by
         rw [(Havoc.lowEq hd hv₁).fpWord]; exact hfr h
@@ -431,7 +436,8 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
           exact tail_step hc (ih (i + 1) (by omega) mb ms' _ hp' mblk hmb g₀ hst₀ g' hst' w₃
             envH' env₂ hI₃ hP' hE' (hgl.trans hgl' hlt) hlt
             (hfn.qStep b hb i s hs envH hst envH' hst' hQ (hc [] _ ExecBody.nil))
-            (fun h => by rw [(Havoc.lowEq hd hv₃).fpWord]; exact fp_step hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩) hs hI₁ hfr₁ hwl h) r hT₂)
+            (fun h => by rw [(Havoc.lowEq hd hv₃).fpWord]; exact fp_step hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩) hs hI₁ hfr₁ hwl h)
+            _ r hT₂)
       · rcases hTO Ostuck _ hrun with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
         · exact tail_halt hall (Excuses.of_error hx)
         · cases heq
@@ -447,7 +453,7 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       obtain ⟨mblk', cv, t₁, t₂, jb, pre₂, hmb₁, hbr, hjb, hms', harms, hshape, hstep⟩ := hK
       rw [hmb] at hmb₁
       obtain rfl := Option.some.inj hmb₁
-      obtain ⟨W, hvW, hcase⟩ := dia_sp Ostuck hd hbr hjb hms' harms hshape hT
+      obtain ⟨W, hvW, hcase⟩ := dia_sp Ostuck hd hSl hbr hjb hms' harms hshape hT
       have hIW := inv_havoc hI hP hd hvW
       have hfrW : fn.fp b i = true → fpWord W.memory = fe := fun h => by
         rw [(Havoc.lowEq hd hvW).fpWord]; exact hfr h
@@ -463,7 +469,8 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
           exact tail_step hc (ih (i + 1) (by omega) mb' ms' _ hp' jb hjb g₀ hst₀ g' hst' w₃
             envH' env₂ hI₃ hP' hE' (hgl.trans hgl' hlt) hlt
             (hfn.qStep b hb i s hs envH hst envH' hst' hQ (hc [] _ ExecBody.nil))
-            (fun h => by rw [(Havoc.lowEq hd hv₃).fpWord]; exact fp_step hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩) hs hIW hfrW hwl h) r hT₂)
+            (fun h => by rw [(Havoc.lowEq hd hv₃).fpWord]; exact fp_step hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩) hs hIW hfrW hwl h)
+            _ r hT₂)
       · rcases hstep g hst W envH envM hIW hE _ hrun with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
         · exact tail_halt hall (Excuses.of_error hx)
         · cases heq
@@ -478,11 +485,11 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
       rw [drop_cons hs]
       obtain ⟨gn, args, ds', args', hi', hmsEq, hmb', hcall⟩ := hK
       rw [hmsEq] at hT
-      obtain ⟨w₁, hv₁, hcase⟩ := btail_call (s := ⟨ds', .call gn args'⟩) rfl hT
+      obtain ⟨w₁, hv₁, hcase⟩ := btail_call (s := ⟨ds', .call gn args'⟩) hSl rfl hT
       have hI₁ := inv_havoc hI hP hd hv₁
       have hfr₁ : fn.fp b i = true → fpWord w₁.memory = fe := fun h => by
         rw [(Havoc.lowEq hd hv₁).fpWord]; exact hfr h
-      rcases hcase with ⟨vs, vals, ws, w', env', ha, hws, hdis, hg, hb', hT₂⟩ |
+      rcases hcase with ⟨vs, vals, ws, w', w'', env', ha, hws, hdis, hg, hb', hvc, hT₂⟩ |
         ⟨vs, ws, e, ha, hws, hdis, hg, rfl⟩
       · have hco := (hcall inh g hst w₁ envH envM vs ws hI₁ hP hE ha hws hdis).2 vals w' env' hg hb'
         rcases hco with ⟨o, hall, hx⟩ |
@@ -492,17 +499,19 @@ theorem walk_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn
           obtain ⟨rfl, rfl⟩ := heq
           have hP' := protOk_ret hP hI' hgl' hsh hfn.hRs
           rw [hmb'] at hp'
-          exact tail_step hc (ih (i + 1) (by omega) mb ms' _ hp' mblk hmb g₀ hst₀ g' hst' w'
-            envH' env' hI' hP' hE' (hgl.trans hgl' hlt) hlt
+          exact tail_step hc (ih (i + 1) (by omega) mb ms' _ hp' mblk hmb g₀ hst₀ g' hst' w''
+            envH' env' (inv_havoc hI' hP' hd hvc) hP' hE' (hgl.trans hgl' hlt) hlt
             (hfn.qStep b hb i s hs envH hst envH' hst' hQ (hc [] _ ExecBody.nil))
-            (fp_step (g' := g') (hst' := hst') hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩) hs
-              hI₁ hfr₁ ⟨fun hne => absurd hi' (hne gn args), hkp⟩) r hT₂)
+            (fun h => by
+              rw [(Havoc.lowEq hd hvc).fpWord]
+              exact fp_step (g' := g') (hst' := hst') hfn.bumpsEq (fun h => hfn.freshHeap ⟨b.id, h⟩)
+                hs hI₁ hfr₁ ⟨fun hne => absurd hi' (hne gn args), hkp⟩ h) _ r hT₂)
       · have hco := (hcall inh g hst w₁ envH envM vs ws hI₁ hP hE ha hws hdis).1 e hg
         rcases hco with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
         · exact tail_halt hall (Excuses.of_error hx)
         · cases heq
     · -- A terminal fixed buffer: the rest of the function.
-      exact hK inh g₀ hst₀ fe g hst w envH envM n hI hP hE hQ mblk hmb r hT
+      exact hK inh g₀ hst₀ fe g hst w envH envM n hI hP hE hQ mblk hmb sl r hT
 
 /-- The arguments the callee is given are still related when it gets the live blocks that miss its
     footprint: the blocks the arguments point into do. -/
@@ -542,7 +551,7 @@ theorem frel_shrink {fn : Fn} {g : Ghost} {hst : H.State} {fe : Nat} {fo : FOut}
 theorem blocks_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns fn)
     (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf) {fe : Nat}
     (hfe : fn.exactFn → fe = S.e) {inh : List Nat} :
-    ∀ n env prev id w r, SzB E (CallPSp P E.I S Dr fns) fn.c.mf inh env prev id w r n →
+    ∀ n env prev id w r, SzB E (CallPSp P E S Dr fns) fn.c.mf inh env prev id w r n →
       RS P S Dr Q E fn fe inh env prev id w r := by
   intro n
   induction n using Nat.strong_induction_on with
@@ -550,24 +559,28 @@ theorem blocks_sim_sp {low : Module} {fn : Fn} (hfn : FnOkSp P S Dr Q low E fns 
     intro env prev id w r hD b hb mblk pH envH g g₀ hst hst₀ hstart hprev hedge hI hP hgl hlt hQe
       hfr0
     have hblk := start_block hstart
-    obtain ⟨b', env₁, hb', hen, hbt⟩ := hD.btail
+    obtain ⟨b', env₁, w₀, hb', hen, hs₀, hbt⟩ := hD.btail
     have hbm : b' = mblk := Option.some.inj (hb'.symm.trans hblk)
     rw [hbm] at hbt hen
     obtain ⟨envH₁, he, hE⟩ := hfn.phi b hb id mblk hstart pH prev g hst envH env w env₁ hedge hprev hen
+    have hd : ∀ r ∈ E.Res fn.c.mf.name, 0x60 ≤ r.1 := fun r hr => (hfn.hRs.lo r hr).1
+    have hv₀ := SlotHavoc.res hfn.hSl hs₀
     refine tail_blocks (hfn.blk b hb) he ?_
     have := walk_sim_sp hfn hFP hfe (n := n)
       (fun m hm env prev id w r hD' => ih m hm env prev id w r hD')
       hb b.body.length 0 (by omega) id mblk.body (fn.cs b.id) (pos_zero hstart) mblk hblk g₀ hst₀ g hst
-      w envH₁ env₁ hI hP hE hgl hlt (hQe envH₁ he)
-      (fun h => hfr0 (by unfold Fn.fp fpFresh at h; simpa [Fn.startFresh] using h)) r hbt
+      w₀ envH₁ env₁ (inv_havoc hI hP hd hv₀) hP hE hgl hlt (hQe envH₁ he)
+      (fun h => by
+        rw [(Havoc.lowEq hd hv₀).fpWord]
+        exact hfr0 (by unfold Fn.fp fpFresh at h; simpa [Fn.startFresh] using h)) true r hbt
     simpa only [List.drop_zero] using this
 
 /-- A function run `ExecSp` allows, with calls as `ExecSp` allows, satisfies the call contract. -/
 theorem func_sim_sp {low : Module} (hEm : E.m = low)
     (hall : ∀ kg fg, fns kg = some fg → FnOkSp P S Dr Q low E fns fg)
     (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf) :
-    ∀ inh name args w r, SpRun E (CallPSp P E.I S Dr fns) inh name args w r →
-      CallPSp P E.I S Dr fns inh name args w r := by
+    ∀ inh name args w r, SpRun E (CallPSp P E S Dr fns) inh name args w r →
+      CallPSp P E S Dr fns inh name args w r := by
   rintro inh name args w r ⟨f, entry, env, hf, he, hbind, hD⟩ kg fg hfg hname vs g hst hI hInh hArg
     hex
   have hfn := hall kg fg hfg
@@ -587,7 +600,7 @@ theorem func_sim_sp {low : Module} (hEm : E.m = low)
   refine ?_
   have hR : ∀ (prev : Option Nat) (id : Nat) (n : Nat) (env' : Env) (w' : World),
       id = be → Inv S hst w' (gCall fg.F.fpf g hst) →
-      SzB E (CallPSp P E.I S Dr fns) fg.c.mf inh env' prev id w' r n →
+      SzB E (CallPSp P E S Dr fns) fg.c.mf inh env' prev id w' r n →
       (∀ p, (none : Option Nat) = some p → ∃ tp, fg.tb.find? p = some tp ∧ prev = some tp) →
       EdgeRel S fg (gCall fg.F.fpf g hst) hst none e envH env' →
       fpWord w'.memory = fpWord w.memory →
@@ -604,7 +617,7 @@ theorem func_sim_sp {low : Module} (hEm : E.m = low)
   · -- The entry block only jumps to the first block of the region.
     have hmeb : fg.c.mf.block? entry.id = some entry := head_block hme
     cases hn with
-    | goto hb he' hbody ht h' =>
+    | goto hb he' hs₀ hbody hs₂ _ ht h' =>
       rw [hmeb] at hb
       obtain rfl := Option.some.inj hb
       rw [enter_nil hph] at he'
@@ -619,25 +632,25 @@ theorem func_sim_sp {low : Module} (hEm : E.m = low)
       simp only [Except.ok.injEq, Prod.mk.injEq, Next.goto.injEq] at hj
       obtain ⟨⟨-, hdest⟩, -⟩ := hj
       rw [hdest] at h'
-      have hI₂ : Inv S hst w₂ (gCall fg.F.fpf g hst) :=
-        inv_havoc hI₁ hP₁ (fun r hr => (hfn.hRs.lo r hr).1) hv₂
+      rw [hw₂] at hs₂
+      have hv₂ := ((SlotHavoc.res hfn.hSl hs₀).trans hv₂).trans (SlotHavoc.res hfn.hSl hs₂)
+      have hI₂ := inv_havoc hI₁ hP₁ (fun r hr => (hfn.hRs.lo r hr).1) hv₂
       have hfw := (Havoc.lowEq (fun r hr => (hfn.hRs.lo r hr).1) hv₂).fpWord
-      rw [← hw₂] at hI₂ hfw
       rw [henv] at h'
       exact hR (some entry.id) be _ _ _ rfl hI₂ h' (fun p hp => by cases hp) hedge hfw
-    | done hb he' hbody ht =>
+    | done hb he' _ hbody _ _ ht =>
       rw [hmeb] at hb
       obtain rfl := Option.some.inj hb
       rw [hterm0] at ht
       have hj := runTerm_jump_inv ht
       cases hj
-    | termExit hb he' hbody ht =>
+    | termExit hb he' _ hbody _ _ ht =>
       rw [hmeb] at hb
       obtain rfl := Option.some.inj hb
       rw [hterm0] at ht
       have hj := runTerm_jump_inv ht
       cases hj
-    | bodyExit hb he' hbody =>
+    | bodyExit hb he' _ hbody =>
       rw [hmeb] at hb
       obtain rfl := Option.some.inj hb
       rw [hmb0] at hbody
@@ -649,8 +662,8 @@ theorem callPSp_execSp {low : Module} (hEm : E.m = low)
     (hall : ∀ kg fg, fns kg = some fg → FnOkSp P S Dr Q low E fns fg)
     (hFP : ∀ kg fg, fns kg = some fg → E.FP fg.f.name = fg.F.fpf) {inh : List Nat} {name : String}
     {args : List Val} {w : World} {r : Except (Exit World) (List Val × World)}
-    (h : ExecSp E inh name args w r) : CallPSp P E.I S Dr fns inh name args w r :=
-  ExecSp.induction (E := E) (P := CallPSp P E.I S Dr fns)
+    (h : ExecSp E inh name args w r) : CallPSp P E S Dr fns inh name args w r :=
+  ExecSp.induction (E := E) (P := CallPSp P E S Dr fns)
     (fun inh name args w r hrun => func_sim_sp hEm hall hFP inh name args w r hrun) h
 
 end sim
