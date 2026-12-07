@@ -7,8 +7,9 @@ import Fe.Sonatina.Stage3.Place.SpillJoin
 `Probe` (`top265-O0/event_many_fields` of corpus v18, `-O0`): its runtime has one function with
 memory spills.  Mutants of its placement record, source section, spill plan, footprint table and
 step record, each rejected by the rule it attacks, evaluated natively: rule S9 (`ruleS9`) on a
-reserve below `0x60`, a reserve that meets an `alloca`, a fixed buffer, `evm_return_code`, fixed
-spill slots; `spillPlanOk` on a plan word outside the reserve, two spilled values at one word,
+reserve below `0x60`, a reserve that meets an `alloca`, `evm_return_code`, fixed spill slots (a
+reserve that meets a fixed block or a terminal buffer: `Tests.lean`); `spillPlanOk` on a plan word
+outside the reserve, two spilled values at one word,
 and a call whose guarded word meets the callee's footprint; and `fpClosed` on a footprint without
 the reserve.  Last, the case the corpus has none of: a section whose spills are all in registers or
 the frame (`secNoSpills` false, the plan empty, no reserve word), which `implementsH_runtime` takes
@@ -64,9 +65,6 @@ def mapFn (rec : Record) (name : String) (f : FuncRec → FuncRec) : Record :=
   let some (_, loc) := al.allocas.head? | throw (IO.userError "no alloca")
   let rAlloca := mapFn rr al.name fun fr => { fr with reserves := [(loc.word, loc.word + 1)] }
   startsS9 "reserve meets an alloca" (s9Of hs efp rAlloca)
-  -- a fixed buffer with a reserve
-  let rFixed := mapFn rr sp.name fun fr => { fr with mallocs := fr.mallocs ++ [(99999, .fixed 0 .terminal)] }
-  startsS9 "fixed buffer" (s9Of hs efp rFixed)
   -- fixed spill slots with a reserve
   startsS9 "fixed spill slots" (s9Of hs efp { rr with fixedSlots := true })
   -- `evm_return_code` with a reserve
@@ -74,7 +72,7 @@ def mapFn (rec : Record) (name : String) (f : FuncRec → FuncRec) : Record :=
     { f with blocks := f.blocks.map fun b => { b with term := .returnCode (.imm 256 0) (.imm 256 0) } } } }
   startsS9 "evm_return_code" (s9Of hsRet efp rr)
   -- the same mutants are rejected by `diagnose`, which also runs the rules before S9
-  for (what, r) in [("rAlloca", rAlloca), ("rFixed", rFixed), ("fixedSlots", { rr with fixedSlots := true })] do
+  for (what, r) in [("rAlloca", rAlloca), ("fixedSlots", { rr with fixedSlots := true })] do
     expect s!"diagnose {what}" ((diagOf s hs r).isSome)
   expect "diagnose evm_return_code" ((match lowOf s "runtime" with
     | some (low, efp) => diagnose hsRet low efp rr

@@ -173,7 +173,7 @@ theorem FnUnp.storeTail {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
       ∀ res, (runBodyO O cM envM pre).exec I w = some res → res = .ok (envM, { w with memory := m' })) :
     ∀ res, (runBodyO O cM envM pre).exec I w = some res →
       (∃ o, (∀ rest, ExecBody src I envH (s :: rest) hst (.halt o)) ∧ Excuses o res) ∨
-      ∃ envM' w', res = .ok (envM', w') ∧ ∃ envH' hst',
+      ∃ envM' w', res = .ok (envM', w') ∧ WriteBuf base n w w' ∧ ∃ envH' hst',
         SR (secS src r efp) fn kt base n t b (i + 1) (fn.live b (i + 1)) g hst' w' envH' envM' ∧
         ∀ rest o, ExecBody src I envH' rest hst' o → ExecBody src I envH (s :: rest) hst o := by
   intro res hres
@@ -184,7 +184,14 @@ theorem FnUnp.storeTail {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     have hexec : ∀ rest o', ExecBody src I envH rest (hst.write (.at kt o) cs) o' →
         ExecBody src I envH (s :: rest) hst o' := fun rest o' hr => ExecBody.step hstep hbv hr
     have hA := U.at hS hb hs hp hstm
-    refine Or.inr ⟨envM, _, rfl, envH, _, hR.write (by omega) hm hnp
+    -- The machine writes the cells' bytes into the buffer only.
+    have hwb : WriteBuf base n w { w with memory := m' } := fun k _ hk => by
+      show mem m' k = mem w.memory k
+      rw [hm k]
+      split
+      · next hin => exact absurd hin (by omega)
+      · rfl
+    refine Or.inr ⟨envM, _, rfl, hwb, envH, _, hR.write (by omega) hm hnp
       (U.fixStep I b hb i s hs envH hst envH _ hR.q (hexec [] _ ExecBody.nil))
       (fun y hy => hA.keep y hy (by simp [HStmt.defs, hd])), hexec⟩
   · exact Or.inl ⟨.ub, fun rest => ExecBody.ub (hout hw), Or.inl rfl⟩
@@ -202,7 +209,7 @@ theorem FnUnp.sfxStoreStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me
     (hR : SR (secS src r efp) fn kt base n t b i (fn.live b i) g hst w envH envM) (O : Oracle) :
     ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧ ∀ res, (runBodyO O cM envM pre).exec I w = some res →
       (∃ o, (∀ rest, ExecBody src I envH (s :: rest) hst (.halt o)) ∧ Excuses o res) ∨
-      ∃ envM' w', res = .ok (envM', w') ∧ ∃ envH' hst',
+      ∃ envM' w', res = .ok (envM', w') ∧ WriteBuf base n w w' ∧ ∃ envH' hst',
         SR (secS src r efp) fn kt base n t b (i + 1) (fn.live b (i + 1)) g hst' w' envH' envM' ∧
         ∀ rest o, ExecBody src I envH' rest hst' o → ExecBody src I envH (s :: rest) hst o := by
   have hsm : s ∈ b.body := List.mem_of_getElem? hs

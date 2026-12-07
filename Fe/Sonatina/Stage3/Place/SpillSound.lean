@@ -60,6 +60,7 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     (hc : check src low efp r = true) {E : SpEnv} (hcd : E.I.calldata.size < W)
     (hcM : E.c.symbol = fun s => src.symbols.lookup s)
     (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name))
+    (hRt : ∀ rg ∈ E.Res fn.c.mf.name, ∀ t ∈ termRanges fr fn.f, Disj rg t)
     (hFP : ∀ kg fg, mkFn src low r kg = some fg → E.FP fg.f.name = fg.F.fpf) :
     StmtOblSp src (secS src r efp) (secX src r).derived FixInv E (mkFn src low r) fn := by
   intro b hb i s hs mb ms cs hp vm' mb' ms' ds hst
@@ -218,8 +219,11 @@ theorem FnUnp.stmtOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     · have hlr : fr.mallocs.lookup x = some (.fixed base rule) := by rw [← U.frec]; exact hl
       by_cases hterm : rule = .terminal
       · subst hterm
-        have hsp := spills_false_of_fixed (efp := efp) hS.s9 U.memP (lookup_mem hlr)
-        exact Or.inr (Or.inr (Or.inr (U.fixOblSp hS hcM hRs hsp hb hs hp hi hd hlr hst)))
+        have ht := mem_termRanges hb hsm hi hd hlr
+        exact Or.inr (Or.inr (Or.inr (U.fixOblSp hS hcM hRs
+          (fun _ hb' _ _ ht' => spills_false_of_returnCode hS.s9 U.memP hb' ht') hb hs hp hi hd hlr
+          (fun rg hrg => hRt rg hrg _ ht) (by rw [U.hfpf]; exact (fpOk_get hS.fp U.memP).2.2.2.2.2 _ ht)
+          hst)))
       · obtain ⟨rg, hR, hrg1, himm, hvar, hb32, -, hz, hh, hfp, hA1⟩ :=
           U.fixedFacts hS hb hs hp hi hd hl hterm
         obtain ⟨hwx, hta, hx, hmb, hms', hds⟩ := stmt_fixed hi hd hl hst

@@ -75,7 +75,7 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     (hR : SR (secS src r efp) fn kt base n t b i (fn.live b i) g hst w envH envM) (O : Oracle) :
     ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧ ∀ res, (runBodyO O cM envM pre).exec I w = some res →
       (∃ o, (∀ rest, ExecBody src I envH (s :: rest) hst (.halt o)) ∧ Excuses o res) ∨
-      ∃ envM' w', res = .ok (envM', w') ∧ ∃ envH',
+      ∃ envM' w', res = .ok (envM', w') ∧ WriteBuf base n w w' ∧ ∃ envH',
         SR (secS src r efp) fn kt base n t b (i + 1) (fn.live b (i + 1)) g hst w' envH' envM' ∧
         ∀ rest o, ExecBody src I envH' rest hst o → ExecBody src I envH (s :: rest) hst o := by
   have hnd := U.defsNodup
@@ -87,7 +87,7 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
   obtain ⟨pre, h1, h2, hT⟩ := U.pureTempl (I := I) hcM hb hp hstm hpure hI hE hA
   refine ⟨pre, h1, h2, fun res hres => ?_⟩
   have hw : (vSt hst w kt n base).word = hst.word := vSt_word
-  rcases hT O res hres with ⟨o, hall, hx⟩ | ⟨envM', w', rfl, envH', hst', g', hI', hE', hgl, hc, -⟩
+  rcases hT O res hres with ⟨o, hall, hx⟩ | ⟨envM', w', rfl, envH', hst', g', hI', hE', hgl, hc, hwl⟩
   · refine Or.inl ⟨o, fun rest => ?_, hx⟩
     rcases execBody_halt_one (hall []) with ⟨ee, he, rfl⟩ | ⟨he, rfl⟩ | ⟨a, ha⟩ | ⟨gn, args, ha⟩
     · have := step_congr (c := src.ctx) (I := I) (env := envH) (st' := hst) hpure hw
@@ -113,7 +113,18 @@ theorem FnUnp.sfxPureStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     have hjj : ∀ bb, bb < hst.blocks.size → g'.j bb = g.j bb := fun bb hbb =>
       hgl.j bb (by rw [hsz]; exact hbb)
     have hlkt : g'.live kt := hgl.live kt ⟨hR.hkt, by rw [hR.jt]; have := hR.bn; omega⟩ (fun _ h => by cases h)
-    refine Or.inr ⟨envM', w', rfl, envH', ?_, hexec⟩
+    -- The template writes below `0x60` and in the virtual state's one block, the buffer.
+    have hwb : WriteBuf base n w w' := by
+      intro x h60 hx
+      refine (hwl.1 fun c a h => by rw [h] at hpure; simp [sfxPure] at hpure).1 x ?_
+      rintro (hlt | ⟨bb, -, h1, h2⟩)
+      · omega
+      · simp only [vG] at h1 h2
+        rw [vSt_bsize] at h2
+        split at h2
+        · next h => obtain ⟨rfl, -⟩ := h; rw [hR.jt] at h1 h2; exact hx ⟨h1, h2⟩
+        · omega
+    refine Or.inr ⟨envM', w', rfl, hwb, envH', ?_, hexec⟩
     refine ⟨?world, hR.bsz, hR.exact, hR.zero, ?vals, hR.hkt, hR.ksz, hR.jt, hR.bn, ?buf,
       U.fixStep I b hb i s hs envH hst envH' hst hR.q (hexec [] _ ExecBody.nil), ?must⟩
     case world =>

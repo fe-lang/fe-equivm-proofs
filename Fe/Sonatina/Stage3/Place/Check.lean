@@ -49,9 +49,8 @@ each call's callee is the first source function of its name.  After that the che
 functions by place, never by comparing names again: comparing names is what costs the most when
 the kernel runs the check.
 
-S9 (spill reserves) is not checked: the lowered machine IR has no spills, and
-`place_lower_sound` does not use it (PLAN F1); it belongs to the spilled-sidecar slice, with the
-record's reserve ranges.
+S9 (spill reserves, `ruleS9`) is checked after S5: the lowered machine IR has no spills, but the
+simulation is against `ExecSp`, whose runs may write the reserves between statements.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -147,25 +146,25 @@ def reserveRanges (r : Record) (fr : FuncRec) : List Range :=
   fr.reserves.map fun (lo, hi) => (r.wordAddr lo, r.wordAddr hi)
 
 /-- Rule S9 (spill reserves): a section whose functions have spill reserves has no fixed spill
-    slots, no fixed buffer and no `evm_return_code` (the machine's `codecopy` to 0 writes the
-    reserves where H is not undefined), and each reserve starts at or above `0x60` and below
-    `2 ^ 32`, ends at or below the heap floor if the section has a heap, and meets none of its
-    function's own ranges or heap region.  An exact-base malloc (rule E) needs nothing more: its
+    slots and no `evm_return_code` (the machine's `codecopy` to 0 writes the reserves where H is not
+    undefined), and each reserve starts at or above `0x60` and below `2 ^ 32`, ends at or below the
+    heap floor if the section has a heap, and meets none of its function's own ranges, fixed
+    blocks, heap region or terminal buffers.  An exact-base malloc (rule E) needs nothing more: its
     block is a heap block, above every reserve, and the free-pointer word it reads lies below
-    every reserve, so a write in a reserve keeps it. -/
+    every reserve, so a write in a reserve keeps it.  A terminal buffer is in its function's
+    footprint (`fpInput`), so the words the function's callers protect miss it as well. -/
 def ruleS9 (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range))
     (efp : Option Nat) : Option String :=
   if P.all fun (_, _, fr) => fr.reserves.isEmpty then none
   else if r.fixedSlots then some "S9: fixed spill slots in a section with spill reserves"
-  else if P.any fun (_, _, fr) => fr.mallocs.any fun (_, m) => m matches .fixed .. then
-    some "S9: a fixed buffer in a section with spill reserves"
   else if P.any fun (_, f, _) => f.blocks.any fun b => b.term matches .returnCode .. then
     some "S9: evm_return_code in a section with spill reserves"
   else
     match P.find? fun (k, f, fr) => !(reserveRanges r fr).all fun rg =>
         0x60 ≤ rg.1 && rg.2 < 2 ^ 32 && (!hasHeap P || rg.2 ≤ efp.getD 0) &&
           (ownRanges ((ranges.find? k).getD .empty) f ++
-            heapRanges fr ((ranges.find? k).getD .empty) f).all (disjoint rg) with
+            fixedRanges fr ((ranges.find? k).getD .empty) f ++
+            heapRanges fr ((ranges.find? k).getD .empty) f ++ termRanges fr f).all (disjoint rg) with
     | some (_, f, _) => some s!"S9: a spill reserve of {f.name} is out of place"
     | none => none
 
@@ -350,13 +349,13 @@ def Facts.rangesAt (X : Facts) (k : Nat) : NatMap Range := (X.ranges.find? k).ge
 def Facts.origAt (X : Facts) (k : Nat) : Orig := (X.orig.find? k).getD .empty
 def Facts.freshAt (X : Facts) (k : Nat) : NatMap Bool := (X.fresh.find? k).getD .empty
 
-/-- The functions with place, own ranges (the frame's, the heap region, the spill reserves) and
-    callees, for footprints. -/
+/-- The functions with place, own ranges (the frame's, the fixed blocks, the heap region, the spill
+    reserves, the terminal buffers) and callees, for footprints. -/
 def fpInput (r : Record) (P : List (Nat × HFunc × FuncRec)) (ranges : NatMap (NatMap Range)) :
     List (Nat × List Range × List Nat) :=
   P.map fun (k, f, fr) => (k, ownRanges ((ranges.find? k).getD .empty) f ++
     fixedRanges fr ((ranges.find? k).getD .empty) f ++ heapRanges fr ((ranges.find? k).getD .empty) f ++
-    reserveRanges r fr, callees fr f)
+    reserveRanges r fr ++ termRanges fr f, callees fr f)
 
 def derivedInput (P : List (Nat × HFunc × FuncRec)) :
     List (Nat × HFunc × List (List (HStmt × Option Nat))) :=

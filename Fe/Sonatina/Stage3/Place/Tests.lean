@@ -13,7 +13,8 @@ for each attack of design §5.5 that applies without free-pointer restores (atta
 transient heap blocks (S10a: a block used after another allocation, a pointer stored, a block
 passed to or live across a call to a function that allocates, a block live across a loop's back
 edge that allocates; the real sections `FeCodeScalar`'s init and `NestedMsgReceiver`'s runtime
-accepted, `Store`'s runtime rejected by S3 in a callee).  The small ones run by `#guard`.
+accepted, `Store`'s runtime rejected by S3 in a callee), and spill reserves (S9) next to an exact
+base, a fixed block and a terminal buffer.  The small ones run by `#guard`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Tests
@@ -964,6 +965,38 @@ def r8 : Record := rec1 160 [fr "main" [] [(1, .fixed 512 .terminal)]]
 #guard rule (run (s8 "        v2.i256 = mload v1 i256;\n") (m8 "        v0.i256 = evm_mload 512.i256;\n") r8) == "S6"
 #guard rule (run (s8 "        v2.i256 = evm_calldata_size;\n        evm_sstore 0.i256 v2;\n")
   (m8 "        v0.i256 = evm_calldata_size;\n        evm_sstore 0.i256 v0;\n") r8) == "S6"
+
+/-! ### S9: fixed blocks and terminal buffers next to a spill reserve -/
+
+/-- `r` with the spill reserve `res` (frame words) on `main`. -/
+def withRes (r : Record) (res : List (Nat × Nat)) : Record :=
+  { r with funcs := r.funcs.map fun fr => if fr.name == "main" then { fr with reserves := res } else fr }
+
+/-- `diagnose` of a small section under `r`, its hints and certificates filled in, then changed by
+    `g`. -/
+def runWith (src mach : String) (r : Record) (g : Record → Record) : Option String :=
+  match H.Parse.parseModule src, Fe.Sonatina.Parse.parseModule mach with
+  | .ok hm, .ok mm =>
+    let s : HSection := ⟨hm, "main", [(".", 0, 0)]⟩
+    diagnose s mm none (g (r.withHints s mm))
+  | .error e, _ => some s!"source: {e}"
+  | _, .error e => some s!"machine: {e}"
+
+/-- The footprint certificate with the range `x` left out. -/
+def dropFp (x : Range) (r : Record) : Record :=
+  { r with fpCert := r.fpCert.map (·.map fun (k, rs) => (k, rs.filter (· != x))) }
+
+-- A fixed block `[128, 192)` (rule F): a reserve `[224, 256)` misses it, `[160, 192)` meets it.
+#guard rule (run s2t m2t (withRes (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]]) [(2, 3)])) ==
+  "accepted"
+#guard rule (run s2t m2t (withRes (rec1 160 [fr "main" [] [(1, .fixed 128 .program)]]) [(0, 1)])) ==
+  "S9"
+-- A terminal buffer `[512, 576)` (rule S6): a reserve `[160, 192)` misses it, `[512, 544)` meets it.
+#guard rule (run (s8 "") (m8 "") (withRes r8 [(0, 1)])) == "accepted"
+#guard rule (run (s8 "") (m8 "") (withRes r8 [(11, 12)])) == "S9"
+-- The terminal buffer's range left out of the footprint, which the words the callers protect miss.
+#guard rule (runWith (s8 "") (m8 "") (withRes r8 [(0, 1)]) id) == "accepted"
+#guard rule (runWith (s8 "") (m8 "") (withRes r8 [(0, 1)]) (dropFp (512, 576))) == "S7"
 
 /-! ### S10a, transient heap blocks -/
 

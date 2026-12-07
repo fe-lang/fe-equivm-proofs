@@ -210,16 +210,19 @@ theorem fpOk_get {r : Record} {P : List (Nat × HFunc × FuncRec)} {ranges : Nat
     (∀ x ∈ heapRanges fr ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
     (∀ x ∈ reserveRanges r fr, x ∈ fpOf fp k) ∧
     (∀ kg ∈ callees fr f, ∀ x ∈ fpOf fp kg, x ∈ fpOf fp k) ∧
-    ∀ x ∈ fixedRanges fr ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k := by
+    (∀ x ∈ fixedRanges fr ((ranges.find? k).getD .empty) f, x ∈ fpOf fp k) ∧
+    ∀ x ∈ termRanges fr f, x ∈ fpOf fp k := by
   unfold fpOk fpInput at h
   simp only [List.all_eq_true, List.mem_map, Bool.and_eq_true, List.contains_iff_mem] at h
   have := h _ ⟨(k, f, fr), hm, rfl⟩
   exact ⟨fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_left _ hx))),
-    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_right _ hx)),
-    fun x hx => this.1 x (List.mem_append_right _ hx), this.2,
+      (List.mem_append_left _ (List.mem_append_left _ hx)))),
     fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_right _ hx)))⟩
+      (List.mem_append_right _ hx))),
+    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_right _ hx)), this.2,
+    fun x hx => this.1 x (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ (List.mem_append_right _ hx)))),
+    fun x hx => this.1 x (List.mem_append_right _ hx)⟩
 
 theorem ruleS7_call {R : NatMap Range} {fr : FuncRec} {P : FP} {O : Orig}
     {pts : NatMap (List (List Nat))} {f : HFunc} (h : ruleS7 R fr P O pts f = true) {b : HBlock}
@@ -842,7 +845,7 @@ theorem FnUnp.fixedFacts {efp : Option Nat} (U : FnUnp src low r fn fr fl e me b
     exact ⟨(x, .fixed base rule), lookup_mem hl', by simp [h0]⟩
   · obtain ⟨_, -, -, hdj⟩ := hS.s1_all hh
     exact ⟨h2 hh _ hrs, (hdj _ (List.mem_append_right _ hrs)).symm⟩
-  · rw [U.hfpf]; exact (fpOk_get hS.fp U.memP).2.2.2.2 _ hown
+  · rw [U.hfpf]; exact (fpOk_get hS.fp U.memP).2.2.2.2.1 _ hown
   · obtain ⟨mb₀, mblk₀, j, -, hj, hwalk⟩ := U.posWalk hb hp
     have h7 := ruleS7_malloc U.rules.s7 hj (withCallees_get hj) (go_get hwalk hs) hi hd
     rw [U.ptsLive] at h7

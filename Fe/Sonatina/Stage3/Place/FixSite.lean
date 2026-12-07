@@ -58,7 +58,8 @@ theorem FnUnp.mplaced (U : FnUnp src low r fn fr fl e me be rs) : (fn.k, fn.f, f
   rw [← U.hfr] at this
   exact this
 
-/-- The site: H allocates the buffer, or ends `exhausted`; `SR` holds after it. -/
+/-- The site: H allocates the buffer, or ends `exhausted`; `SR` holds after it, and the buffer's
+    bytes lie in its static range (`termRanges`). -/
 theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) (I : Fe.EVM.Env) {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat}
     {s : HStmt} (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}
@@ -72,7 +73,7 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     FixSite fn b i x ∧ mb' = mb ∧ ms' = ms ∧
       ((∀ rest, ExecBody src I envH (s :: rest) hst (.halt .exhausted)) ∨
       ∃ n g' hst' envH', SR (secS src r efp) fn hst.blocks.size base n x b (i + 1) (fn.live b (i + 1))
-        g' hst' w envH' envM ∧
+        g' hst' w envH' envM ∧ base + n ≤ fixedEnd base a ∧
         ∀ rest o, ExecBody src I envH' rest hst' o → ExecBody src I envH (s :: rest) hst o) := by
   have hnd := U.defsNodup
   have hsm : s ∈ b.body := List.mem_of_getElem? hs
@@ -128,7 +129,17 @@ theorem FnUnp.fixSiteStep {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
       · have := stmt_index hnd hb hs' hs hxs' (by simp [HStmt.defs, hd])
         omega
   have hMun := (hQ.2 b i x hF).2 hxun
-  refine Or.inr ⟨n, g', hst', envH.insert x (.ptr kt 0), ?_, hexec⟩
+  -- H's size is the constant one, or a variable one below `2 ^ 255`.
+  have hend : base + n ≤ fixedEnd base a := by
+    cases a with
+    | imm bits m =>
+      simp only [evalOp, Option.some.injEq] at hv
+      subst hv
+      exact le_refl _
+    | var y =>
+      show base + n ≤ 2 ^ 256
+      omega
+  refine Or.inr ⟨n, g', hst', envH.insert x (.ptr kt 0), ?_, hend, hexec⟩
   refine ⟨hI.world, fun bb blk hblk => ?_, fun bb hbb hj => ?_, fun bb hbb hj => ?_, fun y hy => ?_,
     by rw [hsz']; omega, ?_, by simp [g'], by unfold W; omega, fun k hk => ?_,
     U.fixStep I b hb i s hs envH hst _ hst' hQ (hexec [] _ ExecBody.nil), fun y hy v hvy => ?_⟩

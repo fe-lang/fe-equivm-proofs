@@ -8,9 +8,12 @@ import Fe.Sonatina.Stage3.Place.SpillShape
 allocates the buffer and `SR` holds (`fixSiteStep`); the rest of the site's block and every block
 after it (the reach set, by induction on the number of blocks the run goes through: `sfxBlocksSp`)
 run statement by statement (`sfxWalkSp`: pure statements, stores through the buffer) and end in a
-halt H excuses or a jump to a block after the site.  The machine side is a run `ExecSp` allows: a
-havoc that misses the buffer keeps `SR` (`SR.havoc`).  A section with a fixed buffer has no spill
-reserve (rule S9), so the function's reserve and the words its callers protect are empty.
+halt H excuses or a jump to a block after the site.  The machine side is a run `ExecSp` allows.  The
+buffer's bytes miss the function's reserve (rule S9) and the words its callers protect (the buffer's
+range is in the function's footprint), so a havoc keeps `SR` (`SR.havoc`), and a statement, which
+writes the buffer and below `0x60` only (`WriteBuf`), keeps the reserve and the protected words.
+`evm_return_code`'s `codecopy` to `0` does not: it is only in a section with no reserve (rule S9),
+where nothing is protected.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -154,6 +157,23 @@ theorem SR.havoc (hR : SR S fn kt base n t b j L g hst w envH envM) {Rs : List (
 
 end rel
 
+/-- A step that writes the buffer and below `0x60` only keeps a reserve and protected words that
+    lie at or above `0x60` and miss the buffer. -/
+theorem WriteBuf.kept {Rs : List (Nat × Nat)} {inh : List Nat} {base n : Nat} {w w' : World}
+    (hR : ∀ r ∈ Rs, 0x60 ≤ r.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x)
+    (hnr : ∀ k, k < n → ¬ InRanges Rs (base + k)) (hni : ∀ k, k < n → ¬ InWords inh (base + k))
+    (h : WriteBuf base n w w') : Kept (fun b => InWords inh b ∨ InRanges Rs b) w w' := by
+  intro x hx
+  have h60 : 0x60 ≤ x := by
+    rcases hx with ⟨y, hy, h1, -⟩ | ⟨r, hr, h1, -⟩
+    · have := hinh y hy; omega
+    · have := hR r hr; omega
+  refine h x h60 fun ⟨h1, h2⟩ => ?_
+  obtain ⟨k, rfl⟩ : ∃ k, x = base + k := ⟨x - base, by omega⟩
+  rcases hx with hx | hx
+  · exact hni k (by omega) hx
+  · exact hnr k (by omega) hx
+
 theorem enter_other {structs : List (String × List Ty)} {env env₁ : HEnv} {p : Option Nat}
     {db : HBlock} (h : H.enter structs env p db = some env₁) {y : Nat} (hy : y ∉ db.phis.map (·.dst)) :
     env₁[y]? = env[y]? := by
@@ -231,25 +251,31 @@ theorem FnUnp.sfxStmt {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be r
     (hR : SR (secS src r efp) fn kt base n t b i (fn.live b i) g hst w envH envM) (O : Oracle) :
     ∃ pre, ms = pre ++ ms' ∧ mb' = mb ∧ ∀ res, (runBodyO O cM envM pre).exec I w = some res →
       (∃ o, (∀ rest, ExecBody src I envH (s :: rest) hst (.halt o)) ∧ Excuses o res) ∨
-      ∃ envM' w', res = .ok (envM', w') ∧ ∃ envH' hst',
+      ∃ envM' w', res = .ok (envM', w') ∧ WriteBuf base n w w' ∧ ∃ envH' hst',
         SR (secS src r efp) fn kt base n t b (i + 1) (fn.live b (i + 1)) g hst' w' envH' envM' ∧
         ∀ rest o, ExecBody src I envH' rest hst' o → ExecBody src I envH (s :: rest) hst o := by
   rcases fixStmtOk_cases hok with hpure | ⟨a, v, hkind, hinM⟩
   · obtain ⟨pre, h1, h2, h3⟩ := U.sfxPureStep hS hcM I hb hs hp hstm hpure hF hR O
     refine ⟨pre, h1, h2, fun res hres => ?_⟩
-    rcases h3 res hres with h | ⟨envM', w', h4, envH', h5, h6⟩
+    rcases h3 res hres with h | ⟨envM', w', h4, hwb, envH', h5, h6⟩
     · exact Or.inl h
-    · exact Or.inr ⟨envM', w', h4, envH', hst, h5, h6⟩
+    · exact Or.inr ⟨envM', w', h4, hwb, envH', hst, h5, h6⟩
   · exact U.sfxStoreStep hS I hb hs hp hstm hkind hinM hR O
 
 /-- The walk after the site, in the site's block or a block after it: every run `ExecSp` allows of
-    the machine statements left and the blocks after them (with no reserve and nothing
-    protected) ends as H's run of the rest of the source block does. -/
+    the machine statements left and the blocks after them, with the words `inh` protected, ends as
+    H's run of the rest of the source block does.  The buffer's bytes miss the reserve and the
+    protected words, which lie at or above `0x60`; the function has `evm_return_code` only where
+    neither has any. -/
 theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) {E : SpEnv} {Cl : SpCallRel}
-    (hcM : E.c.symbol = fun s => src.symbols.lookup s) (hR0 : E.Res fn.c.mf.name = [])
+    (hcM : E.c.symbol = fun s => src.symbols.lookup s) {inh : List Nat}
+    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l → inh = [] ∧ E.Res fn.c.mf.name = [])
+    (hd : ∀ x ∈ E.Res fn.c.mf.name, 0x60 ≤ x.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x)
     {bt : HBlock} {it t : Nat} (hF : FixSite fn bt it t) {kt base n N : Nat}
-    (hG : ∀ m, m < N → ∀ env prev id w r', SzB E Cl fn.c.mf [] env prev id w r' m →
+    (hnr : ∀ k, k < n → ¬ InRanges (E.Res fn.c.mf.name) (base + k))
+    (hni : ∀ k, k < n → ¬ InWords inh (base + k))
+    (hG : ∀ m, m < N → ∀ env prev id w r', SzB E Cl fn.c.mf inh env prev id w r' m →
       RBQ src E.I (secS src r efp) fn kt base n t bt env prev id w r')
     {b : HBlock} (hb : b ∈ fn.f.blocks) (hRb : b.id ∈ fixR fn.f bt ∨ b = bt) {j₀ : Nat}
     (hok : ∀ j s, j₀ ≤ j → b.body[j]? = some s →
@@ -258,13 +284,8 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     ∀ k j, j + k = b.body.length → j₀ ≤ j → ∀ mb ms cs, fn.pos b j = some (mb, ms, cs) →
     ∀ mblk, fn.c.mf.block? mb = some mblk → ∀ g hst w envH envM,
       SR (secS src r efp) fn kt base n t b j (fn.live b j) g hst w envH envM →
-      ∀ res, BTail E Cl fn.c.mf [] mb mblk ms envM w res N →
+      ∀ res, BTail E Cl fn.c.mf inh mb mblk ms envM w res N →
         STail src E.I fn b (b.body.drop j) envH hst res := by
-  have hd : ∀ x ∈ E.Res fn.c.mf.name, 0x60 ≤ x.1 := by rw [hR0]; simp
-  have hnr : ∀ k, k < n → ¬ InRanges (E.Res fn.c.mf.name) (base + k) := by
-    rw [hR0]; simp [InRanges]
-  have hkept : ∀ w w', Kept (fun b => InWords [] b ∨ InRanges (E.Res fn.c.mf.name) b) w w' :=
-    fun _ _ x hx => absurd hx (by rw [hR0]; simp [InWords, InRanges])
   intro k
   induction k with
   | zero =>
@@ -285,8 +306,8 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         ∃ o, TermRun src E.I fn.f b envH hst (.halt o) ∧ Excuses o res := by
       intro hlow hrev hX
       rcases h with ⟨e', D, -⟩ | ⟨env₂, w₂, D, hterm⟩
-      · exact (ExecSpBody.low_noErr hd (by simp) ms₀ envM w e' hlow D).elim
-      obtain ⟨W₂, hrun, hvW₂⟩ := ExecSpBody.low_run Ostuck hd (by simp) ms₀ envM w env₂ w₂ hlow D
+      · exact (ExecSpBody.low_noErr hd hinh ms₀ envM w e' hlow D).elim
+      obtain ⟨W₂, hrun, hvW₂⟩ := ExecSpBody.low_run Ostuck hd hinh ms₀ envM w env₂ w₂ hlow D
       have hle : LowEq W₂ w₂ := Havoc.lowEq hd hvW₂
       rcases hterm with ⟨vals, hd', hr⟩ | ⟨e', hd', hr⟩ | ⟨dest, m, hgo, hh, hm⟩
       · obtain ⟨e'', he'⟩ := lowTerm_exec hrev env₂ E.I w₂
@@ -299,6 +320,7 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
         rw [he'] at hgo; cases hgo
     cases htb' : b.term with
     | returnCode o l =>
+      obtain ⟨rfl, hR0⟩ := hrc b hb o l htb'
       obtain ⟨o', l', rfl, hmt⟩ := termOk_returnCode (o := o) (l := l) (by rw [htb'] at hto; exact hto)
       have hT' : BTail E Cl fn.c.mf [] tbk mblk ([⟨[], .evm .codeCopy [imm 0, o', l']⟩] ++ [])
           envM w res N := h
@@ -327,7 +349,7 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
       · obtain ⟨o₁, ho₁, hx⟩ :=
           U.sfxTermCode E.I E.c hb htb' hto Ostuck hR₁ (exec_bind_error hrun)
         exact ⟨o₁, Or.inr (Or.inr ⟨o₁, ho₁, rfl⟩), Excuses.of_error hx⟩
-      · exact absurd (hkept _ _) hnk
+      · exact absurd (fun x hx => absurd hx (by rw [hR0]; simp [InWords, InRanges])) hnk
     | revertWord s wd =>
       obtain ⟨hlow, hrev⟩ := termOk_low (t := .revertWord s wd) (by rw [htb'] at hto; exact hto)
         (fun _ h => by cases h) fun _ _ h => by cases h
@@ -406,7 +428,7 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
       Ostuck
     obtain rfl : pre = pre'' := List.append_cancel_right (hpre.symm.trans hpre'')
     rcases hcase with ⟨env₂, w₂, w₃, hrun, hv₃, hT₂⟩ | ⟨e', hrun, rfl⟩ | ⟨env₂, w₂, hrun, hnk, -⟩
-    · rcases hT₁ _ hrun with ⟨o, hall, hx⟩ | ⟨envM', w', heq, envH', hst', hR', hc⟩
+    · rcases hT₁ _ hrun with ⟨o, hall, hx⟩ | ⟨envM', w', heq, -, envH', hst', hR', hc⟩
       · exact ⟨.halt o, hall _, Excuses.of_ok hx res⟩
       · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
         obtain ⟨rfl, rfl⟩ := heq
@@ -416,14 +438,23 @@ theorem FnUnp.sfxWalkSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be
     · rcases hT₁ _ hrun with ⟨o, hall, hx⟩ | ⟨_, _, heq, _⟩
       · exact ⟨.halt o, hall _, Excuses.of_error hx⟩
       · cases heq
-    · exact absurd (hkept _ _) hnk
+    · -- The statement writes the buffer and below `0x60` only: it changes no protected byte.
+      rcases hT₁ _ hrun with ⟨o, hall, hx⟩ | ⟨envM', w', heq, hwb, -⟩
+      · exact ⟨.halt o, hall _, Excuses.of_ok hx res⟩
+      · simp only [Except.ok.injEq, Prod.mk.injEq] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        exact absurd (hwb.kept hd hinh hnr hni) hnk
 
 /-- The blocks after the site, by induction on the number of blocks a run goes through. -/
 theorem FnUnp.sfxBlocksSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) {E : SpEnv} {Cl : SpCallRel}
-    (hcM : E.c.symbol = fun s => src.symbols.lookup s) (hR0 : E.Res fn.c.mf.name = [])
-    {bt : HBlock} {it t : Nat} (hF : FixSite fn bt it t) {kt base n : Nat} :
-    ∀ N env prev id w res, SzB E Cl fn.c.mf [] env prev id w res N →
+    (hcM : E.c.symbol = fun s => src.symbols.lookup s) {inh : List Nat}
+    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l → inh = [] ∧ E.Res fn.c.mf.name = [])
+    (hd : ∀ x ∈ E.Res fn.c.mf.name, 0x60 ≤ x.1) (hinh : ∀ x ∈ inh, 0x60 ≤ x)
+    {bt : HBlock} {it t : Nat} (hF : FixSite fn bt it t) {kt base n : Nat}
+    (hnr : ∀ k, k < n → ¬ InRanges (E.Res fn.c.mf.name) (base + k))
+    (hni : ∀ k, k < n → ¬ InWords inh (base + k)) :
+    ∀ N env prev id w res, SzB E Cl fn.c.mf inh env prev id w res N →
       RBQ src E.I (secS src r efp) fn kt base n t bt env prev id w res := by
   have hnd := U.defsNodup
   intro N
@@ -468,7 +499,7 @@ theorem FnUnp.sfxBlocksSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
     obtain ⟨cb, hcb, -, hcok, hctm⟩ := (U.s6 hF).reach _ hdR
     rw [U.blk hdb] at hcb
     cases hcb
-    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hR0 hF (N := N)
+    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hrc hd hinh hF hnr hni (N := N)
       (fun m hm env prev id w r' hD' => ih m hm env prev id w r' hD') hdb (Or.inl hdR) (j₀ := 0)
       (fun j s _ hs => hcok s (List.mem_of_getElem? hs)) hctm db.body.length 0 (by omega) le_rfl
       id b'.body (fn.cs db.id) (pos_zero hstart) b' hblk g hst w envH₁ env₁ hR₁ res hbt
@@ -484,33 +515,49 @@ theorem FnUnp.sfxBlocksSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me 
         subst hoo
         exact ⟨_, .halt (U.blk hdb) he hbody ho, hx⟩
 
-/-- The terminal fixed buffer obligation.  The section has no spill reserve (rule S9), so the
-    function's reserve and the words its callers protect are empty. -/
+/-- The terminal fixed buffer obligation.  The buffer's static range misses the function's reserve
+    (rule S9) and is in its footprint, which the words its callers protect miss; a function with
+    `evm_return_code` is in a section with no reserve (rule S9). -/
 theorem FnUnp.fixOblSp {efp : Option Nat} (U : FnUnp src low r fn fr fl e me be rs)
     (hS : SecChecked src low efp r) {E : SpEnv} (hcM : E.c.symbol = fun s => src.symbols.lookup s)
-    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name)) (hsp : (secS src r efp).spills = false)
+    (hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name))
+    (hrc : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l → (secS src r efp).spills = false)
     {fns : Nat → Option Fn} {b : HBlock} (hb : b ∈ fn.f.blocks) {i : Nat} {s : HStmt}
     (hs : b.body[i]? = some s) {mb : Nat} {ms : List Stmt} {cs : List Nat}
     (hp : fn.pos b i = some (mb, ms, cs)) {a : Operand} {x : Nat} {tx : Ty}
     (hi : s.inst = .base (.malloc a)) (hd : s.dsts = [(x, tx)]) {base : Nat}
-    (hl : fr.mallocs.lookup x = some (.fixed base .terminal)) {vm' : VM} {mb' : Nat}
-    {ms' : List Stmt} {ds : List Nat}
-    (hstm : stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds)) :
+    (hl : fr.mallocs.lookup x = some (.fixed base .terminal))
+    (hRt : ∀ rg ∈ E.Res fn.c.mf.name, Disj rg (base, fixedEnd base a))
+    (hfp : (base, fixedEnd base a) ∈ fn.F.fpf) {vm' : VM} {mb' : Nat} {ms' : List Stmt}
+    {ds : List Nat} (hstm : stmt fn.c true fn.F.vm s mb ms (calleeOf s cs).1 = some (vm', mb', ms', ds)) :
     FixKSp src (secS src r efp) (secX src r).derived FixInv E fns fn b i mb ms := by
   intro inh g₀ hst₀ fe g hst w envH envM N hI hP hE hQ mblk hmblk res hres
-  obtain ⟨rfl, hR0⟩ := hP.nil hRs hsp
+  have hd60 : ∀ y ∈ E.Res fn.c.mf.name, 0x60 ≤ y.1 := fun y hy => (hRs.lo y hy).1
+  have hinh : ∀ y ∈ inh, 0x60 ≤ y := fun y hy => (hP.inh_lo y hy).1
+  have hrc' : ∀ b ∈ fn.f.blocks, ∀ o l, b.term = .returnCode o l →
+      inh = [] ∧ E.Res fn.c.mf.name = [] := fun b hb o l ht => hP.nil hRs (hrc b hb o l ht)
   obtain ⟨hF, hmb, hms, hsite⟩ := U.fixSiteStep hS E.I hb hs hp hi hd hl hstm hI hE hQ
   rw [hmb, hms] at hstm
   rw [drop_cons hs]
-  rcases hsite with hex | ⟨n, g', hst', envH', hR, hexec⟩
+  rcases hsite with hex | ⟨n, g', hst', envH', hR, hend, hexec⟩
   · exact ⟨.halt .exhausted, hex _, Or.inr (Or.inl rfl)⟩
-  · obtain ⟨vm'', mb'', ms'', ds'', hstm', hp'⟩ := pos_succ hp hs (U.walks hb)
+  · -- H's buffer lies in the static range: its bytes miss the reserve and the protected words.
+    have hnr : ∀ k, k < n → ¬ InRanges (E.Res fn.c.mf.name) (base + k) := by
+      rintro k hk ⟨rg, hrg, h1, h2⟩
+      have := hRt rg hrg
+      unfold Disj at this; simp only at this; omega
+    have hni : ∀ k, k < n → ¬ InWords inh (base + k) := by
+      rintro k hk ⟨y, hy, h1, h2⟩
+      have := hP.inh_fp y hy _ hfp
+      simp only at this; omega
+    obtain ⟨vm'', mb'', ms'', ds'', hstm', hp'⟩ := pos_succ hp hs (U.walks hb)
     rw [hstm] at hstm'
     simp only [Option.some.injEq, Prod.mk.injEq] at hstm'
     obtain ⟨-, rfl, rfl, -⟩ := hstm'
     have h6 := U.s6 hF
-    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hR0 hF (N := N)
-      (fun m _ env prev id w r' hD => U.sfxBlocksSp hS hcM hR0 hF m env prev id w r' hD) hb
+    obtain ⟨ob, hbody, hk⟩ := U.sfxWalkSp hS hcM hrc' hd60 hinh hF hnr hni (N := N)
+      (fun m _ env prev id w r' hD => U.sfxBlocksSp hS hcM hrc' hd60 hinh hF hnr hni m env prev id w r'
+        hD) hb
       (Or.inr rfl) (j₀ := i + 1)
       (fun j s' hj hs' => h6.rest s' (by
         rw [List.mem_iff_getElem?]

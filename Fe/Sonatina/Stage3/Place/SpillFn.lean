@@ -112,12 +112,22 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
   have hRs : ResOk (secS src r efp) (E.Res fn.c.mf.name) := by
     refine ⟨fun rg hrg => ?_, fun hne => ?_⟩
     · obtain ⟨hsp, hrg'⟩ := hres rg hrg
-      obtain ⟨h60, hh, -⟩ := (s9_facts hS.s9 hsp).2.2 _ U.memP rg hrg'
+      obtain ⟨h60, hh, -⟩ := (s9_facts hS.s9 hsp).2 _ U.memP rg hrg'
       exact ⟨h60, hh⟩
     · obtain ⟨rg, hrg⟩ := List.exists_mem_of_ne_nil _ hne
       exact (hres rg hrg).1
+  -- Each range of the reserve misses the function's own ranges, fixed blocks, heap region and
+  -- terminal buffers (rule S9).
+  have hR9 : ∀ rg ∈ E.Res fn.c.mf.name, ∀ rr ∈ ownRanges ((secX src r).rangesAt fn.k) fn.f ++
+      fixedRanges fr ((secX src r).rangesAt fn.k) fn.f ++
+      heapRanges fr ((secX src r).rangesAt fn.k) fn.f ++ termRanges fr fn.f, Disj rg rr := by
+    intro rg hrg rr hrr
+    obtain ⟨hsp, hrg'⟩ := hres rg hrg
+    exact (disjoint_iff _ _).mp (List.all_eq_true.mp
+      ((s9_facts hS.s9 hsp).2 _ U.memP rg hrg').2.2 rr hrr)
   refine ⟨U.hname hS.hints, U.hsrc, fun b hb => U.blk hb, fun b hb => U.walks hb, U.entryObl E.I,
-    U.phiObl hS E.I, U.stmtOblSp hc hcd hcM hRs fun kg fg hkg => by rw [hFP]; exact mkFn_fp hc hkg,
+    U.phiObl hS E.I, U.stmtOblSp hc hcd hcM hRs (fun rg hrg t ht => hR9 rg hrg t
+      (List.mem_append_right _ ht)) fun kg fg hkg => by rw [hFP]; exact mkFn_fp hc hkg,
     U.termObl hS E.I E.c, ?_, U.fixEntry, U.fixStep E.I, U.fixEdge E.I, hRs, ?_, ?_, U.bumpsEq,
     U.freshHeap, U.freshEdge hS⟩
   · intro b hb mb ms cs hp mblk hmblk
@@ -137,25 +147,13 @@ theorem fnOkSp_of {src : HSection} {low : Module} {r : Record} {efp : Option Nat
       have h := fpOk_get hS.fp U.memP
       rcases hmem with hm | hm | hm
       · exact h.1 rr hm
-      · exact h.2.2.2.2 rr hm
+      · exact h.2.2.2.2.1 rr hm
       · exact h.2.1 rr hm
-    · obtain ⟨hsp, hrg'⟩ := hres rg hrg
-      have hown : rr ∈ ownRanges ((secX src r).rangesAt fn.k) fn.f ++
-          heapRanges fr ((secX src r).rangesAt fn.k) fn.f := by
-        rcases hmem with hm | hm | hm
-        · exact List.mem_append_left _ hm
-        · exfalso
-          obtain ⟨x, -, hx⟩ := List.mem_filterMap.mp hm
-          cases hl : fr.mallocs.lookup x with
-          | none => simp [FuncRec.isFixedBlock, hl] at hx
-          | some m =>
-            cases m with
-            | heap _ _ _ => simp [FuncRec.isFixedBlock, hl] at hx
-            | fixed b ru =>
-              exact absurd rfl ((s9_facts hS.s9 hsp).1 _ U.memP x _ (lookup_mem hl) b ru)
-        · exact List.mem_append_right _ hm
-      exact (disjoint_iff _ _).mp (List.all_eq_true.mp
-        ((s9_facts hS.s9 hsp).2.2 _ U.memP rg hrg').2.2 rr hown)
+    · refine hR9 rg hrg rr ?_
+      rcases hmem with hm | hm | hm
+      · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hm))
+      · exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ hm))
+      · exact List.mem_append_left _ (List.mem_append_right _ hm)
 
 /-- The memory after the entry free-pointer store. -/
 def entryMem (efp : Option Nat) (m : ByteArray) : ByteArray :=

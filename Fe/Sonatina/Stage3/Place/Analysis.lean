@@ -269,6 +269,16 @@ def fixedRanges (fr : FuncRec) (R : NatMap Range) (f : HFunc) : List Range :=
 def heapRanges (fr : FuncRec) (R : NatMap Range) (f : HFunc) : List Range :=
   (mallocSites f).filterMap fun x => if fr.isFixedBlock x then none else R.find? x
 
+/-- The ranges of a function's terminal fixed buffers (rule S6): a constant size has the range of
+    its bytes from the record's base, a variable size one with no static end.  They are not sites'
+    ranges (`rangesOf`): after the site the simulation keeps no invariant of the other blocks. -/
+def termRanges (fr : FuncRec) (f : HFunc) : List Range :=
+  f.blocks.flatMap fun b => b.body.filterMap fun s => match s.inst, s.dsts with
+    | .base (.malloc a), [(x, _)] => match fr.mallocs.lookup x with
+      | some (.fixed base .terminal) => some (base, fixedEnd base a)
+      | _ => none
+    | _, _ => none
+
 /-- Function place ↦ the ranges its frame and its callees' may write. -/
 abbrev FP := NatMap (List Range)
 
