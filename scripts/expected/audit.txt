@@ -496,6 +496,7 @@ Fe.Sonatina.Stage3.Place.ModOpt.check_of_eq: [Classical.choice, Quot.sound, prop
 Fe.Sonatina.Stage3.Place.ModOpt.check_of_unoptimized: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ModOpt.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ModOpt.passOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.O1Examples.FeCodeScalar.deployed_bin_ir: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.O1Examples.FeERC20.deploy_code_bin_ir: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.O1Examples.FeERC20.globalsRead_ir: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.O1Examples.FeERC20.refines_bin_ir: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -699,9 +700,11 @@ Fe.Sonatina.Stage3.Place.slice3e_deploy_code: [Classical.choice, Quot.sound, pro
 Fe.Sonatina.Stage3.Place.slice3e_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3e_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3f_deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.slice3f_deployed: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3f_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3f_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.slice3g_deployed: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_runtime_exact: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
