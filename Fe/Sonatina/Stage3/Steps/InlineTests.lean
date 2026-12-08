@@ -9,13 +9,16 @@ import Fe.Sonatina.H.Parse
 
 - Accepted: a full site with one return; a callee that never returns (the continuation deleted); a callee with two
   returns (result phis); a callee that ignores its parameter, the argument bound; the callee dropped by the following
-  `dead_func_elim`, moved into the inline pass; two sites in one caller, in order.
+  `dead_func_elim`, moved into the inline pass; two sites in one caller, in order.  Stable results: a callee that returns
+  its parameter, the argument an immediate or a value of the caller (also a phi of a loop the call is in, rebound on each
+  turn); a callee that returns an immediate.
 - Refused, one per side condition: S1 (not a call of the callee), S2 (the callee not in SSA form), S3 (arity), S4 (an
-  argument of another type), S5 (copied values not fresh), S6 (a returned value of another type), S7 (a result that
-  is not the copy), S8 (a result defined twice: the caller not in SSA form), S9 (a stable result), S10 (a trivial phi
-  in a successor), S11 (an argument not bound at the call: the counterexample of `s4/inline/HANDOFF.md`, refused with
-  the argument named).  Also: a caller the pass does not list, a dropped function still in `M`, sites in the wrong
-  order.
+  argument of another type), S5 (copied values not fresh), S6 (a returned value, parameter or immediate of another
+  type), S7 (a result that is not the copy, or not the argument), S8 (a result defined twice: the caller not in SSA
+  form), S9 (a stable result standing for a value not in scope at the call, in an unreachable block), S10 (a trivial
+  phi in a successor), S11 (an argument not bound at the call: the counterexample of `s4/inline/HANDOFF.md`, refused
+  with the argument named).  Also: a caller the pass does not list, a dropped function still in `M`, sites in the
+  wrong order.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Inline.Tests
@@ -332,6 +335,135 @@ def site6b : InlineSite :=
   { caller := "main", callee := "g", block := 1, index := 0, shape := .full, blocks := [⟨0, 4, 1⟩],
     values := [⟨1, 3, 1⟩], cont := some 3, returns := [0], results := [.var 3] }
 
+/-! ## Stable results -/
+
+/-- A callee that returns its parameter. -/
+def idF : String := "
+func private %g(v0.i256) -> i256 {
+    block0:
+        return v0;
+}
+"
+
+/-- The argument an immediate. -/
+def u20 : String := sub u1 gF idF
+
+def m20 : String := "
+func private %main() {
+    block0:
+        jump block2;
+
+    block2:
+        jump block1;
+
+    block1:
+        v1.i256 = add 3.i256 3.i256;
+        return;
+}
+" ++ idF
+
+def site20 : InlineSite := { site1 with values := [], results := [.imm 256 3] }
+
+/-- The argument a value of the caller. -/
+def u21 : String := "
+func private %main(v0.i256) {
+    block0:
+        v1.i256 = call %g v0;
+        v2.i256 = add v1 v1;
+        return;
+}
+" ++ idF
+
+def m21 : String := "
+func private %main(v0.i256) {
+    block0:
+        jump block2;
+
+    block2:
+        jump block1;
+
+    block1:
+        v2.i256 = add v0 v0;
+        return;
+}
+" ++ idF
+
+def site21 : InlineSite := { site1 with values := [], results := [.var 0] }
+
+/-- The argument a phi of the loop the call is in: rebound on each turn, before the call. -/
+def u22 : String := "
+func private %main(v0.i256, v9.i1) {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = phi (v0 block0) (v3 block1);
+        v2.i256 = call %g v1;
+        v3.i256 = add v2 1.i256;
+        br v9 block1 block2;
+
+    block2:
+        return;
+}
+" ++ idF
+
+def m22 : String := "
+func private %main(v0.i256, v9.i1) {
+    block0:
+        jump block1;
+
+    block1:
+        v1.i256 = phi (v0 block0) (v3 block3);
+        jump block4;
+
+    block4:
+        jump block3;
+
+    block3:
+        v3.i256 = add v1 1.i256;
+        br v9 block1 block2;
+
+    block2:
+        return;
+}
+" ++ idF
+
+def site22 : InlineSite :=
+  { caller := "main", callee := "g", block := 1, index := 1, shape := .full, blocks := [⟨0, 4, 1⟩],
+    values := [], cont := some 3, returns := [0], results := [.var 1] }
+
+/-- A callee that returns an immediate. -/
+def sevenF : String := "
+func private %g(v0.i256) -> i256 {
+    block0:
+        return 7.i256;
+}
+"
+
+def u23 : String := sub u21 idF sevenF
+
+def m23 : String := sub (sub m21 idF sevenF) "add v0 v0" "add 7.i256 7.i256"
+
+def site23 : InlineSite := { site21 with results := [.imm 256 7] }
+
+/-- The call in an unreachable block, its argument defined in another block: not in scope at the call. -/
+def u24 : String := "
+func private %main(v0.i256) {
+    block0:
+        v1.i256 = add v0 1.i256;
+        return;
+
+    block1:
+        v2.i256 = call %g v1;
+        v3.i256 = add v2 v2;
+        return;
+}
+" ++ idF
+
+def site24 : InlineSite :=
+  { caller := "main", callee := "g", block := 1, index := 0, shape := .full, blocks := [⟨0, 3, 1⟩],
+    values := [], cont := some 2, returns := [0], results := [.var 1] }
+
 /-! ## Accepted -/
 
 #eval show IO Unit from do
@@ -343,6 +475,10 @@ def site6b : InlineSite :=
   accepted "the callee dropped by dead_func_elim" (hov u1) (hov (sub m1 gF ""))
     [inlinePass u1 ["main"] [site1] ["g"], emptyPass "dead_func_elim"]
   accepted "two sites in one caller" (hov u6) (hov m6) [inlinePass u6 ["main"] [site6a, site6b]]
+  accepted "a stable result: an immediate argument" (hov u20) (hov m20) [inlinePass u20 ["main"] [site20]]
+  accepted "a stable result: a value of the caller" (hov u21) (hov m21) [inlinePass u21 ["main"] [site21]]
+  accepted "a stable result: a phi of the loop" (hov u22) (hov m22) [inlinePass u22 ["main"] [site22]]
+  accepted "a stable result: an immediate returned" (hov u23) (hov m23) [inlinePass u23 ["main"] [site23]]
 
 /-! ## Refused, one per side condition -/
 
@@ -366,14 +502,21 @@ def site6b : InlineSite :=
   refused "S6: a returned value of another type" (hov (sub u1 "v1.i256 = add v0 1.i256" "v1.i8 = trunc v0 i8"))
     (hov (sub m1 "v1.i256 = add v0 1.i256" "v1.i8 = trunc v0 i8")) [inlinePass (sub u1 "v1.i256 = add v0 1.i256" "v1.i8 = trunc v0 i8") ["main"] [site1]] 0 "inline"
     "is not of the type of the result"
+  refused "S6: a returned parameter of another type" (hov (sub (sub u21 "-> i256" "-> i8") "v1.i256 = call" "v1.i8 = call"))
+    (hov m21) [inlinePass (sub (sub u21 "-> i256" "-> i8") "v1.i256 = call" "v1.i8 = call") ["main"] [site21]] 0
+    "inline" "is not of the type of the result"
+  refused "S6: a returned immediate of another type" (hov (sub (sub u23 "-> i256" "-> i8") "v1.i256 = call" "v1.i8 = call"))
+    (hov m23) [inlinePass (sub (sub u23 "-> i256" "-> i8") "v1.i256 = call" "v1.i8 = call") ["main"] [site23]] 0
+    "inline" "is not of the type of the result"
   refused "S7: a result that is not the copy" (hov u1) (hov m1)
     [inlinePass u1 ["main"] [{ site1 with results := [.var 3] }]] 0 "inline" "stands for"
+  refused "S7: a stable result that is not the argument" (hov u21) (hov m21)
+    [inlinePass u21 ["main"] [{ site21 with results := [.imm 256 3] }]] 0 "inline" "stands for"
   refused "S8: a result defined twice" (hov (sub u1 "v1.i256 = add v0 v0" "v0.i256 = add 1.i256 1.i256"))
     (hov m1) [inlinePass (sub u1 "v1.i256 = add v0 v0" "v0.i256 = add 1.i256 1.i256") ["main"] [site1]] 0 "inline"
     "main is not in strict SSA form"
-  refused "S9: a stable result" (hov (sub u1 "return v1;" "return v0;")) (hov (sub m1 "return v1;" "return v0;"))
-    [inlinePass (sub u1 "return v1;" "return v0;") ["main"] [{ site1 with results := [.imm 256 3] }]] 0 "inline"
-    "a stable result"
+  refused "S9: a stable result standing for a value not in scope at the call" (hov u24) (hov u24)
+    [inlinePass u24 ["main"] [site24]] 0 "inline" "v1, which is not in scope at the call (S9)"
   refused "S10: a trivial phi in a successor of the call's block" (hov u10) (hov m1)
     [inlinePass u10 ["main"] [site10]] 0 "inline" "block1 has a trivial phi"
   refused "S11: an argument not bound at the call" (hov u11) (hov m11) [inlinePass u11 ["main"] [site4]] 0 "inline"

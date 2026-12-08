@@ -9,7 +9,9 @@ input's by one of three relations:
 
 - `QOut`: the output is at a block of the caller other than the copies and the continuation, and so is the input, at the
   same block; the environments are related by `OutEnv`; the output came from the continuation where the input came from
-  the call's block;
+  the call's block; the stable results' entries hold in the input at the end of the block it came from
+  (`AliasGen.AliasBlk`), kept along the input's run (`alias_zero`, `alias_stmt`, `alias_edge`) and completed by the
+  call, whose result is the value its stand-in had before it (`contStep`);
 - `QCopy`: the output is in the copied region, the input still at the start of the call's block (`AtCall`: it can enter
   the block, run the statements before the call and evaluate the arguments); the callee runs alongside from its entry
   to a block state related to the output's by `CopyEnv`;
@@ -71,11 +73,30 @@ theorem Raw.Ok.termOps (_h : R.Ok structs f g) {B : HBlock} (hB : B ∈ f.blocks
 
 theorem Raw.Ok.ids_lt (_h : R.Ok structs f g) {x : Nat} (hx : x ∈ f.ids) : x < nextVal f := lt_nextVal hx
 
-/-- An output environment that agrees on the caller's ids other than the results, with the results' stand-ins bound as
-    the input's results. -/
-theorem OutEnv.of_eq {keys rs : List Nat} {sub : Operand → Operand} {e' e : H.HEnv} (he : OutEq keys rs e' e)
-    (hres : ∀ r ∈ rs, ∀ v, H.evalOp e' (sub (.var r)) = some v → e[r]? = some v) : OutEnv keys rs sub e' e :=
-  ⟨he, hres⟩
+/-- The statements before the call, in the call's block. -/
+theorem Raw.Ok.pre_get (h : R.Ok structs f g) {j : Nat} {s : HStmt} (hj : R.pre[j]? = some s) :
+    R.b.body[0 + j]? = some s := by
+  rw [Nat.zero_add, h.body, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hj).1]
+  exact hj
+
+/-- The statements after the call, in the call's block. -/
+theorem Raw.Ok.post_get (h : R.Ok structs f g) {j : Nat} {s : HStmt} (hj : R.post[j]? = some s) :
+    R.b.body[R.pre.length + 1 + j]? = some s := by
+  rw [h.body, List.getElem?_append_right (by omega), show R.pre.length + 1 + j - R.pre.length = j + 1 by omega]
+  simpa using hj
+
+theorem Raw.Ok.len_b (h : R.Ok structs f g) : R.b.body.length = R.pre.length + 1 + R.post.length := by
+  rw [h.body]; simp; omega
+
+/-- A statement of the caller other than the call keeps the stable results' entries: it defines none of the results. -/
+theorem Raw.Ok.alias_stmt (h : R.Ok structs f g) {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s)
+    (hin : StmtIn f.ids R.rsIds s) {structs' : List (String × List Ty)} {e e₁ : H.HEnv} {vals : List H.Val}
+    (hα : AliasGen.AliasPoint f (R.stable (nextVal f)) b k e) (hbv : H.bindVals structs' e s.dsts vals = some e₁) :
+    AliasGen.AliasPoint f (R.stable (nextVal f)) b (k + 1) e₁ :=
+  AliasGen.alias_succ_idx h.hpf h.located.mix hb hr hs hα hbv fun _ _ hl _ hj => by
+    obtain ⟨d, hd, rfl⟩ := Option.map_eq_some_iff.mp hj
+    exact absurd (stable_key hl) (hin.2 d (List.mem_of_getElem? hd)).2
 
 end facts
 
@@ -111,10 +132,47 @@ theorem prev_conv {b c x : Nat} {succs : List Nat} {p' p : Option Nat}
   · exact .inl ⟨h₁, fun q hq => ⟨(h₂ q hq).1, fun _ => (h₂ q hq).2⟩⟩
   · exact .inr ⟨h₁, h₂, List.contains_iff_mem.mpr h₃⟩
 
+/-- The input's run of the statements of a block of the caller from statement `k₀` on (not the call), matched by the
+    output's run of them substituted, keeping the stable results' entries. -/
+theorem Raw.Ok.outRun (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) C' (ExecFunc (HLang cx I) P))
+    {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    {body : List HStmt} {k₀ : Nat} (hget : ∀ {j s}, body[j]? = some s → blk.body[k₀ + j]? = some s)
+    (hin : ∀ s ∈ body, StmtIn f.ids R.rsIds s) {e₁' e₁ : H.HEnv} {st : H.State} {o' : (HLang cx I).BO}
+    (he : OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e₁' e₁)
+    (hα : AliasGen.AliasPoint f (R.stable (nextVal f)) b k₀ e₁)
+    (h : ExecBodyO (HLang cx I) C' e₁' (body.map (HStmt.mapOps R.sub)) st o') :
+    ∃ o, ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) e₁ body st o ∧
+      OutRes f.ids R.rsIds (R.stable (nextVal f)) R.sub
+        (AliasGen.AliasPoint f (R.stable (nextVal f)) b (k₀ + body.length)) o' o :=
+  outBody (k₀ := k₀) hok.subOk hC (fun k e => AliasGen.AliasPoint f (R.stable (nextVal f)) b k e) hin
+    (fun _ _ _ hj hA => AliasGen.stmt_agree hok.hpf (hok.located.covered hok.hpf) hb hr (hget hj) hA)
+    (fun _ s _ _ _ hj hA hbv => hok.alias_stmt hb hr (hget hj) (hin s (List.mem_of_getElem? hj)) hA hbv) hα he h
+
+/-- Entering a block of the caller (fixed in the output): the phis read as through the stable results' entries, and
+    the entries hold before the first statement. -/
+theorem Raw.Ok.enterOut (hok : R.Ok cx.structs f g) {B : HBlock} (hB : B ∈ f.blocks) (hbx : f.block? B.id = some B)
+    {e' e : H.HEnv} {p' p : Option Nat} (he : OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e' e)
+    (hinv : BlockInv f cx.structs e p B.id) (ha : AliasGen.AliasBlk f (R.stable (nextVal f)) e p) {retg : Bool}
+    (hprev : (p' = p ∧ ∀ q, p = some q → q ≠ R.c ∧ (retg = true → q ≠ R.b.id)) ∨
+      (p' = some R.c ∧ p = some R.b.id ∧ retg = true))
+    {blk' : HBlock} (hphis : blk'.phis = (if retg then B.phis.map (retarget R.b.id R.c) else B.phis).map (mapPhi R.sub))
+    {e₁' : H.HEnv} (h : (HLang cx I).enter e' p' blk' = some e₁') :
+    ∃ e₁, (HLang cx I).enter e p B = some e₁ ∧ OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e₁' e₁ ∧
+      AliasGen.AliasPoint f (R.stable (nextVal f)) B.id 0 e₁ := by
+  have hRphi : ∀ φ ∈ B.phis, ∀ q ∈ φ.incoming, p = some q.2 →
+      H.evalOp e (ImmFold.aliasOp (R.stable (nextVal f)) q.1) = H.evalOp e q.1 := by
+    intro φ hφ q hq hpq
+    cases p with
+    | none => cases hpq
+    | some p₀ => exact AliasGen.phi_agree hok.hpf (hok.located.covered hok.hpf) hbx hinv ha φ hφ q hq hpq
+  obtain ⟨e₁, he₁, hr₁⟩ := outEnter hok.subOk (hok.phis hB) hprev he hRphi hphis h
+  exact ⟨e₁, he₁, hr₁, AliasGen.alias_zero hok.hpf hok.located.located hbx hinv ha ((enter_eq cx I e p B).trans he₁)⟩
+
 /-- A block of the caller other than the call's, fixed, is matched by the caller's block. -/
 theorem outStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) C' (ExecFunc (HLang cx I) P))
     {B : HBlock} (hB : B ∈ f.blocks) (hbx : f.block? B.id = some B) (hne : B.id ≠ R.b.id)
-    {e' e : H.HEnv} {p' p : Option Nat} {st : H.State} (he : OutEnv f.ids R.rsIds R.sub e' e)
+    {e' e : H.HEnv} {p' p : Option Nat} {st : H.State} (he : OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e' e)
+    (hinv : BlockInv f cx.structs e p B.id) (ha : AliasGen.AliasBlk f (R.stable (nextVal f)) e p)
     (hprev : (p' = p ∧ ∀ q, p = some q → q ≠ R.c ∧ q ≠ R.b.id) ∨
       (p' = some R.c ∧ p = some R.b.id ∧ B.id ∈ R.b.term.succs))
     {n' : Next (HLang cx I)} (h : OneBlock (HLang cx I) C' (fraw f R) (e', p', B.id, st) n') :
@@ -123,51 +181,56 @@ theorem outStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) C
     (∃ n, OneBlock (HLang cx I) (ExecFunc (HLang cx I) P) f (e, p, B.id, st) n ∧
       match n', n with
       | .next (e₂', p₂', d', st₂'), .next (e₂, p₂, d, st₂) => d' = d ∧ st₂' = st₂ ∧ p₂' = some B.id ∧
-          p₂ = some B.id ∧ OutEnv f.ids R.rsIds R.sub e₂' e₂ ∧ d ∈ B.term.succs
+          p₂ = some B.id ∧ OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e₂' e₂ ∧ d ∈ B.term.succs ∧
+          AliasGen.AliasBlk f (R.stable (nextVal f)) e₂ (some B.id)
       | .done o', .done o => o' = o
       | _, _ => False) := by
   have hs := hok.subOk
+  have hCov := hok.located.covered hok.hpf
+  have hr := hinv.reach
   have hlook := hok.block_fix hbx hB hne
   have hprev' := prev_conv hprev
   have hstm := hok.stmts hB hne
   have hto := hok.termOps hB
-  have hent : ∀ {e₁' : H.HEnv}, (HLang cx I).enter e' p' (R.fix B) = some e₁' →
-      ∃ e₁, (HLang cx I).enter e p B = some e₁ ∧ OutEnv f.ids R.rsIds R.sub e₁' e₁ :=
-    fun h => outEnter hs (hok.phis hB) hprev' he rfl h
+  have hget : ∀ {j : Nat} {s : HStmt}, B.body[j]? = some s → B.body[0 + j]? = some s := fun hj => by
+    rw [Nat.zero_add]; exact hj
   cases h with
   | goto hb he₁' hbody ht =>
     rw [hlook] at hb; cases hb
-    obtain ⟨e₁, he₁, hr₁⟩ := hent he₁'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hstm hr₁ hbody
-    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂⟩
+    obtain ⟨e₁, he₁, hr₁, hα₁⟩ := hok.enterOut hB hbx he hinv ha hprev' rfl he₁'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hr hget hstm hr₁ hα₁ hbody
+    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂, hα₂⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ ho⟩
     · cases hx
     · cases ho'
-      have ht' := outTerm hs hto hr₂ ht
+      rw [Nat.zero_add] at hα₂
+      have ht' := outTerm hs hto hr₂ (AliasGen.term_agree hok.hpf hCov hbx hr hα₂) ht
       obtain ⟨hgo, rfl⟩ := hTRes_goto ht'
-      exact .inr ⟨_, .goto hbx he₁ ho ht', rfl, rfl, rfl, rfl, hr₂, stepTerm_goto hgo⟩
+      exact .inr ⟨_, .goto hbx he₁ ho ht', rfl, rfl, rfl, rfl, hr₂, stepTerm_goto hgo, AliasGen.alias_edge hbx hα₂⟩
   | ret hb he₁' hbody ht =>
     rw [hlook] at hb; cases hb
-    obtain ⟨e₁, he₁, hr₁⟩ := hent he₁'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hstm hr₁ hbody
-    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂⟩
+    obtain ⟨e₁, he₁, hr₁, hα₁⟩ := hok.enterOut hB hbx he hinv ha hprev' rfl he₁'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hr hget hstm hr₁ hα₁ hbody
+    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂, hα₂⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ ho⟩
     · cases hx
     · cases ho'
-      exact .inr ⟨_, .ret hbx he₁ ho (outTerm hs hto hr₂ ht), rfl⟩
+      rw [Nat.zero_add] at hα₂
+      exact .inr ⟨_, .ret hbx he₁ ho (outTerm hs hto hr₂ (AliasGen.term_agree hok.hpf hCov hbx hr hα₂) ht), rfl⟩
   | halt hb he₁' hbody ht =>
     rw [hlook] at hb; cases hb
-    obtain ⟨e₁, he₁, hr₁⟩ := hent he₁'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hstm hr₁ hbody
-    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂⟩
+    obtain ⟨e₁, he₁, hr₁, hα₁⟩ := hok.enterOut hB hbx he hinv ha hprev' rfl he₁'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hr hget hstm hr₁ hα₁ hbody
+    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂, hα₂⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ ho⟩
     · cases hx
     · cases ho'
-      exact .inr ⟨_, .halt hbx he₁ ho (outTerm hs hto hr₂ ht), rfl⟩
+      rw [Nat.zero_add] at hα₂
+      exact .inr ⟨_, .halt hbx he₁ ho (outTerm hs hto hr₂ (AliasGen.term_agree hok.hpf hCov hbx hr hα₂) ht), rfl⟩
   | bodyHalt hb he₁' hbody =>
     rw [hlook] at hb; cases hb
-    obtain ⟨e₁, he₁, hr₁⟩ := hent he₁'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hstm hr₁ hbody
+    obtain ⟨e₁, he₁, hr₁, hα₁⟩ := hok.enterOut hB hbx he hinv ha hprev' rfl he₁'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hr hget hstm hr₁ hα₁ hbody
     rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, rfl⟩ | ⟨e₂', e₂, st₂, ho', -, -⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ ho⟩
     · cases hx; exact .inr ⟨_, .bodyHalt hbx he₁ ho, rfl⟩
@@ -176,7 +239,8 @@ theorem outStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) C
 /-- The call's block, cut at the call: the input enters the call's block and runs the statements before the call as the
     output does, then the output jumps into the copy; or both halt. -/
 theorem callStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) C' (ExecFunc (HLang cx I) P))
-    {e' e : H.HEnv} {p' p : Option Nat} {st : H.State} (he : OutEnv f.ids R.rsIds R.sub e' e)
+    {e' e : H.HEnv} {p' p : Option Nat} {st : H.State} (he : OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e' e)
+    (hinv : BlockInv f cx.structs e p R.b.id) (ha : AliasGen.AliasBlk f (R.stable (nextVal f)) e p)
     (hprev : (p' = p ∧ ∀ q, p = some q → q ≠ R.c ∧ q ≠ R.b.id) ∨
       (p' = some R.c ∧ p = some R.b.id ∧ R.b.id ∈ R.b.term.succs))
     {n' : Next (HLang cx I)} (h : OneBlock (HLang cx I) C' (fraw f R) (e', p', R.b.id, st) n') :
@@ -186,15 +250,17 @@ theorem callStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) 
       OneBlock (HLang cx I) (ExecFunc (HLang cx I) P) f (e, p, R.b.id, st) (.done (.halt x))) ∨
     (∃ e₂' e₁ epre stpre, n' = .next (e₂', some R.b.id, R.E, stpre) ∧ (HLang cx I).enter e p R.b = some e₁ ∧
       ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) e₁ R.pre st (.cont epre stpre) ∧
-      OutEnv f.ids R.rsIds R.sub e₂' epre) := by
-  have hs := hok.subOk
+      OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e₂' epre ∧
+      AliasGen.AliasPoint f (R.stable (nextVal f)) R.b.id R.pre.length epre) := by
   have hlook := hok.block_b
   have hbx := block_of_mem hok.hpf hok.mem
+  have hr := hinv.reach
   have hprev' := prev_conv hprev
   have hpre : ∀ s ∈ R.pre, StmtIn f.ids R.rsIds s := fun s hs' => hok.prePost s (List.mem_append_left _ hs')
   have hent : ∀ {e₁' : H.HEnv}, (HLang cx I).enter e' p' (R.fix R.b') = some e₁' →
-      ∃ e₁, (HLang cx I).enter e p R.b = some e₁ ∧ OutEnv f.ids R.rsIds R.sub e₁' e₁ :=
-    fun h => outEnter hs (hok.phis hok.mem) hprev' he rfl h
+      ∃ e₁, (HLang cx I).enter e p R.b = some e₁ ∧ OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e₁' e₁ ∧
+        AliasGen.AliasPoint f (R.stable (nextVal f)) R.b.id 0 e₁ :=
+    fun h => hok.enterOut hok.mem hbx he hinv ha hprev' rfl h
   have hhalt : ∀ {e₁ : H.HEnv} {x : H.Outcome}, (HLang cx I).enter e p R.b = some e₁ →
       ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) e₁ R.pre st (.halt x) →
       OneBlock (HLang cx I) (ExecFunc (HLang cx I) P) f (e, p, R.b.id, st) (.done (.halt x)) := by
@@ -211,15 +277,16 @@ theorem callStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) 
   cases h with
   | goto hb he₁' hbody ht =>
     rw [hlook] at hb; cases hb
-    obtain ⟨e₁, he₁, hr₁⟩ := hent he₁'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hpre hr₁ hbody
-    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂⟩
+    obtain ⟨e₁, he₁, hr₁, hα₁⟩ := hent he₁'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hr hok.pre_get hpre hr₁ hα₁ hbody
+    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂, hα₂⟩
     · exact .inl ⟨x, hx, hhalt he₁ ho⟩
     · cases hx
     · cases ho'
       have := hterm ht
       cases this
-      exact .inr (.inr ⟨_, e₁, e₂, _, rfl, he₁, ho, hr₂⟩)
+      rw [Nat.zero_add] at hα₂
+      exact .inr (.inr ⟨_, e₁, e₂, _, rfl, he₁, ho, hr₂, hα₂⟩)
   | ret hb he₁' hbody ht =>
     rw [hlook] at hb; cases hb
     cases hterm ht
@@ -228,8 +295,8 @@ theorem callStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) 
     cases hterm ht
   | bodyHalt hb he₁' hbody =>
     rw [hlook] at hb; cases hb
-    obtain ⟨e₁, he₁, hr₁⟩ := hent he₁'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hpre hr₁ hbody
+    obtain ⟨e₁, he₁, hr₁, hα₁⟩ := hent he₁'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hr hok.pre_get hpre hr₁ hα₁ hbody
     rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, rfl⟩ | ⟨e₂', e₂, st₂, ho', -, -⟩
     · exact .inl ⟨x, hx, hhalt he₁ ho⟩
     · cases hx; exact .inr (.inl ⟨_, rfl, hhalt he₁ ho⟩)
@@ -409,16 +476,38 @@ theorem copyStep (hok : R.Ok cx.structs f g) (hC : CallLe (Rel.eq (HLang cx I)) 
 
 /-! ## The continuation -/
 
-theorem fits_zip {structs : List (String × List Ty)} {g : HFunc} {vals : List IdRun} {ps : List (Nat × Ty)} :
+/-- The values of operands read through a map that keeps immediates: an immediate's is its value. -/
+theorem mapM_imm {e : H.HEnv} {σ : Operand → Operand} (hσ : ∀ n w, σ (.imm n w) = .imm n w) :
+    ∀ {os : List Operand} {vs : List H.Val}, os.mapM (fun o => H.evalOp e (σ o)) = some vs →
+      List.Forall₂ (fun o v => ∀ n w, o = .imm n w → v = .int n w) os vs
+  | [], vs, h => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h; exact .nil
+  | o :: os, vs, h => by
+    rw [List.mapM_cons] at h
+    obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨vs', hvs', h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Option.pure_def, Option.some.injEq] at h
+    subst h
+    refine .cons (fun n w ho => ?_) (mapM_imm hσ hvs')
+    subst ho
+    rw [hσ] at hv
+    simp only [H.evalOp, Option.some.injEq] at hv
+    exact hv.symm
+
+theorem fits_zip {structs : List (String × List Ty)} {g : HFunc} :
     ∀ {os : List Operand} {rs : List (Nat × Ty)} {rvals : List H.Val},
-      List.Forall₂ (fun o d => ∃ x, o = .var x ∧ defOk ps vals x = true ∧ g.decls.lookup x = some d.2) os rs →
+      List.Forall₂ (fun o d => argOk structs g.decls o d.2 = true) os rs →
       List.Forall₂ (fun o v => ∀ x ty, o = .var x → g.Decl x ty → v.fitsIn structs ty = true) os rvals →
+      List.Forall₂ (fun o v => ∀ n w, o = .imm n w → v = .int n w) os rvals →
       ∀ p ∈ rs.zip rvals, p.2.fitsIn structs p.1.2 = true
-  | [], [], [], .nil, .nil, _, hp => nomatch hp
-  | _ :: _, d :: rs, v :: rvals, .cons ⟨x, rfl, _, hx⟩ h₁, .cons ht h₂, p, hp => by
+  | [], [], [], .nil, .nil, .nil, _, hp => nomatch hp
+  | o :: _, d :: rs, v :: rvals, .cons ho h₁, .cons ht h₂, .cons hi h₃, p, hp => by
     rcases List.mem_cons.mp hp with rfl | hp
-    · exact ht x d.2 rfl (decl_of_lookup hx)
-    · exact fits_zip h₁ h₂ p hp
+    · cases o with
+      | var x => exact ht x d.2 rfl (decl_of_lookup (by simpa [argOk] using ho))
+      | imm n w => rw [hi n w rfl]; simpa [argOk] using ho
+    · exact fits_zip h₁ h₂ h₃ p hp
 
 theorem bindVals_of_fits {structs : List (String × List Ty)} {e : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
     (hl : ds.length = vs.length) (hf : ∀ p ∈ ds.zip vs, p.2.fitsIn structs p.1.2 = true) :
@@ -456,7 +545,7 @@ theorem Raw.Ok.contEnter (hok : R.Ok cx.structs f g) {B : Nat} (hB : B ∈ R.ret
   have hres := hco.len
   have hlrv := mapM_len hm
   rcases hco.shape with ⟨Rt, blk, os₀, hrt, hcp, hgr, hrterm, hf₂, hres'⟩ |
-      ⟨ps, rets, hps, hpn, hrets, hcp⟩
+      ⟨ps, rets, hps, hpn, hpsF, hrets, hcp⟩
   · -- one return
     rw [hrt, List.mem_singleton] at hB
     subst hB
@@ -467,7 +556,7 @@ theorem Raw.Ok.contEnter (hok : R.Ok cx.structs f g) {B : Nat} (hB : B ∈ R.ret
       exact hent.symm
     subst heC
     have hlr : R.rs.length = rvals.length := (List.Forall₂.length_eq hf₂).symm.trans hlrv
-    refine ⟨Keep.refl _ _, bindVals_of_fits hlr (fits_zip hf₂ ht), fun r hr v hv => ?_⟩
+    refine ⟨Keep.refl _ _, bindVals_of_fits hlr (fits_zip hf₂ ht (mapM_imm (fun _ _ => rfl) hm)), fun r hr v hv => ?_⟩
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hr
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hd
     have hio : i < os.length := by have := List.Forall₂.length_eq hf₂; omega
@@ -585,7 +674,7 @@ theorem Raw.Ok.contEnter (hok : R.Ok cx.structs f g) {B : Nat} (hB : B ∈ R.ret
         have := List.mem_map_of_mem (f := (·.dst)) hφ
         rw [hdsts, List.mem_reverse] at this
         exact this
-      exact hok.resFresh (.var φ.dst) (by rw [hps]; exact List.mem_map_of_mem hφd) φ.dst (by simp [Operand.ids])
+      exact hpsF φ.dst hφd
     · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp
       simp only [List.getElem_zip]
       have hi' : i < R.rs.length := by simp at hi; omega
@@ -607,7 +696,8 @@ theorem Raw.Ok.contEnter (hok : R.Ok cx.structs f g) {B : Nat} (hB : B ∈ R.ret
       rw [bindEnv_get_nodup hnd hlr hi, (List.getElem?_eq_some_iff.mp hw).2]
 
 /-- What the input can do at the start of the call's block: enter it, run the statements before the call, evaluate the
-    arguments and bind them to the callee's parameters. -/
+    arguments and bind them to the callee's parameters; the block is reachable, and before the call the values in scope
+    are bound and the stable results' entries hold. -/
 structure AtCall (cx : H.Ctx) (I : Ethereum.ExecutionEnv) (P : String → Option HFunc) (f g : HFunc) (R : Raw)
     (s₀ s : (HLang cx I).BState) (epre : H.HEnv) (stpre : H.State) (vs : List H.Val) : Prop where
   reach : Reaches (ExecFunc (HLang cx I) P) f s₀ s
@@ -616,6 +706,9 @@ structure AtCall (cx : H.Ctx) (I : Ethereum.ExecutionEnv) (P : String → Option
     ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) e₁ R.pre s.2.2.2 (.cont epre stpre)
   args : R.args.mapM (H.evalOp epre) = some vs
   params : H.bindVals cx.structs {} g.params vs = some (bindEnv {} g.params vs)
+  reachB : (f.dom.reach.find? R.b.id).isSome = true
+  point : PointInv f cx.structs R.b.id R.pre.length epre
+  entries : AliasGen.AliasPoint f (R.stable (nextVal f)) R.b.id R.pre.length epre
 
 /-- The continuation: the input runs the call's block, the callee's whole run as the call, as the output runs the
     continuation. -/
@@ -635,10 +728,15 @@ theorem contStep (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
     (∃ n, OneBlock (HLang cx I) (ExecFunc (HLang cx I) P) f s n ∧
       match n', n with
       | .next (e₂', p₂', d', st₂'), .next (e₂, p₂, d, st₂) => d' = d ∧ st₂' = st₂ ∧ p₂' = some R.c ∧
-          p₂ = some R.b.id ∧ OutEnv f.ids R.rsIds R.sub e₂' e₂ ∧ d ∈ R.b.term.succs
+          p₂ = some R.b.id ∧ OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub e₂' e₂ ∧ d ∈ R.b.term.succs ∧
+          AliasGen.AliasBlk f (R.stable (nextVal f)) e₂ (some R.b.id)
       | .done o', .done o => o' = o
       | _, _ => False) := by
   have hs := hok.subOk
+  have hCov := hok.located.covered hok.hpf
+  have hlen := hok.len_b
+  obtain ⟨hnd, -⟩ := call_unique hok.hpf hok.mem hok.body
+  have hcs : R.b.body[R.pre.length]? = some ⟨R.rs, .base (.call R.n R.args)⟩ := by rw [hok.body]; simp
   obtain ⟨e₁, he₁, hpre⟩ := hat.enter
   have hbx := block_of_mem hok.hpf hok.mem
   obtain ⟨sb, pb, xb, stb⟩ := s
@@ -652,13 +750,42 @@ theorem contStep (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
     ExecFuncO.inline hgP ⟨e₀g, _, he₀g, hat.params, hg⟩
   have hin : ∀ {eC : H.HEnv}, (HLang cx I).enter e' (some (nu R.blks B)) R.C = some eC →
       H.bindVals cx.structs epre R.rs rvals = some (bindEnv epre R.rs rvals) ∧
-        OutEnv f.ids R.rsIds R.sub eC (bindEnv epre R.rs rvals) := by
+        OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub eC (bindEnv epre R.rs rvals) ∧
+        AliasGen.AliasPoint f (R.stable (nextVal f)) R.b.id (R.pre.length + 1) (bindEnv epre R.rs rvals) := by
     intro eC hent
     obtain ⟨hk, hbv, hres⟩ := hok.contEnter hB hBm hgb hos hm ht hent epre
-    refine ⟨hbv, fun y hy hyr => ?_, hres⟩
-    have hyrs : y ∉ R.rs.map (·.1) := hyr
-    rw [hk y (hok.ids_lt hy), bindEnv_other hyrs]
-    exact heq y hy hyr
+    refine ⟨hbv, ⟨fun y hy hyr => ?_, fun r hr _ => hres r hr⟩, ?_⟩
+    · have hyrs : y ∉ R.rs.map (·.1) := hyr
+      rw [hk y (hok.ids_lt hy), bindEnv_other hyrs]
+      exact heq y hy hyr
+    -- the call completes the stable results' entries: the result is the value its stand-in has before the call
+    refine AliasGen.alias_succ_idx hok.hpf hok.located.mix hbx hat.reachB hcs hat.entries hbv fun v o hl j hj => ?_
+    obtain ⟨hsub, hoid⟩ := hs.stable v o hl
+    obtain ⟨w, hw⟩ : ∃ w, H.evalOp epre o = some w := by
+      cases o with
+      | imm n w => exact ⟨_, rfl⟩
+      | var x =>
+        obtain ⟨q, hqz, -, hq2, hfr⟩ := stable_mem hl
+        obtain ⟨val, hval, -⟩ := hat.point x (hok.inScope q hqz hfr x hq2)
+        exact ⟨val, hval⟩
+    have hwC : H.evalOp eC o = some w := by
+      rw [← hw]
+      cases o with
+      | imm => rfl
+      | var x =>
+        obtain ⟨hx, hxr⟩ := hoid x (by simp [Operand.ids])
+        show eC[x]? = epre[x]?
+        rw [hk x (hok.ids_lt hx)]
+        exact heq x hx hxr
+    have hbw := hres v (stable_key hl) w (by rw [hsub]; exact hwC)
+    try dsimp only at hj
+    obtain ⟨d, hd, rfl⟩ := Option.map_eq_some_iff.mp hj
+    obtain ⟨hjl, rfl⟩ := List.getElem?_eq_some_iff.mp hd
+    have hg := bindEnv_get_nodup (e := epre) hnd (bindVals_length hbv) hjl
+    rw [hg] at hbw
+    refine ⟨w, ?_, hw⟩
+    rw [List.getElem?_eq_some_iff]
+    exact ⟨by have := bindVals_length hbv; omega, Option.some.inj hbw⟩
   have hrun : ∀ {o : (HLang cx I).BO}, H.bindVals cx.structs epre R.rs rvals = some (bindEnv epre R.rs rvals) →
       ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) (bindEnv epre R.rs rvals) R.post st' o →
       ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) e₁ R.b.body stb o := by
@@ -669,37 +796,43 @@ theorem contStep (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
   cases h with
   | goto hb he' hbody hterm =>
     rw [hlook] at hb; cases hb
-    obtain ⟨hbv, hr₁⟩ := hin he'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hpost hr₁ hbody
-    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂⟩
+    obtain ⟨hbv, hr₁, hα₁⟩ := hin he'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hat.reachB hok.post_get hpost hr₁ hα₁ hbody
+    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂, hα₂⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ (hrun hbv ho)⟩
     · cases hx
     · cases ho'
-      have ht' := outTerm hs hto hr₂ hterm
+      rw [← hlen] at hα₂
+      have ht' := outTerm hs hto hr₂ (AliasGen.term_agree hok.hpf hCov hbx hat.reachB hα₂) hterm
       obtain ⟨hgo, rfl⟩ := hTRes_goto ht'
-      exact .inr ⟨_, .goto hbx he₁ (hrun hbv ho) ht', rfl, rfl, rfl, rfl, hr₂, stepTerm_goto hgo⟩
+      exact .inr ⟨_, .goto hbx he₁ (hrun hbv ho) ht', rfl, rfl, rfl, rfl, hr₂, stepTerm_goto hgo,
+        AliasGen.alias_edge hbx hα₂⟩
   | ret hb he' hbody hterm =>
     rw [hlook] at hb; cases hb
-    obtain ⟨hbv, hr₁⟩ := hin he'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hpost hr₁ hbody
-    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂⟩
+    obtain ⟨hbv, hr₁, hα₁⟩ := hin he'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hat.reachB hok.post_get hpost hr₁ hα₁ hbody
+    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂, hα₂⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ (hrun hbv ho)⟩
     · cases hx
     · cases ho'
-      exact .inr ⟨_, .ret hbx he₁ (hrun hbv ho) (outTerm hs hto hr₂ hterm), rfl⟩
+      rw [← hlen] at hα₂
+      exact .inr ⟨_, .ret hbx he₁ (hrun hbv ho)
+        (outTerm hs hto hr₂ (AliasGen.term_agree hok.hpf hCov hbx hat.reachB hα₂) hterm), rfl⟩
   | halt hb he' hbody hterm =>
     rw [hlook] at hb; cases hb
-    obtain ⟨hbv, hr₁⟩ := hin he'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hpost hr₁ hbody
-    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂⟩
+    obtain ⟨hbv, hr₁, hα₁⟩ := hin he'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hat.reachB hok.post_get hpost hr₁ hα₁ hbody
+    rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, -⟩ | ⟨e₂', e₂, st₂, ho', rfl, hr₂, hα₂⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ (hrun hbv ho)⟩
     · cases hx
     · cases ho'
-      exact .inr ⟨_, .halt hbx he₁ (hrun hbv ho) (outTerm hs hto hr₂ hterm), rfl⟩
+      rw [← hlen] at hα₂
+      exact .inr ⟨_, .halt hbx he₁ (hrun hbv ho)
+        (outTerm hs hto hr₂ (AliasGen.term_agree hok.hpf hCov hbx hat.reachB hα₂) hterm), rfl⟩
   | bodyHalt hb he' hbody =>
     rw [hlook] at hb; cases hb
-    obtain ⟨hbv, hr₁⟩ := hin he'
-    obtain ⟨o, ho, hres⟩ := outBody hs hC hpost hr₁ hbody
+    obtain ⟨hbv, hr₁, hα₁⟩ := hin he'
+    obtain ⟨o, ho, hres⟩ := hok.outRun hC hbx hat.reachB hok.post_get hpost hr₁ hα₁ hbody
     rcases hres with ⟨x, rfl, hx⟩ | ⟨x, hx, rfl⟩ | ⟨e₂', e₂, st₂, ho', -, -⟩
     · exact .inl ⟨x, hx, .bodyHalt hbx he₁ (hrun hbv ho)⟩
     · cases hx; exact .inr ⟨_, .bodyHalt hbx he₁ (hrun hbv ho), rfl⟩
@@ -714,13 +847,15 @@ theorem Reaches.run {c : H.Ctx} {I : Ethereum.ExecutionEnv} {C : CallRel (HLang 
   | start => exact fun h => h
   | step _ h₁ ih => exact fun h => ih (.next h₁ h)
 
-/-- The output at a block of the caller other than the copies and the continuation, the input at the same block. -/
+/-- The output at a block of the caller other than the copies and the continuation, the input at the same block, where
+    the stable results' entries hold at the end of the block it came from. -/
 def QOut (cx : H.Ctx) (I : Ethereum.ExecutionEnv) (P : String → Option HFunc) (f : HFunc) (R : Raw)
     (s₀ s' s : (HLang cx I).BState) : Prop :=
-  s'.2.2.1 = s.2.2.1 ∧ s'.2.2.2 = s.2.2.2 ∧ s.2.2.1 < nextBlock f ∧ OutEnv f.ids R.rsIds R.sub s'.1 s.1 ∧
+  s'.2.2.1 = s.2.2.1 ∧ s'.2.2.2 = s.2.2.2 ∧ s.2.2.1 < nextBlock f ∧
+    OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub s'.1 s.1 ∧
     ((s'.2.1 = s.2.1 ∧ ∀ q, s.2.1 = some q → q ≠ R.c ∧ q ≠ R.b.id) ∨
       (s'.2.1 = some R.c ∧ s.2.1 = some R.b.id ∧ s.2.2.1 ∈ R.b.term.succs)) ∧
-    Reaches (ExecFunc (HLang cx I) P) f s₀ s
+    Reaches (ExecFunc (HLang cx I) P) f s₀ s ∧ AliasGen.AliasBlk f (R.stable (nextVal f)) s.1 s.2.1
 
 /-- The output in the copied region, the input at the start of the call's block, the callee alongside. -/
 def QCopy (cx : H.Ctx) (I : Ethereum.ExecutionEnv) (P : String → Option HFunc) (f g : HFunc) (R : Raw)
@@ -756,7 +891,8 @@ theorem Raw.Ok.atCall (hok : R.Ok cx.structs f g) {s₀ s : (HLang cx I).BState}
     (hp₀ : H.bindVals cx.structs {} f.params args = some env₀)
     (hreach : Reaches (ExecFunc (HLang cx I) P) f s₀ s) (hid : s.2.2.1 = R.b.id) {e₁ epre : H.HEnv}
     {stpre : H.State} (he₁ : (HLang cx I).enter s.1 s.2.1 R.b = some e₁)
-    (hpre : ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) e₁ R.pre s.2.2.2 (.cont epre stpre)) :
+    (hpre : ExecBodyO (HLang cx I) (ExecFunc (HLang cx I) P) e₁ R.pre s.2.2.2 (.cont epre stpre))
+    (hα : AliasGen.AliasPoint f (R.stable (nextVal f)) R.b.id R.pre.length epre) :
     ∃ vs, AtCall cx I P f g R s₀ s epre stpre vs ∧
       ∀ e' : H.HEnv, OutEq f.ids R.rsIds e' epre → R.args.mapM (H.evalOp e') = some vs := by
   have hpf := hok.hpf
@@ -773,7 +909,8 @@ theorem Raw.Ok.atCall (hok : R.Ok cx.structs f g) {s₀ s : (HLang cx I).BState}
   obtain ⟨vs, hvs⟩ := Option.isSome_iff_exists.mp (mapM_isSome_of fun a ha => by
     obtain ⟨v, hv, -⟩ := harg a ha; exact ⟨v, hv⟩)
   have hl : g.params.length = vs.length := hok.arity.trans (mapM_len hvs)
-  refine ⟨vs, ⟨hreach, hid, ⟨e₁, he₁, hpre⟩, hvs, bindVals_of_fits hl fun pv hpv => ?_⟩, fun e' heq => ?_⟩
+  refine ⟨vs, ⟨hreach, hid, ⟨e₁, he₁, hpre⟩, hvs, bindVals_of_fits hl fun pv hpv => ?_, hinv.reach, hpi, hα⟩,
+    fun e' heq => ?_⟩
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hpv
     simp only [List.getElem_zip]
     have hia : i < R.args.length := by simp at hi; have := hok.arity; omega
@@ -835,7 +972,7 @@ theorem rawSim (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
         QCont cx I P f g R (env₀, none, e₀.id, st₀) s' s) (fun o' o => o' = o) := by
   have hargs : ∀ a ∈ R.args, ∀ x ∈ a.ids, x < nextVal f := fun a ha x hx => hok.ids_lt (hok.args_in a ha x hx)
   intro s' s n' hQ h1
-  rcases hQ with ⟨hx, hst, hlt, henv, hprev, hreach⟩ | ⟨epre, stpre, vs, e₀g, B, eg, q, hat, he₀g, hBm, hy, hgr,
+  rcases hQ with ⟨hx, hst, hlt, henv, hprev, hreach, ha⟩ | ⟨epre, stpre, vs, e₀g, B, eg, q, hat, he₀g, hBm, hy, hgr,
       hce, heq, hq⟩ | ⟨epre, stpre, vs, e₀g, B, blkB, os, rvals, hat, he₀g, hgrun, hyc, hyp, hBm, hgb, hos, hBr, hm,
       hty, heq⟩
   · -- outside the copied region
@@ -843,14 +980,15 @@ theorem rawSim (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
     obtain ⟨e, p, x, st⟩ := s
     simp only at hx hst hlt henv hprev
     subst hx hst
+    have hinv : BlockInv f cx.structs e p x' := reaches_inv hok.hpf hreach (entry_inv hok.hpf he₀ hp₀)
     by_cases hxb : x' = R.b.id
     · subst hxb
-      rcases callStep hok hC henv hprev h1 with ⟨x, hx, hob⟩ | ⟨x, rfl, hob⟩ |
-          ⟨e₂', e₁, epre, stpre, rfl, he₁, hpre, henv₂⟩
+      rcases callStep hok hC henv hinv ha hprev h1 with ⟨x, hx, hob⟩ | ⟨x, rfl, hob⟩ |
+          ⟨e₂', e₁, epre, stpre, rfl, he₁, hpre, henv₂, hα⟩
       · exact .inl ⟨x, hx, .done hob⟩
       · exact .inr ⟨_, .done hob, rfl⟩
       · right
-        obtain ⟨vs, hat, hargs'⟩ := hok.atCall (s := (e, p, R.b.id, st')) rfl he₀ hp₀ hreach rfl he₁ hpre
+        obtain ⟨vs, hat, hargs'⟩ := hok.atCall (s := (e, p, R.b.id, st')) rfl he₀ hp₀ hreach rfl he₁ hpre hα
         obtain ⟨eg, heg, hE⟩ := hok.entry
         have hnuE : nu R.blks eg.id = R.E := by simp [nu, hE]
         refine ⟨_, Or.inr (Or.inl ⟨epre, stpre, vs, eg, eg.id, bindEnv {} g.params vs, none, hat, heg,
@@ -868,7 +1006,7 @@ theorem rawSim (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
       have hBid : B.id = x' := by simpa using List.find?_some hB
       subst hBid
       have hbx : f.block? B.id = some B := hB
-      rcases outStep hok hC hBm hbx hxb henv hprev h1 with ⟨x, hx, hob⟩ | ⟨n, hob, hn⟩
+      rcases outStep hok hC hBm hbx hxb henv hinv ha hprev h1 with ⟨x, hx, hob⟩ | ⟨n, hob, hn⟩
       · exact .inl ⟨x, hx, .done hob⟩
       · right
         cases n' with
@@ -878,9 +1016,9 @@ theorem rawSim (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
           | next t =>
             obtain ⟨e₂', p₂', d', st₂'⟩ := t'
             obtain ⟨e₂, p₂, d, st₂⟩ := t
-            obtain ⟨h₁, h₂, h₃, h₄, hr₂, hd⟩ := hn
+            obtain ⟨h₁, h₂, h₃, h₄, hr₂, hd, ha₂⟩ := hn
             refine ⟨(e₂, p₂, d, st₂), Or.inl ⟨h₁, h₂, lt_nextBlock (succ_mem_blockLabels hBm hd), hr₂,
-              .inl ⟨h₃.trans h₄.symm, fun q hq => ?_⟩, .step hreach hob⟩, fun o ho => .next hob ho⟩
+              .inl ⟨h₃.trans h₄.symm, fun q hq => ?_⟩, .step hreach hob, by rw [h₄]; exact ha₂⟩, fun o ho => .next hob ho⟩
             simp only at hq
             rw [h₄] at hq
             cases hq
@@ -922,9 +1060,9 @@ theorem rawSim (hok : R.Ok cx.structs f g) (hgP : P R.n = some g)
         | next t =>
           obtain ⟨e₂', p₂', d', st₂'⟩ := t'
           obtain ⟨e₂, p₂, d, st₂⟩ := t
-          obtain ⟨h₁, h₂, h₃, h₄, hr₂, hd⟩ := hn
+          obtain ⟨h₁, h₂, h₃, h₄, hr₂, hd, ha₂⟩ := hn
           exact ⟨(e₂, p₂, d, st₂), Or.inl ⟨h₁, h₂, lt_nextBlock (succ_mem_blockLabels hok.mem hd), hr₂,
-            .inr ⟨h₃, h₄, hd⟩, .step hat.reach hob⟩, fun o ho => .next hob ho⟩
+            .inr ⟨h₃, h₄, hd⟩, .step hat.reach hob, by rw [h₄]; exact ha₂⟩, fun o ho => .next hob ho⟩
       | done o' =>
         cases n with
         | next t => exact hn.elim
@@ -952,35 +1090,26 @@ theorem raw_funcSimAt (hok : R.Ok cx.structs f g) (hgP : P R.n = some g) :
       · rw [if_pos (by simp [h])]; exact h.symm
       · rw [if_neg (by simp [h])]; rfl
     rw [hid] at hr
-    have hs := hok.subOk
-    have hinit : OutEnv f.ids R.rsIds R.sub env env := by
-      refine ⟨fun _ _ _ => rfl, fun r hr v hv => ?_⟩
+    have hinit : OutEnv f.ids R.rsIds (R.stable (nextVal f)) R.sub env env := by
+      refine ⟨fun _ _ _ => rfl, fun r hr hl v hv => ?_⟩
       exfalso
-      have hpar : ∀ x ∈ (R.sub (.var r)).ids, x ∉ f.params.map (·.1) := by
-        intro x hx hxp
-        obtain ⟨-, hparr, -⟩ := call_unique hok.hpf hok.mem hok.body
-        obtain ⟨pp, hpp, rfl⟩ := List.mem_map.mp hxp
-        have hk : pp.1 ∈ f.ids := HFunc.param_mem hpp
-        exact hparr pp hpp (hs.res r hr pp.1 hx hk)
+      obtain ⟨z, hz, hzr⟩ := sub_fresh hl
+      have hzp : z ∉ f.params.map (·.1) := by
+        intro hzp
+        obtain ⟨pp, hpp, hpz⟩ := List.mem_map.mp hzp
+        rcases hzr with rfl | hzr
+        · obtain ⟨-, hparr, -⟩ := call_unique hok.hpf hok.mem hok.body
+          exact hparr pp hpp (by rw [hpz]; exact hr)
+        · have := lt_nextVal (HFunc.param_mem hpp); omega
       obtain ⟨rfl, -⟩ := bindVals_any hp {}
-      have hvar : ∃ z, R.sub (.var r) = .var z := by
-        unfold Raw.sub
-        rw [subst_var]
-        cases hf : (R.rs.zip R.res).find? (·.1.1 == r) with
-        | none => exact ⟨r, rfl⟩
-        | some q =>
-          obtain ⟨z, hz⟩ := hok.resVar q.2 (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
-          exact ⟨z, hz⟩
-      obtain ⟨z, hsr⟩ := hvar
-      rw [hsr] at hv hpar
-      have h0 : (bindEnv {} f.params args')[z]? = none := by
-        rw [bindEnv_other (hpar z (by simp [Operand.ids]))]; simp
+      rw [hz] at hv
+      have h0 : (bindEnv {} f.params args')[z]? = none := by rw [bindEnv_other hzp]; simp
       have h1 : (bindEnv {} f.params args')[z]? = some v := hv
       rw [h0] at h1
       cases h1
     obtain ⟨o, ho, hor⟩ := (rawSim hok hgP hC (st₀ := st') he₀ hp).run hr _
       (.inl ⟨rfl, rfl, hok.lt_of_mem (List.mem_of_mem_head? he₀), hinit, .inl ⟨rfl, fun q hq => nomatch hq⟩,
-        .start⟩)
+        .start, fun _ hp => nomatch hp⟩)
     refine ⟨o, ⟨e₀, env, he₀, hp, ho⟩, Rel.eqWith_ref.2 ?_⟩
     rcases hor with ⟨x, rfl, hx⟩ | rfl
     · exact .inl ⟨x, rfl, hx⟩

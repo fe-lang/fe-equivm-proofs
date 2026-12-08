@@ -24,14 +24,16 @@ module before the pass (`replay`); the functions the pass lists must then be, by
 4. in the phis of `C`'s successors, the incoming block `b` becomes `C`;
 5. a callee that never returns (no `CONT`): `C` and the blocks only it reaches are deleted, with the phi operands they
    gave to reachable blocks;
-6. every reference to a result of the call is replaced by what it stands for (with a `CONT`).
+6. every reference to a result of the call is replaced by what it stands for (with a `CONT`): a copied value, a phi of
+   `C`, or (a stable result) the argument or immediate the callee returns.
 
 What it tests (the side conditions of `s4/inline/DESIGN.md` §3.5, with S11 of `HANDOFF.md`): the statement is a call of
 the callee (S1); the caller and the callee are in strict SSA form (`hPre`, S2 and S11: every argument is bound at the
 call); the arguments match the parameters in number and type (S3, S4); the new ids are fresh, above every id the caller
 mentions, and distinct (S5); each copied `return` returns as many operands as the call has results, of their types (S3,
-S6), and a single return's results are the copies of its operands (S7); no phi is left trivial (S10).  A result that
-stands for an argument or an immediate (a stable result) is refused here.
+S6), and a single return's results are the copies of its operands (S7); a result that stands for a value of the caller
+(a stable result: the callee returns a parameter, read as the argument) names one in scope at the call (S9); no phi is left
+trivial (S10).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Inline
@@ -266,14 +268,15 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
       | [] => throw "a continuation but no returning block"
       | [(_, os)] =>
         let gd := g.decls
-        let bad := ((os.zip rs).zip s.results).findSome? fun ((o, d), r) => match o with
-          | .var x =>
-            if !defOk g.params s.values x then
-              some s!"the result v{d.1} stands for an argument (a stable result)"
-            else if gd.lookup x != some d.2 then some s!"the returned v{x} is not of the type of the result v{d.1}"
-            else if r != .var (ν x) then some s!"the result v{d.1} stands for {repr r}, not v{ν x}"
-            else none
-          | _ => some s!"the result v{d.1} stands for an immediate (a stable result)"
+        let F := f.skel
+        let bad := ((os.zip rs).zip s.results).findSome? fun ((o, d), r) =>
+          if !argOk structs gd o d.2 then some s!"the returned {repr o} is not of the type of the result v{d.1}"
+          else if r != σ o then some s!"the result v{d.1} stands for {repr r}, not {repr (σ o)}"
+          else match r with
+            | .var x =>
+              if nv ≤ x || Steps.useOk (Steps.defsOf F) (Steps.domTree F) b.id pre.length (.var x) then none
+              else some s!"the result v{d.1} stands for v{x}, which is not in scope at the call (S9)"
+            | _ => none
         if let some r := bad then throw r
         pure []
       | _ =>
