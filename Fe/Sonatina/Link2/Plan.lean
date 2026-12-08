@@ -19,9 +19,11 @@ namespace Fe.Link2
 
 open Fe.IR
 
+mutual
+
 /-- How a value of the specification is carried in U (`POC-PLAN` §3.1): given by the plan, checked against the value's
-    N type.  These are slice S1's classes; the plan's `agg` and `snap` (T4), `obj` and `memWord` (T5) come with their
-    templates. -/
+    N type.  The classes that need memory (`POC-PLAN`'s `obj` and `memWord`: an object reference, a memory address, a
+    provider in memory) are T5's. -/
 inductive Class where
   /-- An integer, or a `bool` at width 1: its bit pattern, as an `i{bits}`. -/
   | word (bits : Nat) (signed : Bool)
@@ -29,7 +31,30 @@ inductive Class where
   | erased
   /-- A whole-slot place in contract state space `space`, carried as its slot word (an `i256`). -/
   | stateRef (space : AddressSpace)
+  /-- A struct or tuple by value, carried as an aggregate (`@layout_k`): per field of the N type, in order, how the
+      field is carried (a zero-sized field as an empty aggregate). -/
+  | agg (fields : Fields)
+  /-- A `view` of a cell, passed by value: the value it reaches, carried in the class `target`. -/
+  | snap (target : Class)
+  /-- A fixed string `String<N>`: its word, as an `i256`. -/
+  | str
+  /-- A reference to a place of a zero-sized type (the `Evm` root object), carried as an object reference U does not
+      read through. -/
+  | zeroRef
   deriving Repr, DecidableEq, Inhabited
+
+/-- The classes of an aggregate's fields, in order. -/
+inductive Fields where
+  | nil
+  | cons (c : Class) (cs : Fields)
+  deriving Repr, DecidableEq, Inhabited
+
+end
+
+/-- The fields of a list of classes. -/
+def Fields.ofList : List Class → Fields
+  | [] => .nil
+  | c :: cs => .cons c (ofList cs)
 
 /-- What a U parameter carries (§2.2 `params[].input`): the body's argument `index`, or the caller's effect argument of
     provider `provider`. -/

@@ -33,6 +33,13 @@ Accepted: the load folded and removed, the `const.ref` and the `const.index` or 
 is.  Refused: an index past the array (`ub` in H: `foldLoad` reads no immediate), a load at a type that is not constant data (`*i64`),
 a load of a reference that is not static (a parameter), another constant, the load kept with its use replaced; each accepted pair under
 the mutations of its output.
+
+The rules of tip C9 (`DESIGN-EXT-CONTROL.md` §4.2), each accepted under the mutations of its output and refused under each side
+condition it has: `not` of an immediate (refused: of a value); a mask over a known width, `and (zext y) m` with `m` all ones below
+`y`'s width, also wider (refused: a mask that misses a bit of `y`'s width; of a value that is no `zext`); both results of an overflow
+operation on immediates, without and with an overflow (refused: of a value; of immediates of different widths); the field of a
+make, a value and an immediate (refused: a field that is no operand, `zero.T`); a phi of one operand, directly and through the
+folds of its operands (refused: operands that differ).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.SccpAlias.Tests
@@ -43,7 +50,7 @@ def hdr : String := "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0
 
 /-- The constant globals of the `const.load` tests: an array and a struct. -/
 def globalA : String :=
-  "type @p = {i64, i256};\nglobal private const [i64; 3] $a = [10, 20, 30];\nglobal private const @p $s = {7, 8};\n"
+  "type @p = {i64, i256};\ntype @q = {@p, i256};\nglobal private const [i64; 3] $a = [10, 20, 30];\nglobal private const @p $s = {7, 8};\n"
 
 def readMod (fn : String) : Except String HModule :=
   match H.Parse.parseModule (hdr ++ globalA ++ fn) with
@@ -89,12 +96,12 @@ def rewritten (f f' : String) : Option HFunc :=
   | .ok m, .ok f, .ok f' => some (SccpLoad.rewriteLoads m.structs m.globals f f')
   | _, _, _ => none
 
-/-- The aliases `aliasesOf` infers for a pair, its input's static loads rewritten, and whether `wfAB` accepts them (`none` for a text
+/-- The aliases `aliasesOf` infers for a pair, its input's static loads rewritten, and whether `wfAXB` accepts them (`none` for a text
     that does not parse). -/
 def aliasesB (f f' : String) : Option (List (Nat × Operand) × Bool) :=
   (rewritten f f').bind fun f₁ => (read f').toOption.map fun f' =>
     let L := aliasesOf f₁ f'
-    (L, wfAB f₁ L)
+    (L, wfAXB f₁ L)
 
 /-- The immediate `foldLoad` reads for `x` at `ty` in the function of the text (`none` for a text that does not parse). -/
 def foldB (fn : String) (x : Nat) (ty : Ty) : Option (Option Operand) :=
@@ -668,5 +675,97 @@ func private %f(v0.i256) -> i256 {
         v9.i256 = add v0 3.i256;") (fn "v9.i256 = add v0 3.i256;")
 #guard refuses (fn "v1.i256 = add v0 2.i256;
         v9.i256 = add v1 3.i256;") (fn "v9.i256 = add v1 3.i256;")
+
+/-! ## The rules of tip C9 -/
+
+-- `not` of an immediate: its complement at its width (`-6.i8` is the word 250)
+#guard acceptsMut (fnT "i8" "i8" "v1.i8 = not 5.i8;
+        v9.i8 = add v0 v1;") (fnT "i8" "i8" "v9.i8 = add v0 -6.i8;") "-6.i8" "-5.i8" "add v0 -6.i8" "sub v0 -6.i8"
+#guard aliasesB (fnT "i8" "i8" "v1.i8 = not 5.i8;
+        v9.i8 = add v0 v1;") (fnT "i8" "i8" "v9.i8 = add v0 -6.i8;") == some ([(1, .imm 8 250)], true)
+#guard rejects "a statement the output lacks" (fnT "i8" "i8" "v1.i8 = not v0;
+        v9.i8 = add v0 v1;") (fnT "i8" "i8" "v9.i8 = add v0 -6.i8;")
+
+-- a mask over a known width: `and (zext y) m` is the `zext` when `m` is all ones below `y`'s width
+def maskIn (m : String) : String := fnT "i8" "i256" s!"v1.i256 = zext v0 i256;
+        v2.i256 = and v1 {m};
+        v9.i256 = add v2 v1;"
+def maskOut : String := fnT "i8" "i256" "v1.i256 = zext v0 i256;
+        v9.i256 = add v1 v1;"
+#guard acceptsMut (maskIn "255.i256") maskOut "add v1 v1" "add v2 v1" "add v1 v1" "sub v1 v1"
+#guard accepts (maskIn "65535.i256") maskOut
+#guard aliasesB (maskIn "255.i256") maskOut == some ([(2, .var 1)], true)
+#guard rejects "a statement the output lacks" (maskIn "127.i256") maskOut
+#guard rejects "a statement the output lacks" (fnT "i256" "i256" "v2.i256 = and v0 255.i256;
+        v9.i256 = add v2 v0;") (fnT "i256" "i256" "v9.i256 = add v0 v0;")
+
+-- both results of an overflow operation on immediates: without an overflow, and with one
+def ovfIn (op a b : String) : String := fnT "i32" "i32" s!"(v1.i32, v2.i1) = {op} {a} {b};
+        v3.i32 = zext v2 i32;
+        v9.i32 = add v1 v3;"
+#guard acceptsMut (ovfIn "usubo" "32.i32" "10.i32") (fnT "i32" "i32" "v9.i32 = add 22.i32 0.i32;")
+  "add 22.i32 0.i32" "add 23.i32 0.i32" "add 22.i32 0.i32" "add 22.i32 1.i32"
+#guard acceptsMut (ovfIn "usubo" "10.i32" "32.i32") (fnT "i32" "i32" "v9.i32 = add -22.i32 1.i32;")
+  "add -22.i32 1.i32" "add -22.i32 0.i32" "add -22.i32 1.i32" "add 22.i32 1.i32"
+#guard rejects "a statement the output lacks" (ovfIn "uaddo" "v0" "10.i32") (fnT "i32" "i32" "v9.i32 = add 10.i32 0.i32;")
+#guard rejects "a statement the output lacks" (fnT "i32" "i32" "(v1.i32, v2.i1) = uaddo 1.i32 2.i64;
+        v3.i32 = zext v2 i32;
+        v9.i32 = add v1 v3;") (fnT "i32" "i32" "v9.i32 = add 3.i32 0.i32;")
+
+-- the field of a make: a value and an immediate
+def makeIn (k : String) : String := fn s!"v1.@p = agg.make @p 5.i64 v0;
+        v2.i64 = extract_value v1 0.i256;
+        v3.i256 = extract_value v1 1.i256;
+        v4.i64 = add v2 {k}.i64;
+        v9.i256 = add v3 v0;"
+def makeOut (k : String) : String := fn s!"v1.@p = agg.make @p 5.i64 v0;
+        v4.i64 = add 5.i64 {k}.i64;
+        v9.i256 = add v0 v0;"
+#guard acceptsMut (makeIn "1") (makeOut "1") "add v0 v0" "add v1 v0" "add 5.i64 1.i64" "add 6.i64 1.i64"
+#guard aliasesB (makeIn "1") (makeOut "1") == some ([(2, .imm 64 5), (3, .var 0)], true)
+#guard rejects "a statement the output lacks" (fn "v1.@q = agg.make @q zero.@p v0;
+        v3.@p = extract_value v1 0.i256;
+        v4.i256 = extract_value v3 1.i256;
+        v9.i256 = add v4 v0;") (fn "v1.@q = agg.make @q zero.@p v0;
+        v9.i256 = add 0.i256 v0;")
+
+-- a phi of one operand: directly, and through the folds of its operands
+def phiOne (a b : String) : String := s!"
+func private %f(v0.i256) -> i256 \{
+    block0:
+        v1.i1 = is_zero v0;
+        br v1 block1 block2;
+    block1:
+        v2.i256 = add 32.i256 {a};
+        jump block3;
+    block2:
+        v3.i256 = add 32.i256 {b};
+        jump block3;
+    block3:
+        v4.i256 = phi (v2 block1) (v3 block2);
+        v5.i256 = phi (7.i256 block1) (7.i256 block2);
+        v6.i256 = add v4 v5;
+        v9.i256 = add v6 v0;
+        return v9;
+}
+"
+def phiOneOut : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = is_zero v0;
+        br v1 block1 block2;
+    block1:
+        jump block3;
+    block2:
+        jump block3;
+    block3:
+        v9.i256 = add 71.i256 v0;
+        return v9;
+}
+"
+#guard acceptsMut (phiOne "32.i256" "32.i256") phiOneOut "add 71.i256 v0" "add 72.i256 v0" "add 71.i256 v0" "sub 71.i256 v0"
+#guard (aliasesB (phiOne "32.i256" "32.i256") phiOneOut).map (fun p => (p.1.length, p.1.lookup 4, p.1.lookup 5, p.2)) ==
+  some (5, some (.imm 256 64), some (.imm 256 7), true)
+#guard rejects "a statement the output lacks" (phiOne "32.i256" "33.i256") phiOneOut
 
 end Fe.Sonatina.Stage3.Place.SccpAlias.Tests
