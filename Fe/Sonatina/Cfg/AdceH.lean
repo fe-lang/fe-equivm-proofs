@@ -48,12 +48,17 @@ or a change of the state (the output's state must equal the input's).  So per in
   address that fits a word: `HSection.declared` is the list for a section), with the one result
   declared at `i256`.  Then the instruction gives that address and is never stuck; no state change,
   no `ub`.  A symbol the context lacks is stuck, so `checkFunc` (no `syms`) refuses every `sym_addr`.
+* the statements of objects (the IR before `obj_lower`; E1, `s4/passes/E1-LIST.md`): `obj.proj` and
+  `obj.index` of a scalar base (an object reference is a pointer or a word), along a path H defines whatever
+  the variable indices hold, to a pointer, an object reference or `i256` (an index out of an array's bounds
+  gives a word, no `ub`); `obj.load` of a type of H, or of a type of values with a size other than `0`, with
+  its result declared at it (`ub` where the read fails, excused).
 * a phi whose every incoming operand has the phi's type.
 
 Everything else is rejected, each for its reason (`whyInst`): the instruction may be stuck given the
 types the check can see (a generic division, an operand of another width), may exit (`clz` before
 Osaka, the EVM operations), may diverge, or changes the state (a store, `memzero`, `alloca`,
-`evm_malloc`, a call).  Which of them the corpus needs is in `s3/adceh/HANDOFF.md`.
+`evm_malloc`, `obj.alloc`, a call).  Which of them the corpus needs is in `s3/adceh/HANDOFF.md`.
 
 **What the proof uses of `hPre f`.**  The input's operands are bound at a removed statement and fit
 their declared types (`DefinedH.stmt_uses`); a removed phi's operand from the predecessor evaluates
@@ -319,6 +324,38 @@ def constIndexOk (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand
     | .array elem _ => decide (τ = .constRef elem)
     | _ => false
 
+/-! ## Objects (the IR before `obj_lower`) -/
+
+/-- A type whose values are the pointers and the words: a pointer, an object reference or `i256`. -/
+def refDst (τ : Ty) : Bool :=
+  match τ with
+  | .ptr _ | .objRef _ => true
+  | .int n => n == 256
+  | _ => false
+
+/-- The operand has a value type or an object reference type: it evaluates to a scalar. -/
+def objOp (decls : List (Nat × Ty)) (o : Operand) : Bool :=
+  (opTy decls o).any fun t => Ty.value t || Ty.isObjRef t
+
+/-- An `obj.proj` of a scalar base, along the path `gepPathOk` accepts from `*baseTy` after the reference's own
+    leading `0`, with one result declared at a pointer, an object reference or a word. -/
+def objProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty) (base : Operand)
+    (idxs : List Operand) : Bool :=
+  objOp decls base && refDst τ && gepPathOk structs decls (.ptr baseTy) (.imm 256 0 :: idxs)
+
+/-- An `obj.index` of a scalar base into an array, by a scalar index (in bounds or not: no `ub`), with one result
+    declared at a pointer, an object reference or a word. -/
+def objIndexOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand) :
+    Bool :=
+  objOp decls base && refDst τ && (baseTy matches .array _ _) &&
+    gepPathOk structs decls (.ptr baseTy) [.imm 256 0, idx]
+
+/-- An `obj.load` of a scalar reference, of a type of H or of a type of values that has a size other than `0`, with
+    one result declared at it. -/
+def objLoadOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty) (obj : Operand) : Bool :=
+  objOp decls obj && decide (τ = ty) &&
+    (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty && (H.sizeOf structs sizeFuel ty).any (· != 0))
+
 /-- The statement is removable: it is never stuck at operands that evaluate to values of their
     declared types, never exits, diverges or changes the state, and its values fit their declared
     types.  It may be `ub` (excused).  `syms` are the symbols the context declares (at an address
@@ -350,6 +387,9 @@ def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   | [(_, τ)], .constProj baseTy base idxs => constProjOk structs decls τ baseTy base idxs
   | [(_, τ)], .constIndex baseTy base idx => constIndexOk decls τ baseTy base idx
   | [(_, τ)], .base (.symAddr n) => decide (τ = .int 256) && syms.contains n
+  | [(_, τ)], .objProj baseTy base idxs => objProjOk structs decls τ baseTy base idxs
+  | [(_, τ)], .objIndex baseTy base idx => objIndexOk structs decls τ baseTy base idx
+  | [(_, τ)], .objLoad ty obj => objLoadOk structs decls τ ty obj
   | _, _ => false
 
 /-- No symbol is known to the check: a `sym_addr` is refused. -/
@@ -444,8 +484,12 @@ def whyInst (s : HStmt) : String :=
     "an enum instruction: not proved removable here"
   | .divOvf .. => "an overflowing division whose operands are not scalars of one width, or whose results are not an iN and an i1"
   | .bswap _ => "a bswap: not proved removable here"
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
-  | .objMaterializeStack .. => "an object instruction: not proved removable here"
+  | .objProj .. => "an obj.proj of a base that is no scalar, along a path H does not define, or whose result type is no pointer, reference or word (objProjOk)"
+  | .objIndex .. => "an obj.index of a base that is no scalar, into a type that is no array or by an index that is no scalar, or whose result type is no pointer, reference or word (objIndexOk)"
+  | .objLoad .. => "an obj.load of a reference that is no scalar, of a type that is neither of H nor of values with a size, or declared at another type (objLoadOk)"
+  | .objAlloc .. => "an obj.alloc adds an object: removing it changes the state (AdceAlloc removes it)"
+  | .objStore .. | .objStoreV .. => "a store writes an object"
+  | .objMaterializeStack .. => "an obj.materialize.stack: not proved removable here"
   | .constRef .. => "a const.ref of a global the module lacks, of another type or not constant data, or one declared at another type than the reference (constRefOk)"
   | .constProj .. => "a const.proj of a base not declared at its constant reference type, through an index that is not an immediate field index, or one declared at another type than the field's reference (constProjOk)"
   | .constIndex .. => "a const.index of a base not declared at an array's constant reference type, by an index that is no scalar of a value type, or one declared at another type than the element's reference (constIndexOk)"

@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.AdceHEvm
+import Fe.Sonatina.Cfg.AggFactsV
 
 /-!
 # A removable statement runs to values that bind, or to `ub` (`s3/adceh`)
@@ -9,6 +10,16 @@ statement `rmInstS` accepts is `DeadAt`, at any environment in which its operand
 of their declared types (`DefinedH.OperandOk`, which `DefinedH.stmt_uses` gives at a point of the
 input), for a context that declares the symbols `rmInstS` is given (`SymsDeclared`).  One lemma per
 class of `rmInstS`; the instruction's run is `H.stepInst`'s, unfolded.
+
+The statements of the IR before `obj_lower` (E1, `s4/passes/E1-LIST.md`):
+
+* `obj.proj` and `obj.index` compute an address as `gep` does (`gepPath_run`, the reference's leading `0` first),
+  from a base that is a pointer or a word (an object reference is one: `obj_operand`), to a pointer or a word,
+  which fits a pointer, an object reference and `i256` alike (`refDst_ptr`, `refDst_int`); an index out of an
+  array's bounds gives a word, not `ub`;
+* `obj.load` reads as `mload` reads a type of H (`ub` out of range or at an unwritten cell, the zero of the type at
+  no cell), or a type of values with an enum by `State.loadV` (`ub` where it fails; such a type with a size other
+  than `0` is never read at no cell); the value fits (`State.loadTy_fitsIn`, `State.loadV_fitsIn`).
 -/
 
 namespace Fe.Sonatina.Cfg.AdceH
@@ -413,6 +424,180 @@ theorem dead_symAddr {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} 
   exact DeadAt.ok1 (v := .int 256 offset) hd (by rw [hinst]; simp [H.stepInst, hsym])
     (by simp only [Val.fitsIn, beq_self_eq_true, Bool.true_and]; exact decide_eq_true hlt)
 
+/-! ## Objects (E1) -/
+
+/-- An operand `objOp` accepts evaluates to a scalar: a value type's value, or an object reference's (a pointer or a
+    word). -/
+theorem obj_operand {f : HFunc} {structs : List (String × List Ty)} {env : HEnv} {o : Operand}
+    (hs : objOp f.decls o = true) (h : OperandOk f structs env o) :
+    ∃ x, H.evalOp env o = some x ∧ x.isScalar = true := by
+  cases o with
+  | imm b v => exact ⟨_, rfl, rfl⟩
+  | var x =>
+    obtain ⟨val, hval, hfit⟩ := h
+    cases hl : f.decls.lookup x with
+    | none => simp [objOp, opTy, hl] at hs
+    | some ty =>
+      simp only [objOp, opTy, hl, Option.any_some, Bool.or_eq_true] at hs
+      have hf := hfit x ty rfl (decl_of_lookup hl)
+      refine ⟨val, hval, ?_⟩
+      rcases hs with hv | ho
+      · rw [Val.fitsIn_eq_fits_of_value hv] at hf
+        exact Val.isScalar_of_fits hf
+      · cases ty with
+        | objRef p =>
+          cases val with
+          | int _ _ | ptr _ _ => rfl
+          | cref _ _ _ => simp [Val.fitsIn] at hf
+          | agg fs => simp [Val.fitsIn_agg_of_ne_enum (ty := .objRef p) (fun _ => nofun), Ty.fieldTys] at hf
+        | _ => simp [Ty.isObjRef] at ho
+
+theorem refDst_ptr {structs : List (String × List Ty)} {τ : Ty} (h : refDst τ = true) (b : Nat) {o : Nat}
+    (ho : o < 2 ^ 256) : (H.Val.ptr b o).fitsIn structs τ = true := by
+  cases τ <;> simp_all [refDst, Val.fitsIn]
+
+theorem refDst_int {structs : List (String × List Ty)} {τ : Ty} (h : refDst τ = true) {v : Nat}
+    (hv : v < 2 ^ 256) : (H.Val.int 256 v).fitsIn structs τ = true := by
+  cases τ <;> simp_all [refDst, Val.fitsIn]
+
+/-- An immediate operand is `OperandOk`: it evaluates, and is no variable. -/
+theorem operandOk_imm {f : HFunc} {structs : List (String × List Ty)} {env : HEnv} (b v : Nat) :
+    OperandOk f structs env (.imm b v) :=
+  ⟨_, rfl, fun _ _ h => nomatch h⟩
+
+/-! ## `obj.proj`, `obj.index` -/
+
+theorem dead_objProj {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H.State}
+    {s : HStmt} {d : Nat} {τ baseTy : Ty} {base : Operand} {idxs : List Operand}
+    (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .objProj baseTy base idxs)
+    (h : objProjOk c.structs f.decls τ baseTy base idxs = true)
+    (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
+  simp only [objProjOk, Bool.and_eq_true] at h
+  obtain ⟨⟨hb, hτ⟩, hpath⟩ := h
+  obtain ⟨bv, hbv, hbsc⟩ := obj_operand hb
+    (hx base (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+  obtain ⟨is', off, hev, hscal, hoff⟩ := gepPath_run (env := env) (w := st.word)
+    (fun b v => rfl) (.imm 256 0 :: idxs) (.ptr baseTy) hpath (fun o ho => by
+      rcases List.mem_cons.mp ho with rfl | ho
+      · exact operandOk_imm 256 0
+      · exact hx o (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args, ho]))
+  cases hm : idxs.mapM (H.evalOp env) with
+  | none => simp [List.mapM_cons, H.evalOp, hm] at hev
+  | some is =>
+    obtain rfl : is' = .int 256 0 :: is := by
+      simp only [List.mapM_cons, H.evalOp, hm] at hev
+      simpa using hev.symm
+    simp only [List.all_cons, H.Val.isScalar, Bool.true_and] at hscal
+    cases bv with
+    | agg fs => simp [H.Val.isScalar] at hbsc
+    | cref _ g pth => simp [H.Val.isScalar] at hbsc
+    | ptr blk o =>
+      exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hm, hbsc, hscal, hoff])
+        (refDst_ptr hτ blk (Nat.mod_lt (o + off) (by positivity)))
+    | int n v =>
+      exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hm, hbsc, hscal, hoff])
+        (refDst_int hτ (Nat.mod_lt (v + off) (by positivity)))
+
+theorem dead_objIndex {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H.State}
+    {s : HStmt} {d : Nat} {τ baseTy : Ty} {base idx : Operand}
+    (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .objIndex baseTy base idx)
+    (h : objIndexOk c.structs f.decls τ baseTy base idx = true)
+    (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
+  simp only [objIndexOk, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hb, hτ⟩, harr⟩, hpath⟩ := h
+  obtain ⟨bv, hbv, hbsc⟩ := obj_operand hb
+    (hx base (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+  obtain ⟨is', off, hev, hscal, hoff⟩ := gepPath_run (env := env) (w := st.word)
+    (fun b v => rfl) [.imm 256 0, idx] (.ptr baseTy) hpath (fun o ho => by
+      rcases List.mem_cons.mp ho with rfl | ho
+      · exact operandOk_imm 256 0
+      · rw [List.mem_singleton] at ho
+        subst ho
+        exact hx o (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+  have h0 : H.evalOp env (.imm 256 0) = some (.int 256 0) := rfl
+  cases hi : H.evalOp env idx with
+  | none => simp [List.mapM_cons, h0, hi] at hev
+  | some iv =>
+    obtain rfl : is' = [.int 256 0, iv] := by
+      simp only [List.mapM_cons, List.mapM_nil, h0, hi] at hev
+      simpa using hev.symm
+    have hisc : iv.isScalar = true := by simpa [H.Val.isScalar] using hscal
+    cases baseTy with
+    | array elem len =>
+      cases bv with
+      | agg fs => simp [H.Val.isScalar] at hbsc
+      | cref _ g pth => simp [H.Val.isScalar] at hbsc
+      | ptr blk o =>
+        by_cases hlt : st.word iv < len
+        · exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hi, hbsc, hisc, hoff, hlt])
+            (refDst_ptr hτ blk (Nat.mod_lt (o + off) (by positivity)))
+        · exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hi, hbsc, hisc, hoff, hlt])
+            (refDst_int hτ (Nat.mod_lt (st.word (.ptr blk o) + off) (by positivity)))
+      | int n v =>
+        exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hbv, hi, hbsc, hisc, hoff])
+          (refDst_int hτ (Nat.mod_lt (v + off) (by positivity)))
+    | int _ | ptr _ | objRef _ | unit | struct _ | constRef _ | enum _ => simp at harr
+
+/-! ## `obj.load` -/
+
+/-- A range of a length other than `0` is never empty. -/
+theorem range_ne_empty {st : H.State} {x : H.Val} {n : Nat} (hn : n ≠ 0) : st.range x n ≠ some .empty := by
+  unfold State.range
+  simp only [hn, ↓reduceIte]
+  cases x with
+  | ptr b o =>
+    simp only
+    split
+    · split <;> simp
+    · simp
+  | int _ _ | agg _ | cref _ _ _ => simp
+
+theorem dead_objLoad {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st : H.State}
+    {s : HStmt} {d : Nat} {τ ty : Ty} {obj : Operand} (hd : s.dsts = [(d, τ)])
+    (hinst : s.inst = .objLoad ty obj) (h : objLoadOk c.structs f.decls τ ty obj = true)
+    (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
+  simp only [objLoadOk, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
+  obtain ⟨⟨hs, hτ⟩, hty⟩ := h
+  subst hτ
+  obtain ⟨xv, hxv, hsc⟩ := obj_operand hs (hx obj (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+  by_cases hh : Ty.hType c.structs sizeFuel τ = true
+  · obtain ⟨n, hn⟩ := Ty.hType_sizeOf c.structs sizeFuel τ hh
+    cases hr : st.range xv n with
+    | none => exact DeadAt.ub (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh, hn, hr])
+    | some r =>
+      cases r with
+      | empty =>
+        obtain ⟨z, hz⟩ := Ty.hType_zeroOf c.structs sizeFuel τ hh
+        exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh, hn, hr, hz])
+          (Val.zeroOf_fitsIn _ _ _ _ hz)
+      | «at» b o =>
+        by_cases hw : (st.cellsAt b o n).all MByte.written = true
+        · cases hl : st.loadTy c.structs b sizeFuel o τ with
+          | none => exact DeadAt.ub (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh, hn, hr, hw, hl])
+          | some p =>
+            obtain ⟨v, m⟩ := p
+            exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh, hn, hr, hw, hl])
+              (State.loadTy_fitsIn c.structs st b sizeFuel τ o v m hl)
+        · exact DeadAt.ub (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh, hn, hr, hw])
+  · have hh' : Ty.hType c.structs sizeFuel τ = false := by simpa using hh
+    obtain ⟨hv, hsz⟩ := hty.resolve_left hh
+    obtain ⟨n, hn, hn0⟩ : ∃ n, H.sizeOf c.structs sizeFuel τ = some n ∧ n ≠ 0 := by
+      cases hs' : H.sizeOf c.structs sizeFuel τ with
+      | none => simp [hs'] at hsz
+      | some n => exact ⟨n, rfl, by simpa [hs'] using hsz⟩
+    cases hr : st.range xv n with
+    | none => exact DeadAt.ub (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh', hv, hn, hr])
+    | some r =>
+      cases r with
+      | empty => exact absurd hr (range_ne_empty hn0)
+      | «at» b o =>
+        cases hl : st.loadV c.structs b sizeFuel o τ with
+        | none => exact DeadAt.ub (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh', hv, hn, hr, hl])
+        | some p =>
+          obtain ⟨v, m⟩ := p
+          exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hxv, hsc, hh', hv, hn, hr, hl])
+            (State.loadV_fitsIn c.structs st b sizeFuel τ o v m hl)
+
 /-! ## The classes together -/
 
 /-- A statement `rmInstS` accepts, at operands that evaluate to values of their declared types, in a
@@ -444,6 +629,9 @@ theorem rmInstS_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {sym
   · next d τ baseTy base idxs hd hinst => exact dead_constProj hd hinst h hx
   · next d τ baseTy base idx hd hinst => exact dead_constIndex hd hinst h hx
   · next d τ n hd hinst => exact dead_symAddr hsyms hd hinst h
+  · next d τ baseTy base idxs hd hinst => exact dead_objProj hd hinst h hx
+  · next d τ baseTy base idx hd hinst => exact dead_objIndex hd hinst h hx
+  · next d τ ty obj hd hinst => exact dead_objLoad hd hinst h hx
   · cases h
 
 end Fe.Sonatina.Cfg.AdceH

@@ -441,6 +441,41 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i256, v3.i1 = evm_udivo v0 v8;") scalarPost
 #guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i8, v3.i1 = evm_udivo v0 v1;") scalarPost
 
+/-! ## The statements of objects (E1, `s4/passes/E1-LIST.md`)
+
+`obj.proj` and `obj.index` compute an address (an index out of an array's bounds too: a word, no `ub`), `obj.load`
+reads (`ub` out of range or at an unwritten cell, excused). -/
+
+def objTypes : List String := ["type @s = {i256, i64};"]
+
+def objPre (stmts : String) : String := "
+func private %f(v0.objref<@s>, v1.objref<[i64; 4]>, v2.i256, v8.i8) -> i256 {
+    block0:
+        @STMTS@
+        v15.i256 = call %g;
+        return v15;
+}
+".replace "@STMTS@" stmts
+
+def objPost : String := "
+func private %f(v0.objref<@s>, v1.objref<[i64; 4]>, v2.i256, v8.i8) -> i256 {
+    block0:
+        v15.i256 = call %g;
+        return v15;
+}
+"
+
+#guard accepts objTypes (objPre "v3.objref<i64> = obj.proj v0 1.i64;") objPost
+#guard accepts objTypes (objPre "v3.objref<i64> = obj.index v1 v2;") objPost
+#guard accepts objTypes (objPre "v3.@s = obj.load v0;") objPost
+#guard accepts objTypes (objPre "v3.objref<i256> = obj.proj v0 0.i64;\n        v4.i256 = obj.load v3;") objPost
+
+/- Rejected: a variable index through a struct (`gepOffset` reads a field from it: stuck past the last one), a result
+   declared at a type no address fits, a load declared at another type than the object's. -/
+#guard rejects "an obj.proj of a base" objTypes (objPre "v3.objref<i64> = obj.proj v0 v2;") objPost
+#guard rejects "an obj.index of a base" objTypes (objPre "v3.i8 = obj.index v1 v2;") objPost
+#guard rejects "an obj.load of a reference" objTypes (objPre "v3.i64 = obj.load v0;") objPost
+
 /-! ## EVM reads (`s3/adce2`)
 
 Every operation whose run reads the context or the world, or computes a word, is removable when its
