@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ConstRefClone
+import Fe.Sonatina.Cfg.StaticRef
 import Fe.Sonatina.Stage3.Steps.Clone
 import Fe.Sonatina.Stage3.Steps.AggAlias
 
@@ -117,14 +118,6 @@ theorem isDef_spec {s : HStmt} {x : Nat} {ty : Ty} {g : String} (h : isDef s x t
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
     exact ⟨w, rfl, rfl⟩
-  · cases h
-
-theorem bindVals_single_get {structs : List (String × List Ty)} {e e₁ : HEnv} {x : Nat} {w : Ty} {val : H.Val}
-    (h : H.bindVals structs e [(x, w)] [val] = some e₁) : e₁[x]? = some val := by
-  unfold H.bindVals at h
-  split at h
-  · cases h
-    simp [insert_get]
   · cases h
 
 /-- Binding the destinations of a statement of `f` keeps the variables of `S` holding nothing or their reference. -/
