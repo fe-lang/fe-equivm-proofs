@@ -50,7 +50,7 @@ A stage runs when the diff touches its paths (the table `LAND_STAGE_*` in `confi
 `--all-stages`; its result for the merge is compared with the base's, which is computed first if
 `tables/<base tree>/` lacks it.
 
-- `passtable`: `scripts/PassTable.lean` over the corpus (v22: today's `-O1` and `-Os` and the verified profile), the
+- `passtable`: `scripts/PassTable.lean` over the corpus (v23: today's `-O1` and `-Os` and the verified profile), the
   top265 and top265v sets in six parts each and the four feproofs roots (`runpt.sh`, 8 parallel streams).  CLEAN needs:
   every part `rc=0` with empty stderr and `ALLDONE` on both sides, 610 sidecars on both sides, "sidecars accepted before and refused now: 0", "sidecars with a refused kind after
   that was not refused before: 0", "function steps accepted alone before and refused now: 0"
