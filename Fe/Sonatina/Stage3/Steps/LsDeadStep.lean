@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.LsDeadStatic
 import Fe.Sonatina.Cfg.AddFresh
 import Fe.Sonatina.Cfg.InjWFrame2
+import Fe.Sonatina.Cfg.ConvInjWBefore
 
 /-!
 # One statement, one block entry, one terminator of the dead stores' hop (`s3/loops`, `load_store`)
@@ -139,59 +140,16 @@ theorem addrVal_ptr (a : AddrStep) (b o : Nat) : addrVal a (.ptr b o) = some (.p
 
 theorem stepInst_addr_of {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {s : HStmt} {a : AddrStep}
     {v w : H.Val} (ha : addrStep c.structs s = some a) (hv : e[a.base]? = some v) (hw : addrVal a v = some w) :
-    H.stepInst c I e st s.inst = .ok [w] st := by
-  rcases addrStep_spec ha with ⟨-, ⟨b, τ, idxs, d, hinst, rfl, hg⟩ | ⟨op, x, ty, hinst, rfl, hop⟩⟩
-  · rw [hinst]
-    unfold gepImm at hg
-    cases hm : idxs.mapM immVal with
-    | none => simp [hm] at hg
-    | some vs =>
-      simp only [hm] at hg
-      obtain ⟨hmap, hint⟩ := mapM_imm e hm
-      have hoff : H.gepOffset c.structs st.word (.ptr τ) vs = some d := by
-        rw [GepFold.gepOffset_congr c.structs (w' := immWord) vs (.ptr τ) (fun v hv => by
-          obtain ⟨b', k', rfl⟩ := hint v hv
-          rfl)]
-        exact hg
-      have hall : vs.all H.Val.isScalar = true := by
-        rw [List.all_eq_true]
-        intro v hv
-        obtain ⟨b', k', rfl⟩ := hint v hv
-        rfl
-      simp only [AddrStep.base] at hv
-      cases v with
-      | ptr blk o =>
-        simp only [addrVal, Option.some.injEq] at hw
-        subst hw
-        simp [H.stepInst, H.evalOp, hmap, hv, hall, hoff, H.Val.isScalar]
-      | int n k =>
-        simp only [addrVal, Option.some.injEq] at hw
-        subst hw
-        simp [H.stepInst, H.evalOp, hmap, hv, hall, hoff, H.Val.isScalar]
-      | agg _ => simp [addrVal] at hw
-      | cref _ _ _ => simp [addrVal] at hw
-  · rw [hinst]
-    simp only [AddrStep.base] at hv
-    have hsc : v.isScalar = true := by
-      cases v <;> simp_all [addrVal, LsrVal.castV, H.Val.isScalar]
-    have hc : H.castVal st op v ty = some w := by
-      rw [castVal_addr _ hop]
-      simpa [addrVal] using hw
-    simp [H.stepInst, H.evalOp, hv, hsc, hc]
+    H.stepInst c I e st s.inst = .ok [w] st :=
+  (stepInst_addr_val ha).1 w (by simp [hv, hw])
 
 /-- An address statement is never `ub` and exits no run: it gives values or is stuck. -/
 theorem stepInst_addr_noexit {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {s : HStmt} {a : AddrStep}
     (ha : addrStep c.structs s = some a) :
     (∃ vals st', H.stepInst c I e st s.inst = .ok vals st') ∨ ∃ why, H.stepInst c I e st s.inst = .stuck why := by
-  rcases addrStep_spec ha with ⟨-, ⟨b, τ, idxs, d, hinst, rfl, hg⟩ | ⟨op, x, ty, hinst, rfl, hop⟩⟩
-  · rw [hinst]
-    simp only [H.stepInst]
-    repeat' split
-    all_goals first | (left; exact ⟨_, _, rfl⟩) | (right; exact ⟨_, rfl⟩)
-  · rw [hinst]
-    simp only [H.stepInst]
-    repeat' split
-    all_goals first | (left; exact ⟨_, _, rfl⟩) | (right; exact ⟨_, rfl⟩)
+  cases hw : (e[a.base]?).bind (addrVal a) with
+  | none => exact .inr ((stepInst_addr_val ha).2 hw)
+  | some w => exact .inl ⟨_, _, (stepInst_addr_val ha).1 w hw⟩
 
 theorem ptr_fitsIn_blk (structs : List (String × List Ty)) (b b' o : Nat) (ty : Ty) :
     (H.Val.ptr b o).fitsIn structs ty = (H.Val.ptr b' o).fitsIn structs ty := by
@@ -231,12 +189,9 @@ theorem stmt_addr_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {w : InjW} {e
     refine ⟨_, hin, by rw [hy]; exact hbv', ?_⟩
     rw [DefFacts.bindVals_single hbv]
     exact hD.insert_D hyD hlt' hm' hlt hm
-  | alloca hs' =>
-    rcases (addrStep_spec ha).2 with ⟨_, _, _, _, hinst, -⟩ | ⟨_, _, _, hinst, -⟩ <;> rw [hinst] at hs' <;> cases hs'
-  | objAlloc hs' =>
-    rcases (addrStep_spec ha).2 with ⟨_, _, _, _, hinst, -⟩ | ⟨_, _, _, hinst, -⟩ <;> rw [hinst] at hs' <;> cases hs'
-  | malloc hs' =>
-    rcases (addrStep_spec ha).2 with ⟨_, _, _, _, hinst, -⟩ | ⟨_, _, _, hinst, -⟩ <;> rw [hinst] at hs' <;> cases hs'
+  | alloca hs' => exact absurd hs' ((addrStep_not_alloc ha).1 _)
+  | objAlloc hs' => exact absurd hs' ((addrStep_not_alloc ha).2.1 _)
+  | malloc hs' => exact absurd hs' ((addrStep_not_alloc ha).2.2 _)
 
 /-- An address statement does not end a run. -/
 theorem stmt_addr_nohalt {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {s : HStmt} {a : AddrStep}
@@ -244,17 +199,17 @@ theorem stmt_addr_nohalt {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State
   cases h with
   | exit hi => rcases stepInst_addr_noexit (c := c) (I := I) (e := e) (st := st) ha with ⟨_, _, h⟩ | ⟨_, h⟩ <;> rw [h] at hi <;> cases hi
   | ub hi => rcases stepInst_addr_noexit (c := c) (I := I) (e := e) (st := st) ha with ⟨_, _, h⟩ | ⟨_, h⟩ <;> rw [h] at hi <;> cases hi
-  | exhausted hs' =>
-    rcases (addrStep_spec ha).2 with ⟨_, _, _, _, hinst, -⟩ | ⟨_, _, _, hinst, -⟩ <;> rw [hinst] at hs' <;> cases hs'
+  | exhausted hs' => exact absurd hs' ((addrStep_not_alloc ha).2.2 _)
 
 /-! ## A root -/
 
 theorem isRoot_inst {s : HStmt} (h : isRoot s = true) :
-    (∃ ty, s.inst = .base (.alloca ty)) ∨ ∃ a, s.inst = .base (.malloc a) := by
+    (∃ ty, s.inst = .base (.alloca ty)) ∨ (∃ a, s.inst = .base (.malloc a)) ∨ ∃ ty, s.inst = .objAlloc ty := by
   unfold isRoot at h
   split at h
   · next d ty hd hi => exact .inl ⟨ty, hi⟩
-  · next d a hd hi => exact .inr ⟨a, hi⟩
+  · next d a hd hi => exact .inr (.inl ⟨a, hi⟩)
+  · next d ty hd hi => exact .inr (.inr ⟨ty, hi⟩)
   · cases h
 
 /-- Both runs allocate a block, and the blocks are private: each is below its side's watermark and unmapped. -/
@@ -270,6 +225,20 @@ theorem dalloc {w : InjW} {st' st : H.State} (hs : StRelW w st' st) (k : H.Block
     simp [H.State.alloc]
   · show st.blocks.size < (st.alloc k n addr fresh).blocks.size
     simp [H.State.alloc]
+
+/-- Both runs allocate an object, and the blocks are private: each is below its side's watermark and unmapped. -/
+theorem dallocObj {w : InjW} {st' st : H.State} (hs : StRelW w st' st) (n addr : Nat) (fresh : List UInt8) :
+    ∃ w₁, InjW.le w w₁ ∧ StRelW w₁ (st'.allocObj n addr fresh) (st.allocObj n addr fresh) ∧
+      st'.blocks.size < w₁.nL ∧ w₁.inj.map st'.blocks.size = none ∧ st.blocks.size < w₁.nR ∧
+      ∀ x', w₁.inj.map x' ≠ some st.blocks.size := by
+  obtain ⟨h1, -, hdom, -⟩ := hs.allocObj_left n addr fresh
+  obtain ⟨h2, -, hrng⟩ := h1.allocObj_right n addr fresh
+  obtain ⟨hle, h3⟩ := h2.bump
+  refine ⟨_, hle, h3, ?_, hdom, ?_, hrng⟩
+  · show st'.blocks.size < (st'.allocObj n addr fresh).blocks.size
+    simp [H.State.allocObj]
+  · show st.blocks.size < (st.allocObj n addr fresh).blocks.size
+    simp [H.State.allocObj]
 
 /-- A kept root statement whose result is in `D`, run by the output, is run by the input, and the two blocks are private. -/
 theorem stmt_root_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {w : InjW} {e' e : HEnv} {st' st : H.State}
@@ -304,7 +273,7 @@ theorem stmt_root_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {w : InjW} {e
     refine ⟨hb1, ?_⟩
     rw [DefFacts.bindVals_single hbv']
     exact (hD.mono hle).insert_D hyD' hlt' hm' hlt hm
-  rcases isRoot_inst hr with ⟨ty, hinst⟩ | ⟨a₀, hinst⟩
+  rcases isRoot_inst hr with ⟨ty, hinst⟩ | ⟨a₀, hinst⟩ | ⟨ty, hinst⟩
   · cases h with
     | ok hi => rw [hinst] at hi; simp [H.stepInst] at hi
     | alloca hs' hn ha hf =>
@@ -335,6 +304,14 @@ theorem stmt_root_ok {c : H.Ctx} {I : ExecutionEnv} {D : List Nat} {w : InjW} {e
         (h := st.heapReq + H.align32 (st'.word v₀)) (by rw [hs.base.heapReq])
       obtain ⟨hb1, hb2⟩ := key hle hst' hlt' hm' hlt hm hbv
       exact ⟨w₁, _, _, hle, hin, hb1, hb2, hst'⟩
+  · cases h with
+    | ok hi => rw [hinst] at hi; simp [H.stepInst] at hi
+    | alloca hs' => rw [hinst] at hs'; cases hs'
+    | objAlloc hs' hn ha hf =>
+      obtain ⟨w₁, hle, hst, hlt', hm', hlt, hm⟩ := dallocObj hs _ _ _
+      obtain ⟨hb1, hb2⟩ := key hle hst hlt' hm' hlt hm hbv
+      exact ⟨w₁, _, _, hle, .objAlloc hs' hn ha hf, hb1, hb2, hst⟩
+    | malloc hs' => rw [hinst] at hs'; cases hs'
 
 /-! ## A removed store -/
 
@@ -352,6 +329,16 @@ theorem stepInst_mstore_total {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.
     cases hr : st.range x n with
     | none => left; simp [H.stepInst, hx, hsc, hy, hv, hh, hf, hn, hr]
     | some r => right; exact ⟨r, n, by simp [H.stepInst, hx, hsc, hy, hv, hh, hf, hn, hr], hr⟩
+
+theorem stepInst_objStore_total {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {a v : Operand} {ty : Ty}
+    {x y : H.Val} (hx : H.evalOp e a = some x) (hsc : x.isScalar = true) (hy : H.evalOp e v = some y)
+    (hh : Ty.hType c.structs H.sizeFuel ty = true) (hf : y.fitsIn c.structs ty = true) :
+    H.stepInst c I e st (.objStore ty a v) = .ub ∨
+      ∃ r n, H.stepInst c I e st (.objStore ty a v) = .ok [] (st.write r y.cells) ∧ st.range x n = some r := by
+  obtain ⟨n, hn⟩ := Ty.hType_sizeOf c.structs H.sizeFuel ty hh
+  cases hr : st.range x n with
+  | none => left; simp [H.stepInst, hx, hsc, hy, hh, hf, hn, hr]
+  | some r => right; exact ⟨r, n, by simp [H.stepInst, hx, hsc, hy, hh, hf, hn, hr], hr⟩
 
 /-- A pointer's range is empty or the place it names. -/
 theorem range_ptr_cases {st : H.State} {b o n : Nat} {r : H.Range} (h : st.range (.ptr b o) n = some r) :
@@ -410,6 +397,39 @@ theorem drop_store {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = tru
         · exact ⟨hvf, h, hyf⟩
     rcases stepInst_mstore_total (c := c) (I := I) (st := st) (a := .var xa) (v := v) (ty := ty) (x := .ptr bb o) (y := y)
         (by simpa [H.evalOp] using hx) rfl hy hfit with hub | ⟨r, n, hok', hrange⟩
+    · left; exact .ub (by rw [hinst]; exact hub)
+    · right
+      refine ⟨_, .ok (by rw [hinst]; exact hok'), ?_⟩
+      rcases range_ptr_cases hrange with rfl | rfl
+      · exact hst
+      · exact hst.write_unmapped_right hm o _
+  · rename_i ty a v hd hinst
+    unfold LsPlan.isDeadStore at hdead
+    rw [hinst] at hdead
+    simp only [LsPlan.inD] at hdead
+    obtain ⟨xa, rfl⟩ : ∃ xa, a = .var xa := by
+      cases a with
+      | imm _ _ => simp at hdead
+      | var xa => exact ⟨xa, rfl⟩
+    have hxa : xa ∈ D := by simpa [List.contains_iff_mem] using hdead
+    simp only [Bool.and_eq_true] at hok
+    obtain ⟨hh, hv⟩ := hok
+    have hu := DefinedH.stmt_uses hP hb hr hs hpi
+    obtain ⟨x, hx, -⟩ := hu (.var xa) (by rw [← HInst.ops_eq_args, hinst]; simp [HInst.ops])
+    obtain ⟨y, hy, hyfit⟩ := hu v (by rw [← HInst.ops_eq_args, hinst]; simp [HInst.ops])
+    obtain ⟨bb, o, rfl, hlt, hm⟩ := hD.right xa x hxa (by simpa [H.evalOp] using hx)
+    have hyf : y.fitsIn c.structs ty = true := by
+      cases v with
+      | var z =>
+        have hl : f.decls.lookup z = some ty := by simpa [AdceH.argOk] using hv
+        exact hyfit z ty rfl (decl_of_lookup hl)
+      | imm n m =>
+        have : H.evalOp e (.imm n m) = some (.int n m) := rfl
+        rw [this] at hy
+        obtain rfl := Option.some.inj hy
+        simpa [AdceH.argOk] using hv
+    rcases stepInst_objStore_total (c := c) (I := I) (st := st) (a := .var xa) (v := v) (ty := ty) (x := .ptr bb o)
+        (y := y) (by simpa [H.evalOp] using hx) rfl hy hh hyf with hub | ⟨r, n, hok', hrange⟩
     · left; exact .ub (by rw [hinst]; exact hub)
     · right
       refine ⟨_, .ok (by rw [hinst]; exact hok'), ?_⟩
