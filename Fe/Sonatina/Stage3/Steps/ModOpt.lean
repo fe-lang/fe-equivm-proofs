@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.Group
+import Fe.Sonatina.Stage3.Steps.InlineSound
 import Fe.Sonatina.Stage3.Steps.Select
 import Fe.Sonatina.Stage3.Steps.Unoptimized
 
@@ -24,7 +25,9 @@ before it, and the functions it dropped), and `check U M mo si sr` decides that 
 the first (`slice3g_sound`).  The table is the one plug-in point: a pass gets a checker by an entry here, and nothing else
 changes.  It holds the block cleanup (`cfg_cleanup`, `Group.cfgCleanupPass`), the removal of the functions nothing calls
 (`dead_func_elim`, `Prune`: a dropped function is never looked up by a run of the output) and of unread parameters
-(`dead_arg_elim`, `SigOpt`), each an existing checker with its soundness theorem, no new proof.
+(`dead_arg_elim`, `SigOpt`), each an existing checker with its soundness theorem, and the inliner (`inline`,
+`Inline.passCheck`: the sites replayed on the module, each caller after a site computed from the witness and proved to
+refine the caller).
 
 `check_of_unoptimized`: a sidecar whose `ir` and `ir_unoptimized` are the same text (every `-O0` compile) is accepted with a
 record in which no pass changed anything, and no module is compared (`check_of_eq`).
@@ -47,7 +50,8 @@ abbrev Rec := List Pass
 
 /-- The checkers of the module passes the verified profile enables, by name: the one plug-in point. -/
 def table : List PassCheck :=
-  [Group.cfgCleanupPass, .ofSubs "dead_func_elim" [] (prune := true), Group.sigOptPass "dead_arg_elim"]
+  [Group.cfgCleanupPass, .ofSubs "dead_func_elim" [] (prune := true), Group.sigOptPass "dead_arg_elim",
+    Inline.passCheck]
 
 /-- The pass changed nothing. -/
 def Pass.isEmpty (p : Pass) : Bool := Group.emptyStep p.step
