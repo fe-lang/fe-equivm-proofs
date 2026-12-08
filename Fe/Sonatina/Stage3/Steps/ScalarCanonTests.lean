@@ -9,7 +9,9 @@ import Fe.Sonatina.H.Tests
 `ScalarCanon.checkFunc` on hand-written pairs in the IR text syntax, then the identities run by H on both sides.
 
 Accepted: `and (shr k x) 255` as `evm_byte` at the ends of its range (`k = 0`, `8`, `56`, `248`); `sar k (shl k x)` as `evm_signextend`
-(`k = 8`, `192`, `248`); `mul x 2^j` as `shl j x`, the constant first or second, at `j = 0` and `j = 255`; the shifted temporary
+(`k = 8`, `192`, `248`); `mul x 2^j` as `shl j x`, the constant first or second, at `j = 1` and `j = 254`; a `mul` of two
+immediates, the left one taken first when both are powers of two; a `mul` by 1 left alone (also of two immediates); `evm_udiv x 2^j`
+as `shr j x` and `evm_umod x 2^j` as `and x (2^j - 1)` from `j = 1` to `j = 254`, of a variable or an immediate; the shifted temporary
 kept when it has another use; the pair in a block below the entry.
 
 `shl b (shl a x)` as `shl (a + b) x` (`a + b` below 256), at the ends of the range, with the shifted temporary kept for another use, and on
@@ -20,7 +22,9 @@ A statement between the two of a pair does not stop the rewrite when it keeps th
 rest of the table are then rewritten across it.
 
 Refused (the pass's output differs from what the check rewrites): a shift amount that is no multiple of 8 or is 256 or more; `sar` and
-`shl` by different amounts, or by 0; a `mul` by something that is no power of two, by 0, or at a narrow type; a narrow `shr` or `shl` pair; a `shl` pair
+`shl` by different amounts, or by 0; a `mul` by something that is no power of two, by 0, by 1 as `shl 0` (the pass leaves it), or at a
+narrow type; a `mul` of two powers of two shifted by the right one; an `evm_udiv` or `evm_umod` by 1 (the pass leaves it), by 0, by no power of two, with the power of two as the
+dividend, by the wrong amount or mask, or at a narrow type; a narrow `shr` or `shl` pair; a `shl` pair
 whose amounts add up to 256 or more; a call, a store, an allocation or a load between the two of a pair; a statement between that binds
 the shifted value or the variable it reads.
 
@@ -163,7 +167,12 @@ func private %main(v0.i256) -> i256 \{
 
 #guard accepts (preMul "mul v0 32.i256") (postMul 5)
 #guard accepts (preMul "mul 32.i256 v0") (postMul 5)
-#guard accepts (preMul "mul v0 1.i256") (postMul 0)
+-- a `mul` by 1 is left alone, as the pass's `nontrivial_pow2_shift` leaves it
+#guard refuses (preMul "mul v0 1.i256") (postMul 0)
+#guard accepts (preMul "mul v0 1.i256") (preMul "mul v0 1.i256")
+#guard accepts (preMul "mul 1.i256 v0") (preMul "mul 1.i256 v0")
+#guard accepts (preMul "mul 1.i256 10.i256") (preMul "mul 1.i256 10.i256")
+#guard accepts (preMul "mul 1.i256 2.i256") (preMul "shl 1.i256 1.i256")
 -- (`2 ^ 255` is no immediate of the text syntax; `2 ^ 254` is the largest power of two it has)
 #guard accepts (preMul "mul v0 28948022309329048855892746252171976963317496166410141009864396001978282409984.i256") (postMul 254)
 #guard refuses (preMul "mul v0 0.i256") (postMul 0)
@@ -171,6 +180,43 @@ func private %main(v0.i256) -> i256 \{
 #guard refuses (preMul "mul v0 32.i256") (postMul 6)
 -- a narrow `mul`
 #guard refuses ((preMul "mul v0 32.i128").replace "v2.i256" "v2.i128") (postMul 5)
+-- two immediates: the left one first, as the pass's `mul_pow2_rewrite`
+#guard accepts (preMul "mul 2.i256 1000.i256") (preMul "shl 1.i256 1000.i256")
+#guard accepts (preMul "mul 1000.i256 2.i256") (preMul "shl 1.i256 1000.i256")
+#guard accepts (preMul "mul 2.i256 8.i256") (preMul "shl 1.i256 8.i256")
+#guard refuses (preMul "mul 2.i256 8.i256") (preMul "shl 3.i256 2.i256")
+#guard refuses (preMul "mul 3.i256 1000.i256") (preMul "shl 0.i256 3000.i256")
+
+/-! ## `evm_udiv x 2^j` and `evm_umod x 2^j` -/
+
+#guard accepts (preMul "evm_udiv v0 32.i256") (preMul "shr 5.i256 v0")
+#guard accepts (preMul "evm_udiv v0 2.i256") (preMul "shr 1.i256 v0")
+#guard accepts (preMul "evm_udiv v0 28948022309329048855892746252171976963317496166410141009864396001978282409984.i256")
+  (preMul "shr 254.i256 v0")
+#guard accepts (preMul "evm_umod v0 32.i256") (preMul "and v0 31.i256")
+#guard accepts (preMul "evm_umod v0 2.i256") (preMul "and v0 1.i256")
+#guard accepts (preMul "evm_umod v0 28948022309329048855892746252171976963317496166410141009864396001978282409984.i256")
+  (preMul "and v0 28948022309329048855892746252171976963317496166410141009864396001978282409983.i256")
+-- an immediate dividend
+#guard accepts (preMul "evm_udiv 1000.i256 8.i256") (preMul "shr 3.i256 1000.i256")
+#guard accepts (preMul "evm_umod 1000.i256 8.i256") (preMul "and 1000.i256 7.i256")
+-- by 1 the pass leaves the statement (`nontrivial_pow2_shift`), and so does the check
+#guard accepts (preMul "evm_udiv v0 1.i256") (preMul "evm_udiv v0 1.i256")
+#guard refuses (preMul "evm_udiv v0 1.i256") (preMul "shr 0.i256 v0")
+#guard refuses (preMul "evm_umod v0 1.i256") (preMul "and v0 0.i256")
+-- by 0, by no power of two, the power of two as the dividend
+#guard refuses (preMul "evm_udiv v0 0.i256") (preMul "shr 0.i256 v0")
+#guard refuses (preMul "evm_udiv v0 3.i256") (preMul "shr 1.i256 v0")
+#guard refuses (preMul "evm_umod v0 3.i256") (preMul "and v0 2.i256")
+#guard refuses (preMul "evm_udiv 32.i256 v0") (preMul "shr 5.i256 v0")
+#guard refuses (preMul "evm_umod 32.i256 v0") (preMul "and v0 31.i256")
+-- the wrong amount or mask
+#guard refuses (preMul "evm_udiv v0 32.i256") (preMul "shr 6.i256 v0")
+#guard refuses (preMul "evm_umod v0 32.i256") (preMul "and v0 32.i256")
+#guard refuses (preMul "evm_umod v0 32.i256") (preMul "and v0 63.i256")
+-- a narrow division
+#guard refuses ((preMul "evm_udiv v0 32.i128").replace "v2.i256" "v2.i128") (preMul "shr 5.i256 v0")
+#guard refuses ((preMul "evm_umod v0 32.i128").replace "v2.i256" "v2.i128") (preMul "and v0 31.i256")
 
 /-! ## The identities, run -/
 
@@ -232,12 +278,26 @@ def shlOne (j : Nat) : String := s!"        v2.i256 = shl {j}.i256 v0;\n"
 #guard [0, 1, 5, 128, 254].all fun j => states.all fun x =>
   same (word x) ((mulOne j).replace "mul v0 " "mul " |>.replace s!" {2 ^ j}.i256;" s!" v0;" |>.replace "mul " s!"mul {2 ^ j}.i256 ") (shlOne j)
 
+def udivOne (j : Nat) : String := s!"        v2.i256 = evm_udiv v0 {2 ^ j}.i256;\n"
+
+def shrBy (j : Nat) : String := s!"        v2.i256 = shr {j}.i256 v0;\n"
+
+def umodOne (j : Nat) : String := s!"        v2.i256 = evm_umod v0 {2 ^ j}.i256;\n"
+
+def andOne (j : Nat) : String := s!"        v2.i256 = and v0 {2 ^ j - 1}.i256;\n"
+
+#guard [1, 5, 128, 254].all fun j => states.all fun x => same (word x) (udivOne j) (shrBy j)
+#guard [1, 5, 128, 254].all fun j => states.all fun x => same (word x) (umodOne j) (andOne j)
+
 -- a pointer operand: `ptr_to_int` keeps the pointer in an `i256` and the operations compute on its word
 def ptrDef : String := "        v9.*i256 = alloca [i256; 4];\n        v0.i256 = ptr_to_int v9 i256;\n"
 
 #guard [0, 8, 56, 248].all fun k => same ptrDef (bytePair k) (byteOne k)
 #guard [8, 64, 248].all fun k => same ptrDef (sextPair k) (sextOne k)
 #guard [0, 5, 254].all fun j => same ptrDef (mulOne j) (shlOne j)
+#guard [1, 5, 254].all fun j => same ptrDef (udivOne j) (shrBy j)
+-- (`and` by `2^j - 1` keeps no pointer's origin: only the all-ones mask does)
+#guard [1, 5, 254].all fun j => same ptrDef (umodOne j) (andOne j)
 -- the word of that pointer, where the two oracles put it, is returned
 #guard runs H.Tests.same (ptrDef ++ byteOne 0 ++ retw "v2") != ""
 
@@ -247,6 +307,8 @@ def narrowDef : String := "        v0.i128 = trunc 5.i256 i128;\n"
 #guard [8, 56, 248].all fun k => same narrowDef (bytePair k) (byteOne k)
 #guard [8, 64, 248].all fun k => same narrowDef (sextPair k) (sextOne k)
 #guard [0, 5].all fun j => same narrowDef (mulOne j) (shlOne j)
+#guard [1, 5].all fun j => same narrowDef (udivOne j) (shrBy j)
+#guard [1, 5].all fun j => same narrowDef (umodOne j) (andOne j)
 #guard (runs H.Tests.apart (narrowDef ++ byteOne 24 ++ retw "v2")).startsWith "stuck"
 #guard (runs H.Tests.apart (narrowDef ++ bytePair 56 ++ retw "v2")).startsWith "stuck"
 
@@ -271,6 +333,10 @@ def sextAny (b : Nat) : String := s!"        v2.i256 = evm_signextend {b}.i256 v
 #guard !states.all fun x => agrees (word x) (bytePair 7) (byteAny 31)
 #guard !states.all fun x => agrees (word x) (sextPair 252) (sextAny 0)
 #guard !states.all fun x => agrees (word x) (mulOne 1) (shlOne 2)
+-- a division by 1 is no shift by 0 only in name: the identity holds there, but the pass leaves it, so the check does too
+#guard states.all fun x => same (word x) (udivOne 0) (shrBy 0)
+#guard !states.all fun x => agrees (word x) (udivOne 3) (shrBy 2)
+#guard !states.all fun x => agrees (word x) (umodOne 3) (andOne 4)
 -- `sar` and `shl` by different amounts are no sign extension
 #guard !states.all fun x => agrees (word x) ("        v1.i256 = shl 192.i256 v0;\n        v2.i256 = sar 200.i256 v1;\n") (sextAny 7)
 

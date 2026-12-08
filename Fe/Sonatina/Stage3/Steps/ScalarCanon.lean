@@ -20,7 +20,9 @@ import Fe.Sonatina.Stage3.Steps.CastAlias
 |---|---|
 | `t = shr k x; v = and t 255` (`k` a multiple of 8 up to 248) | `v = evm_byte ((248 - k) / 8) x` |
 | `t = shl k x; v = sar k t` (`k` a multiple of 8, 8 to 248) | `v = evm_signextend ((248 - k) / 8) x` |
-| `v = mul x 2^j`, `v = mul 2^j x` | `v = shl j x` |
+| `v = mul y 2^j`, `v = mul 2^j y` (`y` an operand, `j ≥ 1` as the pass's `nontrivial_pow2_shift`; the immediate on the left first) | `v = shl j y` |
+| `v = evm_udiv y 2^j` (`j ≥ 1`) | `v = shr j y` |
+| `v = evm_umod y 2^j` (`j ≥ 1`) | `v = and y (2^j - 1)` |
 | `t = sar a x; v = sar b t` (`a`, `b` below 256) | `v = sar (min (a + b) 255) x` |
 | `t = shr a x; v = shr b t` (`a + b` below 256) | `v = shr (a + b) x` |
 | `t = shl a x; v = shl b t` (`a + b` below 256) | `v = shl (a + b) x` |
@@ -35,8 +37,9 @@ import Fe.Sonatina.Stage3.Steps.CastAlias
   environments and states are equal, and no dominance is needed: the temporary is the statement just before (or before statements that
   keep the state and bind neither it nor the variable it reads, `keepsState`, `nextPrev`: a hoisted `sym_addr` between the two
   shifts of a pair), so what it computed is still in the environment and the state is still the one it ran in (`PrevFact`, `rwGo_sim`).  The identities are `BinOp.eval`
-  equalities on words (`eval_byte`, `byte_pair`, `sext_pair`, `mul_shl`, `shl_shl`), true of a pointer operand too: none of the operations
-  keeps a pointer's origin, they compute on its word (`binVal_L`, `binVal_R`);
+  equalities on words (`eval_byte`, `byte_pair`, `sext_pair`, `mul_shl`, `shl_shl`, `udiv_shr`, `umod_and`), true of a pointer operand
+  too: none of the operations keeps a pointer's origin, they compute on its word (`binVal_L`, `binVal_R`; an `and` by `2^j - 1`,
+  `j < 256`, is no `and` by the all-ones word, which alone keeps a pointer: `binVal_R_of`);
 * the removal of the dead temporary (**hop B**) is `AdceH.checkFunc`.
 -/
 
@@ -131,6 +134,16 @@ theorem mul_shl {j : Nat} (hj : j < 256) (n : Nat) : BinOp.eval .mul 256 n (2 ^ 
 
 theorem mul_shl' {j : Nat} (hj : j < 256) (n : Nat) : BinOp.eval .mul 256 (2 ^ j) n = BinOp.eval .shl 256 j n := by
   rw [← mul_shl hj n, eval_mul, eval_mul, Nat.mul_comm]
+
+/-- An EVM division by `2 ^ j` is a shift. -/
+theorem udiv_shr {j : Nat} (hj : j < 256) (n : Nat) : BinOp.eval .evmUdiv 256 n (2 ^ j) = BinOp.eval .shr 256 j n := by
+  simp only [BinOp.eval]
+  rw [if_neg (Nat.two_pow_pos j).ne', if_neg (by omega), Nat.shiftRight_eq_div_pow]
+
+/-- An EVM remainder by `2 ^ j` is a mask. -/
+theorem umod_and (j n : Nat) : BinOp.eval .evmUmod 256 n (2 ^ j) = BinOp.eval .and 256 n (2 ^ j - 1) := by
+  simp only [BinOp.eval]
+  rw [if_neg (Nat.two_pow_pos j).ne', Nat.and_two_pow_sub_one_eq_mod]
 
 theorem shr_shr {a b : Nat} (hab : a + b < 256) (n : Nat) :
     BinOp.eval .shr 256 b (BinOp.eval .shr 256 a n) = BinOp.eval .shr 256 (a + b) n := by
@@ -255,18 +268,31 @@ theorem binVal_L {st : H.State} {op : BinOp} (hop : PtrFree op) {a : Nat} {x : H
   | agg fs => simp [H.Val.isScalar] at hx
   | cref g ty p => simp [H.Val.isScalar] at hx
 
-theorem binVal_R {st : H.State} {op : BinOp} (hop : PtrFree op) {b : Nat} {x : H.Val} (hx : x.isScalar = true) :
+/-- An operation by an immediate on the right that keeps no pointer's origin at that immediate computes on the word. -/
+theorem binVal_R_of {st : H.State} {op : BinOp} (hg : op.generic = false) {b : Nat}
+    (hp : ∀ blk o, H.ptrBin op blk o b true = none) {x : H.Val} (hx : x.isScalar = true) :
     H.binVal st op x (.int 256 b) = if x.bits = 256 then some (.int 256 (op.eval 256 (st.word x) b)) else none := by
   cases x with
   | int bits n =>
     by_cases hb : bits = 256
     · subst hb
-      simp [H.binVal, hop.not_generic, H.Val.bits, H.State.word, H.Val.word]
-    · simp [H.binVal, hop.not_generic, H.Val.bits, hb]
+      simp [H.binVal, hg, H.Val.bits, H.State.word, H.Val.word]
+    · simp [H.binVal, hg, H.Val.bits, hb]
   | ptr b' o =>
-    simp [H.binVal, hop.not_generic, H.Val.bits, hop.ptrBin]
+    simp [H.binVal, hg, H.Val.bits, hp]
   | agg fs => simp [H.Val.isScalar] at hx
   | cref g ty p => simp [H.Val.isScalar] at hx
+
+theorem binVal_R {st : H.State} {op : BinOp} (hop : PtrFree op) {b : Nat} {x : H.Val} (hx : x.isScalar = true) :
+    H.binVal st op x (.int 256 b) = if x.bits = 256 then some (.int 256 (op.eval 256 (st.word x) b)) else none :=
+  binVal_R_of hop.not_generic (fun blk o => hop.ptrBin blk o b true) hx
+
+/-- `and` by `2 ^ j - 1`, `j < 256`, keeps no pointer's origin (only the all-ones mask does). -/
+theorem ptrBin_and_mask {j : Nat} (hj : j < 256) (blk o : Nat) : H.ptrBin .and blk o (2 ^ j - 1) true = none := by
+  have h1 : 2 ^ j < 2 ^ 256 := Nat.pow_lt_pow_right (by decide) hj
+  have h2 : 1 ≤ 2 ^ j := Nat.one_le_two_pow
+  simp only [H.ptrBin]
+  rw [if_neg (by omega)]
 
 /-- A binary instruction that gives values: its operands are scalars that evaluate, and `binVal` gives the value; it keeps the
     state. -/
@@ -488,9 +514,39 @@ def shlRw (b t : Nat) (p : HStmt) : Option HInst :=
 def byte0Rw (D : List (Nat × Ty)) (b x : Nat) : Option HInst :=
   if b == 248 && D.any (·.1 == x) then some (.base (.bin .evmByte (.imm 256 0) (.var x))) else none
 
-/-- A multiplication by `2 ^ j`. -/
-def mulRw (x c : Nat) : Option HInst :=
-  (pow2? c).map fun j => .base (.bin .shl (.imm 256 j) (.var x))
+/-- The exponent `j ≥ 1` of an immediate `2 ^ j` of 256 bits (Sonatina's `nontrivial_pow2_shift`: a multiplication or a division
+    by 1 is left alone). -/
+def shiftOf? : Operand → Option Nat
+  | .imm 256 c => (pow2? c).filter (· != 0)
+  | _ => none
+
+theorem shiftOf?_spec {o : Operand} {j : Nat} (h : shiftOf? o = some j) : ∃ c, o = .imm 256 c ∧ pow2? c = some j := by
+  unfold shiftOf? at h
+  split at h
+  · next c =>
+    refine ⟨c, rfl, ?_⟩
+    cases hp : pow2? c with
+    | none => simp [hp] at h
+    | some j' =>
+      rw [hp] at h
+      obtain rfl : j' = j := by
+        by_cases hz : (j' != 0) = true
+        · simpa [Option.filter, hz] using h
+        · simp [Option.filter, hz] at h
+      rfl
+  · cases h
+
+/-- A multiplication by `2 ^ j`, the immediate on the left first (Sonatina's `mul_pow2_rewrite`). -/
+def mulRw (a b : Operand) : Option HInst :=
+  match shiftOf? a with
+  | some j => some (.base (.bin .shl (.imm 256 j) b))
+  | none => (shiftOf? b).map fun j => .base (.bin .shl (.imm 256 j) a)
+
+/-- An EVM division by `2 ^ j`. -/
+def udivRw (a b : Operand) : Option HInst := (shiftOf? b).map fun j => .base (.bin .shr (.imm 256 j) a)
+
+/-- An EVM remainder by `2 ^ j`. -/
+def umodRw (a b : Operand) : Option HInst := (shiftOf? b).map fun j => .base (.bin .and a (.imm 256 (2 ^ j - 1)))
 
 /-- A statement `v = cmp a b`. -/
 def cmpOf? (s : HStmt) : Option (Nat × Ty × CmpOp × Operand × Operand) :=
@@ -534,8 +590,9 @@ def rewriteBin (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Option
       | none => byte0Rw D b t
     else none
   | some (_, _, .shl, .imm w b, .var t) => if w == 256 then prev.bind (shlRw b t) else none
-  | some (_, _, .mul, .var x, .imm w c) => if w == 256 then mulRw x c else none
-  | some (_, _, .mul, .imm w c, .var x) => if w == 256 then mulRw x c else none
+  | some (_, _, .mul, a, b) => mulRw a b
+  | some (_, _, .evmUdiv, a, b) => udivRw a b
+  | some (_, _, .evmUmod, a, b) => umodRw a b
   | _ => none
 
 def rewriteInst (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Option HInst :=
@@ -607,10 +664,14 @@ inductive Rw (D : List (Nat × Ty)) : Option HStmt → HStmt → HInst → Prop
       Rw D prev ⟨[(v, ty)], .base (.bin .shr (.imm 256 248) (.var x))⟩ (.base (.bin .evmByte (.imm 256 0) (.var x)))
   | eqz {prev : Option HStmt} {v x : Nat} {ty : Ty} (hd : (x, Ty.int 256) ∈ D) :
       Rw D prev ⟨[(v, ty)], .base (.cmp .eq (.var x) (.imm 256 0))⟩ (.base (.isZero (.var x)))
-  | mulR {prev : Option HStmt} {v x c j : Nat} {ty : Ty} (hj : pow2? c = some j) :
-      Rw D prev ⟨[(v, ty)], .base (.bin .mul (.var x) (.imm 256 c))⟩ (.base (.bin .shl (.imm 256 j) (.var x)))
-  | mulL {prev : Option HStmt} {v x c j : Nat} {ty : Ty} (hj : pow2? c = some j) :
-      Rw D prev ⟨[(v, ty)], .base (.bin .mul (.imm 256 c) (.var x))⟩ (.base (.bin .shl (.imm 256 j) (.var x)))
+  | mulR {prev : Option HStmt} {v c j : Nat} {xo : Operand} {ty : Ty} (hj : pow2? c = some j) :
+      Rw D prev ⟨[(v, ty)], .base (.bin .mul xo (.imm 256 c))⟩ (.base (.bin .shl (.imm 256 j) xo))
+  | mulL {prev : Option HStmt} {v c j : Nat} {xo : Operand} {ty : Ty} (hj : pow2? c = some j) :
+      Rw D prev ⟨[(v, ty)], .base (.bin .mul (.imm 256 c) xo)⟩ (.base (.bin .shl (.imm 256 j) xo))
+  | udiv {prev : Option HStmt} {v c j : Nat} {xo : Operand} {ty : Ty} (hj : pow2? c = some j) :
+      Rw D prev ⟨[(v, ty)], .base (.bin .evmUdiv xo (.imm 256 c))⟩ (.base (.bin .shr (.imm 256 j) xo))
+  | umod {prev : Option HStmt} {v c j : Nat} {xo : Operand} {ty : Ty} (hj : pow2? c = some j) :
+      Rw D prev ⟨[(v, ty)], .base (.bin .evmUmod xo (.imm 256 c))⟩ (.base (.bin .and xo (.imm 256 (2 ^ j - 1))))
 
 theorem Rw.pure {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst} (h : Rw D prev s i') : Pure i' := by
   cases h <;> first | exact Or.inl ⟨_, _, _, rfl⟩ | exact Or.inr ⟨_, rfl⟩
@@ -745,14 +806,42 @@ theorem byte0Rw_spec {D : List (Nat × Ty)} {b x : Nat} {i' : HInst} (h : byte0R
   · rw [if_neg hc] at h
     cases h
 
-theorem mulRw_spec {x c : Nat} {i' : HInst} (h : mulRw x c = some i') : ∃ j, pow2? c = some j ∧
-    i' = .base (.bin .shl (.imm 256 j) (.var x)) := by
+theorem mulRw_spec {a b : Operand} {i' : HInst} (h : mulRw a b = some i') :
+    (∃ c j, a = .imm 256 c ∧ pow2? c = some j ∧ i' = .base (.bin .shl (.imm 256 j) b)) ∨
+      ∃ c j, b = .imm 256 c ∧ pow2? c = some j ∧ i' = .base (.bin .shl (.imm 256 j) a) := by
   unfold mulRw at h
-  cases hp : pow2? c with
-  | none => simp [hp] at h
+  cases ha : shiftOf? a with
   | some j =>
-    simp only [hp, Option.map_some, Option.some.injEq] at h
-    exact ⟨j, rfl, h.symm⟩
+    simp only [ha, Option.some.injEq] at h
+    obtain ⟨c, rfl, hc⟩ := shiftOf?_spec ha
+    exact .inl ⟨c, j, rfl, hc, h.symm⟩
+  | none =>
+    cases hb : shiftOf? b with
+    | none => simp [ha, hb] at h
+    | some j =>
+      simp only [ha, hb, Option.map_some, Option.some.injEq] at h
+      obtain ⟨c, rfl, hc⟩ := shiftOf?_spec hb
+      exact .inr ⟨c, j, rfl, hc, h.symm⟩
+
+theorem udivRw_spec {a b : Operand} {i' : HInst} (h : udivRw a b = some i') :
+    ∃ c j, b = .imm 256 c ∧ pow2? c = some j ∧ i' = .base (.bin .shr (.imm 256 j) a) := by
+  unfold udivRw at h
+  cases hd : shiftOf? b with
+  | none => simp [hd] at h
+  | some j =>
+    simp only [hd, Option.map_some, Option.some.injEq] at h
+    obtain ⟨c, rfl, hc⟩ := shiftOf?_spec hd
+    exact ⟨c, j, rfl, hc, h.symm⟩
+
+theorem umodRw_spec {a b : Operand} {i' : HInst} (h : umodRw a b = some i') :
+    ∃ c j, b = .imm 256 c ∧ pow2? c = some j ∧ i' = .base (.bin .and a (.imm 256 (2 ^ j - 1))) := by
+  unfold umodRw at h
+  cases hd : shiftOf? b with
+  | none => simp [hd] at h
+  | some j =>
+    simp only [hd, Option.map_some, Option.some.injEq] at h
+    obtain ⟨c, rfl, hc⟩ := shiftOf?_spec hd
+    exact ⟨c, j, rfl, hc, h.symm⟩
 
 theorem rewriteBin_rw {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {i' : HInst}
     (h : rewriteBin D prev s = some i') : Rw D prev s i' := by
@@ -783,31 +872,18 @@ theorem rewriteBin_rw {D : List (Nat × Ty)} {prev : Option HStmt} {s : HStmt} {
         · rw [if_neg hc] at h
           cases h
     case mul =>
-      cases a <;> try (simp at h; done)
-      · next x =>
-        cases b <;> try (simp at h; done)
-        next w c =>
-          dsimp only at h
-          by_cases hc : (w == 256) = true
-          · rw [if_pos hc] at h
-            simp only [beq_iff_eq] at hc
-            subst hc
-            obtain ⟨j, hj, rfl⟩ := mulRw_spec h
-            exact .mulR hj
-          · rw [if_neg hc] at h
-            cases h
-      · next w c =>
-        cases b <;> try (simp at h; done)
-        next x =>
-          dsimp only at h
-          by_cases hc : (w == 256) = true
-          · rw [if_pos hc] at h
-            simp only [beq_iff_eq] at hc
-            subst hc
-            obtain ⟨j, hj, rfl⟩ := mulRw_spec h
-            exact .mulL hj
-          · rw [if_neg hc] at h
-            cases h
+      dsimp only at h
+      rcases mulRw_spec h with ⟨c, j, rfl, hj, rfl⟩ | ⟨c, j, rfl, hj, rfl⟩
+      · exact .mulL hj
+      · exact .mulR hj
+    case evmUdiv =>
+      dsimp only at h
+      obtain ⟨c, j, rfl, hj, rfl⟩ := udivRw_spec h
+      exact .udiv hj
+    case evmUmod =>
+      dsimp only at h
+      obtain ⟨c, j, rfl, hj, rfl⟩ := umodRw_spec h
+      exact .umod hj
     case sar =>
       cases a <;> try (simp at h; done)
       next w k =>
@@ -1068,7 +1144,7 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {prev :
     · exact hbits
     · rw [hvals]
       simp [CmpOp.eval, H.State.word, H.Val.word]
-  | @mulR prev v x c j ty hj =>
+  | mulR hj =>
     obtain ⟨hj1, hj2⟩ := pow2?_spec hj
     obtain ⟨a, y, v, ha, has, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
     simp only [H.evalOp, Option.some.injEq] at ha
@@ -1085,7 +1161,7 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {prev :
     congr 2
     rw [← hj2]
     exact mul_shl hj1 _
-  | @mulL prev v x c j ty hj =>
+  | mulL hj =>
     obtain ⟨hj1, hj2⟩ := pow2?_spec hj
     obtain ⟨a, y, v, ha, has, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
     simp only [H.evalOp, Option.some.injEq] at ha
@@ -1102,6 +1178,40 @@ theorem rewrite_ok {c : H.Ctx} {I : ExecutionEnv} {D : List (Nat × Ty)} {prev :
     congr 2
     rw [← hj2]
     exact mul_shl' hj1 _
+  | udiv hj =>
+    obtain ⟨hj1, hj2⟩ := pow2?_spec hj
+    obtain ⟨a, y, v, ha, has, hy, hys, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
+    simp only [H.evalOp, Option.some.injEq] at ha
+    subst ha
+    have hbits : y.bits = 256 := by
+      rw [binVal_L (Or.inl rfl) hys] at hv
+      by_contra hb
+      simp [hb] at hv
+    rw [binVal_L (Or.inl rfl) hys, if_pos hbits] at hv
+    have hv' := (Option.some.inj hv).symm
+    subst hv'
+    refine stepInst_bin_ok.mpr ⟨y, .int 256 _, _, hy, hys, rfl, rfl, ?_, rfl, rfl⟩
+    rw [binVal_R_of rfl (fun _ _ => rfl) hys, if_pos hbits]
+    congr 2
+    rw [← hj2]
+    exact udiv_shr hj1 _
+  | umod hj =>
+    obtain ⟨hj1, hj2⟩ := pow2?_spec hj
+    obtain ⟨y, a, v, hy, hys, ha, has, hv, rfl, rfl⟩ := stepInst_bin_ok.mp hi
+    simp only [H.evalOp, Option.some.injEq] at ha
+    subst ha
+    have hbits : y.bits = 256 := by
+      rw [binVal_R_of rfl (ptrBin_and_mask hj1) hys] at hv
+      by_contra hb
+      simp [hb] at hv
+    rw [binVal_R_of rfl (ptrBin_and_mask hj1) hys, if_pos hbits] at hv
+    have hv' := (Option.some.inj hv).symm
+    subst hv'
+    refine stepInst_bin_ok.mpr ⟨y, .int 256 _, _, hy, hys, rfl, rfl, ?_, rfl, rfl⟩
+    rw [binVal_R_of rfl (fun _ _ => rfl) hys, if_pos hbits]
+    congr 2
+    rw [← hj2]
+    exact umod_and _ _
 
 /-! ## The statements one after the other -/
 
