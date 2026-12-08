@@ -18,6 +18,9 @@ Refused: a pin whose target has a second in-edge (from another block; from insid
 that does not dominate the block of the condition; the other polarity; a condition that is another instruction than the pinned one (another
 operand); a pin on an `i256` (`≠ 0` is not `= 1`); a value compared with another that is not its cancellation (`x` and `x - 8`); an
 output that changes a statement; an input that is not strict SSA.
+
+GV-AGG: accepted, a condition pinned through a duplicate `extract_value` (`L₂` over `Gvn.pureCls`); refused, an extract at another index,
+the other polarity.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.GvnPrune.Tests
@@ -269,5 +272,40 @@ def keptOut : String := fn ["block0:
     v2.i256 = sub v0 6.i256;
     v3.i1 = gt v0 v2;
     jump block4;", b4])
+
+/-! ## A pin through `extract_value` (GV-AGG)
+
+The condition `lt v0 v6` reads `v6 = extract_value v9 1`, a duplicate of the pinned condition's `v5`: the entry `v6 ↦ v5` of `L₂` is the
+same `Gvn.pureCls` instruction (`LicmHoist.entryOkBy`). -/
+
+/-- A function over `v0.i256` and the aggregate parameter `v9.[i256; 2]`. -/
+def fnA (bs : List String) : String :=
+  "\nfunc private %f(v0.i256, v9.[i256; 2]) -> i256 {\n" ++ "\n\n".intercalate bs ++ "\n}\n"
+
+def a0 : String := "block0:
+    v5.i256 = extract_value v9 1.i256;
+    v1.i1 = lt v0 v5;
+    br v1 block1 block2;"
+def aggPinIn (k : String) : String := fnA [a0, b1, "block2:
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v3.i1 = lt v0 v6;
+    br v3 block3 block4;", b3, b4]
+def aggPinOut (k : String) : String := fnA [a0, b1, "block2:
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v3.i1 = lt v0 v6;
+    jump block4;", b4]
+
+#guard blocks (aggPinIn "1") == some [0, 1, 2, 3, 4]
+#guard match read (aggPinIn "1") with
+  | .ok f => f.blocks.any fun b => b.body.any fun s => s.inst == .extractConst (.var 9) 1
+  | .error _ => false
+#guard accepts (aggPinIn "1") (aggPinOut "1")
+-- another index: `v6` is another value, the condition is not pinned
+#guard rejects "no `i1` of its instruction is pinned" (aggPinIn "0") (aggPinOut "0")
+-- the other polarity
+#guard rejects "no `i1` of its instruction is pinned" (aggPinIn "1") (fnA [a0, b1, "block2:
+    v6.i256 = extract_value v9 1.i256;
+    v3.i1 = lt v0 v6;
+    jump block3;", b3])
 
 end Fe.Sonatina.Stage3.Place.GvnPrune.Tests
