@@ -247,16 +247,48 @@ theorem agree_bswap (hext : st.Ext st₁)  (a : Operand)
   repeat' split
   all_goals simp_all [IRes.rebase]
 
+theorem agree_keccakWords (hext : st.Ext st₁) (ws : List Operand)
+    (hv : ∀ o ∈ ws, ∀ v, evalOp e o = some v → v.Valid st.blocks.size)
+    (hag : ∀ o ∈ ws, evalOp e₁ o = evalOp e o)
+    : stepInst c I e₁ st₁ (.base (.keccakWords ws)) = (stepInst c I e st (.base (.keccakWords ws))).rebase st₁ := by
+  have key : ∀ ws : List Operand, (∀ o ∈ ws, ∀ v, evalOp e o = some v → v.Valid st.blocks.size) →
+      (∀ o ∈ ws, evalOp e₁ o = evalOp e o) → ws.mapM (evalOp e₁) = ws.mapM (evalOp e) ∧
+        ∀ vs, ws.mapM (evalOp e) = some vs → vs.map st₁.uword = vs.map st.uword := by
+    intro ws
+    induction ws with
+    | nil => simp
+    | cons o ws ih =>
+      intro hv hag
+      obtain ⟨h1, h2⟩ := ih (fun o' ho' => hv o' (List.mem_cons_of_mem _ ho'))
+        (fun o' ho' => hag o' (List.mem_cons_of_mem _ ho'))
+      refine ⟨by simp only [List.mapM_cons, hag o (List.mem_cons_self ..), h1], fun vs hvs => ?_⟩
+      cases ho : evalOp e o with
+      | none => simp [List.mapM_cons, ho] at hvs
+      | some v =>
+        cases hr : ws.mapM (evalOp e) with
+        | none => simp [List.mapM_cons, ho, hr] at hvs
+        | some vs' =>
+          simp only [List.mapM_cons, ho, hr, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+            Option.some.injEq] at hvs
+          subst hvs
+          simp only [List.map_cons, h2 vs' hr, State.uword, word_stable hext rfl (hv o (List.mem_cons_self ..) v ho)]
+  obtain ⟨h1, h2⟩ := key ws hv hag
+  unfold stepInst
+  simp only [h1]
+  split
+  · next vs hvs => split <;> simp [IRes.rebase, h2 vs hvs]
+  · rfl
+
 end arms
 
 /-- The instructions that read their operands only through their values and words and change no
     state: integer and pointer arithmetic, comparisons, casts, `select`, `black_box`,
-    `trunc_nuw`, `evm_udivo`/`evm_sdivo` and `bswap`.  (`evm_*` operations, memory, allocation and calls
-    are not.) -/
+    `trunc_nuw`, `evm_udivo`/`evm_sdivo`, `bswap` and `evm_keccak256_words`.  (`evm_*` operations, memory,
+    allocation and calls are not.) -/
 def HInst.Pure : HInst → Prop
   | .base (.bin ..) | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _)
   | .base (.clz _) | .base (.ctz _) | .base (.ovf ..) | .base (.sat ..) | .base (.cast ..)
-  | .base (.select ..) | .base (.blackBox _) | .truncNuw .. | .divOvf .. | .bswap _ => True
+  | .base (.select ..) | .base (.blackBox _) | .base (.keccakWords _) | .truncNuw .. | .divOvf .. | .bswap _ => True
   | _ => False
 
 /-- A pure instruction run at two states of one run, `st.Ext st₁`, on environments that agree on its
@@ -293,7 +325,7 @@ theorem stepInst_pure_agree {c : Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st�
     | blackBox a => exact agree_blackBox hext  a (fun v h => hv a (by simp [HInst.args, HInst.skel, Inst.args]) v h) (hag a (by simp [HInst.args, HInst.skel, Inst.args]))
     | insertValue a i v => exact hp.elim
     | extractValue a i => exact hp.elim
-    | keccakWords ws => exact hp.elim
+    | keccakWords ws => exact agree_keccakWords hext ws (fun o ho v h => hv o (by simpa [HInst.args, HInst.skel, Inst.args] using ho) v h) (fun o ho => hag o (by simpa [HInst.args, HInst.skel, Inst.args] using ho))
     | call g args => exact hp.elim
   | gep baseTy base idxs => exact hp.elim
   | mloadBytes a l => exact hp.elim

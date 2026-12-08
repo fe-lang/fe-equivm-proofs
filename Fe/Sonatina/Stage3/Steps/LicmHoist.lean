@@ -18,16 +18,16 @@ existing pieces, in the direction a pass needs (the output refines the input), a
   the copy it reads is not in scope there, and `hPre g1` refuses it.
 * **Hop 1, `AddFresh`** (`Cfg/AddFresh.lean`, `addFresh_sim`): `g1` refines `g` when the added statements are fresh and `Pure`
   (no call, and every step of them gives values and keeps the state).  AddFresh's docstring: "It MAY be stuck: a stuck statement
-  has no step, so `g` has no run from there and nothing needs matching."  `gep`, `sym_addr` and `is_zero` end in values or are
-  stuck (`stepInst_pure_cases`), so each is `Pure` (`pure_of_pureInst`); `AddFresh.freshInst` (`agg.make`, `extract_value`)
+  has no step, so `g` has no run from there and nothing needs matching."  `gep`, `sym_addr` and the `pureOne` instructions but
+  `trunc_nuw` end in values or are stuck, never `ub` (`stepInst_pure_cases`), so each is `Pure` (`pure_of_pureInst`); `AddFresh.freshInst` (`agg.make`, `extract_value`)
   is not touched, and `AddOk` is built directly (`hoistAdd_ok`).
 * **Hop 2, `AliasGen`** with a `DefFacts.DefSpec` client, as `CastAlias` and `SccpAlias` do it: the entries `w ↦ .var v` are
   located at the definition of `w` in `g1`, and `mapFunc L g1` replaces the uses of `w` by `v`.  The client's fact is
   `DefPoint (hoistSpec c g1) ∧ EnvFits ∧ DefPoint (Gvn.pureSpec c)`: wherever the result of a hoistable statement is in scope it is
-  the statement's value `hoistVal` *at the current environment* (for the `is_zero` of an `i256` variable, `pureVal` at the run's
+  the statement's value `hoistVal` *at the current environment* (for any other `pureOne` statement, `pureVal` at the run's
   state), which is what makes the move independent of the loop: the copy and the old statement give the same value, because the
   value reads the environment at the operands only (and a state they keep) and `AliasPoint` makes the operands of the old
-  statement read the same through the aliases.  The hop is at `Rel.eqSubV` (`FuncSimV`), see the `is_zero` of an `i256` variable below.
+  statement read the same through the aliases.  The hop is at `Rel.eqSubV` (`FuncSimV`), see the state-reading statements below.
 
 **What `hoistVal` is a function of.**  The environment alone, never the state, for the three classes (`classOk`):
 * `gep (.ptr _) (var b) idxs` with ALL indices immediates: the base `.ptr blk o` gives `.ptr blk ((o + off) % 2 ^ 256)`, `.int _ n`
@@ -37,17 +37,18 @@ existing pieces, in the direction a pass needs (the output refines the input), a
 * `is_zero (var x)` when `x` is declared `.int n`, `n < 256`: by `EnvFits` its value is an integer, whose word is its number.
   At `i256` a variable may hold a pointer, whose word is state dependent: that `is_zero` is the other kind below.
 
-**The `is_zero` of an `i256` variable** (`wideZero`) reads the state: a pointer's word is the address of its block plus the offset.  It
-is the same at every later state of a run whose environment is valid (`State.Ext.word`: an existing block keeps its address), which
-is `Gvn.pureSpec`'s `stab`; so the definition fact of `pureSpec` is carried at the run's state, and the copy in the preheader and the
+**The other `pureOne` statements** (`entryOkW`: the `is_zero` of an `i256` variable, a binary operation, a comparison, a cast,
+`evm_keccak256_words`, ...) may read the state: a pointer's word is the address of its block plus the offset.  Their value is the same
+at every later state of a run whose environment is valid (`State.Ext.word`: an existing block keeps its address), which is
+`Gvn.pureSpec`'s `stab`; so the definition fact of `pureSpec` is carried at the run's state, and the copy in the preheader and the
 old statement in the loop give the same value.  The valid environments are what `Rel.eqSubV` carries (`AliasGen.ClientV`).  At
 `Rel.eqSub` the hoist would be false: a pointer argument `.ptr 0 0` at a state with no block has the word 0; the loop then
 allocates block 0 at an address `a ≥ 1`, and the `is_zero` in the loop gives 0 where the copy in the preheader gave 1.
 
-**The check** (`hoistCheck g ms`): the fresh ids are distinct and not among `g`'s ids; each copy is of the three classes (so
-`Pure`); `g1` is in strict SSA form (`hPre`: this is where the operands of each copy are required to be available at the end of
+**The check** (`hoistCheck g ms`): the fresh ids are distinct and not among `g`'s ids; each copy is a `pureInst` (so `Pure`);
+`g1` is in strict SSA form (`hPre`: this is where the operands of each copy are required to be available at the end of
 its block, and gives that each moved id is defined by exactly one statement); each move is well formed in `g1` (`entryOk`): the
-statement of `w` has one result, is of the three classes, the copy defines `v` alone, at the same type, with the same operands
+statement of `w` has one result, is of the three classes or `pureOne`, the copy defines `v` alone, at the same type, with the same operands
 read through the aliases, and `v` is in scope at the statement of `w` (`useOk`: the block of the copy dominates the old place).
 No hypothesis on loops, calldata or the context.
 -/
@@ -186,32 +187,22 @@ theorem hoistVal_agree {c : H.Ctx} {e e' : HEnv} {D : List (Nat × Ty)} {i : HIn
 
 /-! ## Purity -/
 
-/-- The instructions an added statement may be: `gep`, `sym_addr` and `is_zero`, which end in values or are stuck
-    (`stepInst_pure_cases`). -/
+/-- The instructions an added statement may be: `gep`, `sym_addr` and the `pureOne` instructions but `trunc_nuw` (which is `ub`
+    on a value that does not fit), which end in values or are stuck, never `ub` (`stepInst_pure_cases`). -/
 def pureInst : HInst → Bool
-  | .gep .. => true
-  | .base (.symAddr _) => true
-  | .base (.isZero _) => true
+  | .gep .. | .base (.symAddr _) | .base (.bin ..) | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _)
+  | .base (.sat ..) | .base (.cast ..) | .base (.select ..) | .base (.blackBox _) | .base (.keccakWords _) | .bswap _ => true
   | _ => false
-
-theorem pureInst_cases {i : HInst} (h : pureInst i = true) :
-    (∃ ty b idxs, i = .gep ty b idxs) ∨ (∃ s, i = .base (.symAddr s)) ∨ ∃ a, i = .base (.isZero a) := by
-  unfold pureInst at h
-  split at h
-  · exact .inl ⟨_, _, _, rfl⟩
-  · exact .inr (.inl ⟨_, rfl⟩)
-  · exact .inr (.inr ⟨_, rfl⟩)
-  · cases h
 
 theorem stepInst_pure_cases {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {i : HInst}
     (h : pureInst i = true) {r : H.IRes} (hr : H.stepInst c I e st i = r) :
     (∃ vs, r = .ok vs st) ∨ ∃ w, r = .stuck w := by
-  rcases pureInst_cases h with ⟨ty, b, idxs, rfl⟩ | ⟨s, rfl⟩ | ⟨a, rfl⟩ <;> simp only [H.stepInst] at hr <;>
-    repeat' split at hr
+  unfold pureInst at h
+  split at h <;> (try cases h) <;> simp only [H.stepInst] at hr <;> repeat' split at hr
   all_goals first | exact .inl ⟨_, hr.symm⟩ | exact .inr ⟨_, hr.symm⟩
 
-/-- A statement of the three classes is `Pure` (`AddFresh.Pure`): it is no call, and every step of it gives values and keeps
-    the state. -/
+/-- A statement of a `pureInst` instruction is `Pure` (`AddFresh.Pure`): it is no call, and every step of it gives values and
+    keeps the state. -/
 theorem pure_of_pureInst {c : H.Ctx} {I : ExecutionEnv} {s : HStmt} (h : pureInst s.inst = true) :
     AddFresh.Pure c I s := by
   refine ⟨fun g as hc => by rw [hc] at h; simp [pureInst] at h, ?_⟩
@@ -270,19 +261,6 @@ def hoistSpec (c : H.Ctx) (g : HFunc) : DefSpec c where
   agree {s e e' _} h hn := hoistVal_agree (hoistSupp_spec h).2 hn
   stab _ _ _ := rfl
 
-/-! ## The `is_zero` of an `i256` variable -/
-
-/-- `is_zero (var x)` with `x` declared `i256`: the variable may hold a pointer, so the value reads the state (`pureVal`). -/
-def wideZero (D : List (Nat × Ty)) : HInst → Bool
-  | .base (.isZero (.var x)) => decide (D.lookup x = some (.int 256))
-  | _ => false
-
-theorem wideZero_pureOne {D : List (Nat × Ty)} {i : HInst} (h : wideZero D i = true) : pureOne i = true := by
-  unfold wideZero at h
-  split at h
-  · rfl
-  · cases h
-
 /-! ## The moves -/
 
 /-- One hoisted statement: the statement of `g` that defines `w` is copied, defining the fresh id `v`, to the end of the body of
@@ -331,8 +309,8 @@ def entryOkBy (cls : HInst → Bool) (g : HFunc) (L : List (Nat × Operand)) (w 
 /-- `entryOkBy` for the three classes. -/
 def entryOk (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy (classOk (Cfg.declsOf g)) g L w v
 
-/-- `entryOkBy` for the `is_zero` of an `i256` variable. -/
-def entryOkW (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy (wideZero (Cfg.declsOf g)) g L w v
+/-- `entryOkBy` for the `pureOne` statements, whose value may read the state (an operand that holds a pointer: `pureVal`). -/
+def entryOkW (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy pureOne g L w v
 
 /-- The aliases `L` of `g` replace a value by a value of the same instruction, in scope where it is defined: `g` is in strict SSA
     form and every entry is `w ↦ var v` with `entryOk` or `entryOkW`.  The check of the alias half of a hoist (`hoistCheck`) and of `gvn`. -/
@@ -358,7 +336,7 @@ def whyHoist (g : HFunc) (ms : List Move) : Option String :=
   else if ms.any (fun m => (copyOf g L m).isNone) then
     some "a moved id is defined by no statement, or by one with not exactly one result"
   else if ms.any (fun m => !(copyOf g L m).all fun s => pureInst s.inst) then
-    some "a moved statement is not a gep, a sym_addr or an is_zero"
+    some "a moved statement is not a gep, a sym_addr, or a pure statement of one value other than a trunc_nuw"
   else if !hPre g1 then some "the function with the copies added is not in strict SSA form"
   else ms.findSome? fun m =>
     match locate g1 m.w with
@@ -366,11 +344,11 @@ def whyHoist (g : HFunc) (ms : List Move) : Option String :=
     | some (b, k, sw) =>
       match sw.dsts with
       | [(_, ty)] =>
-        if !(classOk (Cfg.declsOf g1) sw.inst || wideZero (Cfg.declsOf g1) sw.inst) then
-          some "a moved statement is not a gep of a variable base with immediate indices, a sym_addr, or an is_zero of a variable declared an integer"
+        if !(classOk (Cfg.declsOf g1) sw.inst || pureOne sw.inst) then
+          some "a moved statement is not a gep of a variable base with immediate indices, a sym_addr, or a pure statement of one value"
         else if !g1.blocks.any (fun b' => b'.body.any fun sv =>
             decide (sv.dsts = [(m.v, ty)]) && decide (sv.inst = sw.inst.mapOps (aliasOp L)) &&
-              (classOk (Cfg.declsOf g1) sv.inst || wideZero (Cfg.declsOf g1) sv.inst)) then
+              (classOk (Cfg.declsOf g1) sv.inst || pureOne sv.inst)) then
           some "a copy is not in the function"
         else if !useOk (Steps.defsOf g1.skel) g1.dom b k (.var m.v) then
           some "a copy does not dominate the statement it replaces"
@@ -388,8 +366,8 @@ def EntryWfBy (cls : HInst → Bool) (g1 : HFunc) (L : List (Nat × Operand)) (w
 /-- `EntryWfBy` for the three classes, as `entryOk` reads it. -/
 def EntryWf (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop := EntryWfBy (classOk (Cfg.declsOf g1)) g1 L w v
 
-/-- `EntryWfBy` for the `is_zero` of an `i256` variable, as `entryOkW` reads it. -/
-def EntryWfW (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop := EntryWfBy (wideZero (Cfg.declsOf g1)) g1 L w v
+/-- `EntryWfBy` for the `pureOne` statements, as `entryOkW` reads it. -/
+def EntryWfW (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop := EntryWfBy pureOne g1 L w v
 
 theorem entryWfBy_of_entryOkBy {cls : HInst → Bool} {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)}
     {w v : Nat} (h : entryOkBy cls g1 L w v = true) : EntryWfBy cls g1 L w v := by
@@ -423,7 +401,7 @@ theorem EntryWfBy.defLocated {cls : HInst → Bool} {g1 : HFunc} {L : List (Nat 
   obtain ⟨b, k, blk, sw, -, -, -, -, _, hb, hs, hd, -, hdom, -⟩ := h
   exact ⟨b, k, blk, sw, hb, hs, by simp [hd], fun x hx => by cases hx; exact hdom⟩
 
-/-- Each entry of `L` is `w ↦ var v` with `v` well formed in `g1`, for the three classes or for the `is_zero` of an `i256` variable. -/
+/-- Each entry of `L` is `w ↦ var v` with `v` well formed in `g1`, for the three classes or for the `pureOne` statements. -/
 def AliasWf (g1 : HFunc) (L : List (Nat × Operand)) : Prop :=
   ∀ w o, L.lookup w = some o → ∃ v, o = .var v ∧ (EntryWf g1 L w v ∨ EntryWfW g1 L w v)
 
@@ -479,8 +457,8 @@ theorem hid_entry (hP : hPre g1 = true) (hC : AliasGen.Covered g1 L) {w v : Nat}
   have hwe : w' = wv := Option.some.inj hval'
   exact ⟨wv, by simp [hvals, hwe], hev⟩
 
-/-- A statement that gives values and defines `w`, of an entry `w ↦ var v` well formed for the `is_zero` of an `i256` variable, gives
-    `v`'s value: `v` is in scope there, its statement is `is_zero` of the same operands (read through the aliases), and the
+/-- A statement that gives values and defines `w`, of an entry `w ↦ var v` well formed for the `pureOne` statements, gives `v`'s
+    value: `v` is in scope there, its statement is the same instruction of the same operands (read through the aliases), and the
     definition fact of `pureSpec` says `v` holds `pureVal` of it at the state the statement runs in. -/
 theorem hid_entryW (hP : hPre g1 = true) (hC : AliasGen.Covered g1 L) {w v : Nat} (hE : EntryWfW g1 L w v) {b k : Nat}
     {blk : HBlock} {s : HStmt} (hb : g1.block? b = some blk) (hr : (g1.dom.reach.find? b).isSome = true)
@@ -493,8 +471,8 @@ theorem hid_entryW (hP : hPre g1 = true) (hC : AliasGen.Covered g1 L) {w v : Nat
     cases j with
     | zero => rfl
     | succ j => simp [hdw] at hj
-  have hsuppv : (pureSpec c).supp sv = true := by simp [pureSpec, pureSupp, hdv, wideZero_pureOne hcv]
-  have hsuppw : (pureSpec c).supp s = true := by simp [pureSpec, pureSupp, hdw, wideZero_pureOne hcw]
+  have hsuppv : (pureSpec c).supp sv = true := by simp [pureSpec, pureSupp, hdv, hcv]
+  have hsuppw : (pureSpec c).supp s = true := by simp [pureSpec, pureSupp, hdw, hcw]
   obtain ⟨-, wv, hev, hval⟩ := hd bv kv blkv sv hbv hsv hsuppv v (by simp [hdv]) hdom
   obtain ⟨w', hw', hvals⟩ := (pureSpec c).run hsuppw trivial hst
   have hag := AliasGen.stmt_agree hP hC hb hr hs hα
@@ -530,7 +508,7 @@ theorem hid_call (hP : hPre g1 = true) (hW : AliasWf g1 L) {b k : Nat} {blk : HB
   rcases hE with ⟨bw, kw, blkw, sw, -, -, -, -, _, hbw, hsw, hdw, hcw, -⟩ | ⟨bw, kw, blkw, sw, -, -, -, -, _, hbw, hsw, hdw, hcw, -⟩ <;>
   · obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbw hsw (by simp [hdw]) hb hs hvm
     rw [hsi] at hcw
-    simp [classOk, wideZero] at hcw
+    simp [classOk, pureOne] at hcw
 
 theorem hoistSpec_not_call {s : HStmt} {f : String} {as : List Operand} (hsi : s.inst = .base (.call f as))
     (h : (hoistSpec c g1).supp s = true) : False := by
@@ -539,7 +517,7 @@ theorem hoistSpec_not_call {s : HStmt} {f : String} {as : List Operand} (hsi : s
   simp [classOk] at this
 
 /-- The definitions of the hoistable statements (`hoistSpec`, at every state: `hoistVal` reads none), the declared types, and the
-    definitions of the `pureOne` statements at the run's state (`pureSpec`, for the `is_zero` of an `i256` variable), along a run: the
+    definitions of the `pureOne` statements at the run's state (`pureSpec`, for the statements whose value may read the state), along a run: the
     client of the aliases at `SimInv.eqSubV`.  Through a statement or a call the state-reading fact moves to the new state first
     (`DefFacts.defPoint_stab`, with `EnvValid` of the environment before it), then past the statement. -/
 def client (hP : hPre g1 = true) (hW : AliasWf g1 L) : AliasGen.ClientV g1 L c I (AliasGen.SimInv.eqSubV c I) where
@@ -576,7 +554,7 @@ theorem aliasSimV (hP : hPre g1 = true) (hW : AliasWf g1 L) (c : H.Ctx) (I : Exe
 
 /-- The aliases `aliasesOk` accepts: the uses of each aliased id replaced by the alias, at `Rel.eqSubV`: the same behaviour, for the
     calls that keep pointers valid, with no hypothesis on the context.  The value of each of the three classes is a function of the
-    environment (`hoistVal`), that of the `is_zero` of an `i256` variable of the environment and the state (`pureVal`), and the same at
+    environment (`hoistVal`), that of another `pureOne` statement of the environment and the state (`pureVal`), and the same at
     every later state of a run whose environment is valid.  This is the alias half of a hoist (`hoistAliasSim`). -/
 theorem aliasSim_of_aliasesOk {g : HFunc} {L : List (Nat × Operand)} (h : aliasesOk g L = true) (c : H.Ctx)
     (I : ExecutionEnv) : FuncSimV c I (mapFunc L g) g :=
