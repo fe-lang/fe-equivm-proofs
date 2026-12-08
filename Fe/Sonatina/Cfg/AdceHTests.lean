@@ -426,6 +426,8 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard accepts [] (scalarPre "v2.i256, v3.i1 = evm_udivo v0 v1;") scalarPost
 #guard accepts [] (scalarPre "v2.i8, v3.i1 = evm_sdivo v8 v8;") scalarPost
 #guard accepts [] (scalarPre "v2.i8 = add v8 v8;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = bswap v0;") scalarPost
+#guard accepts [] (scalarPre "v2.i8 = bswap v8;") scalarPost
 
 /- Rejected: a generic division is stuck in H; operands of two widths, or a result declared at
    another width, are stuck at the binding; `evm_exp` computes a word, which does not fit an `i8`;
@@ -437,9 +439,96 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard rejects "a comparison whose operands" [] (scalarPre "v2.i1 = lt v0 v8;") scalarPost
 #guard rejects "a comparison whose operands" [] (scalarPre "v2.i256 = lt v0 v1;") scalarPost
 #guard rejects "a unary operation" [] (scalarPre "v2.i8 = not v0;") scalarPost
+#guard rejects "a unary operation" [] (scalarPre "v2.i8 = bswap v0;") scalarPost
 #guard rejects "a cast of an operand" [] (scalarPre "v2.i8 = zext v8 i256;") scalarPost
 #guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i256, v3.i1 = evm_udivo v0 v8;") scalarPost
 #guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i8, v3.i1 = evm_udivo v0 v1;") scalarPost
+
+/-! ## The statements of objects (E1, `s4/passes/E1-LIST.md`)
+
+`obj.proj` and `obj.index` compute an address (an index out of an array's bounds too: a word, no `ub`), `obj.load`
+reads (`ub` out of range or at an unwritten cell, excused). -/
+
+def objTypes : List String := ["type @s = {i256, i64};"]
+
+def objPre (stmts : String) : String := "
+func private %f(v0.objref<@s>, v1.objref<[i64; 4]>, v2.i256, v8.i8) -> i256 {
+    block0:
+        @STMTS@
+        v15.i256 = call %g;
+        return v15;
+}
+".replace "@STMTS@" stmts
+
+def objPost : String := "
+func private %f(v0.objref<@s>, v1.objref<[i64; 4]>, v2.i256, v8.i8) -> i256 {
+    block0:
+        v15.i256 = call %g;
+        return v15;
+}
+"
+
+#guard accepts objTypes (objPre "v3.objref<i64> = obj.proj v0 1.i64;") objPost
+#guard accepts objTypes (objPre "v3.objref<i64> = obj.index v1 v2;") objPost
+#guard accepts objTypes (objPre "v3.@s = obj.load v0;") objPost
+#guard accepts objTypes (objPre "v3.objref<i256> = obj.proj v0 0.i64;\n        v4.i256 = obj.load v3;") objPost
+
+/- Rejected: a variable index through a struct (`gepOffset` reads a field from it: stuck past the last one), a result
+   declared at a type no address fits, a load declared at another type than the object's. -/
+#guard rejects "an obj.proj of a base" objTypes (objPre "v3.objref<i64> = obj.proj v0 v2;") objPost
+#guard rejects "an obj.index of a base" objTypes (objPre "v3.i8 = obj.index v1 v2;") objPost
+#guard rejects "an obj.load of a reference" objTypes (objPre "v3.i64 = obj.load v0;") objPost
+
+/-! ## The statements of enums (E1)
+
+A value declared at an enum is a variant of it: `enum.tag`, `enum.is_variant` and `enum.extract` (`ub` at another
+variant) read its parts, `enum.make` builds one; `enum.proj` computes an address; `enum.get_tag` and
+`enum.assert_variant_ref` read the object's tag (`ub` where it is unreadable or another variant's). -/
+
+def enumTypes : List String := ["type @e = enum {\n#a(i256),\n#b,\n};"]
+
+def enumPre (stmts : String) : String := "
+func private %f(v5.@e, v6.objref<@e>, v2.i256) -> i256 {
+    block0:
+        @STMTS@
+        v15.i256 = call %g;
+        return v15;
+}
+".replace "@STMTS@" stmts
+
+def enumPost : String := "
+func private %f(v5.@e, v6.objref<@e>, v2.i256) -> i256 {
+    block0:
+        v15.i256 = call %g;
+        return v15;
+}
+"
+
+#guard accepts enumTypes (enumPre "v3.@e = enum.make @e #a v2;") enumPost
+#guard accepts enumTypes (enumPre "v3.@e = enum.make @e #b;") enumPost
+#guard accepts enumTypes (enumPre "v3.enumtag(@e) = enum.tag v5;") enumPost
+#guard accepts enumTypes (enumPre "v3.i1 = enum.is_variant v5 #b;") enumPost
+#guard accepts enumTypes (enumPre "v3.i256 = enum.extract v5 #a 0.i256;") enumPost
+#guard accepts enumTypes (enumPre "v3.objref<i256> = enum.proj v6 #a 0.i256;") enumPost
+#guard accepts enumTypes (enumPre "v3.objref<@e> = enum.assert_variant_ref v6 #a;") enumPost
+#guard accepts enumTypes (enumPre "v3.enumtag(@e) = enum.get_tag v6;") enumPost
+
+/- Rejected: a field that does not fit the variant's, results declared at types the values do not fit, a field the
+   variant lacks (`enum.extract` is stuck there). -/
+#guard rejects "an enum.make of a variant" enumTypes (enumPre "v3.@e = enum.make @e #a 5.i8;") enumPost
+#guard rejects "an enum.tag of a value" enumTypes (enumPre "v3.i8 = enum.tag v5;") enumPost
+#guard rejects "an enum.is_variant of a value" enumTypes (enumPre "v3.i8 = enum.is_variant v5 #b;") enumPost
+#guard rejects "an enum.extract of a value" enumTypes (enumPre "v3.i256 = enum.extract v5 #a 1.i256;") enumPost
+#guard rejects "an enum.proj of a reference" enumTypes (enumPre "v3.i8 = enum.proj v6 #a 0.i256;") enumPost
+#guard rejects "an enum.assert_variant_ref of an enum" enumTypes
+  (enumPre "v3.i8 = enum.assert_variant_ref v6 #a;") enumPost
+#guard rejects "an enum.get_tag of an enum" enumTypes (enumPre "v3.i256 = enum.get_tag v6;") enumPost
+
+/- `agg.make` of a struct with an enum field: a type of values, not of H (E1). -/
+def enumAggTypes : List String := enumTypes ++ ["type @t = {@e, i256};"]
+
+#guard accepts enumAggTypes (enumPre "v3.@t = agg.make @t v5 v2;") enumPost
+#guard rejects "an agg.make whose type" enumAggTypes (enumPre "v3.@t = agg.make @t v2 v2;") enumPost
 
 /-! ## EVM reads (`s3/adce2`)
 

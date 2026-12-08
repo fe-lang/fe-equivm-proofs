@@ -63,10 +63,10 @@ theorem FuncSim.trans_inj_eq {c : H.Ctx} {I : ExecutionEnv}
   · exact .inl hx
   · exact hog
 
-/-- A dead `alloca` or `evm_malloc`. -/
+/-- A dead `alloca`, `evm_malloc` or `obj.alloc`. -/
 def isDeadAlloc (ids : List Nat) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
-  | [(d, _)], .base (.alloca _) | [(d, _)], .base (.malloc _) => !ids.contains d
+  | [(d, _)], .base (.alloca _) | [(d, _)], .base (.malloc _) | [(d, _)], .objAlloc _ => !ids.contains d
   | _, _ => false
 
 /-- The function after the dead statements and phis other than dead `alloca`s are removed, from the

@@ -101,7 +101,7 @@ def collapseStep? (g f' : HFunc) : Option HFunc :=
 
 def isAllocStmt (s : HStmt) : Bool :=
   match s.inst with
-  | .base (.alloca _) | .base (.malloc _) => true
+  | .base (.alloca _) | .base (.malloc _) | .objAlloc _ => true
   | _ => false
 
 /-- The statements of `g`'s block, each with whether it is a candidate for removal: the output's block

@@ -14,10 +14,11 @@ are in `ModOptTests.lean`.
 |---|---|---|---|
 | `aggregate_combine` | `aggregate_combine` | `AggAlias` | an `extract_value` of an `agg.make` is the field |
 | `aggregate_scalarize` | `aggregate_scalarize` | `AggSplit` or `AdceNorm` | an aggregate phi split into field phis |
-| `branch_canonicalize` | `branch_canonicalize` | `BrCanon` | `ne` to `eq`, the targets swapped |
+| `branch_canonicalize` | `branch_canonicalize` | `BrCanon`, else `BrCanonX` | `ne` to `eq`, the targets swapped; `is_zero (eq x 0)` to `is_zero x` |
 | `load_store` | `load_store` | `LoadStore` | a load of the value just stored |
 | `range_branch_simplify` | `range_branch_simplify` | `BranchPrune` (ranges) | a branch on `lt (and x 255) 256` |
 | `sccp` | `sccp_fold` | `GepFold` or `SccpAlias` | `add 1 2` folded |
+| `cfg_cleanup`, `sccp` | `cfg_cleanup` | `Merge` or `TrivPhi`, else `CleanupX` | a forwarding block whose phi nothing uses removed |
 | `scalar_canonicalize` | `scalar_canonicalize` | `ScalarCanon` | `and (shr 56 x) 255` to `evm_byte 24 x` |
 | `gvn` | `gvn_rewrite` | `Gvn` | a second identical `gep` removed |
 | `licm` | `licm` | `LicmP` | a `gep` hoisted into a created preheader |
@@ -149,6 +150,60 @@ func private %main(v0.i256, v1.i256) -> i256 {
 "
 
 #eval pair "branch_canonicalize" "branch_canonicalize" "" neEq neEqP (sub neEqP "br v3 block2 block1" "br v3 block1 block2")
+
+-- `BrCanonX`, the fallback (`brCanonXAs`): `eq x 0` read through `is_zero`, which `BrCanon` refuses
+def isZeroEq (body term : String) : String := ("
+func private %main(v0.i256) -> i256 {
+    block0:
+@B@
+        @R@;
+
+    block1:
+        return 1.i256;
+
+    block2:
+        return 2.i256;
+}
+".replace "@B@" body).replace "@R@" term
+
+#eval pair "branch_canonicalize" "branch_canonicalize" ""
+  (isZeroEq "        v1.i1 = eq v0 0.i256;\n        v2.i1 = is_zero v1;" "br v2 block1 block2")
+  (isZeroEq "        v3.i1 = is_zero v0;" "br v3 block2 block1") (isZeroEq "        v3.i1 = is_zero v0;" "br v3 block1 block2")
+
+/-! ## The block cleanup's fallback (`cleanupXAs`): a pair `Merge` refuses -/
+
+def deadHop : String := "
+func private %main(v0.i1, v1.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        jump block2;
+
+    block2:
+        v2.i256 = phi (v1 block0) (5.i256 block1);
+        jump block3;
+
+    block3:
+        return v1;
+}
+"
+
+def deadHopOut : String := "
+func private %main(v0.i1, v1.i256) -> i256 {
+    block0:
+        br v0 block1 block3;
+
+    block1:
+        jump block3;
+
+    block3:
+        return v1;
+}
+"
+
+#eval pair "cfg_cleanup" "cfg_cleanup" "" deadHop deadHopOut (sub deadHopOut "return v1;" "return 5.i256;")
+#eval pair "sccp" "cfg_cleanup" "" deadHop deadHopOut (sub deadHopOut "return v1;" "return 5.i256;")
 
 def rangeIn : String := "
 func private %main() -> i256 {
