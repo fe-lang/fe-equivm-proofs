@@ -3,6 +3,7 @@ import Fe.Sonatina.Stage3.Steps.StoInt
 import Fe.Sonatina.Stage3.Steps.LsFacts
 import Fe.Sonatina.Stage3.Steps.LsCoverSim
 import Fe.Sonatina.Stage3.Steps.AliasGenV
+import Fe.Sonatina.Stage3.Steps.StoOwner
 
 /-!
 # Storage loads forwarded: the proof (`load_store`, E2, E3 and the store variant)
@@ -22,7 +23,8 @@ A fact a store makes (`stores = true`) holds by `store_holds`: the stored value 
 a load of the slot reads back the word stored, which needs the code owner's account to exist (`Fe.EVM.storeWord` drops the write
 otherwise).  The client (`client`) is stated for any `SimInv` whose invariant gives valid environments and whose states advance
 by `State.Ext`, given that read-back (`hself`) when stores make facts: that hypothesis is the one place the store variant needs
-the code owner's account.  `fwdSim` is the client at `SimInv.eqSubV` with facts from loads only, where `hself` is vacuous.
+the code owner's account.  `fwdSim` is the client at `SimInv.eqSubVO` (`StoOwner`), whose invariant has the account, so a
+simulation at `Rel.eqSubVO` (`FuncSimVO`), with facts from stores or not.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoFwd
@@ -100,7 +102,7 @@ theorem evmH_quiet {I : ExecutionEnv} {st : H.State} {op : EvmOp} {args : List O
       unfold H.evmH
       rw [ite_eq_left hne]
       exact trivial
-  · apply evmH_keeps
+  · apply StoWorld.evmH_keeps
     simp only [quiet, Bool.or_eq_true, beq_iff_eq] at hq
     cases op <;> simp_all [StoDead.memEvm]
 
@@ -475,11 +477,13 @@ def client (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.s
     rw [EntryHint.hintOk_entry (hintOk_claims hR) hhead] at hφ
     cases hφ
 
-/-- The aliases `L` of forwarded storage loads, from facts made by loads, are a refinement at the relation that carries pointer
-    validity. -/
-theorem fwdSim (hP : hPre f = true) (hR : hintOk false f R = true) (hW : FwdWf false f R L) : FuncSimV c I (mapFunc L f) f :=
-  aliasSimV_gen hP hW.1.located (hW.1.covered hP)
-    (client (SimInv.eqSubV c I) (fun h => h.1) id (fun h => by cases h) hP hR hW)
+/-- The aliases `L` of forwarded storage loads, from facts made by loads and, with `stores`, by stores, are a refinement at the
+    relation that keeps pointers valid and the code owner's account (`Rel.eqSubVO`): its invariant has the account, so a load
+    reads back the word a store wrote (`StoWorld.sWord_sStore_self`). -/
+theorem fwdSim (hP : hPre f = true) (hR : hintOk stores f R = true) (hW : FwdWf stores f R L) :
+    FuncSimVO c I (mapFunc L f) f :=
+  aliasSimVO_gen hP hW.1.located (hW.1.covered hP)
+    (client (SimInv.eqSubVO c I) (fun h => h.1.1) id (fun _ _ _ hV t _ _ => StoWorld.sWord_sStore_self t hV.2) hP hR hW)
 
 end sim
 

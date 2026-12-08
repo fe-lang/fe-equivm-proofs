@@ -1,6 +1,7 @@
 import Fe.Sonatina.Cfg.RangeDecide
 import Fe.Sonatina.Cfg.RangeWord
 import Fe.Sonatina.Stage3.Steps.BranchPrune
+import Fe.Sonatina.Stage3.Steps.BranchPruneZ
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.RangeClientV
 import Fe.Sonatina.Stage3.Steps.RangeRel
@@ -18,7 +19,9 @@ are `c ↦ imm 1 k` for the conditions `BranchPrune.decideOf` reads off the pair
 claims before that statement, integer or word, or the definitions of its operands, decide the comparison it makes: `decidedR`), and the
 client is `RangeClientV.claimsClientV`: both claims and the definitions along the run, at the relation that carries pointer validity
 (`Rel.eqSubV`, `FuncSimV`), since a word claim about a pointer holds only of the state and the blocks the run has (`State.Ext.word`).  The hops after the aliases are those of `sccp_prune` (`BranchPrune.tailOk`, at `Rel.eqSub`, lifted
-by `FuncSim.ofEqSub`).  The soundness is under `CalldataFits` (the size of the calldata is below `2 ^ 64`, one of the claims' rules), so the
+by `FuncSim.ofEqSub`).  Where these claims do not decide the conditions, the claims of `checked_arith_elim` may (`BranchPruneZ.lean`:
+the intervals of `Cae.ivAt`, a value against itself, a flag `Cae.flagFalse` excludes; `WfZ`, `zSim`).
+The soundness is under `CalldataFits` (the size of the calldata is below `2 ^ 64`, one of the claims' rules), so the
 step is checked as `KbAlias.checkUpdate` is (`checkUpdate_soundIf`).
 -/
 
@@ -201,15 +204,19 @@ end sim
 /-! ## The check -/
 
 /-- The check of a pair decided by ranges (`range_branch_simplify`): `record` is the compiler's claims for `f`, which the check does
-    not trust; it seeds both the integer claims and the claims about the words. -/
+    not trust; it seeds the integer claims and the claims about the words.  The conditions are decided by the integer claims of the
+    `.int` transfer (`wfRB`), or else by those of `Cae.zextT` (`wfZB`, with the claims of CAE). -/
 def checkFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Bool :=
   let pre := hintPre f
   let R := deriveHintT .int f pre record
   let RW := wordHint f pre record
-  hPre f && hintOk f R &&
+  let RI := deriveHintT (Cae.zextT f) f pre record
+  hPre f &&
     match decideOf f f' with
     | none => false
-    | some L => wfRB f R RW L && tailOk structs globals (mapFunc L f) f'
+    | some L =>
+      (hintOk f R && wfRB f R RW L || hintOkT (Cae.zextT f) f RI && wfZB f RI RW (Cae.zHint f pre) L) &&
+        tailOk structs globals (mapFunc L f) f'
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f f' : HFunc}
@@ -217,14 +224,16 @@ theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HG
     (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
   unfold checkFuncR at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨hP, hok⟩, h⟩ := h
+  obtain ⟨hP, h⟩ := h
   rcases hd : decideOf f f' with _ | L
   · rw [hd] at h; cases h
   rw [hd] at h
-  simp only [Bool.and_eq_true] at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true] at h
   obtain ⟨hw, ht⟩ := h
-  exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg))
-    (rangeSim hP (wfR_of_wfRB hP hw) hok (wordHint_ok hok) c I hcf)
+  refine FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg)) ?_
+  rcases hw with ⟨hok, hw⟩ | ⟨hok, hw⟩
+  · exact rangeSim hP (wfR_of_wfRB hP hw) hok (wordHint_ok hok) c I hcf
+  · exact zSim hP (wfZ_of_wfZB hP hw) hok (wordHint_ok hok) (Cae.zHint_ok hok) c I hcf
 
 /-! ## As a step -/
 
@@ -274,8 +283,8 @@ theorem checkUpdateR_soundIf (rc ic : ByteArray) {h' : H.Object} {recsI recsR : 
     {init runtime : List HFunc} (he : checkUpdateR h' recsI recsR init runtime = true) :
     ObjRefinesQ rc ic ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdateR, Bool.and_eq_true] at he
-  exact ObjRefinesIf.of_secs (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.1)
-    (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.2)
+  exact (ObjRefinesIf.of_secs (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.1)
+    (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.2)).toQ
 
 /-! ## Why a pair is refused (a diagnostic) -/
 
@@ -286,13 +295,16 @@ def whyFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (reco
     let pre := hintPre f
     let R := deriveHintT .int f pre record
     let RW := wordHint f pre record
-    if !hintOk f R then some "the range claims are not inductive"
+    let RI := deriveHintT (Cae.zextT f) f pre record
+    let okZ := hintOkT (Cae.zextT f) f RI
+    if !hintOk f R && !okZ then some "the range claims are not inductive"
     else match decideOf f f' with
     | none => some "a condition is decided both ways"
     | some L =>
-      if !wfRB f R RW L then
+      if !(hintOk f R && wfRB f R RW L || okZ && wfZB f RI RW (Cae.zHint f pre) L) then
         some ("a decided condition is not decided by the range claims (integer or word) before the statement that defines it, " ++
-          "nor by the definitions of its operands")
+          "nor by the definitions of its operands, nor by the claims of CAE (the intervals of its operands, a value against " ++
+          "itself, a flag `flagFalse` excludes)")
       else
         let f₁ := mapFunc L f
         let f₁j := jumpsOf f₁ f'

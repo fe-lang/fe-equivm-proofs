@@ -323,10 +323,25 @@ theorem flag_hid (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → Fla
     flagFalse_sound hP hb hr hs hF.1 hF.2.1 hF.2.2 hG hd hT hp (stepInst_of_checked hp hst) hff
   exact ⟨.int 1 0, by rw [hvals]; rfl, rfl⟩
 
+/-- What a checker proves of its entries `L` at the claims of CAE: a statement that gives values completes the entries it is the location
+    of, at a point where the claims (`ClaimsAt`), the guards of the dominating blocks, the fit of the environment, the definitions of the
+    pure statements and the declared types hold; a call that returns completes the entries it is the location of. -/
+structure ClaimsHid (f : HFunc) (T : Transfer) (R RW RZ : Hint) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) where
+  /-- A statement that gives values. -/
+  step : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → ClaimsAt T f R RW RZ blk k e st →
+    GuardPoint f RW b e st → BoundFit e → DefPoint (pureSpec c) f b k e st → EnvFits c.structs f e →
+    HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.Completes f L b k s e₁
+  /-- A call that returns, whatever it returns. -/
+  call : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand} {vals : List H.Val},
+    f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → s.inst = .base (.call g as) →
+    H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.Completes f L b k s e₁
+
 /-- The claims along the statements of a block, the environment fits and holds values of their declared types, and the definitions:
-    the client of the flags at `SimInv.eqSubV`, where the calldata fits and the transfer `T` keeps its claims. -/
-def flagBody (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t) (hcf : CalldataFits I)
-    (hT : TySound T f I) : AliasGen.BodyClientV f L c I (AliasGen.SimInv.eqSubV c I) where
+    the client at `SimInv.eqSubV` of the entries `ClaimsHid` completes, where the calldata fits and the transfer `T` keeps its
+    claims. -/
+def claimsBody (hP : hPre f = true) (hH : ClaimsHid f T R RW RZ L c I) (hcf : CalldataFits I) (hT : TySound T f I) :
+    AliasGen.BodyClientV f L c I (AliasGen.SimInv.eqSubV c I) where
   P b k e st := (∀ blk, f.block? b = some blk → ClaimsAt T f R RW RZ blk k e st) ∧ BoundFit e ∧
     DefPoint (pureSpec c) f b k e st ∧ EnvFits c.structs f e ∧ GuardPoint f RW b e st
   stepOk hb hr hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
@@ -353,20 +368,15 @@ def flagBody (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt 
     EnvFits.bindVals (declsNodup_of_hPre hP)
       (fun _ hd => Cfg.declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd) hF.2.2.2.1 hbv,
     guardPoint_stmt hP hb hr hs hF.2.2.2.2 hV.1 hadv hbv⟩
-  hidStep hb hr hs _ _ hF hst hbv :=
-    completes_of_idx hP (FlagAt.locatedDef hW).mix hb hr hs hbv
-      (flag_hid hP hW hb hr hs (hF.1 _ hb) hF.2.2.2.2 hF.2.2.1 hF.2.2.2.1 hst)
-  hidCall hb hr hs _ _ _ hsi hbv := completes_of_idx hP (FlagAt.locatedDef hW).mix hb hr hs hbv
-    fun o t hl _ hj => by
-      obtain ⟨b₀, k₀, blk₀, s₀, p, hb₀, hs₀, ⟨v, ty, hsd⟩, hp, -⟩ := hW o t hl
-      exact (checked_not_call hP hb₀ hs₀ (by simp [hsd]) hp hb hs hsi (mem_of_idx hj)).elim
+  hidStep hb hr hs _ _ hF hst hbv := hH.step hb hr hs (hF.1 _ hb) hF.2.2.2.2 hF.2.1 hF.2.2.1 hF.2.2.2.1 hst hbv
+  hidCall hb hr hs _ _ _ hsi hbv := hH.call hb hr hs hsi hbv
 
-/-- The claims along a run: the client of the flags at `SimInv.eqSubV`, where the integer claims of the transfer `T` and the claims about
-    the words are inductive, the calldata fits and `T` keeps its claims. -/
-def flagClient (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t)
-    (hok : hintOkT T f R = true) (hokW : hintOkW f RW = true) (hokZ : hintOkT (wordZT f) f RZ = true) (hcf : CalldataFits I)
-    (hT : TySound T f I) : AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
-  toBodyClientV := flagBody hP hW hcf hT
+/-- The claims along a run: the client at `SimInv.eqSubV` of the entries `ClaimsHid` completes, where the integer claims of the transfer
+    `T` and the claims about the words are inductive, the calldata fits and `T` keeps its claims. -/
+def claimsClient (hP : hPre f = true) (hH : ClaimsHid f T R RW RZ L c I) (hok : hintOkT T f R = true)
+    (hokW : hintOkW f RW = true) (hokZ : hintOkT (wordZT f) f RZ = true) (hcf : CalldataFits I) (hT : TySound T f I) :
+    AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
+  toBodyClientV := claimsBody hP hH hcf hT
   Pb env st prev b := RBlkT T f R env prev b ∧ RBlkW f RW env st prev b ∧ RBlkG f RW env st b ∧ BoundFit env ∧
     DefBlk (pureSpec c) f env st prev ∧ EnvFits c.structs f env ∧ RBlkTW (wordZT f) f RZ env st prev b ∧
     GuardBlk f RW env st prev
@@ -401,12 +411,20 @@ def flagClient (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagA
     ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkT_entry hokZ hb), fun _ _ hp => by cases hp⟩,
     fun _ hp => by cases hp⟩
 
+/-- The entries `FlagAt` are completed by their checked statements: a flag is `0`. -/
+theorem flagHid (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t) : ClaimsHid f T R RW RZ L c I where
+  step hb hr hs hF hG _ hd hT hst hbv :=
+    completes_of_idx hP (FlagAt.locatedDef hW).mix hb hr hs hbv (flag_hid hP hW hb hr hs hF hG hd hT hst)
+  call hb hr hs hsi hbv := completes_of_idx hP (FlagAt.locatedDef hW).mix hb hr hs hbv fun o t hl _ hj => by
+    obtain ⟨b₀, k₀, blk₀, s₀, p, hb₀, hs₀, ⟨v, ty, hsd⟩, hp, -⟩ := hW o t hl
+    exact (checked_not_call hP hb₀ hs₀ (by simp [hsd]) hp hb hs hsi (mem_of_idx hj)).elim
+
 /-- The flags made `0.i1`: the same behaviour at `Rel.eqSubV`, where the calldata fits and the transfer keeps its claims. -/
 theorem flagSim (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t)
     (hok : hintOkT T f R = true) (hokW : hintOkW f RW = true) (hokZ : hintOkT (wordZT f) f RZ = true) (c : H.Ctx)
     (I : ExecutionEnv) (hcf : CalldataFits I) (hT : TySound T f I) : FuncSimV c I (mapFunc L f) f :=
   AliasGen.aliasSimV_gen hP (FlagAt.locatedDef hW).located ((FlagAt.locatedDef hW).covered hP)
-    (flagClient hP hW hok hokW hokZ hcf hT)
+    (claimsClient hP (flagHid hP hW) hok hokW hokZ hcf hT)
 
 end sim
 
@@ -492,8 +510,8 @@ theorem checkUpdate_soundIf (rc ic : ByteArray) {h' : H.Object} {init runtime : 
     (he : checkUpdate h' init runtime = true) :
     ObjRefinesQ rc ic ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdate, Bool.and_eq_true] at he
-  exact ObjRefinesIf.of_secs (secCheckUpdate_soundIf (fun _ hI => hI.1) he.1)
-    (secCheckUpdate_soundIf (fun _ hI => hI.1) he.2)
+  exact (ObjRefinesIf.of_secs (secCheckUpdate_soundIf (fun _ hI => hI.1) he.1)
+    (secCheckUpdate_soundIf (fun _ hI => hI.1) he.2)).toQ
 
 /-! ## Why a pair is refused (a diagnostic) -/
 

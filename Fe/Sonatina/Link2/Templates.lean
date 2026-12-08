@@ -304,13 +304,10 @@ theorem Inv.atStmt {W : W} {s : InterpState} {P : Program} {b : Body} {r : FnRec
 theorem valRel_word256 {W : W} {s : InterpState} {sg : Bool} {x : Value} {h : Option Fe.Sonatina.H.Val}
     (hr : ValRel W s (.word 256 sg) x h) :
     ∃ n, x = .int n ∧ h = some (.int 256 ((Sem.IntTy.mk 256 sg).pattern n)) := by
-  cases x <;> cases h <;> simp [ValRel] at hr
-  · next n v =>
-    cases v <;> simp at hr
-    obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨n, rfl, rfl⟩
-  · next c v =>
-    cases v <;> simp at hr
+  cases x <;> cases h <;> try simp [ValRel] at hr
+  all_goals rename_i v; cases v <;> simp [ValRel] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  exact ⟨_, rfl, rfl⟩
 
 theorem valRel_stateRef {W : W} {s : InterpState} {sp : AddressSpace} {ref : Ref} {h : Option Fe.Sonatina.H.Val}
     (hr : ValRel W s (.stateRef sp) (.ref ref) h) : ∃ a, ref = .host sp a none ∧ h = some (.int 256 a) := by

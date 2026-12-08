@@ -15,6 +15,12 @@ of the calldata against `2 ^ 64`; nothing decided.
 Rejected: a comparison the intervals overlap on (`lt (and x 255) 255`); a word nothing bounds; the true edge of a comparison used as
 the false edge; a branch made the jump to the target the condition does not take; a parameter (no claim is made of a parameter); a
 changed statement in the block that stays; an input that is not strict SSA.
+
+The claims of CAE (`BranchPruneZ.lean`), where the integer claims of the `.int` transfer decide nothing (`byInt` is false): a
+`zext` of an `i8` against immediates and under `is_zero` (`ivDecided`), the same plus one against it (`decidedRel`), a value against
+itself (`selfDecided`), the overflow flag of `uaddo` on it (`Cae.FlagAt`).  Refused there: an overlap, the jump the condition does not
+take, a signed comparison (`Iv.decideU` decides only the unsigned ones, `eq` and `ne`), two different values, a word plus one against
+it, the flag of `uaddo` on a word nothing bounds.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.BranchPrune.RangeTests
@@ -242,6 +248,78 @@ func private %f() -> i256 {
 
 #guard rejects "strict SSA" (input "v1.i1 = lt v5 256.i256;\n        v1.i1 = lt v5 256.i256;" "br v1 block1 block2;")
   (pruned "v1.i1 = lt v5 256.i256;" "block1" b1)
+
+/-! ## The claims of CAE -/
+
+/-- The pair's conditions decided by the integer claims of the `.int` transfer (`wfRB`, without a record). -/
+def byInt (f f' : String) : Bool :=
+  match read f, read f' with
+  | .ok f, .ok f' =>
+    let pre := Cfg.RangeH.hintPre f
+    let R := Cfg.RangeH.deriveHintT .int f pre []
+    Cfg.RangeH.hintOk f R && match decideOf f f' with
+      | some L => wfRB f R (Cfg.RangeH.wordHint f pre []) L
+      | none => false
+  | _, _ => false
+
+/-- A function whose first block makes a word `v0`, the `zext` `v5` of its low byte (in `[0, 255]` by CAE's `zext` rule and by the
+    declared width of `v3`), a condition `v1` and a branch on it. -/
+def zin (cond br : String) : String := "
+func private %f() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v3.i8 = trunc v0 i8;
+        v5.i256 = zext v3 i256;
+        @C@
+        @B@
+
+    block1:
+        v2.i256 = add v5 1.i256;
+        return v2;
+
+    block2:
+        return v5;
+}
+".replace "@C@" cond |>.replace "@B@" br
+
+/-- The same with the branch made the jump to `t` and the other block removed. -/
+def zout (cond t keep : String) : String := "
+func private %f() -> i256 {
+    block0:
+        v0.i256 = evm_calldata_load 4.i256;
+        v3.i8 = trunc v0 i8;
+        v5.i256 = zext v3 i256;
+        @C@
+        jump @T@;
+
+    @K@
+}
+".replace "@C@" cond |>.replace "@T@" t |>.replace "@K@" keep
+
+def zpair (cond t : String) : String × String :=
+  (zin cond "br v1 block1 block2;", zout cond t (live t))
+
+-- the intervals of the operands' words
+#guard (fun (a, b) => accepts a b && !byInt a b) (zpair "v1.i1 = lt v5 256.i256;" "block1")
+#guard (fun (a, b) => accepts a b && !byInt a b) (zpair "v1.i1 = gt v5 255.i256;" "block2")
+#guard (fun (a, b) => accepts a b && !byInt a b) (zpair "v6.i256 = add v5 1.i256;\n        v1.i1 = is_zero v6;" "block2")
+#guard (fun (a, b) => refuses a b) (zpair "v1.i1 = lt v5 256.i256;" "block2")
+#guard (fun (a, b) => rejects "not decided by the range claims" a b) (zpair "v1.i1 = lt v5 255.i256;" "block1")
+#guard (fun (a, b) => rejects "not decided by the range claims" a b) (zpair "v1.i1 = slt v5 0.i256;" "block2")
+-- one operand the other plus an immediate, the wrap excluded by the claims
+#guard (fun (a, b) => accepts a b && !byInt a b) (zpair "v6.i256 = add v5 1.i256;\n        v1.i1 = lt v6 v5;" "block2")
+#guard (fun (a, b) => rejects "not decided by the range claims" a b)
+  (zpair "v6.i256 = add v0 1.i256;\n        v1.i1 = lt v6 v0;" "block2")
+-- a value against itself
+#guard (fun (a, b) => accepts a b && !byInt a b) (zpair "v1.i1 = lt v0 v0;" "block2")
+#guard (fun (a, b) => accepts a b && !byInt a b) (zpair "v1.i1 = eq v0 v0;" "block1")
+#guard (fun (a, b) => rejects "not decided by the range claims" a b)
+  (zpair "v6.i256 = evm_calldata_load 36.i256;\n        v1.i1 = lt v0 v6;" "block2")
+-- the flag of a checked statement
+#guard (fun (a, b) => accepts a b && !byInt a b)
+  ((zpair "(v6.i256, v1.i1) = uaddo v5 1.i256;" "block2"))
+#guard (fun (a, b) => rejects "not decided by the range claims" a b)
+  (zpair "(v6.i256, v1.i1) = uaddo v0 1.i256;" "block2")
 
 /-! ## A loop header's claim
 

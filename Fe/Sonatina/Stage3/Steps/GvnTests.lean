@@ -47,6 +47,12 @@ predecessor listed twice with another operand, a wrong operand from the latch, a
 operand that does not evaluate (which `AddFresh` alone accepts: the output has no run there), an inserted phi in a block that does not
 dominate the use, an instruction that reads a value defined in the phi's block, a cyclic pair that is not congruent, the cast round trip
 at 256 bits (`zext` of a pointer is the integer of its word), of an `x` not declared `iN`, with `N > W`, and `sub 0 x`.
+
+GV-AGG, `agg.make` and `extract_value` with an immediate index (`Gvn.aggOne`), over aggregate parameters: accepted, two extracts at one
+index (in one block, and in a dominated block), a chain of extracts, two makes of the same fields, a make and an extract merged with an
+`add`, a dead extract, a phi inserted for an extract of a phi of aggregates.  Refused: a representative that does not dominate (sibling
+block, defined after), another index, another aggregate, a make of other fields, a representative declared at another type, an extract
+with a variable index, an extract and a make H is stuck at (hop B does not remove them), a use left unreplaced.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Gvn.Tests
@@ -655,5 +661,104 @@ def indOut (k : String) : String := loop "v21.i256 = phi (0.i256 block0) (v23 bl
       if b.id == 3 then { b with body := ⟨[(23, .int 1)], .base (.isZero (.var 20))⟩ :: b.body } else b }
     Gvn.aliasesOkSt g₁ [] ipFact && !Gvn.aliasesOkSt g₁ [(23, .var 30)] ipFact
   | _ => false
+
+/-! ## GV-AGG: `agg.make` and `extract_value` with an immediate index (`Gvn.aggOne`)
+
+The module optimizer's GVN merges aggregate statements (`s4/passes/DIAG-MODVALUE.md`).  `v3` is a parameter of struct type `@p`
+(`{i64, i256}`), `v4` an array of two of them. -/
+
+/-- One block over the aggregate parameters `v3.@p`, `v4.[@p; 2]` and the scalars `v1.i64`, `v2.i256`. -/
+def aggFn (body : String) : String := "
+func private %f(v1.i64, v2.i256, v3.@p, v4.[@p; 2], v11.i1) -> i256 {
+    block0:
+        @B@
+}
+".replace "@B@" body
+
+/-- A branch over the same parameters, as `branch`. -/
+def aggBranch (b0 b1 b2 b3 : String) : String := ((((("
+func private %f(v1.i64, v2.i256, v3.@p, v4.[@p; 2], v11.i1) -> i256 {
+    block0:
+        @B0@
+        br v11 block1 block2;
+    block1:
+        @B1@
+        jump block3;
+    block2:
+        @B2@
+        jump block3;
+    block3:
+        @B3@
+}
+").replace "@B0@" b0).replace "@B1@" b1).replace "@B2@" b2).replace "@B3@" b3)
+
+def x5 : String := "v5.i256 = extract_value v3 1.i256;"
+def x6 : String := "v6.i256 = extract_value v3 1.i256;"
+def mul6 : String := "v7.i256 = mul v6 v6;"
+def mul5 : String := "v7.i256 = mul v5 v5;"
+
+#guard blocks (aggFn (x5 ++ "\n" ++ x6 ++ "\n" ++ mul6 ++ "\n" ++ ret7)) == some [0]
+#guard match read (aggFn (x5 ++ "\n" ++ ret2)) with
+  | .ok f => f.blocks.any fun b => b.body.any fun s => s.inst == .extractConst (.var 3) 1
+  | .error _ => false
+
+-- two `extract_value`s of one aggregate at one index: the second removed, its use replaced
+#guard acceptsMut (aggFn (x5 ++ "\n" ++ x6 ++ "\n" ++ mul6 ++ "\n" ++ ret7)) (aggFn (x5 ++ "\n" ++ mul5 ++ "\n" ++ ret7))
+  [("mul v5 v5", "mul v5 v2"), ("extract_value v3 1", "extract_value v3 0"), ("v5.i256 = extract", "v15.i256 = extract")]
+-- the removed one in a block the representative dominates
+#guard accepts (aggBranch x5 "" "" (x6 ++ "\n" ++ mul6 ++ "\n" ++ ret7)) (aggBranch x5 "" "" (mul5 ++ "\n" ++ ret7))
+-- a chain: `extract_value (extract_value v4 1) 0` twice, the second inner and outer ones removed
+#guard acceptsMut (aggFn ("v5.@p = extract_value v4 1.i256;\nv6.i64 = extract_value v5 0.i256;\n" ++
+    "v8.@p = extract_value v4 1.i256;\nv9.i64 = extract_value v8 0.i256;\nv10.i64 = add v6 v9;\nv7.i256 = zext v10 i256;\nreturn v7;"))
+  (aggFn ("v5.@p = extract_value v4 1.i256;\nv6.i64 = extract_value v5 0.i256;\nv10.i64 = add v6 v6;\nv7.i256 = zext v10 i256;\nreturn v7;"))
+  [("add v6 v6", "add v6 v1"), ("extract_value v4 1", "extract_value v4 0")]
+-- two `agg.make`s of the same fields: the second removed, its use (an extract) replaced
+#guard acceptsMut (aggFn ("v5.@p = agg.make @p v1 v2;\nv6.@p = agg.make @p v1 v2;\nv7.i256 = extract_value v6 1.i256;\nreturn v7;"))
+  (aggFn ("v5.@p = agg.make @p v1 v2;\nv7.i256 = extract_value v5 1.i256;\nreturn v7;"))
+  [("extract_value v5", "extract_value v3"), ("agg.make @p v1 v2", "agg.make @p 0.i64 v2")]
+-- an `agg.make`, an `extract_value` and an `add` merged in one step
+#guard accepts (aggFn ("v5.@p = agg.make @p v1 v2;\nv6.@p = agg.make @p v1 v2;\nv8.i256 = extract_value v6 1.i256;\n" ++
+    "v9.i256 = add v2 v2;\nv10.i256 = add v2 v2;\nv7.i256 = add v8 v10;\nreturn v7;"))
+  (aggFn ("v5.@p = agg.make @p v1 v2;\nv8.i256 = extract_value v5 1.i256;\nv9.i256 = add v2 v2;\nv7.i256 = add v8 v9;\nreturn v7;"))
+-- a dead `extract_value` removed
+#guard accepts (aggFn (x5 ++ "\n" ++ x6 ++ "\n" ++ mul5 ++ "\n" ++ ret7)) (aggFn (x5 ++ "\n" ++ mul5 ++ "\n" ++ ret7))
+-- a phi inserted for an `extract_value` of a phi (G3 over `pureCls`): `extract_value v8 1`, `v8` a phi of `v3`, replaced by a phi of
+-- the extract from each predecessor; mutant: the operand from `block2` another extract's
+def aggPhiIn : String := aggBranch x5 "" ""
+  "v8.@p = phi (v3 block1) (v3 block2);\nv9.i256 = extract_value v8 1.i256;\nv7.i256 = add v9 v9;\nreturn v7;"
+def aggPhiOut : String := aggBranch x5 "" ""
+  "v20.i256 = phi (v5 block1) (v5 block2);\nv8.@p = phi (v3 block1) (v3 block2);\nv7.i256 = add v20 v20;\nreturn v7;"
+#guard acceptsMut aggPhiIn aggPhiOut [("(v5 block2)", "(v2 block2)")]
+
+-- the representative does not dominate: in the sibling block; defined after the removed one
+#guard rejects "not in scope" (aggBranch "" x5 (x6 ++ "\n" ++ mul6) ret2) (aggBranch "" x5 mul5 ret2)
+#guard rejects "not in scope" (aggFn (x6 ++ "\n" ++ x5 ++ "\n" ++ mul6 ++ "\n" ++ ret7)) (aggFn (x5 ++ "\n" ++ mul5 ++ "\n" ++ ret7))
+-- another index
+#guard rejects "not the same instruction" (aggFn ("v5.@p = extract_value v4 0.i256;\nv6.@p = extract_value v4 1.i256;\n" ++
+    "v7.i256 = extract_value v6 1.i256;\nreturn v7;"))
+  (aggFn ("v5.@p = extract_value v4 0.i256;\nv7.i256 = extract_value v5 1.i256;\nreturn v7;"))
+-- another aggregate
+#guard rejects "not the same instruction" (aggFn (x5 ++ "\nv8.@p = extract_value v4 0.i256;\nv6.i256 = extract_value v8 1.i256;\n" ++
+    mul6 ++ "\n" ++ ret7))
+  (aggFn (x5 ++ "\nv8.@p = extract_value v4 0.i256;\n" ++ mul5 ++ "\n" ++ ret7))
+-- an `agg.make` of other fields
+#guard rejects "not the same instruction" (aggFn ("v5.@p = agg.make @p v1 v2;\nv6.@p = agg.make @p v1 7.i256;\n" ++
+    "v7.i256 = extract_value v6 1.i256;\nreturn v7;"))
+  (aggFn ("v5.@p = agg.make @p v1 v2;\nv7.i256 = extract_value v5 1.i256;\nreturn v7;"))
+-- a representative declared at another type
+#guard rejects "not the same instruction" (aggFn ("v5.i64 = extract_value v3 1.i256;\n" ++ x6 ++ "\n" ++ mul6 ++ "\n" ++ ret7))
+  (aggFn ("v5.i64 = extract_value v3 1.i256;\n" ++ mul5 ++ "\n" ++ ret7))
+-- an `extract_value` with a variable index stays out of the classes
+#guard rejects "an extract_value with a variable index" (aggFn ("v5.@p = extract_value v4 v2;\nv6.@p = extract_value v4 v2;\n" ++
+    "v7.i256 = extract_value v6 1.i256;\nreturn v7;"))
+  (aggFn ("v5.@p = extract_value v4 v2;\nv7.i256 = extract_value v5 1.i256;\nreturn v7;"))
+-- an `extract_value` H is stuck at (field 5 of a two-field struct) merges in hop A, but hop B (`AdceH`) does not remove it
+#guard rejects "extractOk" (aggFn ("v5.i256 = extract_value v3 5.i256;\nv6.i256 = extract_value v3 5.i256;\n" ++ mul6 ++ "\n" ++ ret7))
+  (aggFn ("v5.i256 = extract_value v3 5.i256;\n" ++ mul5 ++ "\n" ++ ret7))
+-- an `agg.make` H is stuck at (an `i256` for the `i64` field) likewise
+#guard rejects "aggMakeOk" (aggFn ("v5.@p = agg.make @p v2 v2;\nv6.@p = agg.make @p v2 v2;\nv7.i256 = extract_value v6 1.i256;\nreturn v7;"))
+  (aggFn ("v5.@p = agg.make @p v2 v2;\nv7.i256 = extract_value v5 1.i256;\nreturn v7;"))
+-- the use left unreplaced
+#guard rejects "named in the output" (aggFn (x5 ++ "\n" ++ x6 ++ "\n" ++ mul6 ++ "\n" ++ ret7)) (aggFn (x5 ++ "\n" ++ mul6 ++ "\n" ++ ret7))
 
 end Fe.Sonatina.Stage3.Place.Gvn.Tests

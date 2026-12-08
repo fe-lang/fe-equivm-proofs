@@ -850,7 +850,7 @@ theorem checkUpdate_soundIf (rc ic : ByteArray) {h' : H.Object} {recsI recsR : L
     {init runtime : List HFunc} (he : checkUpdate h' recsI recsR init runtime = true) :
     ObjRefinesQ rc ic ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdate, Bool.and_eq_true] at he
-  exact ObjRefinesIf.of_secs (secCheckUpdate_soundIf (fun _ hI => hI.1) (fun _ _ hI => hI.2.1) he.1)
-    (secCheckUpdate_soundIf (fun _ hI => hI.1) (fun h => by cases h) he.2)
+  exact (ObjRefinesIf.of_secs (secCheckUpdate_soundIf (fun _ hI => hI.1) (fun _ _ hI => hI.2.1) he.1)
+    (secCheckUpdate_soundIf (fun _ hI => hI.1) (fun h => by cases h) he.2)).toQ
 
 end Fe.Sonatina.Stage3.Place.KbAlias
