@@ -3,10 +3,10 @@ import Fe.Sonatina.Stage3.Steps.LsPlan
 /-!
 # Dead stores into write-only roots: the check (`s3/loops`, `load_store`, hop 3)
 
-`deadOk structs D f f'`: `f'` is `f` with some `mstore`s removed, each at an address of `D` (the values derived from the write-only
+`deadOk structs D f f'`: `f'` is `f` with some `mstore`s and `obj.store`s removed, each at an address of `D` (the values derived from the write-only
 roots: `LsPlan.deadVals`), and no store at such an address is left.  `D` is a claim the check verifies: `rootsOk` (every value
 of `D` is a root or the result of an address statement of a value of `D`) and `LsPlan.usesOk` (the values of `D` are used
-only as the base of such a statement and as the address of an `mstore`, never read, stored, passed, returned or branched on).
+only as the base of such a statement and as the address of an `mstore` or `obj.store`, never read, stored, passed, returned or branched on).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LsDead
@@ -14,11 +14,12 @@ namespace Fe.Sonatina.Stage3.Place.LsDead
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail Fe.Sonatina.Cfg.AdceH
 open Fe.Sonatina.Stage3.Place.LsPlan
 
-/-- A store the input never gets stuck at: a value or an aggregate type of H, a value declared at that type (or an immediate
-    that fits it), no result. -/
+/-- A store the input never gets stuck at: an `mstore` at a value or an aggregate type of H, or an `obj.store` at a type of H,
+    a value declared at that type (or an immediate that fits it), no result. -/
 def storeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [], .base (.mstore _ v ty) => (Ty.value ty || Ty.hType structs sizeFuel ty) && argOk structs decls ty (.op v)
+  | [], .objStore ty _ v => Ty.hType structs sizeFuel ty && argOk structs decls ty (.op v)
   | _, _ => false
 
 /-- Every value of `D` is a root or the result of an address statement whose base is in `D`. -/

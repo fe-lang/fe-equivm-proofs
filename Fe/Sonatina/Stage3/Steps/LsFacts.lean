@@ -8,8 +8,8 @@ import Fe.Sonatina.Cfg.MemAvailHint
 type), in scope at the point before statement `k` of block `b` (`Fact.Scoped`: its root and its value's variable are defined above
 the point), and holds (`Fact.Holds`: if the root is bound to a pointer to a block, the value is bound and a load of the fact's
 type from the fact's place reads it).  `tr_inv`: the facts after a statement, `MemAvail.tr`, are those of the point after it:
-a store makes its own and keeps the facts it does not overlap (a write to one block leaves the cells of another, and the
-disjoint ones of its own, as they were: `cellsAt_write_ne`, `cellsAt_write_disjoint`), a load makes one, an allocation or an
+a store (`mstore` or `obj.store`) makes its own and keeps the facts it does not overlap (a write to one block leaves the cells of another, and the
+disjoint ones of its own, as they were: `cellsAt_write_ne`, `cellsAt_write_disjoint`), a load (`mload` or `obj.load`) makes one, an allocation (`alloca`, `evm_malloc`, `obj.alloc`) or an
 instruction that writes no block keeps all, anything else makes none.
 -/
 
@@ -110,7 +110,7 @@ theorem fact_carry {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {
   rw [evalOp_frame hP hb hs hbv (hS.2)]
   exact hv
 
-/-! ## A store -/
+/-! ## A store (`mstore` or `obj.store`) -/
 
 theorem access_spec {structs : List (String × List Ty)} {f : HFunc} {a : Operand} {ty : Ty} {r o n : Nat}
     (h : access structs f a ty = some (r, o, n)) :
@@ -151,9 +151,9 @@ theorem ops_dom {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s :
     ∀ o ∈ s.inst.ops, ∀ x, o = .var x → DomAt f.skel f.dom b k x :=
   fun o ho x hox => ops_domAt hP hb hr hs o (by rw [← HInst.ops_eq_args]; exact ho) x hox
 
-theorem tr_mstore {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
+theorem tr_store {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
-    {a v : Operand} {ty : Ty} (hinst : s.inst = .base (.mstore a v ty)) {r o n : Nat}
+    {a v : Operand} {ty : Ty} (hinst : s.inst = .base (.mstore a v ty) ∨ s.inst = .objStore ty a v) {r o n : Nat}
     (hacc : access c.structs f a ty = some (r, o, n)) {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val}
     (hpf : PointFacts c f b k e st) {F : List Fact} (hF : FactsInv f c.structs b k e st F)
     (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
@@ -161,13 +161,13 @@ theorem tr_mstore {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true
   obtain ⟨xa, rfl, hn, hsz, hn0, hlt⟩ := access_spec hacc
   cases h with
   | ok hi =>
-    rw [hinst] at hi
-    obtain ⟨x, y, n', rng, hx, hsc, hy, rfl, hsz', hrange, rfl, hfit⟩ := stepInst_mstore_ok hi
+    obtain ⟨x, y, n', rng, hx, hsc, hy, rfl, hsz', hrange, rfl, hfit⟩ := stepInst_store_ok hinst hi
     obtain rfl : n = n' := Option.some.inj (hsz.symm.trans hsz')
     have hops := ops_dom hP hb hr hs
-    have hxa : DomAt f.skel f.dom b k xa := hops (.var xa) (by rw [hinst]; simp [HInst.ops, Inst.args]) xa rfl
+    have hxa : DomAt f.skel f.dom b k xa :=
+      hops (.var xa) (by rcases hinst with h | h <;> rw [h] <;> simp [HInst.ops, Inst.args]) xa rfl
     have hvdom : ∀ x', v = .var x' → DomAt f.skel f.dom b k x' := fun x' hx' =>
-      hops v (by rw [hinst]; simp [HInst.ops, Inst.args]) x' hx'
+      hops v (by rcases hinst with h | h <;> rw [h] <;> simp [HInst.ops, Inst.args]) x' hx'
     obtain ⟨blk', m, hrv, hrr, hxe, hdr, hdm⟩ := norm_sound hP hb hr hpf.dp hpf.pi hpf.ri normFuel xa r o hn hxa
     have hx' : x = .ptr blk' o := by
       simp only [H.evalOp] at hx
@@ -209,34 +209,57 @@ theorem tr_mstore {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true
         · have hne := hpf.ri.2 φ.root r blk'' blk' 0 0 hW.1 hrv hroot hr'' hrr
           exact Reads.congr_addr (cellsAt_write_ne st y.cells hne) (addrOf_write st _ y.cells) hld hrd'
       exact ⟨hW, fact_carry hP hb hs hbv hS hH hrd⟩
-  | alloca hs' => rw [hinst] at hs'; cases hs'
-  | objAlloc hs' => rw [hinst] at hs'; cases hs'
-  | malloc hs' => rw [hinst] at hs'; cases hs'
+  | alloca hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
+  | objAlloc hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
+  | malloc hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
 
-/-! ## A load -/
+/-! ## A load (`mload` or `obj.load`) -/
 
-theorem tr_mload {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
+/-- A typed load keeps the state. -/
+theorem stepInst_load_state {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {i : HInst} {a : Operand}
+    {ty : Ty} {vals : List H.Val} (hi : i = .base (.mload a ty) ∨ i = .objLoad ty a)
+    (h : H.stepInst c I e st i = .ok vals st') : st' = st := by
+  rcases hi with rfl | rfl
+  · obtain ⟨-, -, -, -, hst, -⟩ := stepInst_mload_ok h
+    exact hst
+  · unfold H.stepInst at h
+    simp only at h
+    repeat' split at h
+    all_goals first | (cases h; rfl) | cases h
+
+/-- The facts after a typed load. -/
+theorem tr_load_eq {structs : List (String × List Ty)} {f : HFunc} {F : List Fact} {s : HStmt} {a : Operand} {ty : Ty}
+    (hinst : s.inst = .base (.mload a ty) ∨ s.inst = .objLoad ty a) :
+    tr structs f F s = match s.dsts, access structs f a ty with
+      | [(y, τ)], some (r, o, n) =>
+        if τ == ty && Ty.value ty && !(F.any (·.at r o ty)) then ⟨r, o, ty, n, .var y⟩ :: F else F
+      | _, _ => F := by
+  rcases hinst with h | h <;> simp only [tr, trWith, h] <;> rfl
+
+theorem tr_load {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
-    {a : Operand} {ty : Ty} (hinst : s.inst = .base (.mload a ty)) {e e₁ : HEnv} {st st' : H.State}
-    {vals : List H.Val} (hpf : PointFacts c f b k e st) {F : List Fact} (hF : FactsInv f c.structs b k e st F)
-    (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
+    {a : Operand} {ty : Ty} (hinst : s.inst = .base (.mload a ty) ∨ s.inst = .objLoad ty a) {e e₁ : HEnv}
+    {st st' : H.State} {vals : List H.Val} (hpf : PointFacts c f b k e st) {F : List Fact}
+    (hF : FactsInv f c.structs b k e st F) (h : HStep c I e st s (.ok vals st'))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
     FactsInv f c.structs b (k + 1) e₁ st' (tr c.structs f F s) := by
   cases h with
   | ok hi =>
-    rw [hinst] at hi
-    obtain ⟨x, v, n₀, hx, rfl, rfl, hsz, hval, hagg⟩ := stepInst_mload_ok hi
-    have hcarry : ∀ φ ∈ F, φ.Wf f c.structs ∧ φ.Scoped f b (k + 1) ∧ φ.Holds c.structs e₁ st' := fun φ hφ => by
+    obtain rfl := (stepInst_load_state hinst hi).symm
+    have hcarry : ∀ φ ∈ F, φ.Wf f c.structs ∧ φ.Scoped f b (k + 1) ∧ φ.Holds c.structs e₁ st := fun φ hφ => by
       obtain ⟨hW, hS, hH⟩ := hF φ hφ
       exact ⟨hW, fact_carry hP hb hs hbv hS hH (fun _ _ _ hh => hh)⟩
-    simp only [MemAvail.tr, hinst]
+    rw [tr_load_eq hinst]
     split
     · rename_i _ _ y τ r o n hd hacc
       split
       · rename_i hg
         simp only [Bool.and_eq_true, beq_iff_eq] at hg
+        obtain ⟨x, v, n₀, hx, -, rfl, hsz, hval, -⟩ := stepInst_load_ok hinst (Ty.hType_value hg.1.2) hi
         obtain ⟨xa, rfl, hn, hsz', hn0, hlt⟩ := access_spec hacc
         have hops := ops_dom hP hb hr hs
-        have hxa : DomAt f.skel f.dom b k xa := hops (.var xa) (by rw [hinst]; simp [HInst.ops, Inst.args]) xa rfl
+        have hxa : DomAt f.skel f.dom b k xa :=
+          hops (.var xa) (by rcases hinst with h | h <;> rw [h] <;> simp [HInst.ops, Inst.args]) xa rfl
         obtain ⟨blk', m, hrv, hrr, hxe, hdr, hdm⟩ := norm_sound hP hb hr hpf.dp hpf.pi hpf.ri normFuel xa r o hn hxa
         have hx' : x = .ptr blk' o := by
           simp only [H.evalOp] at hx
@@ -263,9 +286,9 @@ theorem tr_mload {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true)
         · exact hcarry φ hφ
       · exact hcarry
     · exact hcarry
-  | alloca hs' => rw [hinst] at hs'; cases hs'
-  | objAlloc hs' => rw [hinst] at hs'; cases hs'
-  | malloc hs' => rw [hinst] at hs'; cases hs'
+  | alloca hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
+  | objAlloc hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
+  | malloc hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
 
 /-! ## An allocation, and an instruction that writes no block -/
 
@@ -282,9 +305,18 @@ theorem reads_same {structs : List (String × List Ty)} {st st' : H.State} {blk 
     Reads structs st' blk off len ty v :=
   Reads.congr_addr (cellsAt_congr (by rw [hbl]) off len) (by funext b'; simp only [State.addrOf, hbl]) hl h
 
+theorem reads_allocObj {structs : List (String × List Ty)} {st st' : H.State} (hm : MemValid st) {blk off len : Nat}
+    {ty : Ty} {v : H.Val} (hb : blk < st.blocks.size) (hl : Ty.value ty = true → len = 32)
+    {n addr : Nat} {fresh : List UInt8} (hbl : st'.blocks = (st.allocObj n addr fresh).blocks)
+    (h : Reads structs st blk off len ty v) : Reads structs st' blk off len ty v := by
+  refine Reads.congr_valid hm (cellsAt_congr (by rw [hbl, allocObj_get?, ite_eq_right (by omega)]) off len)
+    (fun b' hb' => ?_) hl h
+  simp only [State.addrOf, hbl, allocObj_get?, ite_eq_right (show b' ≠ st.blocks.size by omega)]
+
 theorem tr_alloc {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) (hinst : (∃ ty, s.inst = .base (.alloca ty)) ∨
-      ∃ a, s.inst = .base (.malloc a)) {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val}
+      (∃ a, s.inst = .base (.malloc a)) ∨ ∃ ty, s.inst = .objAlloc ty) {e e₁ : HEnv} {st st' : H.State}
+    {vals : List H.Val}
     (hpf : PointFacts c f b k e st) {F : List Fact} (hF : FactsInv f c.structs b k e st F)
     (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
     FactsInv f c.structs b (k + 1) e₁ st' F := by
@@ -298,9 +330,15 @@ theorem tr_alloc {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true)
     exact reads_alloc hpf.mv (dims_lt hd) (sizeOf_len hW) hbl hrd'
   cases h with
   | ok hi =>
-    rcases hinst with ⟨ty, hi'⟩ | ⟨a', hi'⟩ <;> rw [hi'] at hi <;> simp [H.stepInst] at hi
+    rcases hinst with ⟨ty, hi'⟩ | ⟨a', hi'⟩ | ⟨ty, hi'⟩ <;> rw [hi'] at hi <;> simp [H.stepInst] at hi
   | alloca hs' hn ha hf => exact hcarry rfl
-  | objAlloc hs' => rcases hinst with ⟨ty, hi'⟩ | ⟨a', hi'⟩ <;> rw [hi'] at hs' <;> cases hs'
+  | objAlloc hs' hn ha hf =>
+    intro φ hφ
+    obtain ⟨hW, hS, hH⟩ := hF φ hφ
+    refine ⟨hW, fact_carry hP hb hs hbv hS hH (fun blk'' hr'' v' hrd' => ?_)⟩
+    obtain ⟨blk₂, m, hv, hd⟩ := hpf.ri.1 φ.root _ hW.1 hr''
+    obtain rfl : blk'' = blk₂ := (Val.ptr.inj hv).1
+    exact reads_allocObj hpf.mv (dims_lt hd) (sizeOf_len hW) rfl hrd'
   | malloc hs' hv hsc hbud ha hf => exact hcarry rfl
 
 theorem tr_ro {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
@@ -329,35 +367,40 @@ theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {
     (hF : FactsInv f c.structs b k e st F) (h : HStep c I e st s (.ok vals st'))
     (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
     FactsInv f c.structs b (k + 1) e₁ st' (tr c.structs f F s) := by
-  by_cases hm : ∃ a v ty, s.inst = .base (.mstore a v ty)
+  by_cases hm : ∃ a v ty, s.inst = .base (.mstore a v ty) ∨ s.inst = .objStore ty a v
   · obtain ⟨a, v, ty, hinst⟩ := hm
     cases hacc : access c.structs f a ty with
     | some p =>
       obtain ⟨r, o, n⟩ := p
-      have : tr c.structs f F s = ⟨r, o, ty, n, v⟩ :: kill r o n F := by simp [tr, hinst, hacc]
+      have : tr c.structs f F s = ⟨r, o, ty, n, v⟩ :: kill r o n F := by
+        rcases hinst with hi | hi <;> simp [tr, trWith, hi, hacc]
       rw [this]
-      exact tr_mstore hP hb hr hs hinst hacc hpf hF h hbv
+      exact tr_store hP hb hr hs hinst hacc hpf hF h hbv
     | none =>
-      have : tr c.structs f F s = [] := by simp [tr, hinst, hacc]
+      have : tr c.structs f F s = [] := by rcases hinst with hi | hi <;> simp [tr, trWith, hi, hacc]
       rw [this]
       intro φ hφ
       simp at hφ
-  by_cases hl : ∃ a ty, s.inst = .base (.mload a ty)
+  by_cases hl : ∃ a ty, s.inst = .base (.mload a ty) ∨ s.inst = .objLoad ty a
   · obtain ⟨a, ty, hinst⟩ := hl
-    exact tr_mload hP hb hr hs hinst hpf hF h hbv
-  by_cases hal : (∃ ty, s.inst = .base (.alloca ty)) ∨ ∃ a, s.inst = .base (.malloc a)
+    exact tr_load hP hb hr hs hinst hpf hF h hbv
+  by_cases hal : (∃ ty, s.inst = .base (.alloca ty)) ∨ (∃ a, s.inst = .base (.malloc a)) ∨ ∃ ty, s.inst = .objAlloc ty
   · have : tr c.structs f F s = F := by
-      rcases hal with ⟨ty, hi⟩ | ⟨a, hi⟩ <;> simp [tr, hi]
+      rcases hal with ⟨ty, hi⟩ | ⟨a, hi⟩ | ⟨ty, hi⟩ <;> simp [tr, trWith, hi]
     rw [this]
     exact tr_alloc hP hb hs hal hpf hF h hbv
   · have : tr c.structs f F s = if writeFree s.inst = true then F else [] := by
-      unfold tr
+      unfold tr trWith
       split
-      · exact absurd ⟨_, _, _, ‹s.inst = _›⟩ hm
-      · exact absurd ⟨_, _, ‹s.inst = _›⟩ hl
-      · exact absurd (Or.inl ⟨_, ‹s.inst = _›⟩) hal
-      · exact absurd (Or.inr ⟨_, ‹s.inst = _›⟩) hal
-      · rfl
+      all_goals first
+        | exact absurd ⟨_, _, _, .inl ‹s.inst = _›⟩ hm
+        | exact absurd ⟨_, _, _, .inr ‹s.inst = _›⟩ hm
+        | exact absurd ⟨_, _, .inl ‹s.inst = _›⟩ hl
+        | exact absurd ⟨_, _, .inr ‹s.inst = _›⟩ hl
+        | exact absurd (.inl ⟨_, ‹s.inst = _›⟩) hal
+        | exact absurd (.inr (.inl ⟨_, ‹s.inst = _›⟩)) hal
+        | exact absurd (.inr (.inr ⟨_, ‹s.inst = _›⟩)) hal
+        | rfl
     rw [this]
     by_cases hw : writeFree s.inst = true
     · rw [ite_eq_left hw]
