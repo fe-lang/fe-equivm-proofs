@@ -57,7 +57,7 @@ theorem slice3d_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (d.before (e.before (m.before (r.before h)))).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3c_deploy_code hv hc hp hd he hpre hmem hearly hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Early.Head.check_sound (s.code "runtime") (s.code "init") hhead).deploy_excuse hI hcf hcs hex⟩
+  · exact .inr ⟨feed, hreal, (Early.Head.check_sound (s.code "runtime") (s.code "init") hhead).deploy_excuse hI hcf hcs hex ho⟩
 
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before
     `expand_abi`: through `slice3c_globalsRead`, then the three steps (`Early.Head.globalsRead_before`: the

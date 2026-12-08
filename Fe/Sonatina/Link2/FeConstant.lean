@@ -15,8 +15,9 @@ record of the same compile (`Tests/FeConstant.O0.link2.json`) read by `link2_pla
 (`check_ok`).
 
 - The program `P` is the spec-ir of the same compile as the chain instance's sidecar
-  (`S13Tests/FeConstant.O0.sidecar.json` is corpus v23's), loaded by `fe_program`.  `1891` and `1863` are the sizes
-  of the symbol `.` in the init and runtime sections' symbol tables; on this path neither is read.
+  (`S13Tests/FeConstant.O0.sidecar.json` is corpus v23's, byte-identical to corpus v23-l2's, whose spec-ir this is),
+  loaded by `fe_program`.  `1891` and `1863` are the sizes of the symbol `.` in the init and runtime sections' symbol
+  tables; on this path neither is read.
 - The init section is B1 and B2 with no user init: FeConstant declares no `init`, so the compiler omits its call, and
   the checker accepts the omission because the body fe-spec calls has nothing to do (POC-PLAN §0.1 item 3).
 - The runtime section is B4 with FeConstant's one arm, `answer`, left out (`uncovered`): its ABI function decodes the
@@ -41,9 +42,11 @@ abbrev runtimeBin : ByteArray := Examples.FeConstant.runtimeBin
 /-- The handover module, `ir_unoptimized`, of FeConstant's chain instance. -/
 abbrev irU : Select.Handover := S13.Examples.FeConstant.irU
 
-/- The compiler's lowering record of the same compile (`Tests/FeConstant.O0.link2.json`, corpus v23's): a record per
-    function of `irU` with no gap, `records.«symbol»`. -/
-link2_plan records from "Fe/Sonatina/Link2/Tests/FeConstant.O0.link2.json" for P using lib
+/- The compiler's lowering record of the same compile (`Tests/FeConstant.O0.link2.json`, corpus v23-l2's): a record per
+    function of `irU` with no gap but located ones in dead code (`Read.gapsWhy`), `records.«symbol»`. -/
+link2_plan records from "Fe/Sonatina/Link2/Tests/FeConstant.O0.link2.json"
+  for P from "Fe/Sonatina/Link2/Tests/FeConstant.O0.spec-ir.json" using lib
+  on irU from "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json"
 
 /-- FeConstant's plan table: the compiler's records, its one arm left out. -/
 def plan : Plan where

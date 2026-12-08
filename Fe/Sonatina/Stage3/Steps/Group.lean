@@ -56,7 +56,7 @@ compiler's claims: the checker proves what it uses of them.
 **One checker per pass, a checker per step kind.**  `PassCheck` is a pass's name, its checker, the checker's soundness and
 globals-read statements, and its diagnostic.  `PassCheck.ofSubs name scs prune` builds it from the checkers of the step kinds
 (`SubCheck`: an existing checker of H objects and its soundness theorem, no new proof; a checker that holds unconditionally is lifted
-by `ObjRefines.toIf`, one that needs the conditions of the frame, the calldata fits and the code is the bytes', is
+by `ObjRefines.toQ`, one that needs the conditions of the frame, the calldata fits and the code is the bytes', is
 `SubCheck.ofUpdateIf`): the pass is accepted if each of its
 steps is accepted by the checker of its kind, given the object after the step (the object after a step is the object before the
 next), and the functions it dropped by `Prune.checkUpdate` if `prune` (and none otherwise).  A step that lists no function is
@@ -168,7 +168,8 @@ structure SubCheck where
   kind : String
   check : H.Object → Sub → Bool
   /-- The object before the step is refined by the one after it, under the conditions of the frame (`QR rc`, `QI ic`: the
-      calldata fits, the code starts with the bytes').  A checker that needs neither condition has `ObjRefines.toIf` of its theorem. -/
+      calldata fits, the code starts with the bytes', the code owner's account exists).  A checker that needs no condition has
+      `ObjRefines.toQ` of its theorem. -/
   soundIf : ∀ (rc ic : ByteArray) {h : H.Object} {s : Sub}, check h s = true → ObjRefinesQ rc ic (s.changed.before h) h
   why : H.Object → Sub → Option (String × String)
 
@@ -182,7 +183,7 @@ def SubCheck.ofUpdate (kind : String) (check : H.Object → List HFunc → List 
   check h s := check h s.changed.init s.changed.runtime
   soundIf _ _ _ _ hc := by
     rw [Pre.Changed.before_eq]
-    exact (sound hc).toIf
+    exact (sound hc).toQ
   why h s := why h s.changed.init s.changed.runtime
 
 /-- The checker of a step kind whose soundness holds under the conditions of the frame only: from a checker `check h init runtime`
@@ -210,7 +211,7 @@ def SubCheck.ofUpdateFacts (kind : String) (check : H.Object → List HFunc → 
   check h s := check h s.changed.init s.changed.runtime s.facts
   soundIf _ _ _ _ hc := by
     rw [Pre.Changed.before_eq]
-    exact (sound hc).toIf
+    exact (sound hc).toQ
   why h s := why h s.changed.init s.changed.runtime s.facts
 
 /-- As `ofUpdateFacts`, for a checker whose soundness holds under the conditions of the frame only (`ofUpdateIf`). -/
@@ -382,7 +383,7 @@ def dropOk (prune : Bool) (h : H.Object) (d : Prune.Dropped) : Bool :=
 theorem dropOk_sound (rc ic : ByteArray) {prune : Bool} {h : H.Object} {d : Prune.Dropped}
     (hd : dropOk prune h d = true) : ObjRefinesQ rc ic (d.before h) h := by
   cases prune with
-  | true => exact (Prune.checkUpdate_sound hd).toIf
+  | true => exact (Prune.checkUpdate_sound hd).toQ
   | false =>
     rw [Prune.Dropped.before_of_isEmpty hd]
     exact ObjRefinesQ.refl rc ic h
@@ -746,7 +747,7 @@ def constrefSpecializePass : PassCheck where
         obtain ⟨⟨⟨hd, hl⟩, -⟩, hcheck⟩ := hc
         show ObjRefinesQ rc ic (Changed.before c h) h
         simp only [Changed.before, Prune.Dropped.before_of_isEmpty hd, subsBefore_callers hl]
-        exact (ConstRef.checkUpdate_sound hcheck).toIf
+        exact (ConstRef.checkUpdate_sound hcheck).toQ
   globalsRead {h c rc ic} _ hr := by
     cases c with
     | unread _ => exact hr

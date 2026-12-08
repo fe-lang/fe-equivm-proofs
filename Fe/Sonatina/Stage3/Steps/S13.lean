@@ -97,7 +97,7 @@ theorem secCheck_sound {S S' : HSection} (h : secCheck S S' = true) : StepRefine
     matched by runs of `h`'s from the same world, feed included. -/
 theorem check_sound (rc ic : ByteArray) {h h' : H.Object} (he : check h h' = true) : ObjRefinesQ rc ic h h' := by
   simp only [check, Bool.and_eq_true] at he
-  exact (ObjRefines.of_steps (secCheck_sound he.1) (secCheck_sound he.2)).toIf
+  exact (ObjRefines.of_steps (secCheck_sound he.1) (secCheck_sound he.2)).toQ
 
 /-- The code reads each global of the section `S'` at its symbol (`GlobalsRead`), and `secCheck S S'`
     gives `S` the same globals, struct types and symbols (the three things `GlobalsRead` reads: the
@@ -206,6 +206,6 @@ theorem slice2_deploy_code {s : Sidecar} {h h' : H.Object} {rr ri : Record}
         h.Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice1_deploy_code hv hc hp hd hI ho hperm hcf hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (S13.check_sound (s.code "runtime") (s.code "init") he).deploy_excuse hI hcf hcs hex⟩
+  · exact .inr ⟨feed, hreal, (S13.check_sound (s.code "runtime") (s.code "init") he).deploy_excuse hI hcf hcs hex ho⟩
 
 end Fe.Sonatina.Stage3.Place

@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.MemLeg
+import Fe.Sonatina.Cfg.StaticRef
 import Fe.Sonatina.Cfg.LeafFacts
 
 /-!
@@ -13,23 +14,6 @@ fields before it, which are as many as the layout of the fields before says (`fi
 namespace Fe.Sonatina.Stage3.Place.MemLeg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
-
-/-- A `mapM` in `Option` of a nonempty list. -/
-theorem mapM_cons_some {α β : Type} (f : α → Option β) (a : α) (as : List α) (bs : List β) :
-    (a :: as).mapM f = some bs ↔ ∃ b bs', f a = some b ∧ as.mapM f = some bs' ∧ bs = b :: bs' := by
-  rw [List.mapM_cons]
-  cases hf : f a with
-  | none => simp
-  | some b =>
-    cases hr : as.mapM f with
-    | none => simp
-    | some bs' =>
-      change some (b :: bs') = some bs ↔ _
-      simp only [Option.some.injEq]
-      constructor
-      · intro h; exact ⟨b, bs', rfl, rfl, h.symm⟩
-      · rintro ⟨b₂, bs₂, h1, h2, h3⟩
-        cases h1; cases h2; exact h3.symm
 
 /-- Related lists of values and leaves have related elements at the same position. -/
 theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} {us : List α} {ls : List β}

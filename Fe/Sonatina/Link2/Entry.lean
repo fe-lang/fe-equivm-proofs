@@ -55,13 +55,19 @@ def argHeld (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (index : Nat) (v
     | some (k, _) => r.params[j]? == some ⟨.param index, c⟩ && valIs r v (some (.var k))
     | none => false
 
+/-- `materialize` keeps the argument of an input that defines `v` of class `c`: the class is not erased, so U holds the
+    argument and it is related, or `v`'s type is no capability (an erased capability's argument may be no reference,
+    which `materialize` puts in a fresh cell). -/
+def keepsArg (P : Program) (b : Body) (v : ValueId) (c : Class) : Bool :=
+  c != .erased || b.values[v]?.all fun info => !capTy P info.ty
+
 /-- An input of the body: argument `index` (no session copy) taken as a value of a class, held as the plan says. -/
 def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (input : Input) : Bool :=
   match input.input, input.target with
   | .param index _ sc, .value v =>
     !sc && decide (v < b.values.size) && decide (index < r.arity) &&
       match valClass P b v with
-      | some c => argHeld r params index v c
+      | some c => argHeld r params index v c && keepsArg P b v c
       | none => false
   | _, _ => false
 
@@ -122,16 +128,47 @@ theorem noFlags_of {b : Body} (h : b.drops.all (·.updates.isEmpty) = true) : No
   rw [hd] at h
   simpa using h
 
-/-- A value of a class is no access: `materialize` keeps it. -/
-theorem materialize_of {P : Program} {ty : TypeId} {c : Class} {x : Value} (h : classOf P ty = some c) :
+/-- A value of a type that has a class, and is a reference if the type is a capability: `materialize` keeps it. -/
+theorem materialize_of {P : Program} {ty : TypeId} {c : Class} {x : Value} (h : classOf P ty = some c)
+    (hx : capTy P ty = true → ∃ r, x = .ref r) :
     (materialize P ty x : InterpM Env World Value) = pure x := by
-  unfold classOf at h
   cases hi : P.types[ty]? with
-  | none => rw [hi] at h; cases h
+  | none => rw [classOf_none hi] at h; cases h
   | some info =>
-    rw [hi] at h
-    simp only at h
-    cases hkd : info.kind <;> simp [hkd] at h <;> simp [materialize, typeInfo, hi, hkd]
+    cases hkd : info.kind <;> simp [materialize, typeInfo, hi, hkd]
+    obtain ⟨r, rfl⟩ := hx (by simp [capTy, hi, hkd])
+    rfl
+
+/-- The argument of an input U holds, of a class that is not erased, is related to what U passes. -/
+theorem argHeld_rel {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {W : W}
+    {s : InterpState} {args : Array Value} {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val}
+    {index : Nat} {v : ValueId} {c : Class} {a : Value} (hpl : r.params.length = params.length)
+    (ha : ArgsRel W s r args effects vs) (hh : argHeld r params index v c = true) (hc : c ≠ .erased)
+    (ha' : args[index]? = some a) : ∃ x, ValRel W s c a (some x) := by
+  simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
+  rcases hh with ⟨rfl, -⟩ | ⟨j, hj, hjj⟩
+  · exact absurd rfl hc
+  · split at hjj
+    · next k ty hpj =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at hjj
+      obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
+        ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, hpl]; exact hj)⟩
+      have hin := ha.2.2 j _ x hjj.1 hx
+      simp only [InputRel] at hin
+      obtain ⟨a', ha'', hrel⟩ := hin
+      rw [ha'] at ha''
+      cases ha''
+      exact ⟨x, hrel⟩
+    · cases hjj
+
+/-- A value of a capability type's class, other than nothing, is a reference. -/
+theorem ref_of_capTy {P : Program} {ty : TypeId} {c : Class} {W : W} {s : InterpState} {a : Value}
+    {h : Option Fe.Sonatina.H.Val} (hcl : classOf P ty = some c) (hcap : capTy P ty = true) (hc : c ≠ .erased)
+    (hr : ValRel W s c a h) : ∃ r, a = .ref r := by
+  rcases classOf_capTy hcl hcap with rfl | ⟨t, rfl⟩ | rfl
+  · exact absurd rfl hc
+  · cases a <;> first | exact ⟨_, rfl⟩ | simp [ValRel] at hr
+  · cases a <;> first | exact ⟨_, rfl⟩ | simp [ValRel] at hr
 
 /-- The bound value of the `j`-th of distinct parameters. -/
 theorem bindVals_get {structs : List (String × List Fe.Sonatina.Ty)} {params : List (Nat × Fe.Sonatina.Ty)}
@@ -182,7 +219,7 @@ theorem bindVals_get {structs : List (String × List Fe.Sonatina.Ty)} {params : 
 theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {input : Input}
     (h : inputOk P b r params input = true) :
     ∃ index sp v c, input = ⟨.param index sp false, .value v⟩ ∧ v < b.values.size ∧ index < r.arity ∧
-      valClass P b v = some c ∧ argHeld r params index v c = true := by
+      valClass P b v = some c ∧ argHeld r params index v c = true ∧ keepsArg P b v c = true := by
   obtain ⟨inp, tgt⟩ := input
   cases inp with
   | effect => cases tgt <;> simp [inputOk] at h
@@ -194,7 +231,9 @@ theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat �
       obtain ⟨⟨⟨hsc, hv⟩, hi⟩, hc⟩ := h
       subst hsc
       split at hc
-      · next c hcl => exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc⟩
+      · next c hcl =>
+        simp only [Bool.and_eq_true] at hc
+        exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1, hc.2⟩
       · cases hc
 
 theorem mem_of_lookup {β : Type} {l : List (Nat × β)} {k : Nat} {x : β} (h : l.lookup k = some x) : (k, x) ∈ l := by
@@ -281,13 +320,21 @@ theorem enter_eq {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {f
     rw [hfl _ rfl, pure_bind, ← Array.foldlM_toList]
     refine list_foldlM_of (Q := fun fr => fr.body = b ∧ fr.env.size = b.values.size) ?_ ⟨rfl, by simp⟩
     intro input hin fr hq
-    obtain ⟨index, sp, v, c, rfl, hv, hi, hcl, -⟩ := inputOk_cases (he.inputs input hin)
+    obtain ⟨index, sp, v, c, rfl, hv, hi, hcl, hh, hkeep⟩ := inputOk_cases (he.inputs input hin)
     obtain ⟨info, hinfo⟩ : ∃ info, b.values[v]? = some info := ⟨_, Array.getElem?_eq_getElem hv⟩
     have hcls : classOf P info.ty = some c := by
       simp only [valClass, hinfo, Option.bind_some] at hcl
       exact hcl
     obtain ⟨a, harg⟩ : ∃ a, args[index]? = some a :=
       ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hi)⟩
+    have hx : capTy P info.ty = true → ∃ r, a = .ref r := by
+      intro hcap
+      have hc : c ≠ .erased := by
+        intro hc
+        subst hc
+        simp [keepsArg, hinfo, hcap] at hkeep
+      obtain ⟨x, hrel⟩ := argHeld_rel he.plen ha hh hc harg
+      exact ref_of_capTy hcls hcap hc hrel
     have hv' : v < fr.env.size := hq.2 ▸ hv
     refine ⟨?_, ?_⟩
     · simp only [Frame.valueTy, hq.1, hinfo, expectSome_some, map_pure, pure_bind, harg]
@@ -295,7 +342,7 @@ theorem enter_eq {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {f
       all_goals
         first
           | contradiction
-          | simp only [pure_bind, materialize_of hcls, define_eq hv', stepInput, harg, Option.getD_some]
+          | simp only [pure_bind, materialize_of hcls hx, define_eq hv', stepInput, harg, Option.getD_some]
     · simp only [stepInput, harg, Option.getD_some, setVal_body, setVal_env_size]
       exact hq
   · intro info hin
@@ -488,7 +535,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   · -- the inputs' values
     intro v x hv
     rcases foldl_env _ _ hv with ⟨index, sp, sc, hm, hx⟩ | h0
-    · obtain ⟨index', sp', v', c, heq, hvlt, hilt, hcl, hh⟩ := inputOk_cases (he.inputs _ hm)
+    · obtain ⟨index', sp', v', c, heq, hvlt, hilt, hcl, hh, -⟩ := inputOk_cases (he.inputs _ hm)
       simp only [Input.mk.injEq, InputKind.param.injEq, InputTarget.value.injEq] at heq
       obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := heq
       obtain ⟨a, ha'⟩ : ∃ a, args[index]? = some a := ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hilt)⟩
@@ -514,7 +561,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     intro v hv
     simp only [inputTargets, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    obtain ⟨index, sp, v', c, rfl, hvlt, -, -, -⟩ := inputOk_cases (he.inputs _ hm)
+    obtain ⟨index, sp, v', c, rfl, hvlt, -, -, -, -⟩ := inputOk_cases (he.inputs _ hm)
     simp only [Option.some.injEq] at htg
     subst htg
     exact foldl_env_input _ _ hm (by simp [frame0, hvlt])
@@ -528,7 +575,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     intro v hv k hk
     simp only [inputTargets, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    obtain ⟨index, sp, v', c, rfl, -, -, -, hh⟩ := inputOk_cases (he.inputs _ hm)
+    obtain ⟨index, sp, v', c, rfl, -, -, -, hh, -⟩ := inputOk_cases (he.inputs _ hm)
     simp only [Option.some.injEq] at htg
     subst htg
     simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh

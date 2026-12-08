@@ -274,8 +274,8 @@ theorem checkUpdateR_soundIf (rc ic : ByteArray) {h' : H.Object} {recsI recsR : 
     {init runtime : List HFunc} (he : checkUpdateR h' recsI recsR init runtime = true) :
     ObjRefinesQ rc ic ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
   simp only [checkUpdateR, Bool.and_eq_true] at he
-  exact ObjRefinesIf.of_secs (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.1)
-    (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.2)
+  exact (ObjRefinesIf.of_secs (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.1)
+    (secCheckUpdateR_soundIf (fun _ hI => hI.1) he.2)).toQ
 
 /-! ## Why a pair is refused (a diagnostic) -/
 
