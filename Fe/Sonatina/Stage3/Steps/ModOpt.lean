@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Steps.Cae
 import Fe.Sonatina.Stage3.Steps.Group
 import Fe.Sonatina.Stage3.Steps.CleanupX
 import Fe.Sonatina.Stage3.Steps.BrCanonX
+import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.Hop
 import Fe.Sonatina.Stage3.Steps.InlineSound
 import Fe.Sonatina.Stage3.Steps.Select
@@ -37,10 +38,11 @@ section pipeline (`Group`), taken as they are, no new proof (DESIGN §5.1, decis
 flag the checker decides false made its plain operation, under the conditions of the frame), the dead code `object_load_store`
 leaves (`adceAs`: `AdceNorm`), and `jump_thread` and `loop_rotate`
 (`Hop.jumpThreadPass`, `Hop.loopRotatePass`: each changed function is a block simulation of the function before,
-`Cfg.Hop.checkFunc`, its threaded branches decided by `HopDecide.hopKb`).  The steps of `cfg_cleanup` (the pass's and `sccp`'s)
-and of `branch_canonicalize` have the section pipeline's checker first and an extended one as the fallback, entered here only
-(`cleanupXAs`: `CleanupX`, the trivial phis, the dead phis of forwarding blocks and the branches to one block with the merging,
-in one step; `brCanonXAs`: `BrCanonX`, a condition read off its definitions; `sccpModPass`).  The passes with no checker
+`Cfg.Hop.checkFunc`, its threaded branches decided by `HopDecide.hopKb`).  The steps of `cfg_cleanup` (the pass's and `sccp`'s),
+of `branch_canonicalize` and of `sccp_prune` have the section pipeline's checker first and an extended one as the fallback,
+entered here only (`cleanupXAs`: `CleanupX`, the trivial phis, the dead phis of forwarding blocks and the branches to one block
+with the merging, in one step; `brCanonXAs`: `BrCanonX`, a condition read off its definitions; `branchPruneXAs`:
+`BranchPruneX`, a `br_table` on an immediate and a branch on the flag of an overflow operation on constants; `sccpModPass`).  The passes with no checker
 anywhere (`promote_object_args`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `merge_index_checks`,
 which the section pipeline accepts only when it changes nothing) have no entry.
 
@@ -73,9 +75,17 @@ def cleanupXAs (kind : String) : SubCheck :=
 def brCanonXAs (kind : String) : SubCheck :=
   .orElse kind (brCanonAs kind) (.ofUpdate kind BrCanonX.checkUpdate BrCanonX.checkUpdate_sound BrCanonX.whyUpdate)
 
-/-- `sccp` in the module optimizer: `Group.sccpPass`'s checkers, its `cfg_cleanup` steps by `cleanupXAs`. -/
+/-- `sccp_prune` steps of the module optimizer: `Group.branchPruneAs` (`BranchPrune`), else `BranchPruneX` (a `br_table` on an
+    immediate made the jump to the target it takes; a branch on the flag of an overflow operation whose operands are constants).
+    The section pipeline has `Group.branchPruneAs` alone. -/
+def branchPruneXAs (kind : String) : SubCheck :=
+  .orElse kind (branchPruneAs kind)
+    (.ofUpdate kind BranchPruneX.checkUpdate BranchPruneX.checkUpdate_sound (whyBoth BranchPruneX.whyFunc))
+
+/-- `sccp` in the module optimizer: `Group.sccpPass`'s checkers, its `cfg_cleanup` steps by `cleanupXAs` and its `sccp_prune`
+    steps by `branchPruneXAs`. -/
 def sccpModPass : PassCheck :=
-  .ofSubs "sccp" [adceAs "adce", cleanupXAs "cfg_cleanup", sccpFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
+  .ofSubs "sccp" [adceAs "adce", cleanupXAs "cfg_cleanup", sccpFoldAs "sccp_fold", branchPruneXAs "sccp_prune"]
 
 /-- The checkers of the module passes the verified profile enables, by name: the one plug-in point. -/
 def table : List PassCheck :=

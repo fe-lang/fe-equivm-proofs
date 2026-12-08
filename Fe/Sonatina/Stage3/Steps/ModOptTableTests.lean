@@ -18,6 +18,7 @@ are in `ModOptTests.lean`.
 | `load_store` | `load_store` | `LoadStore` | a load of the value just stored |
 | `range_branch_simplify` | `range_branch_simplify` | `BranchPrune` (ranges) | a branch on `lt (and x 255) 256` |
 | `sccp` | `sccp_fold` | `GepFold` or `SccpAlias` | `add 1 2` folded |
+| `sccp` | `sccp_prune` | `BranchPrune`, else `BranchPruneX` | a `br_table` on an immediate made the jump to its case |
 | `cfg_cleanup`, `sccp` | `cfg_cleanup` | `Merge` or `TrivPhi`, else `CleanupX` | a forwarding block whose phi nothing uses removed |
 | `scalar_canonicalize` | `scalar_canonicalize` | `ScalarCanon` | `and (shr 56 x) 255` to `evm_byte 24 x` |
 | `gvn` | `gvn_rewrite` | `Gvn` | a second identical `gep` removed |
@@ -274,6 +275,34 @@ func private %main(v0.i256) -> i256 {
 
 #eval pair "sccp" "sccp_fold" "" (sccpFn "v1.i256 = add 1.i256 2.i256;\n        v9.i256 = add v0 v1;")
   (sccpFn "v9.i256 = add v0 3.i256;") (sccpFn "v9.i256 = add v0 4.i256;")
+
+def tableIn : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        br_table 2.i8 block3 (1.i256 block1) (2.i256 block2);
+
+    block1:
+        return 1.i256;
+
+    block2:
+        return v0;
+
+    block3:
+        return 3.i256;
+}
+"
+
+def tableOut : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        jump block2;
+
+    block2:
+        return v0;
+}
+"
+
+#eval pair "sccp" "sccp_prune" "" tableIn tableOut (sub tableOut "return v0;" "return 1.i256;")
 
 def preByte : String := "
 func private %main(v0.i256) -> i256 {

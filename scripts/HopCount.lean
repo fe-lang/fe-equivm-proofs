@@ -11,10 +11,11 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 
 Mode `sidecars ROOT…`: for each sidecar (`*.sidecar.json`, version 15) under each `ROOT`, the record of the module optimizer
 (`ModRead.recordOf`) and the objects after each pass (from the object `ir` denotes back, as `scripts/ModPassTable.lean`); for each
-pass `jump_thread` or `loop_rotate`, each function step against the function of its name in the object after the step: one line
-`step<TAB>path<TAB>pass<TAB>app<TAB>func<TAB>v1<TAB>imm<TAB>hPre<TAB>reason` (as below), a line `unread<TAB>path<TAB>pass<TAB>app<TAB>reason`
-for a pass the reader could not read, `error<TAB>path<TAB>reason` for a sidecar whose record cannot be read, and per pass and
-application the counts, and the contracts all of whose steps of the pass are accepted.
+pass `jump_thread` or `loop_rotate`, each function step of either section against the function of its name in the section of the
+object after the step: one line `step<TAB>path<TAB>pass<TAB>app<TAB>section:func<TAB>v1<TAB>imm<TAB>hPre<TAB>reason` (as below),
+a line `unread<TAB>path<TAB>pass<TAB>app<TAB>reason` for a pass the reader could not read, `error<TAB>path<TAB>reason` for a
+sidecar whose record cannot be read, and per pass and application the counts, and the contracts all of whose steps of the pass
+are accepted.
 
 Mode `funcs ROOT…`: for each sidecar, the replay of the record (`ModRead.applyPass`, pass by pass) and, for every function a
 module step lists, its text as it stood before the step and after it, read by H's reader (`ModRead.funcOf`) and checked by
@@ -25,10 +26,11 @@ Mode `jsonl FILE`:
 
 `FILE` holds one JSON object per function step of the two passes: `contract`, `pass`, `app` (the application of the pass),
 `func`, the function's text `before` and `after` the step, and the module's `header` (its declarations), so that each text
-parses alone (`H.Parse.parseModule`).  For each step, one line: `step<TAB>contract<TAB>pass<TAB>app<TAB>func<TAB>v1<TAB>imm<TAB>hPre<TAB>reason`,
-`v1` the verdict of `Cfg.Hop.checkFunc HopDecide.hopKb` (the branch decisions of tips T4 and T5), `imm` that of
-`checkFunc immKb` (immediates only, tip T3), `hPre` whether `hPre` holds of the function before the step, and the reason `whyFunc` gives for a
-refusal of `v1`.  Then the counts per pass and application, and the reasons with their counts.
+parses alone (`H.Parse.parseModule`).  For each step, one line:
+`step<TAB>contract<TAB>pass<TAB>app<TAB>func<TAB>v1<TAB>imm<TAB>hPre<TAB>reason`, `v1` the verdict of
+`Cfg.Hop.checkFunc HopDecide.hopKb` (the branch decisions of tips T4 and T5), `imm` that of `checkFunc immKb` (immediates only,
+tip T3), `hPre` whether `hPre` holds of the function before the step, and the reason `whyFunc` gives for a refusal of `v1`.
+Then the counts per pass and application, and the reasons with their counts.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place
@@ -98,11 +100,12 @@ def main (args : List String) : IO UInt32 := do
               let hDropped := c.dropped.before hp
               for (sub, j) in c.steps.zipIdx do
                 let hStep := Group.subsBefore (c.steps.drop (j + 1)) hDropped
-                for f in sub.changed.runtime do
+                for (sec, f) in sub.changed.init.map (("init", ·)) ++ sub.changed.runtime.map (("runtime", ·)) do
                   counts := bump counts s!"{key}\tsteps"
-                  match hStep.runtime.module.func? f.name with
+                  let m := if sec == "init" then hStep.init.module else hStep.runtime.module
+                  match m.func? f.name with
                   | none =>
-                    IO.println s!"step\t{path}\t{p.name}\t{app}\t{f.name}\tfalse\tfalse\t{hPre f}\tnot in the object after the step"
+                    IO.println s!"step\t{path}\t{p.name}\t{app}\t{sec}:{f.name}\tfalse\tfalse\t{hPre f}\tnot in the object after the step"
                     allOk := (p.name, false) :: allOk
                   | some f' =>
                     let same := decide (f' = f)
@@ -110,7 +113,7 @@ def main (args : List String) : IO UInt32 := do
                     let imm := same || checkFunc immKb f f'
                     let pre := hPre f
                     let why := if v1 then "" else (whyFunc HopDecide.hopKb f f').getD "refused"
-                    IO.println s!"step\t{path}\t{p.name}\t{app}\t{f.name}\t{v1}\t{imm}\t{pre}\t{tsv why}"
+                    IO.println s!"step\t{path}\t{p.name}\t{app}\t{sec}:{f.name}\t{v1}\t{imm}\t{pre}\t{tsv why}"
                     out.flush
                     if v1 then counts := bump counts s!"{key}\tv1" else allOk := (p.name, false) :: allOk
                     if imm then counts := bump counts s!"{key}\timm"

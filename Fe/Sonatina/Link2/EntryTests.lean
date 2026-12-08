@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.FeConstant
+import Fe.Sonatina.Link2.Read
 import Fe.Sonatina.Stage3.Steps.SelectExamples
 
 /-!
@@ -25,34 +26,14 @@ fe_program P from "Fe/Sonatina/Link2/Tests/Holder.O0.spec-ir.json" using lib
 select_fixture ir "Fe/Sonatina/Link2/Tests/Holder.O0.sidecar.json"
 select_unoptimized irU "Fe/Sonatina/Link2/Tests/Holder.O0.sidecar.json" like ir
 
-/-- The plan of `__Holder_init() { jump 1; return }`: `define v0 = const ()` is nothing, `return none` the `return`. -/
-def initRec : FnRec where
-  symbol := "__Holder_init"
-  origin := .body P.fn.«weth9::tests::Holder::init».id [] false
-  params := []
-  ret := .erased
-  prologue := []
-  blocks := [(0, [1])]
-  helpers := []
-  values := [(0, .erased)]
-  roots := []
-  stmts := [(0, [⟨1, 0, 0⟩])]
-  phis := []
+/- The compiler's lowering record of the same compile (`Tests/Holder.O0.link2.json`, corpus v23's): a record per
+    function of `irU` with no gap, among them `__Holder_init() { jump 1; return }` (`define v0 = const ()` is nothing,
+    `return none` the `return`) and the fallback arm's body `__Holder_recv_1_0`, of the same shape. -/
+link2_plan records from "Fe/Sonatina/Link2/Tests/Holder.O0.link2.json" for P using lib
 
-/-- The plan of the fallback arm's body, `__Holder_recv_1_0() { jump 1; return }`, the same shape. -/
-def fallbackRec : FnRec :=
-  { initRec with symbol := "__Holder_recv_1_0", origin := .body P.fn.«weth9::tests::Holder::recv1::arm0».id [] false }
-
-/-- Holder's plan table: its entry functions, the two bodies they call, and `cycle` (arm 0) left out. -/
+/-- Holder's plan table: the compiler's records, `cycle` (arm 0) left out. -/
 def plan : Plan where
-  fns := [
-    .ofEntry "contract_init_root_Holder" .initRoot,
-    .ofEntry "contract_init_abi_Holder" (.initAbi true),
-    initRec,
-    .ofEntry "contract_runtime_root_Holder" .runtimeRoot,
-    .ofEntry "contract_recv_abi_Holder_1" (.recvAbi 0),
-    .ofEntry "contract_recv_abi_Holder_fallback" (.recvAbi 1),
-    fallbackRec]
+  fns := records
   uncovered := [0]
 
 /-- The checker accepts Holder's plan, by the kernel. -/

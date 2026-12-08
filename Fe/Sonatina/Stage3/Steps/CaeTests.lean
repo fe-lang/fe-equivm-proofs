@@ -18,6 +18,10 @@ of a `clz` and of a `ctz` (class 5); `evm_udivo` by a non-zero immediate
 Each operation of `ovfSafe` (`uaddo`, `usubo`, `umulo`, `saddo`, `evm_udivo`, `evm_sdivo`) at `i64` or `i128`: accepted on bounded
 operands, refused on operands that may overflow.
 
+T-CAE-3b: `uaddo` of a `trunc` to `i32` of a value below `2 ^ 24`, accepted, and of one below `2 ^ 33`, refused; `saddo` at `i128` of
+a `sext` of an `i32` and an immediate that leaves room for it, accepted, and of a `sext` of an `i64` (wider than that room),
+refused; of the sum of two `sext`s and one of them, accepted; of the sum of an `i64` `sext` to itself, refused (the sum may wrap).
+
 Refused, one per side condition: a flag nothing bounds (two `i256` parameters); a `usubo` on the true edge of `gt` (the guard the
 wrong way); an `i8` sum that may wrap; `evm_udivo` by a parameter; a twin of another operation; a twin of other operands; a twin
 that reuses an id of the input (not fresh); a block gone (no twin can be put in); a flag made `1.i1`; a value with users and no twin;
@@ -565,6 +569,24 @@ def narrowNo (ty defs op plain a b : String) : Bool :=
 -- `evm_sdivo`: by 2; by `-1` (the signed minimum divided by `-1` sets the flag)
 #guard narrowOk "i64" "v3.i64 = zext v0 i64;" "evm_sdivo" "evm_sdiv" "v1" "2.i64"
 #guard narrowNo "i64" "v3.i64 = zext v0 i64;" "evm_sdivo" "evm_sdiv" "v1" "-1.i64"
+
+/-! ## T-CAE-3b: `trunc` in the definitions, the signed bound of `saddo`
+
+`trunc` keeps its operand's interval where it ends below the target width (`lane_holds_before_halts`: `trunc v96 i32` of a value
+below `2 ^ 24`); `saddo` of `sext`s and of their sum (`storage_packing`) is decided on the signed readings of its operands. -/
+
+-- `trunc` to `i32` of a value below `2 ^ 24`: one more stays below `2 ^ 32`; of a value below `2 ^ 33`, the target width bounds it
+#guard narrowOk "i32" "v3.i64 = and v2 16777215.i64;\n        v4.i32 = trunc v3 i32;" "uaddo" "add" "v4" "1.i32"
+#guard narrowNo "i32" "v3.i64 = and v2 8589934591.i64;\n        v4.i32 = trunc v3 i32;" "uaddo" "add" "v4" "1.i32"
+
+-- `sext` to `i128` of an `i32` is a signed `i32`: `2 ^ 127 - 2 ^ 31` more is a signed `i128`; of an `i64` it may not be
+#guard narrowOk "i128" "v3.i128 = sext v0 i128;" "saddo" "add" "v3" "170141183460469231731687303713736622080.i128"
+#guard narrowNo "i128" "v3.i128 = sext v2 i128;" "saddo" "add" "v3" "170141183460469231731687303713736622080.i128"
+
+-- the sum of the `sext`s of an `i32` and an `i64`, and one of them again; the sum of an `i64` `sext` to `i64` with itself may wrap
+#guard narrowOk "i128" "v3.i128 = sext v0 i128;\n        v4.i128 = sext v2 i128;\n        v5.i128 = add v3 v4;" "saddo" "add"
+  "v5" "v3"
+#guard narrowNo "i64" "v3.i64 = sext v2 i64;\n        v4.i64 = add v3 v3;" "saddo" "add" "v4" "0.i64"
 
 /-! ## The side conditions on the plan, refused directly
 
