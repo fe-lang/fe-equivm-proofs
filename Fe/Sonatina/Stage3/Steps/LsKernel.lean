@@ -7,7 +7,8 @@ import Fe.Sonatina.Stage3.Steps.LoadStore
 after its `load_store` step, as the handover reader reads them: the step removes a dead `evm_malloc` of 32 bytes, its `ptr_to_int` and the
 `mstore` of a constant through it, before a revert (hops 3 and 4 of the check: a store into a write-only root, then the allocation).
 `check` is `LoadStore.checkFunc` decided by the kernel, `checkUpdate` the step's check on the section, and `objRefines` what
-`checkUpdate_sound` gives from it: the object with the function put back is refined by the object after the step, with no hypothesis on
+`checkUpdate_sound` gives from it: the object with the function put back is refined by the object after the step under the conditions of
+the frame (`ObjRefinesQ`; the check uses only the code owner's account, for a stored value forwarded to a load), with no hypothesis on
 the calldata, the code or the loops.
 -/
 
@@ -245,9 +246,9 @@ def sec : HSection := ⟨⟨structs, [post], none, globals⟩, "contract_runtime
 
 theorem checkUpdate : LoadStore.checkUpdate ⟨sec, sec⟩ [pre] [pre] = true := by decide +kernel
 
-theorem objRefines :
-    ObjRefines ⟨sec.update [pre], sec.update [pre]⟩ ⟨sec, sec⟩ :=
-  LoadStore.checkUpdate_sound checkUpdate
+theorem objRefines (rc ic : ByteArray) :
+    ObjRefinesQ rc ic ⟨sec.update [pre], sec.update [pre]⟩ ⟨sec, sec⟩ :=
+  LoadStore.checkUpdate_sound rc ic checkUpdate
 
 -- the other way round is no refinement the check accepts (the output lacks a statement the input has)
 example : LoadStore.checkFunc structs globals post pre = false := by decide +kernel
@@ -259,7 +260,8 @@ namespace Fe.Sonatina.Stage3.Place.LoadStore.Kernel.Forward
 open Ethereum Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-! Three small pairs, as the handover reader reads their text (`LsTests.lean`): a load forwarded from an `mstore` of the same block with
-the store kept (hops 1 and 2), the same with the store and the `alloca` dead (all four hops), and an aggregate stored and loaded back. -/
+the store kept (hops 1 and 2), the same with the store and the `alloca` dead (all four hops), and an aggregate stored and loaded back.
+And a storage load forwarded from an `evm_sstore` of the same slot (hop 0 with facts from stores), with its mutants. -/
 
 def structs : List (String × List Ty) := [("layout_2", [Fe.Sonatina.Ty.int 256, Fe.Sonatina.Ty.int 256])]
 
@@ -384,9 +386,9 @@ theorem agg_check : LoadStore.checkFunc structs [] aggPre aggPost = true := by d
 /-- A section made of a function, and the step's object. -/
 def sec (f : HFunc) : HSection := ⟨⟨structs, [f], none, []⟩, "f", []⟩
 
-theorem dead_objRefines :
-    ObjRefines ⟨(sec deadPost).update [deadPre], (sec deadPost).update [deadPre]⟩ ⟨sec deadPost, sec deadPost⟩ :=
-  LoadStore.checkUpdate_sound (by decide +kernel)
+theorem dead_objRefines (rc ic : ByteArray) :
+    ObjRefinesQ rc ic ⟨(sec deadPost).update [deadPre], (sec deadPost).update [deadPre]⟩ ⟨sec deadPost, sec deadPost⟩ :=
+  LoadStore.checkUpdate_sound rc ic (by decide +kernel)
 
 -- the mutants of `LsTests.lean`: the value forwarded across a call, a wrong value, the store removed while the load reads it
 example : LoadStore.checkFunc [] [] keepPre { keepPost with blocks := keepPost.blocks.map fun b =>
@@ -394,5 +396,32 @@ example : LoadStore.checkFunc [] [] keepPre { keepPost with blocks := keepPost.b
 example : LoadStore.checkFunc [] [] keepPost keepPre = false := by decide +kernel
 example : LoadStore.checkFunc [] [] deadPre { deadPre with blocks := deadPre.blocks.map fun b =>
     { b with body := b.body.drop 1 } } = false := by decide +kernel
+
+/-- A function `f(v0.i256) -> i256` of one block, the body `bs`, returning `r`. -/
+def stoFn (bs : List HStmt) (r : Operand) : HFunc :=
+  { name := "f", params := [(0, .int 256)], rets := [.int 256],
+    blocks := [{ id := 0, phis := [], body := bs, term := .base (.ret [r]) }] }
+
+def mul1 : HStmt := { dsts := [(1, .int 256)], inst := .base (.bin .mul (.var 0) (.imm 256 2)) }
+def sstore0 (v : Operand) : HStmt := { dsts := [], inst := .base (.evm .sstore [.imm 256 0, v]) }
+def sload2 : HStmt := { dsts := [(2, .int 256)], inst := .base (.evm .sload [.imm 256 0]) }
+def callG : HStmt := { dsts := [], inst := .base (.call "g" [.var 0]) }
+
+/-- `v1 = mul v0 2`, stored at slot 0 and loaded back as `v2`, which is returned; after the step, `v1` is returned. -/
+def stoPre : HFunc := stoFn [mul1, sstore0 (.var 1), sload2] (.var 2)
+def stoPost : HFunc := stoFn [mul1, sstore0 (.var 1)] (.var 1)
+
+theorem sto_check : LoadStore.checkFunc [] [] stoPre stoPost = true := by decide +kernel
+
+/-- The store-to-load step refines at an account that exists (without it the store writes nothing and the load reads 0). -/
+theorem sto_objRefines (rc ic : ByteArray) :
+    ObjRefinesQ rc ic ⟨(sec stoPost).update [stoPre], (sec stoPost).update [stoPre]⟩ ⟨sec stoPost, sec stoPost⟩ :=
+  LoadStore.checkUpdate_sound rc ic (by decide +kernel)
+
+-- mutants: a stored parameter (it may be a pointer, which a load reads back as an integer), a call between the store and the load
+example : LoadStore.checkFunc [] [] (stoFn [sstore0 (.var 0), sload2] (.var 2)) (stoFn [sstore0 (.var 0)] (.var 0)) = false := by
+  decide +kernel
+example : LoadStore.checkFunc [] [] (stoFn [mul1, sstore0 (.var 1), callG, sload2] (.var 2))
+    (stoFn [mul1, sstore0 (.var 1), callG] (.var 1)) = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.LoadStore.Kernel.Forward
