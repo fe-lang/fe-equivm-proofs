@@ -25,10 +25,9 @@ statement of the chain:
   stops, returns `s.code "runtime"`; and `slice1_deploy_code`: a deployment by the init bytes
   that succeeds returns `s.code "runtime"`, unless H's run is `ub` or `exhausted`.
 
-Immutables are outside: the model has none (`immutables := 0`), and `RefinesOnH` asks for no
-code after the runtime bytes.  A constructor that appends immutables would return more than the
-symbol's slice, and the check would have to say where they go and the runtime half would have
-to take a tail.
+Immutables are outside the deployment half: the model has none (`immutables := 0`), and a
+constructor that appends them returns more than the symbol's slice, which the check refuses.
+The runtime half, `RefinesOnH`, already speaks of any code that starts with the runtime bytes.
 -/
 
 namespace Fe.Sonatina.Stage3.Place

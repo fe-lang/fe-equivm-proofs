@@ -20,8 +20,9 @@ host (`specHost`).
 - `RefinesOnH.toFe`, `RefinesDeployH.toFe`: the composition, proved once for any model.  The `ub` and `exhausted`
   excuses of `RefinesOnH` are discharged by link 2 (an H run that is either contradicts `HRefinesFe`), so the result is
   `RefinesOnFut` / `RefinesDeployFutOn` of the model, whose only excuse is the chain's `Exhausted` (out of gas or of
-  stack).  Nothing else is excused.  `RefinesOnH` speaks of code with nothing after the runtime bytes, so
-  `RefinesOnH.toFe` takes a model with no immutable fields.
+  stack).  Nothing else is excused.  `RefinesOnFut` speaks of the runtime bytes followed by the model's immutable
+  fields, `RefinesOnH` of any code shorter than `2 ^ 256` bytes that starts with the runtime bytes, so
+  `RefinesOnH.toFe` takes a model with no immutable fields and runtime bytes shorter than `2 ^ 256` bytes.
 - `RefinesDeployFutOn`: `RefinesDeployFut` on the calls `admits` holds of, as `RefinesDeployH` is stated.
 -/
 
@@ -85,13 +86,17 @@ namespace Fe.Sonatina.H
 open Ethereum Ethereum.EVM Fe Fe.EVM
 
 /-- The chain's top composed with link 2 on calls: if the bytes refine the handover object `h` and `h`'s every run ends
-    as the model `m` does, the bytes refine `m` under each call's real feed.  `himm`: `RefinesOnH` speaks of code with
-    no tail, `RefinesOnFut` of a tail of `m.immutables` bytes. -/
+    as the model `m` does, the bytes refine `m` under each call's real feed.  `himm` and `hs`: `RefinesOnFut` speaks of
+    the code followed by `m.immutables` bytes, here none, which `RefinesOnH` covers when the code is shorter than
+    `2 ^ 256` bytes. -/
 theorem RefinesOnH.toFe {p : Profile} {code : ByteArray} {h : Object} {m : ContractModel}
     {admits : ExecutionEnv → Prop} (hb : RefinesOnH p code h admits) (hl : Fe.Link2.HRefinesFe h m admits)
-    (himm : m.immutables = 0) : RefinesOnFut p code m admits := by
+    (himm : m.immutables = 0) (hs : code.size < 2 ^ 256) : RefinesOnFut p code m admits := by
   intro σ σ₀ g A I tail hc ht ho ha
-  rcases hb σ σ₀ g A I tail hc (himm ▸ ht) ho ha with hx | ⟨feed, hreal, out, hout, hcase⟩
+  have hsz : I.code.size < 2 ^ 256 := by
+    rw [hc, ByteArray.size_append, ht, himm, Nat.add_zero]
+    exact hs
+  rcases hb σ σ₀ g A I tail hc hsz ho ha with hx | ⟨feed, hreal, out, hout, hcase⟩
   · exact .inl hx
   · obtain ⟨r, rfl, hend⟩ := hl I σ A feed out ho ha hout
     rcases hcase with h | h | ⟨r', h, hag⟩

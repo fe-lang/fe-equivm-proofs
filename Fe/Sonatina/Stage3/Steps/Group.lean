@@ -168,7 +168,7 @@ structure SubCheck where
   kind : String
   check : H.Object → Sub → Bool
   /-- The object before the step is refined by the one after it, under the conditions of the frame (`QR rc`, `QI ic`: the
-      calldata fits, the code is the bytes').  A checker that needs neither condition has `ObjRefines.toIf` of its theorem. -/
+      calldata fits, the code starts with the bytes').  A checker that needs neither condition has `ObjRefines.toIf` of its theorem. -/
   soundIf : ∀ (rc ic : ByteArray) {h : H.Object} {s : Sub}, check h s = true → ObjRefinesQ rc ic (s.changed.before h) h
   why : H.Object → Sub → Option (String × String)
 

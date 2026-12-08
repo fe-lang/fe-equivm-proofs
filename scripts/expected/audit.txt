@@ -2,7 +2,6 @@ Ethereum.EVM.Invariant.LambdaCall.frame_calldataFits: [Classical.choice, Quot.so
 Ethereum.EVM.Invariant.LambdaCall.frame_codeFits: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Ethereum.EVM.Invariant.xiOk_initFits: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.EVM.RefinesDeployFut.toH: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.EVM.RefinesOnFut.toH: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.FeConstant.arm0_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.FeConstant.deploy_hrefines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.FeConstant.deploy_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -205,6 +204,7 @@ Fe.Sonatina.H.Object.runtime_noPanic: [Classical.choice, Quot.sound, propext] + 
 Fe.Sonatina.H.RefinesDeployH.mono: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.RefinesDeployH.of_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.RefinesDeployH.toFe: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.RefinesOnH.exact: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.RefinesOnH.of_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.RefinesOnH.toFe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.State.loadTy_fitsIn: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -696,6 +696,7 @@ Fe.Sonatina.Stage3.Place.slice3f_globalsRead: [Classical.choice, Quot.sound, pro
 Fe.Sonatina.Stage3.Place.slice3f_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_deploy_code: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_globalsRead: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.slice3g_runtime_exact: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.slice3g_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.spilled_section_implements: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.Schemas.gvnPrune_stepSound: [Classical.choice, Quot.sound, propext] + 0 native_decide

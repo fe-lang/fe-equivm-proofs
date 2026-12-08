@@ -197,14 +197,15 @@ theorem checkSec_sound {code : ByteArray} (hc : checkSec zf S S' = true) (hgr : 
 
 end sound
 
-/-- Both sections of an object the checker accepts: the runtime on exactly `rc`, the constructor on `ic` and what follows it. -/
+/-- Both sections of an object the checker accepts: the runtime on `rc` and what follows it, in a code shorter than `2 ^ 256`
+    bytes (the zero fill reads zeros past the code's end), the constructor on `ic` and what follows it. -/
 theorem check_sound {h h' : H.Object} {rc ic : ByteArray} (hc : check h h' = true)
-    (hgr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) (hrc : rc.size < 2 ^ 256) :
-    H.ObjRefinesIf (fun I => I.code = rc) (fun I => ∃ args, I.code = ic ++ args) h h' := by
+    (hgr : h'.runtime.GlobalsRead rc ∧ h'.init.GlobalsRead ic) :
+    H.ObjRefinesIf (fun I => (∃ tail, I.code = rc ++ tail) ∧ I.code.size < 2 ^ 256) (fun I => ∃ args, I.code = ic ++ args)
+      h h' := by
   unfold check at hc
   simp only [Bool.and_eq_true] at hc
-  refine ⟨(checkSec_sound hc.2 hgr.1).mono (fun I hI => ⟨⟨ByteArray.empty, by simp [hI]⟩, fun _ => hI ▸ hrc⟩),
-    fun args I w out hQ hd => ?_⟩
+  refine ⟨(checkSec_sound hc.2 hgr.1).mono (fun I hI => ⟨hI.1, fun _ => hI.2⟩), fun args I w out hQ hd => ?_⟩
   obtain ⟨tail, hI⟩ := hQ
   exact (checkSec_sound hc.1 hgr.2) I w out ⟨⟨tail, hI⟩, fun h => by simp at h⟩ hd
 
