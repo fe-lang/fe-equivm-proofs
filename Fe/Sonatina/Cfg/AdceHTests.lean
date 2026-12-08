@@ -524,6 +524,12 @@ func private %f(v5.@e, v6.objref<@e>, v2.i256) -> i256 {
   (enumPre "v3.i8 = enum.assert_variant_ref v6 #a;") enumPost
 #guard rejects "an enum.get_tag of an enum" enumTypes (enumPre "v3.i256 = enum.get_tag v6;") enumPost
 
+/- `agg.make` of a struct with an enum field: a type of values, not of H (E1). -/
+def enumAggTypes : List String := enumTypes ++ ["type @t = {@e, i256};"]
+
+#guard accepts enumAggTypes (enumPre "v3.@t = agg.make @t v5 v2;") enumPost
+#guard rejects "an agg.make whose type" enumAggTypes (enumPre "v3.@t = agg.make @t v2 v2;") enumPost
+
 /-! ## EVM reads (`s3/adce2`)
 
 Every operation whose run reads the context or the world, or computes a word, is removable when its

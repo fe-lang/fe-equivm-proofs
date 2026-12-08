@@ -27,7 +27,8 @@ trap, a static-context violation: the input ends in an outcome the output does n
 or a change of the state (the output's state must equal the input's).  So per instruction
 (`rmInstS`, with the reason a proof needs each condition):
 
-* `agg.make T a₀ …`: the type has fields, is a type of H (`Ty.hType`), one operand per field, each
+* `agg.make T a₀ …`: the type has fields, is a type of H (`Ty.hType`) or of values (`Ty.vType`, an enum
+  among its leaves, before `obj_lower`), one operand per field, each
   declared at its field's type (a variable), an immediate that fits it, or a `zero.F` of an
   aggregate type `F`; the one result is declared at `T`.  Then the instruction is never stuck and
   its result fits.  No state change, no `ub`.
@@ -157,12 +158,13 @@ def gepDst (τ : Ty) : Bool := match τ with
 
 /-! ## Removable instructions -/
 
-/-- An `agg.make ty args` with one result declared at `ty`: `ty` is a struct or array type of H,
-    one field operand for each field, each fitting its field's type. -/
+/-- An `agg.make ty args` with one result declared at `ty`: `ty` is a struct or array type of H or of
+    values (an enum among its leaves), one field operand for each field, each fitting its field's type. -/
 def aggMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty)
     (args : List AggArg) : Bool :=
   match ty.fieldTys structs with
-  | some tys => decide (τ = ty) && Ty.hType structs sizeFuel ty && args.length == tys.length &&
+  | some tys => decide (τ = ty) && (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty) &&
+      args.length == tys.length &&
       (args.zip tys).all fun p => argOk structs decls p.2 p.1
   | none => false
 

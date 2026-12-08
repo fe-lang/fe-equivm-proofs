@@ -165,7 +165,10 @@ theorem dead_aggMake {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} {st
       exact ho)
     have hfi : Val.fitsIn c.structs (.agg vals) τ = true := by
       rw [Val.fitsIn_agg_of_ne_enum (Ty.ne_enum_of_fieldTys hf)]; simp [hf, hfit]
-    exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hv, hh, hfi]) hfi
+    by_cases hh' : Ty.hType c.structs sizeFuel τ = true
+    · exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hv, hh', hfi]) hfi
+    · have hvt : Ty.vType c.structs sizeFuel τ = true := by simpa [hh'] using hh
+      exact DeadAt.ok1 hd (by rw [hinst]; simp [H.stepInst, hv, hh', hvt, hfi]) hfi
 
 /-! ## `extract_value` -/
 
