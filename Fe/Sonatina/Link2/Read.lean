@@ -1,4 +1,4 @@
-import Fe.Sonatina.Link2.Rel
+import Fe.Sonatina.Link2.Fold
 import Fe.Sonatina.Steps.SchemasFacts
 import Fe.Sonatina.Stage3.Steps.SelectExamples
 import Fe.Sonatina.H.Wf
@@ -25,7 +25,16 @@ tag is one of the writer's.
   reaches when a branch on an immediate takes its one side (`gapsWhy`).  A plan with a located gap in live code, or
   with a gap of another kind, is not read: its symbol and the reasons are kept, its record left out.
 - `elided` and `coercions`, what the compiler records of its own choices, are checked to be lists and not read.
-- The bodies (N2, `bodies`) are not read here (R1, tip T4c1).
+- The bodies (N2, `bodies`, tip T4c1) rename a plan into N0's numbering.  The compiler's plan numbers the values and
+  statements of the body it lowered, N2: N0, the program's body, after its own folds (a statement whose value it knows
+  becomes a constant, one whose value nothing uses goes).  The checker reads N0 (`Link2/Templates.lean`, `foldOk`), so
+  the reader aligns N2 with N0 block by block (`align`: a statement equal under the renaming, or a constant the
+  evaluator `Fold.foldP` gives the N0 statement's value of or the record pairs with it, or none: the N0 statement is
+  gone), and renames the plan (`rename`): each N0 value where U holds its N2 partner, or, for a word the evaluator
+  computes and N2 dropped, the immediate of its value; each N0 statement N2 dropped carried by no instruction, as are
+  those past a cut (a block N2 ends in `unreachable` early).  A body whose block parameters N2 drops is refused.  The
+  record's `correspondence` (N2 statement, N0 statement) pairs statements where it says; `folds`, `executable`,
+  `exported` and `trap` are not read.
 - `keyOf` resolves a body's spec-ir key to its index in the program `P` (`fe_program` names it `P.fn.«key».id`, or
   `lib.fn.«key».id` for a library body).
 
@@ -360,8 +369,211 @@ def gapsWhy (f : HFunc) (p : Json) : R (List String) := do
     | kind => return [kind]
   return why.flatten.eraseDups
 
-/-- One plan of the U module `U`, a plan with no gap `gapsWhy` names, each class taken from its N type. -/
-def fnRec (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : Json) : R FnRec := do
+/-! ## The record's bodies (N2): the renaming into N0's numbering -/
+
+/-- A body of the record: N2, and the N2 statement the record pairs with each N0 statement it pairs (`correspondence`,
+    which the record writes as (N2, N0) pairs). -/
+structure N2Body where
+  body : Body
+  corr : List (Nat × Nat)
+
+/-- A body of the record: `{"key", "body", "correspondence", "folds", "executable", "exported", "trap"}`, its references
+    to types and functions by key resolved by `resolve` (`Link.resolve` with the program's key tables). -/
+def n2Body (resolve : Json → R Json) (j : Json) : R N2Body := do
+  exactKeys "a body" ["key", "body", "correspondence", "folds", "executable", "exported", "trap"] j
+  let bj ← resolve (← j.getObjVal? "body")
+  let body : Body ← fromJson? (bj.setObjVal! "requirements" (.arr #[]))
+  let corr ← (← listAt j "correspondence").mapM fun x => do
+    match x with
+    | .arr #[s2, s0] => return (← nat "correspondence" s0, ← nat "correspondence" s2)
+    | _ => throw s!"correspondence: not a pair: {x.compress}"
+  return ⟨body, corr⟩
+
+/-- A renaming of N0's values to N2's. -/
+abbrev Ren := Std.HashMap Nat Nat
+
+def renV (σ : Ren) (v : Nat) : Option Nat := σ[v]?
+def renOp (σ : Ren) (o : Operand) : Option Operand := do return { o with value := ← renV σ o.value }
+def renIndex (σ : Ren) : Index → Option Index
+  | .const i => some (.const i)
+  | .value v => .value <$> renV σ v
+def renStep (σ : Ren) : Step → Option Step
+  | .index i => .index <$> renIndex σ i
+  | .entry k => .entry <$> renV σ k
+  | s => some s
+def renPath (σ : Ren) (p : Path) : Option Path := p.mapM (renStep σ)
+def renBase (σ : Ren) : PlaceBase → Option PlaceBase
+  | .root r => some (.root r)
+  | .capabilityTarget c => .capabilityTarget <$> renV σ c
+  | .deref p => .deref <$> renV σ p
+def renPlace (σ : Ren) (p : Place) : Option Place := do
+  return { p with base := ← renBase σ p.base, path := ← renPath σ p.path }
+def renEff (σ : Ren) (e : EffectArg) : Option EffectArg := do return { e with place := ← renPlace σ e.place }
+def renExpr (σ : Ren) : IR.Expr → Option IR.Expr
+  | .forward s => .forward <$> renOp σ s
+  | .projectValue v p => do return .projectValue (← renOp σ v) (← renPath σ p)
+  | .load p m => do return .load (← renPlace σ p) m
+  | .borrow p k q => do return .borrow (← renPlace σ p) k q
+  | .makeView p a => do return .makeView (← renPlace σ p) a
+  | .structuralRepack v m => do return .structuralRepack (← renOp σ v) m
+  | .unary op v => .unary op <$> renOp σ v
+  | .binary op a b => do return .binary op (← renOp σ a) (← renOp σ b)
+  | .pointerCast v t => do return .pointerCast (← renOp σ v) t
+  | .scalarCast v t => do return .scalarCast (← renOp σ v) t
+  | .arrayRepeat t v => .arrayRepeat t <$> renOp σ v
+  | .aggregateMake t fs => .aggregateMake t <$> fs.mapM (renOp σ)
+  | .enumMake t k fs => .enumMake t k <$> fs.mapM (renOp σ)
+  | .getEnumTag v => .getEnumTag <$> renOp σ v
+  | .isEnumVariant v k => do return .isEnumVariant (← renOp σ v) k
+  | .call s f as es => do return .call s f (← as.mapM (renOp σ)) (← es.mapM (renEff σ))
+  | e => some e
+def renKind (σ : Ren) : StatementKind → Option StatementKind
+  | .define r e => do return .define (← renV σ r) (← renExpr σ e)
+  | .store p o => do return .store (← renPlace σ p) (← renOp σ o)
+  | .end x => .end <$> renV σ x
+  | .checkIndex i t => do return .checkIndex (← renIndex σ i) t
+  | .drop (.value v) => (.drop ∘ .value) <$> renV σ v
+  | .drop (.place p) => (.drop ∘ .place) <$> renPlace σ p
+def renSucc (σ : Ren) (s : Successor) : Option Successor := do return { s with args := ← s.args.mapM (renOp σ) }
+def renTerm (σ : Ren) : Terminator → Option Terminator
+  | .goto s => .goto <$> renSucc σ s
+  | .branch c a b => do return .branch (← renOp σ c) (← renSucc σ a) (← renSucc σ b)
+  | .matchEnum v t cs d => do
+    return .matchEnum (← renOp σ v) t (← cs.mapM fun c => do return { c with target := ← renSucc σ c.target })
+      (← d.mapM (renSucc σ))
+  | .yield v r => do return .yield (← renOp σ v) (← renSucc σ r)
+  | .return v => .return <$> v.mapM (renOp σ)
+  | t => some t
+
+/-- N0 aligned with N2: the renaming of values, the N2 statement of each N0 statement (none: N2 dropped it), per block
+    in order, and the value the evaluator gives each N0 value it computes. -/
+structure Align where
+  vals : Ren
+  stmts : List (Nat × List (Nat × Option Nat))
+  known : Std.HashMap Nat Sem.Value
+
+/-- Align N0's body `b0` with N2's `b2`, `corr` the record's pairs (N0 statement, N2 statement): the same blocks, roots
+    and entry; each N0 entry and block parameter renamed to N2's of the same place; in each block, each N0 statement
+    matched by the next N2 statement when that is equal to it under the renaming or is a constant the evaluator
+    (`Fold.foldP`) gives its value of or the record pairs with it, else dropped; every N2 statement matched, each terminator equal under the
+    renaming or, in a block N2 cuts, `unreachable` (the N0 statements past the cut are dropped).  Two rounds: the
+    first only renames, for values a block of a greater number defines. -/
+def align (P : Program) (b0 b2 : Body) (corr : List (Nat × Nat)) : R Align := do
+  unless b0.blocks.size == b2.blocks.size do throw "N2: another number of blocks"
+  unless b0.roots == b2.roots && b0.entry == b2.entry do throw "N2: other roots or another entry block"
+  let corr0 : Std.HashMap Nat Nat := corr.foldl (fun m (s0, s2) => m.insert s0 s2) {}
+  let claimed : Std.HashSet Nat := corr.foldl (fun m (_, s2) => m.insert s2) {}
+  let mut σ : Ren := {}
+  for (vi, i) in b0.values.toList.zipIdx do
+    if let .entryParam k := vi.definition then
+      match b2.values.toList.findIdx? (·.definition == .entryParam k) with
+      | some j => σ := σ.insert i j
+      | none => throw s!"N2: no entry parameter {k}"
+  for (bl0, bl2) in b0.blocks.toList.zip b2.blocks.toList do
+    unless bl0.params.size == bl2.params.size do throw "N2: a block's parameters dropped"
+    for (p0, p2) in bl0.params.toList.zip bl2.params.toList do σ := σ.insert p0 p2
+  let mut known : Std.HashMap Nat Sem.Value := {}
+  let mut stmts : List (Nat × List (Nat × Option Nat)) := []
+  for round in [0:2] do
+    stmts := []
+    for ((bl0, bl2), bi) in (b0.blocks.toList.zip b2.blocks.toList).zipIdx do
+      let s2 := bl2.statements
+      let mut j := 0
+      let mut out : List (Nat × Option Nat) := []
+      for a in bl0.statements do
+        let evalA := match a.kind with
+          | .define _ e => Fold.foldP P b0 (known[·]?) e
+          | _ => none
+        let partner := match s2[j]?, corr0[a.id]? with
+          | some z, some id => if z.id == id then some z else none
+          | some z, none => if claimed.contains z.id then none else some z
+          | none, _ => none
+        let mut matched := false
+        if let some z := partner then
+          match a.kind, z.kind with
+          | .define r e, .define r' e' =>
+            if renExpr (σ.insert r r') e == some e' then
+              σ := σ.insert r r'
+              matched := true
+              if let some x := evalA then known := known.insert r x
+            else if let .const c := e' then
+              -- A constant of the value the evaluator gives, or one the record pairs with the statement (the checker
+              -- then computes the value itself, and refuses where it cannot).
+              if (evalA.isSome && Fold.exprP P b2 (fun _ => none) (.const c) == evalA) || corr0[a.id]? == some z.id then
+                σ := σ.insert r r'
+                matched := true
+                if let some x := evalA then known := known.insert r x
+          | k, k' => if renKind σ k == some k' then matched := true
+        if matched then
+          out := (a.id, partner.map (·.id)) :: out
+          j := j + 1
+        else
+          out := (a.id, none) :: out
+          if let (.define r _, some x) := (a.kind, evalA) then known := known.insert r x
+      if round == 1 then
+        if j != s2.size then throw s!"N2: block {bi}: {s2.size - j} statements more than N0"
+        unless renTerm σ bl0.terminator == some bl2.terminator || bl2.terminator matches .unreachable do
+          throw s!"N2: block {bi}: another terminator"
+      stmts := stmts ++ [(bi, out.reverse)]
+  return ⟨σ, stmts, known⟩
+
+/-- Where U holds a value of class `c` the evaluator gives as `x`: an immediate of its bit pattern (a `bool` at one
+    bit), or nothing for an erased one. -/
+def srcOf : Class → Sem.Value → Option ValSrc
+  | .word bits sg, .int n => some (.imm bits ((Sem.IntTy.mk bits sg).pattern n))
+  | .word _ _, .bool c => some (.imm 1 (if c then 1 else 0))
+  | .erased, _ => some .erased
+  | _, _ => none
+
+/-- The plan `r`, read in N2's numbering, in N0's (`b0`) by the alignment `al`: each N0 value where U holds its N2
+    partner, or, if N2 has none, where U holds the value the evaluator gives it (`srcOf`); each N0 statement with its N2
+    partner's instructions, or, if N2 dropped it or the plan places it nowhere, an empty range where the block's code
+    then stands (after the statement before it, else before the one after it, else before the terminator's code, else at
+    the start of the block's first U block); a phi or side block of an N2 statement, of its N0 partner. -/
+def rename (P : Program) (b0 : Body) (al : Align) (r : FnRec) : FnRec := Id.run do
+  let back : Std.HashMap Nat Nat :=
+    al.stmts.foldl (fun m (_, ss) => ss.foldl (fun m (s0, s2?) => match s2? with
+      | some s2 => m.insert s2 s0
+      | none => m) m) {}
+  let site := fun (x : SiteSrc) => match x with
+    | .stmt s => .stmt (back.getD s s)
+    | t => t
+  let mut values : List (Nat × ValSrc) := []
+  for (_, v) in b0.values.toList.zipIdx do
+    match al.vals[v]? with
+    | some v2 => if let some src := r.values.lookup v2 then values := (v, src) :: values
+    | none =>
+      if let (some c, some x) := (valClass P b0 v, al.known[v]?) then
+        if let some src := srcOf c x then values := (v, src) :: values
+  let mut stmts : List (Nat × List URange) := []
+  for (bi, ss) in al.stmts do
+    let located := ss.map fun (s0, s2?) => (s0, s2?.bind (r.stmts.lookup ·))
+    let fallback := (((r.terms.lookup bi).bind (·.head?)).map fun u => (u.block, u.start)).or
+      (((r.blocks.lookup bi).bind (·.head?)).map fun u => (u, 0))
+    -- Per statement, where the code of the next statement the plan places starts (else `fallback`).
+    let nexts := (located.foldr (fun (_, rs?) (acc : List (Option (Nat × Nat)) × Option (Nat × Nat)) =>
+      (acc.2 :: acc.1, match rs? with
+        | some (u :: _) => some (u.block, u.start)
+        | _ => acc.2)) ([], fallback)).1
+    let mut last : Option (Nat × Nat) := none
+    for ((s0, rs?), next) in located.zip nexts do
+      match rs? with
+      | some rs@(_ :: _) =>
+        stmts := (s0, rs) :: stmts
+        last := rs.getLast?.map fun u => (u.block, u.stop)
+      | _ => if let some (b, z) := last.or next then stmts := (s0, [⟨b, z, z⟩]) :: stmts
+  return { r with
+    values := values.reverse
+    stmts := stmts.reverse
+    phis := r.phis.map fun (u, n) => (u, match n with
+      | .built x => .built (site x)
+      | n => n)
+    sides := r.sides.map fun (u, x) => (u, site x) }
+
+/-- One plan of the U module `U`, a plan with no gap `gapsWhy` names, each class taken from its N type, read in N2's
+    numbering. -/
+def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : Json) :
+    R (FnRec × Option (String × Body)) := do
   exactKeys "a plan" planKeys p
   let symbol ← p.getObjValAs? String "symbol"
   let some f := U.func? symbol | throw s!"no U function {symbol}"
@@ -370,7 +582,10 @@ def fnRec (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : Js
   discard <| listAt p "elided"
   discard <| listAt p "coercions"
   let (o, body?) ← origin P keyOf (← p.getObjVal? "origin")
-  return {
+  let kb ← match body? with
+    | some (_, b) => do pure (some (← (← (← p.getObjVal? "origin").getObjVal? "body").getObjValAs? String "key", b))
+    | none => pure none
+  return ({
     symbol
     origin := o
     params := ← (← listAt p "params").mapM fun q => do
@@ -421,12 +636,25 @@ def fnRec (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : Js
       return (← natAt x "u", ← site (← x.getObjVal? "n"))
     terms := ← (← listAt p "terms").mapM fun x => do
       exactKeys "a terminator's code" ["n", "at"] x
-      return (← natAt x "n", ← rangesAt x "at") }
+      return (← natAt x "n", ← rangesAt x "at") }, kb)
+
+/-- One plan of the U module `U`, a plan with no gap `gapsWhy` names, each class taken from its N type, in N0's
+    numbering: renamed (`rename`) by the alignment of N0 with the record's body of its key (`bodies`), if N2 is not N0;
+    if `hints` is false, read as written (in N2's numbering). -/
+def fnRec (P : Program) (keyOf : String → Option FuncId) (resolve : Json → R Json) (U : HModule)
+    (bodies : String → Option Json) (hints : Bool) (p : Json) : R FnRec := do
+  let (r, kb) ← fnRecN2 P keyOf U p
+  let some (key, b0) := kb | return r
+  let some bj := bodies key | return r
+  unless hints do return r
+  let n2 ← n2Body resolve bj
+  if n2.body.blocks == b0.blocks then return r
+  return rename P b0 (← align P b0 n2.body n2.corr) r
 
 /-- The plans of a lowering record (`version` 2, no spec-ir error) of the U module `U`, each with its symbol: its record,
-    or why it is not read. -/
-def planOf (P : Program) (keyOf : String → Option FuncId) (U : HModule) (text : String) :
-    R (List (String × R FnRec)) := do
+    or why it is not read; renamed into N0's numbering by the record's bodies (`fnRec`), unless `hints` is false. -/
+def planOf (P : Program) (keyOf : String → Option FuncId) (resolve : Json → R Json) (U : HModule) (text : String)
+    (hints : Bool := true) : R (List (String × R FnRec)) := do
   let j ← Json.parse text
   exactKeys "a lowering record" ["version", "object", "specIrError", "bodies", "plans"] j
   let version ← natAt j "version"
@@ -434,12 +662,15 @@ def planOf (P : Program) (keyOf : String → Option FuncId) (U : HModule) (text 
   discard <| j.getObjValAs? String "object"
   unless j.getObjValD "specIrError" == .null do
     throw s!"the spec-ir export failed: {(j.getObjValD "specIrError").compress}"
-  discard <| listAt j "bodies"
-  (← listAt j "plans").mapM fun p => do return (← p.getObjValAs? String "symbol", fnRec P keyOf U p)
+  let bodies ← (← listAt j "bodies").mapM fun b => do return (← b.getObjValAs? String "key", b)
+  let byKey : Std.HashMap String Json := bodies.foldl (fun m (k, b) => m.insert k b) {}
+  (← listAt j "plans").mapM fun p => do
+    return (← p.getObjValAs? String "symbol", fnRec P keyOf resolve U (byKey[·]?) hints p)
 
 /-- The records of a lowering record of the U module `U` that read. -/
-def recordsOf (P : Program) (keyOf : String → Option FuncId) (U : HModule) (text : String) : R (List FnRec) := do
-  return (← planOf P keyOf U text).filterMap fun (_, r) => r.toOption
+def recordsOf (P : Program) (keyOf : String → Option FuncId) (resolve : Json → R Json) (U : HModule) (text : String) :
+    R (List FnRec) := do
+  return (← planOf P keyOf resolve U text).filterMap fun (_, r) => r.toOption
 
 end Fe.Link2.Read
 
@@ -524,7 +755,10 @@ syntax (name := link2Plan) "link2_plan " ident " from " str " for " ident " from
     | _ => none
   let keyOf := fun key => (idOf progName key).orElse fun _ => idOf libName key
   let full ← Load.resolvePath path
-  let recs ← match Read.recordsOf P keyOf hov.module (← IO.FS.readFile full) with
+  let ids := fun (keys : Array String) =>
+    keys.zipIdx.foldl (fun (m : Std.HashMap String Nat) (k, i) => m.insert k i) {}
+  let resolve := Link.resolve (ids linked.typeKeys) (ids linked.funcKeys)
+  let recs ← match Read.recordsOf P keyOf resolve hov.module (← IO.FS.readFile full) with
     | .ok recs => pure recs
     | .error e => throwErrorAt path "link2_plan: {full}: {e}"
   let names := recs.map fun r => base ++ Name.mkSimple r.symbol
