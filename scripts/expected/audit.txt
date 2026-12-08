@@ -112,6 +112,9 @@ Fe.Sonatina.Cfg.FuncSim.ofEqSub: [Classical.choice, Quot.sound, propext] + 0 nat
 Fe.Sonatina.Cfg.FuncSim.trans_eqWith: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.FuncSimV.trans: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.HStep.valid: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.Hop.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.Hop.checkPair_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.Hop.immKb_ok: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.IntVars.intVars_call: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.IntVars.intVars_enter: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.IntVars.intVars_init: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -436,6 +439,10 @@ Fe.Sonatina.Stage3.Place.GvnPrune.checkUpdate_sound: [Classical.choice, Quot.sou
 Fe.Sonatina.Stage3.Place.GvnPrune.hid_dec: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.GvnPrune.pinInv_edge: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.GvnPrune.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Hop.checkUpdate_globalsRead: [propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Hop.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Hop.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.HopDecide.hopKb_ok: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Inline.Examples.FeConstant.modopt_check: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Inline.delete_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Inline.full_funcSimAt: [Classical.choice, Quot.sound, propext] + 0 native_decide
