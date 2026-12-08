@@ -235,7 +235,7 @@ theorem check_sound (rc ic : ByteArray) {U M : Select.Handover} {mo : Rec} {si s
       have hU := Select.check_sound hsel
       obtain ⟨hsi, hsr⟩ := before_symbols mo (objOf M si sr)
       rw [hsi, hsr] at hU
-      exact hU.toIf.trans hq
+      exact hU.toQ.trans hq
 
 /-- The code reads each global of the object `M` denotes at its symbol, so it does those of the object `U` denotes: the
     selection's globals, struct types and symbols are those of `before`, which are `M`'s. -/
