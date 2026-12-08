@@ -169,24 +169,55 @@ def liveNeedsOf (P : Program) (b : Body) : List String :=
   (if live.length > 1 then ["blocks"] else []) ++
     (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
 
-/-- `liveNeedsOf` less the folds: a `define` the plan carries by no instruction with its value held as an immediate or
-    nowhere (what a fold needs; the evaluator decides), other than a builtin's call (whose code U may carry in a
-    terminator). -/
+/-- The N values an expression reads by value. -/
+def operandsOf : Fe.IR.Expr → List ValueId
+  | .forward a | .projectValue a _ | .structuralRepack a _ | .unary _ a | .pointerCast a _ | .scalarCast a _
+  | .arrayRepeat _ a | .getEnumTag a | .isEnumVariant a _ => [a.value]
+  | .binary _ a z => [a.value, z.value]
+  | .aggregateMake _ fs | .enumMake _ _ fs | .call _ _ fs _ => fs.toList.map (·.value)
+  | _ => []
+
+/-- The value of `u` U holds as an immediate of a word class, as `known` gives it with every value defined. -/
+def knownAll (P : Program) (b : Body) (r : FnRec) (u : ValueId) : Option Fe.Sem.Value :=
+  match valClass P b u, r.val u with
+  | some (.word bits sg), some (.imm _ x) => if 0 < bits then some (wordValue bits sg x) else none
+  | _, _ => none
+
+/-- A `define` the plan carries by no instruction with its value held as an immediate or nowhere, other than a
+    builtin's call (whose code U may carry in a terminator) and the templates A3–A5: the census's upper bound on folds;
+    with the evaluator's verdict (`foldOk`'s, from every immediate U holds): `none` when it accepts, else why not. -/
+def foldVerdict (P : Program) (b : Body) (r : FnRec) (st : Statement) : Option (Option String) :=
+  match st.kind, r.stmts.lookup st.id with
+  | .define v e, some [⟨_, a, z⟩] =>
+    if a == z && !(stmtName P st).startsWith "call builtin" && !(e matches .forward _ | .const _) &&
+        (match r.val v with | some (.imm ..) | none => true | _ => false) then
+      some <| match valClass P b v, Fold.foldP P b (knownAll P b r) e with
+        | some c, some x => if heldAs r v c x then none else some "another value"
+        | none, _ => some "no class"
+        | some _, none =>
+          if (operandsOf e).all fun u => (knownAll P b r u).isSome then some "evaluator"
+          else some "an operand held in no immediate"
+    else none
+  | _, _ => none
+
+/-- `liveNeedsOf` less the folds the evaluator accepts (`foldVerdict`). -/
 def liveNeedsAfter (P : Program) (b : Body) (r : FnRec) : List String :=
   let live := liveBlocks b
   let blks := (b.blocks.toList.zipIdx.filter fun (_, i) => live.contains i).map (·.1)
   let s1 := ["forward", "const value", "const ref", "load root", "store root"]
-  let fold := fun (st : Statement) => match st.kind, r.stmts.lookup st.id with
-    | .define v _, some [⟨_, a, z⟩] => a == z && !(stmtName P st).startsWith "call builtin" && match r.val v with
-      | some (.imm ..) | none => true
-      | _ => false
-    | _, _ => false
+  let fold := fun (st : Statement) => foldVerdict P b r st == some none
   let stmts := blks.flatMap fun blk => (blk.statements.toList.filter (!fold ·)).map (stmtName P)
   let terms := blks.map (termName ·.terminator)
   let extra := (stmts.filter (!s1.contains ·)) ++ (terms.filter (· != "return"))
   let dedup := extra.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
   (if live.length > 1 then ["blocks"] else []) ++
     (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
+
+/-- The verdicts on the upper bound's folds of the live blocks: (statement kind, `none` or why not). -/
+def foldVerdicts (P : Program) (b : Body) (r : FnRec) : List (String × Option String) :=
+  let live := liveBlocks b
+  let blks := (b.blocks.toList.zipIdx.filter fun (_, i) => live.contains i).map (·.1)
+  blks.flatMap fun blk => blk.statements.toList.filterMap fun st => (foldVerdict P b r st).map (stmtName P st, ·)
 
 /-! ## The first refusal, in the checker's order -/
 
@@ -445,6 +476,11 @@ structure Counts where
   /-- Body plans whose N2 is not N0: renamed, and refused by the renaming. -/
   renamed : Nat := 0
   renameWhy : Tally := {}
+  /-- Over the read body plans' live blocks: the census's upper bound on folds, those the evaluator accepts, and the
+      others by statement kind and why. -/
+  foldCounted : Nat := 0
+  foldAccepted : Nat := 0
+  foldRefused : Tally := {}
 
 /-- The classes a plan names (`Class` constructors, the unsupported ones by kind). -/
 def classesOf (p : Json) : List String :=
@@ -542,6 +578,11 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
             | some b => (needsOf P b, liveNeedsOf P b, liveNeedsAfter P b r)
             | none => ([], [], [])
           | none => ([], [], [])
+        if let some fid := r.func? then
+          if let some b := (P.funcs[fid]?).bind Func.body? then
+            for (k, v) in foldVerdicts P b r do
+              c := { c with foldCounted := c.foldCounted + 1, foldAccepted := c.foldAccepted + (if v.isNone then 1 else 0) }
+              if let some why := v then c := { c with foldRefused := c.foldRefused.add s!"{k}: {why}" }
         if ok then c := { c with accepted := c.accepted + 1 }
         else c := { c with refused := c.refused.add (category (why.getD "?")) }
         for n in needs do c := { c with needs := c.needs.add n }
@@ -656,6 +697,8 @@ def main (roots : List String) : IO Unit := do
     IO.println s!"# first refusal a fold's before tip T4c1: {c.foldNow.fold (fun n _ k => n + k) 0}"
     for l in c.foldBefore.lines "fold: before" do IO.println l
     for l in c.foldNow.lines "fold: now" do IO.println l
+    IO.println s!"# folds (upper bound, live blocks of read body plans) {c.foldCounted}: the evaluator accepts {c.foldAccepted}"
+    for l in c.foldRefused.lines "fold refused" do IO.println l
     IO.println s!"# located-only body plans {c.locatedOnly}: all located gaps dead {c.locatedDead}"
     for l in c.locatedLive.lines "located-only live" do IO.println l
     IO.println s!"# body plans read with a located gap {c.readLocated} (with a class gap too {c.readLocatedClass})"
