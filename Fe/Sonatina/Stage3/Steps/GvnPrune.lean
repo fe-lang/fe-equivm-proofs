@@ -503,12 +503,13 @@ def byRule (f : HFunc) (s : HStmt) : List (Nat × Operand) :=
         if q.1.dsts.map (·.1) == [y] then (Gvn.ruleTarget f D [] b.id q.2 q.1).map (y, ·) else none
     | .imm .. => none
 
-/-- The aliases for the statement `s` at `(B, k)`: the entries a rule gives its operands, with those that make its instruction that of
-    a pinned statement of its shape, whichever `decSelf` or `decPin` accepts for `t`.  Untrusted: the check reads the result. -/
+/-- The aliases for the statement `s` at `(B, k)`: the entries a rule gives its operands, with those that make two of its operands one
+    (a value compared with itself), or its instruction that of a pinned statement of its shape, whichever `decSelf` or `decPin` accepts
+    for `t`.  Untrusted: the check reads the result. -/
 def l2For (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) : List (Nat × Operand) :=
   let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2Ok f [e])
   let R := valid (byRule f s)
-  let cands := R :: (pinsOf f).filterMap fun p =>
+  let cands := R :: valid (byRule f s ++ pairs s.inst.ops s.inst.ops.reverse) :: (pinsOf f).filterMap fun p =>
     (f.blocks.findSome? fun b => b.body.find? fun sr => sr.dsts.map (·.1) == [p.2.1]).bind fun sr =>
       if decide (Gvn.shape sr.inst = Gvn.shape s.inst) then some (valid (byRule f s ++ pairs s.inst.ops sr.inst.ops)) else none
   (cands.find? fun L₂ => l2Ok f L₂ && (decSelf L₂ s t || decPin f L₂ B k s t)).getD R

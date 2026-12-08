@@ -19,8 +19,8 @@ that does not dominate the block of the condition; the other polarity; a conditi
 operand); a pin on an `i256` (`≠ 0` is not `= 1`); a value compared with another that is not its cancellation (`x` and `x - 8`); an
 output that changes a statement; an input that is not strict SSA.
 
-GV-AGG: accepted, a condition pinned through a duplicate `extract_value` (`L₂` over `Gvn.pureCls`); refused, an extract at another index,
-the other polarity.
+GV-AGG: accepted, a condition pinned through a duplicate `extract_value` (`L₂` over `Gvn.pureCls`), a value compared with itself through
+two equal extracts; refused, an extract at another index (pinned and compared with itself), the other polarity.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.GvnPrune.Tests
@@ -302,6 +302,19 @@ def aggPinOut (k : String) : String := fnA [a0, b1, "block2:
 #guard accepts (aggPinIn "1") (aggPinOut "1")
 -- another index: `v6` is another value, the condition is not pinned
 #guard rejects "no `i1` of its instruction is pinned" (aggPinIn "0") (aggPinOut "0")
+-- a value compared with itself through two equal extracts (`l2For` pairs the compared operands): `gt v6 v5` is false
+def aggSelf (k : String) : String := fnA ["block0:
+    v5.i256 = extract_value v9 1.i256;
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v1.i1 = gt v6 v5;
+    br v1 block1 block2;", "block1:\n    return 1.i256;", "block2:\n    return v0;"]
+def aggSelfOut (k : String) : String := fnA ["block0:
+    v5.i256 = extract_value v9 1.i256;
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v1.i1 = gt v6 v5;
+    jump block2;", "block2:\n    return v0;"]
+#guard accepts (aggSelf "1") (aggSelfOut "1")
+#guard rejects "not a value compared with itself" (aggSelf "0") (aggSelfOut "0")
 -- the other polarity
 #guard rejects "no `i1` of its instruction is pinned" (aggPinIn "1") (fnA [a0, b1, "block2:
     v6.i256 = extract_value v9 1.i256;
