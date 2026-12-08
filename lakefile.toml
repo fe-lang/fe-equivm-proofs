@@ -11,11 +11,11 @@ rev = "e108ee74abb3a4375af37fb1abad7553f1a0bb4e"
 # fe-spec, a formal semantics of Fe: the model monad of exported code (`Fe.Core`, `Fe.Partial`,
 # `Fe.Embed`) and the interpreter of the compiler's normalized IR, which `Fe/EVM/SpecHost.lean`
 # runs on the EVM world.
-# The revision is on fe-spec's branch `format-v2`.
+# The revision is on fe-spec's branch `return-word`.
 [[require]]
 name = "fe-spec"
 git = "https://github.com/fe-lang/fe-spec"
-rev = "ae5832a17d391c16cc75411f8fa26ac8a48a36eb"
+rev = "7e72150fd2d673e711d6611a0ddcf4dd230c8d12"
 
 # The model library: this package's modules under `Fe`.  fe-spec's library has the others.
 [[lean_lib]]
