@@ -50,12 +50,12 @@ A stage runs when the diff touches its paths (the table `LAND_STAGE_*` in `confi
 `--all-stages`; its result for the merge is compared with the base's, which is computed first if
 `tables/<base tree>/` lacks it.
 
-- `passtable`: `scripts/PassTable.lean` over the corpus in six parts and the two feproofs roots (`runpt.sh`, 8
-  parallel streams).  CLEAN needs: every part `rc=0` with empty stderr and `ALLDONE` on both sides, 305
-  sidecars on both sides, "sidecars accepted before and refused now: 0", "sidecars with a refused kind after
+- `passtable`: `scripts/PassTable.lean` over the corpus (v22: today's `-O1` and `-Os` and the verified profile), the
+  top265 and top265v sets in six parts each and the four feproofs roots (`runpt.sh`, 8 parallel streams).  CLEAN needs:
+  every part `rc=0` with empty stderr and `ALLDONE` on both sides, 610 sidecars on both sides, "sidecars accepted before and refused now: 0", "sidecars with a refused kind after
   that was not refused before: 0", "function steps accepted alone before and refused now: 0"
   (`pt_compare.py`).  The report lists the newly accepted sidecars by name and the function steps gained per pass.
-- `machine`: `scripts/MachineSteps.lean` validation and `scripts/PlaceCheckCount.lean` over the three roots
+- `machine`: `scripts/MachineSteps.lean` validation and `scripts/PlaceCheckCount.lean` over the six roots
   (`runmachine.sh`), compared byte for byte with the base's outputs; any difference is a HOLD.
 
 Durations on lindog with the heavy lock free (measured 2026-12-05): a static HOLD 5 s; a doc-only landing 30 s (the
