@@ -39494,11 +39494,58 @@
       ],
       "gaps": [
         {
-          "insts": 12,
-          "kind": "unsited"
+          "at": [
+            {
+              "block": 11,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 13,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 15,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 17,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 19,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 21,
+              "start": 0,
+              "stop": 2
+            }
+          ],
+          "kind": "unsited",
+          "terms": [
+            11,
+            12,
+            13,
+            15,
+            17,
+            19,
+            20,
+            21
+          ]
         },
         {
-          "kind": "projectionCall"
+          "kind": "projectionCall",
+          "n": [
+            25,
+            48,
+            67,
+            77
+          ]
         },
         {
           "kind": "unsitedBlock",
@@ -44500,5 +44547,5 @@
     }
   ],
   "specIrError": null,
-  "version": 1
+  "version": 2
 }

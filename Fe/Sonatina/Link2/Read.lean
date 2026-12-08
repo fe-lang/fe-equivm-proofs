@@ -1,14 +1,17 @@
 import Fe.Sonatina.Link2.Rel
 import Fe.Sonatina.Steps.SchemasFacts
+import Fe.Sonatina.Stage3.Steps.SelectExamples
+import Fe.Sonatina.H.Wf
 import Fe.IR.Load
 
 /-!
 # Reading the compiler's lowering record (`<Contract>.link2.json`, tip T4a)
 
-`fe build --emit link2` writes, beside a contract's spec IR, one plan per function of the handover module
-(`ir_unoptimized`), in module order (`s4/link2/HANDOFF-T1.md`, "The exact JSON shape", version 1).
-`planOf P keyOf text` reads each plan into a `FnRec`, strictly: every object has exactly the keys the writer writes,
-every number is a JSON natural number (an immediate's word a decimal string), every tag is one of the writer's.
+`fe build --emit link2` writes, beside a contract's spec IR, one plan per function of the handover module U
+(`ir_unoptimized`), in module order (`s4/link2/HANDOFF-T1.md`, "The exact JSON shape", and its section "Version 2": the
+reader reads version 2 only).  `planOf P keyOf U text` reads each plan into a `FnRec`, strictly: every object has
+exactly the keys the writer writes, every number is a JSON natural number (an immediate's word a decimal string), every
+tag is one of the writer's.
 
 - Classes (tip T4b): the record writes the compiler's runtime class of each U parameter, of each argument of the body
   and of the result; the classes it has no `Class` for it marks `{"unsupported": kind}`, with a `class` gap.  The
@@ -17,24 +20,28 @@ every number is a JSON natural number (an immediate's word a decimal string), ev
   string, `providerRef` a reference to a zero-sized place); else the plan is not read, with the reason (a class that
   needs memory is T5's).  A class the record writes as one `Class` has is read as written (a view of a value of that
   class as the view's): the checker compares it with the value's (`valClass`) where it uses it.
-- A plan the compiler marks incomplete otherwise (a gap that is not a class: an unsited instruction, …) is not read:
-  its symbol and the reason are kept, its record left out.
+- Gaps the compiler locates in U (version 2: `unsited` code, an `unsitedBlock`, a `slotWithoutRoot` object, the
+  statements of a `projectionCall`) do not keep a plan from being read when they all lie in U blocks that no run
+  reaches when a branch on an immediate takes its one side (`gapsWhy`).  A plan with a located gap in live code, or
+  with a gap of another kind, is not read: its symbol and the reasons are kept, its record left out.
 - `elided` and `coercions`, what the compiler records of its own choices, are checked to be lists and not read.
-- The bodies (N2, `bodies`) are not read here (R1, tip T4d).
+- The bodies (N2, `bodies`) are not read here (R1, tip T4c1).
 - `keyOf` resolves a body's spec-ir key to its index in the program `P` (`fe_program` names it `P.fn.«key».id`, or
   `lib.fn.«key».id` for a library body).
 
 Nothing read is trusted: the checker verifies each field it uses (`Link2/FuncSim.lean`, `Link2/Check.lean`).
 
-`link2_plan name from "path" for P from "spec-ir" using lib` reads the file at elaboration time and adds each record
-read as a constant `name.«symbol» : FnRec`, and `name : List FnRec`, the records in the file's order; the keys resolve
-against the program `P` loaded by `fe_program P from "spec-ir" using lib`, the classes against the program that file
-links to, read again (nothing is evaluated).
+`link2_plan name from "path" for P from "spec-ir" using lib on ir from "sidecar"` reads the file at elaboration time
+and adds each record read as a constant `name.«symbol» : FnRec`, and `name : List FnRec`, the records in the file's
+order; the keys resolve against the program `P` loaded by `fe_program P from "spec-ir" using lib`, the classes against
+the program that file links to, and the gaps against the module `ir_unoptimized` of the sidecar, which must be the
+value of `ir` (`select_unoptimized`): both files are read again, nothing is evaluated.
 -/
 
 namespace Fe.Link2.Read
 
 open Lean Fe.IR
+open Fe.Sonatina.H (HBlock HFunc HModule HTerm)
 open Fe.Sonatina.Steps.Schemas (exactKeys)
 
 /-- What the reader returns: a value, or why the text is not one. -/
@@ -285,22 +292,86 @@ def planKeys : List String :=
   ["symbol", "origin", "params", "ret", "prologue", "blocks", "helpers", "values", "roots", "stmts", "phis",
     "paramStores", "edges", "sides", "terms", "elided", "coercions", "gaps"]
 
-/-- The kinds of a plan's gaps other than classes (`gaps[].kind`); a `class` gap's class is read where it occurs. -/
-def gapKinds (p : Json) : R (List String) := do
-  (← listAt p "gaps").filterMapM fun g => do
-    let kind ← g.getObjValAs? String "kind"
-    return if kind == "class" then none else some kind
+/-- The U blocks a terminator goes to when a branch on an immediate takes its one side (a `br_table` on an immediate
+    whose cases are all immediates). -/
+def liveSuccs : HTerm → List Nat
+  | .base (.br (.imm _ x) nz z) => [if x != 0 then nz else z]
+  | .base (.brTable (.imm _ x) d cases) =>
+    let imm := fun (o : Fe.Sonatina.Operand) => match o with
+      | .imm _ y => some y
+      | .var _ => none
+    if cases.all (imm ·.1 |>.isSome) then (((cases.find? (imm ·.1 == some x)).map (·.2)) <|> d).toList
+    else d.toList ++ cases.map (·.2)
+  | t => t.succs
 
-/-- One plan, a plan with no gap but classes, each class taken from its N type. -/
-def fnRec (P : Program) (keyOf : String → Option FuncId) (p : Json) : R FnRec := do
+/-- The U blocks of `f` reachable from its first block when a branch on an immediate takes its one side
+    (`liveSuccs`). -/
+def liveUBlocks (f : HFunc) : List Nat := Id.run do
+  let mut seen := (f.blocks.head?.map (·.id)).toList
+  let mut todo := seen
+  for _ in f.blocks do
+    match todo with
+    | [] => break
+    | x :: rest =>
+      todo := rest
+      for d in ((f.block? x).map (liveSuccs ·.term)).getD [] do
+        if !seen.contains d && (f.block? d).isSome then
+          seen := seen ++ [d]
+          todo := todo ++ [d]
+  return seen
+
+/-- Whether U block `b` reads the value `vk`: in a phi, an instruction or its terminator. -/
+def readsVar (b : HBlock) (k : Nat) : Bool :=
+  b.phis.any (·.incoming.any (·.1 == .var k)) || b.body.any (·.inst.args.contains (.var k)) ||
+    b.term.skel.args.contains (.var k)
+
+/-- Why the gaps of the plan `p` of the U function `f` keep it from being read: each located gap (`version` 2) that
+    lies in a U block of `liveUBlocks f` (an `unsited` instruction range or terminator, an `unsitedBlock`, a use of a
+    `slotWithoutRoot` object, a range of a `projectionCall` statement), as `live <kind>`, and the kind of every other gap
+    but a class (read where it occurs).  None: the plan is read.  Nothing here is trusted: the checker verifies the
+    record it is given, wherever the compiler's gaps lie. -/
+def gapsWhy (f : HFunc) (p : Json) : R (List String) := do
+  let live := liveUBlocks f
+  let isLive := fun (b : Nat) => live.contains b
+  let stmts ← (← listAt p "stmts").mapM fun x => do return (← natAt x "n", ← rangesAt x "at")
+  let why ← (← listAt p "gaps").mapM fun g => do
+    match ← g.getObjValAs? String "kind" with
+    | "class" =>
+      exactKeys "a class gap" ["kind", "class"] g
+      return []
+    | "unsited" =>
+      exactKeys "an unsited gap" ["kind", "at", "terms"] g
+      let terms ← (← listAt g "terms").mapM (nat "terms")
+      return (if (← rangesAt g "at").any (isLive ·.block) then ["live unsited"] else []) ++
+        (if terms.any isLive then ["live unsitedTerm"] else [])
+    | "unsitedBlock" =>
+      exactKeys "an unsited block gap" ["kind", "u"] g
+      return if (← (← listAt g "u").mapM (nat "u")).any isLive then ["live unsitedBlock"] else []
+    | "slotWithoutRoot" =>
+      exactKeys "a slot gap" ["kind", "u"] g
+      let u ← g.getObjVal? "u"
+      exactKeys "a slot's object" ["value"] u
+      let k ← natAt u "value"
+      return if live.any fun b => ((f.block? b).map (readsVar · k)).getD false then ["live slotUse"] else []
+    | "projectionCall" =>
+      exactKeys "a projection call gap" ["kind", "n"] g
+      let ns ← (← listAt g "n").mapM (nat "n")
+      return if ns.any fun s => ((stmts.lookup s).getD []).any (isLive ·.block) then ["live projectionCall"] else []
+    | kind => return [kind]
+  return why.flatten.eraseDups
+
+/-- One plan of the U module `U`, a plan with no gap `gapsWhy` names, each class taken from its N type. -/
+def fnRec (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : Json) : R FnRec := do
   exactKeys "a plan" planKeys p
-  let gaps ← gapKinds p
+  let symbol ← p.getObjValAs? String "symbol"
+  let some f := U.func? symbol | throw s!"no U function {symbol}"
+  let gaps ← gapsWhy f p
   unless gaps.isEmpty do throw s!"gaps: {", ".intercalate gaps}"
   discard <| listAt p "elided"
   discard <| listAt p "coercions"
   let (o, body?) ← origin P keyOf (← p.getObjVal? "origin")
   return {
-    symbol := ← p.getObjValAs? String "symbol"
+    symbol
     origin := o
     params := ← (← listAt p "params").mapM fun q => do
       exactKeys "a parameter" ["input", "class"] q
@@ -352,28 +423,30 @@ def fnRec (P : Program) (keyOf : String → Option FuncId) (p : Json) : R FnRec 
       exactKeys "a terminator's code" ["n", "at"] x
       return (← natAt x "n", ← rangesAt x "at") }
 
-/-- The plans of a lowering record (`version` 1, no spec-ir error), each with its symbol: its record, or why it is not
-    read. -/
-def planOf (P : Program) (keyOf : String → Option FuncId) (text : String) : R (List (String × R FnRec)) := do
+/-- The plans of a lowering record (`version` 2, no spec-ir error) of the U module `U`, each with its symbol: its record,
+    or why it is not read. -/
+def planOf (P : Program) (keyOf : String → Option FuncId) (U : HModule) (text : String) :
+    R (List (String × R FnRec)) := do
   let j ← Json.parse text
   exactKeys "a lowering record" ["version", "object", "specIrError", "bodies", "plans"] j
   let version ← natAt j "version"
-  unless version == 1 do throw s!"lowering record version {version}, this reader reads 1"
+  unless version == 2 do throw s!"lowering record version {version}, this reader reads 2"
   discard <| j.getObjValAs? String "object"
   unless j.getObjValD "specIrError" == .null do
     throw s!"the spec-ir export failed: {(j.getObjValD "specIrError").compress}"
   discard <| listAt j "bodies"
-  (← listAt j "plans").mapM fun p => do return (← p.getObjValAs? String "symbol", fnRec P keyOf p)
+  (← listAt j "plans").mapM fun p => do return (← p.getObjValAs? String "symbol", fnRec P keyOf U p)
 
-/-- The records of a lowering record that read. -/
-def recordsOf (P : Program) (keyOf : String → Option FuncId) (text : String) : R (List FnRec) := do
-  return (← planOf P keyOf text).filterMap fun (_, r) => r.toOption
+/-- The records of a lowering record of the U module `U` that read. -/
+def recordsOf (P : Program) (keyOf : String → Option FuncId) (U : HModule) (text : String) : R (List FnRec) := do
+  return (← planOf P keyOf U text).filterMap fun (_, r) => r.toOption
 
 end Fe.Link2.Read
 
 namespace Fe.Link2
 
 open Lean Elab Command Fe.IR
+open Fe.Sonatina.Stage3.Place.Select (moduleOfUnoptimized)
 
 deriving instance Lean.ToExpr for Class, Fields
 deriving instance Lean.ToExpr for InputSrc
@@ -388,21 +461,26 @@ deriving instance Lean.ToExpr for PhiSrc
 deriving instance Lean.ToExpr for URange
 deriving instance Lean.ToExpr for FnRec
 
-/-- `link2_plan name from "path" for P from "spec-ir" using lib`: the records of the lowering record at `path` (relative
-    to the package root) that read, each as a constant `name.«symbol» : FnRec`, and `name : List FnRec`, in the file's
-    order; each body's key is resolved to `P.fn.«key».id` or `lib.fn.«key».id`, as `fe_program P from "spec-ir" using
-    lib` defines them.  The classes are taken from the types of the program the file `spec-ir` links to against `lib`'s
-    file (`Program.link`, what `fe_program` defines `P` as), read again here: nothing is evaluated.  The file must
-    record the provenance `fe_program` recorded for `P` (`P.provenance`: the compiler, the sources, the settings, and the
-    hashes of the code the compile made).  The reader is a hint all the same: the checker reads `P`. -/
-syntax (name := link2Plan) "link2_plan " ident " from " str " for " ident " from " str " using " ident : command
+/-- `link2_plan name from "path" for P from "spec-ir" using lib on ir from "sidecar"`: the records of the lowering
+    record at `path` (relative to the package root) that read, each as a constant `name.«symbol» : FnRec`, and
+    `name : List FnRec`, in the file's order; each body's key is resolved to `P.fn.«key».id` or `lib.fn.«key».id`, as
+    `fe_program P from "spec-ir" using lib` defines them.  The classes are taken from the types of the program the file
+    `spec-ir` links to against `lib`'s file (`Program.link`, what `fe_program` defines `P` as), and the gaps are placed
+    in the module `ir_unoptimized` of the file `sidecar` (`Select.moduleOfUnoptimized`, what `select_unoptimized`
+    reads), both read again here: nothing is evaluated.  The spec-ir file must record the provenance `fe_program`
+    recorded for `P` (`P.provenance`: the compiler, the sources, the settings, and the hashes of the code the compile
+    made), and the module read must be the value of `ir`.  The reader is a hint all the same: the checker reads `P`
+    and the module of `ir`. -/
+syntax (name := link2Plan) "link2_plan " ident " from " str " for " ident " from " str " using " ident " on " ident
+  " from " str : command
 
 @[command_elab link2Plan] def elabLink2Plan : CommandElab := fun stx => do
-  let `(link2_plan $id:ident from $path:str for $prog:ident from $progPath:str using $lib:ident) := stx
-    | throwUnsupportedSyntax
+  let `(link2_plan $id:ident from $path:str for $prog:ident from $progPath:str using $lib:ident on $ir:ident
+      from $irPath:str) := stx | throwUnsupportedSyntax
   let base := (← getCurrNamespace) ++ id.getId
   let progName ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo prog
   let libName ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo lib
+  let irName ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo ir
   let env ← getEnv
   -- `lib`'s file, as `fe_program` reads it: where `fe_library` recorded it, with the text it recorded.
   let string := fun (field : Name) => do
@@ -428,13 +506,25 @@ syntax (name := link2Plan) "link2_plan " ident " from " str " for " ident " from
   unless (← liftTermElabM (Load.provenanceExpr prov)) == recorded do
     throwErrorAt progPath "link2_plan: {progPath.getString} is not of the compile {progName} was loaded from"
   let P := linked.program
+  -- The module: the sidecar's `ir_unoptimized` as `select_unoptimized` reads it, which must be the value of `ir`, found
+  -- through the constants `ir` names in turn (`select_unoptimized` defines its name as the constant it compared with).
+  let hov ← match moduleOfUnoptimized (← IO.FS.readFile (← Load.resolvePath irPath)) with
+    | .ok hov => pure hov
+    | .error e => throwErrorAt irPath "link2_plan: {irPath.getString}: {e}"
+  let rec value (fuel : Nat) (n : Name) : Option Lean.Expr := do
+    let .defnInfo d ← env.find? n | none
+    match d.value, fuel with
+    | .const m _, fuel + 1 => value fuel m
+    | v, _ => some v
+  unless value 8 irName == some (toExpr hov) do
+    throwErrorAt irPath "link2_plan: the module of {irPath.getString} is not the value of {irName}"
   let idOf := fun (ns : Name) (key : String) =>
     match env.find? (ns ++ `fn ++ Name.mkSimple key ++ `id) with
     | some (.defnInfo d) => d.value.nat?
     | _ => none
   let keyOf := fun key => (idOf progName key).orElse fun _ => idOf libName key
   let full ← Load.resolvePath path
-  let recs ← match Read.recordsOf P keyOf (← IO.FS.readFile full) with
+  let recs ← match Read.recordsOf P keyOf hov.module (← IO.FS.readFile full) with
     | .ok recs => pure recs
     | .error e => throwErrorAt path "link2_plan: {full}: {e}"
   let names := recs.map fun r => base ++ Name.mkSimple r.symbol
