@@ -601,7 +601,7 @@ def rewriteInst (D : List (Nat × Ty)) (prev : Option HStmt) (s : HStmt) : Optio
   | none => eqzRw D s
 
 /-- The instructions that give values and keep the state, whatever the environment: the pure ones (`HInst.Pure` but `clz`/`ctz`, which
-    read the fork, and the ones with two results) and `sym_addr` (`stepInst_keeps`). -/
+    read the fork, `evm_keccak256_words`, and the ones with two results) and `sym_addr` (`stepInst_keeps`). -/
 def keepsState : HInst → Bool
   | .base (.bin ..) | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _) | .base (.sat ..)
   | .base (.cast ..) | .base (.select ..) | .base (.blackBox _) | .base (.symAddr _) | .truncNuw .. | .bswap _ => true
