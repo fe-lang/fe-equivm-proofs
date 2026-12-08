@@ -59,11 +59,8 @@ private def replayOkE (M ok : Expr) (i : Nat) (ss : Expr) : Expr :=
 
 private def eqE (a b : Expr) : Expr := mkApp3 (mkConst ``Eq [.succ .zero]) exTy a b
 
-/-- Elaborate a command; time it. -/
-private def timed (what : String) (stx : CommandElabM Syntax) : CommandElabM Unit := do
-  let t0 ← IO.monoMsNow
+private def elabCmd (stx : CommandElabM Syntax) : CommandElabM Unit := do
   elabCommand (← stx)
-  IO.println s!"{what}: {(← IO.monoMsNow) - t0} ms"
 
 /-- `inline_instance X "sidecar"`. -/
 elab "inline_instance " x:ident path:str : command => do
@@ -113,7 +110,7 @@ elab "inline_instance " x:ident path:str : command => do
   let mut fnames : Array (HFunc × Name) := #[]
   for j in (List.range n).reverse do
     let some (_, s, D) := inl.find? (·.1 == j) | do
-      timed s!"pass {j}" `(theorem $(id s!"ok{j}") : ModOpt.passOk $(id s!"h{j+1}") $(id s!"p{j}") = true := by
+      elabCmd `(theorem $(id s!"ok{j}") : ModOpt.passOk $(id s!"h{j+1}") $(id s!"p{j}") = true := by
         decide +kernel)
     -- the replay of the inline pass, in the elaborator, from the module the checker starts from
     let hAfter := (mo.drop (j + 1)).foldr (fun p h => p.step.apply Group.Changed.before h) (ModOpt.objOf M [] [])
@@ -130,7 +127,6 @@ elab "inline_instance " x:ident path:str : command => do
     defConst (nm s!"okl{j}_0") (mkApp (mkConst ``List [.zero]) (mkConst ``String)) (toExpr ([] : List String))
     let mut Mc := M0
     let mut ok : List String := []
-    let t0 ← IO.monoMsNow
     for (site, k) in ss.zipIdx do
       match Inline.site Mc ok site with
       | .error e => throwError "pass {j}, site {k}: {e}"
@@ -150,11 +146,9 @@ elab "inline_instance " x:ident path:str : command => do
           (mkApp4 (mkConst ``HModule.mk) (toExpr M'.structs) (listOf (mkConst ``HFunc) refs.toList)
             (toExpr M'.fixedLimit) (toExpr M'.globals))
         defConst (nm s!"okl{j}_{k+1}") (mkApp (mkConst ``List [.zero]) (mkConst ``String)) (toExpr ok')
-    IO.println s!"pass {j}: {ss.length} sites replayed in the elaborator, {fnames.size} function constants, {(← IO.monoMsNow) - t0} ms"
     -- one theorem per site, and the steps between consecutive sites
     let sitesE := mkApp (mkConst ``OptFacts.SubFacts.sites) (mkApp (mkConst ``Group.Sub.facts) (mkConst (nm s!"s{j}")))
     let dropE (k : Nat) : Expr := mkApp3 (mkConst ``List.drop [.zero]) (mkConst ``OptFacts.InlineSite) (toExpr k) sitesE
-    let t1 ← IO.monoMsNow
     let mut chain : Option Expr := none
     for k in (List.range ss.length).reverse do
       let Mk := mkConst (nm s!"M{j}_{k}")
@@ -175,26 +169,25 @@ elab "inline_instance " x:ident path:str : command => do
     let fin := okExpr (mkConst (nm s!"M{j}_{ss.length}")) (mkConst (nm s!"okl{j}_{ss.length}"))
     addThm (nm s!"chain{j}") (eqE (replayOkE (mkConst (nm s!"M{j}_0")) (mkConst (nm s!"okl{j}_0")) 0 sitesE) fin)
       (chain.getD (mkApp2 (mkConst ``Eq.refl [.succ .zero]) exTy fin))
-    IO.println s!"pass {j}: {ss.length} site theorems and the chain, {(← IO.monoMsNow) - t1} ms"
     -- the checks around the replay, and the pass
     let h1 := id s!"h{j+1}"
     let sj := id s!"s{j}"
     let Dj := id s!"D{j}"
     let Mf := id s!"M{j}_{ss.length}"
-    timed s!"pass {j} secCheck" `(theorem $(id s!"sec{j}") :
+    elabCmd `(theorem $(id s!"sec{j}") :
       Prune.secCheck (H.Object.runtime $h1) (Prune.Dropped.runtime $Dj) = true := by decide +kernel)
-    timed s!"pass {j} callers" `(theorem $(id s!"callers{j}") :
+    elabCmd `(theorem $(id s!"callers{j}") :
       ($sj).facts.sites.find? (fun s => !(($sj).changed.runtime ++ ($Dj).runtime).any (nameEq ·.name s.caller)) = none := by
         decide +kernel)
-    timed s!"pass {j} final" `(theorem $(id s!"final{j}") :
+    elabCmd `(theorem $(id s!"final{j}") :
       ($sj).changed.runtime.find? (fun f => !((H.Object.runtime $h1).module.funcN f.name).all
         fun f' => decide (($Mf).funcN f.name = some f')) = none := by decide +kernel)
-    timed s!"pass {j} sections" `(theorem $(id s!"sections{j}") :
+    elabCmd `(theorem $(id s!"sections{j}") :
       (decide ((H.Object.init $h1).module = (H.Object.runtime $h1).module) &&
         decide (($sj).changed.init = ($sj).changed.runtime) && decide (($Dj).init = ($Dj).runtime)) = true := by
           decide +kernel)
-    timed s!"pass {j} added" `(theorem $(id s!"added{j}") : ($(id s!"A{j}")).isEmpty = true := by decide +kernel)
-    timed s!"pass {j}" `(theorem $(id s!"ok{j}") : ModOpt.passOk $h1 $(id s!"p{j}") = true :=
+    elabCmd `(theorem $(id s!"added{j}") : ($(id s!"A{j}")).isEmpty = true := by decide +kernel)
+    elabCmd `(theorem $(id s!"ok{j}") : ModOpt.passOk $h1 $(id s!"p{j}") = true :=
       Inline.passOk_inline rfl (Inline.stepWhy_of $h1 $(id s!"added{j}") rfl
         (Inline.secWhy_of_replay $(id s!"sec{j}") $(id s!"callers{j}") (Inline.replay_of_replayOk $(id s!"chain{j}"))
           $(id s!"final{j}")) $(id s!"sections{j}")))
@@ -202,11 +195,11 @@ elab "inline_instance " x:ident path:str : command => do
   let mut hc ← `(term| (rfl : ModOpt.checkFrom [] $(id s!"h{n}") = some $(id s!"h{n}")))
   for j in (List.range n).reverse do
     hc ← `(term| Inline.checkFrom_cons_of $hc $(id s!"ok{j}"))
-  timed "checkFrom" `(theorem $(id "checkFrom") : ModOpt.checkFrom $(id "mo") (ModOpt.objOf $(id "M") [] []) = some $(id "h0") :=
+  elabCmd `(theorem $(id "checkFrom") : ModOpt.checkFrom $(id "mo") (ModOpt.objOf $(id "M") [] []) = some $(id "h0") :=
     $hc)
-  timed "select" `(theorem $(id "select") :
+  elabCmd `(theorem $(id "select") :
     Select.check ($(id "U")).module ($(id "U")).initEntry ($(id "U")).runtimeEntry $(id "h0") = true := by decide +kernel)
-  timed "modopt_check" `(theorem $(id "modopt_check") : ModOpt.check $(id "U") $(id "M") $(id "mo") [] [] = true :=
+  elabCmd `(theorem $(id "modopt_check") : ModOpt.check $(id "U") $(id "M") $(id "mo") [] [] = true :=
     Inline.check_of_checkFrom rfl rfl $(id "checkFrom") $(id "select"))
   addDocStringCore (nm "modopt_check") s!"`ModOpt.check` of the record of `{path.getString}`: the module optimizer takes \
     `ir_unoptimized` to `ir` (the optimizer's slice alone, not the chain below it).  By `inline_instance`."
