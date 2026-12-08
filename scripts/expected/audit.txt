@@ -702,6 +702,7 @@ Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.kec_funcSim: [Classical.choice, Quot.s
 Fe.Sonatina.Stage3.Place.SccpAlias.Kernel.tested_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SccpAlias.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SccpAlias.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.SccpAlias.foldSimX: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SccpAlias.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SccpLoad.loadSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Select.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
