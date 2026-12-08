@@ -2,7 +2,7 @@ import Fe.Sonatina.Cfg.AdceVia
 import Fe.Sonatina.Cfg.InjHeap
 
 /-!
-# Dead `alloca`s and `evm_malloc`s (`s3/adce2`, `s3/adcex`)
+# Dead `alloca`s, `evm_malloc`s and `obj.alloc`s (`s3/adce2`, `s3/adcex`, E1)
 
 `AdceH` removes statements whose run leaves the state alone.  An `alloca` adds a block to H's memory
 (the id `blocks.size`, any address word with `AddrOk`, any fresh bytes), so the input of a step that
@@ -19,12 +19,15 @@ is in `f'.ids`.  An `alloca` is `allocaOk` when its type has a size `n` with `1 
 the input has an address word to give: `AddrOk 1 n`; H's `alloca` of a larger type is stuck) and its
 one result is declared at a pointer or `i256` (the pointer fits).  An `evm_malloc` is `mallocOk` when its
 operand is an immediate that fits its width (the input is never stuck on it: an operand with no value or
-an aggregate one would be) and its one result is declared at a pointer or `i256`.  An `alloca` has no
-operand, so nothing is asked of the input's definedness.
+an aggregate one would be) and its one result is declared at a pointer or `i256`.  An `obj.alloc` (the IR
+before `obj_lower`) is `objAllocOk` under the condition of an `alloca`, its one result declared at a pointer,
+an object reference or `i256`: it adds an object (`State.allocObj`, its cells unwritten), which only the
+input has, as an `alloca`'s block.  An `alloca` and an `obj.alloc` have no operand, so nothing is asked of
+the input's definedness.
 
 What this does not see: the address word and the bytes of the block are the input's choice, and are
 unobservable (`StRel`: no instruction resolves an access by address word, and a block no output block
-maps to is never reached).  An `alloca` is not counted in the heap budget (`H/Sem.lean`).  An
+maps to is never reached).  An `alloca` and an `obj.alloc` are not counted in the heap budget (`H/Sem.lean`).  An
 `evm_malloc n` is: the input's `heapReq` grows by `align32 n` where the output's does not, and its run
 ends `exhausted` where the sum reaches `heapBudget`.  That is an excuse the input's run may take
 anywhere (`OutRefines`, `Matches`; `Rel.sres`'s `.ok`/`.halt` case), so the output's run, which does
@@ -57,9 +60,19 @@ def mallocOk (s : HStmt) : Bool :=
   | [(_, τ)], .base (.malloc (.imm b v)) => gepDst τ && decide (v < 2 ^ b)
   | _, _ => false
 
-/-- A dead allocation `AdceAlloc` can remove: an `alloca` or an `evm_malloc`. -/
+/-- An `obj.alloc` the input can run: a type of known size small enough for an address word, one result declared
+    at a pointer, an object reference or a word. -/
+def objAllocOk (structs : List (String × List Ty)) (s : HStmt) : Bool :=
+  match s.dsts, s.inst with
+  | [(_, τ)], .objAlloc ty =>
+    refDst τ && match H.sizeOf structs H.sizeFuel ty with
+      | some n => decide (1 + n < 2 ^ 256)
+      | none => false
+  | _, _ => false
+
+/-- A dead allocation `AdceAlloc` can remove: an `alloca`, an `evm_malloc` or an `obj.alloc`. -/
 def allocOk (structs : List (String × List Ty)) (s : HStmt) : Bool :=
-  allocaOk structs s || mallocOk s
+  allocaOk structs s || mallocOk s || objAllocOk structs s
 
 /-- A block of the input `b` and of the output `b'`: the same id, phis and terminator; the
     statements merge, removing only dead allocations. -/

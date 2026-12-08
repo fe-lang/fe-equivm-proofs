@@ -15,7 +15,9 @@ binds, and the relation holds again.  A removed `evm_malloc` is run the same way
 request in the input's `heapReq`, which `StRelH (· ≤ ·)` allows; where the request crosses the
 budget, the input's run ends `exhausted` (`alloc_run`), an excuse the simulation's results admit
 (`bref`), as a removed statement that is `ub` is in `AdceHSim`.  Nothing is asked of the input's
-definedness: an `alloca` has no operand and the operand of a removable `evm_malloc` is an immediate.
+definedness: an `alloca` has no operand and the operand of a removable `evm_malloc` is an immediate.  A
+removed `obj.alloc` is run as an `alloca` is, its object block (`State.allocObj`) outside the range of the
+bijection (`allocObj_rel`); it has no operand either.
 -/
 
 namespace Fe.Sonatina.Cfg.AdceAlloc
@@ -90,6 +92,38 @@ theorem malloc_rel {ρ : Inj} {st' st : H.State} (hs : StRelH (· ≤ ·) ρ st'
   ⟨(hs.alloc_right .malloc n addr fresh).world,
     Nat.le_trans hs.heapReq (Nat.le_add_right _ _), (hs.alloc_right .malloc n addr fresh).blocks⟩
 
+/-- The input runs a removed `obj.alloc`: an object, the pointer to it bound to the one result, which the output
+    never binds. -/
+theorem objAlloc_run {s : HStmt} (h : objAllocOk c.structs s = true) (env : HEnv) (st : H.State) :
+    ∃ d e₂ n fresh, s.dsts.map (·.1) = [d] ∧
+      HStep c I env st s (.ok [.ptr st.blocks.size 0] (st.allocObj n 1 fresh)) ∧
+      H.bindVals c.structs env s.dsts [.ptr st.blocks.size 0] = some e₂ := by
+  rcases s with ⟨dsts, inst⟩
+  unfold objAllocOk at h
+  split at h
+  · next d τ ty hd hinst =>
+    simp only at hd hinst
+    subst hd hinst
+    cases hn : H.sizeOf c.structs H.sizeFuel ty with
+    | none => simp [hn] at h
+    | some n =>
+      simp only [hn, Bool.and_eq_true, decide_eq_true_eq] at h
+      have hfit : (H.Val.ptr st.blocks.size 0).fitsIn c.structs τ = true :=
+        refDst_ptr h.1 _ (by norm_num)
+      refine ⟨d, env.insert d (H.Val.ptr st.blocks.size 0), n, List.replicate n 0, rfl,
+        .objAlloc rfl hn ⟨le_refl 1, h.2⟩ (by simp), ?_⟩
+      simp [H.bindVals, hfit]
+  · cases h
+
+/-- The state after a removed `obj.alloc` is related to the output's at the same world: the new object is outside
+    the range of the bijection. -/
+theorem allocObj_rel {rh : Nat → Nat → Prop} {ρ : Inj} {st' st : H.State} (hs : StRelH rh ρ st' st)
+    (n addr : Nat) (fresh : List UInt8) : StRelH rh ρ st' (st.allocObj n addr fresh) := by
+  refine ⟨hs.world, hs.heapReq, fun {x' y} hxy => ?_⟩
+  obtain ⟨blk', blk, h', h, hb⟩ := hs.blocks hxy
+  have h2 := hs.lt_right hxy
+  exact ⟨blk', blk, h', by rw [H.allocObj_get?, ite_eq_right (by omega)]; exact h, hb⟩
+
 /-- The input runs a removed allocation: it binds a pointer to a new block, which the output never
     binds, and leaves the states related at the same world; or it ends `exhausted`. -/
 theorem alloc_run {s : HStmt} (h : allocOk c.structs s = true) (env : HEnv) (st : H.State) :
@@ -98,12 +132,15 @@ theorem alloc_run {s : HStmt} (h : allocOk c.structs s = true) (env : HEnv) (st 
       H.bindVals c.structs env s.dsts [.ptr st.blocks.size 0] = some e₂ ∧
       ∀ {ρ : Inj} {st' : H.State}, StRelH (· ≤ ·) ρ st' st → StRelH (· ≤ ·) ρ st' st₂) ∨
     HStep c I env st s (.halt .exhausted) := by
-  rcases Bool.or_eq_true_iff.1 h with ha | hm
-  · obtain ⟨d, e₂, n, fresh, hd, hst, hbind⟩ := alloca_run (c := c) (I := I) ha env st
-    exact .inl ⟨d, e₂, _, hd, hst, hbind, fun hs => hs.alloc_right .alloca n 1 fresh⟩
-  · rcases malloc_run (c := c) (I := I) hm env st with ⟨d, e₂, n, fresh, hd, hst, hbind⟩ | hst
-    · exact .inl ⟨d, e₂, _, hd, hst, hbind, fun hs => malloc_rel hs n 1 fresh⟩
-    · exact .inr hst
+  rcases Bool.or_eq_true_iff.1 h with h | ho
+  · rcases Bool.or_eq_true_iff.1 h with ha | hm
+    · obtain ⟨d, e₂, n, fresh, hd, hst, hbind⟩ := alloca_run (c := c) (I := I) ha env st
+      exact .inl ⟨d, e₂, _, hd, hst, hbind, fun hs => hs.alloc_right .alloca n 1 fresh⟩
+    · rcases malloc_run (c := c) (I := I) hm env st with ⟨d, e₂, n, fresh, hd, hst, hbind⟩ | hst
+      · exact .inl ⟨d, e₂, _, hd, hst, hbind, fun hs => malloc_rel hs n 1 fresh⟩
+      · exact .inr hst
+  · obtain ⟨d, e₂, n, fresh, hd, hst, hbind⟩ := objAlloc_run (c := c) (I := I) ho env st
+    exact .inl ⟨d, e₂, _, hd, hst, hbind, fun hs => allocObj_rel hs n 1 fresh⟩
 
 /-- The input runs a run of removed allocations: it ends `exhausted`, or its environment still
     contains the output's, and the states are still related at the same world. -/
