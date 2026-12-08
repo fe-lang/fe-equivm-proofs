@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.Cae
 import Fe.Sonatina.Stage3.Steps.Group
 import Fe.Sonatina.Stage3.Steps.CleanupX
+import Fe.Sonatina.Stage3.Steps.BrCanonX
 import Fe.Sonatina.Stage3.Steps.InlineSound
 import Fe.Sonatina.Stage3.Steps.Select
 import Fe.Sonatina.Stage3.Steps.Unoptimized
@@ -33,11 +34,12 @@ section pipeline (`Group`), taken as they are, no new proof (DESIGN §5.1, decis
 `aggregate_scalarize`, `branch_canonicalize`, `load_store`, `range_branch_simplify`, `sccp`, `scalar_canonicalize`, `gvn`,
 `licm` and `known_bits_simplify`, and the elimination of checked arithmetic (`checked_arith_elim`, `Cae`: a checked operation
 whose flag the checker decides false made its plain operation, under the conditions of the frame).  The steps of `cfg_cleanup`
-(the pass's and `sccp`'s) have the section pipeline's checker first and an extended one as the fallback, entered here only
-(`cleanupXAs`: `CleanupX`, the trivial phis, the dead phis of forwarding blocks and the branches to one block with the merging,
-in one step; `sccpModPass`).  The passes with no checker anywhere (`promote_object_args`, `object_load_store`, `jump_thread`,
-`loop_rotate`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `merge_index_checks`, which the section pipeline accepts only
-when it changes nothing) have no entry.
+(the pass's and `sccp`'s) and of `branch_canonicalize` have the section pipeline's checker first and an extended one as the
+fallback, entered here only (`cleanupXAs`: `CleanupX`, the trivial phis, the dead phis of forwarding blocks and the branches to
+one block with the merging, in one step; `brCanonXAs`: `BrCanonX`, a condition read off its definitions; `sccpModPass`).  The
+passes with no checker anywhere (`promote_object_args`, `object_load_store`, `jump_thread`, `loop_rotate`, `loop_unroll_small`,
+`code_sink`, `bit_scan`, and `merge_index_checks`, which the section pipeline accepts only when it changes nothing) have no
+entry.
 
 `check_of_unoptimized`: a sidecar whose `ir` and `ir_unoptimized` are the same text (every `-O0` compile) is accepted with a
 record in which no pass changed anything, and no module is compared (`check_of_eq`).
@@ -63,6 +65,11 @@ abbrev Rec := List Pass
 def cleanupXAs (kind : String) : SubCheck :=
   .orElse kind (cleanupAs kind) (.ofUpdate kind CleanupX.checkUpdate CleanupX.checkUpdate_sound CleanupX.whyUpdate)
 
+/-- `branch_canonicalize` steps of the module optimizer: `Group.brCanonAs` (`BrCanon`'s three shapes), else `BrCanonX`.  The
+    section pipeline has `Group.brCanonAs` alone. -/
+def brCanonXAs (kind : String) : SubCheck :=
+  .orElse kind (brCanonAs kind) (.ofUpdate kind BrCanonX.checkUpdate BrCanonX.checkUpdate_sound BrCanonX.whyUpdate)
+
 /-- `sccp` in the module optimizer: `Group.sccpPass`'s checkers, its `cfg_cleanup` steps by `cleanupXAs`. -/
 def sccpModPass : PassCheck :=
   .ofSubs "sccp" [adceAs "adce", cleanupXAs "cfg_cleanup", sccpFoldAs "sccp_fold", branchPruneAs "sccp_prune"]
@@ -75,7 +82,7 @@ def table : List PassCheck :=
     .ofSubs "aggregate_combine" [aggAliasAs "aggregate_combine"],
     .ofSubs "aggregate_scalarize"
       [.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize") (adceAs "aggregate_scalarize")],
-    Group.brCanonPass,
+    .ofSubs "branch_canonicalize" [brCanonXAs "branch_canonicalize"],
     .ofSubs "load_store" [loadStoreAs "load_store"],
     .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
     sccpModPass,

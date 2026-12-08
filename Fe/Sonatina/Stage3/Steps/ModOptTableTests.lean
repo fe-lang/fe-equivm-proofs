@@ -14,7 +14,7 @@ are in `ModOptTests.lean`.
 |---|---|---|---|
 | `aggregate_combine` | `aggregate_combine` | `AggAlias` | an `extract_value` of an `agg.make` is the field |
 | `aggregate_scalarize` | `aggregate_scalarize` | `AggSplit` or `AdceNorm` | an aggregate phi split into field phis |
-| `branch_canonicalize` | `branch_canonicalize` | `BrCanon` | `ne` to `eq`, the targets swapped |
+| `branch_canonicalize` | `branch_canonicalize` | `BrCanon`, else `BrCanonX` | `ne` to `eq`, the targets swapped; `is_zero (eq x 0)` to `is_zero x` |
 | `load_store` | `load_store` | `LoadStore` | a load of the value just stored |
 | `range_branch_simplify` | `range_branch_simplify` | `BranchPrune` (ranges) | a branch on `lt (and x 255) 256` |
 | `sccp` | `sccp_fold` | `GepFold` or `SccpAlias` | `add 1 2` folded |
@@ -150,6 +150,25 @@ func private %main(v0.i256, v1.i256) -> i256 {
 "
 
 #eval pair "branch_canonicalize" "branch_canonicalize" "" neEq neEqP (sub neEqP "br v3 block2 block1" "br v3 block1 block2")
+
+-- `BrCanonX`, the fallback (`brCanonXAs`): `eq x 0` read through `is_zero`, which `BrCanon` refuses
+def isZeroEq (body term : String) : String := ("
+func private %main(v0.i256) -> i256 {
+    block0:
+@B@
+        @R@;
+
+    block1:
+        return 1.i256;
+
+    block2:
+        return 2.i256;
+}
+".replace "@B@" body).replace "@R@" term
+
+#eval pair "branch_canonicalize" "branch_canonicalize" ""
+  (isZeroEq "        v1.i1 = eq v0 0.i256;\n        v2.i1 = is_zero v1;" "br v2 block1 block2")
+  (isZeroEq "        v3.i1 = is_zero v0;" "br v3 block2 block1") (isZeroEq "        v3.i1 = is_zero v0;" "br v3 block1 block2")
 
 /-! ## The block cleanup's fallback (`cleanupXAs`): a pair `Merge` refuses -/
 
