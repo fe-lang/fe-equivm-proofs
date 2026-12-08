@@ -5,9 +5,10 @@ import Fe.Sonatina.Cfg.AdceHTests
 # Tests of E2's checks: storage loads forwarded inside a block (`StoFwd`) and overwritten storage stores (`StoDead`)
 
 `StoFwd.fwdList` on hand-written pairs, with facts from stores and loads (`true`) or from loads only (`false`), in a block
-(no claims) and across blocks (the claims of `StoFwd.stoHint`, and `StoFwd.hintOk` on hand-written claims); `StoDead.deadOk` on
+(no claims) and across blocks (the claims of `StoFwd.stoHint`, and `StoFwd.hintOk` on hand-written claims); the integer class of
+the values a store makes a fact of (`StoFwd.intOk`) and the chains through forwarded store values (`StoFwd.resolve`); `StoDead.deadOk` on
 hand-written pairs, one refused pair per condition and the accepted shapes; `LoadStore.checkFunc` with both, which forwards from
-loads only.
+stores and loads.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoTests
@@ -41,31 +42,32 @@ def use (x : String) : String := s!"        evm_sstore 7.i256 {x};\n"
 
 /-! ## Forwarding -/
 
-def s0 : String := "        evm_sstore 0.i256 v0;\n"
+/-- A store of a value of the integer class (`StoFwd.intClass`): `v4`, a product. -/
+def s0 : String := "        v4.i256 = mul v0 2.i256;\n        evm_sstore 0.i256 v4;\n"
 def l1 : String := "        v1.i256 = evm_sload 0.i256;\n"
 
 -- a load after a store of its slot: with facts from stores only
-#guard fwd true (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v0" ++ ret) = [(1, .var 0)]
-#guard fwd false (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v0" ++ ret) = []
+#guard fwd true (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v4" ++ ret) = [(1, .var 4)]
+#guard fwd false (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v4" ++ ret) = []
 -- a load after a load of its slot
 #guard fwd false ("        v2.i256 = evm_sload 0.i256;\n" ++ l1 ++ use "v1" ++ ret)
   ("        v2.i256 = evm_sload 0.i256;\n" ++ use "v2" ++ ret) = [(1, .var 2)]
 -- a call ends every fact
-#guard fwd true (s0 ++ "        call %g v0;\n" ++ l1 ++ use "v1" ++ ret) (s0 ++ "        call %g v0;\n" ++ use "v0" ++ ret) = []
+#guard fwd true (s0 ++ "        call %g v0;\n" ++ l1 ++ use "v1" ++ ret) (s0 ++ "        call %g v0;\n" ++ use "v4" ++ ret) = []
 -- a store to a slot that may be the fact's ends it; a store to another immediate slot does not
-#guard fwd true (s0 ++ "        evm_sstore v0 v0;\n" ++ l1 ++ use "v1" ++ ret) (s0 ++ "        evm_sstore v0 v0;\n" ++ use "v0" ++ ret) = []
+#guard fwd true (s0 ++ "        evm_sstore v0 v0;\n" ++ l1 ++ use "v1" ++ ret) (s0 ++ "        evm_sstore v0 v0;\n" ++ use "v4" ++ ret) = []
 #guard fwd true (s0 ++ "        evm_sstore 1.i256 v0;\n" ++ l1 ++ use "v1" ++ ret)
-  (s0 ++ "        evm_sstore 1.i256 v0;\n" ++ use "v0" ++ ret) = [(1, .var 0)]
+  (s0 ++ "        evm_sstore 1.i256 v0;\n" ++ use "v4" ++ ret) = [(1, .var 4)]
 -- transient and persistent storage are not mixed: a `tstore` keeps an `sstore`'s fact, a `tload` does not read it
 #guard fwd true (s0 ++ "        evm_tstore 0.i256 1.i256;\n" ++ l1 ++ use "v1" ++ ret)
-  (s0 ++ "        evm_tstore 0.i256 1.i256;\n" ++ use "v0" ++ ret) = [(1, .var 0)]
-#guard fwd true (s0 ++ "        v1.i256 = evm_tload 0.i256;\n" ++ use "v1" ++ ret) (s0 ++ use "v0" ++ ret) = []
+  (s0 ++ "        evm_tstore 0.i256 1.i256;\n" ++ use "v4" ++ ret) = [(1, .var 4)]
+#guard fwd true (s0 ++ "        v1.i256 = evm_tload 0.i256;\n" ++ use "v1" ++ ret) (s0 ++ use "v4" ++ ret) = []
 -- facts do not cross blocks
 #guard fwd true (s0 ++ "        jump block1;\n    block1:\n" ++ l1 ++ use "v1" ++ ret)
-  (s0 ++ "        jump block1;\n    block1:\n" ++ use "v0" ++ ret) = []
+  (s0 ++ "        jump block1;\n    block1:\n" ++ use "v4" ++ ret) = []
 -- memory statements keep the facts
 #guard fwd true (s0 ++ "        mstore v9 v0 i256;\n" ++ l1 ++ use "v1" ++ ret)
-  (s0 ++ "        mstore v9 v0 i256;\n" ++ use "v0" ++ ret) = [(1, .var 0)]
+  (s0 ++ "        mstore v9 v0 i256;\n" ++ use "v4" ++ ret) = [(1, .var 4)]
 
 /-! ## Forwarding across blocks -/
 
@@ -75,8 +77,8 @@ def l2 : String := "        v2.i256 = evm_sload 0.i256;\n"
 -- a load forwarded from a load in the block before
 #guard fwdX false (l2 ++ j1 ++ l1 ++ use "v1" ++ ret) (l2 ++ j1 ++ use "v2" ++ ret) = some [(1, .var 2)]
 -- from a store in the block before: with facts from stores only
-#guard fwdX true (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v0" ++ ret) = some [(1, .var 0)]
-#guard fwdX false (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v0" ++ ret) = some []
+#guard fwdX true (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v4" ++ ret) = some [(1, .var 4)]
+#guard fwdX false (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v4" ++ ret) = some []
 -- a diamond whose sides keep the fact; one that stores the slot on one side; one that calls on one side
 def dia (side : String) : String :=
   l2 ++ "        br v0 block1 block2;\n    block1:\n" ++ side ++ "        jump block3;\n    block2:\n        jump block3;\n    block3:\n"
@@ -105,6 +107,42 @@ def phiLoop : String :=
   j1 ++ "        v5.i256 = phi (v0 block0) (v6 block1);\n        v6.i256 = add v5 1.i256;\n        evm_sstore 0.i256 v5;\n" ++
     "        br v0 block1 block2;\n    block2:\n"
 #guard !StoFwd.hintOk true (pre (phiLoop ++ ret)) [(1, [⟨false, .imm 256 0, .var 5, true⟩])]
+
+/-! ## Facts from stores: the integer class and chains -/
+
+/-- A store of `x` at slot 0, after `pre`, then a load of slot 0 used; the output without the load, using `x`. -/
+def stl (pre x : String) : List (Nat × Operand) :=
+  fwd true (pre ++ s!"        evm_sstore 0.i256 {x};\n" ++ l1 ++ use "v1" ++ ret) (pre ++ s!"        evm_sstore 0.i256 {x};\n" ++ use x ++ ret)
+
+-- in the class: an immediate, a product, a sum of class values, a storage load's result, a `zext`, a comparison's `zext`
+#guard stl "" "5.i256" = [(1, .imm 256 5)]
+#guard stl "        v4.i256 = mul v0 2.i256;\n" "v4" = [(1, .var 4)]
+#guard stl "        v4.i256 = mul v0 2.i256;\n        v5.i256 = add v4 1.i256;\n" "v5" = [(1, .var 5)]
+#guard stl "        v4.i256 = evm_sload 3.i256;\n" "v4" = [(1, .var 4)]
+#guard stl "        v4.i8 = trunc v0 i8;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
+#guard stl "        v4.i1 = lt v0 2.i256;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
+-- not: a parameter (it may be a pointer), an `add` of one, a memory load at `i256` (its cells may hold a pointer), a
+-- `ptr_to_int`, a call's result
+#guard stl "" "v0" = []
+#guard stl "        v4.i256 = add v0 1.i256;\n" "v4" = []
+#guard stl "        v4.i256 = mload v9 i256;\n" "v4" = []
+#guard stl "        v4.i256 = ptr_to_int v9 i256;\n" "v4" = []
+#guard stl "        v4.i256 = call %g v0;\n" "v4" = []
+-- the class's check: a parameter, a phi, a statement result outside `intInst` or at another type are refused
+#guard StoFwd.intOk (· == 4) (pre ("        v4.i256 = mul v0 2.i256;\n" ++ ret))
+#guard !StoFwd.intOk (· == 0) (pre ret)
+#guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = add v0 1.i256;\n" ++ ret))
+#guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = mload v9 i256;\n" ++ ret))
+#guard !StoFwd.intOk (· == 4) (pre ("        v4.i1 = lt v0 2.i256;\n" ++ ret))
+#guard !StoFwd.intOk (· == 5) (pre (j1 ++ "        v5.i256 = phi (1.i256 block0) (v5 block1);\n        br v0 block1 block2;\n    block2:\n" ++ ret))
+#guard StoFwd.intOk (StoFwd.classOf true (pre (s0 ++ ret))) (pre (s0 ++ ret))
+-- a chain: `v2` forwarded to the stored `5`, stored at slot 1 and loaded back as `v1`, which resolves to `5`
+#guard fwd true ("        evm_sstore 0.i256 5.i256;\n        v2.i256 = evm_sload 0.i256;\n        evm_sstore 1.i256 v2;\n" ++
+    "        v1.i256 = evm_sload 1.i256;\n" ++ use "v1" ++ ret)
+  ("        evm_sstore 0.i256 5.i256;\n        evm_sstore 1.i256 5.i256;\n" ++ use "5.i256" ++ ret) = [(2, .imm 256 5), (1, .imm 256 5)]
+-- `resolve`: a chain followed to its end; a list `chainOk` refuses (a cycle, which no scan makes) kept as it is
+#guard StoFwd.resolve [(3, .var 2), (2, .var 1), (1, .imm 256 7)] = [(3, .imm 256 7), (2, .imm 256 7), (1, .imm 256 7)]
+#guard StoFwd.resolve [(2, .var 1), (1, .var 2)] = [(2, .var 1), (1, .var 2)]
 
 /-! ## Overwritten stores -/
 
@@ -157,15 +195,25 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 
 /-! ## The step's check -/
 
--- accepted: a storage load forwarded from a load, an overwritten store
+-- accepted: a storage load forwarded from a load, from a store of a value of the integer class (the step refines where the
+-- code owner's account exists: `LoadStore.checkUpdate_sound`), an overwritten store
 #guard ls ("        v2.i256 = evm_sload 0.i256;\n" ++ l1 ++ use "v1" ++ ret) ("        v2.i256 = evm_sload 0.i256;\n" ++ use "v2" ++ ret)
+#guard ls (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v4" ++ ret)
 #guard ls (w0 ++ "        evm_sstore 0.i256 1.i256;\n" ++ ret) ("        evm_sstore 0.i256 1.i256;\n" ++ ret)
--- refused: a storage load forwarded from a store (with no account for the code owner the store writes nothing)
-#guard !ls (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v0" ++ ret)
--- across blocks: accepted from a load, refused from a store
+-- refused: a storage load forwarded from a store of a value that may be a pointer (a parameter; a `ptr_to_int`)
+#guard !ls (w0 ++ l1 ++ use "v1" ++ ret) (w0 ++ use "v0" ++ ret)
+#guard !ls ("        v4.i256 = ptr_to_int v9 i256;\n        evm_sstore 0.i256 v4;\n" ++ l1 ++ use "v1" ++ ret)
+  ("        v4.i256 = ptr_to_int v9 i256;\n        evm_sstore 0.i256 v4;\n" ++ use "v4" ++ ret)
+-- refused: a storage load forwarded from a store across a call (the callee may store the slot)
+#guard !ls (s0 ++ "        call %g v0;\n" ++ l1 ++ use "v1" ++ ret) (s0 ++ "        call %g v0;\n" ++ use "v4" ++ ret)
+-- across blocks: accepted from a load and from a store; refused across a loop whose body stores the slot
 #guard ls (l2 ++ j1 ++ l1 ++ use "v1" ++ ret) (l2 ++ j1 ++ use "v2" ++ ret)
 #guard ls (loop "        evm_sstore 1.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 1.i256 v2;\n" ++ ret))
-#guard !ls (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v0" ++ ret)
+#guard ls (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v4" ++ ret)
 #guard !ls (loop "        evm_sstore 0.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 0.i256 v2;\n" ++ ret))
+-- a chain: the load of slot 1 resolves through the forwarded load of slot 0 to the stored `5`
+#guard ls ("        evm_sstore 0.i256 5.i256;\n        v2.i256 = evm_sload 0.i256;\n        evm_sstore 1.i256 v2;\n" ++
+    "        v1.i256 = evm_sload 1.i256;\n" ++ use "v1" ++ ret)
+  ("        evm_sstore 0.i256 5.i256;\n        evm_sstore 1.i256 5.i256;\n" ++ use "5.i256" ++ ret)
 
 end Fe.Sonatina.Stage3.Place.StoTests

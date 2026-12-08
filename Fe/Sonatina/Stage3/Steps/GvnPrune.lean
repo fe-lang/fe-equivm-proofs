@@ -24,10 +24,11 @@ file adds is why the statement that defines a decided condition gives `k` (`DecW
   itself, `BranchPrune.selfOf`, or a fold of immediates).
 
 `L₂` are the aliases that make the two sides equal, each justified by ITSELF read through no alias (`l2Ok`): a value is the operand a G2c
-rule gives its definition (`Gvn.ruleEntryOk`: `y = sub (add x k) k` is `x`), or the result of an earlier statement of the same pure
-instruction (`LicmHoist.entryOkBy`).  They are applied to the condition's operands only to compare, never to `f` (`gvn_rewrite`, the
-next step, does that), and each holds at the condition's point from the definition facts there (`l2_val`: `DefPoint` of
-`Gvn.pureSpec`, the fit of the environment and `IntVars`), so no alias invariant is carried for them.  `l2For` infers them (untrusted).
+rule gives its definition (`Gvn.ruleEntryOk`: `y = sub (add x k) k` is `x`), or the result of an earlier statement of the same
+instruction of `Gvn.pureCls` (`LicmHoist.entryOkBy`: a pure instruction, an `agg.make`, an `extract_value` with an immediate index).
+They are applied to the condition's operands only to compare, never to `f` (`gvn_rewrite`, the next step, does that), and each holds at
+the condition's point from the definition facts there (`l2_val`: `DefPoint` of `Gvn.pureSpec`, the fit of the environment and
+`IntVars`), so no alias invariant is carried for them.  `l2For` infers them (untrusted).
 
 The client carries `EnvFits`, `DefPoint (Gvn.pureSpec c)`, `IntVars (Gvn.intSrcs f)` and `PinInv`, at `SimInv.eqSubV` (the pure facts need
 the state).  Hop A: `aliasSimV`; the tail is `BranchPrune.tail_sound`; `checkFunc_sound : FuncSimV`; the step is unconditional
@@ -218,10 +219,10 @@ end pins
 /-! ## The decided conditions -/
 
 /-- The entries of `L₂`, each justified by itself (read through no alias): a value `y` is the operand a G2c rule gives its definition
-    (`Gvn.ruleEntryOk`), or the result of an earlier statement of the same pure instruction (`LicmHoist.entryOkBy`). -/
+    (`Gvn.ruleEntryOk`), or the result of an earlier statement of the same `Gvn.pureCls` instruction (`LicmHoist.entryOkBy`). -/
 def l2Ok (f : HFunc) (L₂ : List (Nat × Operand)) : Bool :=
   L₂.all fun p => (match p.2 with
-    | .var r => LicmHoist.entryOkBy Gvn.pureOne f [] p.1 r
+    | .var r => LicmHoist.entryOkBy Gvn.pureCls f [] p.1 r
     | .imm .. => false) || Gvn.ruleEntryOk f [] p.1 p.2
 
 /-- The pure statement `s` compares a value with itself or folds, once its instruction is read through `L₂`: to `t`. -/
@@ -306,7 +307,7 @@ theorem rule_val_at (hP : hPre f = true) {s₁ : HStmt} {t : Operand} (hok : Gvn
     obtain rfl := List.singleton_inj.mp hx
     exact hxe
 
-/-- An entry of `L₂` holds at a point where the entered value is in scope: by the statement that defines it, which is a pure
+/-- An entry of `L₂` holds at a point where the entered value is in scope: by the statement that defines it, which is a `pureCls`
     instruction an earlier statement repeats, or a G2c rule gives an operand. -/
 theorem l2_val (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok f L₂ = true) {y : Nat} {t : Operand}
     (hl : L₂.lookup y = some t) {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
@@ -324,8 +325,8 @@ theorem l2_val (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok f 
         LicmHoist.entryWfBy_of_entryOkBy hP h
       have hSw : StmtAt f.skel b₁ k₁ y := stmtAt_of_hblock hb₁ hs₁ (by simp [hdw])
       have hrdom : DomAt f.skel f.dom b k r := AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSw hy (.inr hdom)
-      have hsw : (pureSpec c).supp sw = true := by simp [Gvn.pureSpec, Gvn.pureSupp, hdw, hcw]
-      have hsv' : (pureSpec c).supp sv = true := by simp [Gvn.pureSpec, Gvn.pureSupp, hdv, hcv]
+      have hsw : (pureSpec c).supp sw = true := Gvn.pureSupp_of hdw hcw
+      have hsv' : (pureSpec c).supp sv = true := Gvn.pureSupp_of hdv hcv
       obtain ⟨-, Y, hY, hvY⟩ := hd b₁ k₁ blk₁ sw hb₁ hs₁ hsw y (by simp [hdw]) hy
       obtain ⟨-, R, hR, hvR⟩ := hd bv kv blkv sv hbv hsv hsv' r (by simp [hdv]) hrdom
       have hvY' : pureVal c e st sw.inst = some Y := hvY
@@ -502,12 +503,13 @@ def byRule (f : HFunc) (s : HStmt) : List (Nat × Operand) :=
         if q.1.dsts.map (·.1) == [y] then (Gvn.ruleTarget f D [] b.id q.2 q.1).map (y, ·) else none
     | .imm .. => none
 
-/-- The aliases for the statement `s` at `(B, k)`: the entries a rule gives its operands, with those that make its instruction that of
-    a pinned statement of its shape, whichever `decSelf` or `decPin` accepts for `t`.  Untrusted: the check reads the result. -/
+/-- The aliases for the statement `s` at `(B, k)`: the entries a rule gives its operands, with those that make two of its operands one
+    (a value compared with itself), or its instruction that of a pinned statement of its shape, whichever `decSelf` or `decPin` accepts
+    for `t`.  Untrusted: the check reads the result. -/
 def l2For (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) : List (Nat × Operand) :=
   let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2Ok f [e])
   let R := valid (byRule f s)
-  let cands := R :: (pinsOf f).filterMap fun p =>
+  let cands := R :: valid (byRule f s ++ pairs s.inst.ops s.inst.ops.reverse) :: (pinsOf f).filterMap fun p =>
     (f.blocks.findSome? fun b => b.body.find? fun sr => sr.dsts.map (·.1) == [p.2.1]).bind fun sr =>
       if decide (Gvn.shape sr.inst = Gvn.shape s.inst) then some (valid (byRule f s ++ pairs s.inst.ops sr.inst.ops)) else none
   (cands.find? fun L₂ => l2Ok f L₂ && (decSelf L₂ s t || decPin f L₂ B k s t)).getD R

@@ -27,7 +27,7 @@ open Fe.Sonatina.Stage3.Place.ImmFold
 /-- The loads `f'` lacks and the scan can forward from the facts `R` claimed at the entry of each block, with their values. -/
 def fwdListFrom (structs : List (String × List Ty)) (f f' : HFunc) (R : Entry) : List (Nat × Operand) :=
   let ids := f'.ids
-  fwdOf structs f R fun y => !ids.contains y
+  fwdOf structs f [] R fun y => !ids.contains y
 
 /-- The loads `f'` lacks and the scan can forward from the facts the checker claims (`availHint`). -/
 def fwdList (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) :=
@@ -57,13 +57,13 @@ def inD (D : List Nat) : Operand → Bool
   | .imm _ _ => false
 
 /-- The statement uses the values of `D` only as the base of an address statement whose results are in `D` and as the
-    address of an `mstore`. -/
+    address of an `mstore` or `obj.store`. -/
 def stmtUseOk (structs : List (String × List Ty)) (D : List Nat) (s : HStmt) : Bool :=
   match addrStep structs s with
   | some (.gep a _ _) | some (.cast _ a _) => !D.contains a || s.dsts.all fun d => D.contains d.1
   | none =>
     match s.inst with
-    | .base (.mstore _ v _) => !inD D v
+    | .base (.mstore _ v _) | .objStore _ _ v => !inD D v
     | i => !(i.ops.any (inD D))
 
 /-- Every use in `f` of a value of `D` is one `stmtUseOk` allows: no phi, terminator or other statement names one. -/
@@ -82,10 +82,10 @@ def deadVals (structs : List (String × List Ty)) (f : HFunc) : List Nat :=
     let Dr := derive structs f r
     if usesOk structs Dr f then Dr ++ D else D) []
 
-/-- A store the output may lack: an `mstore` at an address of `D`, of a value of its type that is no value of `D`. -/
+/-- A store the output may lack: an `mstore` or `obj.store` at an address of `D`. -/
 def isDeadStore (D : List Nat) (s : HStmt) : Bool :=
   match s.inst with
-  | .base (.mstore a _ _) => inD D a
+  | .base (.mstore a _ _) | .objStore _ a _ => inD D a
   | _ => false
 
 /-- The statements of `f₂`'s block with the dead stores the output's block lacks removed: a statement the output has next is

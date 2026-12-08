@@ -56,8 +56,8 @@ compiler's claims: the checker proves what it uses of them.
 **One checker per pass, a checker per step kind.**  `PassCheck` is a pass's name, its checker, the checker's soundness and
 globals-read statements, and its diagnostic.  `PassCheck.ofSubs name scs prune` builds it from the checkers of the step kinds
 (`SubCheck`: an existing checker of H objects and its soundness theorem, no new proof; a checker that holds unconditionally is lifted
-by `ObjRefines.toQ`, one that needs the conditions of the frame, the calldata fits and the code is the bytes', is
-`SubCheck.ofUpdateIf`): the pass is accepted if each of its
+by `ObjRefines.toQ`, one that needs the conditions of the frame, the calldata fits, the code is the bytes' or the code owner's
+account exists, is `SubCheck.ofUpdateIf`): the pass is accepted if each of its
 steps is accepted by the checker of its kind, given the object after the step (the object after a step is the object before the
 next), and the functions it dropped by `Prune.checkUpdate` if `prune` (and none otherwise).  A step that lists no function is
 accepted.  A step of a kind with no checker is refused, with the kind as the reason, so a pass of covered and uncovered kinds
@@ -618,12 +618,14 @@ def lsrAs (kind : String) : SubCheck :=
   .ofUpdateFacts kind (fun h i r F => LsrP.checkUpdate h F i r) (fun {_ _ _ _} hc => LsrP.checkUpdate_sound hc)
     (fun h i r F => LsrP.whyUpdate h F i r)
 
-/-- A step kind checked by `LoadStore.checkUpdate` (`load_store`, memory only: a load of a place an `mstore` or an `mload` of the same
-    block wrote or read, with no write that may alias or call between, replaced by the value; the stores into an `alloca` or
-    `evm_malloc` nothing reads, and the allocations nothing names, removed; no `sstore` or `tstore` is removed).  The compiler's record
-    of the step is not read: the check derives the loads and stores from the pair. -/
+/-- A step kind checked by `LoadStore.checkUpdate` (`load_store`: a load of a place an `mstore` or an `mload` wrote or read, with no
+    write that may alias or call between, replaced by the value; a storage load replaced by the value an earlier store or load of
+    its kind and slot gave; the `memzero`s and storage stores a later write overwrites, the stores into an `alloca` or
+    `evm_malloc` nothing reads, and the allocations nothing names, removed).  A stored value forwarded to a load needs the code
+    owner's account, so its soundness is under the conditions of the frame.  The compiler's record of the step is not read: the
+    check derives the loads and stores from the pair. -/
 def loadStoreAs (kind : String) : SubCheck :=
-  .ofUpdate kind LoadStore.checkUpdate LoadStore.checkUpdate_sound (whyBoth LoadStore.whyFunc)
+  .ofUpdateIf kind LoadStore.checkUpdate LoadStore.checkUpdate_sound (whyBoth LoadStore.whyFunc)
 
 /-- A step kind checked by `Gvn.checkUpdate` (`gvn_rewrite`: `gep`s and `sym_addr`s merged into an earlier identical statement, the
     uses renamed; the other classes of the pass are refused, as is a phi it inserts). -/
@@ -683,7 +685,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 | `dead_arg_elim`, `uniform_const_arg`, `dead_ret_elim`, `forwarded_ret_elim` | `SigOpt` (a parameter or result lane dropped, an immediate put in the body, a forwarded result replaced by the argument, with the calls) | every pass of these names |
 | `cfg_cleanup` | `Merge`, or `TrivPhi` (trivial phis) | every `cfg_cleanup` pass, and the step of `sccp` and `licm` |
 | `mem_adce`, `mem_cfg_cleanup` | `AdceNorm`, `Merge` | `dead_alloca_trees` |
-| `load_store` | `LoadStore` (a load forwarded from an `mstore` or an `mload` of the same block, the stores into an `alloca` or `evm_malloc` nothing reads and the dead allocations removed; memory only) | the `load_store` passes of places 34, 51 and 58 |
+| `load_store` | `LoadStore` (a load forwarded from an `mstore` or an `mload`, a storage load from an `sstore` or `sload`, overwritten `memzero`s and storage stores, the stores into an `alloca` or `evm_malloc` nothing reads and the dead allocations removed) | the `load_store` passes of places 34, 51 and 58 |
 | `load_store` | `AdceNorm` | the last `load_store` of the raw cleanup (place 65): the dead `evm_malloc`s it removes |
 | the functions `prune_funcs` drops | `Prune` | the two `prune_funcs` |
 | `reuse_terminal_word_buffers` | `ReuseWord` | `reuse_terminal_word_buffers` (a word returned through a 32-byte buffer becomes `evm_return_word`) |

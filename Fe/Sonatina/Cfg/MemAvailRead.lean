@@ -3,6 +3,7 @@ import Fe.Sonatina.Cfg.AggFacts
 import Fe.Sonatina.Cfg.HInst
 import Fe.Sonatina.Cfg.RunFacts
 import Fe.Sonatina.Cfg.PtrValid
+import Fe.Sonatina.Cfg.ObjErase
 
 /-!
 # What a fact says about memory, and the instructions that make it (`s3/loops`, `load_store`)
@@ -215,6 +216,52 @@ theorem stepInst_mload_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.
           obtain ⟨rfl, rfl⟩ := h
           exact ⟨x, v, 32, rfl, rfl, rfl, sizeOf_value hv, fun _ => ⟨rfl, blk, o, hr, hl⟩, fun h => by simp at h⟩
 
+/-- An object store that gives a state: what a typed store gives (`stepInst_mstore_ok`). -/
+theorem stepInst_objStore_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {a v : Operand} {ty : Ty}
+    {vals : List H.Val} (h : H.stepInst c I e st (.objStore ty a v) = .ok vals st') :
+    ∃ x y n r, H.evalOp e a = some x ∧ x.isScalar = true ∧ H.evalOp e v = some y ∧ vals = [] ∧
+      H.sizeOf c.structs H.sizeFuel ty = some n ∧ st.range x n = some r ∧ st' = st.write r y.cells ∧
+      ((Ty.value ty = true ∧ y.fits ty = true) ∨
+        (Ty.value ty = false ∧ Ty.hType c.structs H.sizeFuel ty = true ∧ y.fitsIn c.structs ty = true)) := by
+  unfold H.stepInst at h
+  simp only at h
+  cases hx : H.evalOp e a with
+  | none => simp [hx] at h
+  | some x =>
+  cases hsx : x.isScalar
+  · simp [hx, hsx] at h
+  cases hy : H.evalOp e v with
+  | none => simp [hx, hsx, hy] at h
+  | some y =>
+  cases hh : Ty.hType c.structs H.sizeFuel ty
+  · simp [hx, hsx, hy, hh] at h
+  cases hf : y.fitsIn c.structs ty
+  · simp [hx, hsx, hy, hh, hf] at h
+  cases hs : H.sizeOf c.structs H.sizeFuel ty with
+  | none => simp [hx, hsx, hy, hh, hf, hs] at h
+  | some n =>
+    cases hr : st.range x n with
+    | none => simp [hx, hsx, hy, hh, hf, hs, hr] at h
+    | some r =>
+      simp [hx, hsx, hy, hh, hf, hs, hr] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨x, y, n, r, rfl, hsx, rfl, rfl, rfl, hr, rfl, ?_⟩
+      cases hv : Ty.value ty
+      · exact .inr ⟨rfl, rfl, hf⟩
+      · exact .inl ⟨rfl, by rwa [Val.fitsIn_eq_fits_of_value hv] at hf⟩
+
+/-- A typed store, `mstore` or `obj.store`, that gives a state. -/
+theorem stepInst_store_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {i : HInst} {a v : Operand}
+    {ty : Ty} {vals : List H.Val} (hi : i = .base (.mstore a v ty) ∨ i = .objStore ty a v)
+    (h : H.stepInst c I e st i = .ok vals st') :
+    ∃ x y n r, H.evalOp e a = some x ∧ x.isScalar = true ∧ H.evalOp e v = some y ∧ vals = [] ∧
+      H.sizeOf c.structs H.sizeFuel ty = some n ∧ st.range x n = some r ∧ st' = st.write r y.cells ∧
+      ((Ty.value ty = true ∧ y.fits ty = true) ∨
+        (Ty.value ty = false ∧ Ty.hType c.structs H.sizeFuel ty = true ∧ y.fitsIn c.structs ty = true)) := by
+  rcases hi with rfl | rfl
+  · exact stepInst_mstore_ok h
+  · exact stepInst_objStore_ok h
+
 /-- The range of a pointer: its block and offset, and the bounds the range check gives. -/
 theorem range_ptr {st : H.State} {b o n : Nat} {r : H.Range} (h : st.range (.ptr b o) n = some r) (hn : 0 < n) :
     r = .at b o ∧ ∃ blk, st.blocks[b]? = some blk ∧ o + n ≤ blk.size ∧ o + n < 2 ^ 256 := by
@@ -230,6 +277,66 @@ theorem range_ptr {st : H.State} {b o n : Nat} {r : H.Range} (h : st.range (.ptr
       obtain rfl := Option.some.inj h
       exact ⟨rfl, blk, rfl, hc.1, hc.2⟩
     · cases h
+
+/-- An object load at a type of H that gives a value: the state is unchanged, and the address and what is read. -/
+theorem stepInst_objLoad_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {a : Operand} {ty : Ty}
+    {vals : List H.Val} (hh : Ty.hType c.structs H.sizeFuel ty = true)
+    (h : H.stepInst c I e st (.objLoad ty a) = .ok vals st') :
+    ∃ x v n, H.evalOp e a = some x ∧ st' = st ∧ vals = [v] ∧ H.sizeOf c.structs H.sizeFuel ty = some n ∧
+      (0 < n → ∃ blk o m, st.range x n = some (.at blk o) ∧ st.loadTy c.structs blk H.sizeFuel o ty = some (v, m)) := by
+  unfold H.stepInst at h
+  simp only at h
+  cases hx : H.evalOp e a with
+  | none => simp [hx] at h
+  | some x =>
+  cases hsx : x.isScalar
+  · simp [hx, hsx] at h
+  cases hs : H.sizeOf c.structs H.sizeFuel ty with
+  | none => simp [hx, hsx, hh, hs] at h
+  | some n =>
+    cases hr : st.range x n with
+    | none => simp [hx, hsx, hh, hs, hr] at h
+    | some r =>
+      cases r with
+      | empty =>
+        simp only [hx, hsx, hh, hs, hr, ite_true] at h
+        cases hz : Val.zeroOf c.structs H.sizeFuel ty <;> simp [hz] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨x, _, n, rfl, rfl, rfl, rfl, fun hn => absurd hr (range_ne_empty hn)⟩
+      | «at» blk o =>
+        cases hw : (st.cellsAt blk o n).all MByte.written
+        · simp [hx, hsx, hh, hs, hr, hw] at h
+        · cases hl : st.loadTy c.structs blk H.sizeFuel o ty with
+          | none => simp [hx, hsx, hh, hs, hr, hw, hl] at h
+          | some p =>
+            obtain ⟨v, m⟩ := p
+            simp [hx, hsx, hh, hs, hr, hw, hl] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ⟨x, v, n, rfl, rfl, rfl, rfl, fun _ => ⟨blk, o, m, hr, hl⟩⟩
+
+/-- A typed load, `mload` or `obj.load`, at a type of H that gives a value: the state is unchanged, and the address and what
+    is read. -/
+theorem stepInst_load_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {i : HInst} {a : Operand} {ty : Ty}
+    {vals : List H.Val} (hi : i = .base (.mload a ty) ∨ i = .objLoad ty a) (hh : Ty.hType c.structs H.sizeFuel ty = true)
+    (h : H.stepInst c I e st i = .ok vals st') :
+    ∃ x v n, H.evalOp e a = some x ∧ st' = st ∧ vals = [v] ∧ H.sizeOf c.structs H.sizeFuel ty = some n ∧
+      (Ty.value ty = true → n = 32 ∧ ∃ blk o, st.range x 32 = some (.at blk o) ∧ st.load blk o ty = some v) ∧
+      (Ty.value ty = false →
+        (0 < n → ∃ blk o m, st.range x n = some (.at blk o) ∧ st.loadTy c.structs blk H.sizeFuel o ty = some (v, m))) := by
+  rcases hi with rfl | rfl
+  · obtain ⟨x, v, n, hx, hst, hv, hn, h1, h2⟩ := stepInst_mload_ok h
+    exact ⟨x, v, n, hx, hst, hv, hn, h1, fun hf => (h2 hf).2⟩
+  · obtain ⟨x, v, n, hx, hst, hv, hn, h1⟩ := stepInst_objLoad_ok hh h
+    refine ⟨x, v, n, hx, hst, hv, hn, fun hval => ?_, fun _ => h1⟩
+    have h32 : n = 32 := by
+      rw [sizeOf_value hval] at hn
+      exact (Option.some.inj hn).symm
+    subst h32
+    obtain ⟨blk, o, m, hr, hl⟩ := h1 (by omega)
+    rw [State.loadTy_value c.structs st blk H.sizeFuel o hval] at hl
+    obtain ⟨w, hw, hwm⟩ := Option.map_eq_some_iff.mp hl
+    obtain ⟨rfl, -⟩ := Prod.mk.inj hwm
+    exact ⟨rfl, blk, o, hr, hw⟩
 
 /-- A block with its size and its cells' count equal. -/
 theorem dims_blocks {st : H.State} {b m : Nat} (h : st.dims b = some (m, m)) :

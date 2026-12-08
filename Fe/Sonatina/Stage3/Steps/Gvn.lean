@@ -45,6 +45,13 @@ is valid (`stab`, from `H.stepInst_pure_agree`).  The client (`client`) is a `Cl
 `State.Ext` at every statement; it carries both definition facts, G1's (`hoistSpec`, at every state) and G2's (`pureSpec`, at the run's
 state).
 
+**The aggregates (GV-AGG, `s4/passes/DIAG-MODVALUE.md`).**  In the module optimizer GVN also merges `agg.make` and `extract_value` with an
+immediate index (`aggOne`): their value is a function of their operands' values and the context's struct types, read neither from the
+state nor from the execution environment (`PureSpec.lean`, `stepInst_aggOne_rebase`).  So G2 and G3 are over `pureCls` (`pureOne` and
+`aggOne`), and `pureSpec` carries their definitions too: a representative of the same instruction, read through the aliases (`repOk`),
+and a phi inserted for one (`phiOk`).  The G2c rules stay arithmetic (`pureOne`).  A stuck duplicate is no concern: the representative
+ran first on the same operand values, and hop B removes a dead one only where `AdceH`'s types make it never stuck.
+
 **Stage G2c: values equal to an operand or a constant** (`ruleTargets`).  A `pureOne` statement `v = m` (its instruction read through
 `L`) is replaced by the operand `t` one of these rules gives.  An `i256` variable may hold a pointer, and `H.binVal` keeps a pointer's
 origin only for `add`/`sub` with an integer (`sub` with the pointer first), `or`/`xor` with 0 and `and` with all ones; every other operation
@@ -80,7 +87,7 @@ operands read through `L`), or of a phi whose fact is that instruction; `target_
 Both are well founded on the run: each fact used at a point held at an earlier point of the same run.
 
 **The check.**  `f₁ := withPhis f f'` and `AddFresh.addOkB f f₁` (the inserted phis), `lostOk` (the scope: every lost statement has one
-result and is of the classes of `LicmHoist.classOk` or `pureOne`), `aliasesOkSt f₁ L Φ` (hop A: `f₁` is in strict SSA form, and each
+result and is of the classes of `LicmHoist.classOk` or `pureCls`), `aliasesOkSt f₁ L Φ` (hop A: `f₁` is in strict SSA form, and each
 entry is well formed for the classes of G1 (`LicmHoist.entryOk`: the statements `s_v`, `s_r` that define `v` and `r` are of the class, at
 one type, `s_r` is `s_v` with its operands read through `L`, and `r` is in scope at `s_v`), or a target of `v`'s statement in scope there
 (`stmtEntryOk`), or located at the entry of the block of the phi `v` (`AliasGen.atEnterB`); each phi's fact is well formed, `phiOk`), and
@@ -522,7 +529,7 @@ theorem ruleWf_of {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} {
 /-! ## The rules G3 adds, and the one judgement of an entry
 
 An entry `w ↦ t` at the statement that defines `w`, and the operand an inserted phi takes from a predecessor, are each the value of a
-`pureOne` instruction (the statement's, or the phi's instruction translated to the predecessor, `transOp`), its operands read through
+`pureCls` instruction (the statement's, or the phi's instruction translated to the predecessor, `transOp`), its operands read through
 `L`.  `targetOk` decides it, once for both: a G2c rule (`ruleTargets`), a rule G3 adds (`moreTargets`: `sub x 0`, a cast round trip),
 a representative whose instruction is the same (`repOk`: as it is, or its own operands read through `L`), or a phi whose fact is the
 same instruction (`Φ`, the phis' facts, `PhiFacts` along a run). -/
@@ -548,17 +555,17 @@ def castBackOf (f : HFunc) : HInst → Option Operand
 /-- The operands the rules G3 adds give the instruction `m` (its operands read through the aliases). -/
 def moreTargets (f : HFunc) (m : HInst) : List (Option Operand) := [subZeroOf f m, castBackOf f m]
 
-/-- `r`, declared at `ty`, is defined alone by a `pureOne` statement of `f` whose instruction is `m`, or is `m` once its own operands
+/-- `r`, declared at `ty`, is defined alone by a `pureCls` statement of `f` whose instruction is `m`, or is `m` once its own operands
     are read through `L`. -/
 def repOk (f : HFunc) (L : List (Nat × Operand)) (ty : Ty) (m : HInst) (r : Nat) : Bool :=
   decide (tysOf f r = some ty) && match defInst f r with
-    | some ir => pureOne ir && (decide (ir = m) || decide (ir.mapOps (aliasOp L) = m))
+    | some ir => pureCls ir && (decide (ir = m) || decide (ir.mapOps (aliasOp L) = m))
     | none => false
 
-/-- `t` is the value of the `pureOne` instruction `i` (of result type `ty`), its operands read through `L`: a G2c rule, a rule G3
+/-- `t` is the value of the `pureCls` instruction `i` (of result type `ty`), its operands read through `L`: a G2c rule, a rule G3
     adds, a representative, or a phi of `Φ` whose instruction read through `L` is `i`'s. -/
 def targetOk (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (ty : Ty) (i : HInst) (t : Operand) : Bool :=
-  pureOne i && (decide (some t ∈ ruleTargets f L ⟨[(0, ty)], i⟩) ||
+  pureCls i && (decide (some t ∈ ruleTargets f L ⟨[(0, ty)], i⟩) ||
     decide (some t ∈ moreTargets f (i.mapOps (aliasOp L))) ||
     match t with
     | .var r => repOk f L ty (i.mapOps (aliasOp L)) r ||
@@ -608,17 +615,17 @@ def transOp (blk : HBlock) (p : Nat) : Operand → Operand
     | none => .var y
   | .imm w n => .imm w n
 
-/-- `(x, i)` is a phi's fact as a check: `x` is a phi `ψ` of a block `Q`, `i` is `pureOne` with its operands in scope at `Q`'s entry,
+/-- `(x, i)` is a phi's fact as a check: `x` is a phi `ψ` of a block `Q`, `i` is `pureCls` with its operands in scope at `Q`'s entry,
     and for each block that lists `Q`, each operand of `ψ` from it is a target of `i` translated to it. -/
 def phiOk (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (x : Nat) (i : HInst) : Bool :=
   let D := Steps.defsOf f.skel
-  f.blocks.any fun b => b.phis.any fun ψ => ψ.dst == x && pureOne i && i.ops.all (Steps.useOk D f.dom b.id 0) &&
+  f.blocks.any fun b => b.phis.any fun ψ => ψ.dst == x && pureCls i && i.ops.all (Steps.useOk D f.dom b.id 0) &&
     f.blocks.all fun pb => !pb.term.succs.contains b.id ||
       ψ.incoming.all fun q => q.2 != pb.id || targetOk f L Φ ψ.ty (i.mapOps (transOp b pb.id)) q.1
 
 /-- What `phiOk` says of a fact. -/
 def PhiWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (x : Nat) (i : HInst) : Prop :=
-  ∃ (Q : Nat) (blk : HBlock) (ψ : Phi), f.block? Q = some blk ∧ ψ ∈ blk.phis ∧ ψ.dst = x ∧ pureOne i = true ∧
+  ∃ (Q : Nat) (blk : HBlock) (ψ : Phi), f.block? Q = some blk ∧ ψ ∈ blk.phis ∧ ψ.dst = x ∧ pureCls i = true ∧
     (∀ y, Operand.var y ∈ i.ops → DomAt f.skel f.dom Q 0 y) ∧
     ∀ q ∈ ψ.incoming, (∃ pblk, f.block? q.2 = some pblk ∧ Q ∈ pblk.term.succs) →
       targetOk f L Φ ψ.ty (i.mapOps (transOp blk q.2)) q.1 = true
@@ -712,13 +719,13 @@ def firstEntries (L : List (Nat × Operand)) : List (Nat × Operand) :=
 def ruleTarget (f : HFunc) (D : NatMap Steps.Def) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) : Option Operand :=
   if pureOne s.inst then (ruleTargets f L s).findSome? fun o => o.filter (Steps.useOk D f.dom b k ·) else none
 
-/-- A representative of the `pureOne` statement `s` at `(b, k)`: a statement of `f` that `f'` keeps, of one result of `s`'s type, whose
+/-- A representative of the `pureCls` statement `s` at `(b, k)`: a statement of `f` that `f'` keeps, of one result of `s`'s type, whose
     instruction is `s`'s read through `L`, in scope there. -/
 def sameTarget (f : HFunc) (D : NatMap Steps.Def) (lost : NatMap Unit) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) :
     Option Operand :=
   match s.dsts with
   | [(w, ty)] =>
-    if !pureOne s.inst then none else
+    if !pureCls s.inst then none else
     let m := s.inst.mapOps (aliasOp L)
     (orderOf f).findSome? fun b' => b'.body.findSome? fun sr => match sr.dsts with
       | [(r, ty')] =>
@@ -1257,7 +1264,7 @@ theorem target_val (hP : hPre f = true) (hN : AliasGen.LocatedMix f L) (hΦ : �
           simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hrep
           obtain ⟨hpr, hrep⟩ := hrep
           obtain ⟨br, kr, blkr, sr, tyr, hbr, hsr, hdr, rfl⟩ := defInst_spec hP hdef
-          have hsupp : (pureSpec c).supp sr = true := by simp [pureSpec, pureSupp, hdr, hpr]
+          have hsupp : (pureSpec c).supp sr = true := pureSupp_of hdr hpr
           obtain ⟨hopd, Y, hY, hv⟩ := hd br kr blkr sr hbr hsr hsupp r (by simp [hdr]) (htd r rfl)
           have hv' : pureVal c e st sr.inst = some Y := hv
           have hSr := MemLeg.stmtAt_of_hblock hbr hsr (by simp [hdr] : r ∈ sr.dsts.map (·.1))
@@ -1417,10 +1424,10 @@ theorem hid_rule (hP : hPre f = true) (hW : GvnWf f L Φ) {w : Nat} {t : Operand
     cases j with
     | zero => rfl
     | succ j => simp [hdw] at hj
-  have hp : pureOne s.inst = true := by
+  have hp : pureCls s.inst = true := by
     simp only [targetOk, Bool.and_eq_true] at hok
     exact hok.1
-  have hsupp : (pureSpec c).supp s = true := by simp [pureSpec, pureSupp, hdw, hp]
+  have hsupp : (pureSpec c).supp s = true := pureSupp_of hdw hp
   obtain ⟨w', hw', hvals⟩ := (pureSpec c).run hsupp trivial hst
   have hw'' : pureVal c e st s.inst = some w' := hw'
   exact ⟨w', by simp [hvals], target_val hP hW.mix hW.2 hb hr hα hd hφ hfit hX
@@ -1447,11 +1454,11 @@ theorem hid_call (hP : hPre f = true) (hW : GvnWf f L Φ) {b k : Nat} {blk : HBl
     simp only [targetOk, Bool.and_eq_true] at hok
     have := hok.1
     rw [hsi] at this
-    simp [pureOne] at this
+    simp [pureCls, pureOne, aggOne] at this
   · exact enter_not_stmt hP hE hb hs hvm
 
 /-- The definitions of G1's statements (at every state: `hoistVal` reads none), the declared types, the definitions of the
-    `pureOne` statements at the run's state, the integers of `intSrcs`, and the phis' facts, along a run: the client of the aliases at
+    `pureCls` statements at the run's state, the integers of `intSrcs`, and the phis' facts, along a run: the client of the aliases at
     `SimInv.eqSubV`.  Through a statement or a call, the state-reading facts move to the new state first (`DefFacts.defPoint_stab`,
     `pureVal_stab`, with `EnvValid` of the environment before it), then past the statement. -/
 def client (hP : hPre f = true) (hW : GvnWf f L Φ) :
@@ -1511,13 +1518,14 @@ end sim
 
 /-- The scope of the check: each statement of `f` that `f'` lacks has one result and is of the classes `LicmHoist.classOk` names (a
     `gep` of a variable base with immediate indices, a `sym_addr`, an `is_zero` of a variable declared narrower than 256 bits) or a
-    `pureOne` instruction.  A phi `f'` lacks is removed only where `AdceH` finds it dead once the aliases are substituted. -/
+    `pureCls` instruction (`pureOne`, `agg.make`, `extract_value` with an immediate index).  A phi `f'` lacks is removed only where
+    `AdceH` finds it dead once the aliases are substituted. -/
 def lostOk (f f' : HFunc) : Bool :=
   let D := defMap f'
   let decls := Cfg.declsOf f
   f.blocks.all fun b => b.body.all fun s => s.dsts.all (fun d => (D.find? d.1).isSome) ||
       match s.dsts with
-      | [_] => classOk decls s.inst || pureOne s.inst
+      | [_] => classOk decls s.inst || pureCls s.inst
       | _ => false
 
 /-- The check of a pair: `f₁` (`f` with the phis `f'` inserts) is `f` with fresh phis (`AddFresh`), the lost statements are of the
@@ -1605,6 +1613,9 @@ def instKind : HInst → String
   | .base (.select ..) => "a select"
   | .base (.not _) | .base (.neg _) => "a not or neg"
   | .base (.evm ..) => "an evm instruction"
+  | .base (.extractValue ..) => "an extract_value with a variable index"
+  | .aggMake .. => "an agg.make"
+  | .extractConst .. => "an extract_value"
   | _ => "another instruction"
 
 
@@ -1620,8 +1631,8 @@ def whyEntry (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) 
   | some (b, k, sw) =>
     match sw.dsts with
     | [_] =>
-      if !(classOk D sw.inst || pureOne sw.inst) then
-        some s!"v{p.1}, replaced by {repr p.2}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, or a pure instruction of one value"
+      if !(classOk D sw.inst || pureCls sw.inst) then
+        some s!"v{p.1}, replaced by {repr p.2}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make or an extract_value with an immediate index"
       else if !Steps.useOk (Steps.defsOf f.skel) f.dom b k p.2 then
         some s!"{repr p.2} is not in scope where v{p.1} is defined (it does not dominate it, or comes after it)"
       else match p.2 with
@@ -1635,7 +1646,7 @@ def whyPhi (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p
   match f.blocks.findSome? fun b => (b.phis.find? (·.dst == p.1)).map (b, ·) with
   | none => some s!"v{p.1}, inserted for {instKind p.2}, is no phi"
   | some (b, ψ) =>
-    if !pureOne p.2 then some s!"the phi v{p.1} is inserted for {instKind p.2}, not a pure instruction of one value"
+    if !pureCls p.2 then some s!"the phi v{p.1} is inserted for {instKind p.2}, not a pure instruction of one value, an agg.make or an extract_value with an immediate index"
     else if !(p.2.ops.all (Steps.useOk (Steps.defsOf f.skel) f.dom b.id 0)) then
       some s!"the phi v{p.1} is inserted for an instruction that reads a value not in scope at the entry of block{b.id}"
     else
@@ -1661,8 +1672,8 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
     (f₁.blocks.findSome? fun b => b.body.findSome? fun s =>
       if s.dsts.all (fun d => (D.find? d.1).isSome) then none else
       match s.dsts with
-      | [(w, _)] => if classOk (Cfg.declsOf f₁) s.inst || pureOne s.inst then none else
-        some s!"v{w} is removed and is {instKind s.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, or a pure instruction of one value"
+      | [(w, _)] => if classOk (Cfg.declsOf f₁) s.inst || pureCls s.inst then none else
+        some s!"v{w} is removed and is {instKind s.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make or an extract_value with an immediate index"
       | _ => some "a removed statement has not exactly one result") <|>
     L.findSome? (whyEntry f₁ L Φ) <|> Φ.findSome? (whyPhi f₁ L Φ) <|>
     (AdceH.whyFuncS structs globals syms (mapFunc L f₁) f').map fun r =>
