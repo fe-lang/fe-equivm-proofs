@@ -150,11 +150,11 @@ theorem checkConstData_sound (rc ic : ByteArray) {h : H.Object} {c : Head.Slot D
     ObjRefinesQ rc ic (c.apply DChanged.before h) h := by
   unfold checkConstData at hc
   rcases Bool.or_eq_true _ _ |>.mp hc with he | hn
-  · exact (emptyD_sound he).toIf
+  · exact (emptyD_sound he).toQ
   · cases c with
     | step c =>
       simp only [Bool.and_eq_true] at hn
-      exact (ConstData.check_sound hn.1 hg).mono (fun I hI => hI.2) (fun I hI => hI.2.2)
+      exact ((ConstData.check_sound hn.1 hg).mono (fun I hI => hI.2) (fun I hI => hI.2.2)).toQ
     | unread _ => cases hn
 
 theorem checkConstData_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic : ByteArray} (hc : checkConstData h c = true)
@@ -320,8 +320,8 @@ theorem checkWith_sound (rc ic : ByteArray)
   simp only [checkWith, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨⟨⟨⟨⟨h8, h7⟩, h6⟩, h5⟩, h4⟩, h3⟩, h2⟩, h1⟩ := hc
   exact (Group.check_sound rc ic h1).trans ((hc2 h2 (hg3 h3 (hg4 h4 (hg5 h5 (hg6 h6 (hg7 h7 (hg8 h8 hg))))))).trans
-    ((hc3 h3).toIf.trans ((hc4 h4).toIf.trans ((hc5 h5).toIf.trans ((hc6 h6).toIf.trans
-      ((hc7 h7).toIf.trans (hc8 h8).toIf))))))
+    ((hc3 h3).toQ.trans ((hc4 h4).toQ.trans ((hc5 h5).toQ.trans ((hc6 h6).toQ.trans
+      ((hc7 h7).toQ.trans (hc8 h8).toQ))))))
 
 /-- The same for the globals the code reads. -/
 theorem checkWith_globalsRead

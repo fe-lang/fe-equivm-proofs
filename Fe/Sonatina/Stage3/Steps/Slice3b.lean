@@ -48,9 +48,9 @@ theorem check_sound (rc ic : ByteArray) {m : Rec} {h₀ : H.Object} (hc : check 
     ObjRefinesQ rc ic (m.before h₀) h₀ := by
   simp only [check, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
-  exact (checkLegalizeEdgeSplit_sound h₁).toIf.trans
-    ((checkMemLegalize_sound h₂).toIf.trans
-      ((checkMemCfgCleanup_sound h₃).toIf.trans (Group.check_sound rc ic h₄)))
+  exact (checkLegalizeEdgeSplit_sound h₁).toQ.trans
+    ((checkMemLegalize_sound h₂).toQ.trans
+      ((checkMemCfgCleanup_sound h₃).toQ.trans (Group.check_sound rc ic h₄)))
 
 /-- A record with no step leaves the object as it was: the object before the memory legalization is
     the one before `fold_fresh`. -/
@@ -102,7 +102,7 @@ theorem slice3b_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (m.before (r.before h)).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3a_deploy_code hv hc hp hd he hpre hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Mem.check_sound (s.code "runtime") (s.code "init") hmem).deploy_excuse hI hcf hcs hex⟩
+  · exact .inr ⟨feed, hreal, (Mem.check_sound (s.code "runtime") (s.code "init") hmem).deploy_excuse hI hcf hcs hex ho⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`), so it does those of `h`, of `r.before h` and of `m.before (r.before h)`.  This
