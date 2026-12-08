@@ -317,6 +317,8 @@ Fe.Sonatina.Stage3.Place.Cae.guardDom_sound: [Classical.choice, Quot.sound, prop
 Fe.Sonatina.Stage3.Place.Cae.guardPoint_stmt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.guardPoint_zero: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.holds_enter_tw: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Cae.saddoSafe_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Cae.sbnd_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.secCheckUpdate_soundIf: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.twinSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.wzStep_wholds: [Classical.choice, Quot.sound, propext] + 0 native_decide

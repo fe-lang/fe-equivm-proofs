@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.CaeGuard
+import Fe.Sonatina.Stage3.Steps.EvmLegSar
+import Fe.Sonatina.Stage3.Steps.EvmLegSgn
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 
 /-!
@@ -16,10 +18,14 @@ import Fe.Sonatina.Stage3.Steps.SccpAlias
   values; a divisor that is not zero, and for `evm_sdivo` not the signed minimum by `-1`).
 * **The local bound** (`bnd`, `bnd_sound`): an interval of an operand's word read off its definitions, at any width, with no
   flow: an immediate is its point; a value declared `iM` (or a pointer, 256) is below `2 ^ M` (`EnvFits`: a run binds values of
-  their declared types); `zext x` is `x`'s interval; `add`, `sub`, `mul`, `and`, `shr`, `evm_udiv` of bounded operands where
-  nothing wraps at the declared width (`binIv`, and `eval_narrow`: at a width `m ≤ 256`, on operands below `2 ^ m`, those
-  operations give what they give at 256 bits).  A definition's value is its value now (`DefPoint pureSpec`), as in
-  `RangeRel.tzOf_dvd`.
+  their declared types); `zext x` and `trunc x` to `iM` are `x`'s interval where it ends below `2 ^ M`; `add`, `sub`, `mul`,
+  `and`, `shr`, `evm_udiv` of bounded operands where nothing wraps at the declared width (`binIv`, and `eval_narrow`: at a width
+  `m ≤ 256`, on operands below `2 ^ m`, those operations give what they give at 256 bits).  A definition's value is its value
+  now (`DefPoint pureSpec`), as in `RangeRel.tzOf_dvd`.
+* **The signed bound of `saddo`** (`sbnd`, `sbnd_sound`, `saddoSafe`): an interval of the signed reading of an operand's word
+  at the width of the flag, read off its definitions: an immediate's point; `sext y` from a variable declared `iM` is a signed
+  `M`-bit integer; `add` of two such where the sum of the intervals cannot wrap.  `saddo` whose sum of intervals is a signed
+  integer of the width does not overflow.
 * **The interval at the statement** (`ivAt`): `bnd`, met with the operand's integer claim (transfer `T`), its claim about the
   words before the statement (`Cfg/RangeWord.lean`), and its claim about the words by a second transfer `TZ` (the checker's has
   the `zext` rule, `CaeZext.lean`).
@@ -37,6 +43,7 @@ open Fe.Sonatina.Steps (DomAt)
 open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint)
 open Fe.Sonatina.Stage3.Place.Gvn (pureSpec pureSupp pureVal pureVal_bin pureOne)
 open Fe.Sonatina.Stage3.Place.RangeRel (defOf defOf_spec defOf_val defOf_op_dom binVal_bits)
+open Fe.Sonatina.Stage3.Place.EvmLeg (signed_bounds signed_wrap_of_fits wrap_congr)
 open Fe.Sonatina.Stage3.Place.SccpAlias (tysOf)
 
 /-! ## The plain operation, the flag and the values -/
@@ -365,9 +372,22 @@ theorem castVal_zext {st : H.State} {A X : H.Val} {m : Nat} (h : H.castVal st .z
   · exact h.2.symm
   · exact h.2.symm
 
-/-- The interval of the word of the value a definition `s` gives, from intervals of its operands (`rec`): `zext x` keeps `x`'s
-    where it is below the target width; `add`, `sub`, `mul`, `and`, `shr`, `evm_udiv` at the declared width `m ≤ 256` of the
-    result, where `binIv`'s interval and the operands' end below `2 ^ m`. -/
+/-- `zext` and `trunc` to `iM` give the integer of the word wrapped to `M` bits. -/
+theorem castVal_wrap {st : H.State} {op : CastOp} (hop : (op matches .zext | .trunc) = true) {A X : H.Val} {m : Nat}
+    (h : H.castVal st op A (.int m) = some X) : X = .int m (wrap m (st.word A)) := by
+  cases op <;> simp only [reduceCtorEq] at hop <;>
+    rcases A with ⟨ab, av⟩ | ⟨ab, ao⟩ | fs | ⟨t, g, p⟩ <;> simp [H.castVal, Ty.value, Ty.bits, CastOp.eval] at h <;>
+    exact h.2.symm
+
+/-- `sext` to `iM` gives the integer of the signed reading of the word at the operand's width, wrapped to `M` bits. -/
+theorem castVal_sext {st : H.State} {A X : H.Val} {m : Nat} (h : H.castVal st .sext A (.int m) = some X) :
+    X = .int m (wrap m (signed A.bits (st.word A))) := by
+  rcases A with ⟨ab, av⟩ | ⟨ab, ao⟩ | fs | ⟨t, g, p⟩ <;> simp [H.castVal, Ty.value, Ty.bits, CastOp.eval] at h <;>
+    exact h.2.symm
+
+/-- The interval of the word of the value a definition `s` gives, from intervals of its operands (`rec`): `zext x` and `trunc x`
+    keep `x`'s where it is below the target width; `add`, `sub`, `mul`, `and`, `shr`, `evm_udiv` at the declared width `m ≤ 256`
+    of the result, where `binIv`'s interval and the operands' end below `2 ^ m`. -/
 def defIv (rec : Operand → Option Iv) (s : HStmt) : Option Iv :=
   match s.dsts, s.inst with
   | [(_, .int m)], .base (.bin op a b) =>
@@ -377,7 +397,8 @@ def defIv (rec : Operand → Option Iv) (s : HStmt) : Option Iv :=
         (binIv op ia ib).bind fun r => if r.hi < 2 ^ m ∧ ia.hi < 2 ^ m ∧ ib.hi < 2 ^ m then some r else none
       | _, _ => none
     else none
-  | [_], .base (.cast .zext a (.int m')) => (rec a).bind fun i => if i.hi < 2 ^ m' then some i else none
+  | [_], .base (.cast op a (.int m')) =>
+    if (op matches .zext | .trunc) then (rec a).bind fun i => if i.hi < 2 ^ m' then some i else none else none
   | _, _ => none
 
 /-- An interval of the word of an operand by its definitions, `n` levels deep (`fuel`): an immediate's point, a variable's declared
@@ -444,28 +465,29 @@ theorem defIv_sat {c : H.Ctx} {f : HFunc} {e : HEnv} {st : H.State} (hT : EnvFit
             exact binIv_sound hr hsa hsbb (lt_of_lt_of_le hwA h256) (lt_of_lt_of_le hwB h256)
           · cases hri
     · cases h
-  · rename_i d a m' hsd hsi
+  · rename_i d op a m' hsd hsi
     have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, pureOne]
-    obtain ⟨ia, hra, hri⟩ := Option.bind_eq_some_iff.mp h
-    split at hri
-    · rename_i hlt
-      obtain rfl := Option.some.inj hri
-      have hpv := hv hsupp
-      rw [hsi] at hpv
-      unfold pureVal at hpv
-      split at hpv
-      · rename_i w st₁ hi
-        cases hpv
-        obtain ⟨A, V, hA, -, hcast, hvals, -⟩ := (FoldRules.stepInst_cast_ok (c := c) (I := default)).mp hi
-        obtain rfl := List.singleton_inj.mp hvals
-        have hsa := hrec a (by simp [hsi, H.HInst.ops, Inst.args]) A ia hA hra
-        have hwa : st.word A < 2 ^ m' := lt_of_le_of_lt hsa.2 hlt
-        rw [castVal_zext hcast]
-        show ia.Sat (wrap m' (st.word A : Int))
-        rw [wrap_nat hwa]
-        exact hsa
-      · cases hpv
-    · cases hri
+    split_ifs at h with hop
+    · obtain ⟨ia, hra, hri⟩ := Option.bind_eq_some_iff.mp h
+      split at hri
+      · rename_i hlt
+        obtain rfl := Option.some.inj hri
+        have hpv := hv hsupp
+        rw [hsi] at hpv
+        unfold pureVal at hpv
+        split at hpv
+        · rename_i w st₁ hi
+          cases hpv
+          obtain ⟨A, V, hA, -, hcast, hvals, -⟩ := (FoldRules.stepInst_cast_ok (c := c) (I := default)).mp hi
+          obtain rfl := List.singleton_inj.mp hvals
+          have hsa := hrec a (by simp [hsi, H.HInst.ops, Inst.args]) A ia hA hra
+          have hwa : st.word A < 2 ^ m' := lt_of_le_of_lt hsa.2 hlt
+          rw [castVal_wrap hop hcast]
+          show ia.Sat (wrap m' (st.word A : Int))
+          rw [wrap_nat hwa]
+          exact hsa
+        · cases hpv
+      · cases hri
   · cases h
 
 /-- What `bnd` says at a point where the definitions hold now (`DefPoint`) and the environment holds values of their declared types:
@@ -506,6 +528,164 @@ theorem bnd_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk 
               simp [pureSupp, hsd, hsi, pureOne]
             · cases hj) hx hy hdy) hY iy hiy) hj
 
+/-! ## The signed bound of `saddo` -/
+
+/-- An interval `(l, h)` of the signed reading at width `n` (`signed n`) of an operand's word, from its definitions: an
+    immediate's point; `sext y` to `in` from a variable `y` declared at a width `1 ≤ M ≤ n`: the signed `M`-bit integers,
+    `[-2 ^ (M - 1), 2 ^ (M - 1) - 1]`; `add a b` with `a` of width `n ≥ 1`, where both ends of the sum of the operands'
+    intervals are signed `n`-bit integers (nothing wraps). -/
+def sbnd (f : HFunc) (n : Nat) : Nat → Operand → Option (Int × Int)
+  | _, .imm _ v => some (signed n v, signed n v)
+  | 0, .var _ => none
+  | d + 1, .var x =>
+    match defOf f x with
+    | some (_, _, s) =>
+      match s.dsts, s.inst with
+      | [_], .base (.cast .sext (.var y) (.int m)) =>
+        match opWidth f (.var y) with
+        | some k => if m = n ∧ 1 ≤ k ∧ k ≤ n then some (-2 ^ (k - 1), 2 ^ (k - 1) - 1) else none
+        | none => none
+      | [_], .base (.bin .add a b) =>
+        match sbnd f n d a, sbnd f n d b with
+        | some (la, ha), some (lb, hb) =>
+          if opWidth f a = some n ∧ 1 ≤ n ∧ fitsSigned n (la + lb) ∧ fitsSigned n (ha + hb) then some (la + lb, ha + hb)
+          else none
+        | _, _ => none
+      | _, _ => none
+    | none => none
+
+/-- An integer between two signed `n`-bit integers is one. -/
+theorem fits_between {n : Nat} {l h z : Int} (hl : fitsSigned n l = true) (hh : fitsSigned n h = true) (hlz : l ≤ z)
+    (hzh : z ≤ h) : fitsSigned n z = true := by
+  simp only [fitsSigned, Bool.and_eq_true, decide_eq_true_eq] at hl hh ⊢
+  omega
+
+/-- What `sbnd` says at a point where the definitions hold now (`DefPoint`) and the environment holds values of their declared
+    types: the signed reading at `n` of the operand's word is in the interval. -/
+theorem sbnd_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State} (hd : DefPoint (pureSpec c) f b k e st)
+    (hT : EnvFits c.structs f e) (n : Nat) :
+    ∀ (d : Nat) (o : Operand) (X : H.Val), (∀ x dd, o = .var x → defOf f x = some dd → DomAt f.skel f.dom b k x) →
+      H.evalOp e o = some X → ∀ l h, sbnd f n d o = some (l, h) → l ≤ signed n (st.word X) ∧ signed n (st.word X) ≤ h
+  | _, .imm w v, X, _, hX, l, h, hs => by
+    simp only [sbnd, Option.some.injEq, Prod.mk.injEq] at hs
+    simp only [H.evalOp, Option.some.injEq] at hX
+    subst hX
+    obtain ⟨rfl, rfl⟩ := hs
+    simp [H.State.word, H.Val.word]
+  | 0, .var x, X, _, hX, l, h, hs => by simp [sbnd] at hs
+  | d + 1, .var x, X, hdom, hX, l, h, hs => by
+    have hXe : e[x]? = some X := hX
+    simp only [sbnd] at hs
+    cases hdef : defOf f x with
+    | none => rw [hdef] at hs; cases hs
+    | some dd =>
+      obtain ⟨ba, ka, s⟩ := dd
+      rw [hdef] at hs
+      have hx := hdom x _ rfl hdef
+      simp only at hs
+      split at hs
+      · rename_i y m hsd hsi
+        have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, pureOne]
+        have hpv := defOf_val hP hd hdef hx hsupp hXe
+        rw [hsi] at hpv
+        split at hs
+        · rename_i k' hk'
+          split at hs
+          · rename_i hc
+            obtain ⟨rfl, hk1, hkn⟩ := hc
+            simp only [Option.some.injEq, Prod.mk.injEq] at hs
+            obtain ⟨rfl, rfl⟩ := hs
+            unfold pureVal at hpv
+            split at hpv
+            · rename_i w st₁ hi
+              cases hpv
+              obtain ⟨A, V, hA, -, hcast, hvals, -⟩ := (FoldRules.stepInst_cast_ok (c := c) (I := default)).mp hi
+              obtain rfl := List.singleton_inj.mp hvals
+              obtain ⟨t, ht, htw⟩ := Option.bind_eq_some_iff.mp hk'
+              obtain ⟨hAb, hwA⟩ := fitsIn_width (hT y t A (Steps.mem_of_lookup ht) hA) htw st
+              rw [castVal_sext hcast, hAb]
+              obtain ⟨h1, h2, -⟩ := signed_bounds hk1 hwA
+              have hpow : (2 : Int) ^ (k' - 1) ≤ 2 ^ (m - 1) := pow_le_pow_right₀ (by norm_num) (by omega)
+              have hfit : fitsSigned m (signed k' (st.word A)) = true := by
+                simp only [fitsSigned, Bool.and_eq_true, decide_eq_true_eq]
+                omega
+              show _ ≤ signed m (wrap m (signed k' (st.word A))) ∧ signed m (wrap m (signed k' (st.word A))) ≤ _
+              rw [signed_wrap_of_fits (by omega) hfit]
+              omega
+            · cases hpv
+          · cases hs
+        · cases hs
+      · rename_i a b' hsd hsi
+        have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, pureOne]
+        have hpv := defOf_val hP hd hdef hx hsupp hXe
+        rw [hsi] at hpv
+        split at hs
+        · rename_i la ua lb ub hra hrb
+          split at hs
+          · rename_i hc
+            obtain ⟨hwa, hn1, hfl, hfh⟩ := hc
+            simp only [Option.some.injEq, Prod.mk.injEq] at hs
+            obtain ⟨rfl, rfl⟩ := hs
+            obtain ⟨A, B, hA, -, hB, hbin⟩ := pureVal_bin hpv
+            have hops : a ∈ s.inst.ops ∧ b' ∈ s.inst.ops := by simp [hsi, H.HInst.ops, Inst.args]
+            have hdo : ∀ o ∈ s.inst.ops, ∀ x' dd, o = .var x' → defOf f x' = some dd → DomAt f.skel f.dom b k x' :=
+              fun o ho x' dd hox hdy => by
+                subst hox
+                exact defOf_op_dom hP hb hr hd hdef hsupp hx ho hdy
+            have hsa := sbnd_sound hP hb hr hd hT n d a A (hdo a hops.1) hA la ua hra
+            have hsb := sbnd_sound hP hb hr hd hT n d b' B (hdo b' hops.2) hB lb ub hrb
+            have hfit : fitsSigned n (signed n (st.word A) + signed n (st.word B)) = true :=
+              fits_between hfl hfh (by omega) (by omega)
+            have hw : st.word X = wrap n (signed n (st.word A) + signed n (st.word B)) := by
+              rw [binVal_wordAt hbin (opWidth_bits hT hA hwa)]
+              simp only [BinOp.eval]
+              apply wrap_congr
+              rw [Int.add_emod, ← signed_emod n (st.word A), ← signed_emod n (st.word B), ← Int.add_emod]
+            rw [hw, signed_wrap_of_fits hn1 hfit]
+            omega
+          · cases hs
+        · cases hs
+      · cases hs
+
+/-- `saddo a b` at the width `n` of `a`, where both ends of the sum of the intervals `sbnd` gives of the operands' signed readings
+    at `n` are signed `n`-bit integers. -/
+def saddoSafe (f : HFunc) : HInst → Bool
+  | .base (.ovf .saddo a b) =>
+    match opWidth f a with
+    | some n =>
+      match sbnd f n bndDepth a, sbnd f n bndDepth b with
+      | some (la, ha), some (lb, hb) => fitsSigned n (la + lb) && fitsSigned n (ha + hb)
+      | _, _ => false
+    | none => false
+  | _ => false
+
+/-- The flag of a checked statement that `saddoSafe` accepts is false, at a point where the definitions and the types hold, for
+    operands in scope there. -/
+theorem saddoSafe_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State} (hd : DefPoint (pureSpec c) f b k e st)
+    (hT : EnvFits c.structs f e) {i : HInst} {a b' : Operand} (hab : opsOf i = some (a, b'))
+    (hdom : ∀ o ∈ [a, b'], ∀ z, o = .var z → DomAt f.skel f.dom b k z) {x y : H.Val} (hxa : H.evalOp e a = some x)
+    (hyb : H.evalOp e b' = some y) (h : saddoSafe f i = true) : flagOf i x.bits (st.word x) (st.word y) = false := by
+  unfold saddoSafe at h
+  split at h
+  · rename_i a₀ b₀
+    simp only [opsOf, Option.some.injEq, Prod.mk.injEq] at hab
+    obtain ⟨rfl, rfl⟩ := hab
+    split at h
+    · rename_i n hn
+      split at h
+      · rename_i la ua lb ub hsa hsb
+        simp only [Bool.and_eq_true] at h
+        rw [opWidth_bits hT hxa hn]
+        have hx := sbnd_sound hP hb hr hd hT n bndDepth a₀ x (fun z _ hz _ => hdom a₀ (by simp) z hz) hxa la ua hsa
+        have hy := sbnd_sound hP hb hr hd hT n bndDepth b₀ y (fun z _ hz _ => hdom b₀ (by simp) z hz) hyb lb ub hsb
+        have hfit := fits_between (z := signed n (st.word x) + signed n (st.word y)) h.1 h.2 (by omega) (by omega)
+        simp [flagOf, OvfOp.eval, hfit]
+      · cases h
+    · cases h
+  · cases h
+
 /-! ## The interval at the statement, the guard, and the check of a flag -/
 
 /-- An interval of the word of the operand `o` before statement `k` of `blk`: `bnd`, met with the integer claim (transfer `T`), the
@@ -521,11 +701,11 @@ def guardOk (f : HFunc) (RW : Hint) (blk : HBlock) (s : HStmt) : Bool :=
   | .base (.ovf .usubo (.var a) (.var b)) => guardDom f RW blk a b
   | _ => false
 
-/-- The flag of the checked statement `s`, statement `k` of `blk`, is false: by the guard, or by the intervals of its operands at
-    the width of the first (`ivAt`, `ovfSafe`). -/
+/-- The flag of the checked statement `s`, statement `k` of `blk`, is false: by the guard, by the signed readings of the operands
+    of `saddo` (`saddoSafe`), or by the intervals of its operands at the width of the first (`ivAt`, `ovfSafe`). -/
 def flagFalse (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) :
     Bool :=
-  guardOk f RW blk s ||
+  guardOk f RW blk s || saddoSafe f s.inst ||
     match opsOf s.inst with
     | some (a, b) =>
       match opWidth f a, ivAt f T R RW TZ RZ blk k a, ivAt f T R RW TZ RZ blk k b with
@@ -575,7 +755,7 @@ theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f 
         simpa [H.HInst.args, H.HInst.skel, Inst.args] using ho
       · obtain ⟨rfl, rfl⟩ := hab
         simpa [H.HInst.args, H.HInst.skel, Inst.args] using ho) z hz
-  rcases Bool.or_eq_true_iff.mp hff with hg | hv
+  rcases (Bool.or_eq_true_iff.mp hff).imp_left Bool.or_eq_true_iff.mp with (hg | hsa) | hv
   · -- the guard
     unfold guardOk at hg
     split at hg
@@ -591,6 +771,7 @@ theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f 
       simp only [flagOf, OvfOp.eval, decide_eq_false_iff_not, not_lt]
       exact hle
     · cases hg
+  · exact saddoSafe_sound hP hb hr hd hT hab hdom hxa hyb hsa
   · rw [hab] at hv
     simp only at hv
     split at hv

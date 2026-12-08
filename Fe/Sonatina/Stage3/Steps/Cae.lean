@@ -503,7 +503,7 @@ def whyFlag (f : HFunc) (T : Transfer) (R RW RZ : Hint) (L : List (Nat × Operan
     match r.1.dsts with
     | [(v, _), (o, .int 1)] =>
       if o == q.1 && !flagFalse f T R RW (wordZT f) RZ b r.2 r.1 then
-        some s!"the flag v{o} of the statement of v{v} in block {b.id} is not decided false by the bounds of its operands (by their definitions, the integer claims and the claims about the words) nor by a guard: {repr (opsOf r.1.inst)}, {repr ((opsOf r.1.inst).map fun ab => (ivAt f T R RW (wordZT f) RZ b r.2 ab.1, ivAt f T R RW (wordZT f) RZ b r.2 ab.2))}"
+        some s!"the flag v{o} of the statement of v{v} in block {b.id} is not decided false by the bounds of its operands (by their definitions, the integer claims and the claims about the words), by their signed bounds (`saddo`) nor by a guard: {repr (opsOf r.1.inst)}, {repr ((opsOf r.1.inst).map fun ab => (ivAt f T R RW (wordZT f) RZ b r.2 ab.1, ivAt f T R RW (wordZT f) RZ b r.2 ab.2))}"
       else none
     | _ => none
 
