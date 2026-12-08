@@ -485,7 +485,8 @@ theorem callFunc_emptyBody {P : Program} {f : FuncId} (he : emptyBody P f = true
       obtain ⟨hst, ht⟩ := hblk
       let r0 : FnRec :=
         { symbol := "", origin := .body f [] false, params := [], ret := .erased, prologue := [], blocks := [],
-          helpers := [], values := [], roots := [], stmts := [], phis := [] }
+          helpers := [], values := [], roots := [], stmts := [], phis := [], paramStores := [], edges := [],
+          sides := [], terms := [] }
       have hE : EntryFacts P b r0 [] := by
         refine ⟨by simp [r0, FnRec.arity, hpc], rfl, List.nodup_nil, noFlags_of hdr, ?_, ?_, ?_⟩
         · intro k info hk'; simp [hro] at hk'
