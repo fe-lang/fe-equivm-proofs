@@ -1,6 +1,7 @@
 import Fe.Sonatina.Link2.Plan
 import Fe.Sonatina.Link2.Statement
 import Fe.Sem.Lemmas.Tactic
+import Fe.Sem.Theory.Codec
 
 /-!
 # Link 2's simulation relation (`s4/link2/POC-PLAN.md` §3.1, tip T2)
@@ -50,7 +51,8 @@ mutual
 
 /-- A spec value `x` against what U holds for it, under class `c` (`h` is `none` when U holds nothing), in the cells
     `s`:
-    - an integer of `bits` bits is held as its bit pattern at `i{bits}`, a `bool` as `0` or `1` at `i1`;
+    - an integer of `bits` bits, a value of its type (it fits; no integer type of one bit), is held as its bit pattern
+      at `i{bits}`, a `bool` as `0` or `1` at `i1`;
     - an erased value is held as nothing;
     - a whole-slot place in state space `sp` (a reference to slot `a`, in no lane) is held as the word `a` at `i256`;
     - a struct or tuple is held as an aggregate of as many fields, each field related under its class;
@@ -58,7 +60,8 @@ mutual
     - a fixed string, the word of its bytes, is held as that word at `i256`;
     - a reference to a zero-sized place is held as an object reference. -/
 def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.Val → Prop
-  | .word bits signed, .int n, some (.int b x) => b = bits ∧ x = (IntTy.mk bits signed).pattern n
+  | .word bits signed, .int n, some (.int b x) =>
+    b = bits ∧ x = (IntTy.mk bits signed).pattern n ∧ bits ≠ 1 ∧ (IntTy.mk bits signed).fits n = true
   | .word bits _, .bool c, some (.int b x) => bits = 1 ∧ b = 1 ∧ x = if c then 1 else 0
   | .erased, _, none => True
   | .stateRef sp, .ref (.host sp' a lane), some (.int b a') => sp' = sp ∧ lane = none ∧ b = 256 ∧ a' = a
@@ -76,6 +79,23 @@ def FieldsRel (W : W) (s : InterpState) : Fields → List Value → List Fe.Sona
   | _, _, _ => False
 
 end
+
+/-- The spec value of class `.word bits sg` that U holds as the word `x` at `i{bits}`: a `bool` at one bit, else the
+    integer of the type whose bit pattern `x` is. -/
+def wordValue (bits : Nat) (sg : Bool) (x : Nat) : Value :=
+  if bits = 1 then .bool (x == 1) else .int ((IntTy.mk bits sg).ofPattern x)
+
+/-- A word U holds is the one spec value of its class with that bit pattern (`wordValue`). -/
+theorem valRel_word_eq {W : W} {s : InterpState} {bits : Nat} {sg : Bool} {y : Value} {b x : Nat} (hb : 0 < bits)
+    (h : ValRel W s (.word bits sg) y (some (.int b x))) : b = bits ∧ y = wordValue bits sg x := by
+  cases y with
+  | int n =>
+    obtain ⟨rfl, rfl, h1, hf⟩ := h
+    exact ⟨rfl, by simp [wordValue, h1, IntTy.ofPattern_pattern _ hb _ hf]⟩
+  | bool c =>
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, by cases c <;> simp [wordValue]⟩
+  | _ => simp [ValRel] at h
 
 /-- Two worlds agree but for memory. -/
 def WorldEq (w h : World) : Prop :=

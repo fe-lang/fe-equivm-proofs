@@ -264,7 +264,7 @@ theorem segs0_run {W : W} {s : InterpState} {b : Body} {r : FnRec} {blk : Block}
         exact this
       obtain ⟨fr', hs', hb', hst', hinv'⟩ :=
         segs0_run (fun x hx => h0 x (List.mem_cons_of_mem _ hx)) h hal₁ (hb₁ ▸ hb) hinv₁
-      exact ⟨fr', .step hs₁ hs', hb'.trans hb₁, by rw [hst', hst₁]; simp; omega, hinv'⟩
+      exact ⟨fr', hs₁.trans hs', hb'.trans hb₁, by rw [hst', hst₁]; simp; omega, hinv'⟩
     · cases h
 
 /-- The first U instruction of the ranges of an accepted statement list is an EVM operation (A1, A2). -/

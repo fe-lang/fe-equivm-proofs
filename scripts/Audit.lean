@@ -301,7 +301,8 @@ meaning of its program, `Fe.Link2.FeConstant.deploy_hrefines_fe` (link 2 by the 
 kernel instances on slice S1, `Fe.Link2.FeScalarStore.arm0_sim`, `arm1_sim`, `init_sim` and
 `Fe.Link2.FeConstant.arm0_sim`; the checker of a whole compile's entry functions (templates B1, B2, B4, B5),
 `Fe.Link2.check_deploy_sound` and `Fe.Link2.check_runtime_sound`, and `Fe.Link2.runtime_exec_armOf`, that the arm
-selection the runtime claim is stated with is fe-spec's own.  Run:
+selection the runtime claim is stated with is fe-spec's own; the evaluator of folds, `Fe.Link2.Fold.callP_sound` (a call
+it evaluates returns the value) and `Fe.Link2.Fold.foldP_steps` (a `define` it evaluates steps to its value).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -350,6 +351,7 @@ open Lean
           ``Fe.Link2.checkFn_sound, ``Fe.Link2.FeScalarStore.arm0_sim, ``Fe.Link2.FeScalarStore.arm1_sim,
           ``Fe.Link2.FeScalarStore.init_sim, ``Fe.Link2.FeConstant.arm0_sim,
           ``Fe.Link2.check_deploy_sound, ``Fe.Link2.check_runtime_sound, ``Fe.Link2.runtime_exec_armOf,
+          ``Fe.Link2.Fold.callP_sound, ``Fe.Link2.Fold.foldP_steps,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
