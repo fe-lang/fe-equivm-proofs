@@ -595,6 +595,32 @@ theorem ExecBlocksO.fund_of_fund2 {L : Lang Y} {R : Rel L} {C' C : CallRel L} (h
 
 /-! ## Sections of H with two contexts -/
 
+/-- The entry of a step whose sections have their own contexts, at one execution environment `I` and one world `w`: a halting
+    run of the output's entry from `State.init w` is matched by one of the input's whose outcome refines it, when each function
+    of the output is a `FuncSimConv` of the input's function of its name under the conventions `K` (or `Dead`), the entry
+    convention's `pre` holds at `ρ₀` of the two initial states, and a related halting outcome refines (`hres`).
+    `secRefinesH_of_conv` and `secRefinesIfH_of_conv` are this at every `I` and `w`; `secRefinesQH_of_funcSimVO` at the worlds
+    that have the code owner's account. -/
+theorem secRefinesH_at_of_conv {S S' : H.HSection} {c' c : H.Ctx} (hc' : S'.ctx = c') (hc : S.ctx = c)
+    {I : ExecutionEnv} {R : Rel2 (HLang c' I) (HLang c I)} (K : String → Conv R) {w : World} (ρ₀ : R.W)
+    (hρ₀ : (K S.entry).pre ρ₀ ⟨[], H.State.init w, [], H.State.init w⟩)
+    (hres : ∀ out out₀ : H.Outcome, R.halt out out₀ → H.OutRefines out₀ out) (hentry : S'.entry = S.entry)
+    (hf : ∀ g f', S'.module.func? g = some f' → (K g).Dead ∨
+      ∃ f, S.module.func? g = some f ∧ FuncSimConv K g (ExecFunc (HLang c I) S.module.func?) f' f)
+    {out : H.Outcome} (h : H.ExecFunc S' I S'.entry [] (H.State.init w) (.halt out)) :
+    ∃ out₀, H.ExecFunc S I S.entry [] (H.State.init w) (.halt out₀) ∧ H.OutRefines out₀ out := by
+  subst hc' hc
+  have h' := execFunc_gen h
+  rw [hentry] at h'
+  obtain ⟨o₀, h₀, hr⟩ := ExecFunc.of_funcs_conv hf S.entry ρ₀ ⟨[], H.State.init w, [], H.State.init w⟩ (.halt out)
+    hρ₀ h'
+  rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
+  · exact ⟨.ub, gen_execFunc h₀, .inl rfl⟩
+  · exact ⟨.exhausted, gen_execFunc h₀, .inr (.inl rfl)⟩
+  · cases o₀ with
+    | ret _ _ => exact hr.elim
+    | halt out₀ => exact ⟨out₀, gen_execFunc h₀, hres out out₀ hr⟩
+
 /-- A step whose sections have their own contexts (`c'` for the output `S'`, `c` for the input `S`),
     each of whose functions is a `FuncSimConv` of the input's function of its name under a table of
     conventions `K I` (in every execution environment), refines at the entry (`SecRefines`).  The
@@ -612,21 +638,9 @@ theorem secRefinesH_of_conv {S S' : H.HSection} {c' c : H.Ctx} (hc' : S'.ctx = c
     (hf : ∀ g f', S'.module.func? g = some f' → (∀ I, (K I g).Dead) ∨
       ∃ f, S.module.func? g = some f ∧
         ∀ I, FuncSimConv (K I) g (ExecFunc (HLang c I) S.module.func?) f' f) :
-    H.SecRefines S S' := by
-  subst hc' hc
-  intro I w out h
-  have h' := execFunc_gen h
-  rw [hentry] at h'
-  have hC := ExecFunc.of_funcs_conv (K := K I) (P := S.module.func?) (P' := S'.module.func?)
-    fun g f' hg => (hf g f' hg).imp (fun hd => hd I) fun ⟨f, hfS, hsim⟩ => ⟨f, hfS, hsim I⟩
-  obtain ⟨o₀, h₀, hr⟩ := hC S.entry (ρ₀ I w) ⟨[], H.State.init w, [], H.State.init w⟩ (.halt out)
-    (hρ₀ I w) h'
-  rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
-  · exact ⟨.ub, gen_execFunc h₀, .inl rfl⟩
-  · exact ⟨.exhausted, gen_execFunc h₀, .inr (.inl rfl)⟩
-  · cases o₀ with
-    | ret _ _ => exact hr.elim
-    | halt out₀ => exact ⟨out₀, gen_execFunc h₀, hres I out out₀ hr⟩
+    H.SecRefines S S' := fun I w _ h =>
+  secRefinesH_at_of_conv hc' hc (K I) (ρ₀ I w) (hρ₀ I w) (hres I) hentry
+    (fun g f' hg => (hf g f' hg).imp (· I) fun ⟨f, hfS, hsim⟩ => ⟨f, hfS, hsim I⟩) h
 
 /-- Equal values, states, environments and outcomes between the output in `c'` and the input in
     `c`, one world: the relation of a pass that touches no memory and keeps its values (an
@@ -750,7 +764,8 @@ theorem secRefinesH_of_funcSim_conv {S S' : H.HSection} {R : ∀ I, Rel (HLang S
 `secRefinesIfH_of_conv` is `secRefinesH_of_conv` with the condition `Q I` on the environment of the call (`H.SecRefinesIf Q`) threaded through
 the relation and the conventions (`R I hQ`, `K I hQ`): a pass that reads the code (`const_data` reads the bytes of the blobs the code embeds)
 holds only for the code the call runs (`Q I := P I.code`), and a pass that uses a bound on the calldata holds only where it is `CalldataFits`.
-The statement and the proof are those of `secRefinesH_of_conv`, with `hQ` in each quantifier over the environment `I`.
+The statement is that of `secRefinesH_of_conv`, with `hQ` in each quantifier over the environment `I`; both are
+`secRefinesH_at_of_conv` at each `I` and world.
 `secRefinesIfH_of_funcSim_conv` is `secRefinesH_of_funcSim_conv` likewise. -/
 
 /-- `secRefinesH_of_conv` under a condition `Q` on the execution environment of the call. -/
@@ -765,21 +780,9 @@ theorem secRefinesIfH_of_conv {Q : ExecutionEnv → Prop} {S S' : H.HSection} {c
     (hf : ∀ g f', S'.module.func? g = some f' → (∀ I hQ, (K I hQ g).Dead) ∨
       ∃ f, S.module.func? g = some f ∧
         ∀ I hQ, FuncSimConv (K I hQ) g (ExecFunc (HLang c I) S.module.func?) f' f) :
-    H.SecRefinesIf Q S S' := by
-  subst hc' hc
-  intro I w out hQ h
-  have h' := execFunc_gen h
-  rw [hentry] at h'
-  have hC := ExecFunc.of_funcs_conv (K := K I hQ) (P := S.module.func?) (P' := S'.module.func?)
-    fun g f' hg => (hf g f' hg).imp (fun hd => hd I hQ) fun ⟨f, hfS, hsim⟩ => ⟨f, hfS, hsim I hQ⟩
-  obtain ⟨o₀, h₀, hr⟩ := hC S.entry (ρ₀ I hQ w) ⟨[], H.State.init w, [], H.State.init w⟩ (.halt out)
-    (hρ₀ I hQ w) h'
-  rcases hr with ⟨x, rfl, rfl | rfl⟩ | hr
-  · exact ⟨.ub, gen_execFunc h₀, .inl rfl⟩
-  · exact ⟨.exhausted, gen_execFunc h₀, .inr (.inl rfl)⟩
-  · cases o₀ with
-    | ret _ _ => exact hr.elim
-    | halt out₀ => exact ⟨out₀, gen_execFunc h₀, hres I hQ out out₀ hr⟩
+    H.SecRefinesIf Q S S' := fun I w _ hQ h =>
+  secRefinesH_at_of_conv hc' hc (K I hQ) (ρ₀ I hQ w) (hρ₀ I hQ w) (hres I hQ) hentry
+    (fun g f' hg => (hf g f' hg).imp (· I hQ) fun ⟨f, hfS, hsim⟩ => ⟨f, hfS, hsim I hQ⟩) h
 
 /-- `secRefinesH_of_funcSim_conv` under a condition on the execution environment: one relation, the identity convention for every
     function, and the same context. -/
