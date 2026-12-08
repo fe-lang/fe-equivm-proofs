@@ -107,6 +107,7 @@ import Fe.Sonatina.Stage3.Steps.ObjLowerTests
 import Fe.Sonatina.Stage3.Steps.ObjByvalKernel
 import Fe.Sonatina.Stage3.Steps.Unoptimized
 import Fe.Sonatina.Stage3.Steps.Slice3g
+import Fe.Sonatina.Stage3.Steps.Cae
 import Fe.Sonatina.Link2.Statement
 import Fe.Sonatina.Link2.Check
 import Fe.Sonatina.Link2.FeConstant
@@ -160,7 +161,7 @@ steps, the plug-in shape of `obj_lower`'s checker `checkObjLowerOf_sound`, and o
 it), `slice3f_sound`, `slice3f_deploy_code` and `slice3f_globalsRead` (instantiated for StorageOther, the one `-O0` sidecar whose
 every pass is empty, and, with `obj_lower` checked by `ObjLower.checkUpdate` in the frame, FeConstant, FeERC20 and WETH9, and, with `obj_byval_abi` checked by `ObjByval.checkUpdate`, MultiToken, and, with `const_data` checked by `ConstData.check`, FieldProj:
 `refines_bin_ir`, `deploy_code_bin_ir`, `globalsRead_ir`, the bytes the compiler wrote to the object the module of its `ir`
-denotes (and `refines_bin_ir_unoptimized`: against the module of `ir_unoptimized`, by `slice3g_sound` with the module optimizer's record in which nothing changed, since it is `ir` at `-O0`: `Select.moduleOfUnoptimized_eq`, `ModOpt.check_of_eq`), and the same three at `-O1` for FeERC20 and WETH9 as corpus v21 builds them (`O1Examples`), where `ir` is the module optimizer's output, and the deployed contract `slice3f_deployed` (the code a successful deployment installs is the runtime bytes followed by the immutables' `K` bytes, and every call of it is refined by the object's runtime section) with FeCodeScalar at `-O1` through it (`O1Examples.FeCodeScalar.deployed_bin_ir`, `K = 32`); `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and Slice 3g's `ModOpt.passOk_sound`, `ModOpt.checkFrom_sound`, `ModOpt.check_sound`, `ModOpt.check_globalsRead`, `ModOpt.check_of_eq` and `ModOpt.check_of_unoptimized` (the module optimizer's record takes the module `ir_unoptimized` to `ir`), the inliner's `Inline.raw_funcSimAt`, `Inline.delete_funcSim`, `Inline.full_funcSimAt` (a full site's caller refines the caller), `Inline.site_sound`, `Inline.replay_sound`, `Inline.secOk_sound` and `Inline.stepOk_sound` (the inline pass of `ModOpt.table`), `slice3g_sound`, `slice3g_runtime_exact` (on exactly the runtime bytes, through `Fe.Sonatina.H.RefinesOnH.exact`), `slice3g_deployed` (the deployed contract at the top),
+denotes (and `refines_bin_ir_unoptimized`: against the module of `ir_unoptimized`, by `slice3g_sound` with the module optimizer's record in which nothing changed, since it is `ir` at `-O0`: `Select.moduleOfUnoptimized_eq`, `ModOpt.check_of_eq`), and the same three at `-O1` for FeERC20 and WETH9 as corpus v21 builds them (`O1Examples`), where `ir` is the module optimizer's output, and the deployed contract `slice3f_deployed` (the code a successful deployment installs is the runtime bytes followed by the immutables' `K` bytes, and every call of it is refined by the object's runtime section) with FeCodeScalar at `-O1` through it (`O1Examples.FeCodeScalar.deployed_bin_ir`, `K = 32`); `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and Slice 3g's `ModOpt.passOk_sound`, `ModOpt.checkFrom_sound`, `ModOpt.check_sound`, `ModOpt.check_globalsRead`, `ModOpt.check_of_eq` and `ModOpt.check_of_unoptimized` (the module optimizer's record takes the module `ir_unoptimized` to `ir`), the inliner's `Inline.raw_funcSimAt`, `Inline.delete_funcSim`, `Inline.full_funcSimAt` (a full site's caller refines the caller), `Inline.site_sound`, `Inline.replay_sound`, `Inline.secOk_sound` and `Inline.stepOk_sound` (the inline pass of `ModOpt.table`), the checker of `checked_arith_elim` (`Cae`: the twins added, `AddFresh`, the values renamed to them, `Cae.twinSim`, the flags made `0.i1` where `Cae.flagFalse_sound` decides them false from `Cae.bnd_sound` (the definitions), the integer claims and the claims about the words with the `zext` rule (`Cae.zextT_sound`, `Cae.wzStep_wholds`, `Cae.holds_enter_tw`), the claims about the words and the guard, `Cae.flagSim`, the checked statements removed, `AdceH` with `AdceH.dead_divOvf`; `Cae.checkFunc_sound`, `Cae.secCheckUpdate_soundIf`, `Cae.checkUpdate_soundIf`: its entry of `ModOpt.table`), `slice3g_sound`, `slice3g_runtime_exact` (on exactly the runtime bytes, through `Fe.Sonatina.H.RefinesOnH.exact`), `slice3g_deployed` (the deployed contract at the top),
 `slice3g_deploy_code` and `slice3g_globalsRead`, and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
 and Identity (the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
@@ -763,6 +764,17 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.Inline.replay_sound,
           ``Fe.Sonatina.Stage3.Place.Inline.secOk_sound,
           ``Fe.Sonatina.Stage3.Place.Inline.stepOk_sound,
+          ``Fe.Sonatina.Stage3.Place.Cae.bnd_sound,
+          ``Fe.Sonatina.Stage3.Place.Cae.zextT_sound,
+          ``Fe.Sonatina.Stage3.Place.Cae.wzStep_wholds,
+          ``Fe.Sonatina.Stage3.Place.Cae.holds_enter_tw,
+          ``Fe.Sonatina.Stage3.Place.Cae.flagFalse_sound,
+          ``Fe.Sonatina.Stage3.Place.Cae.twinSim,
+          ``Fe.Sonatina.Stage3.Place.Cae.flagSim,
+          ``Fe.Sonatina.Stage3.Place.Cae.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.Cae.secCheckUpdate_soundIf,
+          ``Fe.Sonatina.Stage3.Place.Cae.checkUpdate_soundIf,
+          ``Fe.Sonatina.Cfg.AdceH.dead_divOvf,
           ``Fe.Sonatina.Stage3.Place.Early.checkPrune_sound,
           ``Fe.Sonatina.Stage3.Place.Early.Head.checkExpandAbi_sound,
           ``Fe.Sonatina.Stage3.Place.Early.Head.checkPruneFuncs_sound,
