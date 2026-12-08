@@ -38,9 +38,11 @@ def health(d):
 
 
 def short(path):
-    """The sidecar's name: below the corpus root, `top265-N/dir__name` as `top265/dir__name`, without the extension."""
+    """The sidecar's name: below the corpus root, `top265-N/dir__name` as `top265/dir__name` and `top265v-N/dir__name` as
+    `top265v/dir__name`, without the extension."""
     s = re.sub(r'^.*?/corpus-v\d+/', '', path)
     s = re.sub(r'^.*?/top265-\d+/', 'top265/', s)
+    s = re.sub(r'^.*?/top265v-\d+/', 'top265v/', s)
     return s[:-len('.sidecar.json')] if s.endswith('.sidecar.json') else s
 
 

@@ -25,22 +25,27 @@ export TMPDIR=$LAND_TMP
 : "${LAND_CHAIN:=chain}"
 : "${LAND_BRANCH_PREFIX:=land}"
 
-# The corpus: v21 at -O1 and -Os, and the 265 top sidecars, which PassTable runs in six parts (hard-linked
-# copies in $LAND_SPLITS, named dir__name).
-: "${LAND_CORPUS:=$PIPE/corpus-v21}"
-: "${LAND_SPLITS:=$PIPE/s3/prune/roots21}"
+# The corpus: v22 (sidecar version 14) at -O1 and -Os and with the verified profile (`-O1 --verified`, `-Os --verified`:
+# feproofs/O1v, feproofs/Osv, top265v), and the 265 top sidecars of each of top265 and top265v, which PassTable runs in six
+# parts each (hard-linked copies in $LAND_SPLITS, named dir__name, the parts of roots21's split).
+: "${LAND_CORPUS:=$PIPE/corpus-v22}"
+: "${LAND_SPLITS:=$PIPE/s4/modsteps/roots22}"
 # At most this many parallel corpus streams (lindog ran out of memory when a table ran beside a build).
 : "${LAND_STREAMS:=8}"
 # PassTable parts, NAME:DIRECTORY.  Their `.out` files are the table.
 : "${LAND_PT_PARTS:=feproofs-O1:$LAND_CORPUS/feproofs/O1 feproofs-Os:$LAND_CORPUS/feproofs/Os \
 roots-top265-0:$LAND_SPLITS/top265-0 roots-top265-1:$LAND_SPLITS/top265-1 roots-top265-2:$LAND_SPLITS/top265-2 \
-roots-top265-3:$LAND_SPLITS/top265-3 roots-top265-4:$LAND_SPLITS/top265-4 roots-top265-5:$LAND_SPLITS/top265-5}"
+roots-top265-3:$LAND_SPLITS/top265-3 roots-top265-4:$LAND_SPLITS/top265-4 roots-top265-5:$LAND_SPLITS/top265-5 \
+feproofs-O1v:$LAND_CORPUS/feproofs/O1v feproofs-Osv:$LAND_CORPUS/feproofs/Osv \
+roots-top265v-0:$LAND_SPLITS/top265v-0 roots-top265v-1:$LAND_SPLITS/top265v-1 roots-top265v-2:$LAND_SPLITS/top265v-2 \
+roots-top265v-3:$LAND_SPLITS/top265v-3 roots-top265v-4:$LAND_SPLITS/top265v-4 roots-top265v-5:$LAND_SPLITS/top265v-5}"
 # Machine-side roots, NAME:DIRECTORY: MachineSteps validates every sidecar below it, PlaceCheckCount counts it.
-: "${LAND_MACHINE_ROOTS:=feproofs-O1:$LAND_CORPUS/feproofs/O1 feproofs-Os:$LAND_CORPUS/feproofs/Os top265:$LAND_CORPUS/top265}"
+: "${LAND_MACHINE_ROOTS:=feproofs-O1:$LAND_CORPUS/feproofs/O1 feproofs-Os:$LAND_CORPUS/feproofs/Os top265:$LAND_CORPUS/top265 \
+feproofs-O1v:$LAND_CORPUS/feproofs/O1v feproofs-Osv:$LAND_CORPUS/feproofs/Osv top265v:$LAND_CORPUS/top265v}"
 # The step kinds MachineSteps validates.
 : "${LAND_MACHINE_KINDS:=cfg_cleanup,branch_canonicalize,scalar_canonicalize,known_bits_simplify,sccp_prune,sccp_fold,adce,gvn_prune,gvn_rewrite,lower_switches,branch_conditions,coalesce_copies,edge_split}"
-# The sidecars every part together must hold, on both sides of a comparison.
-: "${LAND_EXPECT_SIDECARS:=305}"
+# The sidecars every part together must hold, on both sides of a comparison: 305 plain, 305 verified.
+: "${LAND_EXPECT_SIDECARS:=610}"
 
 # The stages, selected by the paths a landing's diff touches: an extended regular expression per stage,
 # matched against each changed path.  `--all-stages` selects every stage.  To add a stage: name it here, give
