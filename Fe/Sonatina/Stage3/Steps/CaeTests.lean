@@ -10,7 +10,8 @@ by both, for the reason `whyFunc` names.  A text that does not parse, or has no 
 
 Accepted: immediates (`uaddo 32 0`, class 1); a chain through `zext`, an eliminated `umulo` and an eliminated `uaddo` (class 2, the
 second reads the first's twin); `zext` to `i128` and an `i128` `uaddo`; `and` with a mask and `shr` by an immediate; a phi of two
-immediates (class 3, the integer claims); a `usubo` on the false edge of `gt` (class 6, the guard); `evm_udivo` by a non-zero immediate
+immediates (class 3, the integer claims); the `zext` rule in the claims (class 4a: the false edge of `gt v1 (zext v17 i256)`, a phi
+of two `zext`s); a `usubo` on the false edge of `gt` (class 6, the guard); `evm_udivo` by a non-zero immediate
 (the removal of an overflowing division); an unused value (no twin); a value read by a phi of a loop header (`i64`).
 
 Each operation of `ovfSafe` (`uaddo`, `usubo`, `umulo`, `saddo`, `evm_udivo`, `evm_sdivo`) at `i64` or `i128`: accepted on bounded
@@ -592,5 +593,98 @@ func private %f(v0.i256) -> i256 {
 -- the claims are inductive (`hintOkT`): no predecessor gives the parameter `v0` the claim `[0, 0]` at `block2`
 #guard (read free).toOption.map (Cfg.RangeH.hintOkT .int · [(2, [(0, ⟨0, 0⟩)])]) == some false
 #guard (read free).toOption.map (Cfg.RangeH.hintOkT .int · []) == some true
+
+/-! ## The `zext` rule in the claims (class 4a)
+
+`abi_decode_field_names/C`: the false edge of `gt v1 (zext v17 i256)` bounds the word of the parameter `v1` below `2 ^ 64` (the claims
+about the words with the rule, `wordZT`); a phi of two `zext`s is below the larger bound (the integer claims with the rule, `zextT`). -/
+
+def guardZext (edge : String) : String := "
+func private %f(v1.i256, v17.i64) -> i256 {
+    block0:
+        v18.i256 = zext v17 i256;
+        v19.i1 = gt v1 v18;
+        br v19 @E@;
+
+    block20:
+        evm_invalid;
+
+    block23:
+        (v32.i256, v33.i1) = uaddo v1 32.i256;
+        br v33 block20 block26;
+
+    block26:
+        return v32;
+}".replace "@E@" edge
+
+def guardZextOut (edge : String) : String := "
+func private %f(v1.i256, v17.i64) -> i256 {
+    block0:
+        v18.i256 = zext v17 i256;
+        v19.i1 = gt v1 v18;
+        br v19 @E@;
+
+    block20:
+        evm_invalid;
+
+    block23:
+        v38.i256 = add v1 32.i256;
+        br 0.i1 block20 block26;
+
+    block26:
+        return v38;
+}".replace "@E@" edge
+
+#guard accepts (guardZext "block20 block23") (guardZextOut "block20 block23")
+-- the true edge: `v1` above a word below `2 ^ 64`, nothing bounds it
+#guard rejects "not decided false" (guardZext "block23 block20") (guardZextOut "block23 block20")
+
+def phiZext (other : String) : String := "
+func private %f(v0.i64, v1.i32, v7.i256, v9.i1) -> i256 {
+    block0:
+        v2.i256 = zext v0 i256;
+        br v9 block1 block2;
+
+    block1:
+        v3.i256 = zext v1 i256;
+        jump block2;
+
+    block2:
+        v4.i256 = phi (v2 block0) (@O@ block1);
+        (v5.i256, v6.i1) = umulo v4 v4;
+        br v6 block7 block8;
+
+    block7:
+        evm_invalid;
+
+    block8:
+        return v5;
+}".replace "@O@" other
+
+def phiZextOut (other : String) : String := "
+func private %f(v0.i64, v1.i32, v7.i256, v9.i1) -> i256 {
+    block0:
+        v2.i256 = zext v0 i256;
+        br v9 block1 block2;
+
+    block1:
+        v3.i256 = zext v1 i256;
+        jump block2;
+
+    block2:
+        v4.i256 = phi (v2 block0) (@O@ block1);
+        v10.i256 = mul v4 v4;
+        br 0.i1 block7 block8;
+
+    block7:
+        evm_invalid;
+
+    block8:
+        return v10;
+}".replace "@O@" other
+
+#guard accepts (phiZext "v3") (phiZextOut "v3")
+-- a parameter of 256 bits on the other edge
+#guard rejects "not decided false" (phiZext "v7") (phiZextOut "v7")
 
 end Fe.Sonatina.Stage3.Place.Cae.Tests

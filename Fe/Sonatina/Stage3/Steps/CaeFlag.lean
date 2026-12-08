@@ -21,8 +21,9 @@ import Fe.Sonatina.Stage3.Steps.SccpAlias
   nothing wraps at the declared width (`binIv`, and `eval_narrow`: at a width `m ≤ 256`, on operands below `2 ^ m`, those
   operations give what they give at 256 bits).  A definition's value is its value now (`DefPoint pureSpec`), as in
   `RangeRel.tzOf_dvd`.
-* **The interval at the statement** (`ivAt`): `bnd`, met with the operand's integer claim (transfer `T`) and its claim about
-  the words before the statement (`Cfg/RangeWord.lean`).
+* **The interval at the statement** (`ivAt`): `bnd`, met with the operand's integer claim (transfer `T`), its claim about the
+  words before the statement (`Cfg/RangeWord.lean`), and its claim about the words by a second transfer `TZ` (the checker's has
+  the `zext` rule, `CaeZext.lean`).
 * **The guard** (`guardOk`): `usubo a b` where the facts of the guard (`Cfg/RangeGuard.lean`, `gTake`) still hold
   `word b ≤ word a`.
 
@@ -508,10 +509,12 @@ theorem bnd_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk 
 
 /-! ## The interval at the statement, the guard, and the check of a flag -/
 
-/-- An interval of the word of the operand `o` before statement `k` of `blk`: `bnd`, met with the integer claim (transfer `T`) and
-    the claim about the words there. -/
-def ivAt (f : HFunc) (T : Transfer) (R RW : Hint) (blk : HBlock) (k : Nat) (o : Operand) : Option Iv :=
-  meetOpt (meetOpt (bnd f bndDepth o) ((factsTakeT T R blk k).opIv o)) ((factsTakeW RW blk k).opIv o)
+/-- An interval of the word of the operand `o` before statement `k` of `blk`: `bnd`, met with the integer claim (transfer `T`), the
+    claim about the words and the claim about the words of the transfer `TZ` there. -/
+def ivAt (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (o : Operand) :
+    Option Iv :=
+  meetOpt (meetOpt (meetOpt (bnd f bndDepth o) ((factsTakeT T R blk k).opIv o)) ((factsTakeW RW blk k).opIv o))
+    ((factsTakeT TZ RZ blk k).opIv o)
 
 /-- `usubo a b` where the facts of the guard before the statement say `word b ≤ word a`. -/
 def guardOk (f : HFunc) (T : Transfer) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) : Bool :=
@@ -521,37 +524,42 @@ def guardOk (f : HFunc) (T : Transfer) (R RW : Hint) (blk : HBlock) (k : Nat) (s
 
 /-- The flag of the checked statement `s`, statement `k` of `blk`, is false: by the guard, or by the intervals of its operands at
     the width of the first (`ivAt`, `ovfSafe`). -/
-def flagFalse (f : HFunc) (T : Transfer) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) : Bool :=
+def flagFalse (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) :
+    Bool :=
   guardOk f T R RW blk k s ||
     match opsOf s.inst with
     | some (a, b) =>
-      match opWidth f a, ivAt f T R RW blk k a, ivAt f T R RW blk k b with
+      match opWidth f a, ivAt f T R RW TZ RZ blk k a, ivAt f T R RW TZ RZ blk k b with
       | some n, some ia, some ib => ovfSafe s.inst n ia ib
       | _, _, _ => false
     | none => false
 
 /-- What `ivAt` says, at a point where the claims, the definitions and the types hold. -/
-theorem ivAt_sat {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW : Hint} {b k : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
-    (hF : (factsTakeT T R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e) (hd : DefPoint (pureSpec c) f b k e st)
-    (hT : EnvFits c.structs f e) {o : Operand} (hdom : ∀ x, o = .var x → DomAt f.skel f.dom b k x) {X : H.Val}
-    (hX : H.evalOp e o = some X) {i : Iv} (h : ivAt f T R RW blk k o = some i) : i.Sat (st.word X) := by
-  refine meetOpt_sat h (fun j hj => meetOpt_sat hj (fun j' hj' => ?_) (fun j' hj' => ?_)) (fun j hj => ?_)
-  · exact bnd_sound hP hb hr hd hT bndDepth o X (fun x _ hx _ => hdom x hx) hX j' hj'
-  · obtain ⟨n, hn, -, hs⟩ := Facts.holds_opIv hF hj'
+theorem ivAt_sat {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {T TZ : Transfer} {R RW RZ : Hint} {b k : Nat}
+    {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hF : (factsTakeT T R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e) (hZ : (factsTakeT TZ RZ blk k).WHolds st e)
+    (hd : DefPoint (pureSpec c) f b k e st) (hT : EnvFits c.structs f e) {o : Operand}
+    (hdom : ∀ x, o = .var x → DomAt f.skel f.dom b k x) {X : H.Val} (hX : H.evalOp e o = some X) {i : Iv}
+    (h : ivAt f T R RW TZ RZ blk k o = some i) : i.Sat (st.word X) := by
+  refine meetOpt_sat h (fun j hj => meetOpt_sat hj (fun j' hj' => meetOpt_sat hj' (fun j'' hj'' => ?_) (fun j'' hj'' => ?_))
+    (fun j' hj' => ?_)) (fun j hj => ?_)
+  · exact bnd_sound hP hb hr hd hT bndDepth o X (fun x _ hx _ => hdom x hx) hX j'' hj''
+  · obtain ⟨n, hn, -, hs⟩ := Facts.holds_opIv hF hj''
     rw [hX] at hn
     obtain rfl := Option.some.inj hn
     exact hs
-  · exact (wsat_of_eval hW hj hX).2.2
+  · exact (wsat_of_eval hW hj' hX).2.2
+  · exact (wsat_of_eval hZ hj hX).2.2
 
 /-- The flag of a checked statement that `flagFalse` accepts is false, at a point where the claims, the guard's facts, the
     definitions and the types hold. -/
-theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW : Hint}
-    {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
-    (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} {p : HInst}
-    (hF : (factsTakeT T R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e) (hG : (gTake T f R RW blk k).Holds st e)
+theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {T TZ : Transfer}
+    {R RW RZ : Hint} {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State}
+    {vals : List H.Val} {p : HInst} (hF : (factsTakeT T R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e)
+    (hZ : (factsTakeT TZ RZ blk k).WHolds st e) (hG : (gTake T f R RW blk k).Holds st e)
     (hd : DefPoint (pureSpec c) f b k e st) (hT : EnvFits c.structs f e) (hp : plainOf s.inst = some p)
-    (hi : H.stepInst c I e st s.inst = .ok vals st') (hff : flagFalse f T R RW blk k s = true) :
+    (hi : H.stepInst c I e st s.inst = .ok vals st') (hff : flagFalse f T R RW TZ RZ blk k s = true) :
     ∃ w, pureVal c e st p = some w ∧ vals = [w, .int 1 0] := by
   obtain ⟨a, b', x, y, w, hab, hxa, hyb, hxy, hw, hvals, -⟩ := stepInst_checked hp hi
   refine ⟨w, hw, ?_⟩
@@ -591,8 +599,8 @@ theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f 
     · rename_i n ia ib hn hia hib
       have hxn : x.bits = n := opWidth_bits hT hxa hn
       rw [hxn]
-      exact ovfSafe_sound hv (ivAt_sat hP hb hr hF hW hd hT (hdom a (by simp)) hxa hia)
-        (ivAt_sat hP hb hr hF hW hd hT (hdom b' (by simp)) hyb hib)
+      exact ovfSafe_sound hv (ivAt_sat hP hb hr hF hW hZ hd hT (hdom a (by simp)) hxa hia)
+        (ivAt_sat hP hb hr hF hW hZ hd hT (hdom b' (by simp)) hyb hib)
     · cases hv
 
 end Fe.Sonatina.Stage3.Place.Cae
