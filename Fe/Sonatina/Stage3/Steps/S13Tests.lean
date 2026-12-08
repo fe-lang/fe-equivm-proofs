@@ -516,11 +516,11 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
 
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
-  -- version 13 only (the reader's own check: the sidecar readers reject 12 too, below), and the record
+  -- version 14 only (the reader's own check: the sidecar readers reject 13 too, below), and the record
   -- must be there
-  for v in [4, 5, 6, 7, 8, 9, 10, 11, 12] do
+  for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13] do
     errorsWith s!"version {v}" s!"sidecar version {v}: no record"
-      (objectsOf (text.replace "\"version\": 13" s!"\"version\": {v}"))
+      (objectsOf (text.replace "\"version\": 14" s!"\"version\": {v}"))
   errors "no record" (objectsOf (text.replace "\"pre_machine_steps\"" "\"pre_machine_steps_\""))
   let .ok (pre, S') := preOf text "runtime" | fail "FeConstant: no record"
   unless pre.beforeFold.length == 52 && pre.changed.map (·.length) == [0, 0, 0, 0, 5] do
@@ -959,18 +959,17 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
   let src (f : String → String) := obj (editLowering "init" "source_ir" (modStr f) json)
   let mach (f : String → String) := side (editLowering "init" "machine_ir" (modStr f) json)
   unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
-  -- version 12 (seventy-one passes, facts without `hoists`, `strength` and `load_store`) is not read by either reader, nor
-  -- are 6, 7, 8, 9, 10, 11 and 14
-  for v in [6, 7, 8, 9, 10, 11, 12, 14] do
-    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 13]"
+  -- version 13 (no `profile`, no `module_steps`) is not read by either reader, nor are 6, 7, 8, 9, 10, 11, 12 and 15
+  for v in [6, 7, 8, 9, 10, 11, 12, 13, 15] do
+    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 14]"
       (obj (json.setObjVal! "version" (toJson v)))
-    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 13]"
+    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 14]"
       (side (json.setObjVal! "version" (toJson v)))
-  -- the placement record is read from version 13 only: both sections of this file's version 13 read,
-  -- and no other version does, version 12 (the one before) among them
+  -- the placement record is read from version 14 only: both sections of this file's version 14 read,
+  -- and no other version does, version 13 (the one before) among them
   for sec in ["init", "runtime"] do
     unless (placementOf text sec).isOk do fail s!"FeConstant: the placement record of {sec}"
-    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 14] do
+    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15] do
       errorsWith s!"placementOf, version {v}, {sec}" s!"sidecar version {v} has no placement record"
         (placementOf (json.setObjVal! "version" (toJson v)).compress sec)
   let func := "\nfunc "

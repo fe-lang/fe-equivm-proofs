@@ -457,8 +457,9 @@ def fixtureDir : String := "Fe/Sonatina/Stage3/Place/Tests/"
           throw (IO.userError s!"{file} {st.name}: {r.declsErr} {r.refused} {r.uRefused} {r.notRead}")
       IO.println s!"{file}: {withObj} functions with objects"
       unless withObj ≥ objs do throw (IO.userError s!"{file}: {withObj} functions with objects")
-  -- the heap sites and the stores of references are refused, each for its own reason
-  let heap ← IO.FS.readFile s!"{fixtureDir}NestedMsgReceiver.O0.sidecar.json"
+  -- the heap sites and the stores of references are refused, each for its own reason (`Snapshot`'s heap site is in its
+  -- constructor; corpus v22 puts `NestedMsgReceiver`'s object, which this checked before, on the stack)
+  let heap ← IO.FS.readFile s!"{fixtureDir}Snapshot.O0.sidecar.json"
   match sectionsOf heap with
   | .error e => throw (IO.userError e)
   | .ok secs =>
