@@ -4,9 +4,10 @@ import Fe.Sonatina.Cfg.AdceHTests
 /-!
 # Tests of E2's checks: storage loads forwarded inside a block (`StoFwd`) and overwritten storage stores (`StoDead`)
 
-`StoFwd.fwdList` on hand-written pairs, with facts from stores and loads (`true`) or from loads only (`false`); `StoDead.deadOk`
-on hand-written pairs, one refused pair per condition and the accepted shapes; `LoadStore.checkFunc` with both, which forwards
-from loads only.
+`StoFwd.fwdList` on hand-written pairs, with facts from stores and loads (`true`) or from loads only (`false`), in a block
+(no claims) and across blocks (the claims of `StoFwd.stoHint`, and `StoFwd.hintOk` on hand-written claims); `StoDead.deadOk` on
+hand-written pairs, one refused pair per condition and the accepted shapes; `LoadStore.checkFunc` with both, which forwards from
+loads only.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoTests
@@ -23,7 +24,11 @@ func private %f(v0.i256, v9.*i8) \{
 def pre (body : String) : HFunc := (readMod [] (fn body)).2.2
 def post (body : String) : HFunc := (readFn [] (fn body)).2
 
-def fwd (stores : Bool) (a b : String) : List (Nat × Operand) := StoFwd.fwdList stores (pre a) (post b)
+def fwd (stores : Bool) (a b : String) : List (Nat × Operand) := StoFwd.fwdList stores (pre a) (post b) []
+/-- Forwarding across blocks, from the claims the checker finds, which must pass `hintOk`. -/
+def fwdX (stores : Bool) (a b : String) : Option (List (Nat × Operand)) :=
+  let R := StoFwd.stoHint stores (pre a)
+  if StoFwd.hintOk stores (pre a) R then some (StoFwd.fwdList stores (pre a) (post b) R) else none
 def dead (a b : String) : Bool := StoDead.deadOk (pre a) (post b)
 def ls (a b : String) : Bool :=
   let m := readMod [] (fn a)
@@ -61,6 +66,45 @@ def l1 : String := "        v1.i256 = evm_sload 0.i256;\n"
 -- memory statements keep the facts
 #guard fwd true (s0 ++ "        mstore v9 v0 i256;\n" ++ l1 ++ use "v1" ++ ret)
   (s0 ++ "        mstore v9 v0 i256;\n" ++ use "v0" ++ ret) = [(1, .var 0)]
+
+/-! ## Forwarding across blocks -/
+
+def j1 : String := "        jump block1;\n    block1:\n"
+def l2 : String := "        v2.i256 = evm_sload 0.i256;\n"
+
+-- a load forwarded from a load in the block before
+#guard fwdX false (l2 ++ j1 ++ l1 ++ use "v1" ++ ret) (l2 ++ j1 ++ use "v2" ++ ret) = some [(1, .var 2)]
+-- from a store in the block before: with facts from stores only
+#guard fwdX true (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v0" ++ ret) = some [(1, .var 0)]
+#guard fwdX false (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v0" ++ ret) = some []
+-- a diamond whose sides keep the fact; one that stores the slot on one side; one that calls on one side
+def dia (side : String) : String :=
+  l2 ++ "        br v0 block1 block2;\n    block1:\n" ++ side ++ "        jump block3;\n    block2:\n        jump block3;\n    block3:\n"
+#guard fwdX false (dia "        evm_sstore 1.i256 v0;\n" ++ l1 ++ use "v1" ++ ret) (dia "        evm_sstore 1.i256 v0;\n" ++ use "v2" ++ ret)
+  = some [(1, .var 2)]
+#guard fwdX false (dia "        evm_sstore 0.i256 v0;\n" ++ l1 ++ use "v1" ++ ret) (dia "        evm_sstore 0.i256 v0;\n" ++ use "v2" ++ ret)
+  = some []
+#guard fwdX false (dia "        call %g v0;\n" ++ l1 ++ use "v1" ++ ret) (dia "        call %g v0;\n" ++ use "v2" ++ ret) = some []
+-- a loop: a body that keeps the slot keeps the fact at the header; one that stores it, or calls, kills it on the back edge
+def loop (body : String) : String :=
+  l2 ++ j1 ++ "        v3.i256 = evm_sload 0.i256;\n" ++ body ++ "        br v0 block1 block2;\n    block2:\n"
+def noV3 (body : String) : String := body.replace "        v3.i256 = evm_sload 0.i256;\n" ""
+#guard fwdX false (loop "        evm_sstore 1.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 1.i256 v2;\n" ++ ret))
+  = some [(3, .var 2)]
+#guard fwdX false (loop "        evm_sstore 0.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 0.i256 v2;\n" ++ ret)) = some []
+#guard fwdX false (loop "        call %g v0;\n" ++ ret) (noV3 (loop "        call %g v0;\n" ++ ret)) = some []
+-- hand-written claims: none at the entry block; each given by every predecessor; each in scope at its block
+def φ0 : StoFwd.SFact := ⟨false, .imm 256 0, .var 2, false⟩
+#guard StoFwd.hintOk false (pre (l2 ++ j1 ++ l1 ++ ret)) [(1, [φ0])]
+#guard !StoFwd.hintOk false (pre (l2 ++ j1 ++ l1 ++ ret)) [(0, [φ0]), (1, [φ0])]
+#guard !StoFwd.hintOk false (pre (l2 ++ "        call %g v0;\n" ++ j1 ++ l1 ++ ret)) [(1, [φ0])]
+#guard !StoFwd.hintOk false (pre (j1 ++ l2 ++ l1 ++ ret)) [(1, [φ0])]
+#guard !StoFwd.hintOk false (pre (loop "        evm_sstore 0.i256 v3;\n" ++ ret)) [(1, [φ0])]
+-- a claim whose value is a phi of its block (rebound on the back edge)
+def phiLoop : String :=
+  j1 ++ "        v5.i256 = phi (v0 block0) (v6 block1);\n        v6.i256 = add v5 1.i256;\n        evm_sstore 0.i256 v5;\n" ++
+    "        br v0 block1 block2;\n    block2:\n"
+#guard !StoFwd.hintOk true (pre (phiLoop ++ ret)) [(1, [⟨false, .imm 256 0, .var 5, true⟩])]
 
 /-! ## Overwritten stores -/
 
@@ -118,5 +162,10 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 #guard ls (w0 ++ "        evm_sstore 0.i256 1.i256;\n" ++ ret) ("        evm_sstore 0.i256 1.i256;\n" ++ ret)
 -- refused: a storage load forwarded from a store (with no account for the code owner the store writes nothing)
 #guard !ls (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v0" ++ ret)
+-- across blocks: accepted from a load, refused from a store
+#guard ls (l2 ++ j1 ++ l1 ++ use "v1" ++ ret) (l2 ++ j1 ++ use "v2" ++ ret)
+#guard ls (loop "        evm_sstore 1.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 1.i256 v2;\n" ++ ret))
+#guard !ls (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v0" ++ ret)
+#guard !ls (loop "        evm_sstore 0.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 0.i256 v2;\n" ++ ret))
 
 end Fe.Sonatina.Stage3.Place.StoTests
