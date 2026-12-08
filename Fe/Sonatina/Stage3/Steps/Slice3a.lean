@@ -57,8 +57,8 @@ theorem check_sound (rc ic : ByteArray) {r : Rec} {h : H.Object} (hc : check r h
     ObjRefinesQ rc ic (r.before h) h := by
   simp only [check, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩ := hc
-  exact (checkFoldFresh_sound h₁).toIf.trans ((checkKeccakWords_sound h₂).toIf.trans
-    ((checkPromoteMallocs_sound h₃).toIf.trans (checkUnitErasure_sound h₄).toIf))
+  exact (checkFoldFresh_sound h₁).toQ.trans ((checkKeccakWords_sound h₂).toQ.trans
+    ((checkPromoteMallocs_sound h₃).toQ.trans (checkUnitErasure_sound h₄).toQ))
 
 /-- A record with no step leaves the object as it was: the object before `fold_fresh` is the one
     before the edge split. -/
@@ -108,7 +108,7 @@ theorem slice3a_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri
         (r.before h).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice2_deploy_code hv hc hp hd he hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Pre.check_sound (s.code "runtime") (s.code "init") (h := h) hpre).deploy_excuse hI hcf hcs hex⟩
+  · exact .inr ⟨feed, hreal, (Pre.check_sound (s.code "runtime") (s.code "init") (h := h) hpre).deploy_excuse hI hcf hcs hex ho⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`: `globalsRead_of_placeCheck`), so it does those of `h` (`S13.globalsRead_of_check`)

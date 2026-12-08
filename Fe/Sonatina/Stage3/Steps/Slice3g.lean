@@ -99,7 +99,7 @@ theorem slice3g_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
     hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
   · exact .inr ⟨feed, hreal,
-      (ModOpt.check_sound (s.code "runtime") (s.code "init") hmo).deploy_excuse hI hcf hcs hex⟩
+      (ModOpt.check_sound (s.code "runtime") (s.code "init") hmo).deploy_excuse hI hcf hcs hex ho⟩
 
 /-- **The deployed contract** at the top of the chain: `slice3f_deployed` for the object Fe's handover module `U` denotes,
     under `slice3g_sound`'s hypotheses and the deployment check (`Sidecar.deployTail`, `K` the bytes of the immutable
