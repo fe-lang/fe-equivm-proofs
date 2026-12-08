@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.Check
+import Fe.Sonatina.Link2.Read
 import Fe.Sonatina.Stage3.Steps.S13ExamplesIr
 import Fe.IR.Load
 
@@ -9,8 +10,9 @@ The first theorem that some bytes behave as the Fe program means: `deploy_refine
 corpus v23 builds it at `-O0`, against fe-spec's `initEntry` of its program (`feModel`), under each deployment's real
 feed, with no excuse but running out of gas or of stack.  It is the chain's instance `refines_bin_ir_unoptimized`
 (`slice3g_sound`, `S13ExamplesIr.lean`) composed by `RefinesDeployH.toFe` with link 2 for this object,
-`deploy_hrefines_fe`, which the checker gives (`check_deploy_sound`): the plan table `plan`, written by hand here, is
-accepted by the kernel (`check_ok`).
+`deploy_hrefines_fe`, which the checker gives (`check_deploy_sound`): the plan table `plan`, the compiler's lowering
+record of the same compile (`Tests/FeConstant.O0.link2.json`) read by `link2_plan`, is accepted by the kernel
+(`check_ok`).
 
 - The program `P` is the spec-ir of the same compile as the chain instance's sidecar
   (`S13Tests/FeConstant.O0.sidecar.json` is corpus v23's), loaded by `fe_program`.  `1891` and `1863` are the sizes
@@ -39,13 +41,13 @@ abbrev runtimeBin : ByteArray := Examples.FeConstant.runtimeBin
 /-- The handover module, `ir_unoptimized`, of FeConstant's chain instance. -/
 abbrev irU : Select.Handover := S13.Examples.FeConstant.irU
 
-/-- FeConstant's plan table: the records of its four entry functions, its one arm left out. -/
+/- The compiler's lowering record of the same compile (`Tests/FeConstant.O0.link2.json`, corpus v23's): a record per
+    function of `irU` with no gap, `records.«symbol»`. -/
+link2_plan records from "Fe/Sonatina/Link2/Tests/FeConstant.O0.link2.json" for P using lib
+
+/-- FeConstant's plan table: the compiler's records, its one arm left out. -/
 def plan : Plan where
-  fns := [
-    .ofEntry "contract_init_root_FeConstant" .initRoot,
-    .ofEntry "contract_init_abi_FeConstant" (.initAbi false),
-    .ofEntry "contract_runtime_root_FeConstant" .runtimeRoot,
-    .ofEntry "contract_recv_abi_FeConstant_2243657065" (.recvAbi 0)]
+  fns := records
   uncovered := [0]
 
 /-- The checker accepts FeConstant's plan, by the kernel. -/

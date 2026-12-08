@@ -4,14 +4,15 @@ import Fe.Sonatina.Syntax
 /-!
 # Link 2's per-function plan (`s4/link2/POC-PLAN.md` §2.2)
 
-The record the compiler will write (C2) for each function of the handover module U: where each value and root of the
-normalized body it lowers lives in U, which U instructions carry each statement, and how its parameters carry the
-body's inputs.  Tips T2 and T3 write these records by hand as Lean values; the reader (T1) fills the same type from the
-compiler's record.  Everything here is a hint: the checker (`Link2/FuncSim.lean`) verifies every field it uses, and
-no soundness proof depends on a field being right.
+The record the compiler writes (C2, `<Contract>.link2.json`, `fe build --emit link2`) for each function of the handover
+module U: where each value and root of the normalized body it lowers lives in U, which U instructions carry each
+statement, and how its parameters carry the body's inputs.  `Link2/Read.lean` reads it.  Everything here is a hint:
+the checker (`Link2/FuncSim.lean`) verifies every field it uses, and no soundness proof depends on a field being right.
 
-The fields are §2.2's.  One representation choice: `Origin.body` names the body by its `FuncId` in the program, the
-index `fe_program` gives the spec-ir key, because the loaded `Program` keeps no key table; the reader resolves the key.
+The fields are §2.2's, with the four the record adds (`paramStores`, `edges`, `sides`, `terms`) and the phis a
+statement's own code builds (`PhiSrc.built`).  One representation choice: `Origin.body` names the body by its `FuncId`
+in the program, the index `fe_program` gives the spec-ir key, because the loaded `Program` keeps no key table; the
+reader resolves the key.
 -/
 
 namespace Fe.Link2
@@ -80,10 +81,19 @@ inductive RootSrc where
   | erased
   deriving Repr, DecidableEq, Inhabited
 
-/-- What a U phi carries (§2.2 `phis[].n`): an N block's parameter, or a promoted slot's value. -/
+/-- What a U block beside a chain, or a phi built inside one piece of code, belongs to: an N statement, or the
+    terminator of an N block. -/
+inductive SiteSrc where
+  | stmt (id : Nat)
+  | term (block : Nat)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a U phi carries (§2.2 `phis[].n`): an N block's parameter, a promoted slot's value, or a join the code of
+    one statement or terminator builds itself (a `ReadPaddedWord`, a codec). -/
 inductive PhiSrc where
   | blockParam (block param : Nat)
   | slot (root : Nat)
+  | built (site : SiteSrc)
   deriving Repr, DecidableEq, Inhabited
 
 /-- U instructions `start ≤ i < stop` of U block `block`. -/
@@ -113,6 +123,15 @@ structure FnRec where
   stmts : List (Nat × List URange)
   /-- Per U phi (U block, index), what it carries. -/
   phis : List ((Nat × Nat) × PhiSrc)
+  /-- Per parameter of the body (its index), the prologue's instructions for it: its store into its slot root, its
+      load from an argument pack. -/
+  paramStores : List (Nat × List URange)
+  /-- Per (N block, successor index) whose arguments a U block passes, that block's chain. -/
+  edges : List ((Nat × Nat) × List Nat)
+  /-- The U blocks one statement or terminator made beside its chain. -/
+  sides : List (Nat × SiteSrc)
+  /-- Per N block, the instructions its terminator emits before the U terminator. -/
+  terms : List (Nat × List URange)
   deriving Repr, DecidableEq, Inhabited
 
 namespace FnRec
@@ -143,7 +162,7 @@ def arity (r : FnRec) : Nat :=
     contract plan. -/
 def ofEntry (symbol : String) (kind : Synthetic) : FnRec :=
   { symbol, origin := .synthetic kind, params := [], ret := .erased, prologue := [], blocks := [], helpers := [],
-    values := [], roots := [], stmts := [], phis := [] }
+    values := [], roots := [], stmts := [], phis := [], paramStores := [], edges := [], sides := [], terms := [] }
 
 end FnRec
 
