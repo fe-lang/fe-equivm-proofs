@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.SelectExamples
 /-!
 # Tests of link 2's checker on a whole compile (tip T3)
 
-`Holder` (corpus v22 `top265-O0/WETH9/Holder`, `-O0`; fixtures in `Link2/Tests/`) exercises what FeConstant does not:
+`Holder` (corpus v23 `top265-O0/WETH9/Holder`, `-O0`; fixtures in `Link2/Tests/`) exercises what FeConstant does not:
 B2 with a user init (a call of `__Holder_init` with no effect argument), payable entries (no guard), B4 with a fallback
 arm as the dispatch's default, and B5 on that fallback, whose body `checkFn` accepts.  Its other arm, `cycle`, decodes
 its message, so the plan leaves it out.  The instances below are the checker's soundness at Holder's plan; no chain
@@ -63,16 +63,16 @@ theorem embed : initEmbed? irU.module irU.initEntry = some "&Holder_runtime" := 
 
 /-- Holder's runtime against its program on every call that does not pick `cycle`: the calls the fallback takes. -/
 theorem runtime_hrefines_fe (si sr : List (String × Nat × Nat)) :
-    HRefinesFe (Object.ofModule irU.module irU.initEntry irU.runtimeEntry si sr) (feModel P 4289 4262)
+    HRefinesFe (Object.ofModule irU.module irU.initEntry irU.runtimeEntry si sr) (feModel P 4314 4287)
       (fun I => CalldataFits I ∧ plan.Covers P I) :=
-  check_runtime_sound check_ok si sr 4289 4262 []
+  check_runtime_sound check_ok si sr 4314 4287 []
 
 /-- Holder's deployment against its program, for creation code that holds the runtime bytes at the runtime embed. -/
-theorem deploy_hrefines_fe {si sr : List (String × Nat × Nat)} (hsym : si.lookup "&Holder_runtime" = some (27, 4262))
-    {creation runtime : ByteArray} (hread : ∀ args, (creation ++ args).readWithPadding 27 4262 = runtime) :
-    HRefinesDeployFe (Object.ofModule irU.module irU.initEntry irU.runtimeEntry si sr) (feModel P 4289 4262) creation
+theorem deploy_hrefines_fe {si sr : List (String × Nat × Nat)} (hsym : si.lookup "&Holder_runtime" = some (27, 4287))
+    {creation runtime : ByteArray} (hread : ∀ args, (creation ++ args).readWithPadding 27 4287 = runtime) :
+    HRefinesDeployFe (Object.ofModule irU.module irU.initEntry irU.runtimeEntry si sr) (feModel P 4314 4287) creation
       runtime (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
-  check_deploy_sound check_ok embed hsym hread 4289 4262 [] _ _
+  check_deploy_sound check_ok embed hsym hread 4314 4287 [] _ _
 
 /-- A call shorter than a selector takes the fallback, which the plan covers. -/
 theorem covers_short {I : ExecutionEnv} (h : I.calldata.size < 4) : plan.Covers P I := by

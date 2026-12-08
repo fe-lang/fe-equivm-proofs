@@ -3,13 +3,14 @@ import Fe.Sonatina.Stage3.Steps.ModText
 import Fe.Sonatina.Stage3.Steps.S13Read
 
 /-!
-# Reading the compile's profile and the module optimizer's record (sidecar version 14, `s4/modsteps`)
+# Reading the compile's profile and the module optimizer's record (sidecar version 15, `s4/modsteps`)
 
-Version 14 of the sidecar adds two top-level keys (`Parse.sidecarKeys`):
+Version 14 of the sidecar added two top-level keys (`Parse.sidecarKeys`), and version 15 the profile's pass gates:
 
 - `profile`: the whole `Profile` the compile ran with (`s4/profile/HANDOFF.md`, item 5).  `readProfile` reads it strictly:
-  the switches a lint can compare with the records (`name`, `level`, the module schedule `module.steps`, the two gates
-  `passes.return_data_size_bound` and `passes.storage_forwarding`, `late_cleanup` and the twelve switches) are typed and
+  the switches a lint can compare with the records (`name`, `level`, the module schedule `module.steps`, the five gates
+  of `passes`: `return_data_size_bound`, `object_module_facts`, `scalarize_module_facts`, `sccp_removes_dead_calls` and
+  `gvn_merges_calls` (`s4/cutover/HANDOFF-RUST.md` §2), `late_cleanup` and the twelve switches) are typed and
   checked against the values the compiler writes; the configuration no checker reads (`module.inliner`,
   `module.keep_tail_callee_args`, `stackify_search`, `immediates`) is kept as uninterpreted JSON (`Profile.config`).
 - `module_steps`: the record of the module optimizer (`s4/modsteps/HANDOFF-RUST.md`, "The format"), one entry per pass of
@@ -57,7 +58,10 @@ structure Profile where
   level : String
   steps : List ScheduleStep
   returnDataSizeBound : Bool
-  storageForwarding : Bool
+  objectModuleFacts : Bool
+  scalarizeModuleFacts : Bool
+  sccpRemovesDeadCalls : Bool
+  gvnMergesCalls : Bool
   lateCleanup : String
   /-- The twelve switches of `switchKeys`, by name, in that order. -/
   switches : List (String × Bool)
@@ -96,13 +100,18 @@ def readProfile (j : Json) : Except String Profile := (do
     unless kind == "func_passes" || passes.isEmpty do throw s!"the module step {kind} has passes"
     return ({ kind, passes } : ScheduleStep)
   let ps ← j.getObjVal? "passes"
-  Schemas.exactKeys "passes" ["return_data_size_bound", "storage_forwarding"] ps
+  Schemas.exactKeys "passes"
+    ["return_data_size_bound", "object_module_facts", "scalarize_module_facts", "sccp_removes_dead_calls",
+     "gvn_merges_calls"] ps
   let lateCleanup ← j.getObjValAs? String "late_cleanup"
   unless Parse.profiles.contains lateCleanup do throw s!"the late cleanup {lateCleanup} is not one of {Parse.profiles}"
   let switches ← switchKeys.mapM fun k => return (k, ← j.getObjValAs? Bool k)
   return { name, level, steps, lateCleanup, switches,
            returnDataSizeBound := ← ps.getObjValAs? Bool "return_data_size_bound"
-           storageForwarding := ← ps.getObjValAs? Bool "storage_forwarding"
+           objectModuleFacts := ← ps.getObjValAs? Bool "object_module_facts"
+           scalarizeModuleFacts := ← ps.getObjValAs? Bool "scalarize_module_facts"
+           sccpRemovesDeadCalls := ← ps.getObjValAs? Bool "sccp_removes_dead_calls"
+           gvnMergesCalls := ← ps.getObjValAs? Bool "gvn_merges_calls"
            config := [("module.inliner", ← m.getObjVal? "inliner"),
                       ("module.keep_tail_callee_args", ← m.getObjVal? "keep_tail_callee_args"),
                       ("stackify_search", ← j.getObjVal? "stackify_search"), ("immediates", ← j.getObjVal? "immediates")] }

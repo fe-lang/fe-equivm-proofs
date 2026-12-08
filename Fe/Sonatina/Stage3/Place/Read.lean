@@ -130,7 +130,7 @@ def readPlacement (lowering : Json) : Except String Placement := do
            words := fs.map fun (fr, ws) => (fr.name, ws) }
 
 /-- The placement record of section `sec` of the sidecar `text`, which must be of the chain's version
-    (`Parse.chainVersion`; earlier versions have none, and versions 6 to 13 are no longer read). -/
+    (`Parse.chainVersion`; earlier versions have none, and versions 6 to 14 are no longer read). -/
 def placementOf (text sec : String) : Except String Placement := do
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"

@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "object": "ConstTable1",
   "profile": {
     "name": "O0",
@@ -48,7 +48,10 @@
     },
     "passes": {
       "return_data_size_bound": true,
-      "storage_forwarding": true
+      "object_module_facts": true,
+      "scalarize_module_facts": true,
+      "sccp_removes_dead_calls": true,
+      "gvn_merges_calls": true
     },
     "late_cleanup": "off",
     "stackify_search": "fast",
