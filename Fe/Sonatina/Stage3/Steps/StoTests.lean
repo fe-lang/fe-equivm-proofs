@@ -8,7 +8,7 @@ import Fe.Sonatina.Cfg.AdceHTests
 (no claims) and across blocks (the claims of `StoFwd.stoHint`, and `StoFwd.hintOk` on hand-written claims); the integer class of
 the values a store makes a fact of (`StoFwd.intOk`) and the chains through forwarded store values (`StoFwd.resolve`); `StoDead.deadOk` on
 hand-written pairs, one refused pair per condition and the accepted shapes; `LoadStore.checkFunc` with both, which forwards from
-loads only.
+stores and loads.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoTests
@@ -195,15 +195,25 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 
 /-! ## The step's check -/
 
--- accepted: a storage load forwarded from a load, an overwritten store
+-- accepted: a storage load forwarded from a load, from a store of a value of the integer class (the step refines where the
+-- code owner's account exists: `LoadStore.checkUpdate_sound`), an overwritten store
 #guard ls ("        v2.i256 = evm_sload 0.i256;\n" ++ l1 ++ use "v1" ++ ret) ("        v2.i256 = evm_sload 0.i256;\n" ++ use "v2" ++ ret)
+#guard ls (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v4" ++ ret)
 #guard ls (w0 ++ "        evm_sstore 0.i256 1.i256;\n" ++ ret) ("        evm_sstore 0.i256 1.i256;\n" ++ ret)
--- refused: a storage load forwarded from a store (with no account for the code owner the store writes nothing)
-#guard !ls (s0 ++ l1 ++ use "v1" ++ ret) (s0 ++ use "v4" ++ ret)
--- across blocks: accepted from a load, refused from a store
+-- refused: a storage load forwarded from a store of a value that may be a pointer (a parameter; a `ptr_to_int`)
+#guard !ls (w0 ++ l1 ++ use "v1" ++ ret) (w0 ++ use "v0" ++ ret)
+#guard !ls ("        v4.i256 = ptr_to_int v9 i256;\n        evm_sstore 0.i256 v4;\n" ++ l1 ++ use "v1" ++ ret)
+  ("        v4.i256 = ptr_to_int v9 i256;\n        evm_sstore 0.i256 v4;\n" ++ use "v4" ++ ret)
+-- refused: a storage load forwarded from a store across a call (the callee may store the slot)
+#guard !ls (s0 ++ "        call %g v0;\n" ++ l1 ++ use "v1" ++ ret) (s0 ++ "        call %g v0;\n" ++ use "v4" ++ ret)
+-- across blocks: accepted from a load and from a store; refused across a loop whose body stores the slot
 #guard ls (l2 ++ j1 ++ l1 ++ use "v1" ++ ret) (l2 ++ j1 ++ use "v2" ++ ret)
 #guard ls (loop "        evm_sstore 1.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 1.i256 v2;\n" ++ ret))
-#guard !ls (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v4" ++ ret)
+#guard ls (s0 ++ j1 ++ l1 ++ use "v1" ++ ret) (s0 ++ j1 ++ use "v4" ++ ret)
 #guard !ls (loop "        evm_sstore 0.i256 v3;\n" ++ ret) (noV3 (loop "        evm_sstore 0.i256 v2;\n" ++ ret))
+-- a chain: the load of slot 1 resolves through the forwarded load of slot 0 to the stored `5`
+#guard ls ("        evm_sstore 0.i256 5.i256;\n        v2.i256 = evm_sload 0.i256;\n        evm_sstore 1.i256 v2;\n" ++
+    "        v1.i256 = evm_sload 1.i256;\n" ++ use "v1" ++ ret)
+  ("        evm_sstore 0.i256 5.i256;\n        evm_sstore 1.i256 5.i256;\n" ++ use "5.i256" ++ ret)
 
 end Fe.Sonatina.Stage3.Place.StoTests

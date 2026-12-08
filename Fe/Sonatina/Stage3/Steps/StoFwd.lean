@@ -41,7 +41,8 @@ A store's value may itself be a forwarded load (`sstore b y` after `y = sload a`
 output no longer defines.  `fwdList` resolves such chains (`resolve`: `v ↦ y`, `y ↦ o` becomes `v ↦ o`), checking the result
 (`chainOk`: each value is the scan's, or the resolved value of the scan's variable); with facts from loads only there are none.
 
-`LoadStore` uses `false`, the facts `StoFwdSim.fwdSim` proves; `true` waits for the code owner's account.
+`LoadStore` uses `true`: `StoFwdSim.fwdSim` proves the facts at the relation that keeps the code owner's account
+(`Rel.eqSubVO`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoFwd
@@ -159,20 +160,24 @@ def intOk (C : Nat → Bool) (f : HFunc) : Bool :=
     b.body.all fun s => s.dsts.all (fun d => !C d.1) ||
       (s.dsts.length == 1 && s.dsts.all (·.2 == .int 256) && intInst C s.inst)
 
-/-- One pass over the statements: those whose one `i256` result `intInst` of the class so far admits join it. -/
-def classStep (f : HFunc) (C : Std.HashSet Nat) : Std.HashSet Nat :=
-  f.blocks.foldl (fun C b => b.body.foldl (fun C s => match s.dsts with
-    | [(x, .int 256)] => if !C.contains x && intInst C.contains s.inst then C.insert x else C
-    | _ => C) C) C
+/-- One pass over the statements: those whose one `i256` result `intInst` of the class so far admits join it; with whether one
+    did.  A `Steps.NatMap`, which the kernel reduces (the checks run there, `decide +kernel`). -/
+def classStep (f : HFunc) (C : Steps.NatMap Unit) : Steps.NatMap Unit × Bool :=
+  f.blocks.foldl (fun acc b => b.body.foldl (fun acc s => match s.dsts with
+    | [(x, .int 256)] =>
+      if (acc.1.find? x).isNone && intInst (fun y => (acc.1.find? y).isSome) s.inst then (acc.1.insert x (), true) else acc
+    | _ => acc) acc) (C, false)
 
 /-- Passes until the class stops growing (at most `n`). -/
-def classFix (f : HFunc) : Nat → Std.HashSet Nat → Std.HashSet Nat
+def classFix (f : HFunc) : Nat → Steps.NatMap Unit → Steps.NatMap Unit
   | 0, C => C
-  | n + 1, C => let C' := classStep f C; if C'.size == C.size then C else classFix f n C'
+  | n + 1, C => match classStep f C with
+    | (C', true) => classFix f n C'
+    | (_, false) => C
 
 /-- The integer class of `f` (untrusted: `intOk` checks it). -/
-def intClass (f : HFunc) : Std.HashSet Nat :=
-  classFix f (f.blocks.foldl (fun n b => n + b.body.length) 1) {}
+def intClass (f : HFunc) : Steps.NatMap Unit :=
+  classFix f (f.blocks.foldl (fun n b => n + b.body.length) 1) .empty
 
 /-- A value a store makes a fact of, of the class `C`: an `i256` immediate below `2 ^ 256`, or a variable of `C`. -/
 def storeVal (C : Nat → Bool) : Operand → Bool
@@ -181,7 +186,7 @@ def storeVal (C : Nat → Bool) : Operand → Bool
 
 /-- The class of the values stores make facts of: `intClass` with facts from stores, else none. -/
 def classOf (stores : Bool) (f : HFunc) : Nat → Bool :=
-  if stores then (intClass f).contains else fun _ => false
+  if stores then fun x => ((intClass f).find? x).isSome else fun _ => false
 
 /-- The values a store makes a fact of: with facts from stores, those of `classOf` (`storeVal`), else none. -/
 def svOf (stores : Bool) (f : HFunc) : Operand → Bool :=
