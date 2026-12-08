@@ -7,7 +7,7 @@ import Fe.Sonatina.Stage3.Place.Deploy
 sidecar, `DEPLOY<TAB>file<TAB>accepted` if `Sidecar.deployCheck` (`Place/Deploy.lean`) holds of it
 and its handover object, else `DEPLOY<TAB>file<TAB>rejected<TAB>reasons`, separated by ` | `: no
 runtime symbol, the runtime bytes not at it in the init bytes (`embedsRuntime`), and each init
-block's statement or terminator that `deployReturns` rejects; then `DEPLOYTOTAL`.
+block's terminator that `deployReturns` rejects; then `DEPLOYTOTAL`.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
@@ -20,8 +20,6 @@ def reasons (s : Sidecar) (h : H.Object) : List String := Id.run do
     unless s.embedsRuntime do out := out ++ [s!"embedsRuntime false (sym {sym}, at {s.runtimeAt})"]
     for f in h.init.module.funcs do
       for b in f.blocks do
-        for st in b.body do
-          unless st.inst.noStop do out := out ++ [s!"{f.name} block{b.id}: inst {reprStr st.inst}"]
         match b.term with
         | .base t => unless t.noStop do out := out ++ [s!"{f.name} block{b.id}: term {reprStr t}"]
         | .returnCode o l =>
