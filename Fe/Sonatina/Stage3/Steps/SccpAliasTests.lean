@@ -15,12 +15,17 @@ terminator and in a phi; a `gep` with zero indices made a `bitcast` in the same 
 first after the block of the second in the list (the aliases are inferred in reverse postorder); a function left as it is; a fold the
 output keeps, left as it is.
 The identities (R3): `mul x 1` and `shl 0 x` at a narrow width, `mul x 0`, `add x 0`, in both operand orders where the rule has
-both; an identity of an operand a fold or another identity gave; `trunc (zext y)`, directly and through `mul (zext y) 1`.
+both; an identity of an operand a fold or another identity gave; `trunc (zext y)`, directly and through `mul (zext y) 1`;
+`trunc (sext y)`; `sub x 0`, `or x 0`, `xor x 0`, `and x -1` (at `i64` and at `i256`), `shr 0 x`, `sar 0 x`, `evm_udiv x 1` (at `i64`).
+Dead statements and phis the output lacks, aliased or not (SF0): removed.
 
 Rejected: the uses replaced by another constant; the statement removed and its uses left; the uses replaced and the statement kept; a
 statement that is not a fold removed (`add x 1`); a fold whose operand is a value that is not a constant; a `gep` made a `bitcast` that
 is not zero-index; a changed statement; an input that is not strict SSA.  `mul x 1` and `shl 0 x` at `i256` (a pointer is not its
-word); `mul x 1` of a variable of another width; `trunc (zext y)` to a width that is not `y`'s.
+word); `mul x 1` of a variable of another width; `trunc (zext y)` to a width that is not `y`'s.  The new identities, each under the side
+condition it has: `sub 0 x` (the other order), `and x m` with `m` not all ones, `shr 0 x`, `sar 0 x` and `evm_udiv x 1` at `i256`,
+`trunc (sext y)` to a width that is not `y`'s.  A dead statement that may be stuck (`udiv`), a dead call, a dead statement whose
+result is still named.
 
 The static `const.load` (R2, hop L): the load the output lacks is rewritten to the `bitcast` of its immediate (`rewriteLoads`), which the
 aliases take as a fold, and a `sext`, an `add` and a `zext` of it through the fold chain; an element of an array and a field of a struct.
@@ -261,12 +266,12 @@ def mulOneOut : String := fnT "i128" "i128" "v9.i128 = add v0 v0;"
 #guard refuses mulOne (fnT "i128" "i128" "v1.i128 = mul v0 1.i128;
         v9.i128 = add v0 v0;")
 -- at `i256` a variable may hold a pointer, which `mul x 1` makes the integer of its word: refused
-#guard rejects "not the input with the folds" (fnT "i256" "i256" "v1.i256 = mul v0 1.i256;
+#guard rejects "a statement the output lacks" (fnT "i256" "i256" "v1.i256 = mul v0 1.i256;
         v9.i256 = add v1 v0;") (fnT "i256" "i256" "v9.i256 = add v0 v0;")
-#guard rejects "not the input with the folds" (fnT "i256" "i256" "v1.i256 = mul 1.i256 v0;
+#guard rejects "a statement the output lacks" (fnT "i256" "i256" "v1.i256 = mul 1.i256 v0;
         v9.i256 = add v1 v0;") (fnT "i256" "i256" "v9.i256 = add v0 v0;")
 -- a variable of another width than the immediate
-#guard rejects "not the input with the folds" (fnT "i64" "i128" "v1.i128 = mul v0 1.i128;
+#guard rejects "a statement the output lacks" (fnT "i64" "i128" "v1.i128 = mul v0 1.i128;
         v9.i128 = add v1 v1;") (fnT "i64" "i128" "v9.i128 = add v0 v0;")
 
 -- `mul x 0` is `0`, at every width
@@ -299,7 +304,7 @@ def shlZero : String := fnT "i64" "i64" "v1.i64 = shl 0.i64 v0;
 def shlZeroOut : String := fnT "i64" "i64" "v9.i64 = add v0 v0;"
 
 #guard acceptsMut shlZero shlZeroOut "add v0 v0" "add 0.i64 v0" "add v0 v0" "sub v0 v0"
-#guard rejects "not the input with the folds" (fnT "i256" "i256" "v1.i256 = shl 0.i256 v0;
+#guard rejects "a statement the output lacks" (fnT "i256" "i256" "v1.i256 = shl 0.i256 v0;
         v9.i256 = add v1 v0;") (fnT "i256" "i256" "v9.i256 = add v0 v0;")
 
 -- an identity of an operand a fold gave (`add v0 v1`, `v1` the constant `0`), and of one an identity gave
@@ -337,12 +342,13 @@ def tzMul : String := fnT "i64" "i64" "v1.i128 = zext v0 i128;
 #guard acceptsMut tzMul tzOut "add v0 v0" "add 0.i64 v0" "zext v0 i128" "sext v0 i128"
 #guard aliasesB tzMul tzOut == some ([(2, .var 1), (3, .var 0)], true)
 -- `trunc` to a width that is not `y`'s: `trunc (zext y) i32` of an `i64` is not `y`
-#guard rejects "not the input with the folds" (fnT "i64" "i32" "v1.i128 = zext v0 i128;
+#guard rejects "a statement the output lacks" (fnT "i64" "i32" "v1.i128 = zext v0 i128;
         v2.i32 = trunc v1 i32;
         v9.i32 = add v2 v2;") (fnT "i64" "i32" "v1.i128 = zext v0 i128;
         v9.i32 = add v0 v0;")
--- a `trunc` of a `sext`: no rule
-#guard refuses (tz.replace "zext v0 i128" "sext v0 i128") (tzOut.replace "zext v0 i128" "sext v0 i128")
+-- a `trunc` of a `sext` (R3, `trunc (sext y)`)
+#guard acceptsMut (tz.replace "zext v0 i128" "sext v0 i128") (tzOut.replace "zext v0 i128" "sext v0 i128") "add v0 v0" "add 0.i64 v0"
+  "sext v0 i128" "zext v0 i128"
 -- the `trunc` kept with its use replaced
 #guard refuses tz (fnT "i64" "i64" "v1.i128 = zext v0 i128;
         v2.i64 = trunc v1 i64;
@@ -566,11 +572,11 @@ def kec2 : String := fn "v1.i256 = evm_keccak256_words 100.i256 7.i8;
         v1.i256 = evm_keccak256_words v2;
         v9.i256 = add v0 v1;") kec1Out
 -- the hash of a variable is no constant, alone or beside an immediate
-#guard rejects "not the input with the folds" (fn "v1.i256 = evm_keccak256_words v0;
+#guard rejects "a statement the output lacks" (fn "v1.i256 = evm_keccak256_words v0;
         v9.i256 = add v0 v1;") kec1Out
-#guard rejects "not the input with the folds" (fn "v1.i256 = evm_keccak256_words v0 7.i256;
+#guard rejects "a statement the output lacks" (fn "v1.i256 = evm_keccak256_words v0 7.i256;
         v9.i256 = add v0 v1;") (fn "v9.i256 = add v0 -40515948540925020973265170959111588746623062155340076979737421334906745207160.i256;")
-#guard rejects "not the input with the folds" (fn "v2.i256 = add v0 1.i256;
+#guard rejects "a statement the output lacks" (fn "v2.i256 = add v0 1.i256;
         v1.i256 = evm_keccak256_words v2;
         v9.i256 = add v0 v1;") kec1Out
 -- the statement removed and its use left, the statement kept with its use replaced, a changed statement
@@ -580,5 +586,87 @@ def kec2 : String := fn "v1.i256 = evm_keccak256_words 100.i256 7.i8;
 #guard refuses kec1 (fn "v9.i256 = sub v0 17385872270140913825666367956517731270094621555228275961425792378517567244498.i256;")
 -- left as it is: the hash is not folded
 #guard accepts kec1 kec1
+
+/-! ## The identities of SF1 -/
+
+/-- `v1 = <rhs>` of the parameter, read by `v9 = add v1 v0`, at the type `ty`; the output reads `v0` for `v1`. -/
+def ident (ty rhs : String) : String := (fnT ty ty "v1.@T@ = @R@;
+        v9.@T@ = add v1 v0;").replace "@T@" ty |>.replace "@R@" rhs
+
+def identOut (ty : String) : String := fnT ty ty "v9.@T@ = add v0 v0;" |>.replace "@T@" ty
+
+-- `sub x 0`, `or x 0`, `xor x 0` and `and x -1` at every width (a pointer is kept)
+#guard acceptsMut (ident "i256" "sub v0 0.i256") (identOut "i256") "add v0 v0" "add 0.i256 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i64" "sub v0 0.i64") (identOut "i64") "add v0 v0" "add 0.i64 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i256" "or v0 0.i256") (identOut "i256") "add v0 v0" "add 0.i256 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i256" "or 0.i256 v0") (identOut "i256") "add v0 v0" "add 0.i256 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i64" "xor v0 0.i64") (identOut "i64") "add v0 v0" "add 0.i64 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i256" "xor 0.i256 v0") (identOut "i256") "add v0 v0" "add 0.i256 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i256" "and v0 -1.i256") (identOut "i256") "add v0 v0" "add 0.i256 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i64" "and -1.i64 v0") (identOut "i64") "add v0 v0" "add 0.i64 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i1" "and v0 1.i1") (identOut "i1") "add v0 v0" "add 0.i1 v0" "add v0 v0" "mul v0 v0"
+-- `shr 0 x`, `sar 0 x` and `evm_udiv x 1` below 256 bits
+#guard acceptsMut (ident "i64" "shr 0.i64 v0") (identOut "i64") "add v0 v0" "add 0.i64 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i64" "sar 0.i64 v0") (identOut "i64") "add v0 v0" "add 0.i64 v0" "add v0 v0" "mul v0 v0"
+#guard acceptsMut (ident "i64" "evm_udiv v0 1.i64") (identOut "i64") "add v0 v0" "add 0.i64 v0" "add v0 v0" "mul v0 v0"
+-- refused, one per side condition: the other operand order of `sub`, a mask that is not all ones, the shifts and the division at
+-- `i256` (a pointer is not its word), an immediate of another width than the variable
+#guard rejects "a statement the output lacks" (ident "i64" "sub 0.i64 v0") (identOut "i64")
+#guard rejects "a statement the output lacks" (ident "i64" "and v0 -2.i64") (identOut "i64")
+#guard rejects "a statement the output lacks" (ident "i256" "shr 0.i256 v0") (identOut "i256")
+#guard rejects "a statement the output lacks" (ident "i256" "sar 0.i256 v0") (identOut "i256")
+#guard rejects "a statement the output lacks" (ident "i256" "evm_udiv v0 1.i256") (identOut "i256")
+#guard rejects "a statement the output lacks" (ident "i64" "evm_udiv v0 2.i64") (identOut "i64")
+#guard refuses (fnT "i64" "i128" "v1.i128 = zext v0 i128;
+        v2.i128 = or v1 0.i64;
+        v9.i128 = add v2 v1;") (fnT "i64" "i128" "v1.i128 = zext v0 i128;
+        v9.i128 = add v1 v1;")
+
+-- `trunc (sext y)` to a width that is not `y`'s, and of a `sext` of an `i256`
+#guard rejects "a statement the output lacks" (fnT "i64" "i32" "v1.i128 = sext v0 i128;
+        v2.i32 = trunc v1 i32;
+        v9.i32 = add v2 v2;") (fnT "i64" "i32" "v1.i128 = sext v0 i128;
+        v9.i32 = add v0 v0;")
+#guard rejects "a statement the output lacks" (fnT "i256" "i256" "v1.i256 = sext v0 i256;
+        v2.i256 = trunc v1 i256;
+        v9.i256 = add v2 v0;") (fnT "i256" "i256" "v1.i256 = sext v0 i256;
+        v9.i256 = add v0 v0;")
+
+/-! ## Dead statements and phis (SF0)
+
+The output lacks a statement or a phi no rule aliases: the check removes every statement and phi whose results the output does not
+name, and `AdceH` checks that each is removable and named nowhere in what is left. -/
+
+-- a dead statement and a dead fold, neither aliased
+#guard accepts (fn "v1.i256 = add v0 2.i256;
+        v2.i1 = is_zero v1;
+        v9.i256 = add v0 3.i256;") (fn "v9.i256 = add v0 3.i256;")
+-- a fold whose uses are replaced, and a dead statement that read it
+#guard acceptsMut (fn "v1.i256 = add 1.i256 2.i256;
+        v2.i256 = mul v0 v1;
+        v9.i256 = add v0 v1;") (fn "v9.i256 = add v0 3.i256;") "add v0 3.i256" "add v0 4.i256" "add v0 3.i256" "sub v0 3.i256"
+-- a dead phi
+def deadPhi : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.i1 = is_zero v0;
+        br v1 block1 block2;
+    block1:
+        jump block2;
+    block2:
+        v2.i256 = phi (v0 block0) (5.i256 block1);
+        v9.i256 = add v0 1.i256;
+        return v9;
+}
+"
+
+#guard accepts deadPhi (deadPhi.replace "        v2.i256 = phi (v0 block0) (5.i256 block1);\n" "")
+-- refused: a dead statement that may be stuck (a generic division), a dead call, a dead statement whose result is still named
+#guard rejects "a statement the output lacks" (fn "v1.i256 = udiv v0 2.i256;
+        v9.i256 = add v0 3.i256;") (fn "v9.i256 = add v0 3.i256;")
+#guard rejects "a statement the output lacks" (fn "v1.i256 = call %f v0;
+        v9.i256 = add v0 3.i256;") (fn "v9.i256 = add v0 3.i256;")
+#guard refuses (fn "v1.i256 = add v0 2.i256;
+        v9.i256 = add v1 3.i256;") (fn "v9.i256 = add v1 3.i256;")
 
 end Fe.Sonatina.Stage3.Place.SccpAlias.Tests
