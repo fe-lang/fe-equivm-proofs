@@ -41,12 +41,12 @@ theorem slice3e_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
   exact ⟨hR.of_frame hm, hD.of_frame hm⟩
 
 /-- `slice3d_deploy_code` for the object `f.before (d.before (e.before (m.before (r.before h))))` just before
-    `constref_specialize`: a deployment by the init bytes that succeeds returns the runtime bytes as the code,
+    `constref_specialize`: a deployment by the init bytes that succeeds returns the runtime bytes followed by `K` bytes as the code,
     unless, under the call's real feed, that object's init section has a run that is `ub` or `exhausted`. -/
 theorem slice3e_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
     {d : Early.Head.Rec} {f : Early.Front.Rec} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
-    (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
+    (hp : s.placeCheck h' rr ri = true) {K : Nat} (hd : s.deployTail h' = some K)
     (he : S13.check h h' = true) (hpre : Pre.check r h = true)
     (hmem : Mem.check m (r.before h) = true) (hearly : Early.check e (m.before (r.before h)) = true)
     (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
@@ -55,7 +55,7 @@ theorem slice3e_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
     (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
-    code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
+    (∃ tail, code = s.code "runtime" ++ tail ∧ tail.size = K) ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       ((f.before (d.before (e.before (m.before (r.before h))))).Deploy args I (World.init σ A feed) .ub ∨
         (f.before (d.before (e.before (m.before (r.before h))))).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3d_deploy_code hv hc hp hd he hpre hmem hearly hhead hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩

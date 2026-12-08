@@ -13,21 +13,25 @@ statement of the chain:
   .runtime as &sym` in the object), `(off, size)` in its symbol table, lies in the init bytes,
   and the init bytes there are `s.code "runtime"` (`embedsRuntime_read`: any code that starts
   with the init bytes reads the runtime bytes there).
-- `HSection.deployReturns hs sym`: a syntactic check of H's init section: no function has an
-  `evm_return`, `evm_stop` or `evm_self_destruct` (`evm_revert_word` reverts, and is allowed), and
-  every `evm_return_code` ends its block as `v = sym_addr sym; v' = sym_size sym; evm_return_code v
-  v'`.  No statement ends the run with `stop` (`stepInst_noStop`): every EVM operation of H returns,
-  fails or diverges, a message call or creation included, whose callee's halt is the callee's own
-  (`evmH_noStop`).  `deploy_stop_data`: every run of H's init section that stops returns the code at
-  the symbol.
-- `slice1_deploy_runtime`: under `slice1_sound`'s hypotheses and `Sidecar.deployCheck` (both
-  checks), on every deployment the run of H's init section that the bytes agree with, if it
-  stops, returns `s.code "runtime"`; and `slice1_deploy_code`: a deployment by the init bytes
-  that succeeds returns `s.code "runtime"`, unless H's run is `ub` or `exhausted`.
+- `HSection.deployTail hs sym`: a syntactic check of H's init section, block by block (`HBlock.tailOf`):
+  no `evm_stop`, `evm_self_destruct` or `evm_return_word` (`evm_revert_word` reverts, and is
+  allowed); every `evm_return_code` ends its block as `v = sym_addr sym; v' = sym_size sym;
+  evm_return_code v v'` (the code at the symbol, `K = 0`); every `evm_return` ends its block as the
+  append of `DeployAppend.lean` (`HBlock.appends`: the code at the symbol followed by `K` bytes),
+  its variables of known values (`knownOk`); all agree on one `K`.  No statement ends the run with
+  `stop` (`stepInst_noStop`): every EVM operation of H returns, fails or diverges, a message call
+  or creation included, whose callee's halt is the callee's own (`evmH_noStop`).
+  `deploy_stop_data`: every run of H's init section that stops returns the code at the symbol
+  followed by `K` bytes (`StopsWithTail`).
+- `slice1_deploy_runtime`: under `slice1_sound`'s hypotheses and `Sidecar.deployTail` (both
+  checks, and the runtime bytes and `K` bytes under `2 ^ 256`), on every deployment the run of
+  H's init section that the bytes agree with, if it stops, returns `s.code "runtime"` followed
+  by `K` bytes; and `slice1_deploy_code`: a deployment by the init bytes that succeeds returns
+  `s.code "runtime"` followed by `K` bytes, unless H's run is `ub` or `exhausted`.
 
-Immutables are outside the deployment half: the model has none (`immutables := 0`), and a
-constructor that appends them returns more than the symbol's slice, which the check refuses.
-The runtime half, `RefinesOnH`, already speaks of any code that starts with the runtime bytes.
+A constructor with no immutable fields has `K = 0` (`tail_zero`); one with immutables appends
+their `K` bytes, which the runtime reads as code: `RefinesOnH` speaks of any code that starts
+with the runtime bytes.
 -/
 
 namespace Fe.Sonatina.Stage3.Place
@@ -109,17 +113,31 @@ def _root_.Fe.Sonatina.H.HBlock.returnsSym (b : HBlock) (sym : String) : Bool :=
     a == a' && l == l' && a != l && s₁ == sym && s₂ == sym
   | _, _ => false
 
-/-- Every function of the section: no `evm_return`, `evm_stop` or `evm_self_destruct`, and every
-    `evm_return_code` returns the code at `sym` (`HBlock.returnsSym`).  No statement needs a
-    condition: none ends the run with `stop` (`stepInst_noStop`). -/
-def _root_.Fe.Sonatina.H.HSection.deployReturns (hs : HSection) (sym : String) : Bool :=
-  hs.module.funcs.all fun f => f.blocks.all fun b =>
-    match b.term with
-    | .base t => t.noStop
-    | .returnCode .. => b.returnsSym sym
-    | .revertWord .. => true
-    | .returnWord .. => false
-    | .revertBareWord .. => true
+/-- How the block ends the run, as the deployment check reads it: `some none` for a block that never returns (a
+    jump, a branch, a return to the caller, a revert), `some (some K)` for one that returns the code at `sym` followed
+    by `K` bytes (`evm_return_code` of the symbol, `returnsSym`: `K = 0`; the append `appends`, its variables known in
+    `f` as the symbol's place, size and size plus `K`: `K`), `none` for one the check refuses. -/
+def _root_.Fe.Sonatina.H.HBlock.tailOf (b : HBlock) (syms : List (String × Nat × Nat)) (sym : String) (f : HFunc) :
+    Option (Option Nat) :=
+  match b.term with
+  | .base (.evmReturn ..) => match b.appends, syms.lookup sym with
+    | some (a, l, n, k), some (off, size) =>
+      if size + k < 2 ^ 256 && knownOk syms f [(a, off), (l, size), (n, size + k)] then some (some k) else none
+    | _, _ => none
+  | .base t => if t.noStop then some none else none
+  | .returnCode .. => if b.returnsSym sym then some (some 0) else none
+  | .revertWord .. | .revertBareWord .. => some none
+  | .returnWord .. => none
+
+/-- The number of bytes every returning block of the section appends to the code at `sym`, when the check accepts each
+    block (`HBlock.tailOf`) and they agree: `some 0` when none returns. -/
+def _root_.Fe.Sonatina.H.HSection.deployTail (hs : HSection) (sym : String) : Option Nat :=
+  let ts := hs.module.funcs.flatMap fun f => f.blocks.map (·.tailOf hs.symbols sym f)
+  if ts.all (·.isSome) then
+    match ts.filterMap id |>.filterMap id with
+    | [] => some 0
+    | k :: rest => if rest.all (· == k) then some k else none
+  else none
 
 theorem noStop_stuck {α : Type} : (stuck : FeM α).NoStop := by
   intro _ _ _ _ h; cases h
@@ -345,18 +363,38 @@ theorem execBody_symTail {P : HSection} {I : ExecutionEnv} {env env₂ : HEnv} {
   simp only [compare_eq_iff_eq, Ne.symm hne, ↓reduceIte]
   exact Std.TreeMap.getElem?_insert_self
 
-/-- The block's terminator as `deployReturns` checks it. -/
-theorem deployReturns_block {hs : HSection} {sym : String} (hd : hs.deployReturns sym = true)
-    {f : HFunc} (hf : f ∈ hs.module.funcs) {b : HBlock} (hb : b ∈ f.blocks) :
-    (match b.term with
-      | .base t => t.noStop
-      | .returnCode .. => b.returnsSym sym
-      | .revertWord .. => true
-      | .returnWord .. => false
-      | .revertBareWord .. => true) = true := by
-  unfold HSection.deployReturns at hd
-  simp only [List.all_eq_true] at hd
-  exact hd f hf b hb
+/-- Each block of a section `deployTail` accepts with `K` never returns, or returns the code at the symbol followed by
+    `K` bytes. -/
+theorem deployTail_block {hs : HSection} {sym : String} {K : Nat} (hd : hs.deployTail sym = some K) {f : HFunc}
+    (hf : f ∈ hs.module.funcs) {b : HBlock} (hb : b ∈ f.blocks) :
+    b.tailOf hs.symbols sym f = some none ∨ b.tailOf hs.symbols sym f = some (some K) := by
+  unfold HSection.deployTail at hd
+  dsimp only at hd
+  split at hd
+  · next hall =>
+    have hmem : b.tailOf hs.symbols sym f ∈ hs.module.funcs.flatMap fun f => f.blocks.map (·.tailOf hs.symbols sym f) :=
+      List.mem_flatMap.mpr ⟨f, hf, List.mem_map.mpr ⟨b, hb, rfl⟩⟩
+    obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp hall _ hmem)
+    rw [ht]
+    cases t with
+    | none => exact .inl rfl
+    | some k =>
+      right
+      have hk : k ∈ ((hs.module.funcs.flatMap fun f => f.blocks.map (·.tailOf hs.symbols sym f)).filterMap id).filterMap
+          id :=
+        List.mem_filterMap.mpr ⟨some k, List.mem_filterMap.mpr ⟨_, ht ▸ hmem, rfl⟩, rfl⟩
+      split at hd
+      · next he => rw [he] at hk; cases hk
+      · next k₀ rest he =>
+        split at hd
+        · next hr =>
+          cases hd
+          rw [he] at hk
+          rcases List.mem_cons.mp hk with rfl | hk
+          · rfl
+          · exact congrArg _ (congrArg _ (beq_iff_eq.mp (List.all_eq_true.mp hr k hk)))
+        · cases hd
+  · cases hd
 
 /-- A block `returnsSym` accepts. -/
 theorem returnsSym_spec {b : HBlock} {sym : String} (h : b.returnsSym sym = true) :
@@ -372,30 +410,38 @@ theorem returnsSym_spec {b : HBlock} {sym : String} (h : b.returnsSym sym = true
     simp
   · cases h
 
-/-- A run that ends the call successfully, by returning or stopping, does so with data `R`. -/
-def StopsWith (R : ByteArray) (o : Outcome) : Prop :=
-  ∀ d w, o = .ends (.ok (d, w)) ∨ o = .ends (.error (.stop d w)) → d = R
+/-- A run that ends the call successfully, by returning or stopping, does so with `R` followed by `k` bytes. -/
+def StopsWithTail (R : ByteArray) (k : Nat) (o : Outcome) : Prop :=
+  ∀ d w, o = .ends (.ok (d, w)) ∨ o = .ends (.error (.stop d w)) → ∃ tail, d = R ++ tail ∧ tail.size = k
 
-/-- A run of statements that halts stops with `R`, if it stops. -/
-def _root_.Fe.Sonatina.H.BOut.stops (R : ByteArray) : BOut → Prop
-  | .halt o => StopsWith R o
+/-- A code that is `R` followed by no bytes is `R`. -/
+theorem tail_zero {code R : ByteArray} (h : ∃ tail, code = R ++ tail ∧ tail.size = 0) : code = R := by
+  obtain ⟨tail, rfl, ht⟩ := h
+  obtain rfl : tail = ByteArray.empty := ByteArray.ext (Array.eq_empty_of_size_eq_zero ht)
+  exact ByteArray.append_empty
+
+/-- A run of statements that halts stops with `R` followed by `k` bytes, if it stops. -/
+def _root_.Fe.Sonatina.H.BOut.stops (R : ByteArray) (k : Nat) : BOut → Prop
+  | .halt o => StopsWithTail R k o
   | .cont .. => True
 
-/-- A run of a function that halts stops with `R`, if it stops. -/
-def _root_.Fe.Sonatina.H.FOut.stops (R : ByteArray) : FOut → Prop
-  | .halt o => StopsWith R o
+/-- A run of a function that halts stops with `R` followed by `k` bytes, if it stops. -/
+def _root_.Fe.Sonatina.H.FOut.stops (R : ByteArray) (k : Nat) : FOut → Prop
+  | .halt o => StopsWithTail R k o
   | .ret .. => True
 
-/-- Every run of a function of a section `deployReturns` accepts that stops returns the code at
-    the symbol. -/
-theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size : Nat}
-    (hd : P.deployReturns sym = true) (hsym : P.symbols.lookup sym = some (off, size))
+/-- Every run of a function of a section that `deployTail` accepts with `K` that stops returns the code at the symbol
+    followed by `K` bytes.  Along the run of each function, its variables of known values hold them (`EnvKnown`), which
+    the append needs at its block (`appends_stop`). -/
+theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size K : Nat}
+    (hd : P.deployTail sym = some K) (hsym : P.symbols.lookup sym = some (off, size))
     {name : String} {args : List H.Val} {st : H.State} {o : FOut}
-    (h : ExecFunc P I name args st o) : o.stops (I.code.readWithPadding off size) :=
+    (h : ExecFunc P I name args st o) : o.stops (I.code.readWithPadding off size) K :=
   ExecFunc.rec
-    (motive_1 := fun _ _ _ o _ => o.stops (I.code.readWithPadding off size))
-    (motive_2 := fun f _ _ _ _ o _ => f ∈ P.module.funcs → o.stops (I.code.readWithPadding off size))
-    (motive_3 := fun _ _ _ o _ => o.stops (I.code.readWithPadding off size))
+    (motive_1 := fun _ _ _ o _ => o.stops (I.code.readWithPadding off size) K)
+    (motive_2 := fun f env _ _ _ o _ => f ∈ P.module.funcs →
+      (∀ ks, knownOk P.symbols f ks = true → EnvKnown ks env) → o.stops (I.code.readWithPadding off size) K)
+    (motive_3 := fun _ _ _ o _ => o.stops (I.code.readWithPadding off size) K)
     (nil := trivial)
     (step := fun _ _ _ ih => ih)
     (exit := fun hi d w he => by
@@ -408,57 +454,104 @@ theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size : 
     (exhausted := fun _ _ _ _ d w he => by rcases he with he | he <;> cases he)
     (call := fun _ _ _ _ _ _ ih => ih)
     (callHalt := fun _ _ _ ih => ih)
-    (goto := fun _ _ _ _ _ _ ih hf => ih hf)
-    (ret := fun _ _ _ _ _ _ => trivial)
-    (halt := fun hb _ hbody ht _ hf d w he => by
-      have hterm := deployReturns_block hd hf (List.mem_of_find?_eq_some hb)
-      split at hterm
-      · next t heq =>
-        rw [heq] at ht
-        rcases he with rfl | rfl
-        · exact absurd ht stepTerm_not_ok
-        · exact absurd ht (stepTerm_noStop hterm)
-      · obtain ⟨a, l, ta, tl, pre, hrc, hne, hbd⟩ := returnsSym_spec hterm
-        rw [hbd] at hbody
-        obtain ⟨ha, hl⟩ := execBody_symTail hsym hne hbody
-        rw [hrc] at ht
-        simp only [stepTerm, evalOp, ha, hl, H.Val.isScalar, Bool.and_self, if_true, TRes.halt.injEq] at ht
-        rcases he with rfl | rfl
-        · simp at ht
-        · simp only [Outcome.ends.injEq, Except.error.injEq, Exit.stop.injEq] at ht
-          rw [← ht.1]
-          rfl
+    (goto := fun hb he hbody _ _ _ ih hf hk => ih hf fun ks hok =>
+      EnvKnown.body hok (List.mem_of_find?_eq_some hb) (fun _ hs => hs) hbody
+        (EnvKnown.enter hok (List.mem_of_find?_eq_some hb) he (hk ks hok)))
+    (ret := fun _ _ _ _ _ _ _ => trivial)
+    (halt := fun {f} {env} {env₁} {env₂} {prev} {id} {st} {st₂} {b} {o} hb he hbody ht _ hf hk d w hout => by
+      have hbm := List.mem_of_find?_eq_some hb
+      have htail := deployTail_block hd hf hbm
+      unfold HBlock.tailOf at htail
+      split at htail
+      · next a l heq =>
+        split at htail
+        · next a' l' n k off' size' hap hl =>
+          rw [hsym, Option.some.injEq, Prod.mk.injEq] at hl
+          obtain ⟨rfl, rfl⟩ := hl
+          split at htail
+          · next hc =>
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+            have hk' : k = K := by
+              rcases htail with h | h <;> simp at h
+              exact h
+            subst hk'
+            rcases hout with rfl | rfl
+            · rw [heq] at ht; exact absurd ht stepTerm_not_ok
+            · exact appends_stop hc.2 hbm hap (by simp) (by simp) (by simp) hc.1
+                (EnvKnown.enter hc.2 hbm he (hk _ hc.2)) hbody ht
+          · rcases htail with h | h <;> cases h
+        · rcases htail with h | h <;> cases h
+      · next t hne heq =>
+        split at htail
+        · next hn =>
+          rcases hout with rfl | rfl
+          · rw [heq] at ht; exact absurd ht stepTerm_not_ok
+          · rw [heq] at ht; exact absurd ht (stepTerm_noStop hn)
+        · rcases htail with h | h <;> cases h
+      · next o' l' heq =>
+        split at htail
+        · next hr =>
+          have hk' : 0 = K := by
+            rcases htail with h | h <;> simp at h
+            exact h
+          subst hk'
+          obtain ⟨a, l, ta, tl, pre, hrc, hne, hbd⟩ := returnsSym_spec hr
+          rw [hbd] at hbody
+          obtain ⟨ha, hl⟩ := execBody_symTail hsym hne hbody
+          rw [hrc] at ht
+          simp only [stepTerm, evalOp, ha, hl, H.Val.isScalar, Bool.and_self, ite_true, TRes.halt.injEq] at ht
+          rcases hout with rfl | rfl
+          · simp at ht
+          · simp only [Outcome.ends.injEq, Except.error.injEq, Exit.stop.injEq] at ht
+            exact ⟨.empty, by rw [← ht.1, ByteArray.append_empty]; rfl, rfl⟩
+        · rcases htail with h | h <;> cases h
       · next a b heq =>
         rw [heq] at ht
-        rcases he with rfl | rfl
+        rcases hout with rfl | rfl
         · exact absurd ht stepTerm_revertWord.1
         · exact absurd ht stepTerm_revertWord.2
-      · cases hterm
       · next a heq =>
         rw [heq] at ht
-        rcases he with rfl | rfl
+        rcases hout with rfl | rfl
         · exact absurd ht stepTerm_revertBareWord.1
-        · exact absurd ht stepTerm_revertBareWord.2)
-    (bodyHalt := fun _ _ _ ih _ => ih)
-    (mk := fun hf _ _ _ ih => ih (List.mem_of_find?_eq_some hf))
+        · exact absurd ht stepTerm_revertBareWord.2
+      · rcases htail with h | h <;> cases h)
+    (bodyHalt := fun _ _ _ ih _ _ => ih)
+    (mk := fun hf _ hp _ ih => ih (List.mem_of_find?_eq_some hf) fun _ hok => EnvKnown.entry hok hp)
     h
 
-/-- Every run of H's init section that `deployReturns` accepts and that stops returns the code
-    at the symbol. -/
-theorem deploy_stop_data {h : H.Object} {sym : String} {off size : Nat}
-    (hd : h.init.deployReturns sym = true) (hsym : h.init.symbols.lookup sym = some (off, size))
+/-- Every run of H's init section that `deployTail` accepts with `K` and that stops returns the code at the symbol
+    followed by `K` bytes. -/
+theorem deploy_stop_data {h : H.Object} {sym : String} {off size K : Nat}
+    (hd : h.init.deployTail sym = some K) (hsym : h.init.symbols.lookup sym = some (off, size))
     {args : ByteArray} {I : ExecutionEnv} {w : World} {out : Outcome}
-    (hr : h.Deploy args I w out) : StopsWith (I.code.readWithPadding off size) out :=
+    (hr : h.Deploy args I w out) : StopsWithTail (I.code.readWithPadding off size) K out :=
   func_stops hd hsym hr
 
 /-! ## Slice 1 with the deployed code -/
 
-/-- The init bytes embed the runtime bytes at the runtime section's symbol (`embedsRuntime`),
-    and H's init section returns the code there (`deployReturns`). -/
-def _root_.Fe.Sonatina.Sidecar.deployCheck (s : Sidecar) (h : H.Object) : Bool :=
-  s.embedsRuntime && match s.runtimeSym with
-    | some sym => h.init.deployReturns sym
-    | none => false
+/-- The init bytes embed the runtime bytes at the runtime section's symbol (`embedsRuntime`), H's init section returns
+    the code there followed by `K` bytes (`HSection.deployTail`), and the runtime bytes and `K` bytes are fewer than
+    `2 ^ 256`: `some K`. -/
+def _root_.Fe.Sonatina.Sidecar.deployTail (s : Sidecar) (h : H.Object) : Option Nat :=
+  if s.embedsRuntime then
+    (s.runtimeSym.bind h.init.deployTail).filter fun K => decide ((s.code "runtime").size + K < 2 ^ 256)
+  else none
+
+theorem _root_.Fe.Sonatina.Sidecar.deployTail_embeds {s : Sidecar} {h : H.Object} {K : Nat}
+    (hd : s.deployTail h = some K) : s.embedsRuntime = true := by
+  unfold Sidecar.deployTail at hd
+  split at hd
+  · next he => exact he
+  · cases hd
+
+theorem _root_.Fe.Sonatina.Sidecar.deployTail_size {s : Sidecar} {h : H.Object} {K : Nat}
+    (hd : s.deployTail h = some K) : (s.code "runtime").size + K < 2 ^ 256 := by
+  unfold Sidecar.deployTail at hd
+  split at hd
+  · obtain ⟨-, hK⟩ := Option.filter_eq_some_iff.mp hd
+    simpa using hK
+  · cases hd
 
 /-- The section that `placeSec` accepts has H's section's symbols. -/
 theorem placeSec_symbols {t : Sidecar} {hs : HSection} {name : String} {rec : Record}
@@ -485,41 +578,44 @@ theorem asLowered_symbols (s : Sidecar) (n : String) :
   simp only [Function.comp]
   split <;> split <;> rfl
 
-/-- With `placeCheck` and `deployCheck`, every run of H's init section on code that starts with
-    the init bytes that returns or stops does so with the runtime bytes. -/
+/-- With `placeCheck` and `deployTail`, every run of H's init section on code that starts with the init bytes that
+    returns or stops does so with the runtime bytes followed by `K` bytes. -/
 theorem deploy_runtime {s : Sidecar} {h : H.Object} {rr ri : Record}
-    (hp : s.placeCheck h rr ri = true) (hd : s.deployCheck h = true) {args : ByteArray}
+    (hp : s.placeCheck h rr ri = true) {K : Nat} (hd : s.deployTail h = some K) {args : ByteArray}
     {I : ExecutionEnv} {w : World} {out : Outcome} (hI : I.code = s.code "init" ++ args)
-    (hr : h.Deploy args I w out) : StopsWith (s.code "runtime") out := by
-  simp only [Sidecar.deployCheck, Bool.and_eq_true] at hd
-  obtain ⟨off, size, hat, hread⟩ := embedsRuntime_read hd.1
-  unfold Sidecar.runtimeAt at hat
-  cases hsym : s.runtimeSym with
-  | none => rw [hsym] at hat; cases hat
-  | some sym =>
-    rw [hsym] at hat hd
-    simp only [Option.bind_some] at hat
-    simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp
-    have hsy := placeSec_symbols hp.1.2
-    rw [asLowered_symbols] at hsy
-    rw [hsy, Option.getD_some] at hat
-    have := deploy_stop_data hd.2 hat hr
-    rwa [hI, hread] at this
+    (hr : h.Deploy args I w out) : StopsWithTail (s.code "runtime") K out := by
+  unfold Sidecar.deployTail at hd
+  split at hd
+  · next he =>
+    obtain ⟨hd, -⟩ := Option.filter_eq_some_iff.mp hd
+    obtain ⟨off, size, hat, hread⟩ := embedsRuntime_read he
+    unfold Sidecar.runtimeAt at hat
+    cases hsym : s.runtimeSym with
+    | none => rw [hsym] at hd; cases hd
+    | some sym =>
+      rw [hsym] at hat hd
+      simp only [Option.bind_some] at hat hd
+      simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp
+      have hsy := placeSec_symbols hp.1.2
+      rw [asLowered_symbols] at hsy
+      rw [hsy, Option.getD_some] at hat
+      have := deploy_stop_data hd hat hr
+      rwa [hI, hread] at this
+  · cases hd
 
-/-- Slice 1 with the deployed code: under `slice1_sound`'s hypotheses and `deployCheck`, the
-    runtime bytes refine the handover object, and on every deployment by the init bytes, the
-    bytes run out of gas or of stack, or, under the call's real feed, some run of H's init
-    section is `ub` or `exhausted` or ends as the bytes do, and returns or stops, if it does, with
-    the runtime bytes. -/
+/-- Slice 1 with the deployed code: under `slice1_sound`'s hypotheses and `deployTail`, the runtime bytes refine the
+    handover object, and on every deployment by the init bytes, the bytes run out of gas or of stack, or, under the
+    call's real feed, some run of H's init section is `ub` or `exhausted` or ends as the bytes do, and returns or stops,
+    if it does, with the runtime bytes followed by `K` bytes. -/
 theorem slice1_deploy_runtime {s : Sidecar} {h : H.Object} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
-    (hp : s.placeCheck h rr ri = true) (hd : s.deployCheck h = true) :
+    (hp : s.placeCheck h rr ri = true) {K : Nat} (hd : s.deployTail h = some K) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
       ∀ σ σ₀ g A I args, I.code = s.code "init" ++ args → OwnerExists σ I → I.perm = true →
         CalldataFits I →
         Exhausted (Ξ σ σ₀ g A I) ∨
           ∃ feed, RealFeed σ σ₀ g A I feed ∧ ∃ out, h.Deploy args I (World.init σ A feed) out ∧
-            StopsWith (s.code "runtime") out ∧
+            StopsWithTail (s.code "runtime") K out ∧
             (out = .ub ∨ out = .exhausted ∨
               ∃ r, out = .ends r ∧ Agrees .P1 (Ξ σ σ₀ g A I) (some r)) := by
   obtain ⟨hR, hD⟩ := slice1_sound hv hc hp
@@ -528,16 +624,16 @@ theorem slice1_deploy_runtime {s : Sidecar} {h : H.Object} {rr ri : Record}
   · exact .inl hx
   · exact .inr ⟨feed, hreal, out, hout, deploy_runtime hp hd hI hout, hag⟩
 
-/-- A deployment by the init bytes that succeeds returns the runtime bytes as the code, unless,
+/-- A deployment by the init bytes that succeeds returns the runtime bytes followed by `K` bytes as the code, unless,
     under the call's real feed, H's init section has a run that is `ub` or `exhausted`. -/
 theorem slice1_deploy_code {s : Sidecar} {h : H.Object} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
-    (hp : s.placeCheck h rr ri = true) (hd : s.deployCheck h = true)
+    (hp : s.placeCheck h rr ri = true) {K : Nat} (hd : s.deployTail h = some K)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
     (hcf : CalldataFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
-    code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
+    (∃ tail, code = s.code "runtime" ++ tail ∧ tail.size = K) ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       (h.Deploy args I (World.init σ A feed) .ub ∨
         h.Deploy args I (World.init σ A feed) .exhausted) := by
   rcases (slice1_deploy_runtime hv hc hp hd).2 σ σ₀ g A I args hI ho hperm hcf with

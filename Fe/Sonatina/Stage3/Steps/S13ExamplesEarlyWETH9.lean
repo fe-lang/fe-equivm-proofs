@@ -66,9 +66,10 @@ theorem WETH9.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {A : S
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3c_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.check _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.deployCheck WETH9.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.deployTail WETH9.s13_check_h
     WETH9.pre_check WETH9.mem_check WETH9.early_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just after `evm_legalize` at its symbol

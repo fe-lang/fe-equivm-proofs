@@ -15,7 +15,7 @@ import Fe.Sonatina.Stage3.Steps.O1Examples.FeERC20.DeployCheck
 /-!
 # FeERC20 at `-O1`: a deployment deploys the runtime bytes (`slice3f_deploy_code`)
 
-With `Sidecar.deployCheck` decided by the kernel (`DeployCheck.lean`) and the ten hypotheses of `slice3f_sound`.
+With `Sidecar.deployTail` decided by the kernel (`DeployCheck.lean`) and the ten hypotheses of `slice3f_sound`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.O1Examples
@@ -36,6 +36,7 @@ theorem FeERC20.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : Su
         (Object.ofModule FeERC20.ir.module FeERC20.ir.initEntry FeERC20.ir.runtimeEntry (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).init.symbols (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))).runtime.symbols).Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← FeERC20.code_init] at hI
   rw [← FeERC20.code_runtime]
-  exact slice3f_deploy_code FeERC20.validate FeERC20.check FeERC20.placeCheck FeERC20.deployCheck FeERC20.s13_check_h FeERC20.pre_check FeERC20.mem_check FeERC20.early_check FeERC20.head_check FeERC20.front_check FeERC20.select_check hI ho hperm hcf hcs hx
+  refine Or.imp_left tail_zero ?_
+  exact slice3f_deploy_code FeERC20.validate FeERC20.check FeERC20.placeCheck FeERC20.deployTail FeERC20.s13_check_h FeERC20.pre_check FeERC20.mem_check FeERC20.early_check FeERC20.head_check FeERC20.front_check FeERC20.select_check hI ho hperm hcf hcs hx
 
 end Fe.Sonatina.Stage3.Place.O1Examples

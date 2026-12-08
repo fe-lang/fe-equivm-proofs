@@ -84,7 +84,7 @@ theorem Probe.refines_bin : RefinesOnH .P1 Probe.runtimeBin Probe.h CalldataFits
     RefinesDeployH .P1 Probe.initBin Probe.h (fun _ => True) CalldataFits := by
   rw [← Probe.code_runtime, ← Probe.code_init]; exact Probe.refines
 
-theorem Probe.deployCheck : Probe.s.deployCheck Probe.h = true := by decide +kernel
+theorem Probe.deployTail : Probe.s.deployTail Probe.h = some 0 := by decide +kernel
 
 /-- A deployment by Probe's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -98,7 +98,8 @@ theorem Probe.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {
         Probe.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← Probe.code_init] at hI
   rw [← Probe.code_runtime]
-  exact slice1_deploy_code Probe.validate Probe.check Probe.placeCheck Probe.deployCheck hI ho
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code Probe.validate Probe.check Probe.placeCheck Probe.deployTail hI ho
     hperm hcf hx
 
 /-! ## MultiToken
@@ -168,7 +169,7 @@ theorem MultiToken.refines_bin : RefinesOnH .P1 MultiToken.runtimeBin MultiToken
     RefinesDeployH .P1 MultiToken.initBin MultiToken.h (fun _ => True) CalldataFits := by
   rw [← MultiToken.code_runtime, ← MultiToken.code_init]; exact MultiToken.refines
 
-theorem MultiToken.deployCheck : MultiToken.s.deployCheck MultiToken.h = true := by decide +kernel
+theorem MultiToken.deployTail : MultiToken.s.deployTail MultiToken.h = some 0 := by decide +kernel
 
 /-- A deployment by MultiToken's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -182,7 +183,8 @@ theorem MultiToken.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substa
         MultiToken.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← MultiToken.code_init] at hI
   rw [← MultiToken.code_runtime]
-  exact slice1_deploy_code MultiToken.validate MultiToken.check MultiToken.placeCheck MultiToken.deployCheck hI ho
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code MultiToken.validate MultiToken.check MultiToken.placeCheck MultiToken.deployTail hI ho
     hperm hcf hx
 
 end Fe.Sonatina.Stage3.Place.ExamplesSpill
