@@ -1,21 +1,32 @@
 import Fe.Sonatina.Cfg.HopSim
+import Fe.Sonatina.Cfg.EnvFacts
+import Fe.Sonatina.Cfg.CollapseSim
 import Fe.Sonatina.Stage3.Steps.BranchPruneConst
 
 /-!
-# The branches a threaded hop decides (`s4/passes/DESIGN-CFG.md` §3.3, tip T4)
+# The branches a threaded hop decides (`s4/passes/DESIGN-CFG.md` §3.3, tips T4 and T5)
 
 `jump_thread` moves a slot of a predecessor `P` past a block `B` whose branch `P` knows: the copies of `B`'s statements at the end
 of `P` fold to the condition's value, or the condition is compared with zero in a way that is always false, or `P`'s own branch is
-on the condition.  `hopKb` is the knowledge `Cfg.Hop.checkFunc` decides those branches by:
+on the condition, or `P` makes the enum value whose tag the condition reads, or the edges into `P` branch on the condition.
+`hopKb` is the knowledge `Cfg.Hop.checkFunc` decides those branches by:
 
 - an immediate is its word;
 - a copy of the output block (`poolConsts`) whose operands are immediates or earlier such copies folds to a constant (`foldK`,
   `ImmFold.foldOf`, and a comparison of a value with itself, `selfOf`), or is `gt 0 x` or `lt x 0` (false whatever `x` is);
-- on the slot the output block's `br` on `r` takes, `r` is not zero (the first slot) or zero (the second).
+- on the slot the output block's `br` on `r` takes, `r` is not zero (the first slot) or zero (the second);
+- a copy `y = enum.tag x` or `y = enum.is_variant x #j` (`variantOf`), where the block's statements bind `x` last by
+  `x = enum.make @E #k …` (`variants`): `y` is `k`, or whether `j = k`;
+- `r` at the block `X` (`edgePin`): `X` is not the entry, its phis and statements do not bind `r`, every declaration of `r` is of
+  an integer type narrower than a word (no pointer fits it, so its word does not depend on the state), and every block that
+  goes to `X` ends in `br r X z` with `z ≠ X` (then `r` is not zero), or every one in `br r n X` with `n ≠ X` (then zero).
 
 `hopKb_ok`: the knowledge is sound (`KbOk`): each copy ran in the state the block ends in, and its results are the names it binds
 (`CopiesOk`), so a copy that folds binds its constant; the slot the output block takes is the one its branch's word selects
-(`TakesSlot`).  It reads neither the output function nor the run that reached the block.
+(`TakesSlot`).  The variants hold where the block's statements end (`variants_holds`, along their run), and a copy reads them
+there.  The run that reached the block (`OutReach`) ended with a block that went to `X`, so on the side of its `br` the edge pin
+names; `r` holds an integer along the run (`reaches_intAt`, from `bindVals`, which binds only values that fit), and the same one
+at the end of `X`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.HopDecide
@@ -46,10 +57,55 @@ def pinOf (t' : HTerm) (i y : Nat) : Option Fact :=
   | .base (.br (.var r) _ _) => if r == y then some (if i == 0 then .nonzero else .word 0) else none
   | _ => none
 
-/-- The knowledge of `jump_thread`'s branches: immediates, the constants of the copies, the output block's own branch. -/
-def hopKb : KB := fun _ _ pool t' i o => match o with
+/-- The variant `s` makes: `x = enum.make @E #k …`. -/
+def makeOf (s : HStmt) : List (Nat × Nat) :=
+  match s.inst, s.dsts with
+  | .enumMake _ k _, [(x, _)] => [(x, k)]
+  | _, _ => []
+
+/-- The variants of the enum values a block's statements make, at the block's end: each statement drops the names it binds,
+    then adds the one it makes. -/
+def variants (body : List HStmt) : List (Nat × Nat) :=
+  body.foldl (fun M s => makeOf s ++ M.filter fun e => !(s.dsts.map (·.1)).contains e.1) []
+
+/-- The word of `y` a copy `y = enum.tag x` or `y = enum.is_variant x #j` gives, `x` of a variant `M` lists. -/
+def variantOf (M : List (Nat × Nat)) (y : Nat) (s : HStmt) : Option Nat :=
+  match s.inst, s.dsts with
+  | .enumTag (.var x), [(y', _)] => if y' == y then (M.find? (·.1 == x)).map (·.2) else none
+  | .enumIsVariant (.var x) j, [(y', _)] =>
+    if y' == y then (M.find? (·.1 == x)).map fun e => if e.2 == j then 1 else 0 else none
+  | _, _ => none
+
+/-- `t` is `br r X z` with `z ≠ X` (`nz`), or `br r n X` with `n ≠ X` (not `nz`). -/
+def brOn (r X : Nat) (nz : Bool) : HTerm → Bool
+  | .base (.br (.var r') a b) => r' == r && if nz then a == X && b != X else b == X && a != X
+  | _ => false
+
+/-- An integer type narrower than a word: no pointer fits it (`Val.fitsIn`). -/
+def narrow : Ty → Bool
+  | .int n => n != 256
+  | _ => false
+
+/-- What the edges into the block `X` of `f'` say of `r`: `X` is not the entry, its phis and statements do not bind `r`, every
+    declaration of `r` is of a narrow integer type, and every block that goes to `X` branches on `r` to `X` on the same side
+    only. -/
+def edgePin (f' : HFunc) (X r : Nat) : Option Fact :=
+  match f'.blocks.head?, f'.block? X with
+  | some e, some blk =>
+    if e.id != X && blk.phis.all (·.dst != r) && (blk.body.flatMap (·.dsts)).all (·.1 != r) &&
+        (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) then
+      let ts := (f'.blocks.filter fun b => b.term.succs.contains X).map (·.term)
+      if ts.all (brOn r X true) then some .nonzero
+      else if ts.all (brOn r X false) then some (.word 0) else none
+    else none
+  | _, _ => none
+
+/-- The knowledge of `jump_thread`'s branches: immediates, the constants of the copies, the output block's own branch, the
+    variants of the enum values the block makes, the edges into the block. -/
+def hopKb : KB := fun f' b pool t' i o => match o with
   | .imm _ n => some (.word n)
-  | .var y => (pinOf t' i y).or (((poolConsts pool).find? (·.1 == y)).map fun e => .word e.2.2)
+  | .var y => (pinOf t' i y).or <| (((poolConsts pool).find? (·.1 == y)).map fun e => .word e.2.2).or <|
+      (((f'.block? b).bind fun blk => pool.findSome? (variantOf (variants blk.body) y)).map .word).or (edgePin f' b y)
 
 /-! ## Soundness -/
 
@@ -120,8 +176,268 @@ theorem poolConsts_holds {cx : H.Ctx} {I : ExecutionEnv} {env' : HEnv} {st : H.S
       exact knownOf_holds hK hp hs (by simpa using he)
     · exact hK e he
 
+/-! ### The variants of the enum values a block makes -/
+
+/-- The value of each name `M` lists is an enum value of the variant it lists. -/
+def VariantsHold (M : List (Nat × Nat)) (env : HEnv) : Prop :=
+  ∀ e ∈ M, ∃ bits fs, env[e.1]? = some (.agg [.int bits e.2, .agg fs])
+
+/-- A statement that gives values binds the variant it makes. -/
+theorem makeOf_holds {cx : H.Ctx} {I : ExecutionEnv} {env₀ env₁ : HEnv} {st₀ st₁ : H.State} {s : HStmt}
+    {vs : List H.Val} (hs : HStep cx I env₀ st₀ s (.ok vs st₁)) (hbv : H.bindVals cx.structs env₀ s.dsts vs = some env₁) :
+    VariantsHold (makeOf s) env₁ := by
+  intro e he
+  unfold makeOf at he
+  split at he
+  · next n k args x ty hi hd =>
+    simp only [List.mem_singleton] at he
+    subst he
+    cases hs with
+    | ok h =>
+      rw [hi] at h
+      simp only [H.stepInst] at h
+      split at h
+      · next vals _ =>
+        split at h
+        · next tb _ =>
+          split at h
+          · simp only [H.IRes.ok.injEq] at h
+            obtain ⟨rfl, -⟩ := h
+            rw [hd] at hbv
+            rw [RangeH.bindVals_single_env hbv]
+            exact ⟨tb, vals, by simp⟩
+          · cases h
+        · cases h
+      · cases h
+    | alloca h => rw [hi] at h; cases h
+    | objAlloc h => rw [hi] at h; cases h
+    | malloc h => rw [hi] at h; cases h
+  · simp at he
+
+/-- The variants `variants` lists hold at the end of the block's statements. -/
+theorem variants_holds {cx : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang cx I)} {env env' : (HLang cx I).Env}
+    {ss : List HStmt} {st st' : (HLang cx I).St} (h : ExecBodyO (HLang cx I) C' env ss st (.cont env' st')) :
+    ∀ M, VariantsHold M env →
+      VariantsHold (ss.foldl (fun M s => makeOf s ++ M.filter fun e => !(s.dsts.map (·.1)).contains e.1) M) env' := by
+  generalize hbo : (Cfg.BOut.cont env' st' : (HLang cx I).BO) = bo at h
+  induction h with
+  | nil => intro M hM; cases hbo; exact hM
+  | @step env₀ env₁ s rest st₀ st₁ vs o hs hbv hr ih =>
+    intro M hM
+    rw [List.foldl_cons]
+    refine ih hbo _ fun e he => ?_
+    rcases List.mem_append.mp he with he | he
+    · exact makeOf_holds hs hbv e he
+    · obtain ⟨he, hn⟩ := List.mem_filter.mp he
+      rw [(DefinedH.bindVals_get hbv).1 e.1 (by show e.1 ∉ s.dsts.map (·.1); simpa using hn)]
+      exact hM e he
+  | halt => cases hbo
+  | @call env₀ env₁ s rest st₀ st₁ g as vs rs o hs ha hc hbv hr ih =>
+    intro M hM
+    rw [List.foldl_cons]
+    refine ih hbo _ fun e he => ?_
+    rcases List.mem_append.mp he with he | he
+    · simp [makeOf, hSyn_call.mp hs] at he
+    · obtain ⟨he, hn⟩ := List.mem_filter.mp he
+      rw [(DefinedH.bindVals_get hbv).1 e.1 (by show e.1 ∉ s.dsts.map (·.1); simpa using hn)]
+      exact hM e he
+  | callHalt => cases hbo
+
+/-- A copy `y = enum.tag x` or `y = enum.is_variant x #j`, `x` of a variant `M` lists, binds the integer `variantOf` gives. -/
+theorem variantOf_holds {cx : H.Ctx} {I : ExecutionEnv} {env' : HEnv} {st : H.State} {M : List (Nat × Nat)}
+    (hM : VariantsHold M env') {s : HStmt} (hc : CopyOk cx I env' st s) {y n : Nat} (h : variantOf M y s = some n) :
+    ∃ b, env'[y]? = some (.int b n) := by
+  obtain ⟨vs, hs, hfa, -⟩ := hc
+  unfold variantOf at h
+  split at h
+  · next x y' ty hi hd =>
+    by_cases hy : y' = y
+    · subst hy
+      simp only [beq_self_eq_true, ite_true] at h
+      obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp h
+      have hex : e.1 = x := by simpa using List.find?_some he
+      obtain ⟨bits, fs, hv⟩ := hM e (List.mem_of_find?_eq_some he)
+      rw [hex] at hv
+      obtain ⟨vs', hr, h'⟩ := hstep_pure (by rw [hi]; rfl) hs
+      cases hr
+      rw [hi] at h'
+      simp [H.stepInst, H.evalOp, hv, H.Val.enumParts] at h'
+      subst h'
+      rw [hd] at hfa
+      cases hfa with
+      | cons h₁ _ => exact ⟨bits, h₁⟩
+    · simp [hy] at h
+  · next x j y' ty hi hd =>
+    by_cases hy : y' = y
+    · subst hy
+      simp only [beq_self_eq_true, ite_true] at h
+      obtain ⟨e, he, rfl⟩ := Option.map_eq_some_iff.mp h
+      have hex : e.1 = x := by simpa using List.find?_some he
+      obtain ⟨bits, fs, hv⟩ := hM e (List.mem_of_find?_eq_some he)
+      rw [hex] at hv
+      obtain ⟨vs', hr, h'⟩ := hstep_pure (by rw [hi]; rfl) hs
+      cases hr
+      rw [hi] at h'
+      simp [H.stepInst, H.evalOp, hv, H.Val.enumParts] at h'
+      subst h'
+      rw [hd] at hfa
+      cases hfa with
+      | cons h₁ _ => exact ⟨1, by simpa using h₁⟩
+    · simp [hy] at h
+  · cases h
+
+/-! ### The edges into a block -/
+
+/-- `r` holds an integer where it is bound. -/
+def IntAt (r : Nat) (env : HEnv) : Prop := ∀ v, env[r]? = some v → ∃ b n, v = .int b n
+
+/-- A value of a narrow integer type is an integer. -/
+theorem fits_narrow {structs : List (String × List Ty)} {v : H.Val} {ty : Ty} (hf : v.fitsIn structs ty = true)
+    (hn : narrow ty = true) : ∃ b n, v = .int b n := by
+  cases ty <;> simp only [narrow, bne_iff_ne, ne_eq, Bool.false_eq_true] at hn
+  rename_i w
+  cases v with
+  | int b n => exact ⟨b, n, rfl⟩
+  | ptr _ o => simp [H.Val.fitsIn, hn] at hf
+  | agg fs =>
+    rw [H.Val.fitsIn_agg_of_ne_enum (by intro _ h; cases h)] at hf
+    simp [Ty.fieldTys] at hf
+  | cref => simp [H.Val.fitsIn] at hf
+
+/-- Binding declared names keeps `IntAt` of a name every declaration of which is narrow. -/
+theorem intAt_bind {f' : HFunc} {r : Nat} (hd : (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) = true)
+    {structs : List (String × List Ty)} {env env₁ : HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
+    (hds : ∀ d ∈ ds, d ∈ Cfg.declsOf f') (h : IntAt r env) (hb : H.bindVals structs env ds vs = some env₁) :
+    IntAt r env₁ := by
+  intro v hv
+  unfold H.bindVals at hb
+  split at hb
+  · next hc =>
+    cases hb
+    rcases Cfg.foldl_insert_get _ _ r v hv with ⟨p, hp, hpx, rfl⟩ | h0
+    · simp only [Bool.and_eq_true, List.all_eq_true] at hc
+      have hn := List.all_eq_true.mp hd p.1 (hds _ (List.of_mem_zip hp).1)
+      simp only [hpx, bne_self_eq_false, Bool.false_or] at hn
+      exact fits_narrow (hc.2 p hp) hn
+    · exact h v h0
+  · cases hb
+
+section run
+
+variable {cx : H.Ctx} {I : ExecutionEnv} {f' : HFunc} {r : Nat}
+
+theorem intAt_enter (hd : (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) = true) {b : HBlock} (hb : b ∈ f'.blocks)
+    {env env₁ : HEnv} {prev : Option Nat} (h : IntAt r env) (he : (HLang cx I).enter env prev b = some env₁) :
+    IntAt r env₁ := by
+  unfold Lang.enter at he
+  obtain ⟨vals, -, hbv⟩ := Option.bind_eq_some_iff.mp he
+  refine intAt_bind hd (fun d hd' => ?_) h hbv
+  obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd'
+  exact Cfg.declsOf_phi hb hφ
+
+theorem intAt_body (hd : (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) = true) {C' : CallRel (HLang cx I)}
+    {b : HBlock} (hb : b ∈ f'.blocks) {env : (HLang cx I).Env} {ss : List HStmt} {st : (HLang cx I).St} {o : (HLang cx I).BO}
+    (h : ExecBodyO (HLang cx I) C' env ss st o) :
+    (∀ s ∈ ss, s ∈ b.body) → IntAt r env → ∀ env' st', o = .cont env' st' → IntAt r env' := by
+  induction h with
+  | nil => intro _ hf env' st' h; cases h; exact hf
+  | step _ hb' _ ih =>
+    intro hss hf env' st' h
+    exact ih (fun s' hs' => hss s' (List.mem_cons_of_mem _ hs'))
+      (intAt_bind hd (fun d hd' => Cfg.declsOf_dst hb (hss _ (List.mem_cons_self ..)) hd') hf hb') env' st' h
+  | halt => intro _ _ env' st' h; cases h
+  | call _ _ _ hb' _ ih =>
+    intro hss hf env' st' h
+    exact ih (fun s' hs' => hss s' (List.mem_cons_of_mem _ hs'))
+      (intAt_bind hd (fun d hd' => Cfg.declsOf_dst hb (hss _ (List.mem_cons_self ..)) hd') hf hb') env' st' h
+  | callHalt => intro _ _ env' st' h; cases h
+
+/-- Along a run of `f'`, a name every declaration of which is narrow holds an integer. -/
+theorem reaches_intAt (hd : (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) = true) {C' : CallRel (HLang cx I)}
+    {s₀ s : (HLang cx I).BState} (hr : DefinedH.Reaches C' f' s₀ s) (h₀ : IntAt r s₀.1) : IntAt r s.1 := by
+  induction hr with
+  | start => exact h₀
+  | step _ hone ih =>
+    cases hone with
+    | goto hb he hbody _ =>
+      have hbm := List.mem_of_find?_eq_some hb
+      exact intAt_body hd hbm hbody (fun _ h => h) (intAt_enter hd hbm ih he) _ _ rfl
+
+end run
+
+/-- A `br` that `brOn` accepts and that goes to `X` took the side `nz` says. -/
+theorem brOn_goto {I : ExecutionEnv} {env : HEnv} {st : H.State} {r X : Nat} {nz : Bool} {t : HTerm}
+    (h : brOn r X nz t = true) (hg : H.stepTerm I env st t = .goto X) :
+    ∃ v, env[r]? = some v ∧ v.isScalar = true ∧ (st.word v != 0) = nz := by
+  unfold brOn at h
+  split at h
+  · next r' a b =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    simp only [H.stepTerm] at hg
+    split at hg
+    · next v hv =>
+      split at hg
+      · next hsc =>
+        simp only [H.TRes.goto.injEq] at hg
+        refine ⟨v, hv, hsc, ?_⟩
+        cases nz <;> simp at h <;> split at hg <;> simp_all
+      · cases hg
+    · cases hg
+  · cases h
+
+/-- What `edgePin` says of `r` holds at the end of the block: the run reached the block from a block that branched on `r`,
+    `r` holds the same integer since. -/
+theorem edgePin_holds {cx : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang cx I)} {f' : HFunc}
+    {s : (HLang cx I).BState} {blk' : HBlock} {envE' env' : HEnv} {st : H.State} {r : Nat} {fact : Fact}
+    (hreach : OutReach cx I C' f' s) (hblk : f'.block? s.2.2.1 = some blk')
+    (hen : (HLang cx I).enter s.1 s.2.1 blk' = some envE')
+    (hbo : ExecBodyO (HLang cx I) C' envE' blk'.body s.2.2.2 (.cont env' st)) (h : edgePin f' s.2.2.1 r = some fact) :
+    fact.Holds st env' (.var r) := by
+  obtain ⟨e', args, env₀, st₀, hhead, hp, hr⟩ := hreach
+  unfold edgePin at h
+  rw [hhead, hblk] at h
+  simp only at h
+  split at h
+  · next hc =>
+    simp only [Bool.and_eq_true] at hc
+    obtain ⟨⟨⟨hne, hph⟩, hbd⟩, hdl⟩ := hc
+    have hfr : env'[r]? = s.1[r]? := by
+      rw [Collapse.body_frame (v := r) hbo (List.filter_eq_nil_iff.mpr fun d hd => by
+        simpa using List.all_eq_true.mp hbd d hd)]
+      unfold Lang.enter at hen
+      obtain ⟨vals, -, hbv⟩ := Option.bind_eq_some_iff.mp hen
+      refine (DefinedH.bindVals_get hbv).1 r fun hm => ?_
+      simp only [List.map_map, List.mem_map, Function.comp_def] at hm
+      obtain ⟨φ, hφ, rfl⟩ := hm
+      simpa using List.all_eq_true.mp hph φ hφ
+    have hint := reaches_intAt hdl hr (intAt_bind hdl (fun _ hd => Cfg.declsOf_param hd) (fun v hv => by simp at hv) hp)
+    cases hr with
+    | start => simp at hne
+    | step _ hone =>
+      cases hone with
+      | @goto u₀ u₁ u₂ p₀ i₀ t₀ t₂ t₃ b d hb _ _ ht =>
+        obtain ⟨hg, -⟩ := hTRes_goto ht
+        have hmem : b.term ∈ (f'.blocks.filter fun b => b.term.succs.contains d).map (·.term) :=
+          List.mem_map_of_mem (List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hb,
+            List.contains_iff_mem.mpr (DefinedH.stepTerm_goto hg)⟩)
+        split at h
+        · next hall =>
+          cases h
+          obtain ⟨v, hv, hsc, hw⟩ := brOn_goto (List.all_eq_true.mp hall _ hmem) hg
+          obtain ⟨w, n, rfl⟩ := hint _ hv
+          exact ⟨.int w n, by simpa [H.evalOp, hfr] using hv, hsc, by simpa [H.State.word, H.Val.word] using hw⟩
+        · split at h
+          · next hall =>
+            cases h
+            obtain ⟨v, hv, hsc, hw⟩ := brOn_goto (List.all_eq_true.mp hall _ hmem) hg
+            obtain ⟨w, n, rfl⟩ := hint _ hv
+            exact ⟨.int w n, by simpa [H.evalOp, hfr] using hv, hsc, by simpa [H.State.word, H.Val.word] using hw⟩
+          · cases h
+  · cases h
+
 theorem hopKb_ok : KbOk hopKb := by
-  intro cx I C' f' s blk' envE' env' st pool i _ _ _ _ hc hts o fact h
+  intro cx I C' f' s blk' envE' env' st pool i hreach hblk hen hbo hc hts o fact h
   generalize blk'.term = t' at hts h
   cases o with
   | imm b n =>
@@ -147,9 +463,26 @@ theorem hopKb_ok : KbOk hopKb := by
       · cases hp
     | none =>
       rw [hp, Option.none_or] at h
-      obtain ⟨⟨y', w, n⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp h
-      have hy : y' = y := by simpa using List.find?_some hf
-      subst hy
-      exact ⟨_, poolConsts_holds hc (fun _ h => by cases h) _ (List.mem_of_find?_eq_some hf), rfl, rfl⟩
+      cases hk : (poolConsts pool).find? (·.1 == y) with
+      | some e =>
+        rw [hk, Option.map_some, Option.some_or, Option.some.injEq] at h
+        subst h
+        obtain ⟨y', w, n⟩ := e
+        have hy : y' = y := by simpa using List.find?_some hk
+        subst hy
+        exact ⟨_, poolConsts_holds hc (fun _ h => by cases h) _ (List.mem_of_find?_eq_some hk), rfl, rfl⟩
+      | none =>
+        rw [hk, Option.map_none, Option.none_or] at h
+        cases hv : (f'.block? s.2.2.1).bind fun blk => pool.findSome? (variantOf (variants blk.body) y) with
+        | some n =>
+          rw [hv, Option.map_some, Option.some_or, Option.some.injEq] at h
+          subst h
+          rw [hblk, Option.bind_some] at hv
+          obtain ⟨s', hs', hvs⟩ := List.exists_of_findSome?_eq_some hv
+          obtain ⟨b, hy⟩ := variantOf_holds (variants_holds hbo [] fun _ h => by cases h) (hc s' hs').2 hvs
+          exact ⟨_, hy, rfl, rfl⟩
+        | none =>
+          rw [hv, Option.map_none, Option.none_or] at h
+          exact edgePin_holds hreach hblk hen hbo h
 
 end Fe.Sonatina.Stage3.Place.HopDecide
