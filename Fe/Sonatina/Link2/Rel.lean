@@ -46,16 +46,36 @@ def W.alignedSum (a : W) : Nat := (a.heap.map fun (_, len, _) => Fe.Sonatina.H.a
 
 /-! ## Values, worlds, frames -/
 
-/-- A spec value `x` against what U holds for it, under class `c` (`h` is `none` when U holds nothing):
+mutual
+
+/-- A spec value `x` against what U holds for it, under class `c` (`h` is `none` when U holds nothing), in the cells
+    `s`:
     - an integer of `bits` bits is held as its bit pattern at `i{bits}`, a `bool` as `0` or `1` at `i1`;
     - an erased value is held as nothing;
-    - a whole-slot place in state space `sp` (a reference to slot `a`, in no lane) is held as the word `a` at `i256`. -/
-def ValRel (_W : W) (_s : InterpState) : Class → Value → Option Fe.Sonatina.H.Val → Prop
+    - a whole-slot place in state space `sp` (a reference to slot `a`, in no lane) is held as the word `a` at `i256`;
+    - a struct or tuple is held as an aggregate of as many fields, each field related under its class;
+    - a view of a part of a cell is held as what U holds for the value that part has in `s`;
+    - a fixed string, the word of its bytes, is held as that word at `i256`;
+    - a reference to a zero-sized place is held as an object reference. -/
+def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.Val → Prop
   | .word bits signed, .int n, some (.int b x) => b = bits ∧ x = (IntTy.mk bits signed).pattern n
   | .word bits _, .bool c, some (.int b x) => bits = 1 ∧ b = 1 ∧ x = if c then 1 else 0
   | .erased, _, none => True
   | .stateRef sp, .ref (.host sp' a lane), some (.int b a') => sp' = sp ∧ lane = none ∧ b = 256 ∧ a' = a
+  | .agg cs, .agg xs, some (.agg hs) => FieldsRel W s cs xs.toList hs
+  | .snap c, .ref (.cell id path), h =>
+    ∃ x v, s.cells[id]? = some (some x) ∧ x.get path = .ok v ∧ ValRel W s c v h
+  | .str, .word w, some (.int b x) => b = 256 ∧ x = w
+  | .zeroRef, .ref _, some (.ptr _ _) => True
   | _, _, _ => False
+
+/-- The fields of a struct or tuple against an aggregate's, each under its class. -/
+def FieldsRel (W : W) (s : InterpState) : Fields → List Value → List Fe.Sonatina.H.Val → Prop
+  | .nil, [], [] => True
+  | .cons c cs, x :: xs, h :: hs => ValRel W s c x (some h) ∧ FieldsRel W s cs xs hs
+  | _, _, _ => False
+
+end
 
 /-- Two worlds agree but for memory. -/
 def WorldEq (w h : World) : Prop :=
@@ -64,17 +84,95 @@ def WorldEq (w h : World) : Prop :=
 /-- The spec's world against H's state: the same but for memory, which H keeps in its blocks. -/
 def WorldRel (w : World) (st : Fe.Sonatina.H.State) : Prop := WorldEq w st.world
 
-/-- The class of values of type `ty`: an integer type's word, `bool`'s bit, nothing for an empty tuple or struct. -/
+/-- Whether values of `ty` take no space, as the compiler's `runtime_zero_sized_ty` says: `never`, an enum of no
+    variant, an item; an array of no element or of elements that take none; a tuple, or a struct that is not pinned,
+    whose fields all take none (`fuel` bounds the depth; out of fuel, no). -/
+def zeroSized (P : Program) : Nat → TypeId → Bool
+  | 0, _ => false
+  | n + 1, ty =>
+    match P.types[ty]? with
+    | some info =>
+      match info.kind with
+      | .never | .item => true
+      | .enum variants => variants.isEmpty
+      | .array elem len => len == 0 || zeroSized P n elem
+      | .tuple fields => fields.all (zeroSized P n)
+      | .struct fields => info.pinned.isNone && fields.all fun f => zeroSized P n f.ty
+      | _ => false
+    | none => false
+
+/-- How a value of `ty` is carried as a field of an aggregate: an integer type's word, `bool`'s bit, a fixed string's
+    word, a tuple or struct as the aggregate of its fields' (`fuel` bounds the depth). -/
+def fieldClass (P : Program) : Nat → TypeId → Option Class
+  | 0, _ => none
+  | n + 1, ty =>
+    match P.types[ty]? with
+    | some info =>
+      match info.kind with
+      | .int bits signed => some (.word bits signed)
+      | .bool => some (.word 1 false)
+      | .string _ => some .str
+      | .tuple fields => (fields.toList.mapM (fieldClass P n)).map (.agg ∘ .ofList)
+      | .struct fields => (fields.toList.mapM fun f => fieldClass P n f.ty).map (.agg ∘ .ofList)
+      | _ => none
+    | none => none
+
+/-- The class of values of type `ty` (with the program's number of types as the depth bound): nothing for a zero-sized
+    type; a view of a type that takes space, a snapshot of that type's value; a `mut` or `ref` capability of a
+    zero-sized type, an unread reference; else as a field of an aggregate. -/
 def classOf (P : Program) (ty : TypeId) : Option Class :=
-  match P.types[ty]? with
+  let fuel := P.types.size
+  if zeroSized P fuel ty then some .erased
+  else
+    match P.types[ty]? with
+    | some info =>
+      match info.kind with
+      | .capability .view target =>
+        if zeroSized P fuel target then some .erased else (fieldClass P fuel target).map .snap
+      | .capability _ target => if zeroSized P fuel target then some .zeroRef else none
+      | _ => fieldClass P fuel ty
+    | none => none
+
+/-- A capability type (`mut`, `ref` or `view`): `materialize` puts a value of it that is no reference in a fresh
+    cell. -/
+def capTy (P : Program) (ty : TypeId) : Bool :=
+  match (P.types[ty]?).map (·.kind) with
+  | some (TyKind.capability ..) => true
+  | _ => false
+
+theorem capTy_some {P : Program} {ty : TypeId} (h : capTy P ty = true) :
+    ∃ info k t, P.types[ty]? = some info ∧ info.kind = .capability k t := by
+  unfold capTy at h
+  cases hi : P.types[ty]? with
+  | none => simp [hi] at h
   | some info =>
-    match info.kind with
-    | .int bits signed => some (.word bits signed)
-    | .bool => some (.word 1 false)
-    | .tuple fields => if fields.isEmpty then some .erased else none
-    | .struct fields => if fields.isEmpty then some .erased else none
-    | _ => none
-  | none => none
+    cases hk : info.kind <;> simp [hi, hk] at h
+    case capability k t => exact ⟨info, k, t, rfl, hk⟩
+
+theorem zeroSized_none {P : Program} {ty : TypeId} (h : P.types[ty]? = none) (n : Nat) : zeroSized P n ty = false := by
+  cases n <;> simp [zeroSized, h]
+
+theorem classOf_none {P : Program} {ty : TypeId} (h : P.types[ty]? = none) : classOf P ty = none := by
+  simp [classOf, zeroSized_none h, h]
+
+/-- The class of a capability type: nothing, a snapshot, or an unread reference. -/
+theorem classOf_capTy {P : Program} {ty : TypeId} {c : Class} (h : classOf P ty = some c) (hc : capTy P ty = true) :
+    c = .erased ∨ (∃ t, c = .snap t) ∨ c = .zeroRef := by
+  obtain ⟨info, k, t, hi, hk⟩ := capTy_some hc
+  have hz : ∀ n, zeroSized P n ty = false := fun n => by cases n <;> simp [zeroSized, hi, hk]
+  cases k with
+  | view =>
+    simp only [classOf, hz, hi, hk, Bool.false_eq_true, ite_false] at h
+    split at h
+    · cases h; exact .inl rfl
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨a, -, rfl⟩ := h
+      exact .inr (.inl ⟨a, rfl⟩)
+  | «mut» | «ref» =>
+    simp only [classOf, hz, hi, hk, Bool.false_eq_true, ite_false] at h
+    split at h
+    · cases h; exact .inr (.inr rfl)
+    · cases h
 
 /-- The class of the value `v` of the body `b`, from its N type. -/
 def valClass (P : Program) (b : Body) (v : ValueId) : Option Class :=
