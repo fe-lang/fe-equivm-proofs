@@ -20,7 +20,7 @@ claim at the entry block, a claim a predecessor does not give, and a claim that 
 
 Rejected: a load replaced across a store through an unknown pointer, an overlapping narrower store, a call; a load replaced by a wrong value; a load replaced by the value of a narrower store or at another type; a store removed
 that a later load reads, that one path reads, whose root escapes through a call, a store or a variable index; a store left in a
-root whose other stores are removed; a removed `evm_sstore` or `evm_tstore`.
+root whose other stores are removed; a removed `evm_sstore` or `evm_tstore` that no later store of its block overwrites.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LsTests
@@ -632,7 +632,8 @@ func private %f(v0.i256) {
 
 /-! ## Storage -/
 
-/-- The issue's shape: an `evm_sstore` before a path that reverts is not removed. -/
+/-- The issue's shape: an `evm_sstore` before a path that reverts is not removed (`StoDead`: no store of its block
+    overwrites it). -/
 def sstorePre : String := "
 func private %f(v0.i256) {
     block0:
@@ -648,8 +649,8 @@ func private %f(v0.i256) {
 }
 "
 #guard accepts [] sstorePre sstorePre
-#guard rejects "statements differ" [] sstorePre (sstorePre.replace "        evm_sstore 0.i256 v0;\n" "")
-#guard rejects "statements differ" [] (sstorePre.replace "evm_sstore" "evm_tstore")
+#guard rejects "storage stores" [] sstorePre (sstorePre.replace "        evm_sstore 0.i256 v0;\n" "")
+#guard rejects "storage stores" [] (sstorePre.replace "evm_sstore" "evm_tstore")
   ((sstorePre.replace "evm_sstore" "evm_tstore").replace "        evm_tstore 0.i256 v0;\n" "")
 
 /-! ## The step and the passes -/

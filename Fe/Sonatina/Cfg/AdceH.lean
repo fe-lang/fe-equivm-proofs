@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.Rename
+import Fe.Sonatina.Cfg.StaticRef
 
 /-!
 # Dead code elimination on H: the check (`s3/adceh`)
@@ -59,6 +60,10 @@ or a change of the state (the output's state must equal the input's).  So per in
   variant) of a value declared at an enum, to the tag's width, an `i1` and the field's type; `enum.proj` (an
   address, as `obj.proj`), `enum.assert_variant_ref` (the reference itself, `ub` at an unreadable or another
   tag) and `enum.get_tag` (`ub` at an unreadable tag) of a reference.
+* `const.load T x` of a static reference `x` (`FoldRules.SRInv`, the table `SccpLoad.refsOf` of `f`: `x` holds `cref T g path` whenever
+  it holds anything), `T` constant data, of a global the module has, whose initializer the path follows to a leaf of type `T` that
+  has a value (`ginitToVal`), or past an array's end (`ub`, excused), with the one result declared at `T` (`constLoadOk`).  Not in
+  `rmInstS`: the proof needs `SRInv` at the statement, which `AdceHSim` carries beside `PointInv`.
 * a phi whose every incoming operand has the phi's type.
 
 Everything else is rejected, each for its reason (`whyInst`): the instruction may be stuck given the
@@ -75,7 +80,7 @@ proof (a read of an unbound value is stuck, and a stuck output has no run to mat
 
 namespace Fe.Sonatina.Cfg.AdceH
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
 
 /-! ## Subsequences with removable elements -/
 
@@ -331,6 +336,24 @@ def constIndexOk (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand
     | .array elem _ => decide (τ = .constRef elem)
     | _ => false
 
+/-- A dead `const.load T x` of a static reference `x` of the table `S` (`FoldRules.SRInv`: `x` holds `cref T g path` whenever it holds
+    anything; `stepInst` is stuck at any other reference), `T` constant data (stuck otherwise), of a global the module has (stuck
+    otherwise), whose initializer the path follows to a leaf of type `T` with a value (`.ok`: the value fits `T`,
+    `ConstData.ginitToVal_fitsIn`), or past an array's end (`.oob`: the load is `ub`, which excuses the output); with one result declared
+    at `T`.  A path the initializer does not follow (`.invalid`) is stuck and refused. -/
+def constLoadOk (structs : List (String × List Ty)) (globals : List HGlobal) (S : List FoldRules.SEntry) (s : HStmt) : Bool :=
+  match s.dsts, s.inst with
+  | [(_, τ)], .constLoad ty (.var x) =>
+    decide (τ = ty) && Ty.constData structs sizeFuel ty && match S.find? (·.x == x) with
+    | some q => decide (q.r.ty = ty) && match globals.find? (·.name == q.r.g) with
+      | some gl => match H.evalConstPath structs gl.ty gl.init q.r.path with
+        | .ok leafTy init => decide (leafTy = ty) && (H.ginitToVal structs sizeFuel ty init).isSome
+        | .oob => true
+        | .invalid => false
+      | none => false
+    | none => false
+  | _, _ => false
+
 /-! ## Objects (the IR before `obj_lower`) -/
 
 /-- A type whose values are the pointers and the words: a pointer, an object reference or `i256`. -/
@@ -420,9 +443,9 @@ def enumGetTagOk (structs : List (String × List Ty)) (decls : List (Nat × Ty))
     types.  It may be `ub` (excused).  `syms` are the symbols the context declares (at an address
     that fits a word), which the soundness proof is given (`SymsDeclared`): a `sym_addr` of one is
     removable, of another it is stuck.  The general alternative to a list of names is a
-    client-justified removal, the same gap as the vault issues
-    `fe-equivm-proofs-adce-h-refuses-pure-evm-reads` and
-    `fe-equivm-proofs-sccp-fold-static-const-load-not-removable`. -/
+    client-justified removal, the same gap as the vault issue
+    `fe-equivm-proofs-adce-h-refuses-pure-evm-reads`; a dead `const.load` is removed so, under the
+    invariant of the static references (`constLoadOk`, beside `rmInstS`). -/
 def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
@@ -492,24 +515,26 @@ def rmPhi (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (φ : 
 /-! ## The check -/
 
 /-- A block of the input `b` and of the output `b'`: the same id and terminator; the phis and the
-    statements merge, removing only removable ones whose values `fresh` (not named in the output)
-    allows. -/
-def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    statements merge, removing only removable ones (`rmInstS`, or a dead `const.load` of a static reference of `S`, `constLoadOk`)
+    whose values `fresh` (not named in the output) allows. -/
+def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (S : List FoldRules.SEntry)
     (decls : List (Nat × Ty)) (fresh : Nat → Bool) (b b' : HBlock) : Bool :=
   b'.id == b.id && decide (b'.term = b.term) &&
     mergeOk (fun φ => rmPhi structs decls φ && fresh φ.dst) b.phis b'.phis &&
-    mergeOk (fun s => rmInstS structs globals syms decls s && s.dsts.all fun d => fresh d.1) b.body b'.body
+    mergeOk (fun s => (rmInstS structs globals syms decls s || constLoadOk structs globals S s) && s.dsts.all fun d => fresh d.1)
+      b.body b'.body
 
-/-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`.  The declarations of `f` and the
-    ids of `f'` are computed once, not per block. -/
+/-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`.  The declarations of `f`, its
+    static references and the ids of `f'` are computed once, not per block. -/
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
   let decls := f.decls
+  let S := SccpLoad.refsOf structs f
   let ids := f'.ids
   hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
     (f'.blocks.zip f.blocks).all fun p =>
-      blockOk structs globals syms decls (fun x => !ids.contains x) p.2 p.1
+      blockOk structs globals syms S decls (fun x => !ids.contains x) p.2 p.1
 
 /-- `f'` is `f` with dead statements and phis removed: no symbol is known to the check. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
@@ -564,19 +589,20 @@ def whyInst (s : HStmt) : String :=
   | .constRef .. => "a const.ref of a global the module lacks, of another type or not constant data, or one declared at another type than the reference (constRefOk)"
   | .constProj .. => "a const.proj of a base not declared at its constant reference type, through an index that is not an immediate field index, or one declared at another type than the field's reference (constProjOk)"
   | .constIndex .. => "a const.index of a base not declared at an array's constant reference type, by an index that is no scalar of a value type, or one declared at another type than the element's reference (constIndexOk)"
-  | .constLoad .. => "a const.load may be stuck or ub: not proved removable here"
+  | .constLoad .. => "a const.load of a reference that is no static reference of the function (SccpLoad.refsOf), at a type other than the reference's or not constant data, of a global the module lacks, or whose path the initializer does not follow to a leaf of its type with a value (constLoadOk)"
 
 /-- Why a removed phi is rejected. -/
 def whyPhi (φ : Phi) : String := s!"v{φ.dst}: an incoming operand's type is not the phi's (rmPhi)"
 
 /-- Why the statement may not be removed: it is not removable, or a value of it is named in `f'`. -/
-def whyStmt (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+def whyStmt (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (S : List FoldRules.SEntry)
     (decls : List (Nat × Ty)) (s : HStmt) : String :=
-  if rmInstS structs globals syms decls s then "a result of a removed statement is named in the output"
+  if rmInstS structs globals syms decls s || constLoadOk structs globals S s then
+    "a result of a removed statement is named in the output"
   else whyInst s
 
 /-- Why a block of the input and a block of the output do not match, if they do not. -/
-def whyBlock (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+def whyBlock (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (S : List FoldRules.SEntry)
     (decls : List (Nat × Ty)) (fresh : Nat → Bool) (b b' : HBlock) : Option String :=
   if b'.id != b.id then some s!"block {b.id}: the ids differ"
   else if !decide (b'.term = b.term) then some s!"block {b.id}: the terminator differs"
@@ -584,8 +610,8 @@ def whyBlock (structs : List (String × List Ty)) (globals : List HGlobal) (syms
     (mergeWhy (fun φ => rmPhi structs decls φ && fresh φ.dst)
       (fun φ => if rmPhi structs decls φ then s!"phi v{φ.dst} is named in the output" else whyPhi φ)
       b.phis b'.phis).map (s!"block {b.id}, phis: " ++ ·) <|>
-    (mergeWhy (fun s => rmInstS structs globals syms decls s && s.dsts.all fun d => fresh d.1)
-      (whyStmt structs globals syms decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
+    (mergeWhy (fun s => (rmInstS structs globals syms decls s || constLoadOk structs globals S s) && s.dsts.all fun d => fresh d.1)
+      (whyStmt structs globals syms S decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
 
 /-- Why `checkFuncS` rejects the pair, if it does. -/
 def whyFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
@@ -601,7 +627,8 @@ def whyFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms
       else
         let decls := f.decls
         let ids := f'.ids
-        (f'.blocks.zip f.blocks).findSome? fun p => whyBlock structs globals syms decls (fun x => !ids.contains x) p.2 p.1
+        let S := SccpLoad.refsOf structs f
+        (f'.blocks.zip f.blocks).findSome? fun p => whyBlock structs globals syms S decls (fun x => !ids.contains x) p.2 p.1
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
@@ -609,10 +636,12 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
 
 /-! ## What an accepted pair is -/
 
-/-- A removed statement: removable, and none of its values is named in `f'`. -/
+/-- A removed statement: removable (`rmInstS`, or a dead `const.load` of a static reference of `f`), and none of its values is
+    named in `f'`. -/
 def RmStmt (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) (s : HStmt) : Prop :=
-  rmInstS structs globals syms f.decls s = true ∧ ∀ d ∈ s.dsts, d.1 ∉ f'.ids
+  (rmInstS structs globals syms f.decls s = true ∨ constLoadOk structs globals (SccpLoad.refsOf structs f) s = true) ∧
+    ∀ d ∈ s.dsts, d.1 ∉ f'.ids
 
 /-- A removed phi: removable, and its value is not named in `f'`. -/
 def RmPhi (structs : List (String × List Ty)) (f f' : HFunc) (φ : Phi) : Prop :=
@@ -654,7 +683,7 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
     Merge.mono (fun s hs => ?_) (mergeOk_spec hbody)⟩
   · simp only [Bool.and_eq_true] at hφ
     exact ⟨hφ.1, not_mem_of_not_contains hφ.2⟩
-  · simp only [Bool.and_eq_true, List.all_eq_true] at hs
+  · simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at hs
     exact ⟨hs.1, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
 
 end Fe.Sonatina.Cfg.AdceH

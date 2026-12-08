@@ -13,7 +13,8 @@ check is given (`checkFuncS`, `whyFuncS`) as a last argument, none by default.
 Accepted: a dead `agg.make`; a dead `extract_value` and the `agg.make` it reads; dead scalar and
 aggregate `mload`s; a dead `gep`; a dead phi and the `agg.make`s it joins; a dead phi over a back
 edge together with the `gep` that feeds it; a removed statement in the other block of its operand; a
-dead `sym_addr` of a symbol the check is given, and the dead statement that reads it.
+dead `sym_addr` of a symbol the check is given, and the dead statement that reads it; a dead `const.load` of a static
+reference: the whole global, a field, an element, an element past the end (`ub`).
 
 Rejected: a removed call, store, `alloca`, `clz`; a removed statement whose result a kept statement,
 phi (on a back edge) or terminator names; the statements reordered or changed; a block removed; the
@@ -21,12 +22,15 @@ terminator changed; an extra statement; an `extract_value` or `mload` whose resu
 one it gives (the input would be stuck at the binding); an `agg.make` with a field of the wrong
 type; a `gep` with a variable index; a phi with an operand of another type; an input that fails
 `hPre`; a `sym_addr` of a symbol the check is not given (or given none, or the symbol of a section
-that declares it at no word), or declared at a type other than `i256`.
+that declares it at no word), or declared at a type other than `i256`; a `const.load` of a reference that is no static
+reference (a phi of two `const.ref`s, a parameter, a `const.index` at a variable index), or whose global is not the
+module's, whose path its initializer does not follow to a leaf of the load's type, whose leaf has no value, or whose result
+is declared at another type.
 -/
 
 namespace Fe.Sonatina.Cfg.AdceH.Tests
 
-open Fe.Sonatina Fe.Sonatina.H
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
 
 def hdr (types : List String) : String :=
   "\n".intercalate (["target = \"evm-ethereum-osaka\"", "evm_fixed_memory_limit = 0x0"] ++ types) ++ "\n"
@@ -289,10 +293,6 @@ def constPost : String := constPre ""
 #guard accepts cTypes (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i64> = const.proj v1 0.i256;") constPost
 #guard accepts cTypes (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i256> = const.proj v1 1.i256;") constPost
 -- rejected: a field past the struct's, a variable field index
--- a `const.load` is not removed (it may be `ub` or stuck: not proved removable)
-#guard rejects "a const.load may be stuck" cTypes
-  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 1.i256;\n        v4.i64 = const.load v3;")
-  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 1.i256;")
 #guard rejects "a const.proj of a base" cTypes
   (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i64> = const.proj v1 5.i256;") constPost
 #guard rejects "a const.proj of a base" cTypes
@@ -311,6 +311,90 @@ def gA : HGlobal := ⟨"a", .array (.int 64) 3, .array [.int 10, .int 20, .int 3
 #guard !constRefOk [] [gA] (.constRef (.int 64)) (.array (.int 64) 3) "a"
 #guard !constRefOk [("t", [.constRef (.int 64)])] [⟨"t", .struct "t", .struct [.int 1]⟩] (.constRef (.struct "t"))
   (.struct "t") "t"
+
+/-! ## A dead `const.load` of a static reference (`constLoadOk`)
+
+The reference is static (`SccpLoad.refsOf`: a `const.ref`, or a `const.proj` or `const.index` of one at immediate indices, each
+the only definition of its variable), of a global the module has, and its path leads to a leaf of the load's type with a value
+(the load gives it), or past an array's end (the load is `ub`). -/
+
+-- the whole global, the reference kept; a field; an element; an element past the end
+#guard accepts cTypes (constPre "v1.constref<@p> = const.ref $s;\n        v4.@p = const.load v1;")
+  (constPre "v1.constref<@p> = const.ref $s;")
+#guard accepts cTypes (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v4.[i64; 3] = const.load v1;") constPost
+#guard accepts cTypes
+  (constPre "v1.constref<@p> = const.ref $s;\n        v3.constref<i256> = const.proj v1 1.i256;\n        v4.i256 = const.load v3;")
+  constPost
+#guard accepts cTypes
+  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 1.i256;\n        v4.i64 = const.load v3;")
+  constPost
+#guard accepts cTypes
+  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 5.i256;\n        v4.i64 = const.load v3;")
+  constPost
+-- rejected: an element at a variable index (Builder's `nested`: the index may be in range or not, the check does not know)
+#guard rejects "a const.load of a reference that is no static reference" cTypes
+  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 v0;\n        v4.i64 = const.load v3;")
+  (constPre "v1.constref<[i64; 3]> = const.ref $a;\n        v3.constref<i64> = const.index v1 v0;")
+-- a parameter
+#guard rejects "a const.load of a reference that is no static reference" cTypes "
+func private %f(v0.i256, v5.constref<i64>) -> i256 {
+    block0:
+        v4.i64 = const.load v5;
+        return v0;
+}
+" "
+func private %f(v0.i256, v5.constref<i64>) -> i256 {
+    block0:
+        return v0;
+}
+"
+-- a phi of two `const.ref`s
+def constPhi (load : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        v1.constref<[i64; 3]> = const.ref $a;
+        jump block3;
+
+    block2:
+        v2.constref<[i64; 3]> = const.ref $b;
+        jump block3;
+
+    block3:
+        v3.constref<[i64; 3]> = phi (v1 block1) (v2 block2);
+        @LOAD@
+        return v0;
+}
+".replace "@LOAD@" load
+#guard rejects "a const.load of a reference that is no static reference"
+  (cTypes ++ ["global private const [i64; 3] $b = [1, 2, 3];"]) (constPhi "v4.[i64; 3] = const.load v3;") (constPhi "")
+-- the checks on the reference the table gives: the global is the module's, its initializer follows the path to a leaf of the
+-- load's type that has a value, or past an array's end
+def loadOf (x : Nat) (τ ty : Ty) : HStmt := ⟨[(4, τ)], .constLoad ty (.var x)⟩
+def refOf (ty : Ty) (g : String) (path : List Nat) : FoldRules.SEntry := ⟨3, ⟨ty, g, path⟩, default⟩
+#guard constLoadOk [] [gA] [refOf (.int 64) "a" [1]] (loadOf 3 (.int 64) (.int 64))
+#guard constLoadOk [] [gA] [refOf (.array (.int 64) 3) "a" []] (loadOf 3 (.array (.int 64) 3) (.array (.int 64) 3))
+#guard constLoadOk [] [gA] [refOf (.int 64) "a" [3]] (loadOf 3 (.int 64) (.int 64))
+-- not in the table
+#guard !constLoadOk [] [gA] [refOf (.int 64) "a" [1]] (loadOf 5 (.int 64) (.int 64))
+-- a global the module lacks
+#guard !constLoadOk [] [] [refOf (.int 64) "a" [1]] (loadOf 3 (.int 64) (.int 64))
+#guard !constLoadOk [] [gA] [refOf (.int 64) "b" [1]] (loadOf 3 (.int 64) (.int 64))
+-- a path the initializer does not follow: through a leaf; an initializer shorter than its type; a field of an array
+#guard !constLoadOk [] [gA] [refOf (.int 64) "a" [1, 0]] (loadOf 3 (.int 64) (.int 64))
+#guard !constLoadOk [] [⟨"a", .array (.int 64) 3, .array [.int 10, .int 20]⟩] [refOf (.int 64) "a" [1]]
+  (loadOf 3 (.int 64) (.int 64))
+#guard !constLoadOk [("t", [.int 64])] [⟨"t", .struct "t", .struct [.int 1]⟩] [refOf (.int 64) "t" [1]]
+  (loadOf 3 (.int 64) (.int 64))
+-- a leaf of another type than the load's
+#guard !constLoadOk [] [gA] [refOf (.int 256) "a" [1]] (loadOf 3 (.int 256) (.int 256))
+-- a leaf with no value (out of its type's range)
+#guard !constLoadOk [] [⟨"a", .int 64, .int (2 ^ 70)⟩] [refOf (.int 64) "a" []] (loadOf 3 (.int 64) (.int 64))
+-- the reference's type, or the result's, is not the load's
+#guard !constLoadOk [] [gA] [refOf (.int 64) "a" [1]] (loadOf 3 (.int 256) (.int 256))
+#guard !constLoadOk [] [gA] [refOf (.int 64) "a" [1]] (loadOf 3 (.int 256) (.int 64))
 
 /-! ## Symbols: a dead `sym_addr` of a symbol the check is given
 

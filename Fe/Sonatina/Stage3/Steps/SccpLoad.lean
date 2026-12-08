@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.FoldRules
 import Fe.Sonatina.Stage3.Steps.GepFold
+import Fe.Sonatina.Cfg.StaticRef
 
 /-!
 # The static `const.load`s of `sccp_fold` made `bitcast`s of their immediates (`s3/sccp`, R2)
@@ -30,20 +31,6 @@ open Fe.Sonatina.Stage3.Place.FoldRules (SEntry SRInv StaticWf foldLoad inferRef
 open Fe.Sonatina.Stage3.Place.ImmFold (foldOf hstep_fold)
 
 /-! ## The rewrite -/
-
-/-- The static references of `f`: the table `FoldRules.inferRefs` reads, if `staticWfB` accepts it, and none otherwise. -/
-def refsOf (structs : List (String × List Ty)) (f : HFunc) : List SEntry :=
-  let S := inferRefs structs f
-  if staticWfB f structs S then S else []
-
-/-- `refsOf` is a table the proofs can use. -/
-theorem refsOf_wf (structs : List (String × List Ty)) (f : HFunc) : StaticWf f structs (refsOf structs f) := by
-  unfold refsOf
-  simp only
-  split
-  · next h => exact FoldRules.staticWf_of h
-  · intro q hq
-    cases hq
 
 /-- `v = const.load ty x`, `v` not defined in `f₂` and `x` a static reference of `S` whose load `foldLoad` reads as the immediate
     `imm w n`: `v = bitcast (imm w n) ty`, if that `bitcast` folds to the immediate. -/
