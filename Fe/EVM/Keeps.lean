@@ -532,4 +532,12 @@ theorem xi_keeps {σ σ₀ σ' : AccountMap} {g g' : UInt256} {A A' : Substate} 
   have hdeep : KeepsBelow I.depth := fun e _ => keeps_core e
   exact Xi_keeps_of hdeep.theta hdeep.lambda h
 
+/-- `theta_keeps`, from the account map the call starts from. -/
+theorem ThetaCall.keeps {T : ThetaCall} {σ : AccountMap} (h : T.σ = σ) : KeepsKeys σ T.run.1 :=
+  h ▸ theta_keeps T
+
+/-- `lambda_keeps`, from the account map the creation starts from. -/
+theorem LambdaCall.keeps {L : LambdaCall} {σ : AccountMap} (h : L.σ = σ) : KeepsKeys σ L.run.2.1 :=
+  h ▸ lambda_keeps L
+
 end Ethereum.EVM.Invariant
