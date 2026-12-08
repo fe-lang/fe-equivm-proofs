@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.PairStep
 import Fe.Sonatina.Stage3.Steps.Group
-import Fe.Sonatina.Cfg.HopSim
+import Fe.Sonatina.Stage3.Steps.HopDecide
 
 /-!
 # Block duplication as a step of the module optimizer (`s4/passes/DESIGN-CFG.md` §2.4)
@@ -12,8 +12,8 @@ function of its name in the object after it; and the checker of a step kind for 
 
 - `secCheckUpdate kb S' pre`, `checkUpdate kb h' init runtime`, `checkUpdate_sound`, `checkUpdate_globalsRead`: as `Merge`'s.
 - `whyUpdate kb h' init runtime`: why a step is refused, the section and the reason (`Cfg.Hop.whyFunc`).
-- `loopRotatePass`: the entry `loop_rotate` of `ModOpt.table`, decided with immediates only (`Cfg.Hop.immKb`): a rotated loop
-  decides no branch.
+- `jumpThreadPass`, `loopRotatePass`: the entries `jump_thread` and `loop_rotate` of `ModOpt.table`, one checker with the
+  branch knowledge `HopDecide.hopKb` (sound by `HopDecide.hopKb_ok`); a rotated loop decides no branch.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Hop
@@ -64,7 +64,10 @@ def whyUpdate (kb : KB) (h' : H.Object) (init runtime : List HFunc) : Option (St
 def hopAs (kind : String) (kb : KB) (hkb : KbOk kb) : SubCheck :=
   .ofUpdate kind (checkUpdate kb) (checkUpdate_sound hkb) (whyUpdate kb)
 
-/-- The entry `loop_rotate` of `ModOpt.table`: a rotated loop decides no branch, so immediates are knowledge enough. -/
-def loopRotatePass : PassCheck := .ofSubs "loop_rotate" [hopAs "loop_rotate" immKb immKb_ok]
+/-- The entry `jump_thread` of `ModOpt.table`. -/
+def jumpThreadPass : PassCheck := .ofSubs "jump_thread" [hopAs "jump_thread" HopDecide.hopKb HopDecide.hopKb_ok]
+
+/-- The entry `loop_rotate` of `ModOpt.table`. -/
+def loopRotatePass : PassCheck := .ofSubs "loop_rotate" [hopAs "loop_rotate" HopDecide.hopKb HopDecide.hopKb_ok]
 
 end Fe.Sonatina.Stage3.Place.Hop

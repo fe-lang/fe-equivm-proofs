@@ -10,13 +10,15 @@ agree with it, on real function steps of corpus v22 (`top265v`), the examples of
 
 - `jump_thread`: a branch decided by copies that fold (`lone`, class B1), by an immediate condition and a phi entry that is an
   immediate (`viewer`, B2), by an `enumtag` immediate of a `br_table` (`store`, B3), by `gt 0 x` (`probe`, B4), a change in
-  code no run reaches (`bank`, A), a slot threaded through two blocks with new phis (`chain`, C1 and C3);
+  code no run reaches (`bank`, A), a slot threaded through two blocks with new phis (`chain`, C1 and C3), a branch on the
+  name the predecessor's own branch is on (`lowprod`, B5, the edge pin);
 - `loop_rotate`: a reused preheader and a plain latch (`mix1`), a created preheader with phis and a split latch (`mix2`), an
   aggregate copied (`mandel`), a created preheader with no phi and two loops (`words`);
 - refused until tip T5: a branch decided by an `enum.make` variant (`modexp`, B6) and by a pin on a dominating edge (`weth`,
   B7).
 
-Then one refused mutant per condition the check tests, each refused for the reason it should be.
+Then one refused mutant per condition the check tests, each refused for the reason it should be, one per kind of fact the
+knowledge `hopKb` gives, and the entries `jump_thread` and `loop_rotate` of `ModOpt.table`.
 -/
 
 namespace Fe.Sonatina.Cfg.Hop.Tests
@@ -1348,9 +1350,551 @@ type @layout_12 = {i256, i256};
 }
 "#⟩
 
+/-- Precompiles/Modexp `%low_product`, `jump_thread` application 2 (corpus v22 `top265v`). -/
+def lowprod : Pair :=
+  ⟨"low_product", r#"target = "evm-ethereum-osaka"
+evm_fixed_memory_limit = 0x0
+
+type @layout_0 = {i64, i64};
+type @layout_1 = {i256, i256};
+type @layout_2 = {@layout_1, i256, i256};
+type @layout_3 = {i256, i256, i256};
+type @layout_4 = {i64, i64, i64, i64};
+type @layout_5 = {@layout_4, i64};
+type @layout_7 = {};
+type @layout_8 = {@layout_7, i256};
+type @layout_9 = {i256, i256};
+type @layout_10 = {i8, i64, @layout_3};
+type @layout_11 = {@layout_1, i64, i64, i64};
+type @layout_12 = {@layout_1, i64, i64};
+type @layout_17 = {i256, i256, i1};
+type @layout_6 = enum {
+    #variant_0,
+    #variant_1(@layout_1),
+};
+type @layout_13 = enum {
+    #variant_0,
+    #variant_1(i256),
+};
+type @layout_14 = enum {
+    #variant_0,
+    #variant_1(@layout_11),
+};
+type @layout_15 = enum {
+    #variant_0,
+    #variant_1(@layout_3),
+};
+type @layout_16 = enum {
+    #variant_0,
+    #variant_1(@layout_2),
+};
+
+global private const @layout_4 $const_region_0 = {0, 0, 0, 0};
+global private const [@layout_4; 64] $const_region_1 = [{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}];
+global private const @layout_4 $const_region_2 = {1, 0, 0, 0};
+
+"#,
+    r#"func private %low_product(noalias nocapture readonly v0.objref<@layout_1>, noalias nocapture readonly v1.objref<@layout_1>, noalias nocapture v2.objref<@layout_1>) {
+    block0:
+        v360.objref<i256> = obj.proj v2 1.i256;
+        v361.i256 = obj.load v360;
+        v362.objref<i256> = obj.proj v0 1.i256;
+        v363.i256 = obj.load v362;
+        v10.i1 = lt v363 v361;
+        br v10 block3 block65;
+
+    block3:
+        jump block4;
+
+    block4:
+        v14.i1 = phi (1.i1 block65) (0.i1 block3);
+        br v14 block148 block150;
+
+    block150:
+        evm_invalid;
+
+    block148:
+        v364.objref<i256> = obj.proj v0 0.i256;
+        v365.i256 = obj.load v364;
+        v366.objref<i256> = obj.proj v1 0.i256;
+        v367.i256 = obj.load v366;
+        v368.objref<i256> = obj.proj v2 0.i256;
+        v369.i256 = obj.load v368;
+        jump block6;
+
+    block65:
+        v370.objref<i256> = obj.proj v1 1.i256;
+        v371.i256 = obj.load v370;
+        v30.i1 = lt v371 v361;
+        br v30 block3 block4;
+
+    block6:
+        v33.i256 = phi (0.i256 block148) (v377 block7);
+        v375.i1 = lt v33 v361;
+        br v375 block7 block72;
+
+    block72:
+        v423.i1 = is_zero v361;
+        br v423 block147 block13;
+
+    block7:
+        v398.i256 = shl 3.i256 v33;
+        v399.i256 = add v369 v398;
+        evm_mstore8 v399 0.i8;
+        v162.i256 = add v399 1.i256;
+        evm_mstore8 v162 0.i8;
+        v165.i256 = add v399 2.i256;
+        evm_mstore8 v165 0.i8;
+        v168.i256 = add v399 3.i256;
+        evm_mstore8 v168 0.i8;
+        v171.i256 = add v399 4.i256;
+        evm_mstore8 v171 0.i8;
+        v174.i256 = add v399 5.i256;
+        evm_mstore8 v174 0.i8;
+        v177.i256 = add v399 6.i256;
+        evm_mstore8 v177 0.i8;
+        v179.i256 = add v399 7.i256;
+        evm_mstore8 v179 0.i8;
+        v377.i256 = add v33 1.i256;
+        jump block6;
+
+    block11:
+        v424.i1 = is_zero v48;
+        br v424 block147 block13;
+
+    block13:
+        v422.i256 = phi (v361 block72) (v48 block11);
+        v48.i256 = sub v422 1.i256;
+        v378.i256 = shl 3.i256 v48;
+        v379.i256 = add v365 v378;
+        v52.i256 = evm_mload_bytes v379 8.i256;
+        v53.i64 = trunc v52 i64;
+        v409.i1 = is_zero v53;
+        br v409 block11 block147;
+
+    block147:
+        v425.i256 = phi (v361 block72) (v48 block11) (v422 block13);
+        br v423 block16 block17;
+
+    block15:
+        v420.i1 = is_zero v64;
+        br v420 block16 block17;
+
+    block16:
+        v421.i256 = phi (v361 block147) (v64 block15) (v418 block17);
+        jump block18;
+
+    block17:
+        v418.i256 = phi (v361 block147) (v64 block15);
+        v64.i256 = sub v418 1.i256;
+        v380.i256 = shl 3.i256 v64;
+        v381.i256 = add v367 v380;
+        v67.i256 = evm_mload_bytes v381 8.i256;
+        v68.i64 = trunc v67 i64;
+        v411.i1 = is_zero v68;
+        br v411 block15 block16;
+
+    block18:
+        v71.i256 = phi (0.i256 block16) (v387 block105);
+        v385.i1 = lt v71 v425;
+        br v385 block19 block21;
+
+    block19:
+        v400.i256 = shl 3.i256 v71;
+        v401.i256 = add v365 v400;
+        v185.i256 = evm_mload_bytes v401 8.i256;
+        v186.i64 = trunc v185 i64;
+        v187.i128 = zext v186 i128;
+        v189.i256 = sub v361 v71;
+        v191.i1 = lt v189 v421;
+        br v191 block22 block24;
+
+    block105:
+        v387.i256 = add v71 1.i256;
+        jump block18;
+
+    block21:
+        return;
+
+    block22:
+        jump block24;
+
+    block24:
+        v82.i256 = phi (v189 block22) (v421 block19);
+        jump block25;
+
+    block25:
+        v272.i64 = phi (0.i64 block24) (v431 block26);
+        v86.i256 = phi (0.i256 block24) (v393 block26);
+        v391.i1 = lt v86 v82;
+        br v391 block26 block28;
+
+    block26:
+        v196.i256 = add v71 v86;
+        v402.i256 = shl 3.i256 v196;
+        v403.i256 = add v369 v402;
+        v199.i256 = evm_mload_bytes v403 8.i256;
+        v200.i64 = trunc v199 i64;
+        v201.i128 = zext v200 i128;
+        v404.i256 = shl 3.i256 v86;
+        v405.i256 = add v367 v404;
+        v204.i256 = evm_mload_bytes v405 8.i256;
+        v205.i64 = trunc v204 i64;
+        v206.i128 = zext v205 i128;
+        v208.i128 = mul v187 v206;
+        v209.i128 = add v201 v208;
+        v211.i128 = zext v272 i128;
+        v212.i128 = add v209 v211;
+        v428.i256 = zext v212 i256;
+        v429.i64 = trunc v428 i64;
+        v216.i256 = zext v429 i256;
+        v217.i256 = shr 56.i256 v216;
+        v218.i8 = trunc v217 i8;
+        evm_mstore8 v403 v218;
+        v219.i256 = shr 48.i256 v216;
+        v220.i8 = trunc v219 i8;
+        v221.i256 = add v403 1.i256;
+        evm_mstore8 v221 v220;
+        v222.i256 = shr 40.i256 v216;
+        v223.i8 = trunc v222 i8;
+        v224.i256 = add v403 2.i256;
+        evm_mstore8 v224 v223;
+        v225.i256 = shr 32.i256 v216;
+        v226.i8 = trunc v225 i8;
+        v227.i256 = add v403 3.i256;
+        evm_mstore8 v227 v226;
+        v228.i256 = shr 24.i256 v216;
+        v229.i8 = trunc v228 i8;
+        v230.i256 = add v403 4.i256;
+        evm_mstore8 v230 v229;
+        v231.i256 = shr 16.i256 v216;
+        v232.i8 = trunc v231 i8;
+        v233.i256 = add v403 5.i256;
+        evm_mstore8 v233 v232;
+        v234.i256 = shr 8.i256 v216;
+        v235.i8 = trunc v234 i8;
+        v236.i256 = add v403 6.i256;
+        evm_mstore8 v236 v235;
+        v237.i8 = trunc v429 i8;
+        v238.i256 = add v403 7.i256;
+        evm_mstore8 v238 v237;
+        v239.i128 = shr 64.i128 v212;
+        v430.i256 = zext v239 i256;
+        v431.i64 = trunc v430 i64;
+        v393.i256 = add v86 1.i256;
+        jump block25;
+
+    block28:
+        v95.i256 = add v71 v82;
+        v415.i1 = is_zero v272;
+        br v415 block105 block32;
+
+    block128:
+        v394.i256 = shl 3.i256 v414;
+        v395.i256 = add v369 v394;
+        v102.i256 = evm_mload_bytes v395 8.i256;
+        v103.i64 = trunc v102 i64;
+        v104.i128 = zext v103 i128;
+        v106.i128 = zext v413 i128;
+        v107.i128 = add v104 v106;
+        v432.i256 = zext v107 i256;
+        v433.i64 = trunc v432 i64;
+        v110.i256 = zext v433 i256;
+        v112.i256 = shr 56.i256 v110;
+        v113.i8 = trunc v112 i8;
+        evm_mstore8 v395 v113;
+        v115.i256 = shr 48.i256 v110;
+        v116.i8 = trunc v115 i8;
+        v117.i256 = add v395 1.i256;
+        evm_mstore8 v117 v116;
+        v119.i256 = shr 40.i256 v110;
+        v120.i8 = trunc v119 i8;
+        v122.i256 = add v395 2.i256;
+        evm_mstore8 v122 v120;
+        v124.i256 = shr 32.i256 v110;
+        v125.i8 = trunc v124 i8;
+        v127.i256 = add v395 3.i256;
+        evm_mstore8 v127 v125;
+        v129.i256 = shr 24.i256 v110;
+        v130.i8 = trunc v129 i8;
+        v132.i256 = add v395 4.i256;
+        evm_mstore8 v132 v130;
+        v134.i256 = shr 16.i256 v110;
+        v135.i8 = trunc v134 i8;
+        v137.i256 = add v395 5.i256;
+        evm_mstore8 v137 v135;
+        v138.i256 = shr 8.i256 v110;
+        v139.i8 = trunc v138 i8;
+        v141.i256 = add v395 6.i256;
+        evm_mstore8 v141 v139;
+        v142.i8 = trunc v433 i8;
+        v144.i256 = add v395 7.i256;
+        evm_mstore8 v144 v142;
+        v146.i128 = shr 64.i128 v107;
+        v434.i256 = zext v146 i256;
+        v435.i64 = trunc v434 i64;
+        v148.i256 = add v414 1.i256;
+        v416.i1 = is_zero v435;
+        br v416 block105 block32;
+
+    block32:
+        v414.i256 = phi (v95 block28) (v148 block128);
+        v413.i64 = phi (v272 block28) (v435 block128);
+        v151.i1 = lt v414 v361;
+        br v151 block128 block105;
+}
+"#,
+    r#"func private %low_product(noalias nocapture readonly v0.objref<@layout_1>, noalias nocapture readonly v1.objref<@layout_1>, noalias nocapture v2.objref<@layout_1>) {
+    block0:
+        v360.objref<i256> = obj.proj v2 1.i256;
+        v361.i256 = obj.load v360;
+        v362.objref<i256> = obj.proj v0 1.i256;
+        v363.i256 = obj.load v362;
+        v10.i1 = lt v363 v361;
+        br v10 block3 block65;
+
+    block3:
+        jump block150;
+
+    block150:
+        evm_invalid;
+
+    block148:
+        v364.objref<i256> = obj.proj v0 0.i256;
+        v365.i256 = obj.load v364;
+        v366.objref<i256> = obj.proj v1 0.i256;
+        v367.i256 = obj.load v366;
+        v368.objref<i256> = obj.proj v2 0.i256;
+        v369.i256 = obj.load v368;
+        jump block6;
+
+    block65:
+        v370.objref<i256> = obj.proj v1 1.i256;
+        v371.i256 = obj.load v370;
+        v30.i1 = lt v371 v361;
+        br v30 block3 block148;
+
+    block6:
+        v33.i256 = phi (0.i256 block148) (v377 block7);
+        v375.i1 = lt v33 v361;
+        br v375 block7 block72;
+
+    block72:
+        v423.i1 = is_zero v361;
+        br v423 block16 block13;
+
+    block7:
+        v398.i256 = shl 3.i256 v33;
+        v399.i256 = add v369 v398;
+        evm_mstore8 v399 0.i8;
+        v162.i256 = add v399 1.i256;
+        evm_mstore8 v162 0.i8;
+        v165.i256 = add v399 2.i256;
+        evm_mstore8 v165 0.i8;
+        v168.i256 = add v399 3.i256;
+        evm_mstore8 v168 0.i8;
+        v171.i256 = add v399 4.i256;
+        evm_mstore8 v171 0.i8;
+        v174.i256 = add v399 5.i256;
+        evm_mstore8 v174 0.i8;
+        v177.i256 = add v399 6.i256;
+        evm_mstore8 v177 0.i8;
+        v179.i256 = add v399 7.i256;
+        evm_mstore8 v179 0.i8;
+        v377.i256 = add v33 1.i256;
+        jump block6;
+
+    block11:
+        v424.i1 = is_zero v48;
+        br v424 block147 block13;
+
+    block13:
+        v422.i256 = phi (v361 block72) (v48 block11);
+        v48.i256 = sub v422 1.i256;
+        v378.i256 = shl 3.i256 v48;
+        v379.i256 = add v365 v378;
+        v52.i256 = evm_mload_bytes v379 8.i256;
+        v53.i64 = trunc v52 i64;
+        v409.i1 = is_zero v53;
+        br v409 block11 block147;
+
+    block147:
+        v425.i256 = phi (v48 block11) (v422 block13);
+        br v423 block16 block17;
+
+    block15:
+        v420.i1 = is_zero v64;
+        br v420 block16 block17;
+
+    block16:
+        v437.i256 = phi (v425 block147) (v425 block15) (v425 block17) (v361 block72);
+        v421.i256 = phi (v361 block147) (v64 block15) (v418 block17) (v361 block72);
+        jump block18;
+
+    block17:
+        v418.i256 = phi (v361 block147) (v64 block15);
+        v64.i256 = sub v418 1.i256;
+        v380.i256 = shl 3.i256 v64;
+        v381.i256 = add v367 v380;
+        v67.i256 = evm_mload_bytes v381 8.i256;
+        v68.i64 = trunc v67 i64;
+        v411.i1 = is_zero v68;
+        br v411 block15 block16;
+
+    block18:
+        v71.i256 = phi (0.i256 block16) (v387 block105);
+        v385.i1 = lt v71 v437;
+        br v385 block19 block21;
+
+    block19:
+        v400.i256 = shl 3.i256 v71;
+        v401.i256 = add v365 v400;
+        v185.i256 = evm_mload_bytes v401 8.i256;
+        v186.i64 = trunc v185 i64;
+        v187.i128 = zext v186 i128;
+        v189.i256 = sub v361 v71;
+        v191.i1 = lt v189 v421;
+        br v191 block22 block24;
+
+    block105:
+        v387.i256 = add v71 1.i256;
+        jump block18;
+
+    block21:
+        return;
+
+    block22:
+        jump block24;
+
+    block24:
+        v82.i256 = phi (v189 block22) (v421 block19);
+        jump block25;
+
+    block25:
+        v272.i64 = phi (0.i64 block24) (v431 block26);
+        v86.i256 = phi (0.i256 block24) (v393 block26);
+        v391.i1 = lt v86 v82;
+        br v391 block26 block28;
+
+    block26:
+        v196.i256 = add v71 v86;
+        v402.i256 = shl 3.i256 v196;
+        v403.i256 = add v369 v402;
+        v199.i256 = evm_mload_bytes v403 8.i256;
+        v200.i64 = trunc v199 i64;
+        v201.i128 = zext v200 i128;
+        v404.i256 = shl 3.i256 v86;
+        v405.i256 = add v367 v404;
+        v204.i256 = evm_mload_bytes v405 8.i256;
+        v205.i64 = trunc v204 i64;
+        v206.i128 = zext v205 i128;
+        v208.i128 = mul v187 v206;
+        v209.i128 = add v201 v208;
+        v211.i128 = zext v272 i128;
+        v212.i128 = add v209 v211;
+        v428.i256 = zext v212 i256;
+        v429.i64 = trunc v428 i64;
+        v216.i256 = zext v429 i256;
+        v217.i256 = shr 56.i256 v216;
+        v218.i8 = trunc v217 i8;
+        evm_mstore8 v403 v218;
+        v219.i256 = shr 48.i256 v216;
+        v220.i8 = trunc v219 i8;
+        v221.i256 = add v403 1.i256;
+        evm_mstore8 v221 v220;
+        v222.i256 = shr 40.i256 v216;
+        v223.i8 = trunc v222 i8;
+        v224.i256 = add v403 2.i256;
+        evm_mstore8 v224 v223;
+        v225.i256 = shr 32.i256 v216;
+        v226.i8 = trunc v225 i8;
+        v227.i256 = add v403 3.i256;
+        evm_mstore8 v227 v226;
+        v228.i256 = shr 24.i256 v216;
+        v229.i8 = trunc v228 i8;
+        v230.i256 = add v403 4.i256;
+        evm_mstore8 v230 v229;
+        v231.i256 = shr 16.i256 v216;
+        v232.i8 = trunc v231 i8;
+        v233.i256 = add v403 5.i256;
+        evm_mstore8 v233 v232;
+        v234.i256 = shr 8.i256 v216;
+        v235.i8 = trunc v234 i8;
+        v236.i256 = add v403 6.i256;
+        evm_mstore8 v236 v235;
+        v237.i8 = trunc v429 i8;
+        v238.i256 = add v403 7.i256;
+        evm_mstore8 v238 v237;
+        v239.i128 = shr 64.i128 v212;
+        v430.i256 = zext v239 i256;
+        v431.i64 = trunc v430 i64;
+        v393.i256 = add v86 1.i256;
+        jump block25;
+
+    block28:
+        v95.i256 = add v71 v82;
+        v415.i1 = is_zero v272;
+        br v415 block105 block32;
+
+    block128:
+        v394.i256 = shl 3.i256 v414;
+        v395.i256 = add v369 v394;
+        v102.i256 = evm_mload_bytes v395 8.i256;
+        v103.i64 = trunc v102 i64;
+        v104.i128 = zext v103 i128;
+        v106.i128 = zext v413 i128;
+        v107.i128 = add v104 v106;
+        v432.i256 = zext v107 i256;
+        v433.i64 = trunc v432 i64;
+        v110.i256 = zext v433 i256;
+        v112.i256 = shr 56.i256 v110;
+        v113.i8 = trunc v112 i8;
+        evm_mstore8 v395 v113;
+        v115.i256 = shr 48.i256 v110;
+        v116.i8 = trunc v115 i8;
+        v117.i256 = add v395 1.i256;
+        evm_mstore8 v117 v116;
+        v119.i256 = shr 40.i256 v110;
+        v120.i8 = trunc v119 i8;
+        v122.i256 = add v395 2.i256;
+        evm_mstore8 v122 v120;
+        v124.i256 = shr 32.i256 v110;
+        v125.i8 = trunc v124 i8;
+        v127.i256 = add v395 3.i256;
+        evm_mstore8 v127 v125;
+        v129.i256 = shr 24.i256 v110;
+        v130.i8 = trunc v129 i8;
+        v132.i256 = add v395 4.i256;
+        evm_mstore8 v132 v130;
+        v134.i256 = shr 16.i256 v110;
+        v135.i8 = trunc v134 i8;
+        v137.i256 = add v395 5.i256;
+        evm_mstore8 v137 v135;
+        v138.i256 = shr 8.i256 v110;
+        v139.i8 = trunc v138 i8;
+        v141.i256 = add v395 6.i256;
+        evm_mstore8 v141 v139;
+        v142.i8 = trunc v433 i8;
+        v144.i256 = add v395 7.i256;
+        evm_mstore8 v144 v142;
+        v146.i128 = shr 64.i128 v107;
+        v434.i256 = zext v146 i256;
+        v435.i64 = trunc v434 i64;
+        v148.i256 = add v414 1.i256;
+        v416.i1 = is_zero v435;
+        br v416 block105 block32;
+
+    block32:
+        v414.i256 = phi (v95 block28) (v148 block128);
+        v413.i64 = phi (v272 block28) (v435 block128);
+        v151.i1 = lt v414 v361;
+        br v151 block128 block105;
+}
+"#⟩
+
 #eval show IO Unit from do
   for (what, p) in [("lone", lone), ("viewer", viewer), ("store", store), ("probe", probe), ("bank", bank),
-      ("chain", chain), ("mix1", mix1), ("mix2", mix2), ("mandel", mandel), ("words", words)] do
+      ("chain", chain), ("lowprod", lowprod), ("mix1", mix1), ("mix2", mix2), ("mandel", mandel), ("words", words)] do
     accepts what HopDecide.hopKb p
   -- immediates alone decide B2 and B3, and loop rotation decides nothing
   for (what, p) in [("viewer", viewer), ("store", store), ("bank", bank), ("mix1", mix1), ("mix2", mix2),
@@ -1359,6 +1903,8 @@ type @layout_12 = {i256, i256};
   -- a fold and `gt 0 x` need the copies' constants
   refuses "lone (immediates)" "is not decided" immKb lone
   refuses "probe (immediates)" "is not decided" immKb probe
+  -- the edge pin needs the output block's own branch
+  refuses "lowprod (immediates)" "is not decided" immKb lowprod
   -- tip T5
   refuses "modexp" "is not decided" HopDecide.hopKb modexp
   refuses "weth" "is not decided" HopDecide.hopKb weth
@@ -1396,6 +1942,22 @@ type @layout_12 = {i256, i256};
   refuses "terminator" "terminators differ" kb (probe.editAfter "        return;\n" "        evm_revert 0.i256 0.i256;\n")
   -- a slot that leads elsewhere than the input goes: the input does not reach the output's target
   refuses "slot" "is not decided" kb (probe.editAfter "br v9 block7 block9;" "br v9 block9 block7;")
+
+/-! ## The knowledge of `jump_thread` (`HopDecide.hopKb`): one refused mutant per kind of fact -/
+
+#eval show IO Unit from do
+  let kb := HopDecide.hopKb
+  -- a fold that selects the other slot: `gt (2^64 - 1) 64` is true, so the input reverts where the output does not
+  let big := "gt 18446744073709551615.i256 64.i256"
+  refuses "fold" "is not decided" kb
+    ((lone.editBefore "gt 64.i256 18446744073709551615.i256" big).editAfter "gt 64.i256 18446744073709551615.i256" big)
+  -- a comparison with one, not zero, can be true
+  refuses "zero comparison" "is not decided" kb
+    ((probe.editBefore "v11.i1 = gt 0.i256 v10;" "v11.i1 = gt 1.i256 v10;").editAfter "v14.i1 = gt 0.i256 v13;"
+      "v14.i1 = gt 1.i256 v13;")
+  -- the edge pin: on the first slot of `br v423`, `v423` is not zero, so the input's hop goes to block16, not to the output's
+  -- block17, and on to block18, whose statements no copy computes
+  refuses "edge pin" "block18: no copy computes" kb (lowprod.editAfter "br v423 block16 block13;" "br v423 block17 block13;")
 
 /-! ## The witness -/
 
@@ -1443,10 +2005,14 @@ def modCheck (name : String) (p : Pair) (after : String) : IO (Bool × Option (N
   match ← modCheck "loop_rotate" mix1 (mix1.after.replace "v18.i256 = shr 3.i256 v31;" "v18.i256 = shr 3.i256 v30;") with
   | (false, some (0, "loop_rotate", _, _)) => pure ()
   | r => fail s!"loop_rotate mutant: expected refused by the pass, got {repr r}"
-  -- `jump_thread` has no entry yet: a threaded step is refused for want of a checker
-  match ← modCheck "jump_thread" viewer viewer.after with
-  | (false, some (0, "jump_thread", _, r)) =>
-    unless (r.splitOn "no checker").length > 1 do fail s!"jump_thread: refused for {r}"
-  | r => fail s!"jump_thread: expected refused for want of a checker, got {repr r}"
+  -- threaded steps are accepted by the table's `jump_thread`
+  for (what, p) in [("viewer", viewer), ("lone", lone), ("lowprod", lowprod)] do
+    match ← modCheck "jump_thread" p p.after with
+    | (true, none) => pure ()
+    | r => fail s!"jump_thread {what}: expected accepted, got {repr r}"
+  -- a mutant is refused by it
+  match ← modCheck "jump_thread" lowprod (lowprod.after.replace "br v423 block16 block13;" "br v423 block17 block13;") with
+  | (false, some (0, "jump_thread", _, _)) => pure ()
+  | r => fail s!"jump_thread mutant: expected refused by the pass, got {repr r}"
 
 end Fe.Sonatina.Cfg.Hop.Tests

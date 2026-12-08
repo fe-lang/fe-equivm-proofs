@@ -30,10 +30,11 @@ of the output), `dead_arg_elim` (`SigOpt`) and `inline` (`Inline.passCheck`: the
 after a site computed from the witness and proved to refine the caller), and the function passes that have a checker in the
 section pipeline (`Group`), taken as they are, no new proof (DESIGN §5.1, decision D5): `cfg_cleanup`, `aggregate_combine`,
 `aggregate_scalarize`, `branch_canonicalize`, `load_store`, `range_branch_simplify`, `sccp`, `scalar_canonicalize`, `gvn`,
-`licm` and `known_bits_simplify`; and `loop_rotate` (`Hop.loopRotatePass`: each rotated function is a block simulation of the
-function before, `Cfg.Hop.checkFunc`).  The passes with no checker anywhere (`promote_object_args`, `object_load_store`,
-`jump_thread`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `checked_arith_elim` and `merge_index_checks`, which the
-section pipeline accepts only when they change nothing) have no entry.
+`licm` and `known_bits_simplify`; and `jump_thread` and `loop_rotate` (`Hop.jumpThreadPass`, `Hop.loopRotatePass`: each
+changed function is a block simulation of the function before, `Cfg.Hop.checkFunc`, its threaded branches decided by
+`HopDecide.hopKb`).  The passes with no checker anywhere (`promote_object_args`, `object_load_store`, `loop_unroll_small`,
+`code_sink`, `bit_scan`, and `checked_arith_elim` and `merge_index_checks`, which the section pipeline accepts only when they
+change nothing) have no entry.
 
 `check_of_unoptimized`: a sidecar whose `ir` and `ir_unoptimized` are the same text (every `-O0` compile) is accepted with a
 record in which no pass changed anything, and no module is compared (`check_of_eq`).
@@ -70,6 +71,7 @@ def table : List PassCheck :=
     .ofSubs "gvn" [gvnPruneAs "gvn_prune", gvnAs "gvn_rewrite"],
     .ofSubs "licm" [licmAs "licm", cleanupAs "cfg_cleanup"],
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
+    Hop.jumpThreadPass,
     Hop.loopRotatePass,
     Inline.passCheck]
 

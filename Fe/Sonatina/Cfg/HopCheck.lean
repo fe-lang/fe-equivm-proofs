@@ -29,8 +29,8 @@ header into its preheader and latch.  In both the uses of the copied values are 
 
 The witness is untrusted: `infer` computes it by a fixpoint over the live blocks (the correspondence at a block is the
 intersection of those its live edges give), and `checkPair` verifies it.  `kb` gives the facts a threaded hop's branch may be
-decided by; `immKb` knows immediates only (`Cfg/HopSim.lean` proves the simulation for any sound `kb`).  `whyFunc` is the
-diagnostic: the first block, edge or condition the check refuses.
+decided by, from the output function and the block (`KB`); `immKb` knows immediates only (`Cfg/HopSim.lean` proves the
+simulation for any sound `kb`).  `whyFunc` is the diagnostic: the first block, edge or condition the check refuses.
 -/
 
 namespace Fe.Sonatina.Cfg.Hop
@@ -65,12 +65,16 @@ inductive Fact where
   | nonzero
   deriving Repr, DecidableEq
 
-/-- The knowledge a threaded hop's branch is decided by: given the copies of the output block, its terminator and the index of
-    the slot taken, a fact about an output operand.  `Cfg/HopSim.lean` states what makes it sound (`KbOk`). -/
-abbrev KB := List HStmt → HTerm → Nat → Operand → Option Fact
+/-- What is known at the end of one output block: given its copies, its terminator and the index of the slot taken, a fact
+    about an output operand. -/
+abbrev BlockKb := List HStmt → HTerm → Nat → Operand → Option Fact
+
+/-- The knowledge a threaded hop's branch is decided by: given the output function and the id of the output block, what is
+    known at the block's end.  `Cfg/HopSim.lean` states what makes it sound (`KbOk`). -/
+abbrev KB := HFunc → Nat → BlockKb
 
 /-- Immediates only. -/
-def immKb : KB := fun _ _ _ o => match o with
+def immKb : KB := fun _ _ _ _ _ o => match o with
   | .imm _ n => some (.word n)
   | .var _ => none
 
@@ -301,7 +305,7 @@ def mergeHop (X : Ctx) (pool : List HStmt) (beta : Nat) (t t' : HTerm) (v : View
 
 /-- The edges of the live slots: a slot whose input target is the block its output target stands for is direct; another is
     threaded through hops decided by `kb`. -/
-def slotEdges (X : Ctx) (kb : KB) (W : NatMap Entry) (pool : List HStmt) (t' : HTerm) (fpred : Nat) (v : View)
+def slotEdges (X : Ctx) (kb : BlockKb) (W : NatMap Entry) (pool : List HStmt) (t' : HTerm) (fpred : Nat) (v : View)
     (slots : List (Nat × Nat)) : List Nat → Except String (List Edge)
   | [] => .ok []
   | i :: is => match slots[i]? with
@@ -316,7 +320,7 @@ def slotEdges (X : Ctx) (kb : KB) (W : NatMap Entry) (pool : List HStmt) (t' : H
 
 /-- The live output block `b'`, standing for the input block `beta`, entered with the images `c`: its edges, or why it is
     refused.  `strict` compares operands (the check); the inference does not. -/
-def runBlock (X : Ctx) (kb : KB) (strict : Bool) (W : NatMap Entry) (b' : HBlock) (beta : Nat) (c : Corr) :
+def runBlock (X : Ctx) (kb : BlockKb) (strict : Bool) (W : NatMap Entry) (b' : HBlock) (beta : Nat) (c : Corr) :
     Except String (List Edge) :=
   match X.B.find? beta with
   | none => .error s!"block{beta} is not a block of the input"
@@ -376,7 +380,7 @@ def checkPair (kb : KB) (f f' : HFunc) (W : Witness) : Bool :=
       | _, _ => false) &&
     hPre f &&
     W.all fun (b', ent) => match X.B'.find? b' with
-      | some blk' => match runBlock X kb true Wm blk' ent.beta ent.corr with
+      | some blk' => match runBlock X (kb f' b') true Wm blk' ent.beta ent.corr with
         | .ok es => es.all (edgeOk X Wm b')
         | .error _ => false
       | none => false
@@ -427,7 +431,7 @@ def round (X : Ctx) (kb : KB) (f' : HFunc) (preds : NatMap (List Nat)) (entry : 
     match ent? with
     | none => ((st, out), changed)
     | some ent =>
-      let es := match runBlock X kb false st blk' ent.beta ent.corr with
+      let es := match runBlock X (kb f' blk'.id) false st blk' ent.beta ent.corr with
         | .ok es => es
         | .error _ => []
       ((st.insert blk'.id ent, out.insert blk'.id es), changed || !decide (st.find? blk'.id = some ent))) (S, false)
@@ -489,7 +493,7 @@ def whyPair (kb : KB) (f f' : HFunc) (W : Witness) : Option String :=
       else if !hPre f then some s!"hPre: {(hWhy f).map (·.1)}"
       else W.findSome? fun (b', ent) => match X.B'.find? b' with
         | none => some s!"block{b'} is not a block of the output"
-        | some blk' => match runBlock X kb true Wm blk' ent.beta ent.corr with
+        | some blk' => match runBlock X (kb f' b') true Wm blk' ent.beta ent.corr with
           | .error r => some s!"block{b'} (for block{ent.beta}): {r}"
           | .ok es => (es.find? fun e => !edgeOk X Wm b' e).map fun e =>
             match Wm.find? e.dst with
