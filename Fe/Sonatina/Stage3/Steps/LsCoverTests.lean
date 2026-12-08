@@ -7,7 +7,8 @@ import Fe.Sonatina.Stage3.Steps.LsTests
 
 Accepted: the zero-fill of a fresh `evm_malloc` buffer that an `mstore` rewrites before the block returns the buffer; a 64-byte
 zero-fill rewritten by two `mstore`s, the second through `ptr_to_int` and `add`; a `memzero` of no bytes; a zero-fill rewritten by a
-kept `memzero` of an immediate length.
+kept `memzero` of an immediate length; a zero-fill rewritten by an `mstore` of an `i8` or an `i1` (32 bytes, as of any value
+type).
 
 Rejected by `covOk`, one per condition: a load of the bytes before they are rewritten; a call; an `evm_*` instruction (a
 `keccak256` of the buffer); the block's end (an `evm_return`) before every byte is rewritten; a `jump` to a block that rewrites them;
@@ -65,6 +66,15 @@ def okNone : String := "        memzero v1 0.i256;\n        evm_return v1 32.i25
 def okZeroPost : String := "        memzero v1 32.i256;\n        mstore v1 v0 i256;\n        evm_return v1 32.i256;\n"
 #guard cov (fn (zero32 ++ okZeroPost)) (fn okZeroPost)
 #guard LsTests.accepts [] (fn (zero32 ++ okZeroPost)) (fn okZeroPost)
+
+/-- An `mstore` of a narrow type rewrites 32 bytes too: H writes the 32 big-endian bytes of the zero-extended value whatever the
+    value type (`Val.cells`, `H.cells_length`), as Sonatina's EVM layout gives every scalar 32 bytes. -/
+def okI8 : String := zero32 ++ "        mstore v1 1.i8 i8;\n        evm_return v1 32.i256;\n"
+#guard cov (fn okI8) (fn (without zero32 okI8))
+#guard LsTests.accepts [] (fn okI8) (fn (without zero32 okI8))
+def okI1 : String := zero32 ++ "        mstore v1 1.i1 i1;\n        evm_return v1 32.i256;\n"
+#guard cov (fn okI1) (fn (without zero32 okI1))
+#guard LsTests.accepts [] (fn okI1) (fn (without zero32 okI1))
 
 /-! ## Rejected, one per condition -/
 
