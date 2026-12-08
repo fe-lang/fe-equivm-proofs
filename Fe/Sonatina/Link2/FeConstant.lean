@@ -6,14 +6,14 @@ import Fe.IR.Load
 # FeConstant's deployment against fe-spec, by link 2's checker (`s4/link2/POC-PLAN.md` §3.2, tips T0 and T3)
 
 The first theorem that some bytes behave as the Fe program means: `deploy_refines_fe`, the deployment of FeConstant as
-corpus v21 builds it at `-O0`, against fe-spec's `initEntry` of its program (`feModel`), under each deployment's real
+corpus v23 builds it at `-O0`, against fe-spec's `initEntry` of its program (`feModel`), under each deployment's real
 feed, with no excuse but running out of gas or of stack.  It is the chain's instance `refines_bin_ir_unoptimized`
 (`slice3g_sound`, `S13ExamplesIr.lean`) composed by `RefinesDeployH.toFe` with link 2 for this object,
 `deploy_hrefines_fe`, which the checker gives (`check_deploy_sound`): the plan table `plan`, written by hand here, is
 accepted by the kernel (`check_ok`).
 
 - The program `P` is the spec-ir of the same compile as the chain instance's sidecar
-  (`S13Tests/FeConstant.O0.sidecar.json` is corpus v21's), loaded by `fe_program`.  `1866` and `1838` are the sizes
+  (`S13Tests/FeConstant.O0.sidecar.json` is corpus v23's), loaded by `fe_program`.  `1891` and `1863` are the sizes
   of the symbol `.` in the init and runtime sections' symbol tables; on this path neither is read.
 - The init section is B1 and B2 with no user init: FeConstant declares no `init`, so the compiler omits its call, and
   the checker accepts the omission because the body fe-spec calls has nothing to do (POC-PLAN §0.1 item 3).
@@ -59,14 +59,14 @@ theorem si_runtime :
     (S13.Examples.FeConstant.front.before (S13.Examples.FeConstant.head.before
       (S13.Examples.FeConstant.early.before (S13.Examples.FeConstant.mem.before
       (S13.Examples.FeConstant.pre.before S13.Examples.FeConstant.before))))).init.symbols.lookup
-      "&FeConstant_runtime" = some (28, 1838) := by
+      "&FeConstant_runtime" = some (28, 1863) := by
   decide +kernel
 
 /-- Any code that starts with the init bytes holds the runtime bytes at the runtime symbol: `deployTail`'s
     `embedsRuntime`, decided by the kernel for the chain instance, and the symbol's place and size. -/
-theorem code_read (args : ByteArray) : (initBin ++ args).readWithPadding 28 1838 = runtimeBin := by
+theorem code_read (args : ByteArray) : (initBin ++ args).readWithPadding 28 1863 = runtimeBin := by
   obtain ⟨off, size, hat, hread⟩ := embedsRuntime_read (Sidecar.deployTail_embeds Examples.FeConstant.deployTail)
-  have hat' : Examples.FeConstant.s.runtimeAt = some (28, 1838) := by decide +kernel
+  have hat' : Examples.FeConstant.s.runtimeAt = some (28, 1863) := by decide +kernel
   rw [hat'] at hat
   cases hat
   rw [Examples.FeConstant.code_init, Examples.FeConstant.code_runtime] at hread
@@ -76,18 +76,18 @@ theorem code_read (args : ByteArray) : (initBin ++ args).readWithPadding 28 1838
     an init symbol table with the runtime symbol where the chain instance's has it, ends as fe-spec's `initEntry` of
     FeConstant's program does on the EVM host, its result put after the runtime bytes.  By the checker. -/
 theorem deploy_hrefines_fe {si sr : List (String × Nat × Nat)}
-    (hsym : si.lookup "&FeConstant_runtime" = some (28, 1838)) :
-    HRefinesDeployFe (Object.ofModule irU.module irU.initEntry irU.runtimeEntry si sr) (feModel P 1866 1838) initBin
+    (hsym : si.lookup "&FeConstant_runtime" = some (28, 1863)) :
+    HRefinesDeployFe (Object.ofModule irU.module irU.initEntry irU.runtimeEntry si sr) (feModel P 1891 1863) initBin
       runtimeBin (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
-  check_deploy_sound check_ok embed hsym code_read 1866 1838 [] _ _
+  check_deploy_sound check_ok embed hsym code_read 1891 1863 [] _ _
 
-/-- **FeConstant's deployment behaves as the Fe program means**: deployment by the init bytes of corpus v21's
+/-- **FeConstant's deployment behaves as the Fe program means**: deployment by the init bytes of corpus v23's
     FeConstant (`-O0`), with any argument bytes, at an account that exists, not in a static frame, with calldata and
     code under `2 ^ 64` bytes, runs out of gas or of stack, or, under the call's real feed, ends as fe-spec's
     `initEntry` of FeConstant's program on the EVM host does, its result put after the runtime bytes.  The chain's
     instance (`refines_bin_ir_unoptimized`, through `slice3g_sound`) composed with link 2 (`deploy_hrefines_fe`). -/
 theorem deploy_refines_fe :
-    RefinesDeployFutOn .P1 initBin runtimeBin (feModel P 1866 1838) (fun _ => True)
+    RefinesDeployFutOn .P1 initBin runtimeBin (feModel P 1891 1863) (fun _ => True)
       (fun I => CalldataFits I ∧ CodeFits I) :=
   S13.Examples.FeConstant.refines_bin_ir_unoptimized.2.toFe (deploy_hrefines_fe si_runtime)
 

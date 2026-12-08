@@ -66,12 +66,12 @@ def refusesRec (what : String) (ps : List String) (sub : String) (e : Early.Rec)
 
 #eval show IO Unit from do
   for (n, file, counts) in [
-      ("FeConstant", path "FeConstant", [22, 54, 0, 0, 0]),
-      ("FeScalarStore", path "FeScalarStore", [38, 91, 0, 0, 0]),
-      ("FeERC20", path "FeERC20", [102, 190, 0, 0, 0]),
-      ("Aborter", path "Aborter", [37, 74, 2, 0, 50]),
-      ("Response", path "Response", [38, 75, 1, 0, 26]),
-      ("ZeroOptionC", path "ZeroOptionC", [30, 68, 0, 0, 0])] do
+      ("FeConstant", path "FeConstant", [22, 55, 0, 0, 0]),
+      ("FeScalarStore", path "FeScalarStore", [38, 92, 0, 0, 0]),
+      ("FeERC20", path "FeERC20", [102, 192, 0, 0, 0]),
+      ("Aborter", path "Aborter", [38, 77, 2, 0, 53]),
+      ("Response", path "Response", [38, 76, 1, 0, 27]),
+      ("ZeroOptionC", path "ZeroOptionC", [30, 69, 0, 0, 0])] do
     let (e, h₀) ← loadE file
     acceptsRec n e h₀
     unless listed e == counts do fail s!"{n}: the functions the passes list: {listed e}"

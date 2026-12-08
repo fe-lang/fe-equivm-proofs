@@ -1,0 +1,3477 @@
+{
+  "version": 15,
+  "object": "FalseNft",
+  "profile": {
+    "name": "O1",
+    "level": "O1",
+    "module": {
+      "steps": [
+        {
+          "kind": "inline",
+          "passes": []
+        },
+        {
+          "kind": "dead_func_elim",
+          "passes": []
+        },
+        {
+          "kind": "func_passes",
+          "passes": [
+            "cfg_cleanup",
+            "aggregate_combine",
+            "branch_canonicalize",
+            "object_load_store",
+            "aggregate_scalarize",
+            "load_store",
+            "checked_arith_elim",
+            "jump_thread",
+            "merge_index_checks",
+            "range_branch_simplify",
+            "loop_rotate",
+            "loop_unroll_small",
+            "sccp",
+            "scalar_canonicalize",
+            "gvn",
+            "licm",
+            "cfg_cleanup",
+            "scalar_canonicalize",
+            "gvn",
+            "known_bits_simplify",
+            "sccp",
+            "branch_canonicalize",
+            "code_sink",
+            "bit_scan",
+            "cfg_cleanup"
+          ]
+        },
+        {
+          "kind": "inline",
+          "passes": []
+        },
+        {
+          "kind": "func_passes",
+          "passes": [
+            "cfg_cleanup",
+            "aggregate_combine",
+            "branch_canonicalize",
+            "object_load_store",
+            "aggregate_scalarize",
+            "load_store",
+            "checked_arith_elim",
+            "jump_thread",
+            "merge_index_checks",
+            "range_branch_simplify",
+            "loop_rotate",
+            "loop_unroll_small",
+            "sccp",
+            "scalar_canonicalize",
+            "gvn",
+            "licm",
+            "gvn",
+            "branch_canonicalize",
+            "code_sink",
+            "bit_scan",
+            "cfg_cleanup"
+          ]
+        },
+        {
+          "kind": "dead_arg_elim",
+          "passes": []
+        },
+        {
+          "kind": "func_passes",
+          "passes": [
+            "cfg_cleanup",
+            "sccp",
+            "branch_canonicalize",
+            "code_sink",
+            "cfg_cleanup"
+          ]
+        },
+        {
+          "kind": "dead_func_elim",
+          "passes": []
+        },
+        {
+          "kind": "promote_object_args",
+          "passes": []
+        },
+        {
+          "kind": "inline",
+          "passes": []
+        },
+        {
+          "kind": "func_passes",
+          "passes": [
+            "cfg_cleanup",
+            "aggregate_combine",
+            "branch_canonicalize",
+            "object_load_store",
+            "aggregate_scalarize",
+            "load_store",
+            "checked_arith_elim",
+            "jump_thread",
+            "merge_index_checks",
+            "range_branch_simplify",
+            "loop_rotate",
+            "loop_unroll_small",
+            "sccp",
+            "scalar_canonicalize",
+            "gvn",
+            "licm",
+            "gvn",
+            "branch_canonicalize",
+            "code_sink",
+            "bit_scan",
+            "cfg_cleanup"
+          ]
+        },
+        {
+          "kind": "inline",
+          "passes": []
+        },
+        {
+          "kind": "func_passes",
+          "passes": [
+            "cfg_cleanup",
+            "aggregate_combine",
+            "aggregate_scalarize",
+            "branch_canonicalize",
+            "sccp",
+            "scalar_canonicalize",
+            "code_sink",
+            "cfg_cleanup"
+          ]
+        },
+        {
+          "kind": "dead_func_elim",
+          "passes": []
+        }
+      ],
+      "inliner": {
+        "enable_noop": true,
+        "enable_return_alias": true,
+        "enable_wrapper_rewrite": true,
+        "enable_single_block_splice": true,
+        "splice_max_insts": 6,
+        "splice_require_pure": false,
+        "enable_full_inliner": true,
+        "max_inlinee_blocks": 8,
+        "max_inlinee_insts": 32,
+        "free_casts": false,
+        "max_growth_per_caller": 48,
+        "max_total_growth": 0,
+        "max_inline_depth": 3,
+        "allow_inline_recursive": false,
+        "call_site_insts": 4,
+        "max_single_use_caller_insts": 1024,
+        "inline_threshold": 8,
+        "inline_threshold_cold": 4,
+        "small_function_block_limit": 4,
+        "small_function_inst_limit": 16,
+        "small_function_bonus": 8,
+        "callsite_known_arg_use_bonus": 8,
+        "callsite_known_arg_bonus_cap": 64,
+        "single_use_bonus": 8,
+        "leaf_bonus": 2,
+        "call_overhead_bonus": 6,
+        "call_return_overhead_bonus": 6,
+        "call_arg_shuffle_bonus": 2,
+        "call_result_shuffle_bonus": 2,
+        "loop_call_overhead_scale": 1,
+        "duplicated_block_penalty": 1,
+        "multi_use_inst_free_allowance": 5,
+        "multi_use_excess_inst_penalty": 1,
+        "loop_penalty": 32,
+        "scalarization_bonus_cap": 10,
+        "scalarization_helper_cluster_bonus": 4
+      },
+      "keep_tail_callee_args": false
+    },
+    "passes": {
+      "return_data_size_bound": true,
+      "object_module_facts": true,
+      "scalarize_module_facts": true,
+      "sccp_removes_dead_calls": true,
+      "gvn_merges_calls": true
+    },
+    "late_cleanup": "speed",
+    "stackify_search": "greedy_wide",
+    "immediates": "gas",
+    "constref_specialization": true,
+    "object_combine": true,
+    "object_abi_cleanup": true,
+    "aggregate_cleanup": true,
+    "post_legalize_cfg_cleanup": false,
+    "raw_memory_cleanup": true,
+    "malloc_promotion": true,
+    "free_ptr_restore": true,
+    "machine_round": true,
+    "fallthrough_layout": true,
+    "late_block_merge": true,
+    "section_merge": true
+  },
+  "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_init_root_FalseNft() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &FalseNft_runtime;\n        v2.i256 = sym_size &FalseNft_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (599290589.i32 block6);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v14.i64 = trunc v13 i64;\n        v15.i256 = zext v14 i256;\n        v16.i256 = sub v15 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        v28.*i8 = evm_malloc 32.i256;\n        v29.i256 = ptr_to_int v28 i256;\n        mstore v29 0.i256 i256;\n        evm_return v29 32.i256;\n}\n\n\nobject @FalseNft {\n    section init {\n        entry %contract_init_root_FalseNft;\n        embed .runtime as &FalseNft_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_FalseNft;\n    }\n}\n",
+  "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %__FalseNft_recv_0_0(v0.@layout_0, v1.@layout_0, v2.i256) {\n    block0:\n        v3.objref<@layout_5> = obj.alloc @layout_5;\n        jump block1;\n\n    block1:\n        v5.@layout_6 = call %impl_MemBuffer__new 32.i256;\n        v6.i256 = call %impl_MemBuffer__ptr v5;\n        call %store_word v6 0.i256;\n        jump block3;\n\n    block2:\n        call %return_data v3;\n        unreachable;\n\n    block3:\n        v11.i256 = extract_value v5 0.i256;\n        v13.i256 = extract_value v5 1.i256;\n        jump block5;\n\n    block4:\n        jump block2;\n\n    block5:\n        v17.@layout_5 = agg.make @layout_5 v11 v13;\n        obj.store v3 v17;\n        jump block4;\n}\n\nfunc inline(always) private %alloc_bytes(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i1 = gt v0 18446744073709551615.i256;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 65.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v7.*i8 = evm_malloc v0;\n        v8.i256 = ptr_to_int v7 i256;\n        return v8;\n}\n\nfunc private %cast(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %checked_frame_end(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = gt v0 v2;\n        br v5 block2 block5;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v8.i256 = add v0 v1;\n        return v8;\n\n    block5:\n        v12.i256 = sub v2 v0;\n        v13.i1 = gt v1 v12;\n        br v13 block2 block3;\n}\n\nfunc inline(always) private %checked_tail(v0.i256, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = sub -1.i256 v0;\n        v7.i1 = gt v1 v6;\n        br v7 block2 block3;\n\n    block2:\n        call %decode_error;\n        unreachable;\n\n    block3:\n        jump block4;\n\n    block4:\n        v10.i256 = add v0 v1;\n        return v10;\n}\n\nfunc inline(always) private %contract_init_abi_FalseNft() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        return;\n}\n\nfunc private %contract_init_root_FalseNft() {\n    block0:\n        jump block1;\n\n    block1:\n        call %contract_init_abi_FalseNft;\n        v1.i256 = sym_addr &FalseNft_runtime;\n        v2.i256 = sym_size &FalseNft_runtime;\n        evm_return_code v1 v2;\n}\n\nfunc private %contract_recv_abi_FalseNft_599290589() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_call_value;\n        v2.i1 = eq v1 0.i256;\n        v3.i1 = is_zero v2;\n        br v3 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        v4.objref<@layout_4> = obj.alloc @layout_4;\n        v5.@layout_2 = call %decode_runtime_args v4;\n        v6.@layout_0 = extract_value v5 0.i256;\n        v8.@layout_0 = extract_value v5 1.i256;\n        v10.i256 = extract_value v5 2.i256;\n        call %__FalseNft_recv_0_0 v6 v8 v10;\n        evm_return 0.i256 0.i256;\n}\n\nfunc private %contract_runtime_root_FalseNft() {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (599290589.i32 block4);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block4:\n        call %contract_recv_abi_FalseNft_599290589;\n        unreachable;\n}\n\nfunc private %decode_error() {\n    block0:\n        jump block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n}\n\nfunc inline(always) private %decode_field_from__g877a(v0.@layout_1, v1.i256, v2.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %word_at v0 v2;\n        v8.i256 = call %checked_tail v1 v6;\n        v9.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v8;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v2;\n        return v12;\n}\n\nfunc inline(always) private %decode_field_from__g7f14(v0.@layout_1, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v6.i256 = call %word_at v0 v2;\n        v8.i256 = call %checked_tail v1 v6;\n        v9.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v8;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v12.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v2;\n        return v12;\n}\n\nfunc inline(always) private %decode_field_from_prechecked_head__g877a(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %word_at v0 v2;\n        v9.i256 = call %checked_tail v1 v7;\n        v11.@layout_0 = call %decode_from_bounded__g447b v0 v9 v3;\n        return v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v14.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v2;\n        return v14;\n}\n\nfunc inline(always) private %decode_field_from_prechecked_head__g7f14(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %word_at v0 v2;\n        v9.i256 = call %checked_tail v1 v7;\n        v11.i256 = call %decode_from_bounded__g5ccd v0 v9 v3;\n        return v11;\n\n    block3:\n        jump block4;\n\n    block4:\n        v14.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v2;\n        return v14;\n}\n\nfunc inline(always) private %impl_trait_Address__decode_from__gc8cd(v0.@layout_1, v1.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %word_at v0 v1;\n        v6.i256 = shr 160.i256 v4;\n        v8.i1 = eq v6 0.i256;\n        v9.i1 = is_zero v8;\n        br v9 block2 block3;\n\n    block2:\n        evm_revert 0.i256 0.i256;\n\n    block3:\n        jump block4;\n\n    block4:\n        v11.@layout_0 = agg.make @layout_0 v4;\n        return v11;\n}\n\nfunc inline(always) private %decode_from__g8f43(v0.@layout_1, v1.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = call %len__g8f43 v0;\n        v5.@layout_0 = call %decode_msg_field_from__g877a v0 v1 v1 v3;\n        (v7.i256, v8.i1) = uaddo v1 32.i256;\n        br v8 block2 block3;\n\n    block2:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block3:\n        v14.@layout_0 = call %decode_msg_field_from__g877a v0 v1 v7 v3;\n        (v15.i256, v16.i1) = uaddo v1 32.i256;\n        br v16 block2 block4;\n\n    block4:\n        (v17.i256, v18.i1) = uaddo v15 32.i256;\n        br v18 block2 block5;\n\n    block5:\n        v22.i256 = call %decode_msg_field_from__g7f14 v0 v1 v17 v3;\n        v25.@layout_2 = agg.make @layout_2 v5 v14 v22;\n        return v25;\n}\n\nfunc inline(always) private %impl_trait_u256__decode_from__gc8cd(v0.@layout_1, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %word_at v0 v1;\n        return v4;\n}\n\nfunc private %decode_from_bounded__g5ccd(v0.@layout_1, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = call %checked_frame_end v1 32.i256 v2;\n        v8.i256 = call %impl_trait_u256__decode_from__gc8cd v0 v1;\n        return v8;\n}\n\nfunc private %decode_from_bounded__g447b(v0.@layout_1, v1.i256, v2.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        v6.i256 = call %checked_frame_end v1 32.i256 v2;\n        v8.@layout_0 = call %impl_trait_Address__decode_from__gc8cd v0 v1;\n        return v8;\n}\n\nfunc inline(always) private %decode_from_prechecked_head(v0.@layout_1, v1.i256, v2.i256) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.@layout_2 = call %decode_from__g8f43 v0 v1;\n        return v5;\n}\n\nfunc inline(always) private %decode_msg_field_from__g877a(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> @layout_0 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v9.@layout_0 = call %decode_field_from_prechecked_head__g877a v0 v1 v2 v3;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v13.@layout_0 = call %decode_field_from__g877a v0 v1 v2;\n        return v13;\n}\n\nfunc inline(always) private %decode_msg_field_from__g7f14(v0.@layout_1, v1.i256, v2.i256, v3.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        br 0.i1 block2 block3;\n\n    block2:\n        v9.i256 = call %decode_field_from_prechecked_head__g7f14 v0 v1 v2 v3;\n        return v9;\n\n    block3:\n        jump block4;\n\n    block4:\n        v13.i256 = call %decode_field_from__g7f14 v0 v1 v2;\n        return v13;\n}\n\nfunc inline(always) private %decode_runtime_args(noalias nocapture v0.objref<@layout_4>) -> @layout_2 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = call %input;\n        v3.i256 = call %len__g8f43 v1;\n        call %validate_runtime_head v3 4.i256 96.i256;\n        v6.@layout_2 = call %decode_from_prechecked_head v1 4.i256 v3;\n        return v6;\n}\n\nfunc private %downcast_truncate(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %to_word v0;\n        br 0.i1 block2 block3;\n\n    block2:\n        v7.i256 = call %sign_extend v2 18446744073709551615.i256 0.i256;\n        v8.i64 = call %impl_trait_u64__from_word v7;\n        jump block4;\n\n    block3:\n        v10.i256 = and v2 18446744073709551615.i256;\n        v11.i64 = call %impl_trait_u64__from_word v10;\n        jump block4;\n\n    block4:\n        v12.i64 = phi (v8 block2) (v11 block3);\n        return v12;\n}\n\nfunc private %impl_trait_i256__from_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc private %impl_trait_u64__from_word(v0.i256) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = trunc v0 i64;\n        return v2;\n}\n\nfunc private %input() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v0.@layout_1 = call %impl_CallData__new;\n        return v0;\n}\n\nfunc inline(always) private %len__g8f43(v0.@layout_1) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i64 = call %size v0;\n        v3.i256 = zext v2 i256;\n        return v3;\n}\n\nfunc private %len__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 1.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %impl_MemBuffer__new(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.@layout_6 = call %new_uninit v0;\n        v4.i256 = extract_value v2 0.i256;\n        call %zero_bytes v4 v0;\n        return v2;\n}\n\nfunc inline(always) private %impl_CallData__new() -> @layout_1 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.@layout_1 = agg.make @layout_1 0.i256;\n        return v1;\n}\n\nfunc private %new_uninit(v0.i256) -> @layout_6 {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %alloc_bytes v0;\n        v3.@layout_6 = agg.make @layout_6 v2 v0 v0;\n        return v3;\n}\n\nfunc private %impl_MemBuffer__ptr(v0.@layout_6) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.i256 = extract_value v0 0.i256;\n        return v3;\n}\n\nfunc private %ptr__g79ff(noalias nocapture readonly v0.objref<@layout_5>) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v3.objref<i256> = obj.proj v0 0.i256;\n        v4.i256 = obj.load v3;\n        return v4;\n}\n\nfunc private %return_data(noalias nocapture readonly v0.objref<@layout_5>) {\n    block0:\n        jump block1;\n\n    block1:\n        v2.i256 = call %ptr__g79ff v0;\n        v3.i256 = call %len__g79ff v0;\n        evm_return v2 v3;\n}\n\nfunc private %sign_extend(v0.i256, v1.i256, v2.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i256 = and v0 v1;\n        v7.i256 = and v5 v2;\n        v9.i1 = eq v7 0.i256;\n        v10.i1 = is_zero v9;\n        br v10 block2 block3;\n\n    block2:\n        v13.i256 = xor -1.i256 v1;\n        v15.i256 = or v5 v13;\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        v17.i256 = phi (v15 block2) (v5 block3);\n        return v17;\n}\n\nfunc inline(always) private %size(v0.@layout_1) -> i64 {\n    block0:\n        jump block1;\n\n    block1:\n        v1.i256 = evm_calldata_size;\n        v4.i256 = extract_value v0 0.i256;\n        v5.i1 = gt v4 v1;\n        br v5 block2 block3;\n\n    block2:\n        jump block4;\n\n    block3:\n        v8.i256 = extract_value v0 0.i256;\n        (v10.i256, v11.i1) = usubo v1 v8;\n        br v11 block5 block6;\n\n    block4:\n        v15.i64 = phi (0.i64 block2) (v14 block6);\n        return v15;\n\n    block5:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block6:\n        v14.i64 = call %downcast_truncate v10;\n        jump block4;\n}\n\nfunc private %store_word(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = call %cast v0;\n        mstore v4 v1 i256;\n        return;\n}\n\nfunc private %to_word(v0.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        return v0;\n}\n\nfunc inline(always) private %validate_runtime_head(v0.i256, v1.i256, v2.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        v5.i1 = eq v2 0.i256;\n        v6.i1 = is_zero v5;\n        br v6 block2 block3;\n\n    block2:\n        v9.i256 = sub v0 v1;\n        v10.i256 = call %impl_trait_i256__from_word v9;\n        v12.i256 = call %impl_trait_i256__from_word v2;\n        v13.i1 = slt v10 v12;\n        br v13 block5 block6;\n\n    block3:\n        jump block4;\n\n    block4:\n        return;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        jump block7;\n\n    block7:\n        jump block4;\n}\n\nfunc inline(always) private %word_at(v0.@layout_1, v1.i256) -> i256 {\n    block0:\n        jump block1;\n\n    block1:\n        v4.i256 = extract_value v0 0.i256;\n        v6.i256 = add v4 v1;\n        v7.i256 = evm_calldata_load v6;\n        return v7;\n}\n\nfunc private %zero_bytes(v0.i256, v1.i256) {\n    block0:\n        jump block1;\n\n    block1:\n        memzero v0 v1;\n        return;\n}\n\n\nobject @FalseNft {\n    section init {\n        entry %contract_init_root_FalseNft;\n        embed .runtime as &FalseNft_runtime;\n    }\n    section runtime {\n        entry %contract_runtime_root_FalseNft;\n    }\n}\n",
+  "sections": [
+    {
+      "name": "init",
+      "bytecode": "34156008575f5ffd5b6013604a80915f395ff336600490106020575f3560e01c6323b872dd8114601a576020565b34156024575b5f5ffd5b36600490036060901260205760043560a01c60205760243560a01c6020575f5f5260205ff3",
+      "symbols": [
+        {
+          "symbol": "%contract_init_root_FalseNft",
+          "offset": 0,
+          "size": 19
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 93
+        },
+        {
+          "symbol": "&FalseNft_runtime",
+          "offset": 19,
+          "size": 74
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_init_root_FalseNft() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &FalseNft_runtime;\n        v2.i256 = sym_size &FalseNft_runtime;\n        evm_return_code v1 v2;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_init_root_FalseNft() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &FalseNft_runtime;\n        v3.i256 = sym_size &FalseNft_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n\n",
+        "code_size": 19,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_init_root_FalseNft",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  5
+                ],
+                "offset": 5,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 2,
+                "sources": [
+                  2
+                ],
+                "offset": 8,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                5,
+                1
+              ],
+              [
+                2,
+                2
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [],
+        "redirects": [],
+        "machine_steps": {
+          "profile": "speed",
+          "lowered": [
+            {
+              "func": "contract_init_root_FalseNft",
+              "func_ref": 6,
+              "text": "func private %contract_init_root_FalseNft() {\n    block0:\n        v0.i256 = evm_call_value;\n        v1.i256 = is_zero v0;\n        br v1 block2 block1;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &FalseNft_runtime;\n        v3.i256 = sym_size &FalseNft_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  7
+                ],
+                [
+                  3,
+                  4,
+                  5,
+                  6
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "branch_canonicalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_init_root_FalseNft",
+                        "func_ref": 6,
+                        "text": "func private %contract_init_root_FalseNft() {\n    block0:\n        v0.i256 = evm_call_value;\n        br v0 block1 block2;\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v2.i256 = sym_addr &FalseNft_runtime;\n        v3.i256 = sym_size &FalseNft_runtime;\n        evm_code_copy 0.i256 v2 v3;\n        evm_return 0.i256 v3;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            2
+                          ],
+                          [
+                            7
+                          ],
+                          [
+                            3,
+                            4,
+                            5,
+                            6
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "adce",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "lower_switches",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": []
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "speed",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\n",
+          "lowered": [
+            {
+              "func": "contract_init_root_FalseNft",
+              "func_ref": 6,
+              "text": "func private %contract_init_root_FalseNft() {\n    block0:\n        v3.i256 = evm_call_value;\n        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n\n    block5:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        v1.i256 = sym_addr &FalseNft_runtime;\n        v2.i256 = sym_size &FalseNft_runtime;\n        evm_return_code v1 v2;\n}\n",
+              "insts": [
+                [
+                  7,
+                  13,
+                  10
+                ],
+                [
+                  11
+                ],
+                [
+                  2,
+                  3,
+                  4
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": [
+                {
+                  "func": "contract_init_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": false,
+                  "mutates": false
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "runtime",
+      "bytecode": "36600490106020575f3560e01c6323b872dd8114601a576020565b34156024575b5f5ffd5b36600490036060901260205760043560a01c60205760243560a01c6020575f5f5260205ff3",
+      "symbols": [
+        {
+          "symbol": "%contract_runtime_root_FalseNft",
+          "offset": 0,
+          "size": 74
+        },
+        {
+          "symbol": ".",
+          "offset": 0,
+          "size": 74
+        }
+      ],
+      "lowering": {
+        "source_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block15 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block16 (599290589.i256 block6);\n\n    block15:\n        jump block3;\n\n    block16:\n        jump block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v16.i256 = sub v13 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        evm_return_word 0.i256;\n}\n\n",
+        "machine_ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\nfunc private %contract_runtime_root_FalseNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block14 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block15 (599290589.i256 block5);\n\n    block14:\n        jump block4;\n\n    block15:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v8.i256 = evm_call_value;\n        br v8 block6 block7;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v10.i256 = evm_calldata_size;\n        v11.i256 = sub v10 4.i256;\n        v13.i256 = slt v11 96.i256;\n        br v13 block8 block9;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.i256 = evm_calldata_load 4.i256;\n        v16.i256 = shr 160.i256 v14;\n        br v16 block10 block11;\n\n    block10:\n        evm_revert 0.i256 0.i256;\n\n    block11:\n        v19.i256 = evm_calldata_load 36.i256;\n        v20.i256 = shr 160.i256 v19;\n        br v20 block12 block13;\n\n    block12:\n        evm_revert 0.i256 0.i256;\n\n    block13:\n        evm_mstore 0.i256 0.i256;\n        evm_return 0.i256 32.i256;\n}\n\n",
+        "code_size": 74,
+        "arena_base": 0,
+        "dyn_base": 0,
+        "entry_free_ptr": null,
+        "fixed_slot_spills": false,
+        "funcs": [
+          {
+            "name": "contract_runtime_root_FalseNft",
+            "offset": 0,
+            "blocks": [
+              {
+                "block": 0,
+                "sources": [
+                  0
+                ],
+                "offset": 0,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 1,
+                "sources": [
+                  2
+                ],
+                "offset": 8,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 14,
+                "sources": [],
+                "offset": null,
+                "alias": 4,
+                "entry_stack": []
+              },
+              {
+                "block": 15,
+                "sources": [],
+                "offset": null,
+                "alias": 4,
+                "entry_stack": []
+              },
+              {
+                "block": 4,
+                "sources": [
+                  3
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 5,
+                "sources": [
+                  6
+                ],
+                "offset": 26,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 6,
+                "sources": [
+                  7
+                ],
+                "offset": 32,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 7,
+                "sources": [
+                  8
+                ],
+                "offset": 36,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 8,
+                "sources": [
+                  9
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 9,
+                "sources": [
+                  10
+                ],
+                "offset": 49,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 10,
+                "sources": [
+                  11
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 11,
+                "sources": [
+                  12
+                ],
+                "offset": 58,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 12,
+                "sources": [
+                  13
+                ],
+                "offset": null,
+                "alias": null,
+                "entry_stack": []
+              },
+              {
+                "block": 13,
+                "sources": [
+                  14
+                ],
+                "offset": 67,
+                "alias": null,
+                "entry_stack": []
+              }
+            ],
+            "lowered_blocks": [
+              [
+                0,
+                0
+              ],
+              [
+                2,
+                1
+              ],
+              [
+                15,
+                2
+              ],
+              [
+                16,
+                3
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                6,
+                5
+              ],
+              [
+                7,
+                6
+              ],
+              [
+                8,
+                7
+              ],
+              [
+                9,
+                8
+              ],
+              [
+                10,
+                9
+              ],
+              [
+                11,
+                10
+              ],
+              [
+                12,
+                11
+              ],
+              [
+                13,
+                12
+              ],
+              [
+                14,
+                13
+              ]
+            ],
+            "spills": [],
+            "frame": {
+              "stable": "none",
+              "scratch_words": 0,
+              "stable_words": 0,
+              "lazy_frame": false,
+              "dyn_sp_entry_init": null,
+              "dyn_sp_init_calls": 0,
+              "call_preserves": []
+            },
+            "mallocs": [],
+            "allocas": [],
+            "restores_free_ptr": false,
+            "spill_reserve": {
+              "scratch": {
+                "start": 0,
+                "words": 0
+              },
+              "stable": null
+            }
+          }
+        ],
+        "units": [],
+        "redirects": [
+          {
+            "from": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 4
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 6
+              }
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 12
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 6
+              }
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 10
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 6
+              }
+            }
+          },
+          {
+            "from": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 8
+              }
+            },
+            "to": {
+              "block": {
+                "func": "contract_runtime_root_FalseNft",
+                "block": 6
+              }
+            }
+          }
+        ],
+        "machine_steps": {
+          "profile": "speed",
+          "lowered": [
+            {
+              "func": "contract_runtime_root_FalseNft",
+              "func_ref": 8,
+              "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block2 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (599290589.i256 block5);\n\n    block2:\n        jump block4;\n\n    block3:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v8.i256 = evm_call_value;\n        v9.i256 = is_zero v8;\n        br v9 block7 block6;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v10.i256 = evm_calldata_size;\n        v11.i256 = sub v10 4.i256;\n        v13.i256 = slt v11 96.i256;\n        br v13 block8 block9;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.i256 = evm_calldata_load 4.i256;\n        v16.i256 = shr 160.i256 v14;\n        v17.i256 = is_zero v16;\n        br v17 block11 block10;\n\n    block10:\n        evm_revert 0.i256 0.i256;\n\n    block11:\n        v19.i256 = evm_calldata_load 36.i256;\n        v20.i256 = shr 160.i256 v19;\n        v21.i256 = is_zero v20;\n        br v21 block13 block12;\n\n    block12:\n        evm_revert 0.i256 0.i256;\n\n    block13:\n        evm_mstore 0.i256 0.i256;\n        evm_return 0.i256 32.i256;\n}\n",
+              "insts": [
+                [
+                  0,
+                  1,
+                  2
+                ],
+                [
+                  3,
+                  4,
+                  5
+                ],
+                [
+                  28
+                ],
+                [
+                  27
+                ],
+                [
+                  29
+                ],
+                [
+                  6,
+                  7,
+                  8
+                ],
+                [
+                  9
+                ],
+                [
+                  10,
+                  11,
+                  12,
+                  13
+                ],
+                [
+                  14
+                ],
+                [
+                  15,
+                  16,
+                  17,
+                  18
+                ],
+                [
+                  19
+                ],
+                [
+                  20,
+                  21,
+                  22,
+                  23
+                ],
+                [
+                  24
+                ],
+                [
+                  25,
+                  26
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": [
+                {
+                  "kind": "cfg_cleanup",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block4 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block4 (599290589.i256 block5);\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v8.i256 = evm_call_value;\n        v9.i256 = is_zero v8;\n        br v9 block7 block6;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v10.i256 = evm_calldata_size;\n        v11.i256 = sub v10 4.i256;\n        v13.i256 = slt v11 96.i256;\n        br v13 block8 block9;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.i256 = evm_calldata_load 4.i256;\n        v16.i256 = shr 160.i256 v14;\n        v17.i256 = is_zero v16;\n        br v17 block11 block10;\n\n    block10:\n        evm_revert 0.i256 0.i256;\n\n    block11:\n        v19.i256 = evm_calldata_load 36.i256;\n        v20.i256 = shr 160.i256 v19;\n        v21.i256 = is_zero v20;\n        br v21 block13 block12;\n\n    block12:\n        evm_revert 0.i256 0.i256;\n\n    block13:\n        evm_mstore 0.i256 0.i256;\n        evm_return 0.i256 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            29
+                          ],
+                          [
+                            6,
+                            7,
+                            8
+                          ],
+                          [
+                            9
+                          ],
+                          [
+                            10,
+                            11,
+                            12,
+                            13
+                          ],
+                          [
+                            14
+                          ],
+                          [
+                            15,
+                            16,
+                            17,
+                            18
+                          ],
+                          [
+                            19
+                          ],
+                          [
+                            20,
+                            21,
+                            22,
+                            23
+                          ],
+                          [
+                            24
+                          ],
+                          [
+                            25,
+                            26
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "branch_canonicalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block4 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block4 (599290589.i256 block5);\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v8.i256 = evm_call_value;\n        br v8 block6 block7;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v10.i256 = evm_calldata_size;\n        v11.i256 = sub v10 4.i256;\n        v13.i256 = slt v11 96.i256;\n        br v13 block8 block9;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.i256 = evm_calldata_load 4.i256;\n        v16.i256 = shr 160.i256 v14;\n        br v16 block10 block11;\n\n    block10:\n        evm_revert 0.i256 0.i256;\n\n    block11:\n        v19.i256 = evm_calldata_load 36.i256;\n        v20.i256 = shr 160.i256 v19;\n        br v20 block12 block13;\n\n    block12:\n        evm_revert 0.i256 0.i256;\n\n    block13:\n        evm_mstore 0.i256 0.i256;\n        evm_return 0.i256 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            29
+                          ],
+                          [
+                            6,
+                            8
+                          ],
+                          [
+                            9
+                          ],
+                          [
+                            10,
+                            11,
+                            12,
+                            13
+                          ],
+                          [
+                            14
+                          ],
+                          [
+                            15,
+                            16,
+                            18
+                          ],
+                          [
+                            19
+                          ],
+                          [
+                            20,
+                            21,
+                            23
+                          ],
+                          [
+                            24
+                          ],
+                          [
+                            25,
+                            26
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "adce",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "steps": []
+            },
+            {
+              "kind": "lower_switches",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "coalesce_copies",
+              "func_behavior": null,
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "steps": [
+                {
+                  "kind": "edge_split",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v0.i256 = evm_calldata_size;\n        v2.i256 = lt v0 4.i256;\n        br v2 block14 block1;\n\n    block1:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block15 (599290589.i256 block5);\n\n    block14:\n        jump block4;\n\n    block15:\n        jump block4;\n\n    block4:\n        evm_revert 0.i256 0.i256;\n\n    block5:\n        v8.i256 = evm_call_value;\n        br v8 block6 block7;\n\n    block6:\n        evm_revert 0.i256 0.i256;\n\n    block7:\n        v10.i256 = evm_calldata_size;\n        v11.i256 = sub v10 4.i256;\n        v13.i256 = slt v11 96.i256;\n        br v13 block8 block9;\n\n    block8:\n        evm_revert 0.i256 0.i256;\n\n    block9:\n        v14.i256 = evm_calldata_load 4.i256;\n        v16.i256 = shr 160.i256 v14;\n        br v16 block10 block11;\n\n    block10:\n        evm_revert 0.i256 0.i256;\n\n    block11:\n        v19.i256 = evm_calldata_load 36.i256;\n        v20.i256 = shr 160.i256 v19;\n        br v20 block12 block13;\n\n    block12:\n        evm_revert 0.i256 0.i256;\n\n    block13:\n        evm_mstore 0.i256 0.i256;\n        evm_return 0.i256 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            0,
+                            1,
+                            2
+                          ],
+                          [
+                            3,
+                            4,
+                            5
+                          ],
+                          [
+                            30
+                          ],
+                          [
+                            31
+                          ],
+                          [
+                            29
+                          ],
+                          [
+                            6,
+                            8
+                          ],
+                          [
+                            9
+                          ],
+                          [
+                            10,
+                            11,
+                            12,
+                            13
+                          ],
+                          [
+                            14
+                          ],
+                          [
+                            15,
+                            16,
+                            18
+                          ],
+                          [
+                            19
+                          ],
+                          [
+                            20,
+                            21,
+                            23
+                          ],
+                          [
+                            24
+                          ],
+                          [
+                            25,
+                            26
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "pre_machine_steps": {
+          "profile": "speed",
+          "start_decls": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\ntype @layout_0 = {i256};\ntype @layout_1 = {i256};\ntype @layout_2 = {@layout_0, @layout_0, i256};\ntype @layout_3 = {};\ntype @layout_4 = {@layout_3};\ntype @layout_5 = {i256, i256};\ntype @layout_6 = {i256, i256, i256};\n\n",
+          "lowered": [
+            {
+              "func": "contract_runtime_root_FalseNft",
+              "func_ref": 8,
+              "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v7.i32 = trunc v6 i32;\n        br_table v7 block3 (599290589.i32 block6);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v14.i64 = trunc v13 i64;\n        v15.i256 = zext v14 i256;\n        v16.i256 = sub v15 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        v28.*i8 = evm_malloc 32.i256;\n        v29.i256 = ptr_to_int v28 i256;\n        mstore v29 0.i256 i256;\n        evm_return v29 32.i256;\n}\n",
+              "insts": [
+                [
+                  1,
+                  2,
+                  3
+                ],
+                [
+                  4,
+                  5,
+                  6,
+                  7
+                ],
+                [
+                  8
+                ],
+                [
+                  12,
+                  13,
+                  14
+                ],
+                [
+                  15
+                ],
+                [
+                  16,
+                  17,
+                  18,
+                  19,
+                  20,
+                  21
+                ],
+                [
+                  22
+                ],
+                [
+                  23,
+                  24,
+                  25,
+                  26
+                ],
+                [
+                  27
+                ],
+                [
+                  28,
+                  29,
+                  30,
+                  31
+                ],
+                [
+                  32
+                ],
+                [
+                  33,
+                  34,
+                  35,
+                  36
+                ]
+              ]
+            }
+          ],
+          "passes": [
+            {
+              "kind": "constref_specialize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "const_data",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "object_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_out_param",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_byval_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_abi_elide",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_load_store",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "obj_lower",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "expand_abi",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "prune_funcs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "evm_legalize",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        v30.i256 = or v6 0.i256;\n        br_table v30 block3 (599290589.i256 block6);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v32.i256 = and v13 18446744073709551615.i256;\n        v33.i256 = or v32 0.i256;\n        v16.i256 = sub v33 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        v28.*i256 = evm_malloc 32.i256;\n        v29.i256 = ptr_to_int v28 i256;\n        mstore v29 0.i256 i256;\n        evm_return v29 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            37,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            15
+                          ],
+                          [
+                            16,
+                            38,
+                            39,
+                            19,
+                            20,
+                            21
+                          ],
+                          [
+                            22
+                          ],
+                          [
+                            23,
+                            24,
+                            25,
+                            26
+                          ],
+                          [
+                            27
+                          ],
+                          [
+                            28,
+                            29,
+                            30,
+                            31
+                          ],
+                          [
+                            32
+                          ],
+                          [
+                            33,
+                            34,
+                            35,
+                            36
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "evm_legalize_adce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "evm_legalize_cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_evm_legalize_cfg_cleanup",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_combine",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "aggregate_scalarize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "known_bits_simplify",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (599290589.i256 block6);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v16.i256 = sub v13 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        v28.*i256 = evm_malloc 32.i256;\n        v29.i256 = ptr_to_int v28 i256;\n        mstore v29 0.i256 i256;\n        evm_return v29 32.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            15
+                          ],
+                          [
+                            16,
+                            19,
+                            20,
+                            21
+                          ],
+                          [
+                            22
+                          ],
+                          [
+                            23,
+                            24,
+                            25,
+                            26
+                          ],
+                          [
+                            27
+                          ],
+                          [
+                            28,
+                            29,
+                            30,
+                            31
+                          ],
+                          [
+                            32
+                          ],
+                          [
+                            33,
+                            34,
+                            35,
+                            36
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [
+                          [
+                            6,
+                            "115792089237316195423570985008687907853269984665640564039457584007908834672640",
+                            "0"
+                          ],
+                          [
+                            30,
+                            "115792089237316195423570985008687907853269984665640564039457584007908834672640",
+                            "0"
+                          ],
+                          [
+                            32,
+                            "115792089237316195423570985008687907853269984665640564039439137263839420088320",
+                            "0"
+                          ],
+                          [
+                            33,
+                            "115792089237316195423570985008687907853269984665640564039439137263839420088320",
+                            "0"
+                          ],
+                          [
+                            21,
+                            "115792089237316195423570985008687907853269984665561335876943319670319585689600",
+                            "0"
+                          ],
+                          [
+                            25,
+                            "115792089237316195423570985008687907853269984665561335876943319670319585689600",
+                            "0"
+                          ]
+                        ],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": {
+                          "unreachable": [],
+                          "entry": [
+                            [
+                              0,
+                              []
+                            ],
+                            [
+                              2,
+                              []
+                            ],
+                            [
+                              3,
+                              []
+                            ],
+                            [
+                              6,
+                              []
+                            ],
+                            [
+                              7,
+                              []
+                            ],
+                            [
+                              8,
+                              []
+                            ],
+                            [
+                              9,
+                              []
+                            ],
+                            [
+                              10,
+                              []
+                            ],
+                            [
+                              11,
+                              []
+                            ],
+                            [
+                              12,
+                              []
+                            ],
+                            [
+                              13,
+                              []
+                            ],
+                            [
+                              14,
+                              []
+                            ]
+                          ],
+                          "guarded_subs": []
+                        },
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "uniform_const_arg",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "forwarded_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_ret_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_arg_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "known_bits_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "post_validate_prune",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "legalize_edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_legalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "mem_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "gvn",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "licm",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "checked_arith_elim",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "merge_index_checks",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "range_branch_simplify",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "loop_strength_reduce",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "scalar_canonicalize",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "branch_canonicalize",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "cfg_cleanup",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "dead_alloca_trees",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "reuse_terminal_word_buffers",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "reuse_terminal_word_buffers",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (599290589.i256 block6);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v16.i256 = sub v13 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        v28.*i256 = evm_malloc 32.i256;\n        v29.i256 = ptr_to_int v28 i256;\n        evm_return_word 0.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            15
+                          ],
+                          [
+                            16,
+                            19,
+                            20,
+                            21
+                          ],
+                          [
+                            22
+                          ],
+                          [
+                            23,
+                            24,
+                            25,
+                            26
+                          ],
+                          [
+                            27
+                          ],
+                          [
+                            28,
+                            29,
+                            30,
+                            31
+                          ],
+                          [
+                            32
+                          ],
+                          [
+                            33,
+                            34,
+                            36
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "sccp",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "adce",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (599290589.i256 block6);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v16.i256 = sub v13 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        v28.*i256 = evm_malloc 32.i256;\n        evm_return_word 0.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            15
+                          ],
+                          [
+                            16,
+                            19,
+                            20,
+                            21
+                          ],
+                          [
+                            22
+                          ],
+                          [
+                            23,
+                            24,
+                            25,
+                            26
+                          ],
+                          [
+                            27
+                          ],
+                          [
+                            28,
+                            29,
+                            30,
+                            31
+                          ],
+                          [
+                            32
+                          ],
+                          [
+                            33,
+                            36
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "load_store",
+              "func_behavior": [
+                {
+                  "func": "contract_runtime_root_FalseNft",
+                  "noreturn": true,
+                  "will_return": false,
+                  "reads": true,
+                  "writes": true,
+                  "mutates": true
+                }
+              ],
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "load_store",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block3 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block3 (599290589.i256 block6);\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v16.i256 = sub v13 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        evm_return_word 0.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            15
+                          ],
+                          [
+                            16,
+                            19,
+                            20,
+                            21
+                          ],
+                          [
+                            22
+                          ],
+                          [
+                            23,
+                            24,
+                            25,
+                            26
+                          ],
+                          [
+                            27
+                          ],
+                          [
+                            28,
+                            29,
+                            30,
+                            31
+                          ],
+                          [
+                            32
+                          ],
+                          [
+                            36
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": {
+                          "forwarded": [],
+                          "removed_stores": [],
+                          "dead_mallocs": [
+                            33
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "fold_fresh",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "keccak_words",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "promote_mallocs",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "unit_erasure",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": []
+            },
+            {
+              "kind": "edge_split",
+              "func_behavior": null,
+              "decls": null,
+              "added": [],
+              "removed": [],
+              "steps": [
+                {
+                  "kind": "edge_split",
+                  "funcs": [
+                    {
+                      "out": {
+                        "func": "contract_runtime_root_FalseNft",
+                        "func_ref": 8,
+                        "text": "func private %contract_runtime_root_FalseNft() {\n    block0:\n        v1.i256 = evm_calldata_size;\n        v2.i1 = lt v1 4.i256;\n        br v2 block15 block2;\n\n    block2:\n        v4.i256 = evm_calldata_load 0.i256;\n        v6.i256 = shr 224.i256 v4;\n        br_table v6 block16 (599290589.i256 block6);\n\n    block15:\n        jump block3;\n\n    block16:\n        jump block3;\n\n    block3:\n        evm_revert 0.i256 0.i256;\n\n    block6:\n        v11.i256 = evm_call_value;\n        v12.i1 = is_zero v11;\n        br v12 block8 block7;\n\n    block7:\n        evm_revert 0.i256 0.i256;\n\n    block8:\n        v13.i256 = evm_calldata_size;\n        v16.i256 = sub v13 4.i256;\n        v18.i1 = slt v16 96.i256;\n        br v18 block9 block10;\n\n    block9:\n        evm_revert 0.i256 0.i256;\n\n    block10:\n        v19.i256 = evm_calldata_load 4.i256;\n        v21.i256 = shr 160.i256 v19;\n        v22.i1 = is_zero v21;\n        br v22 block12 block11;\n\n    block11:\n        evm_revert 0.i256 0.i256;\n\n    block12:\n        v24.i256 = evm_calldata_load 36.i256;\n        v25.i256 = shr 160.i256 v24;\n        v26.i1 = is_zero v25;\n        br v26 block14 block13;\n\n    block13:\n        evm_revert 0.i256 0.i256;\n\n    block14:\n        evm_return_word 0.i256;\n}\n",
+                        "insts": [
+                          [
+                            1,
+                            2,
+                            3
+                          ],
+                          [
+                            4,
+                            5,
+                            7
+                          ],
+                          [
+                            40
+                          ],
+                          [
+                            41
+                          ],
+                          [
+                            8
+                          ],
+                          [
+                            12,
+                            13,
+                            14
+                          ],
+                          [
+                            15
+                          ],
+                          [
+                            16,
+                            19,
+                            20,
+                            21
+                          ],
+                          [
+                            22
+                          ],
+                          [
+                            23,
+                            24,
+                            25,
+                            26
+                          ],
+                          [
+                            27
+                          ],
+                          [
+                            28,
+                            29,
+                            30,
+                            31
+                          ],
+                          [
+                            32
+                          ],
+                          [
+                            36
+                          ]
+                        ]
+                      },
+                      "facts": {
+                        "known_bits": [],
+                        "demanded_bits": null,
+                        "sccp": null,
+                        "finite_loops": [],
+                        "gvn": null,
+                        "ranges": null,
+                        "hoists": [],
+                        "strength": [],
+                        "load_store": null
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "module_steps": {"passes":[{"kind":"fold_fresh","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"inline","decls":null,"added":[],"removed":[],"steps":[{"kind":"inline_full","funcs":[{"func":"validate_runtime_head","inline":["impl_trait_i256__from_word",2,1,"full",[[0,9,2]],[],8,[1],["v9"]]}]},{"kind":"inline_full","funcs":[{"func":"validate_runtime_head","inline":["impl_trait_i256__from_word",8,0,"full",[[0,12,2]],[],11,[1],["v2"]]}]},{"kind":"inline_full","funcs":[{"func":"input","inline":["impl_CallData__new",1,0,"full",[[0,3,2]],[[1,2,1]],2,[1],["v2"]]}]},{"kind":"inline_full","funcs":[{"func":"downcast_truncate","inline":["to_word",1,0,"full",[[0,6,2]],[],5,[1],["v0"]]}]},{"kind":"inline_full","funcs":[{"func":"downcast_truncate","inline":["sign_extend",2,0,"full",[[0,9,5]],[[5,13,1],[7,14,1],[9,15,2],[13,18,1],[15,19,1],[17,20,1]],8,[4],["v20"]]}]},{"kind":"inline_full","funcs":[{"func":"downcast_truncate","inline":["impl_trait_u64__from_word",8,0,"full",[[0,15,2]],[[2,21,1]],14,[1],["v21"]]}]},{"kind":"inline_full","funcs":[{"func":"downcast_truncate","inline":["impl_trait_u64__from_word",3,1,"full",[[0,18,2]],[[2,22,1]],17,[1],["v22"]]}]},{"kind":"inline_full","funcs":[{"func":"len__g8f43","inline":["size",1,0,"full",[[0,3,7]],[[1,4,1],[4,6,2],[8,8,1],[10,9,2],[14,13,1],[15,15,1]],2,[4],["v15"]]}]},{"kind":"inline_full","funcs":[{"func":"impl_trait_u256__decode_from__gc8cd","inline":["word_at",1,0,"full",[[0,3,2]],[[4,6,1],[6,7,2]],2,[1],["v8"]]}]},{"kind":"inline_full","funcs":[{"func":"checked_frame_end","inline":["decode_error",2,0,"full",[[0,7,2]],[],null,[],[]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from_bounded__g5ccd","inline":["checked_frame_end",1,0,"full",[[0,3,3],[7,6,2],[3,8,3]],[[5,9,1],[12,10,2],[8,13,1]],2,[4],["v13"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from_bounded__g5ccd","inline":["impl_trait_u256__decode_from__gc8cd",2,0,"full",[[0,12,2],[3,14,2],[2,16,1]],[[6,14,3]],11,[2],["v16"]]}]},{"kind":"inline_full","funcs":[{"func":"checked_tail","inline":["decode_error",2,0,"full",[[0,6,2]],[],null,[],[]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from_prechecked_head__g7f14","inline":["word_at",2,0,"full",[[0,6,2]],[[4,16,1],[6,17,2]],5,[1],["v18"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from_prechecked_head__g7f14","inline":["checked_tail",5,0,"full",[[0,9,3],[6,12,2],[3,14,2]],[[6,20,2],[10,22,1]],8,[4],["v22"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from_prechecked_head__g7f14","inline":["impl_trait_u256__decode_from__gc8cd",4,0,"full",[[0,17,2],[3,19,2],[2,21,1]],[[6,23,3]],16,[2],["v25"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g7f14","inline":["word_at",2,0,"full",[[0,6,2]],[[4,14,1],[6,15,2]],5,[1],["v16"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g7f14","inline":["checked_tail",5,0,"full",[[0,9,3],[6,12,2],[3,14,2]],[[6,18,2],[10,20,1]],8,[4],["v20"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g7f14","inline":["impl_trait_u256__decode_from__gc8cd",8,0,"full",[[0,17,2],[3,19,2],[2,21,1]],[[6,21,3]],16,[2],["v23"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g7f14","inline":["impl_trait_u256__decode_from__gc8cd",4,0,"full",[[0,23,2],[3,25,2],[2,27,1]],[[6,24,3]],22,[2],["v26"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_msg_field_from__g7f14","inline":["decode_field_from_prechecked_head__g7f14",2,0,"full",[[0,6,3],[6,9,2],[5,11,1],[9,12,7],[8,19,1],[3,20,2],[17,22,5],[16,27,1]],[[16,15,3],[20,19,3],[11,22,1],[23,23,3]],5,[8,16],["v26"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_msg_field_from__g7f14","inline":["decode_field_from__g7f14",4,0,"full",[[0,29,3],[6,32,2],[5,34,1],[9,35,7],[8,42,1],[17,43,5],[16,48,1],[3,49,2],[23,51,5],[22,56,1]],[[14,27,3],[18,30,9]],28,[16,22],["v39"]]}]},{"kind":"inline_full","funcs":[{"func":"impl_trait_Address__decode_from__gc8cd","inline":["word_at",1,0,"full",[[0,6,2]],[[4,12,1],[6,13,2]],5,[1],["v14"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from_bounded__g447b","inline":["checked_frame_end",1,0,"full",[[0,3,3],[7,6,2],[3,8,3]],[[5,9,1],[12,10,2],[8,13,1]],2,[4],["v13"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from_bounded__g447b","inline":["impl_trait_Address__decode_from__gc8cd",2,0,"full",[[0,12,2],[6,14,2],[5,16,1],[2,17,3]],[[12,14,3],[6,18,1],[8,19,2],[11,21,1]],11,[4],["v21"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from_prechecked_head__g877a","inline":["word_at",2,0,"full",[[0,6,2]],[[4,16,1],[6,17,2]],5,[1],["v18"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from_prechecked_head__g877a","inline":["checked_tail",5,0,"full",[[0,9,3],[6,12,2],[3,14,2]],[[6,20,2],[10,22,1]],8,[4],["v22"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from_prechecked_head__g877a","inline":["impl_trait_Address__decode_from__gc8cd",4,0,"full",[[0,17,2],[6,19,2],[5,21,1],[2,22,3]],[[12,23,3],[6,27,1],[8,28,2],[11,30,1]],16,[4],["v30"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g877a","inline":["word_at",2,0,"full",[[0,6,2]],[[4,14,1],[6,15,2]],5,[1],["v16"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g877a","inline":["checked_tail",5,0,"full",[[0,9,3],[6,12,2],[3,14,2]],[[6,18,2],[10,20,1]],8,[4],["v20"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g877a","inline":["impl_trait_Address__decode_from__gc8cd",8,0,"full",[[0,17,2],[6,19,2],[5,21,1],[2,22,3]],[[12,21,3],[6,25,1],[8,26,2],[11,28,1]],16,[4],["v28"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_field_from__g877a","inline":["impl_trait_Address__decode_from__gc8cd",4,0,"full",[[0,26,2],[6,28,2],[5,30,1],[2,31,3]],[[12,29,3],[6,32,1],[8,33,2],[11,35,1]],25,[4],["v35"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_msg_field_from__g877a","inline":["decode_field_from_prechecked_head__g877a",2,0,"full",[[0,6,3],[6,9,2],[5,11,1],[9,12,7],[8,19,1],[3,20,2],[17,22,8],[16,30,1]],[[16,15,3],[20,19,3],[11,22,1],[23,23,3],[27,27,4]],5,[8,16],["v31"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_msg_field_from__g877a","inline":["decode_field_from__g877a",4,0,"full",[[0,32,3],[6,35,2],[5,37,1],[9,38,7],[8,45,1],[17,46,8],[16,54,1],[3,55,2],[26,57,8],[25,65,1]],[[14,32,3],[18,35,6],[25,41,11]],31,[16,25],["v52"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from__g8f43","inline":["len__g8f43",1,0,"full",[[0,7,2],[3,9,7],[2,16,1]],[[4,26,1],[6,28,5],[13,33,1],[15,35,1],[3,36,1]],6,[2],["v36"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from__g8f43","inline":["decode_msg_field_from__g877a",6,0,"full",[[0,18,3],[6,21,25],[5,46,1],[3,47,2],[32,49,34],[31,83,1]],[[15,38,3],[19,42,7],[27,50,26]],17,[5,31],["v76"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from__g8f43","inline":["decode_msg_field_from__g877a",3,0,"full",[[0,85,3],[6,88,25],[5,113,1],[3,114,2],[32,116,34],[31,150,1]],[[15,77,3],[19,80,7],[27,87,26]],84,[5,31],["v113"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from__g8f43","inline":["decode_msg_field_from__g7f14",5,0,"full",[[0,152,3],[6,155,22],[5,177,1],[3,178,2],[29,180,28],[28,208,1]],[[15,114,3],[19,117,21]],151,[5,28],["v138"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_from_prechecked_head","inline":["decode_from__g8f43",1,0,"full",[[0,3,2],[7,5,10],[6,15,1],[18,16,66],[17,82,1],[2,83,2],[85,85,66],[84,151,1],[4,152,2],[152,154,57],[151,211,1]],[[26,6,1],[28,8,5],[33,15,1],[35,17,2],[38,20,3],[42,24,7],[50,32,27],[7,60,2],[77,62,37],[15,99,4],[114,103,25],[25,128,1]],2,[151],["v128"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_runtime_args","inline":["input",1,0,"full",[[0,3,2],[3,5,2],[2,7,1]],[[2,8,1]],2,[2],["v8"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_runtime_args","inline":["len__g8f43",2,0,"full",[[0,9,2],[3,11,7],[2,18,1]],[[4,9,1],[6,10,5],[13,17,1],[15,19,1],[3,20,1]],8,[2],["v20"]]}]},{"kind":"inline_full","funcs":[{"func":"decode_runtime_args","inline":["validate_runtime_head",8,0,"full",[[0,20,3],[9,23,2],[8,25,1],[12,26,2],[11,28,1],[3,29,5]],[[5,21,2],[9,23,1],[13,24,1]],19,[4],[]]}]},{"kind":"inline_full","funcs":[{"func":"decode_runtime_args","inline":["decode_from_prechecked_head",19,0,"full",[[0,35,2],[3,37,209],[2,246,1]],[[6,25,1],[8,26,5],[15,31,1],[17,32,2],[20,35,3],[24,39,7],[32,47,27],[60,75,69]],34,[2],["v143"]]}]},{"kind":"inline_full","funcs":[{"func":"store_word","inline":["cast",1,0,"full",[[0,3,2]],[],2,[1],["v0"]]}]},{"kind":"inline_full","funcs":[{"func":"return_data","inline":["ptr__g79ff",1,0,"full",[[0,3,2]],[[3,5,2]],2,[1],["v6"]]}]},{"kind":"inline_full","funcs":[{"func":"return_data","inline":["len__g79ff",2,0,"full",[[0,6,2]],[[3,8,2]],5,[1],["v9"]]}]},{"kind":"inline_full","funcs":[{"func":"new_uninit","inline":["alloc_bytes",1,0,"full",[[0,3,5]],[[3,5,1],[7,8,2]],2,[4],["v9"]]}]},{"kind":"inline_full","funcs":[{"func":"impl_MemBuffer__new","inline":["new_uninit",1,0,"full",[[0,3,2],[3,5,5],[2,10,1]],[[5,7,1],[8,10,2],[3,12,1]],2,[2],["v12"]]}]},{"kind":"inline_full","funcs":[{"func":"impl_MemBuffer__new","inline":["zero_bytes",2,1,"full",[[0,12,2]],[],11,[1],[]]}]},{"kind":"inline_full","funcs":[{"func":"__FalseNft_recv_0_0","inline":["impl_MemBuffer__new",1,0,"full",[[0,7,2],[3,9,8],[2,17,1],[12,18,2],[11,20,1]],[[7,19,1],[10,22,3],[4,25,1]],6,[11],["v24"]]}]},{"kind":"inline_full","funcs":[{"func":"__FalseNft_recv_0_0","inline":["impl_MemBuffer__ptr",6,0,"full",[[0,22,2]],[[3,26,1]],21,[1],["v26"]]}]},{"kind":"inline_full","funcs":[{"func":"__FalseNft_recv_0_0","inline":["store_word",21,0,"full",[[0,25,2],[3,27,2],[2,29,1]],[],24,[2],[]]}]},{"kind":"inline_full","funcs":[{"func":"__FalseNft_recv_0_0","inline":["return_data",2,0,"full",[[0,31,2],[3,33,2],[2,35,1],[6,36,2],[5,38,1]],[[5,27,2],[8,29,2]],null,[],[]]}]},{"kind":"inline_full","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","inline":["decode_runtime_args",3,1,"full",[[0,5,2],[3,7,5],[2,12,1],[9,13,10],[8,23,1],[20,24,14],[19,38,1],[35,39,212],[34,251,1]],[[8,13,7],[17,22,1],[19,24,2],[21,27,2],[23,30,11],[35,42,3],[39,46,7],[47,54,27],[75,82,69]],4,[34],["v150"]]}]},{"kind":"inline_full","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","inline":["__FalseNft_recv_0_0",4,3,"full",[[0,253,2],[7,255,14],[6,269,1],[22,270,2],[21,272,1],[25,273,5],[24,278,1],[2,279,1],[31,280,8],[3,288,3]],[[3,151,1],[19,153,1],[22,155,5],[11,160,1],[13,161,1],[17,162,1],[27,163,4]],null,[],[]]}]},{"kind":"inline_full","funcs":[{"func":"contract_init_root_FalseNft","inline":["contract_init_abi_FalseNft",1,0,"full",[[0,3,4]],[[1,3,1],[2,5,2]],2,[3],[]]}]}]},{"kind":"dead_func_elim","decls":null,"added":[],"removed":["__FalseNft_recv_0_0","alloc_bytes","cast","checked_frame_end","checked_tail","contract_init_abi_FalseNft","decode_error","decode_field_from__g877a","decode_field_from__g7f14","decode_field_from_prechecked_head__g877a","decode_field_from_prechecked_head__g7f14","impl_trait_Address__decode_from__gc8cd","decode_from__g8f43","impl_trait_u256__decode_from__gc8cd","decode_from_prechecked_head","decode_msg_field_from__g877a","decode_msg_field_from__g7f14","decode_runtime_args","impl_trait_i256__from_word","impl_trait_u64__from_word","input","len__g8f43","len__g79ff","impl_MemBuffer__new","impl_CallData__new","new_uninit","impl_MemBuffer__ptr","ptr__g79ff","return_data","sign_extend","size","store_word","to_word","validate_runtime_head","word_at","zero_bytes"],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[{"kind":"cfg_cleanup","funcs":[{"func":"contract_init_root_FalseNft","edits":[[2,9,""],[14,1,"        br v6 block5 block2;\n"],[18,3,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"contract_recv_abi_FalseNft_599290589","edits":[[2,3,""],[15,18,""],[34,18,""],[55,4,"        br v16 block19 block18;\n"],[66,11,"        v24.i64 = phi (0.i64 block3) (v22 block21);\n"],[78,9,""],[89,1,"        br v28 block26 block46;\n\n    block20:\n        evm_revert_word 1313373041.i32 17.i256;\n\n    block21:\n        v22.i64 = call %downcast_truncate v18;\n        jump block19;\n"],[93,18,""],[112,7,"        br v31 block35 block46;\n"],[123,30,""],[157,4,"        br v34 block49 block48;\n"],[168,2,"        v39.i64 = phi (0.i64 block46) (v38 block51);\n        v40.i256 = zext v39 i256;\n        br 0.i1 block58 block86;\n"],[178,19,""],[198,7,"        br 0.i1 block61 block76;\n"],[210,9,""],[221,7,"        br v47 block67 block69;\n"],[232,3,""],[237,3,""],[241,16,"        jump block120;\n"],[262,3,""],[268,1,"        br v56 block78 block80;\n"],[273,3,""],[278,7,""],[286,9,""],[297,7,"        br 0.i1 block89 block113;\n"],[309,9,""],[320,7,"        br v63 block95 block97;\n"],[331,3,""],[336,15,""],[354,3,""],[360,1,"        br v70 block104 block106;\n"],[365,3,""],[370,19,"        jump block120;\n"],[394,3,""],[400,1,"        br v77 block115 block117;\n"],[405,3,""],[410,7,""],[420,1,"        v80.@layout_0 = phi (v49 block69) (v57 block80) (v71 block106) (v78 block117);\n"],[422,1,"        br v83 block121 block124;\n"],[427,6,""],[434,7,"        br 0.i1 block127 block155;\n"],[443,7,"        br 0.i1 block130 block145;\n"],[455,9,""],[466,7,"        br v88 block136 block138;\n"],[477,3,""],[482,3,""],[486,16,"        jump block189;\n"],[507,3,""],[513,1,"        br v96 block147 block149;\n"],[518,3,""],[523,7,""],[531,9,""],[542,7,"        br 0.i1 block158 block182;\n"],[554,9,""],[565,7,"        br v103 block164 block166;\n"],[576,3,""],[581,15,""],[599,3,""],[605,1,"        br v110 block173 block175;\n"],[610,3,""],[615,19,"        jump block189;\n"],[639,3,""],[645,1,"        br v117 block184 block186;\n"],[650,3,""],[655,7,""],[665,1,"        v120.@layout_0 = phi (v90 block138) (v97 block149) (v111 block175) (v118 block186);\n"],[671,7,"        br v124 block121 block193;\n"],[680,7,"        br 0.i1 block196 block221;\n"],[689,7,"        br 0.i1 block199 block214;\n"],[701,9,""],[712,7,"        br v129 block205 block207;\n"],[723,3,""],[728,3,""],[732,16,"        jump block249;\n"],[753,10,""],[764,9,""],[775,7,"        br 0.i1 block224 block245;\n"],[787,9,""],[798,7,"        br v140 block230 block232;\n"],[809,3,""],[814,15,""],[832,22,"        jump block249;\n"],[859,10,""],[872,1,"        v149.i256 = phi (v131 block207) (v134 block214) (v144 block232) (v147 block245);\n"],[874,9,""],[886,3,""],[890,21,""],[912,1,"        br v153 block261 block263;\n"],[917,3,""],[923,3,""],[927,3,""],[931,6,""],[938,12,""],[951,18,""],[970,18,"        v160.i256 = extract_value v157 0.i256;\n        v161.i256 = extract_value v157 1.i256;\n        v162.@layout_5 = agg.make @layout_5 v160 v161;\n        obj.store v151 v162;\n"],[990,9,""],[1001,3,""],[1005,13,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"contract_runtime_root_FalseNft","edits":[[2,3,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"decode_from_bounded__g5ccd","edits":[[2,9,""],[12,7,"        br v9 block7 block10;\n"],[23,3,""],[28,20,""],[51,6,""],[58,0,"\n    block10:\n        v10.i256 = sub v2 v1;\n        v11.i1 = gt 32.i256 v10;\n        br v11 block7 block9;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"decode_from_bounded__g447b","edits":[[2,9,""],[12,7,"        br v9 block7 block10;\n"],[23,3,""],[28,20,""],[51,3,""],[57,1,"        br v20 block17 block19;\n\n    block10:\n        v10.i256 = sub v2 v1;\n        v11.i1 = gt 32.i256 v10;\n        br v11 block7 block9;\n"],[62,3,""],[67,3,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"downcast_truncate","edits":[[2,19,"        br 0.i1 block10 block3;\n"],[27,1,"        br v16 block11 block13;\n"],[34,3,""],[38,10,"        v20.i256 = phi (v19 block11) (v13 block10);\n"],[49,3,""],[56,6,""],[63,3,""],[69,1,"        v12.i64 = phi (v21 block13) (v22 block3);\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"aggregate_combine","decls":null,"added":[],"removed":[],"steps":[{"kind":"aggregate_combine","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[14,2,"        v16.i1 = gt 0.i256 v14;\n"],[19,2,"        (v18.i256, v19.i1) = usubo v14 0.i256;\n"],[47,2,"        v34.i1 = gt 0.i256 v32;\n"],[52,2,"        (v36.i256, v37.i1) = usubo v32 0.i256;\n"],[72,2,"        v43.i256 = add 0.i256 4.i256;\n"],[88,2,"        v51.i256 = add 0.i256 4.i256;\n"],[107,2,"        v60.i256 = add 0.i256 4.i256;\n"],[119,2,"        v66.i256 = add 0.i256 v64;\n"],[135,2,"        v73.i256 = add 0.i256 4.i256;\n"],[165,2,"        v85.i256 = add 0.i256 v82;\n"],[181,2,"        v92.i256 = add 0.i256 v82;\n"],[200,2,"        v100.i256 = add 0.i256 v82;\n"],[212,2,"        v106.i256 = add 0.i256 v104;\n"],[228,2,"        v113.i256 = add 0.i256 v82;\n"],[259,2,"        v126.i256 = add 0.i256 v123;\n"],[275,2,"        v133.i256 = add 0.i256 v123;\n"],[284,2,"        v137.i256 = add 0.i256 v123;\n"],[296,2,"        v143.i256 = add 0.i256 v141;\n"],[302,2,"        v146.i256 = add 0.i256 v123;\n"],[310,3,""],[324,7,"        memzero v156 32.i256;\n        mstore v156 0.i256 i256;\n        v162.@layout_5 = agg.make @layout_5 v156 32.i256;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[{"kind":"branch_canonicalize","funcs":[{"func":"contract_init_root_FalseNft","edits":[[3,3,"        v7.i1 = is_zero v3;\n        br v7 block2 block5;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"contract_recv_abi_FalseNft_599290589","edits":[[3,3,"        v167.i1 = is_zero v1;\n        br v167 block3 block2;\n"],[24,3,"        v168.i1 = is_zero 96.i256;\n        br v168 block46 block26;\n"],[86,3,"        v169.i1 = is_zero v54;\n        br v169 block80 block78;\n"],[115,3,"        v170.i1 = is_zero v68;\n        br v170 block106 block104;\n"],[130,3,"        v171.i1 = is_zero v75;\n        br v171 block117 block115;\n"],[174,3,"        v172.i1 = is_zero v94;\n        br v172 block149 block147;\n"],[203,3,"        v173.i1 = is_zero v108;\n        br v173 block175 block173;\n"],[218,3,"        v174.i1 = is_zero v115;\n        br v174 block186 block184;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"decode_from_bounded__g447b","edits":[[14,3,"        v22.i1 = is_zero v18;\n        br v22 block19 block17;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"downcast_truncate","edits":[[7,3,"        v23.i1 = is_zero v14;\n        br v23 block13 block11;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"object_load_store","decls":null,"added":[],"removed":[],"steps":[{"kind":"object_load_store","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[10,1,""],[91,1,""],[119,1,""],[133,1,""],[137,1,""],[176,1,""],[204,1,""],[218,1,""],[222,1,""],[281,3,""],[293,1,""],[296,7,"        evm_return v156 32.i256;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"decode_from_bounded__g5ccd","edits":[[9,1,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"decode_from_bounded__g447b","edits":[[9,1,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"aggregate_scalarize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"load_store","decls":null,"added":[],"removed":[],"steps":[{"kind":"load_store","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[281,1,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":{"forwarded":[],"removed_stores":[{"inst":407,"why":"dead"}],"dead_mallocs":[]}}}]}]},{"kind":"checked_arith_elim","decls":null,"added":[],"removed":[],"steps":[{"kind":"checked_arith_elim","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[16,2,"        v175.i256 = sub v14 0.i256;\n        br 0.i1 block20 block21;\n"],[29,1,"        v22.i64 = call %downcast_truncate v175;\n"],[46,2,"        v176.i256 = sub v32 0.i256;\n        br 0.i1 block50 block51;\n"],[58,1,"        v38.i64 = call %downcast_truncate v176;\n"],[133,2,"        v177.i256 = add 4.i256 32.i256;\n        br 0.i1 block121 block124;\n"],[146,1,"        v85.i256 = add 0.i256 v177;\n"],[161,1,"        v92.i256 = add 0.i256 v177;\n"],[177,1,"        v100.i256 = add 0.i256 v177;\n"],[201,1,"        v113.i256 = add 0.i256 v177;\n"],[214,2,"        v178.i256 = add 4.i256 32.i256;\n        br 0.i1 block121 block190;\n"],[218,2,"        v179.i256 = add v178 32.i256;\n        br 0.i1 block121 block193;\n"],[228,1,"        v126.i256 = add 0.i256 v179;\n"],[243,1,"        v133.i256 = add 0.i256 v179;\n"],[251,1,"        v137.i256 = add 0.i256 v179;\n"],[267,1,"        v146.i256 = add 0.i256 v179;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"jump_thread","decls":null,"added":[],"removed":[],"steps":[{"kind":"jump_thread","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[13,1,"        v180.i256 = zext 0.i64 i256;\n        v181.i1 = is_zero 96.i256;\n        br v16 block26 block18;\n"],[19,6,""],[30,1,"        v182.i256 = zext v22 i256;\n        v183.i1 = is_zero 96.i256;\n        jump block26;\n"],[33,1,"        v184.i256 = phi (v180 block3) (v182 block21);\n        v30.i256 = sub v184 4.i256;\n"],[50,3,"        v40.i256 = zext 0.i64 i256;\n        br 0.i1 block58 block113;\n"],[59,1,"        v185.i256 = zext v38 i256;\n        jump block113;\n"],[77,1,"        v190.i256 = add 4.i256 32.i256;\n        jump block121;\n"],[90,28,"        v191.i256 = add 4.i256 32.i256;\n        jump block182;\n"],[120,0,"        v189.i256 = phi (v40 block49) (v185 block51);\n"],[134,1,"        br 0.i1 block121 block182;\n"],[139,61,""],[201,1,"        v199.i256 = phi (v191 block80) (v177 block120);\n        v198.i256 = phi (v40 block80) (v189 block120);\n        v113.i256 = add 0.i256 v199;\n"],[239,2,"        v131.i256 = call %decode_from_bounded__g5ccd v13 v130 v198;\n        v200.i1 = gt 32.i256 18446744073709551615.i256;\n        jump block263;\n"],[245,1,"        v201.i1 = gt 32.i256 18446744073709551615.i256;\n        jump block263;\n"],[264,1,"        v202.i1 = gt 32.i256 18446744073709551615.i256;\n        jump block263;\n"],[269,8,"        v203.i1 = gt 32.i256 18446744073709551615.i256;\n        jump block263;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"downcast_truncate","edits":[[2,12,"        v24.i256 = and v0 18446744073709551615.i256;\n        v25.i256 = and v24 0.i256;\n        v26.i1 = is_zero v25;\n        br 0.i1 block13 block3;\n"],[16,2,"        v21.i64 = trunc v24 i64;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"merge_index_checks","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"range_branch_simplify","decls":null,"added":[],"removed":[],"steps":[{"kind":"range_branch_simplify","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[15,1,"        jump block18;\n"],[19,4,"        jump block21;\n"],[31,2,"        v30.i256 = sub v182 4.i256;\n"],[42,1,"        jump block48;\n"],[46,8,"        jump block51;\n"],[60,33,""],[94,1,""],[109,4,"        jump block182;\n"],[115,3,"        v113.i256 = add 0.i256 v177;\n"],[131,1,"        jump block190;\n"],[135,1,"        jump block193;\n"],[138,26,"        jump block221;\n"],[166,18,"        jump block245;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":{"unreachable":[20,49,50,58,61,67,69,76,78,80,121,196,199,205,207,214,224,230,232],"entry":[[0,[]],[2,[]],[3,[]],[18,[{"value":14,"unsigned":["0","4611686018427387903"],"signed":["0","4611686018427387903"]}]],[21,[{"value":14,"unsigned":["0","4611686018427387903"],"signed":["0","4611686018427387903"]},{"value":175,"unsigned":["0","4611686018427387903"],"signed":["0","4611686018427387903"]}]],[26,[{"value":184,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[35,[]],[46,[]],[48,[{"value":32,"unsigned":["0","4611686018427387903"],"signed":["0","4611686018427387903"]}]],[51,[{"value":32,"unsigned":["0","4611686018427387903"],"signed":["0","4611686018427387903"]},{"value":176,"unsigned":["0","4611686018427387903"],"signed":["0","4611686018427387903"]}]],[113,[{"value":189,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[115,[]],[117,[{"value":189,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[120,[{"value":189,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[182,[{"value":198,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]},{"value":199,"unsigned":["36","36"],"signed":["36","36"]}]],[184,[]],[186,[{"value":198,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[189,[{"value":198,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[190,[{"value":178,"unsigned":["36","36"],"signed":["36","36"]},{"value":198,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[193,[{"value":178,"unsigned":["36","36"],"signed":["36","36"]},{"value":179,"unsigned":["68","68"],"signed":["68","68"]},{"value":198,"unsigned":["0","18446744073709551615"],"signed":["0","18446744073709551615"]}]],[221,[{"value":178,"unsigned":["36","36"],"signed":["36","36"]},{"value":179,"unsigned":["68","68"],"signed":["68","68"]}]],[245,[{"value":178,"unsigned":["36","36"],"signed":["36","36"]},{"value":179,"unsigned":["68","68"],"signed":["68","68"]}]],[263,[]]],"guarded_subs":[450,451]},"hoists":[],"strength":[],"load_store":null}},{"func":"downcast_truncate","edits":[[5,5,"        jump block3;\n"],[17,2,"        return v22;\n"]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":{"unreachable":[13],"entry":[[0,[]],[3,[]],[4,[]]],"guarded_subs":[]},"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"loop_rotate","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"loop_unroll_small","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"sccp","decls":null,"added":[],"removed":[],"steps":[{"kind":"cfg_cleanup","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[15,3,""],[19,3,""],[25,3,""],[38,3,""],[42,3,""],[47,3,""],[54,1,"        br v171 block120 block115;\n"],[59,3,""],[64,3,""],[71,1,"        br v174 block189 block184;\n"],[76,3,""],[81,3,""],[85,9,""],[97,3,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"downcast_truncate","edits":[[5,3,""],[10,3,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]},{"kind":"sccp_fold","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[12,5,"        v22.i64 = call %downcast_truncate v14;\n"],[18,1,""],[28,3,"        v38.i64 = call %downcast_truncate v32;\n"],[32,2,"        v74.i256 = evm_calldata_load 4.i256;\n"],[42,3,"        v114.i256 = evm_calldata_load 36.i256;\n"],[53,5,"        v147.i256 = evm_calldata_load 68.i256;\n"]],"facts":{"known_bits":[[180,"115792089237316195423570985008687907853269984665640564039457584007913129639935","0"],[181,"115792089237316195423570985008687907853269984665640564039457584007913129639935","0"],[182,"115792089237316195423570985008687907853269984665640564039439137263839420088320","0"],[183,"115792089237316195423570985008687907853269984665640564039457584007913129639935","0"],[185,"115792089237316195423570985008687907853269984665640564039439137263839420088320","0"],[75,"115792089237316195423570985008687907853269984665561335876943319670319585689600","0"],[115,"115792089237316195423570985008687907853269984665561335876943319670319585689600","0"],[203,"115792089237316195423570985008687907853269984665640564039457584007913129639935","0"]],"demanded_bits":null,"sccp":{"consts":[[16,"0"],[180,"0"],[181,"0"],[183,"0"],[34,"0"],[73,"4"],[177,"36"],[113,"36"],[178,"36"],[179,"68"],[146,"68"],[203,"0"]],"dead_edges":[]},"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"downcast_truncate","edits":[[3,2,""]],"facts":{"known_bits":[[24,"115792089237316195423570985008687907853269984665640564039439137263839420088320","0"],[25,"115792089237316195423570985008687907853269984665640564039457584007913129639935","0"],[26,"115792089237316195423570985008687907853269984665640564039457584007913129639934","1"],[10,"115792089237316195423570985008687907853269984665640564039439137263839420088320","0"]],"demanded_bits":null,"sccp":{"consts":[[25,"0"],[26,"115792089237316195423570985008687907853269984665640564039457584007913129639935"]],"dead_edges":[]},"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]},{"kind":"adce","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","edits":[[10,1,""],[22,3,""],[43,1,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}},{"func":"downcast_truncate","edits":[[2,1,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"scalar_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"gvn","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"licm","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"scalar_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"gvn","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"known_bits_simplify","decls":null,"added":[],"removed":[],"steps":[{"kind":"known_bits_simplify","funcs":[{"func":"downcast_truncate","edits":[[2,2,"        v22.i64 = trunc v0 i64;\n"]],"facts":{"known_bits":[[10,"115792089237316195423570985008687907853269984665640564039439137263839420088320","0"]],"demanded_bits":[[0,"18446744073709551615"],[10,"18446744073709551615"],[22,"18446744073709551615"]],"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"sccp","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"code_sink","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"bit_scan","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"inline","decls":null,"added":[],"removed":[],"steps":[{"kind":"inline_trivial","funcs":[{"func":"contract_recv_abi_FalseNft_599290589","inline":["downcast_truncate",3,1,"splice",[],[[22,207,1]],null,[],["v207"]]}]},{"kind":"inline_full","funcs":[{"func":"contract_runtime_root_FalseNft","inline":["contract_recv_abi_FalseNft_599290589",4,0,"full",[[0,6,1],[2,7,2],[35,9,1],[46,10,1],[115,11,1],[120,12,1],[184,13,1],[189,14,1]],[[1,11,1],[167,12,1],[14,13,1],[207,14,1],[182,15,1],[30,16,1],[31,18,1],[74,19,1],[75,21,1],[171,22,1],[114,24,2],[174,26,1],[155,28,2]],null,[],[]]}]}]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[{"kind":"cfg_cleanup","funcs":[{"func":"contract_runtime_root_FalseNft","edits":[[10,1,"        br_table v7 block3 (599290589.i32 block6);\n"],[14,3,""]],"facts":{"known_bits":[],"demanded_bits":null,"sccp":null,"finite_loops":[],"gvn":null,"ranges":null,"hoists":[],"strength":[],"load_store":null}}]}]},{"kind":"aggregate_combine","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"object_load_store","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"aggregate_scalarize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"load_store","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"checked_arith_elim","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"jump_thread","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"merge_index_checks","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"range_branch_simplify","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"loop_rotate","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"loop_unroll_small","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"sccp","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"scalar_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"gvn","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"licm","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"gvn","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"code_sink","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"bit_scan","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"dead_arg_elim","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"sccp","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"code_sink","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"dead_func_elim","decls":null,"added":[],"removed":["contract_recv_abi_FalseNft_599290589","decode_from_bounded__g5ccd","decode_from_bounded__g447b","downcast_truncate"],"steps":[]},{"kind":"promote_object_args","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"inline","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"aggregate_combine","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"object_load_store","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"aggregate_scalarize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"load_store","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"checked_arith_elim","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"jump_thread","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"merge_index_checks","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"range_branch_simplify","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"loop_rotate","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"loop_unroll_small","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"sccp","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"scalar_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"gvn","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"licm","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"gvn","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"code_sink","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"bit_scan","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"inline","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"aggregate_combine","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"aggregate_scalarize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"branch_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"sccp","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"scalar_canonicalize","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"code_sink","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"cfg_cleanup","decls":null,"added":[],"removed":[],"steps":[]},{"kind":"dead_func_elim","decls":null,"added":[],"removed":[],"steps":[]}]}
+}

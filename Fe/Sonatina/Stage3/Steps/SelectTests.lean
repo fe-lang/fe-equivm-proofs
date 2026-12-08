@@ -10,7 +10,7 @@ mutants of them.
 
 - Real sidecars: the module of each fixture is read, and the object `B` just before `constref_specialize` is accepted
   as a selection from it, for the entries of the object declaration (`Select.why` is `none`); FeConstant's module has
-  54 functions of which the sections keep 2 and 52.
+  55 functions of which the sections keep 2 and 53.
 - The reader reads an enum type declared (a dead one: nothing names it) into the struct table, and the enum
   instructions of fixtures (`enum.make`, `enum.tag`), and refuses, with a
   reason: an unsupported instruction (a fixture's `const.ref`), a section the object does not declare, an entry that is not a
@@ -81,15 +81,15 @@ def refused (what : String) (M : HModule) (ei er : String) (B : H.Object) (sec s
     unless (Select.why hov.module hov.initEntry hov.runtimeEntry B).isNone do fail s!"{n}: why"
     unless Select.lint hov.initEntry hov.runtimeEntry B do fail s!"{n}: lint refused"
     unless (Select.lintWhy hov.initEntry hov.runtimeEntry B).isNone do fail s!"{n}: lintWhy"
-  -- FeConstant: the module has 54 functions, the sections keep 2 and 52 of them, from the entries of the object declaration
+  -- FeConstant: the module has 55 functions, the sections keep 2 and 53 of them, from the entries of the object declaration
   let (hov, B) ← load (path "FeConstant")
   unless hov.initEntry == "contract_init_root_FeConstant" && hov.runtimeEntry == "contract_runtime_root_FeConstant" do
     fail s!"FeConstant: entries {hov.initEntry} {hov.runtimeEntry}"
-  unless hov.module.funcs.length == 54 && B.init.module.funcs.length == 2 && B.runtime.module.funcs.length == 52 do
+  unless hov.module.funcs.length == 55 && B.init.module.funcs.length == 2 && B.runtime.module.funcs.length == 53 do
     fail s!"FeConstant: {hov.module.funcs.length} functions, sections {B.init.module.funcs.length} and {B.runtime.module.funcs.length}"
   -- the object the module denotes holds all of the module's functions, from the entries, with the sections' symbols
   let O := Object.ofModule hov.module hov.initEntry hov.runtimeEntry B.init.symbols B.runtime.symbols
-  unless O.init.module.funcs.length == 54 && O.runtime.module.funcs.length == 54 && O.init.entry == hov.initEntry &&
+  unless O.init.module.funcs.length == 55 && O.runtime.module.funcs.length == 55 && O.init.entry == hov.initEntry &&
       O.runtime.symbols == B.runtime.symbols do fail "FeConstant: the denoted object"
 
 /-! ## The reader -/

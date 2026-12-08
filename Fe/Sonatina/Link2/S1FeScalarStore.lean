@@ -10,10 +10,10 @@ import Fe.IR.Load
 and `__FeScalarStore_init` (`init`), each against the body it lowers.  Function-level theorems: nothing contract-level is
 claimed here.
 
-- `P`: the spec-ir of corpus v21's `feproofs/O0/FeScalarStore` (`Tests/FeScalarStore.O0.spec-ir{,.library}.json`),
+- `P`: the spec-ir of corpus v23's `feproofs/O0/FeScalarStore` (`Tests/FeScalarStore.O0.spec-ir{,.library}.json`),
   loaded by `fe_program`.
 - `irU`: the module `ir_unoptimized` of the same compile's sidecar (`Stage3/Steps/S13Tests/FeScalarStore.O0.sidecar.json`,
-  byte-identical to corpus v21's), read by `select_unoptimized` (equal to `ir` at `-O0`).
+  byte-identical to corpus v23's), read by `select_unoptimized` (equal to `ir` at `-O0`).
 - The records (`arm0Rec`, `arm1Rec`, `initRec`) are the plan C2 will write (§2.2), written here by hand; the checker
   verifies every field it reads, so a wrong record fails the check, never the soundness.
 

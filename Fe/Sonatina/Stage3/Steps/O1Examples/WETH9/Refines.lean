@@ -14,7 +14,7 @@ import Fe.Sonatina.Stage3.Steps.O1Examples.WETH9.SelectCheck
 /-!
 # WETH9 at `-O1`: the bytes refine the module `ir` (`slice3f_sound`)
 
-The composed theorem for WETH9 as corpus v21 builds it at `-O1`: the bytes the compiler wrote (the `.bin` files) refine
+The composed theorem for WETH9 as corpus v23 builds it at `-O1`: the bytes the compiler wrote (the `.bin` files) refine
 the object the module of its own `ir` denotes, on every call and deployment, with each of the ten hypotheses of
 `slice3f_sound` decided by the kernel in its own module of this directory.  At `-O1`, `ir` is the module Sonatina's
 module optimizer produced, which nothing here relates to `ir_unoptimized`.

@@ -20,7 +20,7 @@ changed function as it stood before; nothing else is read (the step's facts are 
    which is the checked statement's first result (`stepInst_checked`; `TwinAt`, `twinsB`);
 3. the flags made `0.i1` (`mapFunc Lo f₂`, `Lo = [o ↦ 0.i1]`): an alias hop whose client carries the integer claims of the range
    library by a transfer `T` (`TySound`; the checker's is `zextT`, with the `zext` rule of `CaeZext.lean`), the claims about the
-   words, the facts of the guard (`gTake`), the claims about the words with the `zext` rule (`wordZT`), the fit of the environment
+   words, the claims about the words with the `zext` rule (`wordZT`), the guards of the dominating blocks (`GuardPoint`), the fit of the environment
    (`BoundFit`), the definitions and the declared types (`EnvFits`); the flag of each eliminated statement is false
    (`flagFalse_sound`; `FlagAt`, `flagsB`).  The claims are derived on `f₂`, where each use of an eliminated value is its twin, so a
    claim flows through the plain operations as it does in the output;
@@ -293,18 +293,18 @@ theorem twinSim (hP : hPre f = true) (hW : ∀ v t, L.lookup v = some t → Twin
 
 variable {T : Transfer} {R RW RZ : Hint}
 
-/-- The claims before statement `k` of `blk`, in `e` at `st`: the integer claims of the transfer `T`, the claims about the words, the
-    facts of the guard, and the claims about the words with the `zext` rule (`wordZT`). -/
+/-- The claims before statement `k` of `blk`, in `e` at `st`: the integer claims of the transfer `T`, the claims about the words, and
+    the claims about the words with the `zext` rule (`wordZT`). -/
 def ClaimsAt (T : Transfer) (f : HFunc) (R RW RZ : Hint) (blk : HBlock) (k : Nat) (e : HEnv) (st : H.State) : Prop :=
-  (factsTakeT T R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e ∧ (gTake T f R RW blk k).Holds st e ∧
-    (factsTakeT (wordZT f) RZ blk k).WHolds st e
+  (factsTakeT T R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e ∧ (factsTakeT (wordZT f) RZ blk k).WHolds st e
 
 /-- The flag of a checked statement is `0`, at a point where the claims, the definitions and the types hold: the entries `FlagAt` it is
     the location of. -/
 theorem flag_hid (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t) {b k : Nat}
     {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} (hF : ClaimsAt T f R RW RZ blk k e st)
-    (hd : DefPoint (pureSpec c) f b k e st) (hT : EnvFits c.structs f e) (hst : HStep c I e st s (.ok vals st')) :
+    (hG : GuardPoint f RW b e st) (hd : DefPoint (pureSpec c) f b k e st) (hT : EnvFits c.structs f e)
+    (hst : HStep c I e st s (.ok vals st')) :
     ∀ o t, L.lookup o = some t → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some o →
       ∃ w, vals[j]? = some w ∧ H.evalOp e t = some w := by
   intro o t hl j hj
@@ -320,7 +320,7 @@ theorem flag_hid (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → Fla
     · rfl
     · simp at hj
   obtain ⟨w, -, hvals⟩ :=
-    flagFalse_sound hP hb hr hs hF.1 hF.2.1 hF.2.2.2 hF.2.2.1 hd hT hp (stepInst_of_checked hp hst) hff
+    flagFalse_sound hP hb hr hs hF.1 hF.2.1 hF.2.2 hG hd hT hp (stepInst_of_checked hp hst) hff
   exact ⟨.int 1 0, by rw [hvals]; rfl, rfl⟩
 
 /-- The claims along the statements of a block, the environment fits and holds values of their declared types, and the definitions:
@@ -328,33 +328,34 @@ theorem flag_hid (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → Fla
 def flagBody (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t) (hcf : CalldataFits I)
     (hT : TySound T f I) : AliasGen.BodyClientV f L c I (AliasGen.SimInv.eqSubV c I) where
   P b k e st := (∀ blk, f.block? b = some blk → ClaimsAt T f R RW RZ blk k e st) ∧ BoundFit e ∧
-    DefPoint (pureSpec c) f b k e st ∧ EnvFits c.structs f e
+    DefPoint (pureSpec c) f b k e st ∧ EnvFits c.structs f e ∧ GuardPoint f RW b e st
   stepOk hb hr hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
       obtain rfl := Option.some.inj (hb.symm.trans hb')
-      obtain ⟨hFi, hFw, hFg, hFz⟩ := hF.1 _ hb
-      rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, factsTakeT_succ (T := wordZT f) hs]
-      exact ⟨hT.step hFi hF.2.2.2 hst hbv, wstep_wholds hcf hV.1 hFw hst hbv, gstep_holds hFi hFg hV.1 hst hbv hadv,
-        wzStep_wholds hcf hV.1 hFz hF.2.2.2 hst hbv⟩),
+      obtain ⟨hFi, hFw, hFz⟩ := hF.1 _ hb
+      rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, factsTakeT_succ (T := wordZT f) hs]
+      exact ⟨hT.step hFi hF.2.2.2.1 hst hbv, wstep_wholds hcf hV.1 hFw hst hbv,
+        wzStep_wholds hcf hV.1 hFz hF.2.2.2.1 hst hbv⟩),
     hF.2.1.bindVals hbv,
     DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hF.2.2.1 hV.1 hadv) hbv fun hsupp => by
       obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
       exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
     EnvFits.bindVals (declsNodup_of_hPre hP)
-      (fun _ hd => Cfg.declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd) hF.2.2.2 hbv⟩
+      (fun _ hd => Cfg.declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd) hF.2.2.2.1 hbv,
+    guardPoint_stmt hP hb hr hs hF.2.2.2.2 hV.1 hadv hbv⟩
   stepCall hb hr hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
       obtain rfl := Option.some.inj (hb.symm.trans hb')
-      obtain ⟨hFi, hFw, hFg, hFz⟩ := hF.1 _ hb
-      rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, factsTakeT_succ (T := wordZT f) hs]
-      exact ⟨hT.call hFi hsi hbv, wstep_wholds_call hV.1 hadv hFw hsi hbv, gstep_call hFg hV.1 hsi hbv hadv,
-        wzStep_call hV.1 hadv hFz hsi hbv⟩),
+      obtain ⟨hFi, hFw, hFz⟩ := hF.1 _ hb
+      rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, factsTakeT_succ (T := wordZT f) hs]
+      exact ⟨hT.call hFi hsi hbv, wstep_wholds_call hV.1 hadv hFw hsi hbv, wzStep_call hV.1 hadv hFz hsi hbv⟩),
     hF.2.1.bindVals hbv,
     DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hF.2.2.1 hV.1 hadv) hbv fun hsupp =>
       (pureSpec_not_call hsi hsupp).elim,
     EnvFits.bindVals (declsNodup_of_hPre hP)
-      (fun _ hd => Cfg.declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd) hF.2.2.2 hbv⟩
+      (fun _ hd => Cfg.declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd) hF.2.2.2.1 hbv,
+    guardPoint_stmt hP hb hr hs hF.2.2.2.2 hV.1 hadv hbv⟩
   hidStep hb hr hs _ _ hF hst hbv :=
     completes_of_idx hP (FlagAt.locatedDef hW).mix hb hr hs hbv
-      (flag_hid hP hW hb hr hs (hF.1 _ hb) hF.2.2.1 hF.2.2.2 hst)
+      (flag_hid hP hW hb hr hs (hF.1 _ hb) hF.2.2.2.2 hF.2.2.1 hF.2.2.2.1 hst)
   hidCall hb hr hs _ _ _ hsi hbv := completes_of_idx hP (FlagAt.locatedDef hW).mix hb hr hs hbv
     fun o t hl _ hj => by
       obtain ⟨b₀, k₀, blk₀, s₀, p, hb₀, hs₀, ⟨v, ty, hsd⟩, hp, -⟩ := hW o t hl
@@ -367,15 +368,15 @@ def flagClient (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagA
     (hT : TySound T f I) : AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
   toBodyClientV := flagBody hP hW hcf hT
   Pb env st prev b := RBlkT T f R env prev b ∧ RBlkW f RW env st prev b ∧ RBlkG f RW env st b ∧ BoundFit env ∧
-    DefBlk (pureSpec c) f env st prev ∧ EnvFits c.structs f env ∧ RBlkTW (wordZT f) f RZ env st prev b
+    DefBlk (pureSpec c) f env st prev ∧ EnvFits c.structs f env ∧ RBlkTW (wordZT f) f RZ env st prev b ∧
+    GuardBlk f RW env st prev
   zero hb hi _ _ hR he := ⟨fun _ hb' => by
       obtain rfl := Option.some.inj (hb.symm.trans hb')
-      refine ⟨holds_enterT hok hb hi hR.1 he, holds_enter_w hokW hb hi hR.2.1 he, ?_,
-        holds_enter_tw hokZ hb hi hR.2.2.2.2.2.2 he⟩
-      rw [gTake_zero]
-      exact guard_enter (hR.2.2.1 _ hb) he,
+      exact ⟨holds_enterT hok hb hi hR.1 he, holds_enter_w hokW hb hi hR.2.1 he,
+        holds_enter_tw hokZ hb hi hR.2.2.2.2.2.2.1 he⟩,
     hR.2.2.2.1.enter he, DefFacts.defPoint_zero hP hb hi hR.2.2.2.2.1 he,
-    EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hR.2.2.2.2.2.1 (by rw [← enter_eq c I]; exact he)⟩
+    EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hR.2.2.2.2.2.1 (by rw [← enter_eq c I]; exact he),
+    guardPoint_zero hP hb hi hR.2.2.2.2.2.2.2 (hR.2.2.1 _ hb) he⟩
   edge hb _ _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
       obtain rfl := Option.some.inj hp
       obtain rfl := Option.some.inj (hb.symm.trans hpb)
@@ -383,10 +384,12 @@ def flagClient (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagA
       obtain rfl := Option.some.inj hp
       obtain rfl := Option.some.inj (hb.symm.trans hpb)
       exact edgeFacts_wholds (hF.1 _ hb).2.1 ht⟩, fun _ hd => guard_edge hb (hF.1 _ hb).2.1 ht hd, hF.2.1,
-    DefFacts.defPoint_edge hb hF.2.2.1, hF.2.2.2, ⟨(fun h => by cases h), fun p pb hp hpb => by
+    DefFacts.defPoint_edge hb hF.2.2.1, hF.2.2.2.1, ⟨(fun h => by cases h), fun p pb hp hpb => by
       obtain rfl := Option.some.inj hp
       obtain rfl := Option.some.inj (hb.symm.trans hpb)
-      exact edgeFacts_wholds (hF.1 _ hb).2.2.2 ht⟩⟩
+      exact edgeFacts_wholds (hF.1 _ hb).2.2 ht⟩, fun p hp => by
+      obtain rfl := Option.some.inj hp
+      exact hF.2.2.2.2⟩
   init hb hp _ := ⟨⟨fun _ => hintOkT_entry_nil hT.entry hok hb, fun _ _ hp => by cases hp⟩,
     ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkW_entry hokW hb), fun _ _ hp => by cases hp⟩,
     fun blk' hblk => by
@@ -395,7 +398,8 @@ def flagClient (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagA
       rw [guardOf_head (by rw [hb, Option.map_some, hid])]
       exact ⟨fun _ _ h => by simp at h, fun _ _ h => by simp at h, fun _ h => by simp at h⟩,
     BoundFit.empty.bindVals hp, (fun _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hp,
-    ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkT_entry hokZ hb), fun _ _ hp => by cases hp⟩⟩
+    ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkT_entry hokZ hb), fun _ _ hp => by cases hp⟩,
+    fun _ hp => by cases hp⟩
 
 /-- The flags made `0.i1`: the same behaviour at `Rel.eqSubV`, where the calldata fits and the transfer keeps its claims. -/
 theorem flagSim (hP : hPre f = true) (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t)
