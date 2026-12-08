@@ -15,13 +15,15 @@ that is the moved id).
 Accepted (a real loop: `block0` the preheader, `block1` the header with a phi, `block2` the body, a back edge `block2` to
 `block1`, `block3` the exit): a `gep` with a variable base and two immediate indices; a `sym_addr`; an `is_zero` of an `i64`
 variable, and of an `i256` one (a parameter, the header's phi: it may hold a pointer, whose word depends on the state, and the check
-is at `Rel.eqSubV`); a `gep` and a `sym_addr` together, in the order of the moves, in both orders; a chain, the second `gep` reading
+is at `Rel.eqSubV`), and of a pointer; the other pure statements of one value (`Gvn.pureOne`), whose value may read the state as
+that `is_zero` does: a `bitcast` of a pointer, an `add`, a `shl`, an `lt`, an `evm_keccak256_words`, a chain of two; a `gep` and a `sym_addr` together, in the order of the moves, in both orders; a chain, the second `gep` reading
 the first (the copy reads the first's new id); the header as the block the copy goes to.
 
 Refused: an operand of the moved statement defined in the loop (not available at the preheader), also for an `is_zero` of an
-`i256` value; an `is_zero` of a variable that is neither narrow nor `i256` (a pointer type); a `gep` with a variable index; a chain listed in the other
-order (the first's result is not available when the second is added); a fresh id already used; two moves with one fresh id; a
-statement with two results; a statement that is not of the three classes; an id no statement defines; a block that does not
+`i256` value and an `add`; a `gep` with a variable index; a chain listed in the other order (the first's result is not available
+when the second is added); a fresh id already used; two moves with one fresh id; a statement with two results; a statement that is
+not of the three classes nor pure (an `mload`, an `evm_sload`); a `trunc_nuw` (`ub` on a value that does not fit, so its copy would
+not be `Pure`); an id no statement defines; a block that does not
 exist; a preheader that does not dominate the old place (a sibling branch, the exit, the block of the statement itself).
 -/
 
@@ -133,6 +135,27 @@ def gepBody : String := "v5.*i256 = gep v0 0.i64 2.i64;
 #guard accepts (loopFn "" "v5.i1 = is_zero v11;
         v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
 
+-- an `is_zero` of a pointer
+#guard acceptsMut (loopFn "" "v5.i1 = is_zero v0;
+        v6.i256 = zext v5 i256;" "v6") (loopFn "v15.i1 = is_zero v0;" "v5.i1 = is_zero v0;
+        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
+
+-- the other pure statements of one value: a `bitcast` of a pointer, arithmetic, a comparison, `evm_keccak256_words`
+#guard acceptsMut (loopFn "" "v5.*i256 = bitcast v0 *i256;
+        v6.i256 = mload v5 i256;" "v6") (loopFn "v15.*i256 = bitcast v0 *i256;" "v5.*i256 = bitcast v0 *i256;
+        v6.i256 = mload v5 i256;" "v6") [⟨5, 15, 0⟩]
+#guard acceptsMut (loopFn "" "v5.i256 = add v2 v2;" "v5") (loopFn "v15.i256 = add v2 v2;" "v5.i256 = add v2 v2;" "v5") [⟨5, 15, 0⟩]
+#guard acceptsMut (loopFn "" "v5.i1 = lt v2 7.i256;
+        v6.i256 = zext v5 i256;" "v6") (loopFn "v15.i1 = lt v2 7.i256;" "v5.i1 = lt v2 7.i256;
+        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
+#guard acceptsMut (loopFn "" "v5.i256 = evm_keccak256_words v2 v2;" "v5")
+  (loopFn "v15.i256 = evm_keccak256_words v2 v2;" "v5.i256 = evm_keccak256_words v2 v2;" "v5") [⟨5, 15, 0⟩]
+-- a chain: the copy of the `shl` reads the copy of the `add`
+#guard acceptsMut (loopFn "" "v5.i256 = add v2 1.i256;
+        v7.i256 = shl 3.i256 v5;" "v7") (loopFn "v15.i256 = add v2 1.i256;
+        v17.i256 = shl 3.i256 v15;" "v5.i256 = add v2 1.i256;
+        v7.i256 = shl 3.i256 v5;" "v7") [⟨5, 15, 0⟩, ⟨7, 17, 0⟩]
+
 def twoBody : String := "v5.*i256 = gep v0 0.i64 2.i64;
         v7.i256 = sym_addr $a;
         v6.i256 = mload v5 i256;
@@ -173,9 +196,8 @@ def loopOperand : String := "v10.*i256 = gep v0 0.i64 1.i64;
 #guard rejects "strict SSA" (loopFn "" "v7.i256 = add v2 1.i256;
         v5.i1 = is_zero v7;
         v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
--- an `is_zero` of a variable that is neither narrow nor `i256` (here a pointer) is no class
-#guard rejects "not a gep" (loopFn "" "v5.i1 = is_zero v0;
-        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
+-- an `add` of a value the loop defines (the header's phi) is not available at the preheader
+#guard rejects "strict SSA" (loopFn "" "v5.i256 = add v3 1.i256;" "v5") [⟨5, 15, 0⟩]
 
 -- a `gep` with a variable index
 #guard rejects "immediate indices" (loopFn "" "v5.*i256 = gep v0 0.i64 v1;
@@ -189,9 +211,12 @@ def loopOperand : String := "v10.*i256 = gep v0 0.i64 1.i64;
 #guard rejects "already used" (loopFn "" gepBody "v6") [⟨5, 2, 0⟩]
 #guard rejects "same fresh id" (loopFn "" twoBody "v8") [⟨5, 15, 0⟩, ⟨7, 15, 0⟩]
 
--- a statement that is not of the three classes
-#guard rejects "not a gep" (loopFn "" "v5.i256 = add v2 v2;" "v5") [⟨5, 15, 0⟩]
+-- a statement that is neither of the three classes nor pure: a load, a storage read
 #guard rejects "not a gep" (loopFn "" "v5.i256 = mload v0 i256;" "v5") [⟨5, 15, 0⟩]
+#guard rejects "not a gep" (loopFn "" "v5.i256 = evm_sload v2;" "v5") [⟨5, 15, 0⟩]
+-- a `trunc_nuw` is `ub` on a value that does not fit: its copy in the preheader would not be `Pure`
+#guard rejects "other than a trunc_nuw" (loopFn "" "v5.i64 = trunc_nuw v2 i64;
+        v6.i256 = zext v5 i256;" "v6") [⟨5, 15, 0⟩]
 
 -- an id no statement defines, and a block that does not exist
 #guard rejects "defined by no statement" (loopFn "" gepBody "v6") [⟨55, 15, 0⟩]

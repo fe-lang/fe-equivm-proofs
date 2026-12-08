@@ -34,13 +34,14 @@ after a site computed from the witness and proved to refine the caller), the fun
 section pipeline (`Group`), taken as they are, no new proof (DESIGN §5.1, decision D5): `cfg_cleanup`, `aggregate_combine`,
 `aggregate_scalarize`, `branch_canonicalize`, `load_store`, `range_branch_simplify`, `sccp`, `scalar_canonicalize`, `gvn`,
 `licm` and `known_bits_simplify`, the elimination of checked arithmetic (`checked_arith_elim`, `Cae`: a checked operation whose
-flag the checker decides false made its plain operation, under the conditions of the frame), and `jump_thread` and `loop_rotate`
+flag the checker decides false made its plain operation, under the conditions of the frame), the dead code `object_load_store`
+leaves (`adceAs`: `AdceNorm`), and `jump_thread` and `loop_rotate`
 (`Hop.jumpThreadPass`, `Hop.loopRotatePass`: each changed function is a block simulation of the function before,
 `Cfg.Hop.checkFunc`, its threaded branches decided by `HopDecide.hopKb`).  The steps of `cfg_cleanup` (the pass's and `sccp`'s)
 and of `branch_canonicalize` have the section pipeline's checker first and an extended one as the fallback, entered here only
 (`cleanupXAs`: `CleanupX`, the trivial phis, the dead phis of forwarding blocks and the branches to one block with the merging,
 in one step; `brCanonXAs`: `BrCanonX`, a condition read off its definitions; `sccpModPass`).  The passes with no checker
-anywhere (`promote_object_args`, `object_load_store`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `merge_index_checks`,
+anywhere (`promote_object_args`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `merge_index_checks`,
 which the section pipeline accepts only when it changes nothing) have no entry.
 
 `check_of_unoptimized`: a sidecar whose `ir` and `ir_unoptimized` are the same text (every `-O0` compile) is accepted with a
@@ -96,6 +97,7 @@ def table : List PassCheck :=
       (fun rc ic {_ _ _} hc => Cae.checkUpdate_soundIf rc ic hc) Cae.whyUpdate],
     Hop.jumpThreadPass,
     Hop.loopRotatePass,
+    .ofSubs "object_load_store" [adceAs "object_load_store"],
     Inline.passCheck]
 
 /-- The pass changed nothing. -/
