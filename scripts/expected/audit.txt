@@ -496,6 +496,7 @@ Fe.Sonatina.Stage3.Place.LoadStore.checkUpdate_sound: [Classical.choice, Quot.so
 Fe.Sonatina.Stage3.Place.LoadStore.hopInj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LoadStore.hopV: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LoadStore.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.LsCover.covSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LsDeadSim.deadOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LsFwd.fwdSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Lsr.Kernel.tested_funcSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
