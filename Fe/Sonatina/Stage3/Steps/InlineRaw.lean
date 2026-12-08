@@ -5,7 +5,9 @@ import Fe.Sonatina.Stage3.Steps.InlineCopy
 
 `Raw` holds the pieces `full` computes (the call's block split at the call, the witness's maps, the copies, the
 continuation's phis); `Raw.blocks f` is the caller's block list after the site, before a never-returning callee's region
-is deleted.  `Raw.Ok` is what the checks of `full` give about them, which is all the simulation uses.  The lookups:
+is deleted.  `Raw.Ok` is what the checks of `full` give about them, which is all the simulation uses.  A result stands
+for a fresh value (a copy, or a phi of the continuation) or is stable (`Raw.stable`: it stands for a value of the caller in
+scope at the call, or an immediate).  The lookups:
 a block of the caller is found as itself, fixed (`block_out`); a copy by its id (`block_copy`); the continuation
 (`block_cont`); the entry is the caller's (`head_blocks`).
 -/
@@ -54,16 +56,26 @@ def rsIds : List Nat := R.rs.map (·.1)
 
 end Raw
 
+/-- A stand-in the copy or the continuation defines: a value at or above `nv`. -/
+def freshOp (nv : Nat) : Operand → Bool
+  | .var p => nv ≤ p
+  | _ => false
+
+/-- The results that stand for a value of the caller or an immediate (the stable results), with what they stand for. -/
+def Raw.stable (R : Raw) (nv : Nat) : List (Nat × Operand) :=
+  ((R.rs.zip R.res).filter fun q => !freshOp nv q.2).map fun q => (q.1.1, q.2)
+
 /-- The results with a continuation: one per result of the call; every returning block copied; one return's results
-    are the copies of its operands (each a copied value of the callee, declared at the result's type), several returns'
-    are fresh phis of the continuation over the returned operands, last result first. -/
-structure Raw.ContOk (g : HFunc) (R : Raw) : Prop where
+    are the copies of its operands (each fitting the result's type: a value of the callee declared at it, an immediate
+    whose value fits it), several returns' are phis of the continuation over the returned operands, last result first,
+    fresh (at or above `nv`). -/
+structure Raw.ContOk (structs : List (String × List Ty)) (nv : Nat) (g : HFunc) (R : Raw) : Prop where
   len : R.res.length = R.rs.length
   mapped : ∀ Rt ∈ R.returns, (runMap R.blks Rt).isSome = true
   shape : (∃ Rt blk os, R.returns = [Rt] ∧ R.cphis = [] ∧ g.block? Rt = some blk ∧ blk.term = .base (.ret os) ∧
-      List.Forall₂ (fun o d => ∃ x, o = .var x ∧ defOk g.params R.vals x = true ∧ g.decls.lookup x = some d.2) os R.rs ∧
+      List.Forall₂ (fun o d => argOk structs g.decls o d.2 = true) os R.rs ∧
       R.res = os.map (sigma g.params R.args R.vals)) ∨
-    (∃ ps rets, R.res = ps.map .var ∧ ps.Nodup ∧
+    (∃ ps rets, R.res = ps.map .var ∧ ps.Nodup ∧ (∀ p ∈ ps, nv ≤ p) ∧
       List.Forall₂ (fun Rt (q : Nat × List Operand) => q.1 = Rt ∧ ∃ blk, g.block? Rt = some blk ∧
         blk.term = .base (.ret q.2) ∧ q.2.length = R.rs.length) R.returns rets ∧
       R.cphis = ((R.rs.zip ps).zipIdx.map fun ((d, p), i) =>
@@ -84,9 +96,9 @@ structure Raw.Ok (structs : List (String × List Ty)) (f g : HFunc) (R : Raw) : 
   copies : List.Forall₂ (fun (p : Nat × Nat) (cp : HBlock) => ∃ blk, g.block? p.1 = some blk ∧
       copyOk g.params R.vals R.blks R.cont R.returns blk = true ∧
       cp = copyBlock (sigma g.params R.args R.vals) (nu R.vals) (nu R.blks) R.c p.2 blk) (runPairs R.blks) R.copies
-  resFresh : ∀ o ∈ R.res, ∀ x ∈ o.ids, nextVal f ≤ x
-  resVar : ∀ o ∈ R.res, ∃ p, o = .var p
-  cont : (R.cont = none ∧ R.returns = [] ∧ R.res = [] ∧ R.cphis = []) ∨ (R.cont = some R.c ∧ R.ContOk g)
+  inScope : ∀ q ∈ R.rs.zip R.res, freshOp (nextVal f) q.2 = false →
+    ∀ x, q.2 = .var x → Steps.DomAt f.skel f.dom R.b.id R.pre.length x
+  cont : (R.cont = none ∧ R.returns = [] ∧ R.res = [] ∧ R.cphis = []) ∨ (R.cont = some R.c ∧ R.ContOk structs (nextVal f) g)
 
 /-! ## Lookups in the caller after the site -/
 

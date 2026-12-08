@@ -203,10 +203,12 @@ theorem full_raw {structs : List (String × List Ty)} {f g f' : HFunc} {s : Inli
   -- the pieces common to both cases
   let mk (cphis : List Phi) : Raw := ⟨b, pre, rs, n, args, post, svalues, sblocks, returns, results, cont, E,
     copies, cphis⟩
-  have hbase : ∀ cphis, (∀ o ∈ results, ∀ x ∈ o.ids, nextVal f ≤ x) → (∀ o ∈ results, ∃ p, o = .var p) →
-      ((cont = none ∧ returns = [] ∧ results = [] ∧ cphis = []) ∨ (cont = some (mk cphis).c ∧ (mk cphis).ContOk g)) →
+  have hbase : ∀ cphis, (∀ q ∈ rs.zip results, freshOp (nextVal f) q.2 = false → ∀ x, q.2 = .var x →
+        Steps.DomAt f.skel f.dom b.id pre.length x) →
+      ((cont = none ∧ returns = [] ∧ results = [] ∧ cphis = []) ∨
+        (cont = some (mk cphis).c ∧ (mk cphis).ContOk structs (nextVal f) g)) →
       (mk cphis).Ok structs f g :=
-    fun cphis hrf hrv hco => ⟨hbm, hbody, hpf, hpg, harity, hargOk, hvf, hbf, hcf, ⟨e, he, hE⟩, hcps, hrf, hrv, hco⟩
+    fun cphis hin hco => ⟨hbm, hbody, hpf, hpg, harity, hargOk, hvf, hbf, hcf, ⟨e, he, hE⟩, hcps, hin, hco⟩
   cases cont with
   | none =>
     simp only at h
@@ -221,7 +223,7 @@ theorem full_raw {structs : List (String × List Ty)} {f g f' : HFunc} {s : Inli
     obtain ⟨bs, hdrop, h⟩ := bind_ok h
     cases h
     simp only [Bool.and_eq_true, List.isEmpty_iff] at hrr
-    refine ⟨mk [], hbase [] (by simp [hrr.2]) (by simp [hrr.2]) (.inl ⟨rfl, hrr.1, hrr.2, rfl⟩), hn, .inr ⟨rfl, ?_⟩⟩
+    refine ⟨mk [], hbase [] (by simp [hrr.2]) (.inl ⟨rfl, hrr.1, hrr.2, rfl⟩), hn, .inr ⟨rfl, ?_⟩⟩
     obtain ⟨D, hD, rfl⟩ := dropRegion_ok hdrop
     exact ⟨D, hD, rfl⟩
   | some cv =>
@@ -284,8 +286,10 @@ theorem full_raw {structs : List (String × List Ty)} {f g f' : HFunc} {s : Inli
         cases hfs : ((os.zip rs).zip results).findSome? _ with
         | none => rfl
         | some r => exact absurd hfs (hbad r))
-      have hidx : ∀ i (hi : i < rs.length), ∃ x, os[i]'(by omega) = .var x ∧ defOk g.params svalues x = true ∧
-          g.decls.lookup x = some (rs[i]).2 ∧ results[i]'(by omega) = .var (nu svalues x) := by
+      have hidx : ∀ i (hi : i < rs.length), argOk structs g.decls (os[i]'(by omega)) (rs[i]).2 = true ∧
+          results[i]'(by omega) = sigma g.params args svalues (os[i]'(by omega)) ∧
+          ∀ x, results[i]'(by omega) = .var x → nextVal f ≤ x ∨
+            Steps.useOk (Steps.defsOf f.skel) (Steps.domTree f.skel) b.id pre.length (.var x) = true := by
         intro i hi
         have hmem : ((os[i]'(by omega), rs[i]), results[i]'(by omega)) ∈ (os.zip rs).zip results := by
           have h1 : ((os.zip rs).zip results)[i]'(by simp; omega) =
@@ -295,45 +299,36 @@ theorem full_raw {structs : List (String × List Ty)} {f g f' : HFunc} {s : Inli
           rw [← h1]; exact List.getElem_mem _
         have hx := hnone _ hmem
         simp only at hx
-        cases ho : os[i]'(by omega) with
-        | imm n v => rw [ho] at hx; cases hx
-        | var x =>
-          rw [ho] at hx
-          simp only at hx
-          refine ⟨x, rfl, ?_⟩
-          by_cases h1 : (!defOk g.params svalues x) = true
-          · rw [if_pos h1] at hx; cases hx
-          rw [if_neg h1] at hx
-          by_cases h2 : (List.lookup x g.decls != some (rs[i]).2) = true
-          · rw [if_pos h2] at hx; cases hx
-          rw [if_neg h2] at hx
-          by_cases h3 : (results[i]'(by omega) != Operand.var ((runMap svalues x).getD x)) = true
-          · rw [if_pos h3] at hx; cases hx
-          exact ⟨by simpa using h1, by simpa using h2, by simpa using h3⟩
+        by_cases h1 : (!argOk structs g.decls (os[i]'(by omega)) (rs[i]).2) = true
+        · rw [if_pos h1] at hx; cases hx
+        rw [if_neg h1] at hx
+        by_cases h2 : (results[i]'(by omega) != sigma g.params args svalues (os[i]'(by omega))) = true
+        · rw [if_pos h2] at hx; cases hx
+        rw [if_neg h2] at hx
+        refine ⟨by simpa using h1, by simpa using h2, fun x hrx => ?_⟩
+        rw [hrx] at hx
+        simp only at hx
+        by_cases h3 : (decide (nextVal f ≤ x) ||
+            Steps.useOk (Steps.defsOf f.skel) (Steps.domTree f.skel) b.id pre.length (.var x)) = true
+        · simpa using h3
+        · rw [if_neg h3] at hx; cases hx
       have hres : results = os.map (sigma g.params args svalues) := by
         apply List.ext_getElem (by simp; omega)
         intro i h1 h2
-        obtain ⟨x, hox, hdef, -, hrx⟩ := hidx i (by omega)
-        rw [hrx, List.getElem_map, hox, sigma_def hdef]
-      have hf2 : List.Forall₂ (fun o d => ∃ x, o = .var x ∧ defOk g.params svalues x = true ∧
-          g.decls.lookup x = some d.2) os rs := by
-        refine List.forall₂_iff_get.mpr ⟨hosl, fun i h1 h2 => ?_⟩
-        obtain ⟨x, hox, hdef, hlk, -⟩ := hidx i h2
-        exact ⟨x, hox, hdef, hlk⟩
-      have hrf : ∀ o ∈ results, ∀ x ∈ o.ids, nextVal f ≤ x := by
-        intro o ho x hx
-        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ho
-        obtain ⟨y, -, hdef, -, hry⟩ := hidx i (by omega)
-        rw [hry] at hx
-        simp only [Operand.ids, List.mem_singleton] at hx
-        subst hx
-        exact nu_lo hvf (defOk_mapped hdef)
-      have hrv : ∀ o ∈ results, ∃ p, o = .var p := by
-        intro o ho
-        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ho
-        obtain ⟨y, -, -, -, hry⟩ := hidx i (by omega)
-        exact ⟨_, hry⟩
-      exact ⟨mk [], hbase [] hrf hrv (.inr ⟨rfl, ⟨hlr, hmapped, .inl ⟨R1, blkR, os, hr1, rfl, hgR, hterm, hf2, hres⟩⟩⟩),
+        rw [(hidx i (by omega)).2.1, List.getElem_map]
+      have hf2 : List.Forall₂ (fun o d => argOk structs g.decls o d.2 = true) os rs :=
+        List.forall₂_iff_get.mpr ⟨hosl, fun i _ h2 => (hidx i h2).1⟩
+      have hin : ∀ q ∈ rs.zip results, freshOp (nextVal f) q.2 = false → ∀ x, q.2 = .var x →
+          Steps.DomAt f.skel f.dom b.id pre.length x := by
+        intro q hq hfr x hx
+        obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hq
+        have hil : i < rs.length := by simp at hi; omega
+        rw [List.getElem_zip] at hx hfr
+        simp only at hx hfr
+        rcases (hidx i hil).2.2 x hx with hlo | hok
+        · rw [hx] at hfr; simp [freshOp, hlo] at hfr
+        · exact Steps.useOk_sound (hPre_ids hpf) hok
+      exact ⟨mk [], hbase [] hin (.inr ⟨rfl, ⟨hlr, hmapped, .inl ⟨R1, blkR, os, hr1, rfl, hgR, hterm, hf2, hres⟩⟩⟩),
         hn, .inl ⟨rfl, rfl⟩⟩
     · -- several returns
       simp only at h
@@ -357,17 +352,18 @@ theorem full_raw {structs : List (String × List Ty)} {f g f' : HFunc} {s : Inli
             exact ⟨rfl, hc.1⟩
           · rw [if_neg hc] at hp; cases hp
       have hres : results = ps.map .var := forall₂_var hpv
-      have hrf : ∀ o ∈ results, ∀ x ∈ o.ids, nextVal f ≤ x := by
-        intro o ho x hx
-        obtain ⟨p, -, hp⟩ := forall₂_left_mem hpv ho
-        rw [hp.1] at hx
-        simp only [Operand.ids, List.mem_singleton] at hx
-        subst hx
-        exact hp.2
-      have hrv : ∀ o ∈ results, ∃ p, o = .var p := fun o ho => by
-        obtain ⟨p, -, hp⟩ := forall₂_left_mem hpv ho
-        exact ⟨p, hp.1⟩
-      exact ⟨mk _, hbase _ hrf hrv (.inr ⟨rfl, ⟨hlr, hmapped, .inr ⟨ps, _, hres, by simpa using hnd, hspec, rfl⟩⟩⟩),
+      have hpsF : ∀ p ∈ ps, nextVal f ≤ p := by
+        intro p hp
+        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp
+        have hfa := (List.forall₂_iff_get.mp hpv).2 i (by have := hpv.length_eq; omega) hi
+        exact hfa.2
+      have hin : ∀ q ∈ rs.zip results, freshOp (nextVal f) q.2 = false → ∀ x, q.2 = .var x →
+          Steps.DomAt f.skel f.dom b.id pre.length x := by
+        intro q hq hfr x hx
+        obtain ⟨p, -, hp⟩ := forall₂_left_mem hpv (List.of_mem_zip hq).2
+        rw [hp.1] at hfr
+        simp [freshOp, hp.2] at hfr
+      exact ⟨mk _, hbase _ hin (.inr ⟨rfl, ⟨hlr, hmapped, .inr ⟨ps, _, hres, by simpa using hnd, hpsF, hspec, rfl⟩⟩⟩),
         hn, .inl ⟨rfl, rfl⟩⟩
 
 /-- A `FuncSim` after a `FuncSimAt`: the output refines the intermediate function at any calls, which refines the input
