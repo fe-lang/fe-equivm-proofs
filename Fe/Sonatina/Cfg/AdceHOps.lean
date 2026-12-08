@@ -9,7 +9,7 @@ the same state, or halts `ub` or `exhausted` (which excuse any output).  This fi
 scalar statements `rmInstS` accepts, at operands that evaluate to values that fit their declared
 types (`DefinedH.OperandOk`, which `DefinedH.stmt_uses` gives at a point of the input): a binary
 operation, a comparison, `iszero`, `not`, `neg`, a cast, `trunc_nuw`, `select`, `black_box`
-and an overflow operation.  What each needs is that H's run is not stuck: its operands have a value
+an overflow operation and an overflowing division.  What each needs is that H's run is not stuck: its operands have a value
 type and agree in width (`Val.fits_bits`), and its result fits the declared type (the results are
 `wrap`ped to the width, `wrap_lt`, or an `i1`, or an operand's own value).  `Cfg/AdceHRun.lean` has
 the aggregate and memory statements and puts the classes together.
@@ -517,6 +517,46 @@ theorem dead_ovf {oop : OvfOp} {a b : Operand} {d₁ d₂ : Nat} {τ₁ τ₂ : 
       rw [← hbx, hn]
       rw [hn] at hr
       exact fits_int_self hr
+
+theorem divOvfEval_lt (dop : DivOvfOp) {bits x y : Nat} (hx : x < 2 ^ bits) (hy : y < 2 ^ bits) :
+    (dop.eval bits x y).1 < 2 ^ bits := by
+  cases dop
+  · exact binEval_lt (op := .evmUdiv) rfl hx hy (.inr rfl)
+  · exact binEval_lt (op := .evmSdiv) rfl hx hy (.inr rfl)
+
+/-- An overflowing division on two scalars of one width: the quotient (`evm_udiv`'s, `evm_sdiv`'s), below the width, and the
+    `i1` flag; never stuck, no state change. -/
+theorem dead_divOvf {dop : DivOvfOp} {a b : Operand} {d₁ d₂ : Nat} {τ₁ τ₂ : Ty}
+    (hd : s.dsts = [(d₁, τ₁), (d₂, τ₂)]) (hinst : s.inst = .divOvf dop a b)
+    (h : ovfOk f.decls τ₁ τ₂ a b = true) (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) :
+    DeadAt c I env st s := by
+  unfold ovfOk at h
+  cases hna : opBits f.decls a with
+  | none => simp [hna] at h
+  | some n =>
+    simp only [hna, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨ha, hb⟩, hbits⟩, hτ₂⟩, hτ₁⟩ := h
+    obtain ⟨xa, ta, hxa, hta, -, hfa⟩ :=
+      valOp_eval ha (hx a (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+    obtain ⟨xb, tb, hxb, htb, -, hfb⟩ :=
+      valOp_eval hb (hx b (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args]))
+    simp only [opBits, hta, htb, Option.map_some, Option.some.injEq] at hna hbits
+    have hbx : xa.bits = xb.bits := by rw [fits_bits hfa, fits_bits hfb]; exact hna.trans hbits
+    have hn : xa.bits = n := (fits_bits hfa).trans hna
+    subst hτ₂ hτ₁
+    have hwa : st.word xa < 2 ^ xa.bits := by rw [fits_bits hfa]; exact word_lt st hfa
+    have hwb : st.word xb < 2 ^ xa.bits := by rw [hbx, fits_bits hfb]; exact word_lt st hfb
+    rcases hp : dop.eval xa.bits (st.word xa) (st.word xb) with ⟨r, fl⟩
+    have hr : r < 2 ^ n := by
+      have := divOvfEval_lt dop hwa hwb
+      rw [hp, hn] at this
+      exact this
+    have hp' : dop.eval xb.bits (st.word xa) (st.word xb) = (r, fl) := by rw [← hbx]; exact hp
+    refine DeadAt.ok2 (v₁ := .int xb.bits r) (v₂ := .int 1 (if fl then 1 else 0)) hd ?_ ?_ (fits_i1 _ _)
+    · rw [hinst]
+      simp [H.stepInst, hxa, hxb, Val.isScalar_of_fits hfa, Val.isScalar_of_fits hfb, hbx, hp']
+    · rw [← hbx, hn]
+      exact Val.fitsIn_of_fits (fits_int_self hr)
 
 end dead
 
