@@ -288,8 +288,11 @@ Fe.Sonatina.Stage3.Place.Cae.checkFunc_sound: [Classical.choice, Quot.sound, pro
 Fe.Sonatina.Stage3.Place.Cae.checkUpdate_soundIf: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.flagFalse_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.flagSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Cae.holds_enter_tw: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.secCheckUpdate_soundIf: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Cae.twinSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Cae.wzStep_wholds: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.Cae.zextT_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.CastAlias.aliasSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.CastAlias.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.ConstData.checkSec_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
