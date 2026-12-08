@@ -127,7 +127,7 @@ def emptyBody (P : Program) (f : FuncId) : Bool :=
     places. -/
 def initPlanOk (P : Program) : Bool :=
   P.contract.init.decode.isNone && P.contract.codeSlotCount == 0 &&
-    P.contract.init.effects.all fun e => (effectSlot? P e).isSome
+    P.contract.init.effects.toList.all fun e => (effectSlot? P e).isSome
 
 /-- The call of the body `func`, from a block of the entry code, against its record: `call g os` with no result, the
     record of `g` lowers `func` from no argument and `checkFn` accepts it, and `os` carries the effect arguments of
@@ -227,8 +227,8 @@ theorem fieldRef_eq {P : Program} {host : Fe.Host.Host ρ σ} {index : Nat} {fie
 /-- `initEntry` of an init plan `initPlanOk` accepts: `initBody`, then no immutable field's bytes. -/
 theorem initEntry_eq {P : Program} (hp : initPlanOk P = true) (host : Fe.Host.Host ρ σ) :
     initEntry P host = (do initBody P host; pure ByteArray.empty) := by
-  simp only [initPlanOk, Bool.and_eq_true, Option.isNone_iff_eq_none, beq_iff_eq, Array.all_eq_true_iff_forall_mem,
-    Option.isSome_iff_exists] at hp
+  simp only [initPlanOk, Bool.and_eq_true, Option.isNone_iff_eq_none, beq_iff_eq, List.all_eq_true,
+    Array.mem_toList_iff, Option.isSome_iff_exists] at hp
   obtain ⟨⟨hdec, hcs⟩, heff⟩ := hp
   have hforM : ∀ F : ContractField × Nat → InterpM ρ σ PUnit,
       ((P.contract.init.effects.map fun e =>

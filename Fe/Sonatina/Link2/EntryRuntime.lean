@@ -31,16 +31,29 @@ open Fe.Sonatina.H (HStmt HInst HTerm HEnv HFunc HBlock HModule HSection stepIns
 
 /-! ## The checks -/
 
-/-- The program's root provider holds no data: its type is an empty struct or tuple, whose value `rootObject` puts in a
-    fresh cell. -/
+/-- The value of a type that holds no data, as `emptyValue` makes it (`emptyValue_eq`), computed: an item, and
+    structs, tuples and closures of such types. -/
+def emptyVal? (P : Program) : Nat → TypeId → Option Value
+  | fuel, ty =>
+    match P.types[ty]? with
+    | some info =>
+      match info.kind with
+      | .item => some .item
+      | .tuple fields | .closure fields =>
+        match fuel with
+        | 0 => none
+        | fuel + 1 => (fields.toList.mapM (emptyVal? P fuel)).map fun vs => .agg vs.toArray
+      | .struct fields =>
+        match fuel with
+        | 0 => none
+        | fuel + 1 => (fields.toList.mapM fun field => emptyVal? P fuel field.ty).map fun vs => .agg vs.toArray
+      | _ => none
+    | none => none
+
+/-- The program's root provider holds no data: `rootObject` puts its value in a fresh cell. -/
 def rootEmpty (P : Program) : Bool :=
   match P.contract.runtime.rootProvider with
-  | some ty => match P.types[ty]? with
-    | some info => match info.kind with
-      | .struct fields => fields.isEmpty
-      | .tuple fields => fields.isEmpty
-      | _ => false
-    | none => false
+  | some ty => (emptyVal? P (P.types.size + 1) ty).isSome
   | none => false
 
 /-- B5: the ABI function `w` of arm `i`, an arm that decodes nothing and returns nothing, every effect a contract field
@@ -49,7 +62,8 @@ def rootEmpty (P : Program) : Bool :=
 def recvOk (P : Program) (M : HModule) (fns : List FnRec) (i : Nat) (w : String) : Bool :=
   match P.contract.runtime.arms[i]? with
   | some arm =>
-    arm.decode.isNone && arm.returnValue.isNone && rootEmpty P && arm.effects.all (fun e => (effectSlot? P e).isSome) &&
+    arm.decode.isNone && arm.returnValue.isNone && rootEmpty P &&
+      arm.effects.toList.all (fun e => (effectSlot? P e).isSome) &&
       synthOk fns w (.recvAbi i) &&
       match M.func? w with
       | some f =>
@@ -79,7 +93,7 @@ def armBlockOk (P : Program) (M : HModule) (plan : Plan) (f : HFunc) (i b : Nat)
 /-- The dispatch's default block `bD` (`DispatchDefault`): `evm_revert 0 0` when the program has no fallback arm, and
     otherwise a block that runs the first fallback arm. -/
 def defaultOk (P : Program) (M : HModule) (plan : Plan) (f : HFunc) (bD : Nat) : Bool :=
-  match P.contract.runtime.arms.findIdx? (·.fallback) with
+  match P.contract.runtime.arms.toList.findIdx? (·.fallback) with
   | none => revertEmpty f bD
   | some i => armBlockOk P M plan f i bD
 
@@ -90,11 +104,11 @@ def casesOk (P : Program) (M : HModule) (plan : Plan) (f : HFunc) (cases : List 
     Bool :=
   cases.all (fun c => match c.1 with
     | .imm 32 k =>
-      match P.contract.runtime.arms.findIdx? (fun a => !a.fallback && a.selector == some k) with
+      match P.contract.runtime.arms.toList.findIdx? (fun a => !a.fallback && a.selector == some k) with
       | some i => armBlockOk P M plan f i c.2
       | none => false
     | _ => false) &&
-  P.contract.runtime.arms.all fun a => a.fallback || match a.selector with
+  P.contract.runtime.arms.toList.all fun a => a.fallback || match a.selector with
     | some k => decide (k < 2 ^ 32) && cases.any fun c => match c.1 with
       | .imm 32 k' => k' == k
       | _ => false
@@ -232,6 +246,63 @@ theorem armEntry_eq {P : Program} {arm : ArmPlan} (hd : arm.decode = none) (hr :
     obtain ⟨index, field, hsrc, hf, hs, hl, rfl, rfl⟩ := effectSlot?_some hsl
     simp only [hsrc, fieldRef_eq hf hs hl, effectRef, hsl, pure_bind]
 
+theorem list_mapM_option {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → Option β} :
+    ∀ {l : List α} {vs : List β}, l.mapM g = some vs → (∀ x ∈ l, ∀ y, g x = some y → f x = pure y) →
+      l.mapM f = pure vs
+  | [], vs, hg, _ => by simp at hg; subst hg; rfl
+  | x :: l, vs, hg, h => by
+    cases hx : g x with
+    | none => simp [List.mapM_cons, hx] at hg
+    | some y =>
+      cases hl : l.mapM g with
+      | none => simp [List.mapM_cons, hx, hl] at hg
+      | some ys =>
+        simp only [List.mapM_cons, hx, hl, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
+          Option.some.injEq] at hg
+        subst hg
+        rw [List.mapM_cons, h x List.mem_cons_self y hx,
+          list_mapM_option hl (fun z hz => h z (List.mem_cons_of_mem _ hz))]
+        simp
+
+theorem array_mapM_option {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → Option β}
+    {xs : Array α} {vs : List β} (hg : xs.toList.mapM g = some vs)
+    (h : ∀ x ∈ xs.toList, ∀ y, g x = some y → f x = pure y) : xs.mapM f = pure vs.toArray := by
+  rw [Array.mapM_eq_mapM_toList, list_mapM_option hg h]
+  simp
+
+/-- `emptyValue` gives what `emptyVal?` computes, with no host operation and no cell. -/
+theorem emptyValue_eq {P : Program} :
+    ∀ (fuel : Nat) (ty : TypeId) (v : Value), emptyVal? P fuel ty = some v →
+      (emptyValue P fuel ty : InterpM ρ σ Value) = pure v := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty v h
+    unfold emptyVal? at h
+    unfold emptyValue
+    cases hty : P.types[ty]? with
+    | none => simp [hty] at h
+    | some info =>
+      simp only [hty] at h
+      simp only [typeInfo, hty, expectSome_some, pure_bind]
+      cases hk : info.kind <;> simp only [hk] at h ⊢ <;> cases h
+      rfl
+  | succ fuel ih =>
+    intro ty v h
+    unfold emptyVal? at h
+    unfold emptyValue
+    cases hty : P.types[ty]? with
+    | none => simp [hty] at h
+    | some info =>
+      simp only [hty] at h
+      simp only [typeInfo, hty, expectSome_some, pure_bind]
+      cases hk : info.kind <;> simp only [hk] at h ⊢ <;> try cases h
+      · rfl
+      all_goals
+        obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp h
+        rw [array_mapM_option hvs (fun x _ y hy => ih _ y hy)]
+        rfl
+
 /-- The root object of a program whose root provider holds no data: a fresh cell, the world unchanged. -/
 theorem rootObject_exec {P : Program} (h : rootEmpty P = true) {I : ExecutionEnv} (s : InterpState) (w : World) :
     ∃ v s', (((rootObject P : InterpM Fe.EVM.Env World Value).run s).run).exec I w = some (.ok (.ok (v, s'), w)) := by
@@ -240,18 +311,10 @@ theorem rootObject_exec {P : Program} (h : rootEmpty P = true) {I : ExecutionEnv
   | none => simp [hrp] at h
   | some ty =>
     simp only [hrp] at h
-    cases hty : P.types[ty]? with
-    | none => simp [hty] at h
-    | some info =>
-      simp only [hty] at h
-      refine ⟨.ref (.cell s.cells.size []),
-        { s with cells := s.cells.push (some (.agg #[])), tys := s.tys.push ty }, ?_⟩
-      have hev : (emptyValue P (P.types.size + 1) ty : InterpM Fe.EVM.Env World Value) = pure (.agg #[]) := by
-        unfold emptyValue
-        cases hk : info.kind <;> rw [hk] at h <;> simp only [Array.isEmpty_iff, Bool.false_eq_true] at h <;>
-          subst h <;> simp [typeInfo, hty, hk]
-      simp [rootObject, hrp, hev]
-      rfl
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
+    refine ⟨.ref (.cell s.cells.size []), { s with cells := s.cells.push (some v), tys := s.tys.push ty }, ?_⟩
+    simp [rootObject, hrp, emptyValue_eq _ _ _ hv]
+    rfl
 
 end Arm
 
@@ -439,7 +502,7 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
       some (.error e) ∧ OutMatches out e := by
   unfold recvOk at hok
   rw [harm] at hok
-  simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, Array.all_eq_true_iff_forall_mem] at hok
+  simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.all_eq_true, Array.mem_toList_iff] at hok
   obtain ⟨⟨⟨⟨⟨hd, hr⟩, hroot⟩, heff⟩, -⟩, hok⟩ := hok
   rw [armEntry_eq hd hr heff]
   cases hf : S.module.func? w with
@@ -517,14 +580,20 @@ theorem dispatch_block {P : Program} {M : HModule} {plan : Plan} {f : HFunc} {bD
         else ((cases.find? fun x => immKey x.1 == selH I).map (·.2)).getD bD) = true := by
   have hsz : (UInt256.ofNat I.calldata.size).toNat = I.calldata.size :=
     UInt256.toNat_ofNat_of_lt (Nat.lt_trans hcf (by decide))
+  have htl : ∀ (q : ArmPlan → Bool),
+      P.contract.runtime.arms.toList.findIdx? q = P.contract.runtime.arms.findIdx? q := by
+    intro q
+    obtain ⟨l⟩ := P.contract.runtime.arms
+    simp
   -- the default block runs the fallback arm, or reverts when there is none
   have hdef : (P.contract.runtime.arms.findIdx? (·.fallback) = none ∧ revertEmpty f bD = true) ∨
       ∃ i, P.contract.runtime.arms.findIdx? (·.fallback) = some i ∧ armBlockOk P M plan f i bD = true := by
     unfold defaultOk at hd
+    rw [htl] at hd
     cases hfb : P.contract.runtime.arms.findIdx? (·.fallback) with
     | none => rw [hfb] at hd; exact .inl ⟨rfl, hd⟩
     | some i => rw [hfb] at hd; exact .inr ⟨i, rfl, hd⟩
-  simp only [casesOk, Bool.and_eq_true, List.all_eq_true, Array.all_eq_true_iff_forall_mem] at hcs
+  simp only [casesOk, Bool.and_eq_true, List.all_eq_true, Array.mem_toList_iff, htl] at hcs
   obtain ⟨hc1, hc2⟩ := hcs
   unfold armOf
   simp only [hsz]

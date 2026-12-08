@@ -277,9 +277,9 @@ blocks allocated before the call (`Cfg.injW_call_conv_before`, `Cfg.StRelW.freez
 meaning of its program, `Fe.Link2.FeConstant.deploy_hrefines_fe` (link 2 by the checker) and `deploy_refines_fe`
 (composed with the chain instance); the per-function checker's soundness `Fe.Link2.checkFn_sound` (`funcSim`) and its
 kernel instances on slice S1, `Fe.Link2.FeScalarStore.arm0_sim`, `arm1_sim`, `init_sim` and
-`Fe.Link2.FeConstant.arm0_sim`; the checker of a whole compile's entry functions (templates B1, B2, B4, B5), `Fe.Link2.check_deploy_sound` and
-`Fe.Link2.check_runtime_sound`, and `Fe.Link2.runtime_exec_armOf`, that the arm selection the runtime claim is stated
-with is fe-spec's own.  Run:
+`Fe.Link2.FeConstant.arm0_sim`; the checker of a whole compile's entry functions (templates B1, B2, B4, B5),
+`Fe.Link2.check_deploy_sound` and `Fe.Link2.check_runtime_sound`, and `Fe.Link2.runtime_exec_armOf`, that the arm
+selection the runtime claim is stated with is fe-spec's own.  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
