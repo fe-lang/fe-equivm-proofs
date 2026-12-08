@@ -1,5 +1,6 @@
 import Fe.Sonatina.H.Parse
 import Fe.Sonatina.Stage3.Steps.HopDecide
+import Fe.Sonatina.Stage3.Steps.ModOpt
 
 /-!
 # Tests of the checker of `jump_thread` and `loop_rotate` (`Cfg/HopCheck.lean`)
@@ -1415,5 +1416,37 @@ type @layout_12 = {i256, i256};
   let W₃ := W.filter fun (b, _) => b != 4
   if checkPair kb f f' W₃ then fail "witness: a live block missing is accepted"
   unless ((whyPair kb f f' W₃).getD "").contains "not live in the witness" do fail "witness: the missing block's reason"
+
+/-! ## The entry of `ModOpt.table` -/
+
+/-- `ModOpt.check` of a record of one pass `name` whose one step (of the kind `name`) lists `f` in both sections, from the module
+    of `f` to the module of `f'`, and the pass it stops at. -/
+def modCheck (name : String) (p : Pair) (after : String) : IO (Bool × Option (Nat × String × String × String)) := do
+  let U ← match H.Parse.parseModule (p.header ++ p.before) with
+    | .ok m => pure m
+    | .error e => fail e
+  let M ← match H.Parse.parseModule (p.header ++ after) with
+    | .ok m => pure m
+    | .error e => fail e
+  let fs := U.funcs.filter fun f => M.func? f.name != some f
+  let mo : ModOpt.Rec := [⟨name, .step ⟨[⟨name, ⟨fs, fs⟩, {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩⟩]
+  let hU : Select.Handover := ⟨U, p.name, p.name⟩
+  let hM : Select.Handover := ⟨M, p.name, p.name⟩
+  return (ModOpt.check hU hM mo [] [], ModOpt.why hU hM mo [] [])
+
+#eval show IO Unit from do
+  -- a rotated loop is accepted by the table's `loop_rotate`
+  match ← modCheck "loop_rotate" mix1 mix1.after with
+  | (true, none) => pure ()
+  | r => fail s!"loop_rotate: expected accepted, got {repr r}"
+  -- a mutant is refused by it
+  match ← modCheck "loop_rotate" mix1 (mix1.after.replace "v18.i256 = shr 3.i256 v31;" "v18.i256 = shr 3.i256 v30;") with
+  | (false, some (0, "loop_rotate", _, _)) => pure ()
+  | r => fail s!"loop_rotate mutant: expected refused by the pass, got {repr r}"
+  -- `jump_thread` has no entry yet: a threaded step is refused for want of a checker
+  match ← modCheck "jump_thread" viewer viewer.after with
+  | (false, some (0, "jump_thread", _, r)) =>
+    unless (r.splitOn "no checker").length > 1 do fail s!"jump_thread: refused for {r}"
+  | r => fail s!"jump_thread: expected refused for want of a checker, got {repr r}"
 
 end Fe.Sonatina.Cfg.Hop.Tests
