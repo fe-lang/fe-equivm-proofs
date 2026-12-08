@@ -2,7 +2,7 @@ import Fe.Sonatina.Stage3.Steps.CaeFlag
 import Fe.Sonatina.Stage3.Steps.RangeClientV
 
 /-!
-# The `zext` rule of the claims (`s4/passes`, T-CAE-2)
+# The `zext`, `clz` and `ctz` rules of the claims (`s4/passes`, T-CAE-2, T-CAE-3)
 
 `v = zext x i256` of a value `x` declared `iM`, `M < 256`, is below `2 ^ M`: a run binds `x` to an integer of `M` bits (`EnvFits`),
 and `zext` gives its value as an integer of 256 bits (`zextOfTy`, `zext_val`).  The range library's integer claims (`stepFacts`) and
@@ -14,6 +14,9 @@ claims about the words (`wstep`) give a `zext` no interval; this file adds the r
   comparison of a word nothing bounds with a `zext` result is recorded and refined by the word claims, so the edge of a branch on it
   bounds the word (`gt v1 (zext v17 i256)` false: `v1 < 2 ^ 64`).  The checker derives them (`zHint`: the empty hint where the derived
   one is not inductive) and carries them beside the plain word claims, which the guard reads (`Cfg/RangeGuard.lean`).
+
+T-CAE-3 adds `clz` and `ctz` bound to an `i256` (`clzOf`): at most 256 (`clz_val`; H exits before Osaka, so a run that goes on has the
+value), in both transfers.
 
 `TySound T f I` is what the client of the flags needs of an integer transfer: `Transfer.IntSound` at environments that hold values of
 their declared types.  `RBlkTW` and `holds_enter_tw` are `RangeClientV.RBlkW` and `holds_enter_w` for any transfer of word claims.
@@ -106,13 +109,94 @@ theorem zext_val {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {e : HEnv} {st st' :
   show [H.Val.int 256 (wrap 256 (n : Int))] = [.int 256 n]
   rw [wrap_nat hn256]
 
+/-! ## `clz` and `ctz` (T-CAE-3, class 5) -/
+
+/-- `v = clz a` or `v = ctz a`, one result declared `i256`: `v`.  Its value is at most the width of `a`, 256 at that type (H exits
+    before Osaka, so a run that goes on has the value). -/
+def clzOf (s : HStmt) : Option Nat :=
+  match s.dsts, s.inst with
+  | [(v, ty)], .base (.clz _) | [(v, ty)], .base (.ctz _) => if ty = .int 256 then some v else none
+  | _, _ => none
+
+theorem clzOf_spec {s : HStmt} {v : Nat} (h : clzOf s = some v) :
+    s.dsts = [(v, .int 256)] ∧ ∃ a, s.inst = .base (.clz a) ∨ s.inst = .base (.ctz a) := by
+  rcases s with ⟨ds, i⟩
+  unfold clzOf at h
+  simp only at h
+  split at h
+  · rename_i v' ty a
+    split at h
+    · rename_i hty
+      subst hty
+      obtain rfl := Option.some.inj h
+      exact ⟨rfl, a, .inl rfl⟩
+    · cases h
+  · rename_i v' ty a
+    split at h
+    · rename_i hty
+      subst hty
+      obtain rfl := Option.some.inj h
+      exact ⟨rfl, a, .inr rfl⟩
+    · cases h
+  · cases h
+
+theorem clzOf_call {s : HStmt} {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as)) : clzOf s = none := by
+  rcases s with ⟨ds, i⟩
+  simp only at hsi
+  subst hsi
+  unfold clzOf
+  split
+  · rename_i hsi
+    cases hsi
+  · rename_i hsi
+    cases hsi
+  · rfl
+
+theorem ctz_le (bits w : Nat) : ((List.range bits).find? w.testBit).getD bits ≤ bits := by
+  cases h : (List.range bits).find? w.testBit with
+  | none => exact Nat.le_refl _
+  | some i => exact Nat.le_of_lt (List.mem_range.mp (List.mem_of_find?_eq_some h))
+
+/-- What the rule's statement gives: an integer of 256 bits at most 256, the state unchanged. -/
+theorem clz_val {c : H.Ctx} {I : ExecutionEnv} {e e' : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val} {v : Nat}
+    (hz : clzOf s = some v) (hs : Cfg.HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e') :
+    ∃ n, vals = [.int 256 n] ∧ n ≤ 256 ∧ st' = st ∧ s.dsts = [(v, .int 256)] := by
+  obtain ⟨hsd, a, hsi⟩ := clzOf_spec hz
+  have hi : H.stepInst c I e st s.inst = .ok vals st' := by
+    rcases hsi with hsi | hsi <;> cases hs with
+    | ok hi => exact hi
+    | alloca h' => rw [hsi] at h'; cases h'
+    | objAlloc h' => rw [hsi] at h'; cases h'
+    | malloc h' => rw [hsi] at h'; cases h'
+  have key : ∃ x : H.Val, ∃ r, r ≤ x.bits ∧ vals = [.int x.bits r] ∧ st' = st := by
+    rcases hsi with hsi | hsi <;> rw [hsi] at hi <;> simp only [H.stepInst] at hi <;>
+    · rcases hxa : H.evalOp e a with _ | x <;> rw [hxa] at hi
+      · simp at hi
+      rcases hxs : x.isScalar with _ | _
+      · simp [hxs] at hi
+      simp only [hxs, ite_true] at hi
+      split at hi
+      · simp only [H.IRes.ok.injEq] at hi
+        refine ⟨x, _, ?_, hi.1.symm, hi.2.symm⟩
+        first
+          | (split <;> omega)
+          | exact ctz_le _ _
+      · cases hi
+  obtain ⟨x, r, hr, rfl, rfl⟩ := key
+  rw [hsd] at hbv
+  obtain ⟨hb, -⟩ := bindVals_i256 hbv
+  exact ⟨r, by rw [hb], by omega, rfl, hsd⟩
+
 /-! ## The integer claims with the rule -/
 
 /-- `stepFacts`, and the rule. -/
 def zextStep (f : HFunc) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
   match zextOfTy f s with
   | some (v, m) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
-  | none => stepFacts F s
+  | none =>
+    match clzOf s with
+    | some v => (F.erase [v]).setIv (.var v) ⟨0, 256⟩
+    | none => stepFacts F s
 
 /-- The integer claims of `f` with the rule; the entry block claims nothing. -/
 def zextT (f : HFunc) : Transfer := ⟨zextStep f, fun _ => []⟩
@@ -130,11 +214,19 @@ theorem zextT_sound {I : ExecutionEnv} (hcf : CalldataFits I) (f : HFunc) : TySo
       obtain rfl := Operand.var.inj hw
       exact ⟨n, by rw [he', insert_get, ite_eq_left rfl], lt_trans hn (Nat.pow_lt_pow_right (by norm_num) hm),
         ⟨Nat.zero_le _, Nat.le_sub_one_of_lt hn⟩⟩
-    · exact stepFacts_holds hcf hF hs hbv
+    · split
+      · rename_i v hz
+        obtain ⟨n, rfl, hn, -, hsd⟩ := clz_val hz hs hbv
+        rw [hsd] at hbv
+        have he' := bindVals_single_env hbv
+        refine Facts.holds_setIv (o := .var v) (Facts.holds_erase_insert hF he') fun w hw => ?_
+        obtain rfl := Operand.var.inj hw
+        exact ⟨n, by rw [he', insert_get, ite_eq_left rfl], by omega, ⟨Nat.zero_le _, hn⟩⟩
+      · exact stepFacts_holds hcf hF hs hbv
   call {F e e' s g as vals structs} hF hsi hbv := by
     show (zextStep f F s).Holds e'
     unfold zextStep
-    rw [zextOfTy_call hsi]
+    rw [zextOfTy_call hsi, clzOf_call hsi]
     exact (Transfer.int_sound hcf).call hF hsi hbv
   entry := rfl
 
@@ -144,7 +236,10 @@ theorem zextT_sound {I : ExecutionEnv} (hcf : CalldataFits I) (f : HFunc) : TySo
 def wzStep (f : HFunc) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
   match zextOfTy f s with
   | some (v, m) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
-  | none => wstep F s
+  | none =>
+    match clzOf s with
+    | some v => (F.erase [v]).setIv (.var v) ⟨0, 256⟩
+    | none => wstep F s
 
 /-- The claims about the words of `f` with the rule; the entry block claims the whole word of the 256-bit parameters (`wentry`). -/
 def wordZT (f : HFunc) : Transfer := ⟨wzStep f, wentry⟩
@@ -163,14 +258,22 @@ theorem wzStep_wholds {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {F : RangeH.Fac
     obtain rfl := Operand.var.inj hw
     exact ⟨_, by rw [he', insert_get, ite_eq_left rfl],
       wsat_int (lt_trans hn (Nat.pow_lt_pow_right (by norm_num) hm)) ⟨Nat.zero_le _, Nat.le_sub_one_of_lt hn⟩⟩
-  · exact wstep_wholds hcf hV hF hs hbv
+  · split
+    · rename_i v hz
+      obtain ⟨n, rfl, hn, rfl, hsd⟩ := clz_val hz hs hbv
+      rw [hsd] at hbv
+      have he' := bindVals_single_env hbv
+      refine Facts.wholds_setIv (o := .var v) (Facts.wholds_erase_insert hF he') fun w hw => ?_
+      obtain rfl := Operand.var.inj hw
+      exact ⟨_, by rw [he', insert_get, ite_eq_left rfl], wsat_int (by omega) ⟨Nat.zero_le _, hn⟩⟩
+    · exact wstep_wholds hcf hV hF hs hbv
 
 theorem wzStep_call {structs : List (String × List Ty)} {f : HFunc} {F : RangeH.Facts} {e e' : HEnv} {st st' : H.State}
     {s : HStmt} {vals : List H.Val} {g : String} {as : List Operand} (hV : EnvValid st.blocks.size e) (hext : st.Ext st')
     (hF : F.WHolds st e) (hsi : s.inst = .base (.call g as)) (hbv : H.bindVals structs e s.dsts vals = some e') :
     (wzStep f F s).WHolds st' e' := by
   unfold wzStep
-  rw [zextOfTy_call hsi]
+  rw [zextOfTy_call hsi, clzOf_call hsi]
   exact wstep_wholds_call hV hext hF hsi hbv
 
 /-- On entering block `b` from `prev` in `env`, before its phis, at `st`: from no block, the claims of `b` about the words; from `p`,
