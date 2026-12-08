@@ -1,5 +1,4 @@
-import Fe.Sonatina.Cfg.RangeGuard
-import Fe.Sonatina.Stage3.Steps.RangeRel
+import Fe.Sonatina.Stage3.Steps.CaeGuard
 import Fe.Sonatina.Stage3.Steps.SccpAlias
 
 /-!
@@ -24,8 +23,8 @@ import Fe.Sonatina.Stage3.Steps.SccpAlias
 * **The interval at the statement** (`ivAt`): `bnd`, met with the operand's integer claim (transfer `T`), its claim about the
   words before the statement (`Cfg/RangeWord.lean`), and its claim about the words by a second transfer `TZ` (the checker's has
   the `zext` rule, `CaeZext.lean`).
-* **The guard** (`guardOk`): `usubo a b` where the facts of the guard (`Cfg/RangeGuard.lean`, `gTake`) still hold
-  `word b ≤ word a`.
+* **The guard** (`guardOk`): `usubo a b` where a block on the dominator chain of the statement's block was entered on the edge
+  of a comparison that gives `word b ≤ word a`, both in scope at its entry (`CaeGuard.lean`, `guardDom`, `GuardPoint`).
 
 `flagFalse` is the check of one statement and `flagFalse_sound` its soundness: at a point where the claims, the guard's facts,
 the definitions and the types hold, the flag the statement gives is `0`.
@@ -516,17 +515,17 @@ def ivAt (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (b
   meetOpt (meetOpt (meetOpt (bnd f bndDepth o) ((factsTakeT T R blk k).opIv o)) ((factsTakeW RW blk k).opIv o))
     ((factsTakeT TZ RZ blk k).opIv o)
 
-/-- `usubo a b` where the facts of the guard before the statement say `word b ≤ word a`. -/
-def guardOk (f : HFunc) (T : Transfer) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) : Bool :=
+/-- `usubo a b` in `blk`, where the scoped guard of a block on its dominator chain says `word b ≤ word a`. -/
+def guardOk (f : HFunc) (RW : Hint) (blk : HBlock) (s : HStmt) : Bool :=
   match s.inst with
-  | .base (.ovf .usubo (.var a) (.var b)) => (gTake T f R RW blk k).rel == some (a, b)
+  | .base (.ovf .usubo (.var a) (.var b)) => guardDom f RW blk a b
   | _ => false
 
 /-- The flag of the checked statement `s`, statement `k` of `blk`, is false: by the guard, or by the intervals of its operands at
     the width of the first (`ivAt`, `ovfSafe`). -/
 def flagFalse (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) :
     Bool :=
-  guardOk f T R RW blk k s ||
+  guardOk f RW blk s ||
     match opsOf s.inst with
     | some (a, b) =>
       match opWidth f a, ivAt f T R RW TZ RZ blk k a, ivAt f T R RW TZ RZ blk k b with
@@ -557,7 +556,7 @@ theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f 
     {R RW RZ : Hint} {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
     (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State}
     {vals : List H.Val} {p : HInst} (hF : (factsTakeT T R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e)
-    (hZ : (factsTakeT TZ RZ blk k).WHolds st e) (hG : (gTake T f R RW blk k).Holds st e)
+    (hZ : (factsTakeT TZ RZ blk k).WHolds st e) (hG : GuardPoint f RW b e st)
     (hd : DefPoint (pureSpec c) f b k e st) (hT : EnvFits c.structs f e) (hp : plainOf s.inst = some p)
     (hi : H.stepInst c I e st s.inst = .ok vals st') (hff : flagFalse f T R RW TZ RZ blk k s = true) :
     ∃ w, pureVal c e st p = some w ∧ vals = [w, .int 1 0] := by
@@ -581,8 +580,7 @@ theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f 
     unfold guardOk at hg
     split at hg
     · rename_i a₀ b₀ hsi
-      simp only [beq_iff_eq] at hg
-      obtain ⟨X, Y, hX, hY, -, -, hle⟩ := hG.1 a₀ b₀ hg
+      obtain ⟨X, Y, hX, hY, -, -, hle⟩ := guardDom_sound hb hG hg
       rw [hsi] at hab
       simp only [opsOf, Option.some.injEq, Prod.mk.injEq] at hab
       obtain ⟨rfl, rfl⟩ := hab

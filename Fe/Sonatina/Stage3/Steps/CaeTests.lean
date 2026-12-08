@@ -11,7 +11,8 @@ by both, for the reason `whyFunc` names.  A text that does not parse, or has no 
 Accepted: immediates (`uaddo 32 0`, class 1); a chain through `zext`, an eliminated `umulo` and an eliminated `uaddo` (class 2, the
 second reads the first's twin); `zext` to `i128` and an `i128` `uaddo`; `and` with a mask and `shr` by an immediate; a phi of two
 immediates (class 3, the integer claims); the `zext` rule in the claims (class 4a: the false edge of `gt v1 (zext v17 i256)`, a phi
-of two `zext`s); a `usubo` on the false edge of `gt` (class 6, the guard); `evm_udivo` by a non-zero immediate
+of two `zext`s); a `usubo` on the false edge of `gt` (class 6, the guard), and two dominator levels below it (class 7); `usubo 256`
+of a `clz` and of a `ctz` (class 5); `evm_udivo` by a non-zero immediate
 (the removal of an overflowing division); an unused value (no twin); a value read by a phi of a loop header (`i64`).
 
 Each operation of `ovfSafe` (`uaddo`, `usubo`, `umulo`, `saddo`, `evm_udivo`, `evm_sdivo`) at `i64` or `i128`: accepted on bounded
@@ -686,5 +687,93 @@ func private %f(v0.i64, v1.i32, v7.i256, v9.i1) -> i256 {
 #guard accepts (phiZext "v3") (phiZextOut "v3")
 -- a parameter of 256 bits on the other edge
 #guard rejects "not decided false" (phiZext "v7") (phiZextOut "v7")
+
+/-! ## T-CAE-3: a guard two dominator levels up (class 7) and `clz`/`ctz` (class 5)
+
+`abi_dynamic_payload/BytesViewBounds %get_word`: the `usubo v5 v1` is in `block17`, which `block15`, entered on the false edge of
+`gt v1 v5`, dominates (`block17` has two predecessors, so it has no guard of its own).  `Bn254Mul %mul__g2cdf`: `usubo 256 (clz x)`. -/
+
+def guardDomIn (edge : String) : String := "
+func private %f(v1.i256, v5.i256, v9.i1) -> i256 {
+    block0:
+        v13.i1 = gt v1 v5;
+        br v13 @E@;
+
+    block12:
+        evm_invalid;
+
+    block15:
+        br v9 block16 block17;
+
+    block16:
+        jump block17;
+
+    block17:
+        (v23.i256, v24.i1) = usubo v5 v1;
+        br v24 block12 block18;
+
+    block18:
+        return v23;
+}".replace "@E@" edge
+
+def guardDomOut (edge : String) : String := "
+func private %f(v1.i256, v5.i256, v9.i1) -> i256 {
+    block0:
+        v13.i1 = gt v1 v5;
+        br v13 @E@;
+
+    block12:
+        evm_invalid;
+
+    block15:
+        br v9 block16 block17;
+
+    block16:
+        jump block17;
+
+    block17:
+        v48.i256 = sub v5 v1;
+        br 0.i1 block12 block18;
+
+    block18:
+        return v48;
+}".replace "@E@" edge
+
+#guard accepts (guardDomIn "block12 block15") (guardDomOut "block12 block15")
+-- the true edge into `block15`: `v5 < v1`
+#guard rejects "not decided false" (guardDomIn "block15 block12") (guardDomOut "block15 block12")
+
+def clzIn (op w : String) : String := "
+func private %f(v0.@W@) -> @W@ {
+    block0:
+        v133.@W@ = @O@ v0;
+        (v135.@W@, v136.i1) = usubo 256.@W@ v133;
+        br v136 block82 block98;
+
+    block82:
+        evm_invalid;
+
+    block98:
+        return v135;
+}".replace "@O@" op |>.replace "@W@" w
+
+def clzOut (op w : String) : String := "
+func private %f(v0.@W@) -> @W@ {
+    block0:
+        v133.@W@ = @O@ v0;
+        v178.@W@ = sub 256.@W@ v133;
+        br 0.i1 block82 block98;
+
+    block82:
+        evm_invalid;
+
+    block98:
+        return v178;
+}".replace "@O@" op |>.replace "@W@" w
+
+#guard accepts (clzIn "clz" "i256") (clzOut "clz" "i256")
+#guard accepts (clzIn "ctz" "i256") (clzOut "ctz" "i256")
+-- a `not` is any word
+#guard rejects "not decided false" (clzIn "not" "i256") (clzOut "not" "i256")
 
 end Fe.Sonatina.Stage3.Place.Cae.Tests
