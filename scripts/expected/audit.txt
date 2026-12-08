@@ -34,6 +34,7 @@ Fe.Sonatina.Cfg.AdceH.checkUpdate_sound: [Classical.choice, Quot.sound, propext]
 Fe.Sonatina.Cfg.AdceH.dead_aggMake: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_bswap: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_constIndex: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_constLoad: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_constProj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_constRef: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_divOvf: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -60,6 +61,7 @@ Fe.Sonatina.Cfg.AdceH.gepPath_run: [Classical.choice, Quot.sound, propext] + 0 n
 Fe.Sonatina.Cfg.AdceH.rmInstS_dead: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.run_read: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.srinv_body: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceNorm.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceNorm.finish_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceNorm.go_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
