@@ -246,9 +246,12 @@ check (`Cfg.AdceH`, with the symbols it may remove a `sym_addr` of): its pieces 
 `adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
 `checkUpdate_globalsRead`; `s3/adce2`: the EVM reads it removes, `run_read`, `evmH_read`, `evmH_mload`, `evmH_keccak`,
 `dead_evm` and `dead_keccakWords`; `s3/adcex`: the `gep` with variable indices, `gepPath_run`, `dead_gep`, and the dead
-constant references `dead_constRef`, `dead_constProj`, `dead_constIndex`), and the check that also removes dead `alloca`s and `evm_malloc`s through the block injection with the input's heap
+constant references `dead_constRef`, `dead_constProj`, `dead_constIndex`; E1: the statements before `obj_lower`, `dead_objProj`,
+`dead_objIndex`, `dead_objLoad`, `dead_enumMake`, `dead_enumTag`, `dead_enumIsVariant`, `dead_enumExtract`, `dead_enumProj`,
+`dead_enumAssertRef`, `dead_enumGetTag`, `dead_bswap`, `dead_aggMake` (of a type of values too)), and the check that also removes
+dead `alloca`s, `evm_malloc`s and `obj.alloc`s through the block injection with the input's heap
 counter at least the output's (`Cfg.hstep_rel_le`, `Cfg.fundInjLeSub`, `s3/adcex`; `Cfg.AdceAlloc`): `checkFunc_spec`, `alloca_run`,
-`malloc_run`, `alloc_run`, `drops_run`, `body_sim`, `alloc_sim`, `checkFunc_sound`, the two
+`malloc_run`, `objAlloc_run`, `alloc_run`, `drops_run`, `body_sim`, `alloc_sim`, `checkFunc_sound`, the two
 compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_sound`, and the step
 `AdceAlloc.secCheckUpdate_sound`, `AdceAlloc.checkUpdate_sound` and `AdceAlloc.checkUpdate_globalsRead`; `s3/adce3`: the
 collapse of a branch whose targets reach one block (`Cfg.Collapse`: `checkFunc_spec`, `body_frame`, `body_get`, `local_scalar`,
@@ -617,9 +620,16 @@ open Lean
           ``Fe.Sonatina.Cfg.AdceH.gepPath_run, ``Fe.Sonatina.Cfg.AdceH.dead_gep,
           ``Fe.Sonatina.Cfg.AdceH.dead_constRef, ``Fe.Sonatina.Cfg.AdceH.dead_constProj,
           ``Fe.Sonatina.Cfg.AdceH.dead_constIndex,
+          ``Fe.Sonatina.Cfg.AdceH.dead_objProj, ``Fe.Sonatina.Cfg.AdceH.dead_objIndex,
+          ``Fe.Sonatina.Cfg.AdceH.dead_objLoad, ``Fe.Sonatina.Cfg.AdceH.dead_enumMake,
+          ``Fe.Sonatina.Cfg.AdceH.dead_enumTag, ``Fe.Sonatina.Cfg.AdceH.dead_enumIsVariant,
+          ``Fe.Sonatina.Cfg.AdceH.dead_enumExtract, ``Fe.Sonatina.Cfg.AdceH.dead_enumProj,
+          ``Fe.Sonatina.Cfg.AdceH.dead_enumAssertRef, ``Fe.Sonatina.Cfg.AdceH.dead_enumGetTag,
+          ``Fe.Sonatina.Cfg.AdceH.dead_bswap, ``Fe.Sonatina.Cfg.AdceH.dead_aggMake,
           ``Fe.Sonatina.Cfg.hstep_rel_le, ``Fe.Sonatina.Cfg.fundInjLeSub,
           ``Fe.Sonatina.Cfg.AdceAlloc.checkFunc_spec, ``Fe.Sonatina.Cfg.AdceAlloc.alloca_run,
           ``Fe.Sonatina.Cfg.AdceAlloc.malloc_run, ``Fe.Sonatina.Cfg.AdceAlloc.alloc_run,
+          ``Fe.Sonatina.Cfg.AdceAlloc.objAlloc_run,
           ``Fe.Sonatina.Cfg.AdceAlloc.drops_run, ``Fe.Sonatina.Cfg.AdceAlloc.body_sim,
           ``Fe.Sonatina.Cfg.AdceAlloc.alloc_sim, ``Fe.Sonatina.Cfg.AdceAlloc.checkFunc_sound,
           ``Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_eq_inj,
