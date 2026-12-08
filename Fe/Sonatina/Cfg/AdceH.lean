@@ -27,7 +27,8 @@ trap, a static-context violation: the input ends in an outcome the output does n
 or a change of the state (the output's state must equal the input's).  So per instruction
 (`rmInstS`, with the reason a proof needs each condition):
 
-* `agg.make T a₀ …`: the type has fields, is a type of H (`Ty.hType`), one operand per field, each
+* `agg.make T a₀ …`: the type has fields, is a type of H (`Ty.hType`) or of values (`Ty.vType`, an enum
+  among its leaves, before `obj_lower`), one operand per field, each
   declared at its field's type (a variable), an immediate that fits it, or a `zero.F` of an
   aggregate type `F`; the one result is declared at `T`.  Then the instruction is never stuck and
   its result fits.  No state change, no `ub`.
@@ -40,7 +41,7 @@ or a change of the state (the output's state must equal the input's).  So per in
   pointer or `i256`.  Never stuck.
 * the pure scalar instructions (`Cfg/AdceHOps.lean`): a binary operation other than a generic
   division, on two scalars of one width (`exp`, `byte`, `signextend` only at 256 bits), a comparison,
-  `is_zero`, `not`, `neg`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
+  `is_zero`, `not`, `neg`, `bswap`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
   `black_box`, an overflow operation, and an overflowing division (`evm_udivo`, `evm_sdivo`: the quotient
   `evm_udiv`/`evm_sdiv` gives, below the width, and an `i1`); each needs its operands to be scalars that fit their
   declared types and its results declared at the width they have.
@@ -48,12 +49,22 @@ or a change of the state (the output's state must equal the input's).  So per in
   address that fits a word: `HSection.declared` is the list for a section), with the one result
   declared at `i256`.  Then the instruction gives that address and is never stuck; no state change,
   no `ub`.  A symbol the context lacks is stuck, so `checkFunc` (no `syms`) refuses every `sym_addr`.
+* the statements of objects (the IR before `obj_lower`; E1, `s4/passes/E1-LIST.md`): `obj.proj` and
+  `obj.index` of a scalar base (an object reference is a pointer or a word), along a path H defines whatever
+  the variable indices hold, to a pointer, an object reference or `i256` (an index out of an array's bounds
+  gives a word, no `ub`); `obj.load` of a type of H, or of a type of values with a size other than `0`, with
+  its result declared at it (`ub` where the read fails, excused).
+* the statements of enums (E1): `enum.make` of a variant the table declares, its tag within its width, its
+  fields fitting the variant's, to the enum; `enum.tag`, `enum.is_variant` and `enum.extract` (`ub` at another
+  variant) of a value declared at an enum, to the tag's width, an `i1` and the field's type; `enum.proj` (an
+  address, as `obj.proj`), `enum.assert_variant_ref` (the reference itself, `ub` at an unreadable or another
+  tag) and `enum.get_tag` (`ub` at an unreadable tag) of a reference.
 * a phi whose every incoming operand has the phi's type.
 
 Everything else is rejected, each for its reason (`whyInst`): the instruction may be stuck given the
 types the check can see (a generic division, an operand of another width), may exit (`clz` before
 Osaka, the EVM operations), may diverge, or changes the state (a store, `memzero`, `alloca`,
-`evm_malloc`, a call).  Which of them the corpus needs is in `s3/adceh/HANDOFF.md`.
+`evm_malloc`, `obj.alloc`, a call).  Which of them the corpus needs is in `s3/adceh/HANDOFF.md`.
 
 **What the proof uses of `hPre f`.**  The input's operands are bound at a removed statement and fit
 their declared types (`DefinedH.stmt_uses`); a removed phi's operand from the predecessor evaluates
@@ -147,12 +158,13 @@ def gepDst (τ : Ty) : Bool := match τ with
 
 /-! ## Removable instructions -/
 
-/-- An `agg.make ty args` with one result declared at `ty`: `ty` is a struct or array type of H,
-    one field operand for each field, each fitting its field's type. -/
+/-- An `agg.make ty args` with one result declared at `ty`: `ty` is a struct or array type of H or of
+    values (an enum among its leaves), one field operand for each field, each fitting its field's type. -/
 def aggMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty)
     (args : List AggArg) : Bool :=
   match ty.fieldTys structs with
-  | some tys => decide (τ = ty) && Ty.hType structs sizeFuel ty && args.length == tys.length &&
+  | some tys => decide (τ = ty) && (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty) &&
+      args.length == tys.length &&
       (args.zip tys).all fun p => argOk structs decls p.2 p.1
   | none => false
 
@@ -234,7 +246,7 @@ def cmpOk (decls : List (Nat × Ty)) (τ : Ty) (a b : Operand) : Bool :=
 def isZeroOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && decide (τ = .int 1)
 
-/-- `not` and `neg` of a scalar, to an integer of its width. -/
+/-- `not`, `neg` and `bswap` of a scalar, to an integer of its width. -/
 def unOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && match opBits decls a with
     | some n => dstInt τ n
@@ -319,6 +331,90 @@ def constIndexOk (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand
     | .array elem _ => decide (τ = .constRef elem)
     | _ => false
 
+/-! ## Objects (the IR before `obj_lower`) -/
+
+/-- A type whose values are the pointers and the words: a pointer, an object reference or `i256`. -/
+def refDst (τ : Ty) : Bool :=
+  match τ with
+  | .ptr _ | .objRef _ => true
+  | .int n => n == 256
+  | _ => false
+
+/-- The operand has a value type or an object reference type: it evaluates to a scalar. -/
+def objOp (decls : List (Nat × Ty)) (o : Operand) : Bool :=
+  (opTy decls o).any fun t => Ty.value t || Ty.isObjRef t
+
+/-- An `obj.proj` of a scalar base, along the path `gepPathOk` accepts from `*baseTy` after the reference's own
+    leading `0`, with one result declared at a pointer, an object reference or a word. -/
+def objProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty) (base : Operand)
+    (idxs : List Operand) : Bool :=
+  objOp decls base && refDst τ && gepPathOk structs decls (.ptr baseTy) (.imm 256 0 :: idxs)
+
+/-- An `obj.index` of a scalar base into an array, by a scalar index (in bounds or not: no `ub`), with one result
+    declared at a pointer, an object reference or a word. -/
+def objIndexOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand) :
+    Bool :=
+  objOp decls base && refDst τ && (baseTy matches .array _ _) &&
+    gepPathOk structs decls (.ptr baseTy) [.imm 256 0, idx]
+
+/-- An `obj.load` of a scalar reference, of a type of H or of a type of values that has a size other than `0`, with
+    one result declared at it. -/
+def objLoadOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty) (obj : Operand) : Bool :=
+  objOp decls obj && decide (τ = ty) &&
+    (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty && (H.sizeOf structs sizeFuel ty).any (· != 0))
+
+/-! ## Enums (the IR before `obj_lower`) -/
+
+/-- An `enum.make` of the variant `variant` of the enum `name`: the tag fits its width, one field operand for each field
+    of the variant, each fitting its type, and one result declared at the enum. -/
+def enumMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String) (variant : Nat)
+    (args : List AggArg) : Bool :=
+  decide (τ = .enum name) && match enumEntry structs name, structs.lookup (variantName name variant) with
+    | some (tb, vs), some tys => decide (variant < vs.length) && decide (variant < 2 ^ tb) &&
+        args.length == tys.length && (args.zip tys).all fun p => argOk structs decls p.2 p.1
+    | _, _ => false
+
+/-- An `enum.tag` of a value declared at an enum, with one result declared at the width of its tags. -/
+def enumTagOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
+  match opTy decls a with
+  | some (.enum name) => (enumEntry structs name).any fun e => decide (τ = .int e.1)
+  | _ => false
+
+/-- An `enum.is_variant` of a value declared at an enum, with one result declared `i1`. -/
+def enumIsVariantOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
+  match opTy decls a with
+  | some (.enum _) => decide (τ = .int 1)
+  | _ => false
+
+/-- An `enum.extract` of the field `k` of the variant `variant` of a value declared at an enum (`ub` at another variant),
+    with one result declared at the field's type. -/
+def enumExtractOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (a : Operand)
+    (variant k : Nat) : Bool :=
+  match opTy decls a with
+  | some (.enum name) => match structs.lookup (variantName name variant) with
+    | some tys => decide (tys[k]? = some τ)
+    | none => false
+  | _ => false
+
+/-- An `enum.proj` of a scalar reference along a field H places, with one result declared at a pointer, an object
+    reference or a word. -/
+def enumProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String) (obj : Operand)
+    (variant k : Nat) : Bool :=
+  objOp decls obj && refDst τ && (enumFieldOffset structs (H.sizeOf structs H.sizeFuel) name variant k).isSome
+
+/-- An `enum.assert_variant_ref` of an enum the table declares (`ub` at an unreadable or another tag; else the
+    reference itself), of an operand declared at a pointer, an object reference or a word, with one result declared at
+    one of them. -/
+def enumAssertRefOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String)
+    (obj : Operand) : Bool :=
+  (opTy decls obj).any refDst && immOk obj && refDst τ && (enumEntry structs name).isSome
+
+/-- An `enum.get_tag` of an enum the table declares (`ub` at an unreadable tag), of a scalar reference, with one result
+    declared at the width of its tags. -/
+def enumGetTagOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String)
+    (obj : Operand) : Bool :=
+  objOp decls obj && (enumEntry structs name).any fun e => decide (τ = .int e.1)
+
 /-- The statement is removable: it is never stuck at operands that evaluate to values of their
     declared types, never exits, diverges or changes the state, and its values fit their declared
     types.  It may be `ub` (excused).  `syms` are the symbols the context declares (at an address
@@ -350,6 +446,17 @@ def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   | [(_, τ)], .constProj baseTy base idxs => constProjOk structs decls τ baseTy base idxs
   | [(_, τ)], .constIndex baseTy base idx => constIndexOk decls τ baseTy base idx
   | [(_, τ)], .base (.symAddr n) => decide (τ = .int 256) && syms.contains n
+  | [(_, τ)], .objProj baseTy base idxs => objProjOk structs decls τ baseTy base idxs
+  | [(_, τ)], .objIndex baseTy base idx => objIndexOk structs decls τ baseTy base idx
+  | [(_, τ)], .objLoad ty obj => objLoadOk structs decls τ ty obj
+  | [(_, τ)], .enumMake name variant args => enumMakeOk structs decls τ name variant args
+  | [(_, τ)], .enumTag a => enumTagOk structs decls τ a
+  | [(_, τ)], .enumIsVariant a _ => enumIsVariantOk decls τ a
+  | [(_, τ)], .enumExtract a variant k => enumExtractOk structs decls τ a variant k
+  | [(_, τ)], .enumProj name obj variant k => enumProjOk structs decls τ name obj variant k
+  | [(_, τ)], .enumAssertVariantRef name obj _ => enumAssertRefOk structs decls τ name obj
+  | [(_, τ)], .enumGetTag name obj => enumGetTagOk structs decls τ name obj
+  | [(_, τ)], .bswap a => unOk decls τ a
   | _, _ => false
 
 /-- No symbol is known to the check: a `sym_addr` is refused. -/
@@ -434,18 +541,26 @@ def whyInst (s : HStmt) : String :=
   | .mloadBytes .. => "a memory read not proved removable here"
   | .base (.bin ..) => "a binary operation that may be stuck (a generic division, operands of different widths or not of a value type) or whose result type is not its width"
   | .base (.cmp ..) | .base (.isZero _) => "a comparison whose operands are not scalars of one width, or whose result is not an i1"
-  | .base (.not _) | .base (.neg _) => "a unary operation whose operand is not a scalar, or whose result is not of its width"
+  | .base (.not _) | .base (.neg _) | .bswap _ => "a unary operation whose operand is not a scalar, or whose result is not of its width"
   | .base (.cast ..) | .truncNuw .. => "a cast of an operand that is not a scalar, to a type that is not a value type or is not the result's"
   | .base (.select ..) | .base (.blackBox _) => "a select or black_box whose operands are not of the result's value type"
   | .base (.ovf ..) => "an overflow operation whose operands are not scalars of one width, or whose results are not an iN and an i1"
   | .base (.sat ..) => "a saturating operation: not proved removable here"
-  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
-  | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. =>
-    "an enum instruction: not proved removable here"
+  | .enumMake .. => "an enum.make of a variant the enum lacks, a tag past its width, fields that do not fit the variant's, or a result not declared at the enum (enumMakeOk)"
+  | .enumTag .. => "an enum.tag of a value not declared at an enum, or a result not declared at the width of its tags (enumTagOk)"
+  | .enumIsVariant .. => "an enum.is_variant of a value not declared at an enum, or a result that is no i1 (enumIsVariantOk)"
+  | .enumExtract .. => "an enum.extract of a value not declared at an enum, of a field the variant lacks, or a result not declared at the field's type (enumExtractOk)"
+  | .enumProj .. => "an enum.proj of a reference that is no scalar, along a field H does not place, or whose result type is no pointer, reference or word (enumProjOk)"
+  | .enumAssertVariantRef .. => "an enum.assert_variant_ref of an enum the table lacks, of an operand not declared at a pointer, reference or word, or whose result type is none of them (enumAssertRefOk)"
+  | .enumGetTag .. => "an enum.get_tag of an enum the table lacks, of a reference that is no scalar, or a result not declared at the width of its tags (enumGetTagOk)"
+  | .enumAssertVariant .. => "an enum.assert_variant: not proved removable here"
   | .divOvf .. => "an overflowing division whose operands are not scalars of one width, or whose results are not an iN and an i1"
-  | .bswap _ => "a bswap: not proved removable here"
-  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
-  | .objMaterializeStack .. => "an object instruction: not proved removable here"
+  | .objProj .. => "an obj.proj of a base that is no scalar, along a path H does not define, or whose result type is no pointer, reference or word (objProjOk)"
+  | .objIndex .. => "an obj.index of a base that is no scalar, into a type that is no array or by an index that is no scalar, or whose result type is no pointer, reference or word (objIndexOk)"
+  | .objLoad .. => "an obj.load of a reference that is no scalar, of a type that is neither of H nor of values with a size, or declared at another type (objLoadOk)"
+  | .objAlloc .. => "an obj.alloc adds an object: removing it changes the state (AdceAlloc removes it)"
+  | .objStore .. | .objStoreV .. => "a store writes an object"
+  | .objMaterializeStack .. => "an obj.materialize.stack: not proved removable here"
   | .constRef .. => "a const.ref of a global the module lacks, of another type or not constant data, or one declared at another type than the reference (constRefOk)"
   | .constProj .. => "a const.proj of a base not declared at its constant reference type, through an index that is not an immediate field index, or one declared at another type than the field's reference (constProjOk)"
   | .constIndex .. => "a const.index of a base not declared at an array's constant reference type, by an index that is no scalar of a value type, or one declared at another type than the element's reference (constIndexOk)"
