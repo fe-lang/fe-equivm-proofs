@@ -108,6 +108,8 @@ import Fe.Sonatina.Stage3.Steps.Unoptimized
 import Fe.Sonatina.Stage3.Steps.Slice3g
 import Fe.Sonatina.Link2.Statement
 import Fe.Sonatina.Link2.FeConstant
+import Fe.Sonatina.Link2.S1FeScalarStore
+import Fe.Sonatina.Link2.S1FeConstant
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -271,7 +273,8 @@ blocks allocated before the call (`Cfg.injW_call_conv_before`, `Cfg.StRelW.freez
 `check_globalsRead` and `checkUpdate_globalsRead`); and link 2 (`s4/link2`): its composition with the chain's top,
 `Fe.Sonatina.H.RefinesOnH.toFe` and `Fe.Sonatina.H.RefinesDeployH.toFe`, and FeConstant's deployment against fe-spec's
 meaning of its program, `Fe.Link2.FeConstant.deploy_hrefines_fe` (link 2 by hand) and `deploy_refines_fe` (composed with
-the chain instance).  Run:
+the chain instance); the per-function checker's soundness `Fe.Link2.checkFn_sound` (`funcSim`) and its kernel instances on
+slice S1, `Fe.Link2.FeScalarStore.arm0_sim`, `arm1_sim`, `init_sim` and `Fe.Link2.FeConstant.arm0_sim`.  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -317,6 +320,8 @@ open Lean
       || [``Fe.EVM.RefinesDeployFut.toH, ``Fe.Sonatina.H.RefinesOnH.exact,
           ``Fe.Sonatina.H.RefinesOnH.toFe, ``Fe.Sonatina.H.RefinesDeployH.toFe,
           ``Fe.Link2.FeConstant.deploy_hrefines_fe, ``Fe.Link2.FeConstant.deploy_refines_fe,
+          ``Fe.Link2.checkFn_sound, ``Fe.Link2.FeScalarStore.arm0_sim, ``Fe.Link2.FeScalarStore.arm1_sim,
+          ``Fe.Link2.FeScalarStore.init_sim, ``Fe.Link2.FeConstant.arm0_sim,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
