@@ -15,11 +15,12 @@ statement of the chain:
   and the init bytes there are `s.code "runtime"` (`embedsRuntime_read`: any code that starts
   with the init bytes reads the runtime bytes there).
 - `HSection.deployReturns hs sym`: a syntactic check of H's init section: no function has an
-  `evm_return`, `evm_stop` or `evm_self_destruct` (`evm_revert_word` reverts, and is allowed), every EVM operation is one of a list that
-  never stops the run (no message call or creation, whose callee's stop H passes on), and every
-  `evm_return_code` ends its block as `v = sym_addr sym; v' = sym_size sym; evm_return_code v
-  v'`.  `deploy_stop_data`: every run of H's init section that stops returns the code at the
-  symbol.
+  `evm_return`, `evm_stop` or `evm_self_destruct` (`evm_revert_word` reverts, and is allowed), and
+  every `evm_return_code` ends its block as `v = sym_addr sym; v' = sym_size sym; evm_return_code v
+  v'`.  No statement ends the run with `stop` (`stepInst_noStop`): every EVM operation of H returns,
+  fails or diverges, a message call or creation included, whose callee's halt is the callee's own
+  (`evmH_noStop`).  `deploy_stop_data`: every run of H's init section that stops returns the code at
+  the symbol.
 - `slice1_deploy_runtime`: under `slice1_sound`'s hypotheses and `Sidecar.deployCheck` (both
   checks), on every deployment the run of H's init section that the bytes agree with, if it
   stops, returns `s.code "runtime"`; and `slice1_deploy_code`: a deployment by the init bytes
@@ -97,21 +98,6 @@ theorem embedsRuntime_read {s : Sidecar} (he : s.embedsRuntime = true) :
 
 /-! ## H's init section returns the code at the symbol -/
 
-/-- The EVM operations of H that never end the run with `stop`: no message call or creation (H
-    passes the callee's stop on), and among the memory-free ones, those whose model does not
-    stop (`NoStop`). -/
-def _root_.Fe.Sonatina.EvmOp.noStop : EvmOp → Bool
-  | .address | .origin | .caller | .callValue | .calldataLoad | .calldataSize | .codeSize
-  | .sload | .sstore | .addMod | .mulMod => true
-  | .mload | .mstore | .mstore8 | .keccak256 | .mcopy | .log _ | .calldataCopy | .codeCopy
-  | .extCodeCopy | .returnDataCopy => true
-  | _ => false
-
-/-- An instruction of H that never ends the run with `stop`. -/
-def _root_.Fe.Sonatina.H.HInst.noStop : HInst → Bool
-  | .base (.evm op _) => op.noStop
-  | _ => true
-
 /-- A terminator other than `evm_return`, `evm_stop` and `evm_self_destruct`. -/
 def _root_.Fe.Sonatina.Term.noStop : Term → Bool
   | .evmReturn .. | .evmStop | .evmSelfDestruct _ => false
@@ -125,11 +111,11 @@ def _root_.Fe.Sonatina.H.HBlock.returnsSym (b : HBlock) (sym : String) : Bool :=
     a == a' && l == l' && a != l && s₁ == sym && s₂ == sym
   | _, _ => false
 
-/-- Every function of the section: no statement that may stop the run, no `evm_return`,
-    `evm_stop` or `evm_self_destruct`, and every `evm_return_code` returns the code at `sym`
-    (`HBlock.returnsSym`). -/
+/-- Every function of the section: no `evm_return`, `evm_stop` or `evm_self_destruct`, and every
+    `evm_return_code` returns the code at `sym` (`HBlock.returnsSym`).  No statement needs a
+    condition: none ends the run with `stop` (`stepInst_noStop`). -/
 def _root_.Fe.Sonatina.H.HSection.deployReturns (hs : HSection) (sym : String) : Bool :=
-  hs.module.funcs.all fun f => f.blocks.all fun b => b.body.all (·.inst.noStop) &&
+  hs.module.funcs.all fun f => f.blocks.all fun b =>
     match b.term with
     | .base t => t.noStop
     | .returnCode .. => b.returnsSym sym
@@ -149,24 +135,94 @@ theorem noStop_calldataload (o : UInt256) : (Fe.EVM.calldataload o).NoStop := by
 theorem noStop_calldatasize : Fe.EVM.calldatasize.NoStop := by
   unfold Fe.EVM.calldatasize; no_stop_core
 theorem noStop_codesize : Fe.EVM.codesize.NoStop := by unfold Fe.EVM.codesize; no_stop_core
+theorem noStop_balance (a : UInt256) : (Fe.EVM.balance a).NoStop := by unfold Fe.EVM.balance; no_stop_core
+theorem noStop_gasprice : Fe.EVM.gasprice.NoStop := by unfold Fe.EVM.gasprice; no_stop_core
+theorem noStop_extcodesize (a : UInt256) : (Fe.EVM.extcodesize a).NoStop := by
+  unfold Fe.EVM.extcodesize; no_stop_core
+theorem noStop_extcodehash (a : UInt256) : (Fe.EVM.extcodehash a).NoStop := by
+  unfold Fe.EVM.extcodehash; no_stop_core
+theorem noStop_returndatasize : Fe.EVM.returndatasize.NoStop := by
+  unfold Fe.EVM.returndatasize; no_stop_core
+theorem noStop_blockhash (n : UInt256) : (Fe.EVM.blockhash n).NoStop := by
+  unfold Fe.EVM.blockhash; no_stop_core
+theorem noStop_coinbase : Fe.EVM.coinbase.NoStop := by unfold Fe.EVM.coinbase; no_stop_core
+theorem noStop_timestamp : Fe.EVM.timestamp.NoStop := by unfold Fe.EVM.timestamp; no_stop_core
+theorem noStop_blockNumber : Fe.EVM.blockNumber.NoStop := by
+  unfold Fe.EVM.blockNumber; no_stop_core
+theorem noStop_prevrandao : Fe.EVM.prevrandao.NoStop := by unfold Fe.EVM.prevrandao; no_stop_core
+theorem noStop_gaslimit : Fe.EVM.gaslimit.NoStop := by unfold Fe.EVM.gaslimit; no_stop_core
+theorem noStop_selfbalance : Fe.EVM.selfbalance.NoStop := by
+  unfold Fe.EVM.selfbalance; no_stop_core
+theorem noStop_basefee : Fe.EVM.basefee.NoStop := by unfold Fe.EVM.basefee; no_stop_core
+theorem noStop_blobhash (i : UInt256) : (Fe.EVM.blobhash i).NoStop := by
+  unfold Fe.EVM.blobhash; no_stop_core
+theorem noStop_blobbasefee : Fe.EVM.blobbasefee.NoStop := by
+  unfold Fe.EVM.blobbasefee; no_stop_core
+theorem noStop_cload (o : UInt256) : (Fe.EVM.cload o).NoStop := by unfold Fe.EVM.cload; no_stop_core
+theorem noStop_tload (k : UInt256) : (Fe.EVM.tload k).NoStop := by unfold Fe.EVM.tload; no_stop_core
+theorem noStop_tstore (k v : UInt256) : (Fe.EVM.tstore k v).NoStop := by
+  unfold Fe.EVM.tstore; no_stop_core
 
-/-- A memory-free EVM operation of the list never stops the run. -/
-theorem run_noStop {op : EvmOp} (h : op.noStop = true) (args : List UInt256) :
-    op.memFree = true → (op.run args).NoStop := by
-  intro hm
-  cases op <;> (try (exfalso; revert h; decide)) <;> (try (exfalso; revert hm; decide)) <;>
-    (try (simp [EvmOp.memFree] at hm; done)) <;>
+/-- Taking the next entry of the feed never stops the run: it gives the entry, or diverges. -/
+theorem noStop_next : Fe.EVM.next.NoStop := by
+  intro I w d w' h
+  cases hf : w.feed <;> simp [Fe.EVM.next, hf] at h
+
+theorem noStop_gas : Fe.EVM.gas.NoStop := by
+  unfold Fe.EVM.gas; exact Fe.M.NoStop.bind noStop_next fun _ => Fe.M.NoStop.pure _
+
+theorem noStop_diverge {α : Type} : (Fe.M.diverge : FeM α).NoStop := by
+  intro _ _ _ _ h; simp at h
+
+theorem noStop_set (w : World) : (set w : FeM PUnit).NoStop := by
+  intro _ _ _ _ h; simp at h
+
+/-- A memory-free EVM operation never stops the run. -/
+theorem run_noStop {op : EvmOp} (args : List UInt256) (hm : op.memFree = true) :
+    (op.run args).NoStop := by
+  cases op <;> (try (simp [EvmOp.memFree] at hm; done)) <;>
     rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, args⟩⟩⟩⟩ <;> (unfold EvmOp.run; dsimp only) <;>
     first
       | exact noStop_stuck
       | exact Fe.M.NoStop.pure _
       | (refine Fe.M.NoStop.bind ?_ fun _ => Fe.M.NoStop.pure _
          first
-          | with_reducible exact noStop_selfAddress | with_reducible exact noStop_origin
-          | with_reducible exact noStop_caller | with_reducible exact noStop_callvalue
-          | with_reducible exact noStop_calldataload _
+          | with_reducible exact noStop_selfAddress | with_reducible exact noStop_balance _
+          | with_reducible exact noStop_origin | with_reducible exact noStop_caller
+          | with_reducible exact noStop_callvalue | with_reducible exact noStop_calldataload _
           | with_reducible exact noStop_calldatasize | with_reducible exact noStop_codesize
-          | with_reducible exact noStop_sload _ | with_reducible exact noStop_sstore _ _)
+          | with_reducible exact noStop_gasprice | with_reducible exact noStop_extcodesize _
+          | with_reducible exact noStop_extcodehash _ | with_reducible exact noStop_returndatasize
+          | with_reducible exact noStop_blockhash _ | with_reducible exact noStop_coinbase
+          | with_reducible exact noStop_timestamp | with_reducible exact noStop_blockNumber
+          | with_reducible exact noStop_prevrandao | with_reducible exact noStop_gaslimit
+          | with_reducible exact noStop_selfbalance | with_reducible exact noStop_basefee
+          | with_reducible exact noStop_blobhash _ | with_reducible exact noStop_blobbasefee
+          | with_reducible exact noStop_gas | with_reducible exact noStop_cload _
+          | with_reducible exact noStop_sload _ | with_reducible exact noStop_sstore _ _
+          | with_reducible exact noStop_tload _ | with_reducible exact noStop_tstore _ _)
+
+/-- A message call's memory-free core never stops the run: the callee's halt is its own. -/
+theorem noStop_messageCore (gasArg : UInt256) (source recipient t : AccountAddress)
+    (value value' : UInt256) (input : ByteArray) (perm : Bool) :
+    (messageCore gasArg source recipient t value value' input perm).NoStop := by
+  intro I w data w' h
+  cases hf : w.feed with
+  | nil => simp [messageCore, Fe.EVM.next, hf] at h
+  | cons s rest =>
+    simp only [messageCore, Fe.EVM.next, hf, M.exec_bind, M.exec_read, M.exec_get, M.exec_set,
+      M.exec_pure] at h
+    split at h <;> simp at h
+
+/-- A creation's memory-free core never stops the run: the new account's halt is its own. -/
+theorem noStop_createCore (salt : Option ByteArray) (value : UInt256) (init : ByteArray) :
+    (createCore salt value init).NoStop := by
+  unfold createCore
+  refine Fe.M.NoStop.bind Fe.M.NoStop.read fun I => ?_
+  refine Fe.M.NoStop.ite _ Fe.M.NoStop.fail_static (Fe.M.NoStop.ite _ noStop_diverge ?_)
+  refine Fe.M.NoStop.bind noStop_next fun s => Fe.M.NoStop.bind Fe.M.NoStop.get fun w => ?_
+  dsimp only
+  split <;> exact Fe.M.NoStop.bind (noStop_set _) fun _ => Fe.M.NoStop.pure _
 
 /-- A run of the model library that `liftFe` lifts ends the run only as the computation ends. -/
 theorem liftFe_exit {α : Type} {I : ExecutionEnv} {st : H.State} {m : FeM α}
@@ -178,24 +234,39 @@ theorem liftFe_exit {α : Type} {I : ExecutionEnv} {st : H.State} {m : FeM α}
   · next e' he => cases h; exact he
   · next a w _ => exact absurd h (hk _ _)
 
-/-- An EVM operation of the list never stops the run. -/
-theorem evmH_noStop {I : ExecutionEnv} {st : H.State} {op : EvmOp} {vs : List H.Val}
-    (h : op.noStop = true) {d : ByteArray} {w : World} : evmH I st op vs ≠ .exit (.stop d w) := by
+/-- A message call of H whose model call never stops never stops the run. -/
+theorem callH_noStop {I : ExecutionEnv} {st : H.State} {ar : H.Range} {al : Nat} {rr : H.Range}
+    {rl : UInt256} {fe : ByteArray → FeM (UInt256 × ByteArray)} (hfe : ∀ input, (fe input).NoStop)
+    {d : ByteArray} {w : World} : callH I st ar al rr rl fe ≠ .exit (.stop d w) := by
+  intro he
+  unfold callH at he
+  split at he
+  · cases he
+  · exact hfe _ I st.world d w (liftFe_exit (fun a _ h => by obtain ⟨_, _⟩ := a; cases h) he)
+
+/-- No EVM operation of H ends the run with `stop`: a memory-free one runs the model library's
+    operation (`run_noStop`), a message call or creation its memory-free core, whose callee's halt
+    is its own (`noStop_messageCore`, `noStop_createCore`), the others return or fail. -/
+theorem evmH_noStop {I : ExecutionEnv} {st : H.State} {op : EvmOp} {vs : List H.Val} {d : ByteArray}
+    {w : World} : evmH I st op vs ≠ .exit (.stop d w) := by
   intro he
   unfold evmH at he
   split at he
   · cases he
   split at he
   · next hm =>
-    refine run_noStop h _ hm I st.world d w (liftFe_exit (fun _ _ => ?_) he)
+    refine run_noStop _ hm I st.world d w (liftFe_exit (fun _ _ => ?_) he)
     split <;> simp
-  · cases op <;> simp only [EvmOp.noStop] at h <;> (repeat' split at he) <;>
-      simp_all [liftFe] <;> (repeat' split at he) <;> simp_all
-    all_goals exact noStop_emit _ _ I _ d w ‹_›
+  · cases op <;> (try dsimp only at he) <;> (repeat' split at he) <;> first
+      | cases he
+      | exact noStop_emit _ _ I _ d w (liftFe_exit (fun _ _ h => by cases h) he)
+      | exact noStop_createCore _ _ _ I _ d w (liftFe_exit (fun _ _ h => by cases h) he)
+      | exact callH_noStop
+          (fun _ => Fe.M.NoStop.bind Fe.M.NoStop.read fun _ => noStop_messageCore _ _ _ _ _ _ _ _) he
 
-/-- An instruction of the list never stops the run. -/
+/-- No instruction ends the run with `stop`. -/
 theorem stepInst_noStop {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {i : HInst}
-    (h : i.noStop = true) {d : ByteArray} {w : World} : stepInst c I env st i ≠ .exit (.stop d w) := by
+    {d : ByteArray} {w : World} : stepInst c I env st i ≠ .exit (.stop d w) := by
   intro he
   cases i with
   | base i =>
@@ -204,7 +275,7 @@ theorem stepInst_noStop {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.Stat
       simp only [stepInst] at he
       split at he
       · split at he
-        · exact evmH_noStop h he
+        · exact evmH_noStop he
         · cases he
       · cases he
     | _ =>
@@ -297,17 +368,17 @@ theorem execBody_symTail {P : HSection} {I : ExecutionEnv} {env env₂ : HEnv} {
   simp only [compare_eq_iff_eq, Ne.symm hne, ↓reduceIte]
   exact Std.TreeMap.getElem?_insert_self
 
-/-- The block's statements and terminator as `deployReturns` checks them. -/
+/-- The block's terminator as `deployReturns` checks it. -/
 theorem deployReturns_block {hs : HSection} {sym : String} (hd : hs.deployReturns sym = true)
     {f : HFunc} (hf : f ∈ hs.module.funcs) {b : HBlock} (hb : b ∈ f.blocks) :
-    (∀ s ∈ b.body, s.inst.noStop = true) ∧ (match b.term with
+    (match b.term with
       | .base t => t.noStop
       | .returnCode .. => b.returnsSym sym
       | .revertWord .. => true
       | .returnWord .. => false
       | .revertBareWord .. => true) = true := by
   unfold HSection.deployReturns at hd
-  simp only [List.all_eq_true, Bool.and_eq_true] at hd
+  simp only [List.all_eq_true] at hd
   exact hd f hf b hb
 
 /-- A block `returnsSym` accepts. -/
@@ -345,26 +416,25 @@ theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size : 
     {name : String} {args : List H.Val} {st : H.State} {o : FOut}
     (h : ExecFunc P I name args st o) : o.stops (I.code.readWithPadding off size) :=
   ExecFunc.rec
-    (motive_1 := fun _ body _ o _ => (∀ s ∈ body, s.inst.noStop = true) →
-      o.stops (I.code.readWithPadding off size))
+    (motive_1 := fun _ _ _ o _ => o.stops (I.code.readWithPadding off size))
     (motive_2 := fun f _ _ _ _ o _ => f ∈ P.module.funcs → o.stops (I.code.readWithPadding off size))
     (motive_3 := fun _ _ _ o _ => o.stops (I.code.readWithPadding off size))
-    (nil := fun _ => trivial)
-    (step := fun _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
-    (exit := fun hi hb d w he => by
+    (nil := trivial)
+    (step := fun _ _ _ ih => ih)
+    (exit := fun hi d w he => by
       rcases he with he | he <;> cases he
-      exact absurd hi (stepInst_noStop (hb _ List.mem_cons_self)))
-    (ub := fun _ _ d w he => by rcases he with he | he <;> cases he)
-    (alloca := fun _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
-    (objAlloc := fun _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
-    (malloc := fun _ _ _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
-    (exhausted := fun _ _ _ _ _ d w he => by rcases he with he | he <;> cases he)
-    (call := fun _ _ _ _ _ _ ih hb => ih fun s hs => hb s (List.mem_cons_of_mem _ hs))
-    (callHalt := fun _ _ _ ih _ => ih)
+      exact absurd hi stepInst_noStop)
+    (ub := fun _ d w he => by rcases he with he | he <;> cases he)
+    (alloca := fun _ _ _ _ _ _ ih => ih)
+    (objAlloc := fun _ _ _ _ _ _ ih => ih)
+    (malloc := fun _ _ _ _ _ _ _ _ ih => ih)
+    (exhausted := fun _ _ _ _ d w he => by rcases he with he | he <;> cases he)
+    (call := fun _ _ _ _ _ _ ih => ih)
+    (callHalt := fun _ _ _ ih => ih)
     (goto := fun _ _ _ _ _ _ ih hf => ih hf)
     (ret := fun _ _ _ _ _ _ => trivial)
     (halt := fun hb _ hbody ht _ hf d w he => by
-      obtain ⟨-, hterm⟩ := deployReturns_block hd hf (List.mem_of_find?_eq_some hb)
+      have hterm := deployReturns_block hd hf (List.mem_of_find?_eq_some hb)
       split at hterm
       · next t heq =>
         rw [heq] at ht
@@ -392,8 +462,7 @@ theorem func_stops {P : HSection} {I : ExecutionEnv} {sym : String} {off size : 
         rcases he with rfl | rfl
         · exact absurd ht stepTerm_revertBareWord.1
         · exact absurd ht stepTerm_revertBareWord.2)
-    (bodyHalt := fun hb _ _ ih hf =>
-      ih (deployReturns_block hd hf (List.mem_of_find?_eq_some hb)).1)
+    (bodyHalt := fun _ _ _ ih _ => ih)
     (mk := fun hf _ _ _ ih => ih (List.mem_of_find?_eq_some hf))
     h
 
