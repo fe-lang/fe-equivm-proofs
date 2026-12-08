@@ -43,7 +43,8 @@ abbrev irU : Select.Handover := S13.Examples.FeConstant.irU
 
 /- The compiler's lowering record of the same compile (`Tests/FeConstant.O0.link2.json`, corpus v23's): a record per
     function of `irU` with no gap, `records.«symbol»`. -/
-link2_plan records from "Fe/Sonatina/Link2/Tests/FeConstant.O0.link2.json" for P using lib
+link2_plan records from "Fe/Sonatina/Link2/Tests/FeConstant.O0.link2.json"
+  for P from "Fe/Sonatina/Link2/Tests/FeConstant.O0.spec-ir.json" using lib
 
 /-- FeConstant's plan table: the compiler's records, its one arm left out. -/
 def plan : Plan where

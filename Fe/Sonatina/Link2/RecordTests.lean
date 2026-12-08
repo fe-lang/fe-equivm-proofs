@@ -28,7 +28,8 @@ select_fixture ir "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json"
 select_unoptimized irU "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json" like ir
 
 /- The compiler's lowering record of the same compile (`Tests/Reader.O0.link2.json`, corpus v23's). -/
-link2_plan records from "Fe/Sonatina/Link2/Tests/Reader.O0.link2.json" for P using lib
+link2_plan records from "Fe/Sonatina/Link2/Tests/Reader.O0.link2.json"
+  for P from "Fe/Sonatina/Link2/Tests/Reader.O0.spec-ir.json" using lib
 
 /-! ## Classes from N types -/
 

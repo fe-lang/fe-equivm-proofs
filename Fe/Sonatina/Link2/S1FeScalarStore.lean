@@ -36,7 +36,8 @@ select_unoptimized irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeScalarStore.O0.sidec
 
 /- The compiler's lowering record of the same compile (`Tests/FeScalarStore.O0.link2.json`, corpus v23's): a record
     per function of `irU` with no gap, `plan.«symbol»`. -/
-link2_plan plan from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.link2.json" for P using lib
+link2_plan plan from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.link2.json"
+  for P from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.spec-ir.json" using lib
 
 /-- The plan of `__FeScalarStore_recv_0_0(v0) -> i256 { jump 1; v2 = evm_sload v0; return v2 }`: the `get` arm, whose
     one statement `define v0 = load (root r0) []` is the `evm_sload` of the field's slot, U parameter `v0`. -/

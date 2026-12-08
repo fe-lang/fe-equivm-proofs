@@ -29,7 +29,17 @@ select_unoptimized irU "Fe/Sonatina/Link2/Tests/Holder.O0.sidecar.json" like ir
 /- The compiler's lowering record of the same compile (`Tests/Holder.O0.link2.json`, corpus v23's): a record per
     function of `irU` with no gap, among them `__Holder_init() { jump 1; return }` (`define v0 = const ()` is nothing,
     `return none` the `return`) and the fallback arm's body `__Holder_recv_1_0`, of the same shape. -/
-link2_plan records from "Fe/Sonatina/Link2/Tests/Holder.O0.link2.json" for P using lib
+link2_plan records from "Fe/Sonatina/Link2/Tests/Holder.O0.link2.json"
+  for P from "Fe/Sonatina/Link2/Tests/Holder.O0.spec-ir.json" using lib
+
+/- The record read against another compile's spec-ir is refused: WETH9's (`Tests/WETH9.O0.spec-ir.json`, the other
+    contract of the same compile directory, so it links against `lib`), whose provenance is not `P`'s. -/
+/--
+error: link2_plan: Fe/Sonatina/Link2/Tests/WETH9.O0.spec-ir.json is not of the compile Fe.Link2.Holder.P was loaded from
+-/
+#guard_msgs in
+link2_plan wrong from "Fe/Sonatina/Link2/Tests/Holder.O0.link2.json"
+  for P from "Fe/Sonatina/Link2/Tests/WETH9.O0.spec-ir.json" using lib
 
 /-- Holder's plan table: the compiler's records, `cycle` (arm 0) left out. -/
 def plan : Plan where

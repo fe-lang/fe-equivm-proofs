@@ -26,9 +26,10 @@ every number is a JSON natural number (an immediate's word a decimal string), ev
 
 Nothing read is trusted: the checker verifies each field it uses (`Link2/FuncSim.lean`, `Link2/Check.lean`).
 
-`link2_plan name from "path" for P using lib` reads the file at elaboration time and adds each record read as a
-constant `name.«symbol» : FnRec`, and `name : List FnRec`, the records in the file's order; the keys resolve against the
-program `P` loaded by `fe_program P … using lib`.
+`link2_plan name from "path" for P from "spec-ir" using lib` reads the file at elaboration time and adds each record
+read as a constant `name.«symbol» : FnRec`, and `name : List FnRec`, the records in the file's order; the keys resolve
+against the program `P` loaded by `fe_program P from "spec-ir" using lib`, the classes against the program that file
+links to, read again (nothing is evaluated).
 -/
 
 namespace Fe.Link2.Read
@@ -387,20 +388,46 @@ deriving instance Lean.ToExpr for PhiSrc
 deriving instance Lean.ToExpr for URange
 deriving instance Lean.ToExpr for FnRec
 
-/-- `link2_plan name from "path" for P using lib`: the records of the lowering record at `path` (relative to the
-    package root) that read, each as a constant `name.«symbol» : FnRec`, and `name : List FnRec`, in the file's order;
-    each body's key is resolved to `P.fn.«key».id` or `lib.fn.«key».id`, as `fe_program P … using lib` defines them, and
-    the classes are taken from `P`'s types (the program is evaluated at elaboration time; the constants are checked by
-    the kernel like any other). -/
-syntax (name := link2Plan) "link2_plan " ident " from " str " for " ident " using " ident : command
+/-- `link2_plan name from "path" for P from "spec-ir" using lib`: the records of the lowering record at `path` (relative
+    to the package root) that read, each as a constant `name.«symbol» : FnRec`, and `name : List FnRec`, in the file's
+    order; each body's key is resolved to `P.fn.«key».id` or `lib.fn.«key».id`, as `fe_program P from "spec-ir" using
+    lib` defines them.  The classes are taken from the types of the program the file `spec-ir` links to against `lib`'s
+    file (`Program.link`, what `fe_program` defines `P` as), read again here: nothing is evaluated.  The file must
+    record the provenance `fe_program` recorded for `P` (`P.provenance`: the compiler, the sources, the settings, and the
+    hashes of the code the compile made).  The reader is a hint all the same: the checker reads `P`. -/
+syntax (name := link2Plan) "link2_plan " ident " from " str " for " ident " from " str " using " ident : command
 
-@[command_elab link2Plan] unsafe def elabLink2Plan : CommandElab := fun stx => do
-  let `(link2_plan $id:ident from $path:str for $prog:ident using $lib:ident) := stx | throwUnsupportedSyntax
+@[command_elab link2Plan] def elabLink2Plan : CommandElab := fun stx => do
+  let `(link2_plan $id:ident from $path:str for $prog:ident from $progPath:str using $lib:ident) := stx
+    | throwUnsupportedSyntax
   let base := (← getCurrNamespace) ++ id.getId
   let progName ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo prog
   let libName ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo lib
   let env ← getEnv
-  let P ← ofExcept <| env.evalConst Program (← getOptions) progName
+  -- `lib`'s file, as `fe_program` reads it: where `fe_library` recorded it, with the text it recorded.
+  let string := fun (field : Name) => do
+    match env.find? (libName ++ field) with
+    | some (.defnInfo { value := .lit (.strVal value), .. }) => pure value
+    | _ => throwErrorAt lib "link2_plan: {libName} is no library loaded by `fe_library`"
+  let libPath := (← Load.declaringRoot (libName ++ `file)) / (← string `file)
+  let libText ← IO.FS.readFile libPath
+  unless Load.textDigest libText == (← string `digest) do
+    throwErrorAt lib "link2_plan: {libPath} is not the file {libName} was loaded from: it changed since"
+  let progFull ← Load.resolvePath progPath
+  let linked ← match Program.link libText (← IO.FS.readFile progFull) with
+    | .ok linked => pure linked
+    | .error e => throwErrorAt progPath "link2_plan: {progPath.getString} does not link against {libName}: {e}"
+  -- The file is of the compile `P` is: the same provenance (compiler, sources, settings, and the hashes of the code
+  -- the compile made) as `fe_program` recorded for `P`.
+  let recorded ← match env.find? (progName ++ `provenance) with
+    | some (.defnInfo d) => pure d.value
+    | _ => throwErrorAt prog "link2_plan: {progName} is no program loaded by `fe_program`"
+  let prov ← match Provenance.ofJson linked.provenance with
+    | .ok prov => pure prov
+    | .error e => throwErrorAt progPath "link2_plan: {progPath.getString}: no provenance: {e}"
+  unless (← liftTermElabM (Load.provenanceExpr prov)) == recorded do
+    throwErrorAt progPath "link2_plan: {progPath.getString} is not of the compile {progName} was loaded from"
+  let P := linked.program
   let idOf := fun (ns : Name) (key : String) =>
     match env.find? (ns ++ `fn ++ Name.mkSimple key ++ `id) with
     | some (.defnInfo d) => d.value.nat?
