@@ -4,18 +4,21 @@ import Fe.Sonatina.Stage3.Steps.LsCoverSim
 import Fe.Sonatina.Stage3.Steps.AliasGenV
 
 /-!
-# Storage loads forwarded inside a block: the proof (`load_store`, E2)
+# Storage loads forwarded: the proof (`load_store`, E2 and E3)
 
-`fwdList false f f'` lists the loads of `f` that a storage fact of their block forwards, the facts made by loads only (`StoFwd.tr`
-with `stores = false`), each with the fact's value.  A checker substitutes those values for the loads' results (`mapFunc L f`): a
-client of the aliases (`AliasGen.ClientV` at `SimInv.eqSubV`).  Along a block a fact holds (`SFact.Holds`): its slot operand
-evaluates, and its value operand to the word a load of its kind reads there now.  A load makes one that holds; a store keeps those
-of the other kind and those of a slot provably another (`StoWorld.sWord_sStore`); a statement that writes no storage and runs no
-code (`quiet`) keeps the world, and the run's state only extends (`State.Ext`), so a slot's word stays (its value is valid:
-`EnvValid`); anything else makes none.  At a forwarded load the fact the scan used holds, so the load gives the fact's value.
+`fwdList false f f' R` lists the loads of `f` that a storage fact forwards, the facts made by loads only (`StoFwd.tr` with
+`stores = false`), from those `R` claims at each block's entry, each with the fact's value.  A checker substitutes those values
+for the loads' results (`mapFunc L f`): a client of the aliases (`AliasGen.ClientV` at `SimInv.eqSubV`).  Along a block a fact
+holds (`SFact.Holds`): its slot operand evaluates, and its value operand to the word a load of its kind reads there now.  A load
+makes one that holds; a store keeps those of the other kind and those of a slot provably another (`StoWorld.sWord_sStore`); a
+statement that writes no storage and runs no code (`quiet`) keeps the world, and the run's state only extends (`State.Ext`), so a
+slot's word stays (its value is valid: `EnvValid`); anything else makes none.  A claim at a block's entry is a fact at the end of
+each predecessor (`StoFwd.hintOk`), so it holds there, and after the block's phis, which do not bind its slot or value
+(`entry_holds`).  At a forwarded load the fact the scan used holds, so the load gives the fact's value.
 
 Facts from stores (`stores = true`) are not used: a store to a code owner with no account writes nothing (`Fe.EVM.storeWord`),
-so a store's value is not what a load after it reads unless that account exists.
+so a store's value is not what a load after it reads unless that account exists.  `tr_inv` takes the facts stores make as a
+hypothesis (`hnew`), the one place the store variant needs more.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoFwd
@@ -41,16 +44,21 @@ def SFact.Scoped (f : HFunc) (b k : Nat) (φ : SFact) : Prop :=
 def SFactsInv (f : HFunc) (I : ExecutionEnv) (b k : Nat) (e : HEnv) (st : H.State) (F : List SFact) : Prop :=
   ∀ φ ∈ F, φ.Scoped f b k ∧ φ.Holds I e st
 
-/-- The facts the scan has at the point before statement `k` of the block: none at its entry, run through the statements
-    before `k`. -/
-def factsAt (decls : List (Nat × Ty)) (blk : HBlock) (k : Nat) : List SFact :=
-  (blk.body.take k).foldl (tr false decls) []
+/-- The facts the scan has at the point before statement `k` of the block: those claimed at its entry, run through the
+    statements before `k`. -/
+def factsAt (stores : Bool) (decls : List (Nat × Ty)) (R : Entry) (blk : HBlock) (k : Nat) : List SFact :=
+  (blk.body.take k).foldl (tr stores decls) (EntryHint.get R blk.id)
 
-theorem factsAt_succ {decls : List (Nat × Ty)} {blk : HBlock} {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
-    factsAt decls blk (k + 1) = tr false decls (factsAt decls blk k) s := by
+theorem factsAt_succ {stores : Bool} {decls : List (Nat × Ty)} {R : Entry} {blk : HBlock} {k : Nat} {s : HStmt}
+    (hs : blk.body[k]? = some s) : factsAt stores decls R blk (k + 1) = tr stores decls (factsAt stores decls R blk k) s := by
   unfold factsAt
   rw [List.take_add_one, List.foldl_append]
   simp [hs]
+
+/-- The facts at the end of a block are those of the point after its last statement. -/
+theorem exitOf_eq (stores : Bool) (decls : List (Nat × Ty)) (R : Entry) (blk : HBlock) :
+    EntryHint.exitOf (tr stores decls) R blk = factsAt stores decls R blk blk.body.length := by
+  simp [EntryHint.exitOf, factsAt]
 
 theorem evalOp_inBlocks {n : Nat} {e : HEnv} (hE : EnvValid n e) {o : Operand} {x : H.Val}
     (h : H.evalOp e o = some x) : x.inBlocks n := by
@@ -122,12 +130,16 @@ theorem quiet_world {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
 
 /-! ## The facts along a block -/
 
-theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+/-- The facts after a statement hold.  A fact a store makes (`stores = true`) holds by `hnew`: that is where the world must
+    keep a store (the code owner's account exists, `Fe.EVM.storeWord`) and the stored value must be the word a load gives
+    back; with `stores = false` there is none. -/
+theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {stores : Bool} {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
     {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val} (hE : EnvValid st.blocks.size e) (hadv : st.Ext st')
     {F : List SFact} (hF : SFactsInv f I b k e st F) (h : HStep c I e st s (.ok vals st'))
-    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
-    SFactsInv f I b (k + 1) e₁ st' (tr false f.decls F s) := by
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁)
+    (hnew : stores = true → ∀ t a v, storeOf s.inst = some (t, a, v) → SFact.Holds I e₁ st' ⟨t, a, v, true⟩) :
+    SFactsInv f I b (k + 1) e₁ st' (tr stores f.decls F s) := by
   have hops := ops_dom hP hb hr hs
   unfold tr
   split
@@ -140,16 +152,27 @@ theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {
       cases hR
     · simp only [hperm, ite_true] at hR
       cases hR
-      obtain rfl := (bindVals_nil hbv).symm
-      simp only [Bool.false_and, Bool.false_eq_true, ite_false]
-      intro φ hφ
-      obtain ⟨hφF, hk⟩ := List.mem_filter.mp hφ
-      obtain ⟨hS, hH⟩ := hF φ hφF
-      refine fact_carry hP hb hs hbv hS hH fun x hx => sWord_sStore fun ⟨ht, hkx⟩ => ?_
-      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at hk
-      rcases hk with hk | hk
-      · exact hk ht
-      · exact slotNe_word hk hx hxa st hkx
+      have hkeep : SFactsInv f I b (k + 1) e₁
+          { st with world := { st.world with accounts := sStore t I st.world.accounts (st.uword xa) (st.uword xv) } }
+          (F.filter fun φ => φ.tr != t || slotNe φ.slot a) := by
+        intro φ hφ
+        obtain ⟨hφF, hk⟩ := List.mem_filter.mp hφ
+        obtain ⟨hS, hH⟩ := hF φ hφF
+        refine fact_carry hP hb hs hbv hS hH fun x hx => sWord_sStore fun ⟨ht, hkx⟩ => ?_
+        simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at hk
+        rcases hk with hk | hk
+        · exact hk ht
+        · exact slotNe_word hk hx hxa st hkx
+      split
+      · next hsw =>
+        intro φ hφ
+        rcases List.mem_cons.mp hφ with rfl | hφ
+        · have hdom : ∀ o ∈ [a, v], ∀ z, o = .var z → DomAt f.skel f.dom b k z :=
+            fun o ho => hops o (by rw [hi]; simpa [HInst.ops, Inst.args] using ho)
+          exact ⟨⟨fun z hz => domAt_le (hdom a (by simp) z hz), fun z hz => domAt_le (hdom v (by simp) z hz)⟩,
+            hnew (by simp only [Bool.and_eq_true] at hsw; exact hsw.1.1) t a v hsto⟩
+        · exact hkeep φ hφ
+      · exact hkeep
   · next hsto =>
     split
     · -- a load of one result makes its fact
@@ -193,10 +216,10 @@ theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {
 
 /-! ## The scan -/
 
-theorem scanBody_mem {decls : List (Nat × Ty)} {rm : Nat → Bool} :
+theorem scanBody_mem {stores : Bool} {decls : List (Nat × Ty)} {rm : Nat → Bool} :
     ∀ (body : List HStmt) (F : List SFact) {v : Nat} {o : Operand} {src : Bool},
-      (v, o, src) ∈ scanBody false decls rm F body →
-      ∃ k s, body[k]? = some s ∧ fwdAt ((body.take k).foldl (tr false decls) F) s = some (v, o, src)
+      (v, o, src) ∈ scanBody stores decls rm F body →
+      ∃ k s, body[k]? = some s ∧ fwdAt ((body.take k).foldl (tr stores decls) F) s = some (v, o, src)
   | [], F, v, o, src, h => by simp [scanBody] at h
   | s :: ss, F, v, o, src, h => by
     simp only [scanBody, List.mem_append] at h
@@ -214,17 +237,18 @@ theorem scanBody_mem {decls : List (Nat × Ty)} {rm : Nat → Bool} :
     · obtain ⟨k, s', hs', hf⟩ := scanBody_mem ss _ h
       exact ⟨k + 1, s', by simpa using hs', by simpa [List.take_succ_cons, List.foldl_cons] using hf⟩
 
-/-- An entry of `fwdList false` is at a load of a block of `f`, with the facts of its point. -/
-theorem fwdList_mem {f f' : HFunc} (hP : hPre f = true) {v : Nat} {o : Operand} (h : (v, o) ∈ fwdList false f f') :
+/-- An entry of `fwdList` is at a load of a block of `f`, with the facts of its point. -/
+theorem fwdList_mem {stores : Bool} {f f' : HFunc} {R : Entry} (hP : hPre f = true) {v : Nat} {o : Operand}
+    (h : (v, o) ∈ fwdList stores f f' R) :
     ∃ b k blk s src, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-      fwdAt (factsAt f.decls blk k) s = some (v, o, src) := by
+      fwdAt (factsAt stores f.decls R blk k) s = some (v, o, src) := by
   unfold fwdList at h
   obtain ⟨⟨v', o', src⟩, hm, he⟩ := List.mem_map.mp h
   simp only [Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
   simp only [fwdListB] at hm
   obtain ⟨blk, hbm, hm⟩ := List.mem_flatMap.mp hm
-  obtain ⟨k, s, hs, hf⟩ := scanBody_mem blk.body [] hm
+  obtain ⟨k, s, hs, hf⟩ := scanBody_mem blk.body _ hm
   exact ⟨blk.id, k, blk, s, src, MemLeg.hblock?_of_mem hP hbm, hs, hf⟩
 
 theorem fwdAt_spec {F : List SFact} {s : HStmt} {v : Nat} {o : Operand} {src : Bool} (h : fwdAt F s = some (v, o, src)) :
@@ -245,27 +269,55 @@ theorem fwdAt_spec {F : List SFact} {s : HStmt} {v : Nat} {o : Operand} {src : B
     · cases h
   · cases h
 
+/-! ## The facts at a block's entry -/
+
+theorem entryOp_spec {f : HFunc} (hP : hPre f = true) {blk : HBlock} {o : Operand}
+    (h : entryOp (Steps.defsOf f.skel) f.dom blk o = true) :
+    ∀ x, o = .var x → DomAt f.skel f.dom blk.id 0 x ∧ x ∉ blk.phis.map (·.dst) := fun x hx => by
+  subst hx
+  exact LsFacts.inScopeAt_spec hP h
+
+theorem evalOp_enter {structs : List (String × List Ty)} {e e₁ : HEnv} {prev : Option Nat} {blk : HBlock}
+    (he : H.enter structs e prev blk = some e₁) {o : Operand} (ho : ∀ x, o = .var x → x ∉ blk.phis.map (·.dst)) :
+    H.evalOp e₁ o = H.evalOp e o := by
+  cases o with
+  | imm _ _ => rfl
+  | var x => exact MemLeg.enter_get he x (ho x rfl)
+
+/-- A fact claimed at a block's entry, holding at the end of a predecessor, holds after the block's phis. -/
+theorem entry_holds {f : HFunc} (hP : hPre f = true) {I : ExecutionEnv} {structs : List (String × List Ty)} {e e₁ : HEnv}
+    {prev : Option Nat} {blk : HBlock} (he : H.enter structs e prev blk = some e₁) {st : H.State} {φ : SFact}
+    (hok : φ.entryOk (Steps.defsOf f.skel) f.dom blk = true) (hH : φ.Holds I e st) :
+    φ.Scoped f blk.id 0 ∧ φ.Holds I e₁ st := by
+  simp only [SFact.entryOk, Bool.and_eq_true] at hok
+  have hs := entryOp_spec hP hok.1
+  have hv := entryOp_spec hP hok.2
+  obtain ⟨x, hx, hval⟩ := hH
+  exact ⟨⟨fun z hz => (hs z hz).1, fun z hz => (hv z hz).1⟩, x,
+    by rw [evalOp_enter he fun z hz => (hs z hz).2]; exact hx, by rw [evalOp_enter he fun z hz => (hv z hz).2]; exact hval⟩
+
 /-! ## The client -/
 
 section sim
 
-variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {L : List (Nat × Operand)}
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R : Entry} {L : List (Nat × Operand)}
 
-/-- The entries of `L` are located at their loads' definitions, and each is a load the scan forwards to its value. -/
-def FwdWf (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+/-- The entries of `L` are located at their loads' definitions, and each is a load the scan forwards to its value, from the
+    facts made by loads and claimed by `R`. -/
+def FwdWf (f : HFunc) (R : Entry) (L : List (Nat × Operand)) : Prop :=
   LocatedDef f L ∧ ∀ v o, L.lookup v = some o → ∃ b k blk s src, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-    fwdAt (factsAt f.decls blk k) s = some (v, o, src)
+    fwdAt (factsAt false f.decls R blk k) s = some (v, o, src)
 
-theorem fwdWf_of {f' : HFunc} (hP : hPre f = true) (hL : LocatedDef f (fwdList false f f')) :
-    FwdWf f (fwdList false f f') :=
+theorem fwdWf_of {f' : HFunc} (hP : hPre f = true) (hL : LocatedDef f (fwdList false f f' R)) :
+    FwdWf f R (fwdList false f f' R) :=
   ⟨hL, fun _ _ hl => fwdList_mem hP (Steps.mem_of_lookup hl)⟩
 
-def bodyClient (hP : hPre f = true) (hW : FwdWf f L) : BodyClientV f L c I (SimInv.eqSubV c I) where
-  P b k e st := ∀ blk, f.block? b = some blk → SFactsInv f I b k e st (factsAt f.decls blk k)
+def bodyClient (hP : hPre f = true) (hW : FwdWf f R L) : BodyClientV f L c I (SimInv.eqSubV c I) where
+  P b k e st := ∀ blk, f.block? b = some blk → SFactsInv f I b k e st (factsAt false f.decls R blk k)
   stepOk {b k blk s e e₁ st st' vals} hb hr hs _ hV hK hst hbv _ hadv blk' hb' := by
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
-    exact tr_inv hP hb hr hs hV.1 hadv (hK blk hb) hst hbv
+    exact tr_inv hP hb hr hs hV.1 hadv (hK blk hb) hst hbv fun h => by cases h
   stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ _ hsi hbv _ _ blk' hb' := by
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
@@ -296,16 +348,35 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf f L) : BodyClientV f L c I (SimI
       rw [loadOf_some hlo] at hsi
       cases hsi
 
-def client (hP : hPre f = true) (hW : FwdWf f L) : ClientV f L c I (SimInv.eqSubV c I) where
+def client (hP : hPre f = true) (hR : hintOk false f R = true) (hW : FwdWf f R L) :
+    ClientV f L c I (SimInv.eqSubV c I) where
   toBodyClientV := bodyClient hP hW
-  Pb _ _ _ _ := True
-  zero _ _ _ _ _ _ _ _ φ hφ := by simp [factsAt] at hφ
-  edge _ _ _ _ _ _ := trivial
-  init _ _ _ := trivial
+  Pb env st _ b := ∀ blk, f.block? b = some blk → ∀ φ ∈ EntryHint.get R b, φ.Holds I env st
+  zero {env env₁ st prev b blk} hb _ _ _ hpb he blk' hb' φ hφ := by
+    obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
+    have hbid : blk.id = b := by simpa using List.find?_some hb
+    simp only [factsAt, List.take_zero, List.foldl_nil] at hφ
+    have hok := EntryHint.hintOk_ok hR (List.mem_of_find?_eq_some hb) φ hφ
+    rw [hbid] at hφ
+    have := entry_holds hP he hok (hpb blk hb φ hφ)
+    rw [hbid] at this
+    exact this
+  edge {b blk e st dest} hb hr _ _ hK hterm dblk hd φ hφ := by
+    have hdid : dblk.id = dest := by simpa using List.find?_some hd
+    have hbid : blk.id = b := by simpa using List.find?_some hb
+    have hp : blk ∈ RangeH.predsOf f dblk.id :=
+      List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hb, by simpa [hdid] using stepTerm_goto hterm⟩
+    have hex := EntryHint.hintOk_pred hR (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
+      (by rw [hdid]; exact hφ)
+    rw [exitOf_eq] at hex
+    exact (hK blk hb φ hex).2
+  init {blk args env st} hhead _ _ dblk _ φ hφ := by
+    rw [EntryHint.hintOk_entry hR hhead] at hφ
+    cases hφ
 
 /-- The aliases `L` of forwarded storage loads are a refinement at the relation that carries pointer validity. -/
-theorem fwdSim (hP : hPre f = true) (hW : FwdWf f L) : FuncSimV c I (mapFunc L f) f :=
-  aliasSimV_gen hP hW.1.located (hW.1.covered hP) (client hP hW)
+theorem fwdSim (hP : hPre f = true) (hR : hintOk false f R = true) (hW : FwdWf f R L) : FuncSimV c I (mapFunc L f) f :=
+  aliasSimV_gen hP hW.1.located (hW.1.covered hP) (client hP hR hW)
 
 end sim
 

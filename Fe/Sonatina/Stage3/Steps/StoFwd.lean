@@ -1,12 +1,13 @@
 import Fe.Sonatina.Stage3.Steps.LsCover
+import Fe.Sonatina.Cfg.EntryHint
 
 /-!
-# Storage loads forwarded inside a block: the check (`load_store`, E2)
+# Storage loads forwarded: the check (`load_store`, E2 and E3)
 
 `load_store` replaces an `evm_sload` (`evm_tload`) by the value a store of the same kind and slot, or an earlier load of the same
-kind and slot, gave it in the same block.  Along each block's statements the check keeps **storage facts** (`SFact`): "a load of
-this kind at this slot operand gives the value of `val`".  It starts every block with none (E2 is local; E3 claims facts at block
-entries), and
+kind and slot, gave it, in the same block or in the blocks before it.  Along each block's statements the check keeps **storage
+facts** (`SFact`): "a load of this kind at this slot operand gives the value of `val`".  It starts each block with the facts
+claimed at its entry (`Entry`: none for E2 alone), and
 
 * `evm_sstore a v` (`evm_tstore a v`) kills the facts of its kind whose slot is not provably another (`slotNe`: two `i256`
   immediates of different words), keeps the facts of the other kind (persistent and transient storage are two maps), and, if
@@ -16,9 +17,14 @@ entries), and
   reads) keeps them; every other statement (a call, a creation, `selfdestruct`, `gas`, a log, any instruction not listed) kills
   every fact.
 
-A load a fact matches, of an `i256` result, is **forwardable**: its uses may read the fact's value.  `fwdList f f'` lists the
-forwardable loads `f'` lacks.  The facts are syntactic: two slots are the same if their operands are equal (one SSA value, or one
-immediate), so a fact never survives a store whose slot may equal its own.
+The claims at a block's entry are checked, not trusted (`hintOk`, by `EntryHint.hintOk`): the entry block claims none; each
+claim's slot and value are in scope at the block's entry and no phi of it (`SFact.entryOk`); and each claim is a fact at the end
+of every reachable predecessor, back edges included, so a loop whose body stores the slot or calls kills the claim at its
+header.  `stoHint` finds the claims (untrusted).
+
+A load a fact matches, of an `i256` result, is **forwardable**: its uses may read the fact's value.  `fwdList f f' R` lists the
+forwardable loads `f'` lacks, from the claims `R`.  The facts are syntactic: two slots are the same if their operands are equal
+(one SSA value, or one immediate), so a fact never survives a store whose slot may equal its own.
 
 With `stores = true` a store makes a fact; with `false` only loads do.  A store-to-load fact needs the account of the code owner
 to exist in the world: `Fe.EVM.sstore` (`storeWord`) drops the write otherwise, and the load then reads 0.  So `LoadStore` uses
@@ -98,13 +104,37 @@ def scanBody (stores : Bool) (decls : List (Nat × Ty)) (rm : Nat → Bool) :
       | some (y, v, b) => if rm y then [(y, v, b)] else []
       | none => []) ++ scanBody stores decls rm (tr stores decls F s) ss
 
-/-- The forwardable loads of `f` that `f'` lacks, each block from no facts, with whether a store made the fact. -/
-def fwdListB (stores : Bool) (f f' : HFunc) : List (Nat × Operand × Bool) :=
+/-! ## The facts at the entry of a block -/
+
+/-- An operand in scope at the entry of `blk` and no phi of it, or an immediate. -/
+def entryOp (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock) : Operand → Bool
+  | .var x => MemAvail.inScopeAt D T blk x
+  | .imm .. => true
+
+/-- The fact's slot and value are in scope at the entry of `blk`, and no phi of it. -/
+def SFact.entryOk (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock) (φ : SFact) : Bool :=
+  entryOp D T blk φ.slot && entryOp D T blk φ.val
+
+/-- The storage facts claimed at the entry of each block, after its phis. -/
+abbrev Entry := EntryHint.Entry SFact
+
+/-- The claims are inductive (`EntryHint.hintOk`): none at the entry block, each in scope at its block, and each a fact at the
+    end of every reachable predecessor, back edges included. -/
+def hintOk (stores : Bool) (f : HFunc) (R : Entry) : Bool :=
+  EntryHint.hintOk (tr stores f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R
+
+/-- The checker's claims (untrusted: `hintOk` checks them). -/
+def stoHint (stores : Bool) (f : HFunc) : Entry :=
+  EntryHint.hint (tr stores f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f
+
+/-- The forwardable loads of `f` that `f'` lacks, each block from the facts `R` claims at its entry, with whether a store made
+    the fact. -/
+def fwdListB (stores : Bool) (f f' : HFunc) (R : Entry) : List (Nat × Operand × Bool) :=
   let ids := f'.ids
-  f.blocks.flatMap fun b => scanBody stores f.decls (fun y => !ids.contains y) [] b.body
+  f.blocks.flatMap fun b => scanBody stores f.decls (fun y => !ids.contains y) (EntryHint.get R b.id) b.body
 
 /-- The forwardable loads of `f` that `f'` lacks, with their values. -/
-def fwdList (stores : Bool) (f f' : HFunc) : List (Nat × Operand) :=
-  (fwdListB stores f f').map fun p => (p.1, p.2.1)
+def fwdList (stores : Bool) (f f' : HFunc) (R : Entry) : List (Nat × Operand) :=
+  (fwdListB stores f f' R).map fun p => (p.1, p.2.1)
 
 end Fe.Sonatina.Stage3.Place.StoFwd

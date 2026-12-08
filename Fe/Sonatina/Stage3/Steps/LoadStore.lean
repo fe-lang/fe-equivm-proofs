@@ -10,9 +10,10 @@ import Fe.Sonatina.Stage3.Steps.StoDeadSim
 
 `checkFunc structs globals f f'` accepts the pair when `f'` is `f` with, in seven hops:
 
-0. the storage loads `f'` lacks that an earlier load of the same kind and slot in their block forwards (`StoFwd.fwdList false`:
-   facts from loads only) replaced by that load's result in their uses (`mapFunc Ls f`, aliases of `AliasGen` at `Rel.eqSubV`:
-   `StoFwd.fwdSim`);
+0. the storage loads `f'` lacks that an earlier load of the same kind and slot forwards (`StoFwd.fwdList false`: facts from
+   loads only, in the load's block or, from the facts claimed at the block's entry, `StoFwd.stoHint`, which `StoFwd.hintOk`
+   checks inductive over the edges, in the blocks before it) replaced by that load's result in their uses (`mapFunc Ls f`,
+   aliases of `AliasGen` at `Rel.eqSubV`: `StoFwd.fwdSim`);
 1. the memory loads `f'` lacks that a fact forwards (`MemAvailHint.fwdOf`: the facts of the load's block before it, from the facts
    claimed at the block's entry, `availHint`, which `hintOk` checks inductive over the edges) replaced by the fact's value in
    their uses (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
@@ -39,8 +40,9 @@ open Fe.Sonatina.Stage3.Place.ImmFold (mapFunc)
 
 /-! ## The functions between the hops (untrusted) -/
 
-/-- The storage loads of `f` that `f'` lacks and an earlier load forwards, with the values. -/
-def stoOfPair (f f' : HFunc) : List (Nat × Operand) := StoFwd.fwdList false f f'
+/-- The storage loads of `f` that `f'` lacks and an earlier load forwards, from the claims of `StoFwd.stoHint`, with the
+    values. -/
+def stoOfPair (f f' : HFunc) : List (Nat × Operand) := StoFwd.fwdList false f f' (StoFwd.stoHint false f)
 
 /-- After hop 0. -/
 def stage0 (f f' : HFunc) : HFunc := mapFunc (stoOfPair f f') f
@@ -93,7 +95,8 @@ theorem locatedB_sound {f : HFunc} {L : List (Nat × Operand)} (hP : hPre f = tr
 /-- `checkFunc` with the facts `R` claimed at the entry of each block of the function after hop 0 (found once: `availHint` is
     the costly part of the planner). -/
 def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) (R : Entry) : Bool :=
-  let Ls := stoOfPair f f'
+  let RS := StoFwd.stoHint false f
+  let Ls := StoFwd.fwdList false f f' RS
   let g := mapFunc Ls f
   let L := fwdListFrom structs g f' R
   let f₁ := stage2With L Ls g
@@ -101,7 +104,7 @@ def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) 
   let f₂s := StoDead.dropSto f₂ f'
   let D := deadVals structs f₂s
   let f₃ := dropStores D f₂s f'
-  hPre f && locatedB f Ls && hPre g && hintOk structs g R && locatedB g L &&
+  hPre f && StoFwd.hintOk false f RS && locatedB f Ls && hPre g && hintOk structs g R && locatedB g L &&
     Cfg.AdceH.checkFunc structs globals (mapFunc L g) f₁ && LsCover.covOk f₁ f₂ && StoDead.deadOk f₂ f₂s &&
     deadOk structs D f₂s f₃ && Cfg.AdceNorm.checkFunc structs globals f₃ f'
 
@@ -119,7 +122,8 @@ theorem fwdWf {c : H.Ctx} {g f' : HFunc} (hP : hPre g = true)
 
 theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) :
-    hPre f = true ∧ locatedB f (stoOfPair f f') = true ∧ hPre (stage0 f f') = true ∧
+    hPre f = true ∧ StoFwd.hintOk false f (StoFwd.stoHint false f) = true ∧ locatedB f (stoOfPair f f') = true ∧
+      hPre (stage0 f f') = true ∧
       hintOk structs (stage0 f f') (availHint structs (stage0 f f')) = true ∧
       locatedB (stage0 f f') (fwdOfPair structs f f') = true ∧
       Cfg.AdceH.checkFunc structs globals (mapFunc (fwdOfPair structs f f') (stage0 f f'))
@@ -129,26 +133,26 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
       deadOk structs (deadOf structs f f') (stage2 structs f f') (stage3 structs f f') = true ∧
       Cfg.AdceNorm.checkFunc structs globals (stage3 structs f f') f' = true := by
   simp only [checkFunc, checkFuncFrom, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
-  exact ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h0, hs⟩, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
+  exact ⟨h0, hs, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
 
 /-- Hops 0 to 2c: the output refines the input at the relation that carries pointer validity. -/
 theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) : FuncSimV c I (stage2 structs f f') f := by
-  obtain ⟨hP, hLs, hPg, hR, hL, hA, hC, hS, -, -⟩ := checkFunc_spec h
+  obtain ⟨hP, hRS, hLs, hPg, hR, hL, hA, hC, hS, -, -⟩ := checkFunc_spec h
   subst hc
   exact FuncSimV.trans (FuncSim.ofEqSub (StoDead.deadSim hS c I))
     (FuncSimV.trans (FuncSim.ofEqSub (LsCover.covSim hC c I))
       (FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound hA c I rfl hg))
         (FuncSimV.trans (fwdSim hPg hR (fwdWf hPg hL))
-          (StoFwd.fwdSim hP (StoFwd.fwdWf_of hP (locatedB_sound hP hLs))))))
+          (StoFwd.fwdSim hP hRS (StoFwd.fwdWf_of hP (locatedB_sound hP hLs))))))
 
 /-- Hop 3. -/
 theorem hopInj {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
     FuncSim (HLang c I) (Rel.injW c I) (stage3 structs f f') (stage2 structs f f') := by
-  obtain ⟨-, -, -, -, -, -, -, -, hD, -⟩ := checkFunc_spec h
+  obtain ⟨-, -, -, -, -, -, -, -, -, hD, -⟩ := checkFunc_spec h
   subst hc
   exact LsDeadSim.deadOk_sound hD
 
@@ -305,7 +309,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
     H.SecRefines (S'.update pre) S' :=
   secSound (checkFunc S'.module.structs S'.module.globals) (stage2 S'.module.structs) (stage3 S'.module.structs)
     (stage2_name _) (stage3_name _) (fun _ _ hc I => hopV hc S'.ctx I rfl rfl) (fun _ _ hc I => hopInj hc S'.ctx I rfl)
-    (fun _ _ hc => (checkFunc_spec hc).2.2.2.2.2.2.2.2.2) h
+    (fun _ _ hc => (checkFunc_spec hc).2.2.2.2.2.2.2.2.2.2) h
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
     accepts them.  Unconditional: no fact about the calldata or the code. -/
@@ -318,7 +322,8 @@ theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc} (he : chec
 
 /-- Why `checkFunc` fails: the first hop that is refused. -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
-  let Ls := stoOfPair f f'
+  let RS := StoFwd.stoHint false f
+  let Ls := StoFwd.fwdList false f f' RS
   let g := mapFunc Ls f
   let R := availHint structs g
   let L := fwdListFrom structs g f' R
@@ -328,6 +333,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   let D := deadVals structs f₂s
   let f₃ := dropStores D f₂s f'
   if !hPre f then some "the input is not in strict SSA form"
+  else if !StoFwd.hintOk false f RS then some "the storage facts claimed at the entry of a block are not inductive"
   else if !locatedB f Ls then some "a forwarded storage load's value is not in scope at the load"
   else if !hPre g then some "the input with forwarded storage loads aliased is not in strict SSA form"
   else if !hintOk structs g R then some "the facts claimed at the entry of a block are not inductive"

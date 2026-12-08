@@ -1,0 +1,107 @@
+import Fe.Sonatina.Cfg.RangeHint
+
+/-!
+# Facts claimed at the entry of each block, for any family of facts
+
+A forward analysis whose facts are a list, run through each block's statements by `tr`, and closed under the meet of the
+predecessors (a fact at a block's entry is a fact at the end of every reachable predecessor, back edges included), as
+`MemAvailHint` does for memory: `Entry` gives each block the facts claimed at its entry, after its phis; `hintOk tr ok f R`
+checks the claims are inductive (the entry block claims nothing, each claim passes `ok` at its block, and each is a fact at the
+end of each reachable predecessor, `exitOf`); `hint tr ok f` finds claims by passes in reverse postorder until they settle
+(untrusted: only `hintOk` of its result counts).
+-/
+
+namespace Fe.Sonatina.Cfg.EntryHint
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
+open Fe.Sonatina.Cfg.RangeH (predsOf rpo)
+
+variable {α : Type} [BEq α]
+
+/-- The facts claimed at the entry of each block, after its phis. -/
+abbrev Entry (α : Type) := List (Nat × List α)
+
+def get (R : Entry α) (b : Nat) : List α := (R.lookup b).getD []
+
+/-- The facts at the end of a block that claims `R` at its entry. -/
+def exitOf (tr : List α → HStmt → List α) (R : Entry α) (blk : HBlock) : List α := blk.body.foldl tr (get R blk.id)
+
+/-- The claims are inductive: the entry block claims nothing, and each block's claims pass `ok` at it and are facts at the end
+    of each reachable predecessor. -/
+def hintOk (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (R : Entry α) : Bool :=
+  f.blocks.all fun blk =>
+    ((f.blocks.head?.map (·.id)) != some blk.id || (get R blk.id).isEmpty) && (get R blk.id).all (ok blk) &&
+    (predsOf f blk.id).all fun p => (f.dom.reach.find? p.id).isNone || (get R blk.id).all (exitOf tr R p).contains
+
+section
+
+variable {tr : List α → HStmt → List α} {ok : HBlock → α → Bool} {f : HFunc} {R : Entry α}
+
+theorem hintOk_entry (h : hintOk tr ok f R = true) {e : HBlock} (he : f.blocks.head? = some e) : get R e.id = [] := by
+  have := (List.all_eq_true.mp h) e (List.mem_of_mem_head? he)
+  simp only [Bool.and_eq_true, he, Option.map_some, bne_self_eq_false, Bool.false_or] at this
+  exact List.isEmpty_iff.mp this.1.1
+
+theorem hintOk_ok (h : hintOk tr ok f R = true) {blk : HBlock} (hb : blk ∈ f.blocks) : ∀ φ ∈ get R blk.id, ok blk φ = true :=
+  fun φ hφ => by
+    have := (List.all_eq_true.mp h) blk hb
+    simp only [Bool.and_eq_true] at this
+    exact List.all_eq_true.mp this.1.2 φ hφ
+
+theorem hintOk_pred [LawfulBEq α] (h : hintOk tr ok f R = true) {blk p : HBlock} (hb : blk ∈ f.blocks)
+    (hp : p ∈ predsOf f blk.id) (hr : (f.dom.reach.find? p.id).isSome = true) : ∀ φ ∈ get R blk.id, φ ∈ exitOf tr R p :=
+  fun φ hφ => by
+    have := (List.all_eq_true.mp h) blk hb
+    simp only [Bool.and_eq_true] at this
+    have h2 := (List.all_eq_true.mp this.2) p hp
+    simp only [Bool.or_eq_true] at h2
+    rcases h2 with h2 | h2
+    · rw [Option.isNone_iff_eq_none.mp h2] at hr
+      simp at hr
+    · simpa using List.all_eq_true.mp h2 φ hφ
+
+end
+
+/-! ## Finding the claims (untrusted) -/
+
+/-- The claims at `blk`: the facts at the end of every reachable predecessor found so far (`X`; one not found yet is skipped),
+    each passing `ok`; none at the entry block. -/
+def meetAt (ok : HBlock → α → Bool) (f : HFunc) (X : List (Nat × List α)) (blk : HBlock) : List α :=
+  if f.blocks.head?.map (·.id) == some blk.id then []
+  else
+    match (predsOf f blk.id).filterMap fun p => if (f.dom.reach.find? p.id).isSome then X.lookup p.id else none with
+    | [] => []
+    | g :: gs => (g.filter (ok blk)).filter fun φ => gs.all (·.contains φ)
+
+/-- One pass over the blocks in the order: each block claims the meet of its predecessors' ends as found so far, and a block
+    whose claims changed has its end found again.  Whether a claim changed. -/
+def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (order : List Nat)
+    (st : Entry α × List (Nat × List α) × Bool) : Entry α × List (Nat × List α) × Bool :=
+  order.foldl (fun (st : Entry α × List (Nat × List α) × Bool) b => match f.block? b with
+    | none => st
+    | some blk =>
+      let (R, X, _) := st
+      let new := meetAt ok f X blk
+      match R.lookup b with
+      | some old => if new.length == old.length && new.all old.contains then st else
+        let R' := (b, new) :: R.filter (·.1 != b)
+        (R', (b, exitOf tr R' blk) :: X.filter (·.1 != b), true)
+      | none =>
+        let R' := (b, new) :: R
+        (R', (b, exitOf tr R' blk) :: X, true)) st
+
+/-- Passes until one changes no claim (at most `n`); `none` if none is stable by then. -/
+def fix (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (order : List Nat) :
+    Nat → Entry α × List (Nat × List α) → Option (Entry α)
+  | 0, _ => none
+  | n + 1, (R, X) =>
+    let (R', X', ch) := pass tr ok f order (R, X, false)
+    if ch then fix tr ok f order n (R', X') else some R'
+
+/-- Claims for the entry of each block of `f`, none if the passes do not settle (untrusted: `hintOk` checks them).  Each pass
+    recomputes every block's claims from its predecessors' ends, so a block whose end gains a fact after its own claims lost one
+    (a load that makes a new fact once the old one is gone) passes it on. -/
+def hint (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) : Entry α :=
+  (fix tr ok f (rpo f) (f.blocks.length + 2) ([], [])).getD []
+
+end Fe.Sonatina.Cfg.EntryHint
