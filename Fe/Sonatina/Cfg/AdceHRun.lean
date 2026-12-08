@@ -437,6 +437,7 @@ theorem rmInstS_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {sym
   · next d τ cnd a b hd hinst => exact dead_select hd hinst h hx
   · next d τ a hd hinst => exact dead_blackBox hd hinst h hx
   · next d₁ τ₁ d₂ τ₂ oop a b hd hinst => exact dead_ovf hd hinst h hx
+  · next d₁ τ₁ d₂ τ₂ dop a b hd hinst => exact dead_divOvf hd hinst h hx
   · next d τ eop args hd hinst => exact dead_evm hd hinst h hx
   · next d τ ws hd hinst => exact dead_keccakWords hd hinst h hx
   · next d τ ty g hd hinst => exact dead_constRef hd hinst h

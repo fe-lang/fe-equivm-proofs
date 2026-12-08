@@ -406,7 +406,8 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 
 /- Dead pure scalar statements: arithmetic, an EVM division, a comparison, `is_zero`, `not`, `neg`,
    `ctz`, a `bitcast` of an immediate (the corpus's `bitcast 0.i1 i256`), a `trunc_nuw` (which can be
-   `ub`: the input's `ub` excuses the output), `select`, `black_box`, an overflow operation. -/
+   `ub`: the input's `ub` excuses the output), `select`, `black_box`, an overflow operation, an overflowing
+   division (`evm_udivo`, `evm_sdivo`, by a variable too: the flag says zero, the quotient is `0`). -/
 #guard accepts [] (scalarPre "v2.i256 = add v0 v1;") scalarPost
 #guard accepts [] (scalarPre "v2.i256 = evm_udiv v0 1.i256;") scalarPost
 #guard accepts [] (scalarPre "v2.i256 = shl v0 v1;") scalarPost
@@ -422,6 +423,8 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard accepts [] (scalarPre "v2.i1 = lt v0 v1;\n        v3.i256 = select v2 v0 v1;") scalarPost
 #guard accepts [] (scalarPre "v2.i256 = black_box v0;") scalarPost
 #guard accepts [] (scalarPre "v2.i256, v3.i1 = uaddo v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i256, v3.i1 = evm_udivo v0 v1;") scalarPost
+#guard accepts [] (scalarPre "v2.i8, v3.i1 = evm_sdivo v8 v8;") scalarPost
 #guard accepts [] (scalarPre "v2.i8 = add v8 v8;") scalarPost
 
 /- Rejected: a generic division is stuck in H; operands of two widths, or a result declared at
@@ -435,6 +438,8 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard rejects "a comparison whose operands" [] (scalarPre "v2.i256 = lt v0 v1;") scalarPost
 #guard rejects "a unary operation" [] (scalarPre "v2.i8 = not v0;") scalarPost
 #guard rejects "a cast of an operand" [] (scalarPre "v2.i8 = zext v8 i256;") scalarPost
+#guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i256, v3.i1 = evm_udivo v0 v8;") scalarPost
+#guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i8, v3.i1 = evm_udivo v0 v1;") scalarPost
 
 /-! ## EVM reads (`s3/adce2`)
 
