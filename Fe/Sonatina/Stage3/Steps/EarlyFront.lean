@@ -142,10 +142,10 @@ def checkConstData (h : H.Object) (c : Head.Slot DChanged) : Bool :=
     | .step c => ConstData.check (c.before h) h && c.globalsOk h
     | .unread _ => false
 
-/-- Under the conditions of the frame, given that the code reads the globals of the object after the pass (`GlobalsReadBoth h rc ic`:
-    `ConstData.check_sound` reads the embedded blobs through it) and that the runtime bytes fit a word (`rc.size < 2 ^ 256`:
-    the zero fill reads zeros past the code's end, an address of a blob does not wrap); the empty step needs neither. -/
-theorem checkConstData_sound (rc ic : ByteArray) (hrc : rc.size < 2 ^ 256) {h : H.Object} {c : Head.Slot DChanged}
+/-- Under the conditions of the frame (`QR rc` bounds the runtime's code below `2 ^ 256` bytes: the zero fill reads zeros past
+    the code's end), given that the code reads the globals of the object after the pass (`GlobalsReadBoth h rc ic`:
+    `ConstData.check_sound` reads the embedded blobs through it); the empty step needs no condition. -/
+theorem checkConstData_sound (rc ic : ByteArray) {h : H.Object} {c : Head.Slot DChanged}
     (hc : checkConstData h c = true) (hg : GlobalsReadBoth h rc ic) :
     ObjRefinesQ rc ic (c.apply DChanged.before h) h := by
   unfold checkConstData at hc
@@ -154,7 +154,7 @@ theorem checkConstData_sound (rc ic : ByteArray) (hrc : rc.size < 2 ^ 256) {h : 
   · cases c with
     | step c =>
       simp only [Bool.and_eq_true] at hn
-      exact (ConstData.check_sound hn.1 hg hrc).mono (fun I hI => hI.2) (fun I hI => hI.2.2)
+      exact (ConstData.check_sound hn.1 hg).mono (fun I hI => hI.2) (fun I hI => hI.2.2)
     | unread _ => cases hn
 
 theorem checkConstData_globalsRead {h : H.Object} {c : Head.Slot DChanged} {rc ic : ByteArray} (hc : checkConstData h c = true)
@@ -340,9 +340,9 @@ theorem checkWith_globalsRead
   obtain ⟨⟨⟨⟨⟨⟨⟨h8, h7⟩, h6⟩, h5⟩, h4⟩, h3⟩, h2⟩, h1⟩ := hc
   exact Group.check_globalsRead h1 (hg2 h2 (hg3 h3 (hg4 h4 (hg5 h5 (hg6 h6 (hg7 h7 (hg8 h8 hr)))))))
 
-theorem check_sound (rc ic : ByteArray) (hrc : rc.size < 2 ^ 256) {f : Rec} {h : H.Object} (hc : check f h = true)
+theorem check_sound (rc ic : ByteArray) {f : Rec} {h : H.Object} (hc : check f h = true)
     (hg : GlobalsReadBoth h rc ic) : ObjRefinesQ rc ic (f.before h) h :=
-  checkWith_sound rc ic (checkConstData_sound rc ic hrc) checkObjectCombine_sound checkObjOutParam_sound checkObjByvalAbi_sound
+  checkWith_sound rc ic (checkConstData_sound rc ic) checkObjectCombine_sound checkObjOutParam_sound checkObjByvalAbi_sound
     checkObjAbiElide_sound checkObjLoadStore_sound checkObjLower_sound checkObjectCombine_globalsRead checkObjOutParam_globalsRead
     checkObjByvalAbi_globalsRead checkObjAbiElide_globalsRead checkObjLoadStore_globalsRead checkObjLower_globalsRead hc hg
 

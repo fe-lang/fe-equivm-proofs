@@ -120,7 +120,7 @@ import Fe.Sonatina.Link2.S1FeConstant
 `StepKind.proved_sound`, each step kind's `…_stepSound`, the known-bits invariant `kb_reaches`
 and `kb_point`, and the handover semantics' `runH_sound`, `runRuntime_sound`,
 `runDeploy_sound`, `message_eq_core`, `createWith_eq_core`, and its composition with the real feed's
-refinement, `Fe.EVM.RefinesOnFut.toH`, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Slice 1's
+refinement, `Fe.EVM.RefinesDeployFut.toH`; Stage 3 Slice 1's
 `place_lower_sound`, `place_sidecar_sound` and `slice1_sound`, with the deployed code
 `slice1_deploy_runtime` and `slice1_deploy_code` (which take `Check.checkSpills`, so cover sidecars with memory
 spills), the spill route's links, S-1 `spilled_run_execSp` (the instrumented run is an `ExecSp` run), S-2 `validate_execSp`
@@ -158,7 +158,8 @@ steps, the plug-in shape of `obj_lower`'s checker `checkObjLowerOf_sound`, and o
 it), `slice3f_sound`, `slice3f_deploy_code` and `slice3f_globalsRead` (instantiated for StorageOther, the one `-O0` sidecar whose
 every pass is empty, and, with `obj_lower` checked by `ObjLower.checkUpdate` in the frame, FeConstant, FeERC20 and WETH9, and, with `obj_byval_abi` checked by `ObjByval.checkUpdate`, MultiToken, and, with `const_data` checked by `ConstData.check`, FieldProj:
 `refines_bin_ir`, `deploy_code_bin_ir`, `globalsRead_ir`, the bytes the compiler wrote to the object the module of its `ir`
-denotes (and `refines_bin_ir_unoptimized`: against the module of `ir_unoptimized`, by `slice3g_sound` with the module optimizer's record in which nothing changed, since it is `ir` at `-O0`: `Select.moduleOfUnoptimized_eq`, `ModOpt.check_of_eq`), and the same three at `-O1` for FeERC20 and WETH9 as corpus v21 builds them (`O1Examples`), where `ir` is the module optimizer's output; `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and Slice 3g's `ModOpt.passOk_sound`, `ModOpt.checkFrom_sound`, `ModOpt.check_sound`, `ModOpt.check_globalsRead`, `ModOpt.check_of_eq` and `ModOpt.check_of_unoptimized` (the module optimizer's record takes the module `ir_unoptimized` to `ir`), `slice3g_sound`, `slice3g_deploy_code` and `slice3g_globalsRead`, and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
+denotes (and `refines_bin_ir_unoptimized`: against the module of `ir_unoptimized`, by `slice3g_sound` with the module optimizer's record in which nothing changed, since it is `ir` at `-O0`: `Select.moduleOfUnoptimized_eq`, `ModOpt.check_of_eq`), and the same three at `-O1` for FeERC20 and WETH9 as corpus v21 builds them (`O1Examples`), where `ir` is the module optimizer's output; `Early.Front.checkObjLower_sound` is `checkObjLowerOf_sound` at `ObjLower.checkUpdate_sound`), and Slice 3g's `ModOpt.passOk_sound`, `ModOpt.checkFrom_sound`, `ModOpt.check_sound`, `ModOpt.check_globalsRead`, `ModOpt.check_of_eq` and `ModOpt.check_of_unoptimized` (the module optimizer's record takes the module `ir_unoptimized` to `ir`), `slice3g_sound`, `slice3g_runtime_exact` (on exactly the runtime bytes, through `Fe.Sonatina.H.RefinesOnH.exact`),
+`slice3g_deploy_code` and `slice3g_globalsRead`, and the pruning step's `Prune.checkUpdate_sound` (with `Prune.addFuncs_refines`), and the
 instances `refines_bin_early`, `deploy_code_bin_early` and `globalsRead_early` for FeConstant, FeERC20, WETH9
 and Identity (the bytes to the IR just after `evm_legalize`); Stage 3's `embedsGlobals_read` and its parts `globalsRead_of_embeds`,
 `embedsGlobalsAt_read` and `globalsRead_window` (and, from `placeCheck`, which has `embedsGlobals`,
@@ -294,7 +295,7 @@ open Lean
     "globalsRead_before", "slice3a_globalsRead", "slice3b_sound", "slice3b_deploy_code",
     "slice3b_globalsRead", "slice3c_sound", "slice3c_deploy_code", "slice3c_globalsRead", "slice3d_sound", "slice3d_deploy_code",
     "slice3d_globalsRead", "slice3e_sound", "slice3e_deploy_code", "slice3e_globalsRead", "slice3f_sound", "slice3f_deploy_code", "slice3f_globalsRead",
-    "slice3g_sound", "slice3g_deploy_code", "slice3g_globalsRead",
+    "slice3g_sound", "slice3g_runtime_exact", "slice3g_deploy_code", "slice3g_globalsRead",
     "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
     "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
     "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
@@ -316,7 +317,7 @@ open Lean
         || last.startsWith "fe" && (has "Refines" || has "Keeps" || has "Solvent")
         || has "conserves")
       || (`Fe.Sonatina).isPrefixOf n && (machine.contains last || last.endsWith "_stepSound")
-      || [``Fe.EVM.RefinesOnFut.toH, ``Fe.EVM.RefinesDeployFut.toH,
+      || [``Fe.EVM.RefinesDeployFut.toH, ``Fe.Sonatina.H.RefinesOnH.exact,
           ``Fe.Sonatina.H.RefinesOnH.toFe, ``Fe.Sonatina.H.RefinesDeployH.toFe,
           ``Fe.Link2.FeConstant.deploy_hrefines_fe, ``Fe.Link2.FeConstant.deploy_refines_fe,
           ``Fe.Link2.checkFn_sound, ``Fe.Link2.FeScalarStore.arm0_sim, ``Fe.Link2.FeScalarStore.arm1_sim,

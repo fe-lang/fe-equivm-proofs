@@ -299,18 +299,17 @@ theorem ObjRefinesIf.trans {Qr Qi : ExecutionEnv → Prop} {h₁ h₂ h₃ : Obj
   exact ⟨o₁, h₁, e₁.trans e₂⟩
 
 /-- The bytes refine `h'` on calls of `code` (§7.4), and `h` refines `h'` on the calls `Qr` holds of: the bytes refine `h`, when
-    every admitted call of `code` (a call of `RefinesOnH` has no immutable tail, so its code is `code`) satisfies `Qr`. -/
+    every admitted call of a code that starts with `code` and is shorter than `2 ^ 256` bytes (the calls of `RefinesOnH`)
+    satisfies `Qr`. -/
 theorem RefinesOnH.of_refinesIf {p : Profile} {code : ByteArray} {h h' : Object}
     {admits : ExecutionEnv → Prop} {Qr Qi : ExecutionEnv → Prop}
-    (hb : RefinesOnH p code h' admits) (hq : ∀ I, I.code = code → admits I → Qr I) (r : ObjRefinesIf Qr Qi h h') :
+    (hb : RefinesOnH p code h' admits)
+    (hq : ∀ I tail, I.code = code ++ tail → I.code.size < 2 ^ 256 → admits I → Qr I) (r : ObjRefinesIf Qr Qi h h') :
     RefinesOnH p code h admits := by
-  intro σ σ₀ g A I tail hc ht ho ha
-  have hcode : I.code = code := by
-    obtain rfl : tail = ByteArray.empty := ByteArray.ext (Array.eq_empty_of_size_eq_zero ht)
-    rw [hc, ByteArray.append_empty]
-  rcases hb σ σ₀ g A I tail hc ht ho ha with hx | ⟨feed, hreal, out, hout, hcase⟩
+  intro σ σ₀ g A I tail hc hs ho ha
+  rcases hb σ σ₀ g A I tail hc hs ho ha with hx | ⟨feed, hreal, out, hout, hcase⟩
   · exact .inl hx
-  · obtain ⟨out₀, h₀, e⟩ := r.1 I _ out (hq I hcode ha) hout
+  · obtain ⟨out₀, h₀, e⟩ := r.1 I _ out (hq I tail hc hs ha) hout
     exact .inr ⟨feed, hreal, out₀, h₀, e.agrees hcase⟩
 
 /-- The creation bytes refine `h'` on deployments (§7.4), and `h` refines `h'` on the calls `Qi` holds of: the bytes refine `h`,
@@ -347,16 +346,19 @@ theorem ObjRefinesIf.deploy_excuse {Qr Qi : ExecutionEnv → Prop} {h h' : Objec
 /-! ## The conditions of the frame
 
 Every step of the frame (`Stage3/Steps`) refines under the one pair of conditions the bytes' theorem hands over
-(`RefinesOnH.of_refinesIf`, `RefinesDeployH.of_refinesIf`): in a call of the runtime bytes `rc` whose calldata fits
-(`QR rc`), and in a call of the creation bytes `ic` followed by arguments whose calldata and code fit (`QI ic`: the arguments
-are unbounded otherwise).  A step that holds unconditionally is lifted by `ObjRefines.toIf`; a step that needs the bound on the
+(`RefinesOnH.of_refinesIf`, `RefinesDeployH.of_refinesIf`): in a call of the runtime bytes `rc` followed by any bytes (the
+immutable fields a constructor appends), whose calldata fits and whose code is shorter than `2 ^ 256` bytes (`QR rc`), and in
+a call of the creation bytes `ic` followed by arguments whose calldata and code fit (`QI ic`: the arguments are unbounded
+otherwise).  A step that holds unconditionally is lifted by `ObjRefines.toIf`; a step that needs the bound on the
 calldata (`known_bits_simplify`'s `and` masks of a length), the bound on the code in the constructor (its masks of the
 arguments' length, `codesize` less the creation bytes') or the code itself (`const_data`'s reads of the embedded data) uses the
 condition.  The deployments the frame's theorems speak of are those whose calldata and code fit; the bytes' theorem is for
 those whose calldata fits (`RefinesDeployH.mono`). -/
 
-/-- The calls of the runtime bytes `rc` whose calldata fits. -/
-def QR (rc : ByteArray) (I : ExecutionEnv) : Prop := CalldataFits I ∧ I.code = rc
+/-- The calls of the runtime bytes `rc` followed by any bytes, whose calldata fits and whose code is shorter than `2 ^ 256`
+    bytes. -/
+def QR (rc : ByteArray) (I : ExecutionEnv) : Prop :=
+  CalldataFits I ∧ (∃ tail, I.code = rc ++ tail) ∧ I.code.size < 2 ^ 256
 
 /-- The calls of the creation bytes `ic` followed by arguments whose calldata and code fit. -/
 def QI (ic : ByteArray) (I : ExecutionEnv) : Prop := CalldataFits I ∧ CodeFits I ∧ ∃ args, I.code = ic ++ args
@@ -368,7 +370,7 @@ abbrev ObjRefinesQ (rc ic : ByteArray) (h h' : Object) : Prop := ObjRefinesIf (Q
     refine `h`. -/
 theorem RefinesOnH.of_frame {p : Profile} {rc : ByteArray} {ic : ByteArray} {h h' : Object}
     (hb : RefinesOnH p rc h' CalldataFits) (r : ObjRefinesQ rc ic h h') : RefinesOnH p rc h CalldataFits :=
-  hb.of_refinesIf (fun _ hc ha => ⟨ha, hc⟩) r
+  hb.of_refinesIf (fun _ tail hc hs ha => ⟨ha, ⟨tail, hc⟩, hs⟩) r
 
 /-- `RefinesDeployH` on fewer calls: those `admits'` holds of, when `admits` holds of each. -/
 theorem RefinesDeployH.mono {p : Profile} {creation : ByteArray} {h : Object} {validArgs : ByteArray → Prop}

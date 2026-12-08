@@ -43,6 +43,28 @@ theorem slice3g_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec
   have hq := ModOpt.check_sound (s.code "runtime") (s.code "init") hmo
   exact ⟨hR.of_frame hq, hD.of_frame hq⟩
 
+/-- `slice3g_sound`'s runtime half on an account whose code is exactly the runtime bytes, with no hypothesis on its size:
+    the byte checker bounds the runtime bytes below `2 ^ 256` bytes (`Check.checkSpills_code_lt`, `RefinesOnH.exact`). -/
+theorem slice3g_runtime_exact {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec}
+    {d : Early.Head.Rec} {f : Early.Front.Rec} {rr ri : Record} {U M : Select.Handover} {mo : ModOpt.Rec}
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
+    (hp : s.placeCheck h' rr ri = true) (he : S13.check h h' = true)
+    (hpre : Pre.check r h = true) (hmem : Mem.check m (r.before h) = true)
+    (hearly : Early.check e (m.before (r.before h)) = true)
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
+    (hsel : Select.check M.module M.initEntry M.runtimeEntry
+      (f.before (d.before (e.before (m.before (r.before h))))) = true)
+    (hmo : ModOpt.check U M mo
+      (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+      (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols = true) :
+    ∀ σ σ₀ g A I, I.code = s.code "runtime" → OwnerExists σ I → CalldataFits I →
+      RefinesForH .P1
+        (Object.ofModule U.module U.initEntry U.runtimeEntry
+          (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+          (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols) σ σ₀ g A I :=
+  (slice3g_sound hv hc hp he hpre hmem hearly hhead hfront hsel hmo).1.exact (Fe.Sonatina.Check.checkSpills_code_lt hc).1
+
 /-- `slice3f_deploy_code` for the object `U` denotes: a deployment by the init bytes that succeeds returns the runtime
     bytes as the code, unless, under the call's real feed, that object's init section has a run that is `ub` or
     `exhausted`. -/
