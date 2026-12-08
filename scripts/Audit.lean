@@ -66,6 +66,7 @@ import Fe.Sonatina.Stage3.Steps.LsKernelB
 import Fe.Sonatina.Stage3.Steps.TrivPhiKernel
 import Fe.Sonatina.Stage3.Steps.CleanupX
 import Fe.Sonatina.Stage3.Steps.BrCanonX
+import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.ScalarCanonKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
@@ -193,7 +194,7 @@ so a site of any size)
 `H.stepTerm_trunc`: a statement or terminator run on a state cut to smaller blocks is `ub` or the cut of the run on the state; `Cfg/PadStep.lean`), BrCanon's (`branch_canonicalize`) `BrCanon.checkFunc_sound`,
 `BrCanon.secCheckUpdate_sound`, `BrCanon.checkUpdate_sound` and GepFold's (`sccp_fold`) `GepFold.checkFunc_sound`,
 `GepFold.secCheckUpdate_sound`, `GepFold.checkUpdate_sound`, with their kernel examples `BrCanon.Kernel.{neEq,neZero,eqOne}_funcSim`,
-`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities of `FoldRules.identityBin`, `trunc (zext y)` and `trunc (sext y)` as aliases of `AliasGen`, then `AdceH` of every statement and phi the output does not name, and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, `licm`'s (`Licm`: the statements it hoists to the end of an existing preheader, as `AddFresh` of the copy, an `AliasGen` hop and `AdceH` of the original, under a rename of the moved ids, `RenameDef.renameFunc_sim`, `LicmHoist.hoistSim`, `AdceH.checkFuncS_sound` with its removable `sym_addr`; `Licm.checkFunc_sound`, `Licm.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Licm.Kernel.add_funcSim`), `loop_strength_reduce`'s (`Lsr`: the output's fresh arithmetic added, `AddFresh.addOkWithB_sound`, then each old address replaced by the loop's new phi or an offset add of it, an `AliasGen` client with the invariant `p = base + c + coeff * iv`: `LsrAlias.loopInv_*`, `LsrAlias.completes_lsr`, `LsrAlias.lsr_sim`, `LsrSpec.affP_sound`, `IntVars.intVars_*`; `Lsr.checkFunc_sound`, `Lsr.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Lsr.Kernel.tested_funcSim`; with the preheaders the pass creates, `LsrP.checkFunc_sound`, `LsrP.checkUpdate_sound`: the preheader split first (`PreheaderSplit`), the init chain read from the preheader's phi as the induction variable, `LsrAlias.init_val`, with the kernel's check of the `-O1` `contract_runtime_root_Ripemd160` of corpus v21, `LsrP.Kernel.tested_funcSim`), `load_store`'s, memory only (`LoadStore`: a load replaced by the value an `mstore` or an `mload` gave it, in its block or, from the facts claimed at the block's entry and checked inductive over the edges (`MemAvail.hintOk`), in the blocks before it, as `AliasGen` aliases, `LsFwd.fwdSim`; those loads removed, `AdceH`; the `memzero`s the statements after them in their block rewrite before memory can be read, and those of no bytes, removed, `LsCover.covSim`; the stores into an `alloca` or `evm_malloc` nothing reads removed, at the injection with private blocks, `LsDeadSim.deadOk_sound`; the dead code and allocations left, `AdceNorm`; `LoadStore.hopV`, `LoadStore.hopInj`, `LoadStore.secCheckUpdate_sound`, `LoadStore.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21 before and after its step, `LoadStore.Kernel.Decoder.objRefines`, of a real `-O1` function whose loads are forwarded across blocks, `LoadStore.Kernel.Wallet.objRefines`, and of three small pairs, `LoadStore.Kernel.Forward.dead_objRefines`), SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
+`BrCanon.Kernel.neZero_objRefines` and `GepFold.Kernel.echo_funcSim`, the folds of `sccp_fold` (`SccpLoad.loadSim`: a static `const.load` rewritten to a `bitcast` of the immediate it reads; `SccpAlias`: the constants, the identities of `FoldRules.identityBin`, `trunc (zext y)` and `trunc (sext y)` as aliases of `AliasGen`, then `AdceH` of every statement and phi the output does not name, and `GepFold`) `SccpAlias.checkFunc_sound`, `SccpAlias.secCheckUpdate_sound`, `SccpAlias.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v20 before and after its step, `SccpAlias.Kernel.tested_funcSim`, `licm`'s (`Licm`: the statements it hoists to the end of an existing preheader, as `AddFresh` of the copy, an `AliasGen` hop and `AdceH` of the original, under a rename of the moved ids, `RenameDef.renameFunc_sim`, `LicmHoist.hoistSim`, `AdceH.checkFuncS_sound` with its removable `sym_addr`; `Licm.checkFunc_sound`, `Licm.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Licm.Kernel.add_funcSim`), `loop_strength_reduce`'s (`Lsr`: the output's fresh arithmetic added, `AddFresh.addOkWithB_sound`, then each old address replaced by the loop's new phi or an offset add of it, an `AliasGen` client with the invariant `p = base + c + coeff * iv`: `LsrAlias.loopInv_*`, `LsrAlias.completes_lsr`, `LsrAlias.lsr_sim`, `LsrSpec.affP_sound`, `IntVars.intVars_*`; `Lsr.checkFunc_sound`, `Lsr.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21, `Lsr.Kernel.tested_funcSim`; with the preheaders the pass creates, `LsrP.checkFunc_sound`, `LsrP.checkUpdate_sound`: the preheader split first (`PreheaderSplit`), the init chain read from the preheader's phi as the induction variable, `LsrAlias.init_val`, with the kernel's check of the `-O1` `contract_runtime_root_Ripemd160` of corpus v21, `LsrP.Kernel.tested_funcSim`), `load_store`'s (`LoadStore`: a storage load replaced by the result of an earlier load of the same kind and slot in its block, as `AliasGen` aliases, `StoFwd.fwdSim`; a load replaced by the value an `mstore` or an `mload` gave it, in its block or, from the facts claimed at the block's entry and checked inductive over the edges (`MemAvail.hintOk`), in the blocks before it, as `AliasGen` aliases, `LsFwd.fwdSim`; those loads removed, `AdceH`; the `memzero`s the statements after them in their block rewrite before memory can be read, and those of no bytes, removed, `LsCover.covSim`; the `evm_sstore`s and `evm_tstore`s a later store of the same kind and slot overwrites in their block before anything may read the slot, removed, `StoDead.deadSim`; the stores into an `alloca` or `evm_malloc` nothing reads removed, at the injection with private blocks, `LsDeadSim.deadOk_sound`; the dead code and allocations left, `AdceNorm`; `LoadStore.hopV`, `LoadStore.hopInj`, `LoadStore.secCheckUpdate_sound`, `LoadStore.checkUpdate_sound`, with the kernel's check of a real `-O1` function of corpus v21 before and after its step, `LoadStore.Kernel.Decoder.objRefines`, of a real `-O1` function whose loads are forwarded across blocks, `LoadStore.Kernel.Wallet.objRefines`, and of three small pairs, `LoadStore.Kernel.Forward.dead_objRefines`), SigOpt's (`dead_arg_elim`, `dead_ret_elim`, `uniform_const_arg`, `forwarded_ret_elim`)
 `SigOpt.secCheck_sound`, `SigOpt.secCheckUpdate_sound`, `SigOpt.checkUpdate_sound`, with their kernel examples `SigOpt.Kernel.e{1,2,3,4,5}_refines`
 and `SigOpt.Kernel.e2_objRefines` (the kernel's check of real `-O1` functions of
 corpus v20 before and after the pass), ConstRef's (`constref_specialize`: the clones are never run and the callers call them) `ConstRef.clone_exec`,
@@ -230,7 +231,11 @@ the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvF
 statements removed, branches to one block collapsed, then `Merge`: `CleanupX.hopsAB_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
 `checkUpdate_sound`); `branch_canonicalize` in general (`BrCanonX`: the normal form of a condition `normCond_spec`, the replaced
 terminators `TermEq.termSim`, `TermEq.termSimV`, `BrCanonX.termOk_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
-`checkUpdate_sound`); the cut after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
+`checkUpdate_sound`); `sccp_prune` in the module optimizer (`BranchPruneX`: a `br_table` on an immediate whose keys are
+immediates made the jump to the target it takes, compared by word as `H.stepTerm` does, `Cfg.BrConstX.step_brTable_imm`,
+`Cfg.BrConstX.brConstX_funcSim`; a branch on the flag of an overflow operation whose operands are constants of one width,
+`ImmFold.stepInst_ovf`, `BranchPruneX.constSimO`, `checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`); the cut
+after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
 `Cfg.trim_funcSimAt` and `Cfg.neverRet_module`, and the step `Trim.secCheckUpdate_sound`,
 `Trim.checkUpdate_sound` and `Trim.checkUpdate_globalsRead`; the composition of two checkers through an inferred
 function (`Cfg/Compose.lean`), `FuncSim.trans_eqWith` and `checkVia_funcSim`, and dead code with block removal built on
@@ -409,6 +414,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.GvnPrune.Kernel.Self.self_funcSim,
           ``Fe.Sonatina.Stage3.Place.LsFwd.fwdSim,
           ``Fe.Sonatina.Stage3.Place.LsCover.covSim,
+          ``Fe.Sonatina.Stage3.Place.StoFwd.fwdSim,
+          ``Fe.Sonatina.Stage3.Place.StoDead.deadSim,
           ``Fe.Sonatina.Stage3.Place.LsDeadSim.deadOk_sound,
           ``Fe.Sonatina.Stage3.Place.LoadStore.hopV,
           ``Fe.Sonatina.Stage3.Place.LoadStore.hopInj,
@@ -767,6 +774,13 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BrCanonX.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.BrCanonX.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.BrCanonX.checkUpdate_sound,
+          ``Fe.Sonatina.Cfg.BrConstX.step_brTable_imm,
+          ``Fe.Sonatina.Cfg.BrConstX.brConstX_funcSim,
+          ``Fe.Sonatina.Stage3.Place.ImmFold.stepInst_ovf,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.constSimO,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkAdce_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkCfgCleanup_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkPostCfgCleanup_sound,
