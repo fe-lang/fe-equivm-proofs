@@ -6,9 +6,9 @@ import Fe.Sonatina.Stage3.Steps.Slice3e
 
 `Early.Front.check` (through `Early.Front.verdicts`, one verdict per pass) on
 
-- the real records of corpus v18 at `-O0`: `obj_lower` is accepted where `ObjLower.checkUpdate` accepts the functions it lists
-  (FeCodeScalar, FeConstant, FeScalarStore, FeERC20, Aborter, WETH9: 22, 7, 23, 49, 13 and 62 functions) and refused with its
-  reason where it does not (`NestedMsgReceiver`, `Store`: an object allocated in the heap); a text with enums (`Response`,
+- the real records of corpus v22 at `-O0`: `obj_lower` is accepted where `ObjLower.checkUpdate` accepts the functions it lists
+  (FeCodeScalar, FeConstant, FeScalarStore, FeERC20, Aborter, WETH9, NestedMsgReceiver: 22, 7, 23, 49, 13, 62 and 9 functions)
+  and refused with its reason where it does not (`Snapshot` in its constructor, `Store`: an object allocated in the heap); a text with enums (`Response`,
   `ZeroOptionC`, `Identity`) is accepted, the checker taking the struct table before the pass from the step's declarations;
   `obj_byval_abi` is accepted where `ObjByval.checkUpdate` accepts the
   functions it lists (`MultiToken`: 8 functions) and refused with its reason where it does not (`Probe`: a fold of an entry
@@ -72,16 +72,18 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
       ("FeERC20", path "FeERC20", [0, 0, 0, 0, 0, 0, 0, 49, 0, 0]),
       ("Aborter", path "Aborter", [0, 0, 0, 0, 0, 0, 0, 13, 0, 0]),
       ("MultiToken", "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json", [0, 0, 0, 0, 8, 0, 0, 23, 0, 0]),
-      ("WETH9", wethPath, [0, 0, 0, 0, 0, 0, 0, 62, 0, 0])] do
+      ("WETH9", wethPath, [0, 0, 0, 0, 0, 0, 0, 62, 0, 0]),
+      -- corpus v22 puts its one object on the stack (in v21 it was refused below, allocated in the heap)
+      ("NestedMsgReceiver", "Fe/Sonatina/Stage3/Place/Tests/NestedMsgReceiver.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 9, 0, 0])] do
     let (f, h) ← loadFront file
     unless listed f == counts do fail s!"{n}: the functions the passes list: {listed f}"
     unless Early.Front.check f h && (Early.Front.why f h).isNone && refusals f h == [] do
       fail s!"{n}: refused by {refusals f h}: {repr (Early.Front.why f h)}"
   -- refused by `obj_lower` alone, with the checker's reason: an object allocated in the heap (`Store` also changed the
-  -- declarations, which the checker takes from the step)
+  -- declarations, which the checker takes from the step; `Snapshot`'s object is in its constructor)
   for (n, file, counts, sec, sub) in [
-      ("NestedMsgReceiver", "Fe/Sonatina/Stage3/Place/Tests/NestedMsgReceiver.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 9, 0, 0],
-        "runtime", "an object allocated in the heap"),
+      ("Snapshot", "Fe/Sonatina/Stage3/Place/Tests/Snapshot.O0.sidecar.json", [0, 1, 0, 0, 5, 0, 0, 20, 1, 0],
+        "init", "an object allocated in the heap"),
       ("Store", "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 22, 0, 1], "runtime",
         "an object allocated in the heap")] do
     let (f, h) ← loadFront file
