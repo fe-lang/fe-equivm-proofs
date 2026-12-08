@@ -1,0 +1,257 @@
+import Fe.Sonatina.Stage3.Steps.BranchPrune
+import Fe.Sonatina.Stage3.Steps.Cae
+import Fe.Sonatina.Stage3.Steps.RangeRel
+
+/-!
+# The claims of CAE decide a branch (`range_branch_simplify`)
+
+The second way `BranchPrune.checkFuncR` justifies the conditions `BranchPrune.decideOf` reads off a pair, where the integer claims of
+the `.int` transfer do not: the claims of `checked_arith_elim` (`Cae.ClaimsAt`: the integer claims of the transfer with the `zext` rule
+`Cae.zextT`, seeded by the compiler's record, the claims about the words, and the claims about the words with the `zext` rule), the
+guards of the dominating blocks, the definitions of the pure statements and the declared types, carried by `Cae.claimsClient`.  An
+entry `v ↦ t` (`WfZ`) is
+
+- a comparison or `is_zero` that the intervals of its operands' words decide (`Cae.ivAt`: the claims and the definitions, `Cae.bnd`),
+  an unsigned comparison, `eq` or `ne` (`Iv.decideU`);
+- a comparison of a value with itself plus an immediate where these claims exclude the wrap (`RangeRel.decidedRel`);
+- a comparison of a value with itself (`selfOf`);
+- or the flag of a checked statement that `Cae.flagFalse` says is false (`Cae.FlagAt`), `t = 0.i1`.
+
+`t` is the value.  A call completes no entry, and the claims cross a call as CAE's do: nothing reads a parameter's attributes or a
+callee's effects.
+-/
+
+namespace Fe.Sonatina.Stage3.Place.BranchPrune
+
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH Fe.Sonatina.Cfg.RangeH
+open Fe.Sonatina.Stage3.Place.ImmFold (mapFunc)
+open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef same_stmt mem_of_idx completes_of_idx)
+open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem)
+open Fe.Sonatina.Stage3.Place.RangeRel (decidedRel decidedRel_sound decidedRel_dsts decidedRel_ne_call)
+open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint)
+open Fe.Sonatina.Stage3.Place.Gvn (pureSpec)
+open Fe.Sonatina.Stage3.Place.Cae (ClaimsAt ClaimsHid FlagAt GuardPoint zextT wordZT ivAt)
+
+/-! ## The entries -/
+
+/-- The value of the comparison or `is_zero` `v` that the one-result statement `s` makes, decided by the intervals `iv` of its operands'
+    words: an unsigned comparison, `eq` or `ne` (`Iv.decideU`; `is_zero a` is `eq a 0`). -/
+def ivDecided (iv : Operand → Option Iv) (s : HStmt) (v : Nat) : Option Bool :=
+  match s.dsts, s.inst with
+  | [(v', _)], .base (.cmp op a b) => if v' = v then (iv a).bind fun ia => (iv b).bind (Iv.decideU op ia) else none
+  | [(v', _)], .base (.isZero a) => if v' = v then (iv a).bind fun ia => Iv.decideU .eq ia (Iv.point 0) else none
+  | _, _ => none
+
+theorem ivDecided_spec {iv : Operand → Option Iv} {s : HStmt} {v : Nat} {bb : Bool} (h : ivDecided iv s v = some bb) :
+    ∃ ty, s.dsts = [(v, ty)] ∧
+      ((∃ op a b ia ib, s.inst = .base (.cmp op a b) ∧ iv a = some ia ∧ iv b = some ib ∧ Iv.decideU op ia ib = some bb) ∨
+        ∃ a ia, s.inst = .base (.isZero a) ∧ iv a = some ia ∧ Iv.decideU .eq ia (Iv.point 0) = some bb) := by
+  rcases s with ⟨ds, i⟩
+  unfold ivDecided at h
+  simp only at h ⊢
+  split at h
+  · rename_i v' ty op a b
+    split at h
+    · rename_i hv
+      subst hv
+      obtain ⟨ia, hia, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨ib, hib, h⟩ := Option.bind_eq_some_iff.mp h
+      exact ⟨ty, rfl, .inl ⟨op, a, b, ia, ib, rfl, hia, hib, h⟩⟩
+    · cases h
+  · rename_i v' ty a
+    split at h
+    · rename_i hv
+      subst hv
+      obtain ⟨ia, hia, h⟩ := Option.bind_eq_some_iff.mp h
+      exact ⟨ty, rfl, .inr ⟨a, ia, rfl, hia, h⟩⟩
+    · cases h
+  · cases h
+
+/-- The comparisons `Iv.decideU` decides do not read the width. -/
+theorem decideU_eval {op : CmpOp} {a b : Iv} {t : Bool} (h : Iv.decideU op a b = some t) (n x y : Nat) :
+    op.eval n x y = op.eval 256 x y := by
+  cases op <;> first | rfl | simp [Iv.decideU] at h
+
+/-- A statement whose operands' intervals decide it gives that value, at a point where the claims of CAE, the definitions and the
+    declared types hold. -/
+theorem ivDecided_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {R RW RZ : Hint} {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} {v : Nat} {bb : Bool}
+    (hF : ClaimsAt (zextT f) f R RW RZ blk k e st) (hd : DefPoint (pureSpec c) f b k e st) (hT : EnvFits c.structs f e)
+    (hdec : ivDecided (ivAt f (zextT f) R RW (wordZT f) RZ blk k) s v = some bb) (h : HStep c I e st s (.ok vals st')) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  obtain ⟨ty, hsd, hc⟩ := ivDecided_spec hdec
+  refine ⟨ty, hsd, ?_⟩
+  have hsat {o : Operand} (ho : o ∈ s.inst.args) {X : H.Val} (hX : H.evalOp e o = some X) {i : Iv}
+      (hi : ivAt f (zextT f) R RW (wordZT f) RZ blk k o = some i) : i.Sat (st.word X) :=
+    Cae.ivAt_sat hP hb hr hF.1 hF.2.1 hF.2.2 hd hT (MemLeg.ops_domAt hP hb hr hs o ho) hX hi
+  rcases hc with ⟨op, a, b', ia, ib, hsi, hia, hib, hdu⟩ | ⟨a, ia, hsi, hia, hdu⟩
+  · have hi := Gvn.stepInst_of_hstep (by rw [hsi]; rfl) h
+    rw [hsi] at hi
+    obtain ⟨X, Y, hX, hY, rfl⟩ := RangeH.stepInst_cmp hi
+    have hxs := hsat (by rw [hsi]; simp [H.HInst.args, H.HInst.skel, Inst.args]) hX hia
+    have hys := hsat (by rw [hsi]; simp [H.HInst.args, H.HInst.skel, Inst.args]) hY hib
+    rw [decideU_eval hdu, Iv.decideU_sound hxs hys hdu]
+  · have hi := Gvn.stepInst_of_hstep (by rw [hsi]; rfl) h
+    rw [hsi] at hi
+    obtain ⟨X, hX, rfl⟩ := RangeH.stepInst_isZero hi
+    have hxs := hsat (by rw [hsi]; simp [H.HInst.args, H.HInst.skel, Inst.args]) hX hia
+    have hz : (st.word X == 0) = bb := Iv.decideU_sound hxs Iv.sat_point hdu
+    rw [hz]
+
+/-- `selfOf` as the value of the comparison `v`. -/
+def selfDecided (s : HStmt) (v : Nat) : Option Bool :=
+  (selfOf s).bind fun (v', _, n) => if v' = v then some (n == 1) else none
+
+theorem selfDecided_spec {s : HStmt} {v : Nat} {bb : Bool} (h : selfDecided s v = some bb) :
+    ∃ ty op x, s.dsts = [(v, ty)] ∧ s.inst = .base (.cmp op (.var x) (.var x)) ∧ bb = selfCmp op := by
+  obtain ⟨⟨v', w, n⟩, hso, h⟩ := Option.bind_eq_some_iff.mp h
+  simp only at h
+  split at h
+  · rename_i hv
+    subst hv
+    obtain ⟨ty, hsd⟩ := selfOf_dsts hso
+    obtain ⟨op, x, hsi, -, rfl⟩ := selfOf_inst hso
+    obtain rfl := Option.some.inj h
+    exact ⟨ty, op, x, hsd, hsi, by cases selfCmp op <;> rfl⟩
+  · cases h
+
+/-- A comparison of a value with itself gives the value `selfCmp` says. -/
+theorem selfDecided_sound {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
+    {v : Nat} {bb : Bool} (hdec : selfDecided s v = some bb) (h : HStep c I e st s (.ok vals st')) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  obtain ⟨ty, op, x, hsd, hsi, rfl⟩ := selfDecided_spec hdec
+  refine ⟨ty, hsd, ?_⟩
+  have hi := Gvn.stepInst_of_hstep (by rw [hsi]; rfl) h
+  rw [hsi] at hi
+  obtain ⟨X, Y, hX, hY, rfl⟩ := RangeH.stepInst_cmp hi
+  rw [hX] at hY
+  obtain rfl := Option.some.inj hY
+  rw [cmpEval_self]
+
+/-- The value of the comparison `v` that statement `s` (statement `k` of `blk`) makes, decided at the claims of CAE `R`, `RW`, `RZ`: by
+    the intervals of its operands' words (`ivDecided`, `Cae.ivAt`), by one operand the other plus an immediate where the claims exclude
+    the wrap (`RangeRel.decidedRel`), or a value against itself (`selfDecided`). -/
+def decidedZ (f : HFunc) (R RW RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) : Option Bool :=
+  ((ivDecided (ivAt f (zextT f) R RW (wordZT f) RZ blk k) s v).or
+    (decidedRel f (factsTakeT (zextT f) R blk k) (factsTakeW RW blk k) s v)).or (selfDecided s v)
+
+theorem decidedZ_cases {f : HFunc} {R RW RZ : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
+    (h : decidedZ f R RW RZ blk k s v = some bb) :
+    ivDecided (ivAt f (zextT f) R RW (wordZT f) RZ blk k) s v = some bb ∨
+      decidedRel f (factsTakeT (zextT f) R blk k) (factsTakeW RW blk k) s v = some bb ∨ selfDecided s v = some bb := by
+  unfold decidedZ at h
+  cases hi : ivDecided (ivAt f (zextT f) R RW (wordZT f) RZ blk k) s v with
+  | some b => rw [hi, Option.some_or, Option.some_or] at h; exact .inl h
+  | none =>
+    rw [hi, Option.none_or] at h
+    cases hr : decidedRel f (factsTakeT (zextT f) R blk k) (factsTakeW RW blk k) s v with
+    | some b => rw [hr, Option.some_or] at h; exact .inr (.inl h)
+    | none => rw [hr, Option.none_or] at h; exact .inr (.inr h)
+
+/-- A statement `decidedZ` decides makes a comparison or an `is_zero`, of one result `v`. -/
+theorem decidedZ_spec {f : HFunc} {R RW RZ : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {bb : Bool}
+    (h : decidedZ f R RW RZ blk k s v = some bb) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ ((∃ op a b, s.inst = .base (.cmp op a b)) ∨ ∃ a, s.inst = .base (.isZero a)) := by
+  rcases decidedZ_cases h with h | h | h
+  · obtain ⟨ty, hsd, ⟨op, a, b, -, -, hsi, -⟩ | ⟨a, -, hsi, -⟩⟩ := ivDecided_spec h
+    · exact ⟨ty, hsd, .inl ⟨op, a, b, hsi⟩⟩
+    · exact ⟨ty, hsd, .inr ⟨a, hsi⟩⟩
+  · obtain ⟨ty, op, p, q, hsd, hsi, -⟩ := decidedRel_dsts h
+    exact ⟨ty, hsd, .inl ⟨op, _, _, hsi⟩⟩
+  · obtain ⟨ty, op, x, hsd, hsi, -⟩ := selfDecided_spec h
+    exact ⟨ty, hsd, .inl ⟨op, _, _, hsi⟩⟩
+
+/-- A statement `decidedZ` decides gives that value, at a point where the claims of CAE, the definitions, the fit of the environment
+    and the declared types hold. -/
+theorem decidedZ_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {R RW RZ : Hint} {b k : Nat}
+    {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} {v : Nat} {bb : Bool}
+    (hF : ClaimsAt (zextT f) f R RW RZ blk k e st) (hd : DefPoint (pureSpec c) f b k e st) (hE : BoundFit e)
+    (hT : EnvFits c.structs f e) (hdec : decidedZ f R RW RZ blk k s v = some bb) (h : HStep c I e st s (.ok vals st')) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  rcases decidedZ_cases hdec with hdec | hdec | hdec
+  · exact ivDecided_sound hP hb hr hs hF hd hT hdec h
+  · exact decidedRel_sound hP hb hr hs hd hF.1 hF.2.1 hE hdec h
+  · exact selfDecided_sound hdec h
+
+/-- An entry `v ↦ t` of `L` at the claims of CAE `R`, `RW`, `RZ`: the statement of `f` that defines `v` makes a comparison `decidedZ`
+    decides, and `t` is its value; or `v` is the flag of a checked statement that `Cae.flagFalse` says is false, and `t` is `0.i1`
+    (`Cae.FlagAt`). -/
+def WfZ (f : HFunc) (R RW RZ : Hint) (L : List (Nat × Operand)) : Prop :=
+  ∀ v t, L.lookup v = some t → (∃ b k blk s bb, f.block? b = some blk ∧ blk.body[k]? = some s ∧
+    decidedZ f R RW RZ blk k s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)) ∨ FlagAt f (zextT f) R RW RZ v t
+
+/-- `WfZ` as a check.  Only the statement that defines the value is tried, as in `wfRB`; a flag is checked by `Cae.flagsB`. -/
+def wfZB (f : HFunc) (R RW RZ : Hint) (L : List (Nat × Operand)) : Bool :=
+  L.all fun p => (f.blocks.any fun b => b.body.zipIdx.any fun q => q.1.dsts.map (·.1) == [p.1] &&
+    match decidedZ f R RW RZ b q.2 q.1 p.1 with
+    | some bb => p.2 == .imm 1 (if bb then 1 else 0)
+    | none => false) || Cae.flagsB f (zextT f) R RW RZ [p]
+
+theorem wfZ_of_wfZB {f : HFunc} {R RW RZ : Hint} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : wfZB f R RW RZ L = true) : WfZ f R RW RZ L := by
+  intro v t hl
+  rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)) with he | he
+  · left
+    obtain ⟨b, hbm, he⟩ := List.any_eq_true.mp he
+    obtain ⟨⟨s, k⟩, hsk, he⟩ := List.any_eq_true.mp he
+    simp only [Bool.and_eq_true] at he
+    obtain ⟨-, he⟩ := he
+    have hs : b.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
+    cases hd : decidedZ f R RW RZ b k s v with
+    | none => simp [hd] at he
+    | some bb =>
+      simp only [hd, beq_iff_eq] at he
+      exact ⟨b.id, k, b, s, bb, hblock?_of_mem hP hbm, hs, hd, he⟩
+  · exact .inr (Cae.flagsB_sound hP he v t (by simp [List.lookup]))
+
+/-- What `AliasGen` needs of an entry: `v` is a result of its statement. -/
+theorem WfZ.locatedDef {f : HFunc} {R RW RZ : Hint} {L : List (Nat × Operand)} (hW : WfZ f R RW RZ L) : LocatedDef f L :=
+  fun v t hl => by
+  rcases hW v t hl with ⟨b, k, blk, s, bb, hb, hs, hd, rfl⟩ | ⟨b, k, blk, s, p, hb, hs, ⟨v', ty, hsd⟩, -, -, rfl⟩
+  · obtain ⟨ty, hty, -⟩ := decidedZ_spec hd
+    exact ⟨b, k, blk, s, hb, hs, by simp [hty], fun x hx => by cases hx⟩
+  · exact ⟨b, k, blk, s, hb, hs, by simp [hsd], fun x hx => by cases hx⟩
+
+/-! ## The run -/
+
+section sim
+
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {R RW RZ : Hint} {L : List (Nat × Operand)}
+
+/-- The entries are completed by the statements that define them: a comparison gives the value `decidedZ` says, a checked statement
+    the flag `0`; a call defines none of them. -/
+theorem zHid (hP : hPre f = true) (hW : WfZ f R RW RZ L) : ClaimsHid f (zextT f) R RW RZ L c I where
+  step hb hr hs hF hG hE hd hT hst hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun v t hl j hj => by
+    rcases hW v t hl with ⟨ba, ka, bk, sv, bb, hbl, hsv, hdec, rfl⟩ | hfl
+    · obtain ⟨ty, hty, -⟩ := decidedZ_spec hdec
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
+      obtain ⟨-, -, rfl⟩ := decidedZ_sound hP hb hr hs hF hd hE hT hdec hst
+      obtain rfl : j = 0 := by
+        rw [hty] at hj
+        cases j with
+        | zero => rfl
+        | succ j => simp at hj
+      exact ⟨.int 1 (if bb then 1 else 0), rfl, rfl⟩
+    · refine Cae.flag_hid (L := [(v, t)]) hP (fun o t' hl' => ?_) hb hr hs hF hG hd hT hst v t (by simp [List.lookup]) j hj
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp (Steps.mem_of_lookup hl'))
+      exact hfl
+  call hb hr hs hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun v t hl _ hj => by
+    rcases hW v t hl with ⟨ba, ka, bk, sv, bb, hbl, hsv, hdec, -⟩ | ⟨b₀, k₀, blk₀, s₀, p, hb₀, hs₀, ⟨v', ty, hsd⟩, hp, -⟩
+    · obtain ⟨ty, hty, hc⟩ := decidedZ_spec hdec
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
+      rcases hc with ⟨op, a, b, hc⟩ | ⟨a, hc⟩ <;> rw [hsi] at hc <;> cases hc
+    · exact (Cae.checked_not_call hP hb₀ hs₀ (by simp [hsd]) hp hb hs hsi (mem_of_idx hj)).elim
+
+/-- The aliases substituted: the same behaviour at the relation that carries pointer validity, where the claims of CAE are inductive
+    and the calldata fits. -/
+theorem zSim (hP : hPre f = true) (hW : WfZ f R RW RZ L) (hok : hintOkT (zextT f) f R = true) (hokW : hintOkW f RW = true)
+    (hokZ : hintOkT (wordZT f) f RZ = true) (c : H.Ctx) (I : ExecutionEnv) (hcf : CalldataFits I) :
+    FuncSimV c I (mapFunc L f) f :=
+  AliasGen.aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP)
+    (Cae.claimsClient hP (zHid hP hW) hok hokW hokZ hcf (Cae.zextT_sound hcf f))
+
+end sim
+
+end Fe.Sonatina.Stage3.Place.BranchPrune
