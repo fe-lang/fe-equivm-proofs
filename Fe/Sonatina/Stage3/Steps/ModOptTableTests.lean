@@ -23,6 +23,7 @@ are in `ModOptTests.lean`.
 | `gvn` | `gvn_rewrite` | `Gvn` | a second identical `gep` removed |
 | `licm` | `licm` | `LicmP` | a `gep` hoisted into a created preheader |
 | `known_bits_simplify` | `known_bits_simplify` | `KbAlias` | `or x 0` is `x` |
+| `object_load_store` | `object_load_store` | `AdceNorm` | a dead object and its projection removed |
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ModOpt.TableTests
@@ -361,5 +362,20 @@ def licmOut (moved : String) : String :=
     "(v20 block4) (v9 block2)" "v6.i256 = mload v5 i256;"
 
 #eval pair "licm" "licm" gvnDecls licmIn (licmOut "v5.*i256 = gep v0 0.i64 2.i64;") (licmOut "v5.*i256 = gep v0 0.i64 3.i64;")
+
+/-! ## Objects -/
+
+def olsFn (body : String) : String := "
+func private %main(v0.i256) -> i256 {
+    block0:
+        @B@
+        return v3;
+}
+".replace "@B@" body
+
+#eval pair "object_load_store" "object_load_store" "type @p = {i256, i256};\n"
+  (olsFn "v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        v3.i256 = add v0 1.i256;")
+  (olsFn "v3.i256 = add v0 1.i256;")
+  (olsFn "v3.i256 = add v0 2.i256;")
 
 end Fe.Sonatina.Stage3.Place.ModOpt.TableTests
