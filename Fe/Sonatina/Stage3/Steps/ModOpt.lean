@@ -4,6 +4,7 @@ import Fe.Sonatina.Stage3.Steps.CleanupX
 import Fe.Sonatina.Stage3.Steps.BrCanonX
 import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.Hop
+import Fe.Sonatina.Stage3.Steps.ObjLs
 import Fe.Sonatina.Stage3.Steps.InlineSound
 import Fe.Sonatina.Stage3.Steps.Select
 import Fe.Sonatina.Stage3.Steps.Unoptimized
@@ -36,7 +37,7 @@ section pipeline (`Group`), taken as they are, no new proof (DESIGN §5.1, decis
 `aggregate_scalarize`, `branch_canonicalize`, `load_store`, `range_branch_simplify`, `sccp`, `scalar_canonicalize`, `gvn`,
 `licm` and `known_bits_simplify`, the elimination of checked arithmetic (`checked_arith_elim`, `Cae`: a checked operation whose
 flag the checker decides false made its plain operation, under the conditions of the frame), the dead code `object_load_store`
-leaves (`adceAs`: `AdceNorm`), and `jump_thread` and `loop_rotate`
+leaves (`adceAs`: `AdceNorm`), else its forwarded object loads and dead stores (`ObjLs`), and `jump_thread` and `loop_rotate`
 (`Hop.jumpThreadPass`, `Hop.loopRotatePass`: each changed function is a block simulation of the function before,
 `Cfg.Hop.checkFunc`, its threaded branches decided by `HopDecide.hopKb`).  The steps of `cfg_cleanup` (the pass's and `sccp`'s),
 of `branch_canonicalize` and of `sccp_prune` have the section pipeline's checker first and an extended one as the fallback,
@@ -107,7 +108,8 @@ def table : List PassCheck :=
       (fun rc ic {_ _ _} hc => Cae.checkUpdate_soundIf rc ic hc) Cae.whyUpdate],
     Hop.jumpThreadPass,
     Hop.loopRotatePass,
-    .ofSubs "object_load_store" [adceAs "object_load_store"],
+    .ofSubs "object_load_store" [.orElse "object_load_store" (adceAs "object_load_store")
+      (.ofUpdate "object_load_store" ObjLs.checkUpdate ObjLs.checkUpdate_sound (whyBoth ObjLs.whyFunc))],
     Inline.passCheck]
 
 /-- The pass changed nothing. -/
