@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.LsDeadEnv
 /-!
 # What `deadOk` says of the statements (`s3/loops`, `load_store`, hop D2)
 
-`kept_cases`: a statement of the input that is not a dead store is one of three kinds: it names no value of `D` (operands or
+`kept_cases`: a statement of the input that is not a dead store (`mstore` or `obj.store`) is one of three kinds: it names no value of `D` (operands or
 results); it is a root whose result is in `D`, with no operand in `D`; or it is an address statement with a base in `D`, all of
 whose results are in `D`.  `usesOk` and `rootsOk` of `LsDead.deadOk` give this, with the uniqueness of definitions.
 -/
@@ -14,44 +14,15 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 open Fe.Sonatina.Stage3.Place.LsPlan Fe.Sonatina.Stage3.Place.LsDead Fe.Sonatina.Stage3.Place.LsAvail
 open Fe.Sonatina.Stage3.Place.MemLeg
 
-theorem mapM_immVal_imm : ∀ {idxs : List Operand} {vs : List H.Val}, idxs.mapM immVal = some vs →
-    ∀ o ∈ idxs, ∃ b k, o = .imm b k
-  | [], vs, _, o, ho => by cases ho
-  | x :: xs, vs, h, o, ho => by
-    rw [List.mapM_cons] at h
-    cases x with
-    | var y => simp [immVal] at h
-    | imm b k =>
-      rcases List.mem_cons.mp ho with rfl | ho
-      · exact ⟨b, k, rfl⟩
-      · cases hl : xs.mapM immVal with
-        | none => simp [immVal, hl] at h
-        | some ws => exact mapM_immVal_imm hl o ho
-
 /-- The operands of an address statement with no base in `D` name no value of `D`. -/
 theorem addr_ops_nonD {structs : List (String × List Ty)} {D : List Nat} {s : HStmt} {a : AddrStep}
     (ha : addrStep structs s = some a) (hb : a.base ∉ D) : ∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, x ∉ D := by
-  rcases addrStep_spec ha with ⟨-, ⟨b, τ, idxs, d, hinst, rfl, hg⟩ | ⟨op, x, ty, hinst, rfl, hop⟩⟩
-  · intro o ho y hy
-    rw [hinst] at ho
-    simp only [HInst.ops, List.mem_cons] at ho
-    rcases ho with rfl | ho
-    · simp only [Operand.ids, List.mem_singleton] at hy
-      subst hy
-      exact hb
-    · unfold gepImm at hg
-      cases hm : idxs.mapM immVal with
-      | none => simp [hm] at hg
-      | some vs =>
-        obtain ⟨b', k', rfl⟩ := mapM_immVal_imm hm o ho
-        simp [Operand.ids] at hy
-  · intro o ho y hy
-    rw [hinst] at ho
-    simp only [HInst.ops, Inst.args, List.mem_singleton] at ho
-    subst ho
-    simp only [Operand.ids, List.mem_singleton] at hy
+  intro o ho y hy
+  rcases addrStep_ops ha o ho with rfl | ⟨b', k', rfl⟩
+  · simp only [Operand.ids, List.mem_singleton] at hy
     subst hy
     exact hb
+  · simp [Operand.ids] at hy
 
 theorem not_of_any_false {D : List Nat} {os : List Operand} (h : os.any (inD D) = false) :
     ∀ o ∈ os, ∀ x ∈ o.ids, x ∉ D := by
@@ -122,8 +93,8 @@ theorem kept_cases {structs : List (String × List Ty)} {f : HFunc} {D : List Na
     · left
       refine ⟨addr_ops_nonD ha hbase, fun d hd hdD => ?_⟩
       rcases hres d hd hdD with hr | ⟨a', ha', hb'⟩
-      · rcases addrStep_spec ha with ⟨-, ⟨_, _, _, _, hinst, -⟩ | ⟨_, _, _, hinst, -⟩⟩ <;>
-          simp [isRoot, hinst] at hr
+      · rw [addrStep_not_root ha] at hr
+        cases hr
       · rw [ha] at ha'
         obtain rfl := Option.some.inj ha'
         exact hbase hb'
@@ -147,6 +118,18 @@ theorem kept_cases {structs : List (String × List Ty)} {f : HFunc} {D : List Na
           · exact inD_false_ids ha'
           · exact inD_false_ids hv
         | _ => rw [hinst] at huse; exact not_of_any_false (by simpa using huse)
+      | objStore ty a v =>
+        rw [hinst] at huse
+        have hv : inD D v = false := by simpa using huse
+        have ha' : inD D a = false := by
+          unfold isDeadStore at hnd
+          rw [hinst] at hnd
+          simpa using hnd
+        intro o ho
+        simp only [HInst.ops, List.mem_cons, List.mem_nil_iff, or_false] at ho
+        rcases ho with rfl | rfl
+        · exact inD_false_ids ha'
+        · exact inD_false_ids hv
       | _ => rw [hinst] at huse; exact not_of_any_false (by simpa using huse)
     by_cases hdD : ∃ d ∈ s.dsts, d.1 ∈ D
     · obtain ⟨d, hd, hdD'⟩ := hdD

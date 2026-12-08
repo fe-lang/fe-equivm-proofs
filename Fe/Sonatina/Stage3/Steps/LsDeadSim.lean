@@ -90,6 +90,8 @@ theorem storeOk_dsts {structs : List (String × List Ty)} {decls : List (Nat × 
   split at h
   · rename_i a v ty hd hi
     exact hd
+  · rename_i ty a v hd hi
+    exact hd
   · cases h
 
 /-- The removed stores are run by the input, one after the other. -/
@@ -148,8 +150,8 @@ theorem kept_sim (hP : hPre f = true) {blk : HBlock} (hb : f.block? b = some blk
     intro g as hinst
     rcases hcl with hh | ⟨hroot, -⟩ | ⟨ad, hast, -⟩
     · exact hh
-    · rcases isRoot_inst hroot with ⟨ty, h⟩ | ⟨a₀, h⟩ <;> rw [h] at hinst <;> cases hinst
-    · rcases (addrStep_spec hast).2 with ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, h, -⟩ <;> rw [h] at hinst <;> cases hinst
+    · rcases isRoot_inst hroot with ⟨ty, h⟩ | ⟨a₀, h⟩ | ⟨ty, h⟩ <;> rw [h] at hinst <;> cases hinst
+    · exact absurd hinst (addrStep_not_call hast g as)
   rcases S11a.execBody_full h with ⟨vs', st₁', e₁', hs', hbv, hr'⟩ | ⟨x', hs', rfl⟩ |
       ⟨g, as, vs', rs', st₁', e₁', hi, ha, hc, hbv, hr'⟩ | ⟨g, as, vs', x', hi, ha, hc, rfl⟩
   · rcases hcl with ⟨hops, hdD⟩ | ⟨hroot, hops, hyD⟩ | ⟨ad, hast, hbase, hyD⟩

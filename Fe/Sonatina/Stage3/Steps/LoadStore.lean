@@ -114,10 +114,8 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
 /-! ## Soundness of one function -/
 
 theorem fwdWf {c : H.Ctx} {g f' : HFunc} (hP : hPre g = true)
-    (hL : locatedB g (fwdList c.structs g f') = true) : FwdWf c g (availHint c.structs g) (fwdList c.structs g f') :=
-  ⟨locatedB_sound hP hL, fun v o hl => by
-    obtain ⟨b, k, blk, s, hb, hs, hf, -⟩ := fwdOf_mem hP (Steps.mem_of_lookup hl)
-    exact ⟨b, k, blk, s, hb, hs, hf⟩⟩
+    (hL : locatedB g (fwdList c.structs g f') = true) : FwdWf c g [] (availHint c.structs g) (fwdList c.structs g f') :=
+  fwdWf_of hP (locatedB_sound hP hL)
 
 theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) :
@@ -242,15 +240,24 @@ def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
 def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
   secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
 
-theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpdate S' pre = true) :
+/-- A checker `ok` of the pairs of a section that each pass through hops at `Rel.eqSubV` (the output's `st₂ f f'` refines
+    `f`), at the injection with private blocks (`st₃ f f'` refines `st₂ f f'`), and the dead code check (`f'` against
+    `st₃ f f'`): the section with the listed functions put back is refined by `S'`, where each is `S'`'s or a pair `ok` accepts. -/
+theorem secSound {S' : HSection} {pre : List HFunc} (ok : HFunc → HFunc → Bool) (st₂ st₃ : HFunc → HFunc → HFunc)
+    (hn₂ : ∀ f f', (st₂ f f').name = f.name) (hn₃ : ∀ f f', (st₃ f f').name = f.name)
+    (hV : ∀ f f', ok f f' = true → ∀ I, FuncSimV S'.ctx I (st₂ f f') f)
+    (hI : ∀ f f', ok f f' = true → ∀ I, FuncSim (HLang S'.ctx I) (Rel.injW S'.ctx I) (st₃ f f') (st₂ f f'))
+    (hN : ∀ f f', ok f f' = true → AdceNorm.checkFunc S'.module.structs S'.module.globals (st₃ f f') f' = true)
+    (h : pre.all (fun f => match S'.module.func? f.name with
+      | none => false
+      | some f' => decide (f' = f) || ok f f') = true) :
     H.SecRefines (S'.update pre) S' := by
-  let p₂ := pick S' (stage2 S'.module.structs)
-  let p₃ := pick S' (stage3 S'.module.structs)
-  have hn₂ : ∀ f, (p₂ f).name = f.name := pick_name (fun f f' => stage2_name _ f f')
-  have hn₃ : ∀ f, (p₃ f).name = f.name := pick_name (fun f f' => stage3_name _ f f')
+  let p₂ := pick S' st₂
+  let p₃ := pick S' st₃
+  have hn₂' : ∀ f, (p₂ f).name = f.name := pick_name hn₂
+  have hn₃' : ∀ f, (p₃ f).name = f.name := pick_name hn₃
   -- what each listed function gives
-  have key : ∀ f ∈ pre, ∃ f', S'.module.func? f.name = some f' ∧
-      (f' = f ∨ checkFunc S'.module.structs S'.module.globals f f' = true) := fun f hf => by
+  have key : ∀ f ∈ pre, ∃ f', S'.module.func? f.name = some f' ∧ (f' = f ∨ ok f f' = true) := fun f hf => by
     have hok := List.all_eq_true.mp h f hf
     cases hl : S'.module.func? f.name with
     | none => rw [hl] at hok; cases hok
@@ -261,7 +268,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
       · exact .inl (of_decide_eq_true hd)
       · exact .inr hc
   have h₁ : H.SecRefines (S'.update pre) (S'.update (pre.map p₂)) := by
-    have := secV (S' := S') (pre := pre) (p := id) (p' := p₂) (fun _ => rfl) hn₂ (fun f hf I => by
+    have := secV (S' := S') (pre := pre) (p := id) (p' := p₂) (fun _ => rfl) hn₂' (fun f hf I => by
       obtain ⟨f', hl, hc⟩ := key f hf
       simp only [id, p₂, pick, hl]
       rcases hc with rfl | hc
@@ -269,10 +276,10 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
         exact FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) f')
       · split
         · exact FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) f)
-        · exact hopV hc S'.ctx I rfl rfl)
+        · exact hV f f' hc I)
     rwa [List.map_id] at this
   have h₂ : H.SecRefines (S'.update (pre.map p₂)) (S'.update (pre.map p₃)) :=
-    secInj (S' := S') (pre := pre) (p := p₂) (p' := p₃) hn₂ hn₃ (fun f hf I => by
+    secInj (S' := S') (pre := pre) (p := p₂) (p' := p₃) hn₂' hn₃' (fun f hf I => by
       obtain ⟨f', hl, hc⟩ := key f hf
       simp only [p₂, p₃, pick, hl]
       rcases hc with rfl | hc
@@ -280,19 +287,25 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
         exact FuncSim.refl (fundInjW S'.ctx I) f'
       · split
         · exact FuncSim.refl (fundInjW S'.ctx I) f
-        · exact hopInj hc S'.ctx I rfl)
+        · exact hI f f' hc I)
   have h₃ : AdceNorm.secCheckUpdate S' (pre.map p₃) = true := by
     refine List.all_eq_true.mpr fun f₃ hf₃ => ?_
     obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hf₃
     obtain ⟨f', hl, hc⟩ := key f hf
-    simp only [hn₃, hl]
+    simp only [hn₃', hl]
     simp only [p₃, pick, hl]
     rcases hc with rfl | hc
     · simp
     · split
       · next hff => simp [hff]
-      · exact Bool.or_eq_true_iff.2 (.inr (checkFunc_spec hc).2.2.2.2.2.2.2.2.2)
+      · exact Bool.or_eq_true_iff.2 (.inr (hN f f' hc))
   exact h₁.trans (h₂.trans (AdceNorm.secCheckUpdate_sound h₃))
+
+theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpdate S' pre = true) :
+    H.SecRefines (S'.update pre) S' :=
+  secSound (checkFunc S'.module.structs S'.module.globals) (stage2 S'.module.structs) (stage3 S'.module.structs)
+    (stage2_name _) (stage3_name _) (fun _ _ hc I => hopV hc S'.ctx I rfl rfl) (fun _ _ hc I => hopInj hc S'.ctx I rfl)
+    (fun _ _ hc => (checkFunc_spec hc).2.2.2.2.2.2.2.2.2) h
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
     accepts them.  Unconditional: no fact about the calldata or the code. -/
