@@ -714,6 +714,8 @@ Fe.Sonatina.Stage3.Place.SigOpt.Kernel.e5_refines: [Classical.choice, Quot.sound
 Fe.Sonatina.Stage3.Place.SigOpt.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SigOpt.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.SigOpt.secCheck_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.StoDead.deadSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.StoFwd.fwdSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.TermEq.termSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.TermEq.termSimV: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.Trim.checkUpdate_globalsRead: [propext] + 0 native_decide
