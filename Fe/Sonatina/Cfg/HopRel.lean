@@ -7,25 +7,25 @@ import Fe.Sonatina.Cfg.DefinedH
 `jump_thread` and `loop_rotate` copy statements of one block into others and rewrite the uses of the values they copied, through
 new phis where paths meet.  The checker of both (`Cfg/HopCheck.lean`) compares each block of the output with the block of the
 input it stands for, and the names of the two functions correspond per point through *images*: an input name `k` has a list of
-output operands that hold its value there (`Corr.img`).  A name the correspondence does not list is its own image; a name listed
-with no image is *stale* (no output operand holds it there).
+output operands that hold its value there (`Img`, a function; `Corr` is its finite form, a list of names and their images, a name
+not listed being its own image).  A name with no image is *stale*: no output operand holds it there.
 
-`ImgRel ids c env' env`: for every input name `k` (`ids k`) and every image `y` of `k`, if the output's environment gives `y` a
+`ImgRel ids im env' env`: for every input name `k` (`ids k`) and every image `y` of `k`, if the output's environment gives `y` a
 value, the input's gives `k` that value.  The relation is one-way, as Rename's `EnvM`, with a list of images per name: a name
 that is not live, or that the output does not hold, is simply not related.
 
-What this file proves, each against the operation of the check that needs it:
+What this file proves, each against the update of the images that the check makes:
 - `hstep_img`, `stepTerm_img`, `evalOp_img`: an output statement or terminator whose operands are images of the input's
   (`HStmt.mapOps g`, `g o` among the images of `o`) runs as the input's does (the output's environment, read through `g`,
   pulled back to the input's names (`pullOps`), binds less than the input's);
-- `ImgRel.same`: a statement both run binds the same names to the same values (`Corr.bindSame`: those names become their
-  own images, and no other name keeps them as images);
-- `ImgRel.drop`: the output alone binds names the input never mentions (`Corr.drop`: they are no image any more);
-- `ImgRel.setImgs`: the input alone binds names whose values output operands hold (`Corr.setMany`);
-- `ImgRel.enter`: both enter a block, each with its own phis (`Corr.enter`): an input phi's images are those of its entry
-  that the output does not rebind, and the output phis whose entries are such images; any other name keeps the images the
-  output does not rebind and gains the output phis whose entries are its images;
-- `ImgRel.mono`: fewer images is a weaker relation (`Corr.le`, the check's inclusion at a block entry);
+- `ImgRel.same`: a statement both run binds the same names to the same values (`Img.same`: those names become their own images,
+  and no other name keeps them as images);
+- `ImgRel.drop`: the output alone binds names (`Img.drop`: no name keeps them as images);
+- `ImgRel.setMany`: the input alone binds names whose values output operands hold (`Img.set`);
+- `ImgRel.enter`: both enter a block, each with its own phis (`Img.enter`): an input phi's images are those of its entry that
+  the output does not rebind, and the output phis whose entries are such images; any other name keeps the images the output does
+  not rebind and gains the output phis whose entries are its images;
+- `ImgRel.mono`: fewer images is a weaker relation;
 - `pure_of_pureCopy`: the instructions a copy may be (`pureCopy`) are `AddFresh.Pure`: no call, and every step gives values and
   keeps the state.  `evm_udiv`, `evm_umod` and `evm_signextend` are binary operations of H (`BinOp`, `H.binVal`), never an
   exit; `HInst.base (.evm …)` (the EVM operations that read or change the world) is not a copy.
@@ -37,15 +37,12 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-! ## Images -/
 
-/-- The correspondence at a point: input names with their images; a name not listed is its own image. -/
-abbrev Corr := List (Nat × List Operand)
-
-/-- The images of the input name `k`. -/
-def Corr.img (c : Corr) (k : Nat) : List Operand := (c.lookup k).getD [.var k]
+/-- The images of each input name. -/
+abbrev Img := Nat → List Operand
 
 /-- The images of an input operand: an immediate is its own. -/
-def Corr.imgOp (c : Corr) : Operand → List Operand
-  | .var k => c.img k
+def Img.op (im : Img) : Operand → List Operand
+  | .var k => im k
   | o => [o]
 
 /-- `o` is among `l`, decided by `DecidableEq`. -/
@@ -55,21 +52,26 @@ theorem opIn_iff {o : Operand} {l : List Operand} : opIn o l = true ↔ o ∈ l 
   simp [opIn, List.any_eq_true]
 
 /-- For every input name `k` and image `y` of it, a value the output's environment gives `y` is the one the input's gives `k`. -/
-def ImgRel (ids : Nat → Prop) (c : Corr) (env' env : HEnv) : Prop :=
-  ∀ k, ids k → ∀ y ∈ c.img k, ∀ v, H.evalOp env' y = some v → env[k]? = some v
-
-theorem imgOp_imm {c : Corr} {b n : Nat} : c.imgOp (.imm b n) = [.imm b n] := rfl
+def ImgRel (ids : Nat → Prop) (im : Img) (env' env : HEnv) : Prop :=
+  ∀ k, ids k → ∀ y ∈ im k, ∀ v, H.evalOp env' y = some v → env[k]? = some v
 
 /-- An image of an operand whose variable is an input name reads the operand's value. -/
-theorem evalOp_img {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgRel ids c env' env) {o y : Operand}
-    (ho : ∀ x ∈ o.ids, ids x) (hy : y ∈ c.imgOp o) {v : H.Val} (hv : H.evalOp env' y = some v) :
+theorem evalOp_img {ids : Nat → Prop} {im : Img} {env' env : HEnv} (h : ImgRel ids im env' env) {o y : Operand}
+    (ho : ∀ x ∈ o.ids, ids x) (hy : y ∈ im.op o) {v : H.Val} (hv : H.evalOp env' y = some v) :
     H.evalOp env o = some v := by
   cases o with
   | var k => exact h k (ho k (by simp [Operand.ids])) y hy v hv
   | imm b n =>
-    simp only [Corr.imgOp, List.mem_singleton] at hy
+    simp only [Img.op, List.mem_singleton] at hy
     subst hy
     exact hv
+
+/-- Fewer images: each image of `a` is one of `b`. -/
+def Img.Le (ids : Nat → Prop) (a b : Img) : Prop := ∀ k, ids k → ∀ y ∈ a k, y ∈ b k
+
+theorem ImgRel.mono {ids : Nat → Prop} {a b : Img} {env' env : HEnv} (h : ImgRel ids b env' env)
+    (hle : Img.Le ids a b) : ImgRel ids a env' env :=
+  fun k hk y hy v hv => h k hk y (hle k hk y hy) v hv
 
 /-! ## Statements and terminators read through images -/
 
@@ -106,8 +108,8 @@ theorem pullOps_get (g : Operand → Operand) (env' : HEnv) :
         | some v => simp [insert_get, hjk]
 
 /-- On the operands `os`, the pulled-back environment reads what the output reads through `g`. -/
-theorem evalOp_pullOps {g : Operand → Operand} {env' : HEnv} {os : List Operand} {c : Corr}
-    (hg : ∀ o ∈ os, g o ∈ c.imgOp o) {o : Operand} (ho : o ∈ os) :
+theorem evalOp_pullOps {g : Operand → Operand} {env' : HEnv} {os : List Operand} {im : Img}
+    (hg : ∀ o ∈ os, g o ∈ im.op o) {o : Operand} (ho : o ∈ os) :
     H.evalOp env' (g o) = H.evalOp (pullOps g env' os {}) o := by
   cases o with
   | var k =>
@@ -116,13 +118,13 @@ theorem evalOp_pullOps {g : Operand → Operand} {env' : HEnv} {os : List Operan
     simp [ho]
   | imm b n =>
     have := hg _ ho
-    simp only [Corr.imgOp, List.mem_singleton] at this
+    simp only [Img.op, List.mem_singleton] at this
     rw [this]
     rfl
 
 /-- The pulled-back environment binds less than the input's. -/
-theorem pullOps_le {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgRel ids c env' env)
-    {g : Operand → Operand} {os : List Operand} (hg : ∀ o ∈ os, g o ∈ c.imgOp o)
+theorem pullOps_le {ids : Nat → Prop} {im : Img} {env' env : HEnv} (h : ImgRel ids im env' env)
+    {g : Operand → Operand} {os : List Operand} (hg : ∀ o ∈ os, g o ∈ im.op o)
     (hids : ∀ o ∈ os, ∀ x ∈ o.ids, ids x) :
     ∀ (k : Nat) (v : H.Val), (pullOps g env' os {})[k]? = some v → env[k]? = some v := by
   intro k v hk
@@ -139,16 +141,16 @@ theorem pullOps_le {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgRel
   · simp [hm] at hk
 
 /-- An output statement whose operands are images of the input statement's steps as the input statement. -/
-theorem hstep_img {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgRel ids c env' env)
+theorem hstep_img {ids : Nat → Prop} {im : Img} {env' env : HEnv} (h : ImgRel ids im env' env)
     {cx : H.Ctx} {I : ExecutionEnv} {st : H.State} {s : HStmt} {g : Operand → Operand}
-    (hg : ∀ o ∈ s.inst.ops, g o ∈ c.imgOp o) (hids : ∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, ids x)
+    (hg : ∀ o ∈ s.inst.ops, g o ∈ im.op o) (hids : ∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, ids x)
     {r : SRes H.Val H.State H.Outcome} (hs : HStep cx I env' st (s.mapOps g) r) : HStep cx I env st s r :=
   hstep_mono (pullOps_le h hg hids) (hstep_mapOps (fun _ ho => evalOp_pullOps hg ho) hs)
 
 /-- An output terminator whose operands are images of the input terminator's ends as the input terminator. -/
-theorem stepTerm_img {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgRel ids c env' env)
+theorem stepTerm_img {ids : Nat → Prop} {im : Img} {env' env : HEnv} (h : ImgRel ids im env' env)
     {I : ExecutionEnv} {st : H.State} {t : HTerm} {g : Operand → Operand}
-    (hg : ∀ o ∈ t.ops, g o ∈ c.imgOp o) (hids : ∀ o ∈ t.ops, ∀ x ∈ o.ids, ids x)
+    (hg : ∀ o ∈ t.ops, g o ∈ im.op o) (hids : ∀ o ∈ t.ops, ∀ x ∈ o.ids, ids x)
     (hd : stuckT (H.stepTerm I env' st (t.mapOps g)) = false) :
     H.stepTerm I env st t = H.stepTerm I env' st (t.mapOps g) := by
   have he := stepTerm_mapOps I st g (e₁ := env') (e₂ := pullOps g env' t.ops {}) t
@@ -156,150 +158,70 @@ theorem stepTerm_img {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgR
   rw [he] at hd ⊢
   exact stepTerm_mono (pullOps_le h hg hids) I st t hd
 
-/-! ## Operations on correspondences -/
+/-! ## Updates of the images -/
 
-/-- The output rebinds `y`: a variable among `ds`. -/
-def rebinds (ds : List Nat) : Operand → Bool
-  | .var m => ds.contains m
-  | .imm _ _ => false
+/-- Images that survive the output rebinding the names `rb` holds. -/
+def keepBy (rb : Nat → Bool) (l : List Operand) : List Operand := l.filter fun y => match y with
+  | .var m => !rb m
+  | .imm _ _ => true
 
-/-- Images that survive the output rebinding `ds`. -/
-def keep (ds : List Nat) (l : List Operand) : List Operand := l.filter fun y => !rebinds ds y
+theorem mem_keepBy {rb : Nat → Bool} {l : List Operand} {y : Operand} :
+    y ∈ keepBy rb l ↔ y ∈ l ∧ ∀ m, y = .var m → rb m = false := by
+  cases y <;> simp [keepBy]
 
-theorem mem_keep {ds : List Nat} {l : List Operand} {y : Operand} :
-    y ∈ keep ds l ↔ y ∈ l ∧ rebinds ds y = false := by
-  simp [keep]
+/-- Both functions bind the names `rb` holds, to the same values: each is its own image, and no other name keeps it as one. -/
+def Img.same (im : Img) (rb : Nat → Bool) : Img := fun k => if rb k then [.var k] else keepBy rb (im k)
 
-/-- Both functions bind the names `ds` to the same values: each is its own image, and no other name keeps it as one. -/
-def Corr.bindSame (c : Corr) (ds : List Nat) : Corr :=
-  (c.filter fun p => !ds.contains p.1).map fun p => (p.1, keep ds p.2)
-
-/-- The output alone binds `ds`: no name keeps them as images. -/
-def Corr.drop (c : Corr) (ds : List Nat) : Corr := c.map fun p => (p.1, keep ds p.2)
+/-- The output alone binds the names `rb` holds: no name keeps them as images. -/
+def Img.drop (im : Img) (rb : Nat → Bool) : Img := fun k => keepBy rb (im k)
 
 /-- `k`'s images are `l`. -/
-def Corr.set (c : Corr) (k : Nat) (l : List Operand) : Corr := (k, l) :: c.filter fun p => p.1 != k
+def Img.set (im : Img) (k : Nat) (l : List Operand) : Img := fun j => if j = k then l else im j
 
-theorem lookup_map_snd {α β : Type} (F : Nat → α → β) :
-    ∀ (l : List (Nat × α)) (k : Nat), (l.map fun p => (p.1, F p.1 p.2)).lookup k = (l.lookup k).map (F k)
-  | [], _ => rfl
-  | (j, a) :: l, k => by
-    simp only [List.map_cons, List.lookup_cons]
-    by_cases hjk : k = j
-    · subst hjk; simp
-    · have : (k == j) = false := by simpa using hjk
-      simp only [this]
-      exact lookup_map_snd F l k
-
-theorem lookup_filter_ne {α : Type} (P : Nat → Bool) :
-    ∀ (l : List (Nat × α)) (k : Nat), P k = true → (l.filter fun p => P p.1).lookup k = l.lookup k
-  | [], _, _ => rfl
-  | (j, a) :: l, k, hk => by
-    by_cases hjk : k = j
-    · subst hjk
-      simp [hk]
-    · have hb : (k == j) = false := by simpa using hjk
-      by_cases hp : P j = true
-      · simp only [List.filter_cons, hp, ↓reduceIte, List.lookup_cons, hb]
-        exact lookup_filter_ne P l k hk
-      · simp only [List.filter_cons, hp, Bool.false_eq_true, ↓reduceIte, List.lookup_cons, hb]
-        exact lookup_filter_ne P l k hk
-
-theorem lookup_filter_none {α : Type} (P : Nat → Bool) :
-    ∀ (l : List (Nat × α)) (k : Nat), P k = false → (l.filter fun p => P p.1).lookup k = none
-  | [], _, _ => rfl
-  | (j, a) :: l, k, hk => by
-    by_cases hp : P j = true
-    · have hjk : (k == j) = false := by
-        simp only [beq_eq_false_iff_ne]; rintro rfl; rw [hk] at hp; cases hp
-      simp only [List.filter_cons, hp, ↓reduceIte, List.lookup_cons, hjk]
-      exact lookup_filter_none P l k hk
-    · simp only [List.filter_cons, hp, Bool.false_eq_true, ↓reduceIte]
-      exact lookup_filter_none P l k hk
-
-theorem Corr.img_bindSame (c : Corr) (ds : List Nat) (k : Nat) :
-    (c.bindSame ds).img k = if k ∈ ds then [.var k] else keep ds (c.img k) := by
-  unfold Corr.bindSame Corr.img
-  rw [lookup_map_snd (fun _ l => keep ds l)]
-  by_cases hk : k ∈ ds
-  · rw [lookup_filter_none (fun j => !ds.contains j) c k (by simp [hk])]
-    simp [hk]
-  · rw [lookup_filter_ne (fun j => !ds.contains j) c k (by simp [hk])]
-    cases hl : c.lookup k with
-    | some l => simp [hk]
-    | none => simp [hk, keep, rebinds]
-
-theorem Corr.img_drop (c : Corr) (ds : List Nat) (k : Nat) :
-    (c.drop ds).img k = if (c.lookup k).isSome then keep ds (c.img k) else [.var k] := by
-  unfold Corr.drop Corr.img
-  rw [lookup_map_snd (fun _ l => keep ds l)]
-  cases c.lookup k <;> simp
-
-theorem Corr.img_set (c : Corr) (k : Nat) (l : List Operand) (j : Nat) :
-    (c.set k l).img j = if j = k then l else c.img j := by
-  unfold Corr.set Corr.img
-  by_cases hj : j = k
-  · subst hj; simp
-  · have hb : (j == k) = false := by simpa using hj
-    simp only [List.lookup_cons, hb, hj, ↓reduceIte]
-    rw [lookup_filter_ne (fun p => p != k) c j (by simpa using hj)]
+/-- Each name of a list with its images, set in order. -/
+def Img.setMany (im : Img) : List (Nat × List Operand) → Img
+  | [] => im
+  | (k, l) :: rest => (im.set k l).setMany rest
 
 /-- Images that survive keep their values. -/
-theorem evalOp_keep {ds : List Nat} {env' env₁' : HEnv} (hk : ∀ m, m ∉ ds → env₁'[m]? = env'[m]?) {y : Operand}
-    (hy : rebinds ds y = false) : H.evalOp env₁' y = H.evalOp env' y := by
+theorem evalOp_keepBy {rb : Nat → Bool} {env' env₁' : HEnv} (hk : ∀ m, rb m = false → env₁'[m]? = env'[m]?)
+    {y : Operand} (hy : ∀ m, y = .var m → rb m = false) : H.evalOp env₁' y = H.evalOp env' y := by
   cases y with
-  | var m =>
-    have : m ∉ ds := by simpa [rebinds] using hy
-    exact hk m this
+  | var m => exact hk m (hy m rfl)
   | imm => rfl
 
-/-- Both bind `ds`, to the same values. -/
-theorem ImgRel.same {ids : Nat → Prop} {c : Corr} {env' env env₁' env₁ : HEnv} (h : ImgRel ids c env' env)
-    {ds : List Nat} (hsame : ∀ k ∈ ds, env₁'[k]? = env₁[k]?) (hout : ∀ m, m ∉ ds → env₁'[m]? = env'[m]?)
-    (hin : ∀ m, m ∉ ds → env₁[m]? = env[m]?) : ImgRel ids (c.bindSame ds) env₁' env₁ := by
+/-- Both bind the names `rb` holds, to the same values. -/
+theorem ImgRel.same {ids : Nat → Prop} {im : Img} {env' env env₁' env₁ : HEnv} (h : ImgRel ids im env' env)
+    {rb : Nat → Bool} (hsame : ∀ k, rb k = true → env₁'[k]? = env₁[k]?)
+    (hout : ∀ m, rb m = false → env₁'[m]? = env'[m]?) (hin : ∀ m, rb m = false → env₁[m]? = env[m]?) :
+    ImgRel ids (im.same rb) env₁' env₁ := by
   intro k hk y hy v hv
-  rw [Corr.img_bindSame] at hy
-  by_cases hkd : k ∈ ds
+  simp only [Img.same] at hy
+  by_cases hkd : rb k = true
   · simp only [hkd, ↓reduceIte, List.mem_singleton] at hy
     subst hy
     rw [← hsame k hkd]
     exact hv
-  · simp only [hkd, ↓reduceIte, mem_keep] at hy
-    rw [hin k hkd]
-    rw [evalOp_keep hout hy.2] at hv
+  · simp only [hkd, Bool.false_eq_true, ↓reduceIte, mem_keepBy] at hy
+    rw [hin k (by simpa using hkd)]
+    rw [evalOp_keepBy hout hy.2] at hv
     exact h k hk y hy.1 v hv
 
-/-- The output alone binds `ds`, names that are no input name. -/
-theorem ImgRel.drop {ids : Nat → Prop} {c : Corr} {env' env env₁' : HEnv} (h : ImgRel ids c env' env)
-    {ds : List Nat} (hfresh : ∀ m ∈ ds, ¬ ids m) (hout : ∀ m, m ∉ ds → env₁'[m]? = env'[m]?) :
-    ImgRel ids (c.drop ds) env₁' env := by
+/-- The output alone binds the names `rb` holds. -/
+theorem ImgRel.drop {ids : Nat → Prop} {im : Img} {env' env env₁' : HEnv} (h : ImgRel ids im env' env)
+    {rb : Nat → Bool} (hout : ∀ m, rb m = false → env₁'[m]? = env'[m]?) :
+    ImgRel ids (im.drop rb) env₁' env := by
   intro k hk y hy v hv
-  rw [Corr.img_drop] at hy
-  by_cases hl : (c.lookup k).isSome = true
-  · simp only [hl, ↓reduceIte, mem_keep] at hy
-    rw [evalOp_keep hout hy.2] at hv
-    exact h k hk y hy.1 v hv
-  · simp only [hl, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hy
-    subst hy
-    have hkd : k ∉ ds := fun hm => hfresh k hm hk
-    have hv' : H.evalOp env' (.var k) = some v := by
-      rw [← evalOp_keep hout (y := .var k) (by simpa [rebinds] using hkd)]; exact hv
-    have hc : c.lookup k = none := Option.not_isSome_iff_eq_none.mp hl
-    exact h k hk (.var k) (by simp [Corr.img, hc]) v hv'
-
-/-- Fewer images: `a`'s images of each input name are among `b`'s. -/
-def Corr.Le (ids : Nat → Prop) (a b : Corr) : Prop := ∀ k, ids k → ∀ y ∈ a.img k, y ∈ b.img k
-
-theorem ImgRel.mono {ids : Nat → Prop} {a b : Corr} {env' env : HEnv} (h : ImgRel ids b env' env)
-    (hle : Corr.Le ids a b) : ImgRel ids a env' env :=
-  fun k hk y hy v hv => h k hk y (hle k hk y hy) v hv
+  simp only [Img.drop, mem_keepBy] at hy
+  rw [evalOp_keepBy hout hy.2] at hv
+  exact h k hk y hy.1 v hv
 
 /-- The input alone binds `k` to `v`, which each of `l` holds in the output. -/
-theorem ImgRel.set {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgRel ids c env' env) {k : Nat}
+theorem ImgRel.set {ids : Nat → Prop} {im : Img} {env' env : HEnv} (h : ImgRel ids im env' env) {k : Nat}
     {l : List Operand} {v : H.Val} (hl : ∀ y ∈ l, ∀ w, H.evalOp env' y = some w → w = v) :
-    ImgRel ids (c.set k l) env' (env.insert k v) := by
+    ImgRel ids (im.set k l) env' (env.insert k v) := by
   intro j hj y hy w hw
-  rw [Corr.img_set] at hy
+  simp only [Img.set] at hy
   rw [insert_get]
   by_cases hjk : j = k
   · subst hjk
@@ -309,17 +231,12 @@ theorem ImgRel.set {ids : Nat → Prop} {c : Corr} {env' env : HEnv} (h : ImgRel
     rw [ite_eq_right (Ne.symm hjk)]
     exact h j hj y hy w hw
 
-/-- Each name of a list with its images, set in order. -/
-def Corr.setMany (c : Corr) : List (Nat × List Operand) → Corr
-  | [] => c
-  | (k, l) :: rest => (c.set k l).setMany rest
-
-/-- The input alone binds the names `ks` to the values `vs` (in order, a later binding of a name winning), where the images of
+/-- The input alone binds the names of `ps` to their values (in order, a later binding of a name winning), where the images of
     each name hold its value in the output. -/
 theorem ImgRel.setMany {ids : Nat → Prop} {env' : HEnv} :
-    ∀ {c : Corr} {env : HEnv} (ps : List ((Nat × List Operand) × H.Val)), ImgRel ids c env' env →
+    ∀ {im : Img} {env : HEnv} (ps : List ((Nat × List Operand) × H.Val)), ImgRel ids im env' env →
       (∀ p ∈ ps, ∀ y ∈ p.1.2, ∀ w, H.evalOp env' y = some w → w = p.2) →
-      ImgRel ids (c.setMany (ps.map (·.1))) env' (ps.foldl (fun e p => e.insert p.1.1 p.2) env)
+      ImgRel ids (im.setMany (ps.map (·.1))) env' (ps.foldl (fun e p => e.insert p.1.1 p.2) env)
   | _, _, [], h, _ => h
   | _, _, ((_, _), _) :: ps, h, hps =>
     ImgRel.setMany ps (h.set (hps _ (List.mem_cons_self ..)))
@@ -330,35 +247,15 @@ theorem ImgRel.setMany {ids : Nat → Prop} {env' : HEnv} :
 /-- The images, on entering a block, of a name whose images before were `base`: those the output does not rebind, and the output
     phis (`outs`: each phi's value and its entry) whose entries are among `base`. -/
 def enterImgs (outs : List (Nat × Operand)) (base : List Operand) : List Operand :=
-  keep (outs.map (·.1)) base ++ (outs.filter fun p => opIn p.2 base).map fun p => .var p.1
+  keepBy (fun m => (outs.map (·.1)).contains m) base ++
+    (outs.filter fun p => opIn p.2 base).map fun p => .var p.1
 
-/-- The images on entering a block, for the input name `k`: an input phi's (`ins`: each phi's value and entry) are its entry's,
-    another name's its own, each through `enterImgs`. -/
-def enterImg (c : Corr) (ins outs : List (Nat × Operand)) (k : Nat) : List Operand :=
+/-- The images after entering a block: an input phi's (`ins`: each phi's value and entry) are its entry's, another name's its
+    own, each through `enterImgs`. -/
+def Img.enter (im : Img) (ins outs : List (Nat × Operand)) : Img := fun k =>
   enterImgs outs (match ins.lookup k with
-    | some o => c.imgOp o
-    | none => c.img k)
-
-/-- The names whose images entering may change: those `c` lists, the input phis, the output phis and their entries. -/
-def enterKeys (c : Corr) (ins outs : List (Nat × Operand)) : List Nat :=
-  c.map (·.1) ++ ins.map (·.1) ++ outs.map (·.1) ++ outs.filterMap fun p => match p.2 with
-    | .var m => some m
-    | .imm _ _ => none
-
-/-- The correspondence after entering a block: each name that may change, with its images. -/
-def Corr.enter (c : Corr) (ins outs : List (Nat × Operand)) : Corr :=
-  (enterKeys c ins outs).map fun k => (k, enterImg c ins outs k)
-
-theorem lookup_map_keys {β : Type} (F : Nat → β) :
-    ∀ (ks : List Nat) (k : Nat), (ks.map fun j => (j, F j)).lookup k = if k ∈ ks then some (F k) else none
-  | [], _ => rfl
-  | j :: ks, k => by
-    simp only [List.map_cons, List.lookup_cons, List.mem_cons]
-    by_cases hjk : k = j
-    · subst hjk; simp
-    · have : (k == j) = false := by simpa using hjk
-      simp only [this, hjk, false_or]
-      exact lookup_map_keys F ks k
+    | some o => im.op o
+    | none => im k)
 
 theorem lookup_none_of_not_mem {β : Type} :
     ∀ (l : List (Nat × β)) (k : Nat), (∀ p ∈ l, p.1 ≠ k) → l.lookup k = none
@@ -367,30 +264,6 @@ theorem lookup_none_of_not_mem {β : Type} :
     have hj : (k == j) = false := by simpa using (h (j, b) (List.mem_cons_self ..)).symm
     simp only [List.lookup_cons, hj]
     exact lookup_none_of_not_mem l k fun p hp => h p (List.mem_cons_of_mem _ hp)
-
-theorem Corr.img_enter (c : Corr) (ins outs : List (Nat × Operand)) (k : Nat) :
-    (c.enter ins outs).img k = enterImg c ins outs k := by
-  unfold Corr.enter Corr.img
-  rw [lookup_map_keys]
-  by_cases hk : k ∈ enterKeys c ins outs
-  · simp [hk]
-  · simp only [hk, ↓reduceIte, Option.getD_none]
-    simp only [enterKeys, List.mem_append, List.mem_map, List.mem_filterMap, not_or, not_exists, not_and] at hk
-    obtain ⟨⟨⟨hc, hi⟩, ho⟩, he⟩ := hk
-    have he : ∀ p ∈ outs, p.2 ≠ .var k := fun p hp hpk => he p hp (by rw [hpk])
-    have hko : (outs.map (·.1)).contains k = false := by
-      simp only [List.contains_eq_any_beq, List.any_map, List.any_eq_false, Function.comp_apply, beq_iff_eq]
-      exact fun p hp hpk => ho p hp hpk.symm
-    simp only [enterImg, lookup_none_of_not_mem ins k hi, Corr.img, lookup_none_of_not_mem c k hc,
-      Option.getD_none, enterImgs, keep, rebinds, List.filter_cons, List.filter_nil, hko, Bool.not_false,
-      ↓reduceIte]
-    have hfil : (outs.filter fun p => opIn p.2 [.var k]) = [] := by
-      rw [List.filter_eq_nil_iff]
-      intro p hp hpk
-      rw [opIn_iff, List.mem_singleton] at hpk
-      exact he p hp hpk
-    rw [hfil]
-    rfl
 
 theorem lookup_of_mem_nodup {β : Type} :
     ∀ {l : List (Nat × β)} {a : Nat} {b : β}, (l.map (·.1)).Nodup → (a, b) ∈ l → l.lookup a = some b
@@ -422,8 +295,8 @@ theorem mem_of_lookup {β : Type} :
 
 /-- Both enter a block: the input binds its phis `ins` (each phi's value and its entry), each to its entry's value in `env`;
     the output binds its phis `outs`, each to its entry's value in `env'` (`hin`, `hout`: what entering gives, each phi's value
-    named once).  The images after are `Corr.enter`'s. -/
-theorem ImgRel.enter {ids : Nat → Prop} {c : Corr} {env' env env₁' env₁ : HEnv} (h : ImgRel ids c env' env)
+    named once).  The images after are `Img.enter`'s. -/
+theorem ImgRel.enter {ids : Nat → Prop} {im : Img} {env' env env₁' env₁ : HEnv} (h : ImgRel ids im env' env)
     {ins outs : List (Nat × Operand)} (hins : ∀ p ∈ ins, ∀ x ∈ p.2.ids, ids x) (hond : (outs.map (·.1)).Nodup)
     (hin : ∀ k, env₁[k]? = match ins.lookup k with
       | some o => H.evalOp env o
@@ -431,29 +304,27 @@ theorem ImgRel.enter {ids : Nat → Prop} {c : Corr} {env' env env₁' env₁ : 
     (hout : ∀ k, env₁'[k]? = match outs.lookup k with
       | some o => H.evalOp env' o
       | none => env'[k]?) :
-    ImgRel ids (c.enter ins outs) env₁' env₁ := by
+    ImgRel ids (im.enter ins outs) env₁' env₁ := by
   intro k hk y hy v hv
-  rw [Corr.img_enter] at hy
-  simp only [enterImg] at hy
-  -- the input's value of `k`, and the images `base` it had
+  simp only [Img.enter] at hy
   have hbase : ∀ y ∈ (match ins.lookup k with
-      | some o => c.imgOp o
-      | none => c.img k), ∀ w, H.evalOp env' y = some w → env₁[k]? = some w := by
+      | some o => im.op o
+      | none => im k), ∀ w, H.evalOp env' y = some w → env₁[k]? = some w := by
     intro y hy w hw
     rw [hin k]
     cases hl : ins.lookup k with
     | some o =>
       rw [hl] at hy
-      have hmem : (k, o) ∈ ins := mem_of_lookup hl
-      exact evalOp_img h (hins _ hmem) hy hw
+      exact evalOp_img h (hins _ (mem_of_lookup hl)) hy hw
     | none =>
       rw [hl] at hy
       exact h k hk y hy w hw
-  simp only [enterImgs, List.mem_append, mem_keep, List.mem_map, List.mem_filter, opIn_iff] at hy
+  simp only [enterImgs, List.mem_append, mem_keepBy, List.mem_map, List.mem_filter, opIn_iff] at hy
   rcases hy with ⟨hy, hr⟩ | ⟨q, ⟨hq, hqb⟩, rfl⟩
   · have hv' : H.evalOp env' y = some v := by
-      rw [← evalOp_keep (ds := outs.map (·.1)) (fun m hm => by
-        rw [hout m, lookup_none_of_not_mem outs m (fun p hp hpm => hm (List.mem_map.mpr ⟨p, hp, hpm⟩))]) hr]
+      rw [← evalOp_keepBy (rb := fun m => (outs.map (·.1)).contains m) (fun m hm => by
+        have hm' : m ∉ outs.map (·.1) := by simpa using hm
+        rw [hout m, lookup_none_of_not_mem outs m (fun p hp hpm => hm' (List.mem_map.mpr ⟨p, hp, hpm⟩))]) hr]
       exact hv
     exact hbase y hy v hv'
   · have hv' : H.evalOp env' q.2 = some v := by
@@ -461,6 +332,71 @@ theorem ImgRel.enter {ids : Nat → Prop} {c : Corr} {env' env env₁' env₁ : 
       rw [this, hout q.1, lookup_of_mem_nodup hond hq] at hv
       exact hv
     exact hbase q.2 hqb v hv'
+
+/-! ## The finite forms: a list, a map -/
+
+/-- The images of the names a list holds; another name is its own image. -/
+abbrev Corr := List (Nat × List Operand)
+
+def Corr.img (c : Corr) : Img := fun k => (c.lookup k).getD [.var k]
+
+/-- The images of the names a map holds; another name is its own image. -/
+def Img.ofMap (m : Steps.NatMap (List Operand)) : Img := fun k => (m.find? k).getD [.var k]
+
+theorem Img.ofMap_ofList (c : Corr) : Img.ofMap (Steps.NatMap.ofList c) = c.img := by
+  funext k
+  simp [Img.ofMap, Corr.img, Steps.NatMap.find?_ofList]
+
+/-- The names of a list, each once (the first time), by a map of those seen. -/
+def dedupAux : Steps.NatMap Unit → List Nat → List Nat
+  | _, [] => []
+  | seen, k :: ks => if (seen.find? k).isSome then dedupAux seen ks else k :: dedupAux (seen.insert k ()) ks
+
+def dedup (ks : List Nat) : List Nat := dedupAux .empty ks
+
+theorem mem_dedupAux : ∀ (seen : Steps.NatMap Unit) (ks : List Nat) (k : Nat),
+    k ∈ dedupAux seen ks ↔ k ∈ ks ∧ (seen.find? k).isSome = false
+  | _, [], _ => by simp [dedupAux]
+  | seen, j :: ks, k => by
+    unfold dedupAux
+    by_cases hj : (seen.find? j).isSome = true
+    · simp only [hj, ↓reduceIte, mem_dedupAux seen ks k, List.mem_cons]
+      constructor
+      · rintro ⟨h1, h2⟩; exact ⟨.inr h1, h2⟩
+      · rintro ⟨rfl | h1, h2⟩
+        · rw [hj] at h2; cases h2
+        · exact ⟨h1, h2⟩
+    · simp only [hj, Bool.false_eq_true, ↓reduceIte, List.mem_cons, mem_dedupAux _ ks k,
+        Steps.NatMap.find?_insert]
+      by_cases hkj : k = j
+      · subst hkj; simp_all
+      · simp [hkj]
+
+theorem mem_dedup {ks : List Nat} {k : Nat} : k ∈ dedup ks ↔ k ∈ ks := by
+  simp [dedup, mem_dedupAux, Steps.NatMap.find?]
+
+/-- The list of the images of the names `ks` (each once). -/
+def Corr.ofImg (ks : List Nat) (im : Img) : Corr := (dedup ks).map fun k => (k, im k)
+
+theorem lookup_map_keys {β : Type} (F : Nat → β) :
+    ∀ (ks : List Nat) (k : Nat), (ks.map fun j => (j, F j)).lookup k = if k ∈ ks then some (F k) else none
+  | [], _ => rfl
+  | j :: ks, k => by
+    simp only [List.map_cons, List.lookup_cons, List.mem_cons]
+    by_cases hjk : k = j
+    · subst hjk; simp
+    · have : (k == j) = false := by simpa using hjk
+      simp only [this, hjk, false_or]
+      exact lookup_map_keys F ks k
+
+/-- Listing the names `ks` keeps the images of each name an image function gives itself unless it is among `ks`. -/
+theorem Corr.img_ofImg {ks : List Nat} {im : Img} (hdef : ∀ k, k ∉ ks → im k = [.var k]) (k : Nat) :
+    (Corr.ofImg ks im).img k = im k := by
+  unfold Corr.ofImg Corr.img
+  rw [lookup_map_keys]
+  by_cases hk : k ∈ ks
+  · simp [mem_dedup.mpr hk]
+  · simp [mt mem_dedup.mp hk, hdef k hk]
 
 /-! ## Entering a block of H -/
 
