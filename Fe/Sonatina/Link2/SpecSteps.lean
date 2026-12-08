@@ -20,6 +20,32 @@ namespace Fe.Link2
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
 
+/-! ## Monadic folds that do nothing but compute -/
+
+theorem list_mapM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = pure (g x)) → l.mapM f = pure (l.map g)
+  | [], _ => by simp
+  | x :: l, h => by
+    rw [List.mapM_cons, h x List.mem_cons_self, list_mapM_of (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+    simp
+
+theorem array_mapM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → β}
+    {xs : Array α} (h : ∀ x ∈ xs, f x = pure (g x)) : xs.mapM f = pure (xs.map g) := by
+  obtain ⟨l⟩ := xs
+  rw [Array.mapM_eq_mapM_toList, list_mapM_of (fun x hx => h x (by simpa using hx))]
+  simp
+
+theorem list_foldlM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : β → α → m β}
+    {g : β → α → β} {Q : β → Prop} :
+    ∀ {l : List α} {b : β}, (∀ x ∈ l, ∀ b, Q b → f b x = pure (g b x) ∧ Q (g b x)) → Q b →
+      l.foldlM f b = pure (l.foldl g b)
+  | [], _, _, _ => rfl
+  | x :: l, b, h, hq => by
+    obtain ⟨he, hq'⟩ := h x List.mem_cons_self b hq
+    rw [List.foldlM_cons, he, pure_bind,
+      list_foldlM_of (fun y hy b' hb' => h y (List.mem_cons_of_mem _ hy) b' hb') hq']
+    rfl
+
 /-! ## Frames -/
 
 /-- The frame with `v` defined as `x`: what `Frame.define` makes. -/
