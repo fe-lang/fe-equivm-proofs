@@ -47,17 +47,22 @@ theorem TySound.ofInt {T : Transfer} {f : HFunc} {I : ExecutionEnv} (h : T.IntSo
 
 /-! ## The rule -/
 
-/-- `v = zext x i256`, one result declared `i256`, of a variable `x` declared `iM` with `M < 256`: `(v, M)`. -/
-def zextOfTy (f : HFunc) (s : HStmt) : Option (Nat × Nat) :=
+/-- The declared types of `f` by id, in a map built once (`tysOf` by lookup, `tyMap_find`). -/
+def tyMap (f : HFunc) : Steps.NatMap Ty := .ofList (Cfg.declsOf f)
+
+theorem tyMap_find (f : HFunc) (x : Nat) : (tyMap f).find? x = tysOf f x := Steps.NatMap.find?_ofList _ _
+
+/-- `v = zext x i256`, one result declared `i256`, of a variable `x` declared `iM` with `M < 256` (by the types `tys`): `(v, M)`. -/
+def zextOfTy (tys : Steps.NatMap Ty) (s : HStmt) : Option (Nat × Nat) :=
   match s.dsts, s.inst with
   | [(v, ty)], .base (.cast .zext (.var x) tgt) =>
-    match tysOf f x with
+    match tys.find? x with
     | some (.int m) => if ty = .int 256 ∧ tgt = .int 256 ∧ m < 256 then some (v, m) else none
     | _ => none
   | _, _ => none
 
-theorem zextOfTy_spec {f : HFunc} {s : HStmt} {v m : Nat} (h : zextOfTy f s = some (v, m)) :
-    ∃ x, s.dsts = [(v, .int 256)] ∧ s.inst = .base (.cast .zext (.var x) (.int 256)) ∧ tysOf f x = some (.int m) ∧
+theorem zextOfTy_spec {tys : Steps.NatMap Ty} {s : HStmt} {v m : Nat} (h : zextOfTy tys s = some (v, m)) :
+    ∃ x, s.dsts = [(v, .int 256)] ∧ s.inst = .base (.cast .zext (.var x) (.int 256)) ∧ tys.find? x = some (.int m) ∧
       m < 256 := by
   rcases s with ⟨ds, i⟩
   unfold zextOfTy at h
@@ -76,8 +81,8 @@ theorem zextOfTy_spec {f : HFunc} {s : HStmt} {v m : Nat} (h : zextOfTy f s = so
     · cases h
   · cases h
 
-theorem zextOfTy_call {f : HFunc} {s : HStmt} {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as)) :
-    zextOfTy f s = none := by
+theorem zextOfTy_call {tys : Steps.NatMap Ty} {s : HStmt} {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) : zextOfTy tys s = none := by
   rcases s with ⟨ds, i⟩
   simp only at hsi
   subst hsi
@@ -90,9 +95,11 @@ theorem zextOfTy_call {f : HFunc} {s : HStmt} {g : String} {as : List Operand} (
 /-- What the rule's statement gives, where the environment holds values of their declared types: an integer of 256 bits below
     `2 ^ M`, the state unchanged. -/
 theorem zext_val {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
-    {v m : Nat} (hz : zextOfTy f s = some (v, m)) (hT : EnvFits c.structs f e) (hs : Cfg.HStep c I e st s (.ok vals st')) :
+    {v m : Nat} (hz : zextOfTy (tyMap f) s = some (v, m)) (hT : EnvFits c.structs f e)
+    (hs : Cfg.HStep c I e st s (.ok vals st')) :
     ∃ n, vals = [.int 256 n] ∧ n < 2 ^ m ∧ m < 256 ∧ st' = st ∧ s.dsts = [(v, .int 256)] := by
   obtain ⟨x, hsd, hsi, hty, hm⟩ := zextOfTy_spec hz
+  rw [tyMap_find] at hty
   have hi : H.stepInst c I e st s.inst = .ok vals st' := by
     cases hs with
     | ok hi => exact hi
@@ -190,8 +197,8 @@ theorem clz_val {c : H.Ctx} {I : ExecutionEnv} {e e' : HEnv} {st st' : H.State} 
 /-! ## The integer claims with the rule -/
 
 /-- `stepFacts`, and the rule. -/
-def zextStep (f : HFunc) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
-  match zextOfTy f s with
+def zextStep (tys : Steps.NatMap Ty) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
+  match zextOfTy tys s with
   | some (v, m) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
   | none =>
     match clzOf s with
@@ -199,11 +206,13 @@ def zextStep (f : HFunc) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
     | none => stepFacts F s
 
 /-- The integer claims of `f` with the rule; the entry block claims nothing. -/
-def zextT (f : HFunc) : Transfer := ⟨zextStep f, fun _ => []⟩
+def zextT (f : HFunc) : Transfer :=
+  let tys := tyMap f
+  ⟨zextStep tys, fun _ => []⟩
 
 theorem zextT_sound {I : ExecutionEnv} (hcf : CalldataFits I) (f : HFunc) : TySound (zextT f) f I where
   step {c F e e' st st' s vals} hF hT hs hbv := by
-    show (zextStep f F s).Holds e'
+    show (zextStep (tyMap f) F s).Holds e'
     unfold zextStep
     split
     · rename_i v m hz
@@ -224,7 +233,7 @@ theorem zextT_sound {I : ExecutionEnv} (hcf : CalldataFits I) (f : HFunc) : TySo
         exact ⟨n, by rw [he', insert_get, ite_eq_left rfl], by omega, ⟨Nat.zero_le _, hn⟩⟩
       · exact stepFacts_holds hcf hF hs hbv
   call {F e e' s g as vals structs} hF hsi hbv := by
-    show (zextStep f F s).Holds e'
+    show (zextStep (tyMap f) F s).Holds e'
     unfold zextStep
     rw [zextOfTy_call hsi, clzOf_call hsi]
     exact (Transfer.int_sound hcf).call hF hsi hbv
@@ -233,8 +242,8 @@ theorem zextT_sound {I : ExecutionEnv} (hcf : CalldataFits I) (f : HFunc) : TySo
 /-! ## The claims about the words with the rule -/
 
 /-- `wstep`, and the rule. -/
-def wzStep (f : HFunc) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
-  match zextOfTy f s with
+def wzStep (tys : Steps.NatMap Ty) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
+  match zextOfTy tys s with
   | some (v, m) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
   | none =>
     match clzOf s with
@@ -242,12 +251,14 @@ def wzStep (f : HFunc) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
     | none => wstep F s
 
 /-- The claims about the words of `f` with the rule; the entry block claims the whole word of the 256-bit parameters (`wentry`). -/
-def wordZT (f : HFunc) : Transfer := ⟨wzStep f, wentry⟩
+def wordZT (f : HFunc) : Transfer :=
+  let tys := tyMap f
+  ⟨wzStep tys, wentry⟩
 
 theorem wzStep_wholds {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {F : RangeH.Facts} {e e' : HEnv} {st st' : H.State}
     {s : HStmt} {vals : List H.Val} (hcf : CalldataFits I) (hV : EnvValid st.blocks.size e) (hF : F.WHolds st e)
     (hT : EnvFits c.structs f e) (hs : Cfg.HStep c I e st s (.ok vals st'))
-    (hbv : H.bindVals c.structs e s.dsts vals = some e') : (wzStep f F s).WHolds st' e' := by
+    (hbv : H.bindVals c.structs e s.dsts vals = some e') : (wzStep (tyMap f) F s).WHolds st' e' := by
   unfold wzStep
   split
   · rename_i v m hz
@@ -271,7 +282,7 @@ theorem wzStep_wholds {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {F : RangeH.Fac
 theorem wzStep_call {structs : List (String × List Ty)} {f : HFunc} {F : RangeH.Facts} {e e' : HEnv} {st st' : H.State}
     {s : HStmt} {vals : List H.Val} {g : String} {as : List Operand} (hV : EnvValid st.blocks.size e) (hext : st.Ext st')
     (hF : F.WHolds st e) (hsi : s.inst = .base (.call g as)) (hbv : H.bindVals structs e s.dsts vals = some e') :
-    (wzStep f F s).WHolds st' e' := by
+    (wzStep (tyMap f) F s).WHolds st' e' := by
   unfold wzStep
   rw [zextOfTy_call hsi, clzOf_call hsi]
   exact wstep_wholds_call hV hext hF hsi hbv
