@@ -123,6 +123,58 @@ def main (args : List String) : IO UInt32 := do
     for (k, n) in counts do IO.println s!"count\t{k}\t{n}"
     for (k, n) in reasons do IO.println s!"reason\t{k}\t{n}"
     return 0
+  | ["probe", root, outdir, which] =>
+    -- one scratch file per function step of the pass `which`: the pair as terms, and the check decided by the kernel
+    let mut n := 0
+    for path in ← sidecarsUnder root do
+      let text ← IO.FS.readFile path
+      let some (mo, h) := (do
+          let (_, mo) ← ModRead.recordOf text
+          let M ← Select.moduleOf text
+          let (si, sr) ← symbolsOf (← Json.parse text)
+          return (mo, ModOpt.objOf M si sr) : Except String (ModOpt.Rec × H.Object)).toOption | continue
+      for (p, hp) in passesAfter mo h do
+        unless p.name == which do continue
+        let .step c := p.step | continue
+        let hDropped := c.dropped.before hp
+        for (sub, j) in c.steps.zipIdx do
+          let hStep := Group.subsBefore (c.steps.drop (j + 1)) hDropped
+          for f in sub.changed.runtime do
+            let some f' := hStep.runtime.module.func? f.name | continue
+            if decide (f' = f) then continue
+            n := n + 1
+            let file := s!"{outdir}/P{n}.lean"
+            IO.FS.writeFile file s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\n-- {path} {p.name} %{f.name}: {f.blocks.length} blocks before, {f'.blocks.length} after\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\ntheorem probe : checkFunc HopDecide.hopKb f f' = true := by decide +kernel\n"
+            IO.println s!"{file}\t{path}\t{p.name}\t{f.name}\t{f.blocks.length}\t{f'.blocks.length}"
+            -- the inference alone, and the check of the inferred witness given as a constant
+            let hdr := s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\n"
+            IO.FS.writeFile s!"{outdir}/I{n}.lean" (hdr ++ "theorem probe : (infer HopDecide.hopKb f f').isSome = true := by decide +kernel\n")
+            match infer HopDecide.hopKb f f' with
+            | some W =>
+              IO.FS.writeFile s!"{outdir}/C{n}.lean" (hdr ++ s!"def W : Witness :=\n{repr W}\n\ntheorem probe : checkPair HopDecide.hopKb f f' W = true := by decide +kernel\n")
+            | none => pure ()
+    return 0
+  | ["probejsonl", path, outdir, contract, func, app] =>
+    -- the same, from a JSONL file of steps
+    let mut n := 0
+    for line in ← IO.FS.lines path do
+      if line.isEmpty then continue
+      let j ← IO.ofExcept (Json.parse line)
+      let get (k : String) : String := (j.getObjValAs? String k).toOption.getD ""
+      unless get "contract" == contract && get "func" == func && s!"{(j.getObjValAs? Nat "app").toOption.getD 0}" == app do continue
+      let f ← IO.ofExcept (readFn (get "header") (get "before") func)
+      let f' ← IO.ofExcept (readFn (get "header") (get "after") func)
+      n := n + 1
+      let file := s!"{outdir}/Q{n}.lean"
+      IO.FS.writeFile file s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\n-- {contract} {get "pass"} {app} %{func}: {f.blocks.length} blocks before, {f'.blocks.length} after\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\ntheorem probe : checkFunc HopDecide.hopKb f f' = true := by decide +kernel\n"
+      IO.println s!"{file}\t{contract}\t{func}\t{f.blocks.length}\t{f'.blocks.length}"
+      let hdr := s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\n"
+      IO.FS.writeFile s!"{outdir}/QI{n}.lean" (hdr ++ "theorem probe : (infer HopDecide.hopKb f f').isSome = true := by decide +kernel\n")
+      match infer HopDecide.hopKb f f' with
+      | some W =>
+        IO.FS.writeFile s!"{outdir}/QC{n}.lean" (hdr ++ s!"def W : Witness :=\n{repr W}\n\ntheorem probe : checkPair HopDecide.hopKb f f' W = true := by decide +kernel\n")
+      | none => pure ()
+    return 0
   | "funcs" :: roots =>
     let mut counts : List (String × Nat) := []
     let mut reasons : List (String × Nat) := []
@@ -186,11 +238,19 @@ def main (args : List String) : IO UInt32 := do
       counts := bump counts s!"{key}\tsteps"
       match readFn (get "header") (get "before") func, readFn (get "header") (get "after") func with
       | .ok f, .ok f' =>
-        let v1 := checkFunc HopDecide.hopKb f f'
+        let inf := inferStats HopDecide.hopKb f f'
+        let v1 := match inf with
+          | some (W, _, _) => checkPair HopDecide.hopKb f f' W
+          | none => false
         let imm := checkFunc immKb f f'
         let pre := hPre f
-        let why := if v1 then "" else (whyFunc HopDecide.hopKb f f').getD "refused"
-        IO.println s!"step\t{contract}\t{pass}\t{app}\t{func}\t{v1}\t{imm}\t{pre}\t{why}"
+        let why := if v1 then "" else match inf with
+          | some (W, _, _) => (whyPair HopDecide.hopKb f f' W).getD "refused"
+          | none => s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed"
+        let stats := match inf with
+          | some (_, r, w) => s!"{r}\t{w}"
+          | none => "-\t-"
+        IO.println s!"step\t{contract}\t{pass}\t{app}\t{func}\t{v1}\t{imm}\t{pre}\t{why}\t{stats}"
         (← IO.getStdout).flush
         if v1 then counts := bump counts s!"{key}\tv1"
         if imm then counts := bump counts s!"{key}\timm"
@@ -213,7 +273,7 @@ def main (args : List String) : IO UInt32 := do
       let t0 ← IO.monoMsNow
       let p := hPre f
       let t1 ← IO.monoMsNow
-      let W := infer HopDecide.hopKb f f'
+      let W := (infer HopDecide.hopKb f f').getD []
       let n := W.length
       let t2 ← IO.monoMsNow
       let ok := checkPair HopDecide.hopKb f f' W
@@ -236,8 +296,9 @@ def main (args : List String) : IO UInt32 := do
         let X := Ctx.of f f'
         let preds := predsOf f'
         let mut S : IState := (.empty, .empty)
-        for r in List.range 60 do
+        for r in List.range 12 do
           let t1 ← IO.monoMsNow
+          let Sold := S
           let (S', changed) := round X HopDecide.hopKb f' preds e'.id S
           S := S'
           let ents := f'.blocks.filterMap fun b => S.1.find? b.id
@@ -245,18 +306,9 @@ def main (args : List String) : IO UInt32 := do
           let mx := ents.foldl (fun a e => max a e.corr.length) 0
           IO.println s!"round {r} changed {changed} entries {ents.length} corr total {sz} max {mx} {(← IO.monoMsNow) - t1}ms"
           out.flush
-          if r == 2 then
-            let big := (ents.filter (·.corr.length == mx)).head?
-            match big with
-            | some e =>
-              let stale := (e.corr.filter (·.2.isEmpty)).length
-              let one := (e.corr.filter (·.2.length == 1)).length
-              let self := (e.corr.filter fun p => p.2.contains (.var p.1)).length
-              IO.println s!"  biggest: beta {e.beta} stale {stale} single {one} with-self {self}"
-              IO.println s!"  sample {repr ((e.corr.filter (·.2.isEmpty)).take 20 |>.map (·.1))}"
-              IO.println s!"  sample2 {repr ((e.corr.filter (!·.2.isEmpty)).take 10)}"
-            | none => pure ()
-            break
+          let diffs := f'.blocks.filterMap fun b =>
+            if decide (S.1.find? b.id = Sold.1.find? b.id) then none else some (b.id, (S.1.find? b.id).map (·.corr))
+          if r ≥ 5 && r < 9 then IO.println s!"  changed {repr diffs}"
           if !changed then break
     return 0
   | _ =>

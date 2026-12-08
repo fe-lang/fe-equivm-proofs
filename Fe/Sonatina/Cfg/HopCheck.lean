@@ -157,7 +157,8 @@ def hopStmt (v : View) (pool : List HStmt) (s : HStmt) : Option View :=
       if decide (s'.dsts.map (·.2) = s.dsts.map (·.2)) && matchInst v.im s.inst s'.inst then some (s'.dsts.map (·.1))
       else none with
   | [] => none
-  | hs => some ((s.dsts.zipIdx.map fun (d, j) => (d.1, hitImgs hs j)).foldl (fun v p => v.set p.1 p.2) v)
+  | hs => some (((s.dsts.map (·.1)).zip ((List.range s.dsts.length).map (hitImgs hs))).foldl
+      (fun v p => v.set p.1 p.2) v)
 
 /-- The statements of a hop, each computed by copies. -/
 def hopBody (pool : List HStmt) : View → List HStmt → Except String View
@@ -182,12 +183,16 @@ def phisTyped (X : Ctx) (phis : List Phi) (p : Nat) : Bool :=
 
 /-! ## Branches -/
 
+/-- The cases of a `br_table` whose keys are immediates, as words and targets. -/
+def immCases (cs : List (Operand × Nat)) : List (Nat × Nat) :=
+  cs.filterMap fun p => match p.1 with
+    | .imm _ k => some (k, p.2)
+    | .var _ => none
+
 /-- The target a `br_table` on the word `n` takes, if all its keys are immediates: the first case of key `n`, else the default. -/
 def tableDest (n : Nat) (d : Option Nat) (cs : List (Operand × Nat)) : Option Nat :=
   if cs.all fun p => p.1 matches .imm .. then
-    ((cs.find? fun p => match p.1 with
-      | .imm _ k => k == n
-      | .var _ => false).map (·.2)) <|> d
+    (((immCases cs).find? (·.1 == n)).map (·.2)) <|> d
   else none
 
 /-- A fact about an image of the operand. -/
@@ -387,6 +392,16 @@ def Corr.meet (X : Ctx) (a b : Corr) : Corr :=
   let ib := Img.ofMap (NatMap.ofList b)
   View.toCorr X ⟨fun k => (ia k).filter fun y => opIn y (ib k), a.map (·.1) ++ b.map (·.1)⟩
 
+/-- The entries of a map, by increasing key bits from the least significant (a canonical order). -/
+def mapEntries {α : Type} : NatMap α → List (Nat × α)
+  | .empty => []
+  | .node h z o =>
+    (h.toList.map (0, ·)) ++ ((mapEntries z).filterMap fun (k, a) => if k = 0 then none else some (2 * k, a)) ++
+      (mapEntries o).map fun (k, a) => (2 * k + 1, a)
+
+/-- The list in a canonical order, each name once: rounds of the inference that give the same images give the same list. -/
+def Corr.canon (c : Corr) : Corr := mapEntries (NatMap.ofList c)
+
 /-- The output's predecessors of each block, by its terminators. -/
 def predsOf (f' : HFunc) : NatMap (List Nat) :=
   f'.blocks.foldl (fun m b => b.term.succs.foldl (fun m d => m.insert d (b.id :: (m.find? d).getD [])) m) .empty
@@ -406,8 +421,8 @@ def round (X : Ctx) (kb : KB) (f' : HFunc) (preds : NatMap (List Nat)) (entry : 
       else match ins with
         | [] => none
         | (src, e) :: rest =>
-          some ⟨e.beta, rest.foldl (fun (acc : Corr) (p : Nat × Edge) => Corr.meet X acc ((edgeView X p.1 p.2).toCorr X))
-            ((edgeView X src e).toCorr X)⟩
+          some ⟨e.beta, Corr.canon (rest.foldl (fun (acc : Corr) (p : Nat × Edge) =>
+            Corr.meet X acc ((edgeView X p.1 p.2).toCorr X)) ((edgeView X src e).toCorr X))⟩
     match ent? with
     | none => ((st, out), changed)
     | some ent =>
@@ -416,24 +431,46 @@ def round (X : Ctx) (kb : KB) (f' : HFunc) (preds : NatMap (List Nat)) (entry : 
         | .error _ => []
       ((st.insert blk'.id ent, out.insert blk'.id es), changed || !decide (st.find? blk'.id = some ent))) (S, false)
 
-def iterate (X : Ctx) (kb : KB) (f' : HFunc) (preds : NatMap (List Nat)) (entry : Nat) : Nat → IState → IState
-  | 0, S => S
-  | n + 1, S =>
-    let (S', changed) := round X kb f' preds entry S
-    if changed then iterate X kb f' preds entry n S' else S'
+/-- The images the state lists, over the blocks of `f'`: the work of a round. -/
+def IState.size (f' : HFunc) (S : IState) : Nat :=
+  f'.blocks.foldl (fun n b => n + ((S.1.find? b.id).map (·.corr.length)).getD 0) 0
 
-/-- The witness: from the entry, rounds until no entry changes (at most the number of output blocks plus two), the blocks
-    reached in the order of `f'`. -/
-def infer (kb : KB) (f f' : HFunc) : Witness :=
+/-- The bounds of the inference: at most `inferRounds` rounds, and at most `inferWork` images listed, summed over the rounds
+    (each round's cost grows with them).  The corpus' largest converging step needs 12 rounds and ... images (`scripts/HopCount.lean`). -/
+def inferRounds : Nat := 64
+def inferWork : Nat := 2000000
+
+/-- Rounds until no entry changes: the state and the rounds and work it took, or `none` if it did not converge within the
+    bounds. -/
+def iterate (X : Ctx) (kb : KB) (f' : HFunc) (preds : NatMap (List Nat)) (entry : Nat) :
+    Nat → Nat → Nat → IState → Option (IState × Nat × Nat)
+  | 0, _, _, _ => none
+  | n + 1, r, work, S =>
+    let (S', changed) := round X kb f' preds entry S
+    let w := work + S'.size f'
+    if !changed then some (S', r + 1, w)
+    else if w > inferWork then none
+    else iterate X kb f' preds entry n (r + 1) w S'
+
+/-- The witness, with the rounds and work it took: from the entry, rounds until no entry changes, the blocks reached in the order
+    of `f'`; `none` if it does not converge within the bounds. -/
+def inferStats (kb : KB) (f f' : HFunc) : Option (Witness × Nat × Nat) :=
   match f'.blocks.head? with
-  | none => []
+  | none => some ([], 0, 0)
   | some e' =>
     let X := Ctx.of f f'
-    let (st, _) := iterate X kb f' (predsOf f') e'.id (f'.blocks.length + 2) (.empty, .empty)
-    f'.blocks.filterMap fun b => (st.find? b.id).map (b.id, ·)
+    (iterate X kb f' (predsOf f') e'.id inferRounds 0 0 (.empty, .empty)).map fun ((st, _), r, w) =>
+      (f'.blocks.filterMap fun b => (st.find? b.id).map (b.id, ·), r, w)
 
-/-- The check of a function pair: the witness inferred, then checked. -/
-def checkFunc (kb : KB) (f f' : HFunc) : Bool := checkPair kb f f' (infer kb f f')
+/-- The witness, if the inference converges within its bounds. -/
+def infer (kb : KB) (f f' : HFunc) : Option Witness := (inferStats kb f f').map (·.1)
+
+/-- The check of a function pair: the witness inferred, then checked; refused if the inference does not converge within its
+    bounds. -/
+def checkFunc (kb : KB) (f f' : HFunc) : Bool :=
+  match infer kb f f' with
+  | some W => checkPair kb f f' W
+  | none => false
 
 /-! ## Why a pair is refused (a diagnostic) -/
 
@@ -461,6 +498,9 @@ def whyPair (kb : KB) (f f' : HFunc) (W : Witness) : Option String :=
     | _, _ => some "no blocks"
 
 /-- Why `checkFunc` refuses. -/
-def whyFunc (kb : KB) (f f' : HFunc) : Option String := whyPair kb f f' (infer kb f f')
+def whyFunc (kb : KB) (f f' : HFunc) : Option String :=
+  match infer kb f f' with
+  | some W => whyPair kb f f' W
+  | none => some s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed"
 
 end Fe.Sonatina.Cfg.Hop

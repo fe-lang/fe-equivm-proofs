@@ -1401,7 +1401,7 @@ type @layout_12 = {i256, i256};
 #eval show IO Unit from do
   let kb := HopDecide.hopKb
   let (f, f') ← fns mix1
-  let W := infer kb f f'
+  let some W := infer kb f f' | fail "mix1: the inference does not converge"
   unless checkPair kb f f' W do fail "mix1: the inferred witness is refused"
   -- the entry must be the identity
   let W₁ := W.map fun (b, e) => if b == 0 then (b, { e with corr := [(4, [])] }) else (b, e)
