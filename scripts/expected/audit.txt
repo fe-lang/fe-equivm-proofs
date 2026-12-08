@@ -506,6 +506,7 @@ Fe.Sonatina.Stage3.Place.LicmP.checkUpdate_sound: [Classical.choice, Quot.sound,
 Fe.Sonatina.Stage3.Place.LicmP.secCheckUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LoadStore.Kernel.Decoder.objRefines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LoadStore.Kernel.Forward.dead_objRefines: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.LoadStore.Kernel.Forward.sto_objRefines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LoadStore.Kernel.Wallet.objRefines: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LoadStore.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.LoadStore.hopInj: [Classical.choice, Quot.sound, propext] + 0 native_decide
