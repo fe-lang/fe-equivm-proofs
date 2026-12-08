@@ -26,8 +26,8 @@ Mode `jsonl FILE`:
 `FILE` holds one JSON object per function step of the two passes: `contract`, `pass`, `app` (the application of the pass),
 `func`, the function's text `before` and `after` the step, and the module's `header` (its declarations), so that each text
 parses alone (`H.Parse.parseModule`).  For each step, one line: `step<TAB>contract<TAB>pass<TAB>app<TAB>func<TAB>v1<TAB>imm<TAB>hPre<TAB>reason`,
-`v1` the verdict of `Cfg.Hop.checkFunc HopDecide.hopKb` (the branch decisions of tip T4), `imm` that of `checkFunc immKb`
-(immediates only, tip T3), `hPre` whether `hPre` holds of the function before the step, and the reason `whyFunc` gives for a
+`v1` the verdict of `Cfg.Hop.checkFunc HopDecide.hopKb` (the branch decisions of tips T4 and T5), `imm` that of
+`checkFunc immKb` (immediates only, tip T3), `hPre` whether `hPre` holds of the function before the step, and the reason `whyFunc` gives for a
 refusal of `v1`.  Then the counts per pass and application, and the reasons with their counts.
 -/
 
@@ -123,58 +123,6 @@ def main (args : List String) : IO UInt32 := do
     for (k, n) in counts do IO.println s!"count\t{k}\t{n}"
     for (k, n) in reasons do IO.println s!"reason\t{k}\t{n}"
     return 0
-  | ["probe", root, outdir, which] =>
-    -- one scratch file per function step of the pass `which`: the pair as terms, and the check decided by the kernel
-    let mut n := 0
-    for path in ← sidecarsUnder root do
-      let text ← IO.FS.readFile path
-      let some (mo, h) := (do
-          let (_, mo) ← ModRead.recordOf text
-          let M ← Select.moduleOf text
-          let (si, sr) ← symbolsOf (← Json.parse text)
-          return (mo, ModOpt.objOf M si sr) : Except String (ModOpt.Rec × H.Object)).toOption | continue
-      for (p, hp) in passesAfter mo h do
-        unless p.name == which do continue
-        let .step c := p.step | continue
-        let hDropped := c.dropped.before hp
-        for (sub, j) in c.steps.zipIdx do
-          let hStep := Group.subsBefore (c.steps.drop (j + 1)) hDropped
-          for f in sub.changed.runtime do
-            let some f' := hStep.runtime.module.func? f.name | continue
-            if decide (f' = f) then continue
-            n := n + 1
-            let file := s!"{outdir}/P{n}.lean"
-            IO.FS.writeFile file s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\n-- {path} {p.name} %{f.name}: {f.blocks.length} blocks before, {f'.blocks.length} after\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\ntheorem probe : checkFunc HopDecide.hopKb f f' = true := by decide +kernel\n"
-            IO.println s!"{file}\t{path}\t{p.name}\t{f.name}\t{f.blocks.length}\t{f'.blocks.length}"
-            -- the inference alone, and the check of the inferred witness given as a constant
-            let hdr := s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\n"
-            IO.FS.writeFile s!"{outdir}/I{n}.lean" (hdr ++ "theorem probe : (infer HopDecide.hopKb f f').isSome = true := by decide +kernel\n")
-            match infer HopDecide.hopKb f f' with
-            | some W =>
-              IO.FS.writeFile s!"{outdir}/C{n}.lean" (hdr ++ s!"def W : Witness :=\n{repr W}\n\ntheorem probe : checkPair HopDecide.hopKb f f' W = true := by decide +kernel\n")
-            | none => pure ()
-    return 0
-  | ["probejsonl", path, outdir, contract, func, app] =>
-    -- the same, from a JSONL file of steps
-    let mut n := 0
-    for line in ← IO.FS.lines path do
-      if line.isEmpty then continue
-      let j ← IO.ofExcept (Json.parse line)
-      let get (k : String) : String := (j.getObjValAs? String k).toOption.getD ""
-      unless get "contract" == contract && get "func" == func && s!"{(j.getObjValAs? Nat "app").toOption.getD 0}" == app do continue
-      let f ← IO.ofExcept (readFn (get "header") (get "before") func)
-      let f' ← IO.ofExcept (readFn (get "header") (get "after") func)
-      n := n + 1
-      let file := s!"{outdir}/Q{n}.lean"
-      IO.FS.writeFile file s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\n-- {contract} {get "pass"} {app} %{func}: {f.blocks.length} blocks before, {f'.blocks.length} after\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\ntheorem probe : checkFunc HopDecide.hopKb f f' = true := by decide +kernel\n"
-      IO.println s!"{file}\t{contract}\t{func}\t{f.blocks.length}\t{f'.blocks.length}"
-      let hdr := s!"import Fe.Sonatina.Stage3.Steps.HopDecide\n\nset_option maxRecDepth 1000000\n\nopen Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.Hop Fe.Sonatina.Stage3.Place\n\ndef f : HFunc :=\n{repr f}\n\ndef f' : HFunc :=\n{repr f'}\n\n"
-      IO.FS.writeFile s!"{outdir}/QI{n}.lean" (hdr ++ "theorem probe : (infer HopDecide.hopKb f f').isSome = true := by decide +kernel\n")
-      match infer HopDecide.hopKb f f' with
-      | some W =>
-        IO.FS.writeFile s!"{outdir}/QC{n}.lean" (hdr ++ s!"def W : Witness :=\n{repr W}\n\ntheorem probe : checkPair HopDecide.hopKb f f' W = true := by decide +kernel\n")
-      | none => pure ()
-    return 0
   | "funcs" :: roots =>
     let mut counts : List (String × Nat) := []
     let mut reasons : List (String × Nat) := []
@@ -262,55 +210,6 @@ def main (args : List String) : IO UInt32 := do
     for (k, n) in counts do IO.println s!"count\t{k}\t{n}"
     for (k, n) in reasons do IO.println s!"reason\t{k}\t{n}"
     return 0
-  | ["time", path] =>
-    for line in ← IO.FS.lines path do
-      if line.isEmpty then continue
-      let j ← IO.ofExcept (Json.parse line)
-      let get (k : String) : String := (j.getObjValAs? String k).toOption.getD ""
-      let func := get "func"
-      let f ← IO.ofExcept (readFn (get "header") (get "before") func)
-      let f' ← IO.ofExcept (readFn (get "header") (get "after") func)
-      let t0 ← IO.monoMsNow
-      let p := hPre f
-      let t1 ← IO.monoMsNow
-      let W := (infer HopDecide.hopKb f f').getD []
-      let n := W.length
-      let t2 ← IO.monoMsNow
-      let ok := checkPair HopDecide.hopKb f f' W
-      let t3 ← IO.monoMsNow
-      let sz := W.foldl (fun a (_, e) => a + e.corr.length) 0
-      IO.println s!"{func} blocks {f.blocks.length}/{f'.blocks.length} hPre {p} {t1 - t0}ms infer {n} entries, corr size {sz}, {t2 - t1}ms check {ok} {t3 - t2}ms"
-    return 0
-  | ["rounds", path] =>
-    for line in ← IO.FS.lines path do
-      if line.isEmpty then continue
-      let j ← IO.ofExcept (Json.parse line)
-      let get (k : String) : String := (j.getObjValAs? String k).toOption.getD ""
-      let func := get "func"
-      let f ← IO.ofExcept (readFn (get "header") (get "before") func)
-      let f' ← IO.ofExcept (readFn (get "header") (get "after") func)
-      let out ← IO.getStdout
-      match f'.blocks.head? with
-      | none => pure ()
-      | some e' =>
-        let X := Ctx.of f f'
-        let preds := predsOf f'
-        let mut S : IState := (.empty, .empty)
-        for r in List.range 12 do
-          let t1 ← IO.monoMsNow
-          let Sold := S
-          let (S', changed) := round X HopDecide.hopKb f' preds e'.id S
-          S := S'
-          let ents := f'.blocks.filterMap fun b => S.1.find? b.id
-          let sz := ents.foldl (fun a e => a + e.corr.length) 0
-          let mx := ents.foldl (fun a e => max a e.corr.length) 0
-          IO.println s!"round {r} changed {changed} entries {ents.length} corr total {sz} max {mx} {(← IO.monoMsNow) - t1}ms"
-          out.flush
-          let diffs := f'.blocks.filterMap fun b =>
-            if decide (S.1.find? b.id = Sold.1.find? b.id) then none else some (b.id, (S.1.find? b.id).map (·.corr))
-          if r ≥ 5 && r < 9 then IO.println s!"  changed {repr diffs}"
-          if !changed then break
-    return 0
   | _ =>
-    IO.eprintln "usage: HopCount jsonl FILE"
+    IO.eprintln "usage: HopCount sidecars ROOT… | funcs ROOT… | jsonl FILE"
     return 1
