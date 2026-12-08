@@ -22,9 +22,14 @@ before it, and the functions it dropped), and `check U M mo si sr` decides that 
 
 `check_sound` is `ObjRefinesQ` from the object `U` denotes to the one `M` denotes: the bytes that refine the second refine
 the first (`slice3g_sound`).  The table is the one plug-in point: a pass gets a checker by an entry here, and nothing else
-changes.  It holds the block cleanup (`cfg_cleanup`, `Group.cfgCleanupPass`), the removal of the functions nothing calls
-(`dead_func_elim`, `Prune`: a dropped function is never looked up by a run of the output) and of unread parameters
-(`dead_arg_elim`, `SigOpt`), each an existing checker with its soundness theorem, no new proof.
+changes.  Each entry is an existing checker with its soundness theorem, no new proof, under the name of the pass the record
+writes (Sonatina's `Pass::as_str`, `Step::as_str`): the module passes `dead_func_elim` (`Prune`: a dropped function is never
+looked up by a run of the output) and `dead_arg_elim` (`SigOpt`), and the function passes that have a checker in the section
+pipeline (`Group`), taken as they are (DESIGN §5.1, decision D5): `cfg_cleanup`, `aggregate_combine`, `aggregate_scalarize`,
+`branch_canonicalize`, `load_store`, `range_branch_simplify`, `sccp`, `scalar_canonicalize`, `gvn`, `licm` and
+`known_bits_simplify`.  The passes with no checker anywhere (`inline`, `promote_object_args`, `object_load_store`,
+`jump_thread`, `loop_rotate`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `checked_arith_elim` and
+`merge_index_checks`, which the section pipeline accepts only when they change nothing) have no entry.
 
 `check_of_unoptimized`: a sidecar whose `ir` and `ir_unoptimized` are the same text (every `-O0` compile) is accepted with a
 record in which no pass changed anything, and no module is compared (`check_of_eq`).
@@ -47,7 +52,20 @@ abbrev Rec := List Pass
 
 /-- The checkers of the module passes the verified profile enables, by name: the one plug-in point. -/
 def table : List PassCheck :=
-  [Group.cfgCleanupPass, .ofSubs "dead_func_elim" [] (prune := true), Group.sigOptPass "dead_arg_elim"]
+  [.ofSubs "dead_func_elim" [] (prune := true),
+    Group.sigOptPass "dead_arg_elim",
+    Group.cfgCleanupPass,
+    .ofSubs "aggregate_combine" [aggAliasAs "aggregate_combine"],
+    .ofSubs "aggregate_scalarize"
+      [.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize") (adceAs "aggregate_scalarize")],
+    Group.brCanonPass,
+    .ofSubs "load_store" [loadStoreAs "load_store"],
+    .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
+    Group.sccpPass,
+    .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
+    .ofSubs "gvn" [gvnPruneAs "gvn_prune", gvnAs "gvn_rewrite"],
+    .ofSubs "licm" [licmAs "licm", cleanupAs "cfg_cleanup"],
+    .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"]]
 
 /-- The pass changed nothing. -/
 def Pass.isEmpty (p : Pass) : Bool := Group.emptyStep p.step
