@@ -67,7 +67,7 @@ theorem WETH9.refines_bin : RefinesOnH .P1 WETH9.runtimeBin WETH9.h CalldataFits
     RefinesDeployH .P1 WETH9.initBin WETH9.h (fun _ => True) CalldataFits := by
   rw [← WETH9.code_runtime, ← WETH9.code_init]; exact WETH9.refines
 
-theorem WETH9.deployCheck : WETH9.s.deployCheck WETH9.h = true := by decide +kernel
+theorem WETH9.deployTail : WETH9.s.deployTail WETH9.h = some 0 := by decide +kernel
 
 /-- A deployment by WETH9's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -81,6 +81,7 @@ theorem WETH9.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {
         WETH9.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← WETH9.code_init] at hI
   rw [← WETH9.code_runtime]
-  exact slice1_deploy_code WETH9.validate WETH9.check WETH9.placeCheck WETH9.deployCheck hI ho hperm hcf hx
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code WETH9.validate WETH9.check WETH9.placeCheck WETH9.deployTail hI ho hperm hcf hx
 
 end Fe.Sonatina.Stage3.Place.Examples

@@ -68,10 +68,11 @@ theorem WETH9.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Substat
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3b_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.deployCheck WETH9.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.deployTail WETH9.s13_check_h
     WETH9.pre_check WETH9.mem_check hI ho hperm hcf hcs hx
 
 theorem WETH9.globalsRead_mem :

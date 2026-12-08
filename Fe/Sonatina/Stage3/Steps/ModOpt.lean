@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.Group
+import Fe.Sonatina.Stage3.Steps.InlineSound
 import Fe.Sonatina.Stage3.Steps.Select
 import Fe.Sonatina.Stage3.Steps.Unoptimized
 
@@ -22,12 +23,13 @@ before it, and the functions it dropped), and `check U M mo si sr` decides that 
 
 `check_sound` is `ObjRefinesQ` from the object `U` denotes to the one `M` denotes: the bytes that refine the second refine
 the first (`slice3g_sound`).  The table is the one plug-in point: a pass gets a checker by an entry here, and nothing else
-changes.  Each entry is an existing checker with its soundness theorem, no new proof, under the name of the pass the record
-writes (Sonatina's `Pass::as_str`, `Step::as_str`): the module passes `dead_func_elim` (`Prune`: a dropped function is never
-looked up by a run of the output) and `dead_arg_elim` (`SigOpt`), and the function passes that have a checker in the section
-pipeline (`Group`), taken as they are (DESIGN §5.1, decision D5): `cfg_cleanup`, `aggregate_combine`, `aggregate_scalarize`,
-`branch_canonicalize`, `load_store`, `range_branch_simplify`, `sccp`, `scalar_canonicalize`, `gvn`, `licm` and
-`known_bits_simplify`.  The passes with no checker anywhere (`inline`, `promote_object_args`, `object_load_store`,
+changes.  Each entry is a checker with its soundness theorem, under the name of the pass the record writes (Sonatina's
+`Pass::as_str`, `Step::as_str`): the module passes `dead_func_elim` (`Prune`: a dropped function is never looked up by a run
+of the output), `dead_arg_elim` (`SigOpt`) and `inline` (`Inline.passCheck`: the sites replayed on the module, each caller
+after a site computed from the witness and proved to refine the caller), and the function passes that have a checker in the
+section pipeline (`Group`), taken as they are, no new proof (DESIGN §5.1, decision D5): `cfg_cleanup`, `aggregate_combine`,
+`aggregate_scalarize`, `branch_canonicalize`, `load_store`, `range_branch_simplify`, `sccp`, `scalar_canonicalize`, `gvn`,
+`licm` and `known_bits_simplify`.  The passes with no checker anywhere (`promote_object_args`, `object_load_store`,
 `jump_thread`, `loop_rotate`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `checked_arith_elim` and
 `merge_index_checks`, which the section pipeline accepts only when they change nothing) have no entry.
 
@@ -65,7 +67,8 @@ def table : List PassCheck :=
     .ofSubs "scalar_canonicalize" [scalarAs "scalar_canonicalize"],
     .ofSubs "gvn" [gvnPruneAs "gvn_prune", gvnAs "gvn_rewrite"],
     .ofSubs "licm" [licmAs "licm", cleanupAs "cfg_cleanup"],
-    .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"]]
+    .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
+    Inline.passCheck]
 
 /-- The pass changed nothing. -/
 def Pass.isEmpty (p : Pass) : Bool := Group.emptyStep p.step

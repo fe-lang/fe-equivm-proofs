@@ -64,7 +64,7 @@ theorem Identity.refines_bin : RefinesOnH .P1 Identity.runtimeBin Identity.h Cal
     RefinesDeployH .P1 Identity.initBin Identity.h (fun _ => True) CalldataFits := by
   rw [← Identity.code_runtime, ← Identity.code_init]; exact Identity.refines
 
-theorem Identity.deployCheck : Identity.s.deployCheck Identity.h = true := by decide +kernel
+theorem Identity.deployTail : Identity.s.deployTail Identity.h = some 0 := by decide +kernel
 
 /-- A deployment by Identity's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -78,6 +78,7 @@ theorem Identity.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substate
         Identity.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← Identity.code_init] at hI
   rw [← Identity.code_runtime]
-  exact slice1_deploy_code Identity.validate Identity.check Identity.placeCheck Identity.deployCheck hI ho hperm hcf hx
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code Identity.validate Identity.check Identity.placeCheck Identity.deployTail hI ho hperm hcf hx
 
 end Fe.Sonatina.Stage3.Place.Examples

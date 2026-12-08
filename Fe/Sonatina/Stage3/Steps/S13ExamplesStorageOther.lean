@@ -58,7 +58,7 @@ theorem StorageOther.placeCheck :
   exact Sidecar.placeCheck_intro StorageOther.place_runtime StorageOther.place_init (by decide +kernel) (by decide +kernel)
     (by decide +kernel)
 
-theorem StorageOther.deployCheck : StorageOther.s.deployCheck StorageOther.h = true := by decide +kernel
+theorem StorageOther.deployTail : StorageOther.s.deployTail StorageOther.h = some 0 := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.Examples
 
@@ -139,7 +139,8 @@ theorem StorageOther.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A
         (Object.ofModule StorageOther.ir.module StorageOther.ir.initEntry StorageOther.ir.runtimeEntry (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).init.symbols (StorageOther.front.before (StorageOther.head.before (StorageOther.early.before (StorageOther.mem.before (StorageOther.pre.before StorageOther.before))))).runtime.symbols).Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.code_runtime]
-  exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.validate _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.check _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.deployCheck StorageOther.s13_check_h
+  refine Or.imp_left tail_zero ?_
+  exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.validate _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.check _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.StorageOther.deployTail StorageOther.s13_check_h
     StorageOther.pre_check StorageOther.mem_check StorageOther.early_check StorageOther.head_check StorageOther.front_check
     StorageOther.select_check hI ho hperm hcf hcs hx
 

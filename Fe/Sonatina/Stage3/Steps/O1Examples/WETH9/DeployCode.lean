@@ -15,7 +15,7 @@ import Fe.Sonatina.Stage3.Steps.O1Examples.WETH9.DeployCheck
 /-!
 # WETH9 at `-O1`: a deployment deploys the runtime bytes (`slice3f_deploy_code`)
 
-With `Sidecar.deployCheck` decided by the kernel (`DeployCheck.lean`) and the ten hypotheses of `slice3f_sound`.
+With `Sidecar.deployTail` decided by the kernel (`DeployCheck.lean`) and the ten hypotheses of `slice3f_sound`.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.O1Examples
@@ -36,6 +36,7 @@ theorem WETH9.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : Subs
         (Object.ofModule WETH9.ir.module WETH9.ir.initEntry WETH9.ir.runtimeEntry (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).init.symbols (WETH9.front.before (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))))).runtime.symbols).Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← WETH9.code_init] at hI
   rw [← WETH9.code_runtime]
-  exact slice3f_deploy_code WETH9.validate WETH9.check WETH9.placeCheck WETH9.deployCheck WETH9.s13_check_h WETH9.pre_check WETH9.mem_check WETH9.early_check WETH9.head_check WETH9.front_check WETH9.select_check hI ho hperm hcf hcs hx
+  refine Or.imp_left tail_zero ?_
+  exact slice3f_deploy_code WETH9.validate WETH9.check WETH9.placeCheck WETH9.deployTail WETH9.s13_check_h WETH9.pre_check WETH9.mem_check WETH9.early_check WETH9.head_check WETH9.front_check WETH9.select_check hI ho hperm hcf hcs hx
 
 end Fe.Sonatina.Stage3.Place.O1Examples

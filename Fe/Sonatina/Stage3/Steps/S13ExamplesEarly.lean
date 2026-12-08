@@ -69,9 +69,10 @@ theorem FeConstant.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3c_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployCheck FeConstant.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployTail FeConstant.s13_check_h
     FeConstant.pre_check FeConstant.mem_check FeConstant.early_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just after `evm_legalize` at its symbol
@@ -130,9 +131,10 @@ theorem FeERC20.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {A :
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3c_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployCheck FeERC20.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployTail FeERC20.s13_check_h
     FeERC20.pre_check FeERC20.mem_check FeERC20.early_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just after `evm_legalize` at its symbol

@@ -63,10 +63,11 @@ theorem Identity.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Subs
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3b_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.deployCheck Identity.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.deployTail Identity.s13_check_h
     Identity.pre_check Identity.mem_check hI ho hperm hcf hcs hx
 
 theorem Identity.globalsRead_mem :

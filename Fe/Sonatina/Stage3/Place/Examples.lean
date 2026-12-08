@@ -9,7 +9,7 @@ import Fe.Sonatina.Stage3.Place.Deploy
 kernel, so each contract's bytes refine its handover object with no hypothesis left.  The bytes
 are the ones the compiler wrote: `Tests/*.O0.runtime.bin` and `Tests/*.O0.bin` are the corpus
 `.bin` files, and `code_runtime`/`code_init` show the sidecar's sections hold them, so
-`refines_bin` is about those files' bytes.  `deployCheck` (`Deploy.lean`) ties the two halves:
+`refines_bin` is about those files' bytes.  `deployTail` (`Deploy.lean`) ties the two halves:
 `deploy_code`, a deployment by the init bytes that succeeds deploys the runtime bytes.
 
 Each hypothesis is decided per section where its definition splits by section (`validate`,
@@ -71,7 +71,7 @@ theorem FeConstant.refines_bin : RefinesOnH .P1 FeConstant.runtimeBin FeConstant
     RefinesDeployH .P1 FeConstant.initBin FeConstant.h (fun _ => True) CalldataFits := by
   rw [← FeConstant.code_runtime, ← FeConstant.code_init]; exact FeConstant.refines
 
-theorem FeConstant.deployCheck : FeConstant.s.deployCheck FeConstant.h = true := by decide +kernel
+theorem FeConstant.deployTail : FeConstant.s.deployTail FeConstant.h = some 0 := by decide +kernel
 
 /-- A deployment by FeConstant's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -85,7 +85,8 @@ theorem FeConstant.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substa
         FeConstant.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← FeConstant.code_init] at hI
   rw [← FeConstant.code_runtime]
-  exact slice1_deploy_code FeConstant.validate FeConstant.check FeConstant.placeCheck FeConstant.deployCheck hI ho hperm hcf hx
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code FeConstant.validate FeConstant.check FeConstant.placeCheck FeConstant.deployTail hI ho hperm hcf hx
 
 /-! ## FeERC20 -/
 
@@ -134,7 +135,7 @@ theorem FeERC20.refines_bin : RefinesOnH .P1 FeERC20.runtimeBin FeERC20.h Callda
     RefinesDeployH .P1 FeERC20.initBin FeERC20.h (fun _ => True) CalldataFits := by
   rw [← FeERC20.code_runtime, ← FeERC20.code_init]; exact FeERC20.refines
 
-theorem FeERC20.deployCheck : FeERC20.s.deployCheck FeERC20.h = true := by decide +kernel
+theorem FeERC20.deployTail : FeERC20.s.deployTail FeERC20.h = some 0 := by decide +kernel
 
 /-- A deployment by FeERC20's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -148,6 +149,7 @@ theorem FeERC20.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
         FeERC20.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← FeERC20.code_init] at hI
   rw [← FeERC20.code_runtime]
-  exact slice1_deploy_code FeERC20.validate FeERC20.check FeERC20.placeCheck FeERC20.deployCheck hI ho hperm hcf hx
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code FeERC20.validate FeERC20.check FeERC20.placeCheck FeERC20.deployTail hI ho hperm hcf hx
 
 end Fe.Sonatina.Stage3.Place.Examples

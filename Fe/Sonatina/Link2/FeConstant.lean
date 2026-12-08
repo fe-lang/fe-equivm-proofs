@@ -27,7 +27,7 @@ feed, with no excuse but running out of gas or of stack.  It is the chain's inst
   when the contract declares no `init` (`build_contract_init_abi`, POC-PLAN §0.1 item 3); this is what makes the
   omission harmless here: the call is the identity on the cells and the world, and raises no `SpecError`.
 - The deployed code: the runtime bytes sit at the runtime symbol of any code that starts with the init bytes
-  (`code_read`, from the chain instance's `deployCheck`).
+  (`code_read`, from the chain instance's `deployTail`).
 
 T3's checker replaces this hand proof.
 -/
@@ -396,12 +396,10 @@ end Spec
 
 /-! ## The link and the end theorem -/
 
-/-- Any code that starts with the init bytes holds the runtime bytes at the runtime symbol: `deployCheck`'s
+/-- Any code that starts with the init bytes holds the runtime bytes at the runtime symbol: `deployTail`'s
     `embedsRuntime`, decided by the kernel for the chain instance, and the symbol's place and size. -/
 theorem code_read (args : ByteArray) : (initBin ++ args).readWithPadding 28 1838 = runtimeBin := by
-  have hd := Examples.FeConstant.deployCheck
-  simp only [Sidecar.deployCheck, Bool.and_eq_true] at hd
-  obtain ⟨off, size, hat, hread⟩ := embedsRuntime_read hd.1
+  obtain ⟨off, size, hat, hread⟩ := embedsRuntime_read (Sidecar.deployTail_embeds Examples.FeConstant.deployTail)
   have hat' : Examples.FeConstant.s.runtimeAt = some (28, 1838) := by decide +kernel
   rw [hat'] at hat
   cases hat
