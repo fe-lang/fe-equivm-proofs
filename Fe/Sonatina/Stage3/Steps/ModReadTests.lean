@@ -55,7 +55,8 @@ def modPass (i : Nat) (f : Json → Json) : Json → Json := modKey "module_step
   let text ← IO.FS.readFile cfgPath
   let (profile, mo) ← IO.ofExcept (recordOf text)
   expect "the profile" (profile.name == "O1" && profile.level == "O1" && profile.lateCleanup == "speed" &&
-    !profile.returnDataSizeBound == false && profile.switches.length == 12)
+    profile.returnDataSizeBound && profile.objectModuleFacts && profile.scalarizeModuleFacts &&
+    profile.sccpRemovesDeadCalls && profile.gvnMergesCalls && profile.switches.length == 12)
   expect "the record is not the profile's schedule" (profile.passKinds != mo.map (·.name))
   expect "two passes" (mo.map (·.name) == ["fold_fresh", "cfg_cleanup"])
   match mo with

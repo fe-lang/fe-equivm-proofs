@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.Group
 
 The module optimizer's `inline` pass inlines call sites one after another, each into the module as the sites before it
 left it (the callee is the module's function at that point, which an earlier site may have changed).  The record of the
-pass (sidecar version 14) lists, per site, the witness the compiler's rebuild rule needs (`OptFacts.InlineSite`): where
+pass (sidecar version 15) lists, per site, the witness the compiler's rebuild rule needs (`OptFacts.InlineSite`): where
 the call is, how the callee's blocks and values are renamed in their copy, the block that takes the rest of the call's
 block, the callee's returning blocks and what each result of the call stands for.  The checker does not compare a given
 caller after the site with anything: it computes it from the witness (`full`), and replays the sites in order on the
