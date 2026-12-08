@@ -476,6 +476,51 @@ func private %f(v0.objref<@s>, v1.objref<[i64; 4]>, v2.i256, v8.i8) -> i256 {
 #guard rejects "an obj.index of a base" objTypes (objPre "v3.i8 = obj.index v1 v2;") objPost
 #guard rejects "an obj.load of a reference" objTypes (objPre "v3.i64 = obj.load v0;") objPost
 
+/-! ## The statements of enums (E1)
+
+A value declared at an enum is a variant of it: `enum.tag`, `enum.is_variant` and `enum.extract` (`ub` at another
+variant) read its parts, `enum.make` builds one; `enum.proj` computes an address; `enum.get_tag` and
+`enum.assert_variant_ref` read the object's tag (`ub` where it is unreadable or another variant's). -/
+
+def enumTypes : List String := ["type @e = enum {\n#a(i256),\n#b,\n};"]
+
+def enumPre (stmts : String) : String := "
+func private %f(v5.@e, v6.objref<@e>, v2.i256) -> i256 {
+    block0:
+        @STMTS@
+        v15.i256 = call %g;
+        return v15;
+}
+".replace "@STMTS@" stmts
+
+def enumPost : String := "
+func private %f(v5.@e, v6.objref<@e>, v2.i256) -> i256 {
+    block0:
+        v15.i256 = call %g;
+        return v15;
+}
+"
+
+#guard accepts enumTypes (enumPre "v3.@e = enum.make @e #a v2;") enumPost
+#guard accepts enumTypes (enumPre "v3.@e = enum.make @e #b;") enumPost
+#guard accepts enumTypes (enumPre "v3.enumtag(@e) = enum.tag v5;") enumPost
+#guard accepts enumTypes (enumPre "v3.i1 = enum.is_variant v5 #b;") enumPost
+#guard accepts enumTypes (enumPre "v3.i256 = enum.extract v5 #a 0.i256;") enumPost
+#guard accepts enumTypes (enumPre "v3.objref<i256> = enum.proj v6 #a 0.i256;") enumPost
+#guard accepts enumTypes (enumPre "v3.objref<@e> = enum.assert_variant_ref v6 #a;") enumPost
+#guard accepts enumTypes (enumPre "v3.enumtag(@e) = enum.get_tag v6;") enumPost
+
+/- Rejected: a field that does not fit the variant's, results declared at types the values do not fit, a field the
+   variant lacks (`enum.extract` is stuck there). -/
+#guard rejects "an enum.make of a variant" enumTypes (enumPre "v3.@e = enum.make @e #a 5.i8;") enumPost
+#guard rejects "an enum.tag of a value" enumTypes (enumPre "v3.i8 = enum.tag v5;") enumPost
+#guard rejects "an enum.is_variant of a value" enumTypes (enumPre "v3.i8 = enum.is_variant v5 #b;") enumPost
+#guard rejects "an enum.extract of a value" enumTypes (enumPre "v3.i256 = enum.extract v5 #a 1.i256;") enumPost
+#guard rejects "an enum.proj of a reference" enumTypes (enumPre "v3.i8 = enum.proj v6 #a 0.i256;") enumPost
+#guard rejects "an enum.assert_variant_ref of an enum" enumTypes
+  (enumPre "v3.i8 = enum.assert_variant_ref v6 #a;") enumPost
+#guard rejects "an enum.get_tag of an enum" enumTypes (enumPre "v3.i256 = enum.get_tag v6;") enumPost
+
 /-! ## EVM reads (`s3/adce2`)
 
 Every operation whose run reads the context or the world, or computes a word, is removable when its

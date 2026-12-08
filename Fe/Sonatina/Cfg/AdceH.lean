@@ -53,6 +53,11 @@ or a change of the state (the output's state must equal the input's).  So per in
   the variable indices hold, to a pointer, an object reference or `i256` (an index out of an array's bounds
   gives a word, no `ub`); `obj.load` of a type of H, or of a type of values with a size other than `0`, with
   its result declared at it (`ub` where the read fails, excused).
+* the statements of enums (E1): `enum.make` of a variant the table declares, its tag within its width, its
+  fields fitting the variant's, to the enum; `enum.tag`, `enum.is_variant` and `enum.extract` (`ub` at another
+  variant) of a value declared at an enum, to the tag's width, an `i1` and the field's type; `enum.proj` (an
+  address, as `obj.proj`), `enum.assert_variant_ref` (the reference itself, `ub` at an unreadable or another
+  tag) and `enum.get_tag` (`ub` at an unreadable tag) of a reference.
 * a phi whose every incoming operand has the phi's type.
 
 Everything else is rejected, each for its reason (`whyInst`): the instruction may be stuck given the
@@ -356,6 +361,58 @@ def objLoadOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (�
   objOp decls obj && decide (τ = ty) &&
     (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty && (H.sizeOf structs sizeFuel ty).any (· != 0))
 
+/-! ## Enums (the IR before `obj_lower`) -/
+
+/-- An `enum.make` of the variant `variant` of the enum `name`: the tag fits its width, one field operand for each field
+    of the variant, each fitting its type, and one result declared at the enum. -/
+def enumMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String) (variant : Nat)
+    (args : List AggArg) : Bool :=
+  decide (τ = .enum name) && match enumEntry structs name, structs.lookup (variantName name variant) with
+    | some (tb, vs), some tys => decide (variant < vs.length) && decide (variant < 2 ^ tb) &&
+        args.length == tys.length && (args.zip tys).all fun p => argOk structs decls p.2 p.1
+    | _, _ => false
+
+/-- An `enum.tag` of a value declared at an enum, with one result declared at the width of its tags. -/
+def enumTagOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
+  match opTy decls a with
+  | some (.enum name) => (enumEntry structs name).any fun e => decide (τ = .int e.1)
+  | _ => false
+
+/-- An `enum.is_variant` of a value declared at an enum, with one result declared `i1`. -/
+def enumIsVariantOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
+  match opTy decls a with
+  | some (.enum _) => decide (τ = .int 1)
+  | _ => false
+
+/-- An `enum.extract` of the field `k` of the variant `variant` of a value declared at an enum (`ub` at another variant),
+    with one result declared at the field's type. -/
+def enumExtractOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (a : Operand)
+    (variant k : Nat) : Bool :=
+  match opTy decls a with
+  | some (.enum name) => match structs.lookup (variantName name variant) with
+    | some tys => decide (tys[k]? = some τ)
+    | none => false
+  | _ => false
+
+/-- An `enum.proj` of a scalar reference along a field H places, with one result declared at a pointer, an object
+    reference or a word. -/
+def enumProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String) (obj : Operand)
+    (variant k : Nat) : Bool :=
+  objOp decls obj && refDst τ && (enumFieldOffset structs (H.sizeOf structs H.sizeFuel) name variant k).isSome
+
+/-- An `enum.assert_variant_ref` of an enum the table declares (`ub` at an unreadable or another tag; else the
+    reference itself), of an operand declared at a pointer, an object reference or a word, with one result declared at
+    one of them. -/
+def enumAssertRefOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String)
+    (obj : Operand) : Bool :=
+  (opTy decls obj).any refDst && immOk obj && refDst τ && (enumEntry structs name).isSome
+
+/-- An `enum.get_tag` of an enum the table declares (`ub` at an unreadable tag), of a scalar reference, with one result
+    declared at the width of its tags. -/
+def enumGetTagOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String)
+    (obj : Operand) : Bool :=
+  objOp decls obj && (enumEntry structs name).any fun e => decide (τ = .int e.1)
+
 /-- The statement is removable: it is never stuck at operands that evaluate to values of their
     declared types, never exits, diverges or changes the state, and its values fit their declared
     types.  It may be `ub` (excused).  `syms` are the symbols the context declares (at an address
@@ -390,6 +447,13 @@ def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   | [(_, τ)], .objProj baseTy base idxs => objProjOk structs decls τ baseTy base idxs
   | [(_, τ)], .objIndex baseTy base idx => objIndexOk structs decls τ baseTy base idx
   | [(_, τ)], .objLoad ty obj => objLoadOk structs decls τ ty obj
+  | [(_, τ)], .enumMake name variant args => enumMakeOk structs decls τ name variant args
+  | [(_, τ)], .enumTag a => enumTagOk structs decls τ a
+  | [(_, τ)], .enumIsVariant a _ => enumIsVariantOk decls τ a
+  | [(_, τ)], .enumExtract a variant k => enumExtractOk structs decls τ a variant k
+  | [(_, τ)], .enumProj name obj variant k => enumProjOk structs decls τ name obj variant k
+  | [(_, τ)], .enumAssertVariantRef name obj _ => enumAssertRefOk structs decls τ name obj
+  | [(_, τ)], .enumGetTag name obj => enumGetTagOk structs decls τ name obj
   | _, _ => false
 
 /-- No symbol is known to the check: a `sym_addr` is refused. -/
@@ -479,9 +543,14 @@ def whyInst (s : HStmt) : String :=
   | .base (.select ..) | .base (.blackBox _) => "a select or black_box whose operands are not of the result's value type"
   | .base (.ovf ..) => "an overflow operation whose operands are not scalars of one width, or whose results are not an iN and an i1"
   | .base (.sat ..) => "a saturating operation: not proved removable here"
-  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
-  | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. =>
-    "an enum instruction: not proved removable here"
+  | .enumMake .. => "an enum.make of a variant the enum lacks, a tag past its width, fields that do not fit the variant's, or a result not declared at the enum (enumMakeOk)"
+  | .enumTag .. => "an enum.tag of a value not declared at an enum, or a result not declared at the width of its tags (enumTagOk)"
+  | .enumIsVariant .. => "an enum.is_variant of a value not declared at an enum, or a result that is no i1 (enumIsVariantOk)"
+  | .enumExtract .. => "an enum.extract of a value not declared at an enum, of a field the variant lacks, or a result not declared at the field's type (enumExtractOk)"
+  | .enumProj .. => "an enum.proj of a reference that is no scalar, along a field H does not place, or whose result type is no pointer, reference or word (enumProjOk)"
+  | .enumAssertVariantRef .. => "an enum.assert_variant_ref of an enum the table lacks, of an operand not declared at a pointer, reference or word, or whose result type is none of them (enumAssertRefOk)"
+  | .enumGetTag .. => "an enum.get_tag of an enum the table lacks, of a reference that is no scalar, or a result not declared at the width of its tags (enumGetTagOk)"
+  | .enumAssertVariant .. => "an enum.assert_variant: not proved removable here"
   | .divOvf .. => "an overflowing division whose operands are not scalars of one width, or whose results are not an iN and an i1"
   | .bswap _ => "a bswap: not proved removable here"
   | .objProj .. => "an obj.proj of a base that is no scalar, along a path H does not define, or whose result type is no pointer, reference or word (objProjOk)"
