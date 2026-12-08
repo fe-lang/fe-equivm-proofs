@@ -5,7 +5,8 @@ import Fe.Sonatina.Stage3.Steps.InlineRaw
 
 - `call_unique`: in a caller `hPre` accepts, the call's results are distinct and defined by no other parameter, phi or
   statement.
-- `subst_var_other`, `subst_var_res`, `Raw.Ok.subOk`: what the results stand for.
+- `subst_var_other`, `subst_var_res`, `Raw.Ok.subOk`: what the results stand for; `Raw.Ok.located`: the stable results
+  are located at the call (`AliasGen.LocatedDef`).
 - `bindEnv_get_nodup`, `bind_phis`: a binding's values at distinct keys.
 - `stepTerm_ret`: only a `return` returns.
 -/
@@ -108,20 +109,6 @@ theorem subst_var_res : ∀ {rs : List (Nat × Ty)} {res : List Operand}, (rs.ma
 
 theorem subst_imm (rs : List (Nat × Ty)) (res : List Operand) (n v : Nat) : subst rs res (.imm n v) = .imm n v := rfl
 
-theorem Raw.Ok.subOk {structs : List (String × List Ty)} {f g : HFunc} {R : Raw} (h : R.Ok structs f g) :
-    SubOk f.ids R.rsIds R.sub := by
-  refine ⟨fun y hy => subst_var_other hy, fun n v => rfl, fun r hr x hx hk => ?_⟩
-  have hlt := lt_nextVal hk
-  unfold Raw.sub at hx
-  rw [subst_var] at hx
-  cases hf : (R.rs.zip R.res).find? (·.1.1 == r) with
-  | none => rw [hf] at hx; simp [Operand.ids] at hx; rw [hx]; exact hr
-  | some q =>
-    rw [hf] at hx
-    have hq : q.2 ∈ R.res := (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
-    have := h.resFresh q.2 hq x hx
-    omega
-
 /-! ## Bindings at distinct keys -/
 
 theorem fold_get_nodup : ∀ (l : List ((Nat × Ty) × H.Val)) (e : H.HEnv), (l.map (·.1.1)).Nodup →
@@ -218,48 +205,167 @@ theorem block_of_mem {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ 
   have hid : b'.id = b.id := by simpa using List.find?_some hb'
   rw [nodup_map_inj (g := fun B => B.id) hids' hm hb hid]
 
+/-- A value defined in a block of the caller's skeleton is an id of the caller. -/
+theorem definedIn_ids {f : HFunc} {d x : Nat} (h : Steps.DefinedIn f.skel d x) : x ∈ f.ids := by
+  obtain ⟨blk, hblk, hdef⟩ := h
+  rw [skel_block?] at hblk
+  obtain ⟨B, hB, rfl⟩ := Option.map_eq_some_iff.mp hblk
+  have hin := HFunc.blockIn (List.mem_of_find?_eq_some hB)
+  rcases hdef with hph | ⟨s, hs, hd⟩
+  · obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hph
+    exact hin.phiDst φ hφ
+  · simp only [H.HBlock.skel, List.mem_map] at hs
+    obtain ⟨s₀, hs₀, rfl⟩ := hs
+    obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hd
+    exact hin.dsts s₀ hs₀ dd hdd
+
+/-- A value in scope somewhere in the caller is an id of the caller. -/
+theorem domAt_ids {f : HFunc} {T : Steps.DomTree} {b k x : Nat} (h : Steps.DomAt f.skel T b k x) : x ∈ f.ids := by
+  rcases h with hp | ⟨blk, hblk, hph | ⟨j, -, s, hs, hd⟩⟩ | ⟨d, -, -, hdef⟩
+  · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
+    exact HFunc.param_mem hp'
+  · exact definedIn_ids ⟨blk, hblk, .inl hph⟩
+  · exact definedIn_ids ⟨blk, hblk, .inr ⟨s, List.mem_of_getElem? hs, hd⟩⟩
+  · exact definedIn_ids hdef
+
+/-- A value in scope at the call is none of its results. -/
+theorem domAt_not_result {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ f.blocks)
+    {pre post : List HStmt} {rs : List (Nat × Ty)} {i : HInst} (hbody : b.body = pre ++ ⟨rs, i⟩ :: post) {x : Nat}
+    (hdom : Steps.DomAt f.skel f.dom b.id pre.length x) : x ∉ rs.map (·.1) := by
+  obtain ⟨-, hpar, hphi, hother, hpp⟩ := call_unique hpf hb hbody
+  have hbl := block_of_mem hpf hb
+  intro hxr
+  rcases hdom with hp | ⟨blk, hblk, hph | ⟨j, hj, s, hs', hd⟩⟩ | ⟨d, hne, -, blk, hblk, hdef⟩
+  · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
+    exact hpar p hp' hxr
+  · rw [skel_block?, hbl] at hblk
+    cases hblk
+    obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hph
+    exact hphi b hb φ hφ hxr
+  · rw [skel_block?, hbl] at hblk
+    cases hblk
+    simp only [H.HBlock.skel, List.getElem?_map, Option.map_eq_some_iff] at hs'
+    obtain ⟨s₀, hs₀, rfl⟩ := hs'
+    have hs₀' : s₀ ∈ pre := by
+      rw [hbody, List.getElem?_append_left (by omega)] at hs₀
+      exact List.mem_of_getElem? hs₀
+    obtain ⟨d, hd', rfl⟩ := List.mem_map.mp hd
+    exact hpp s₀ (List.mem_append_left _ hs₀') d hd' hxr
+  · rw [skel_block?] at hblk
+    obtain ⟨B, hB, rfl⟩ := Option.map_eq_some_iff.mp hblk
+    have hBm := List.mem_of_find?_eq_some hB
+    have hBid : B.id = d := by simpa using List.find?_some hB
+    rcases hdef with hph | ⟨s, hs, hd⟩
+    · obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hph
+      exact hphi B hBm φ hφ hxr
+    · simp only [H.HBlock.skel, List.mem_map] at hs
+      obtain ⟨s₀, hs₀, rfl⟩ := hs
+      obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hd
+      exact hother B hBm (by rw [hBid]; exact hne) s₀ hs₀ dd hdd hxr
+
 /-- No argument of the call is one of its results: the arguments' definitions dominate the call. -/
 theorem args_not_results {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ f.blocks)
     {pre post : List HStmt} {rs : List (Nat × Ty)} {n : String} {args : List Operand}
     (hbody : b.body = pre ++ ⟨rs, .base (.call n args)⟩ :: post) (hr : (f.dom.reach.find? b.id).isSome = true) :
     ∀ a ∈ args, ∀ x ∈ a.ids, x ∉ rs.map (·.1) := by
-  obtain ⟨hnd, hpar, hphi, hother, hpp⟩ := call_unique hpf hb hbody
   have hbl := block_of_mem hpf hb
   have hs : b.body[pre.length]? = some ⟨rs, .base (.call n args)⟩ := by rw [hbody]; simp
-  intro a ha x hx hxr
+  intro a ha x hx
   cases a with
   | imm => simp [Operand.ids] at hx
   | var y =>
     simp only [Operand.ids, List.mem_singleton] at hx
     subst hx
-    have hdom := MemLeg.ops_domAt hpf hbl hr hs (.var x)
-      (by simp [HInst.args, HInst.skel, Inst.args, ha]) x rfl
-    rcases hdom with hp | ⟨blk, hblk, hph | ⟨j, hj, s, hs', hd⟩⟩ | ⟨d, hne, -, blk, hblk, hdef⟩
-    · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
-      exact hpar p hp' hxr
-    · rw [skel_block?, hbl] at hblk
-      cases hblk
-      obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hph
-      exact hphi b hb φ hφ hxr
-    · rw [skel_block?, hbl] at hblk
-      cases hblk
-      simp only [H.HBlock.skel, List.getElem?_map, Option.map_eq_some_iff] at hs'
-      obtain ⟨s₀, hs₀, rfl⟩ := hs'
-      have hs₀' : s₀ ∈ pre := by
-        rw [hbody, List.getElem?_append_left (by omega)] at hs₀
-        exact List.mem_of_getElem? hs₀
-      obtain ⟨d, hd', rfl⟩ := List.mem_map.mp hd
-      exact hpp s₀ (List.mem_append_left _ hs₀') d hd' hxr
-    · rw [skel_block?] at hblk
-      obtain ⟨B, hB, rfl⟩ := Option.map_eq_some_iff.mp hblk
-      have hBm := List.mem_of_find?_eq_some hB
-      have hBid : B.id = d := by simpa using List.find?_some hB
-      rcases hdef with hph | ⟨s, hs, hd⟩
-      · obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hph
-        exact hphi B hBm φ hφ hxr
-      · simp only [H.HBlock.skel, List.mem_map] at hs
-        obtain ⟨s₀, hs₀, rfl⟩ := hs
-        obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hd
-        exact hother B hBm (by rw [hBid]; exact hne) s₀ hs₀ dd hdd hxr
+    exact domAt_not_result hpf hb hbody (MemLeg.ops_domAt hpf hbl hr hs (.var x)
+      (by simp [HInst.args, HInst.skel, Inst.args, ha]) x rfl)
+
+/-! ## The stable results -/
+
+/-- What a result stands for, by its entry in the zip of the results and the stand-ins (the results distinct). -/
+theorem subst_of_mem : ∀ {rs : List (Nat × Ty)} {res : List Operand}, (rs.map (·.1)).Nodup →
+    ∀ {q : (Nat × Ty) × Operand}, q ∈ rs.zip res → subst rs res (.var q.1.1) = q.2
+  | [], _, _, _, hq => by simp at hq
+  | _ :: _, [], _, _, hq => by simp at hq
+  | d :: rs, o :: res, hn, q, hq => by
+    rw [List.map_cons, List.nodup_cons] at hn
+    rw [List.zip_cons_cons] at hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · simp [subst]
+    · have ih := subst_of_mem hn.2 hq
+      have hne : d.1 ≠ q.1.1 := fun he => hn.1 (he ▸ List.mem_map_of_mem (List.of_mem_zip hq).1)
+      rw [subst_var] at ih ⊢
+      have hb : (d.1 == q.1.1) = false := by simpa using hne
+      simp only [List.zip_cons_cons, List.find?_cons, hb] at ih ⊢
+      exact ih
+
+/-- An entry of the stable results: a result and what it stands for, which is not fresh. -/
+theorem stable_mem {R : Raw} {nv r : Nat} {o : Operand} (h : (R.stable nv).lookup r = some o) :
+    ∃ q ∈ R.rs.zip R.res, q.1.1 = r ∧ q.2 = o ∧ freshOp nv q.2 = false := by
+  have hm := Steps.mem_of_lookup h
+  unfold Raw.stable at hm
+  obtain ⟨q, hq, hqe⟩ := List.mem_map.mp hm
+  obtain ⟨hqz, hqf⟩ := List.mem_filter.mp hq
+  simp only [Prod.mk.injEq] at hqe
+  exact ⟨q, hqz, hqe.1, hqe.2, by simpa using hqf⟩
+
+theorem stable_key {R : Raw} {nv r : Nat} {o : Operand} (h : (R.stable nv).lookup r = some o) : r ∈ R.rsIds := by
+  obtain ⟨q, hqz, rfl, -, -⟩ := stable_mem h
+  exact List.mem_map_of_mem (List.of_mem_zip hqz).1
+
+variable {structs : List (String × List Ty)} {f g : HFunc} {R : Raw}
+
+/-- A result that is not stable stands for itself (a callee that never returns) or for a fresh value. -/
+theorem sub_fresh {r : Nat} (hl : (R.stable (nextVal f)).lookup r = none) :
+    ∃ z, R.sub (.var r) = .var z ∧ (z = r ∨ nextVal f ≤ z) := by
+  unfold Raw.sub
+  rw [subst_var]
+  cases hf : (R.rs.zip R.res).find? (·.1.1 == r) with
+  | none => exact ⟨r, rfl, .inl rfl⟩
+  | some q =>
+    have hqz := List.mem_of_find?_eq_some hf
+    have hqr : q.1.1 = r := by simpa using List.find?_some hf
+    cases hfr : freshOp (nextVal f) q.2 with
+    | false =>
+      obtain ⟨b', hb'⟩ := SigOpt.lookup_isSome_of_mem (l := R.stable (nextVal f)) (a := r) (b := q.2) (by
+        unfold Raw.stable
+        exact List.mem_map.mpr ⟨q, List.mem_filter.mpr ⟨hqz, by simp [hfr]⟩, by rw [hqr]⟩)
+      rw [hl] at hb'; cases hb'
+    | true =>
+      cases hq2 : q.2 with
+      | imm => rw [hq2] at hfr; simp [freshOp] at hfr
+      | var p =>
+        rw [hq2] at hfr
+        simp only [freshOp, decide_eq_true_eq] at hfr
+        exact ⟨p, hq2, .inr hfr⟩
+
+/-- What the results stand for: the stable ones values of the caller that are no results, or immediates; the others fresh
+    values (or themselves). -/
+theorem Raw.Ok.subOk (h : R.Ok structs f g) : SubOk f.ids R.rsIds (R.stable (nextVal f)) R.sub := by
+  obtain ⟨hnd, -⟩ := call_unique h.hpf h.mem h.body
+  refine ⟨fun y hy => subst_var_other hy, fun n v => rfl, fun r hr hl x hx hk => ?_, fun r o hl => ?_⟩
+  · obtain ⟨z, hz, hzr⟩ := sub_fresh hl
+    rw [hz] at hx
+    simp only [Operand.ids, List.mem_singleton] at hx
+    subst hx
+    rcases hzr with rfl | hzr
+    · exact hr
+    · have := lt_nextVal hk; omega
+  · obtain ⟨q, hqz, hqr, rfl, hfr⟩ := stable_mem hl
+    have hsub : R.sub (.var r) = q.2 := by unfold Raw.sub; rw [← hqr]; exact subst_of_mem hnd hqz
+    refine ⟨hsub, fun x hx => ?_⟩
+    have hqv : q.2 = .var x := by
+      cases hq2 : q.2 with
+      | imm => rw [hq2] at hx; simp [Operand.ids] at hx
+      | var y => rw [hq2] at hx; simp only [Operand.ids, List.mem_singleton] at hx; rw [hx]
+    have hdom := h.inScope q hqz hfr x hqv
+    exact ⟨domAt_ids hdom, domAt_not_result h.hpf h.mem h.body hdom⟩
+
+/-- The stable results are located at the call: each is one of its results, and what it stands for is in scope there. -/
+theorem Raw.Ok.located (h : R.Ok structs f g) : AliasGen.LocatedDef f (R.stable (nextVal f)) := fun v o hl => by
+  obtain ⟨q, hqz, hqr, rfl, hfr⟩ := stable_mem hl
+  have hs : R.b.body[R.pre.length]? = some ⟨R.rs, .base (.call R.n R.args)⟩ := by rw [h.body]; simp
+  refine ⟨R.b.id, R.pre.length, R.b, _, block_of_mem h.hpf h.mem, hs, ?_, fun x hx => h.inScope q hqz hfr x hx⟩
+  rw [← hqr]
+  exact List.mem_map_of_mem (List.of_mem_zip hqz).1
 
 end Fe.Sonatina.Stage3.Place.Inline

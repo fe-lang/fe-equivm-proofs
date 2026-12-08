@@ -6,10 +6,13 @@ import Fe.Sonatina.Stage3.Steps.InlineFacts
 Outside the copied region the caller after a site runs the caller's own code with the call's results replaced by what
 they stand for (`subst`), and the phis of the call block's successors take from the continuation what they took from the
 call's block (`retarget`).  The environments are related by `OutEnv`: equal on the caller's ids (`keys`) other than the
-results; a result, read through the substitution where the output has it, is the input's result.  The input reads its
-operands where the output reads their substitutes, so the output's statement runs as the input's in the environment
-`pullSub keys sub e'` (the output's environment read through the substitution: `pullSub_agree`), which binds less than
-the input's (`pullSub_le`): `stepInst_mono`, `stepTerm_mono`.
+results; a result that is not stable (its stand-in fresh), read through the substitution where the output has it, is the
+input's result.  A stable result (standing for a value of the caller or an immediate, `L`) is read where the input's
+invariant makes it its stand-in (`AliasGen.AliasPoint`): the input reads its operands as through `L`'s entries
+(`read_agree`).  The input reads its operands where the output reads their substitutes, so the output's statement runs
+as the input's in the environment `pullSub K sub e'` (the output's environment read through the substitution at the ids
+`K` the statement reads: `pullSub_agree`), which binds less than the input's (`pullSub_le`): `stepInst_mono`,
+`stepTerm_mono`.
 
 - `outBody`: a run of the caller's statements, substituted, is matched by the input's run of them.
 - `outEnter`: entering a block of the caller, with its phis retargeted and substituted.
@@ -117,17 +120,22 @@ theorem evalOp_bindEnv_other {e : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.V
 
 /-! ## The substitution -/
 
-/-- What the proofs need of `subst rs res`: the caller's other ids and immediates are left alone, and what a result
-    stands for names no id of the caller but results. -/
-structure SubOk (keys rs : List Nat) (sub : Operand → Operand) : Prop where
+/-- What the proofs need of `subst rs res`, `L` the results that stand for a value of the caller or an immediate (the stable
+    results) with what they stand for: the caller's other ids and immediates are left alone; what another result stands
+    for names no id of the caller but results; a stable result stands for its entry, which names ids of the caller that
+    are no results. -/
+structure SubOk (keys rs : List Nat) (L : List (Nat × Operand)) (sub : Operand → Operand) : Prop where
   var : ∀ y, y ∉ rs → sub (.var y) = .var y
   imm : ∀ n v, sub (.imm n v) = .imm n v
-  res : ∀ r ∈ rs, ∀ x ∈ (sub (.var r)).ids, x ∈ keys → x ∈ rs
+  res : ∀ r ∈ rs, L.lookup r = none → ∀ x ∈ (sub (.var r)).ids, x ∈ keys → x ∈ rs
+  stable : ∀ r o, L.lookup r = some o → sub (.var r) = o ∧ ∀ x ∈ o.ids, x ∈ keys ∧ x ∉ rs
 
-/-- The output's environment against the input's between the caller's own blocks. -/
-structure OutEnv (keys rs : List Nat) (sub : Operand → Operand) (e' e : H.HEnv) : Prop where
+/-- The output's environment against the input's between the caller's own blocks: equal on the caller's ids other than
+    the results; a result that is not stable, read through the substitution where the output has it, is the input's
+    result.  (A stable result's stand-in is read where the input's invariant `AliasGen.AliasPoint` makes it the result.) -/
+structure OutEnv (keys rs : List Nat) (L : List (Nat × Operand)) (sub : Operand → Operand) (e' e : H.HEnv) : Prop where
   eq : ∀ y ∈ keys, y ∉ rs → e'[y]? = e[y]?
-  res : ∀ r ∈ rs, ∀ v, H.evalOp e' (sub (.var r)) = some v → e[r]? = some v
+  res : ∀ r ∈ rs, L.lookup r = none → ∀ v, H.evalOp e' (sub (.var r)) = some v → e[r]? = some v
 
 /-- The output's environment read through the substitution, at the keys. -/
 def pullSub (keys : List Nat) (sub : Operand → Operand) (e : H.HEnv) : H.HEnv :=
@@ -166,35 +174,69 @@ theorem pullSub_get (keys : List Nat) (sub : Operand → Operand) (e : H.HEnv) (
   · rcases hv : H.evalOp e (sub (.var k)) with _ | v <;> simp [hk]
   · simp [hk]
 
-variable {keys rs : List Nat} {sub : Operand → Operand}
+variable {keys rs : List Nat} {L : List (Nat × Operand)} {sub : Operand → Operand}
 
-/-- Reading an operand of the caller through the substitution is reading it in the pulled environment. -/
-theorem pullSub_agree (hs : SubOk keys rs sub) (e : H.HEnv) {o : Operand} (ho : ∀ x ∈ o.ids, x ∈ keys) :
-    H.evalOp e (sub o) = H.evalOp (pullSub keys sub e) o := by
+/-- Reading an operand through the substitution is reading it in the pulled environment, at keys that hold its ids. -/
+theorem pullSub_agree (hs : SubOk keys rs L sub) (e : H.HEnv) {K : List Nat} {o : Operand} (ho : ∀ x ∈ o.ids, x ∈ K) :
+    H.evalOp e (sub o) = H.evalOp (pullSub K sub e) o := by
   cases o with
   | var x =>
     simp only [H.evalOp, pullSub_get, if_pos (ho x (by simp [Operand.ids]))]
   | imm n v => rw [hs.imm]; rfl
 
-/-- The pulled environment binds less than the input's. -/
-theorem pullSub_le (hs : SubOk keys rs sub) {e' e : H.HEnv} (he : OutEnv keys rs sub e' e) :
-    ∀ (k : Nat) (v : H.Val), (pullSub keys sub e')[k]? = some v → e[k]? = some v := by
+/-- The output reads an operand of the caller through the substitution as the input reads it, where the input reads it as
+    it reads it through the stable results' entries. -/
+theorem read_agree (hs : SubOk keys rs L sub) {e' e : H.HEnv} (he : OutEnv keys rs L sub e' e) {o : Operand}
+    (ho : ∀ x ∈ o.ids, x ∈ keys) (hR : H.evalOp e (ImmFold.aliasOp L o) = H.evalOp e o) :
+    ∀ v, H.evalOp e' (sub o) = some v → H.evalOp e o = some v := by
+  intro v hv
+  cases o with
+  | imm n w => rw [hs.imm] at hv; exact hv
+  | var x =>
+    have hx : x ∈ keys := ho x (by simp [Operand.ids])
+    cases hl : L.lookup x with
+    | some t =>
+      obtain ⟨hsub, ht⟩ := hs.stable x t hl
+      rw [hsub] at hv
+      have hagree : H.evalOp e' t = H.evalOp e t := by
+        cases t with
+        | imm => rfl
+        | var y =>
+          obtain ⟨hy, hyr⟩ := ht y (by simp [Operand.ids])
+          exact he.eq y hy hyr
+      rw [← hR]
+      simp only [ImmFold.aliasOp, hl, Option.getD_some]
+      rw [← hagree]; exact hv
+    | none =>
+      by_cases hr : x ∈ rs
+      · exact he.res x hr hl v hv
+      · rw [hs.var x hr] at hv
+        simp only [H.evalOp] at hv ⊢
+        rw [← he.eq x hx hr]; exact hv
+
+/-- The output's environment pulled through the substitution at the ids of operands the input reads as through the
+    entries binds less than the input's. -/
+theorem pullSub_le (hs : SubOk keys rs L sub) {e' e : H.HEnv} (he : OutEnv keys rs L sub e' e) {os : List Operand}
+    (hos : ∀ o ∈ os, ∀ x ∈ o.ids, x ∈ keys) (hR : ∀ o ∈ os, H.evalOp e (ImmFold.aliasOp L o) = H.evalOp e o) :
+    ∀ (k : Nat) (v : H.Val), (pullSub (os.flatMap Operand.ids) sub e')[k]? = some v → e[k]? = some v := by
   intro k v hk
   rw [pullSub_get] at hk
-  by_cases hm : k ∈ keys
+  by_cases hm : k ∈ os.flatMap Operand.ids
   · rw [if_pos hm] at hk
-    by_cases hr : k ∈ rs
-    · exact he.res k hr v hk
-    · rw [hs.var k hr] at hk
-      simp only [H.evalOp] at hk
-      rw [← he.eq k hm hr]; exact hk
+    obtain ⟨o, ho, hko⟩ := List.mem_flatMap.mp hm
+    have hov : o = .var k := by
+      cases o with
+      | imm => simp [Operand.ids] at hko
+      | var y => simp only [Operand.ids, List.mem_singleton] at hko; rw [hko]
+    subst hov
+    exact read_agree hs he (hos _ ho) (hR _ ho) v hk
   · rw [if_neg hm] at hk; cases hk
 
 /-- Binding values of the caller's statements (keys that are no results) on both sides keeps `OutEnv`. -/
-theorem OutEnv.bind (hs : SubOk keys rs sub) {e' e : H.HEnv} (he : OutEnv keys rs sub e' e) {ds : List (Nat × Ty)}
+theorem OutEnv.bind (hs : SubOk keys rs L sub) {e' e : H.HEnv} (he : OutEnv keys rs L sub e' e) {ds : List (Nat × Ty)}
     (hds : ∀ d ∈ ds, d.1 ∈ keys ∧ d.1 ∉ rs) {vs : List H.Val} (hl : ds.length = vs.length) :
-    OutEnv keys rs sub (bindEnv e' ds vs) (bindEnv e ds vs) := by
-  refine ⟨fun y hy hr => ?_, fun r hr v hv => ?_⟩
+    OutEnv keys rs L sub (bindEnv e' ds vs) (bindEnv e ds vs) := by
+  refine ⟨fun y hy hr => ?_, fun r hr hl' v hv => ?_⟩
   · by_cases hd : y ∈ ds.map (·.1)
     · exact bindEnv_same hl hd
     · rw [bindEnv_other hd, bindEnv_other hd]; exact he.eq y hy hr
@@ -203,10 +245,10 @@ theorem OutEnv.bind (hs : SubOk keys rs sub) {e' e : H.HEnv} (he : OutEnv keys r
       exact (hds d hd).2 hr
     rw [bindEnv_other hrd]
     rw [evalOp_bindEnv_other fun x hx hxd => ?_] at hv
-    · exact he.res r hr v hv
+    · exact he.res r hr hl' v hv
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hxd
       rcases Classical.em (d.1 ∈ keys) with hk | hk
-      · exact (hds d hd).2 (hs.res r hr d.1 hx hk)
+      · exact (hds d hd).2 (hs.res r hr hl' d.1 hx hk)
       · exact hk (hds d hd).1
 
 /-! ## The caller's statements, blocks and terminators -/
@@ -218,10 +260,11 @@ def StmtIn (keys rs : List Nat) (s : HStmt) : Prop :=
   (∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, x ∈ keys) ∧ ∀ d ∈ s.dsts, d.1 ∈ keys ∧ d.1 ∉ rs
 
 /-- How a run of the caller's statements ends against the output's: the input's excuse, the same halt, or both go on with
-    the environments related. -/
-def OutRes (keys rs : List Nat) (sub : Operand → Operand) (o' o : (HLang cx I).BO) : Prop :=
+    the environments related and the input's invariant `P`. -/
+def OutRes (keys rs : List Nat) (L : List (Nat × Operand)) (sub : Operand → Operand) (P : H.HEnv → Prop)
+    (o' o : (HLang cx I).BO) : Prop :=
   (∃ x, o = .halt x ∧ (HLang cx I).Excuse x) ∨ (∃ x, o' = .halt x ∧ o = .halt x) ∨
-    ∃ e₂' e₂ st₂, o' = .cont e₂' st₂ ∧ o = .cont e₂ st₂ ∧ OutEnv keys rs sub e₂' e₂
+    ∃ e₂' e₂ st₂, o' = .cont e₂' st₂ ∧ o = .cont e₂ st₂ ∧ OutEnv keys rs L sub e₂' e₂ ∧ P e₂
 
 theorem call_mapOps {g : Operand → Operand} {s : HStmt} {n : String} {as : List Operand}
     (h : hSyn.call? (HStmt.mapOps g s) = some (n, as)) :
@@ -235,21 +278,38 @@ theorem call_mapOps {g : Operand → Operand} {s : HStmt} {n : String} {as : Lis
     exact ⟨_, rfl, rfl⟩
   | _ => simp [HInst.mapOps] at h
 
-/-- The caller's statements, substituted, run as the input's from related environments. -/
-theorem outBody (hs : SubOk keys rs sub) {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eq (HLang cx I)) C' C) :
-    ∀ {body : List HStmt}, (∀ s ∈ body, StmtIn keys rs s) → ∀ {e' e : (HLang cx I).Env} {st : (HLang cx I).St}
-      {o' : (HLang cx I).BO},
-      OutEnv keys rs sub e' e → ExecBodyO (HLang cx I) C' e' (body.map (HStmt.mapOps sub)) st o' →
-      ∃ o, ExecBodyO (HLang cx I) C e body st o ∧ OutRes keys rs sub o' o
-  | [], _, e', e, st, o', he, h => by
+/-- The caller's statements, substituted, run as the input's from related environments.  `A k e`: the input's invariant
+    before statement `k` (the first statement is `k₀`), under which it reads a statement's operands as through the
+    stable results' entries (`hR`), and which binding a statement's results keeps (`hA`). -/
+theorem outBody (hs : SubOk keys rs L sub) {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eq (HLang cx I)) C' C)
+    (A : Nat → H.HEnv → Prop) :
+    ∀ {body : List HStmt} {k₀ : Nat}, (∀ s ∈ body, StmtIn keys rs s) →
+      (∀ j s e, body[j]? = some s → A (k₀ + j) e →
+        ∀ o ∈ s.inst.ops, H.evalOp e (ImmFold.aliasOp L o) = H.evalOp e o) →
+      (∀ j s e e₁ vals, body[j]? = some s → A (k₀ + j) e → H.bindVals cx.structs e s.dsts vals = some e₁ →
+        A (k₀ + j + 1) e₁) →
+      ∀ {e' e : (HLang cx I).Env} {st : (HLang cx I).St} {o' : (HLang cx I).BO},
+      A k₀ e → OutEnv keys rs L sub e' e → ExecBodyO (HLang cx I) C' e' (body.map (HStmt.mapOps sub)) st o' →
+      ∃ o, ExecBodyO (HLang cx I) C e body st o ∧ OutRes keys rs L sub (A (k₀ + body.length)) o' o
+  | [], k₀, _, _, _, e', e, st, o', hA₀, he, h => by
     generalize hl : ([] : List HStmt).map (HStmt.mapOps sub) = l at h
     cases h with
-    | nil => exact ⟨_, .nil, .inr (.inr ⟨e', e, st, rfl, rfl, he⟩)⟩
+    | nil => exact ⟨_, .nil, .inr (.inr ⟨e', e, st, rfl, rfl, he, hA₀⟩)⟩
     | _ => simp at hl
-  | s :: body, hin, e', e, st, o', he, h => by
-    have hle := pullSub_le hs he
-    have hag : ∀ o ∈ s.inst.ops, H.evalOp e' (sub o) = H.evalOp (pullSub keys sub e') o :=
-      fun o ho => pullSub_agree hs e' ((hin s (List.mem_cons_self ..)).1 o ho)
+  | s :: body, k₀, hin, hR, hA, e', e, st, o', hA₀, he, h => by
+    have hs₀ : (s :: body)[0]? = some s := rfl
+    have hle := pullSub_le hs he (hin s (List.mem_cons_self ..)).1 (hR 0 s e hs₀ hA₀)
+    have hag : ∀ o ∈ s.inst.ops, H.evalOp e' (sub o) = H.evalOp (pullSub (s.inst.ops.flatMap Operand.ids) sub e') o :=
+      fun o ho => pullSub_agree hs e' fun x hx => List.mem_flatMap.mpr ⟨o, ho, hx⟩
+    have hin' : ∀ s' ∈ body, StmtIn keys rs s' := fun s' hs' => hin s' (List.mem_cons_of_mem _ hs')
+    have hR' : ∀ j s' e, body[j]? = some s' → A (k₀ + 1 + j) e →
+        ∀ o ∈ s'.inst.ops, H.evalOp e (ImmFold.aliasOp L o) = H.evalOp e o := fun j s' e hj hAj =>
+      hR (j + 1) s' e hj (by rwa [show k₀ + (j + 1) = k₀ + 1 + j by omega])
+    have hA' : ∀ j s' e e₁ vals, body[j]? = some s' → A (k₀ + 1 + j) e →
+        H.bindVals cx.structs e s'.dsts vals = some e₁ → A (k₀ + 1 + j + 1) e₁ := fun j s' e e₁ vals hj hAj hb => by
+      have := hA (j + 1) s' e e₁ vals hj (by rwa [show k₀ + (j + 1) = k₀ + 1 + j by omega]) hb
+      rwa [show k₀ + (j + 1) + 1 = k₀ + 1 + j + 1 by omega] at this
+    have hlen : k₀ + 1 + body.length = k₀ + (s :: body).length := by simp; omega
     generalize hl : (s :: body).map (HStmt.mapOps sub) = l at h
     cases h with
     | nil => simp at hl
@@ -259,8 +319,9 @@ theorem outBody (hs : SubOk keys rs sub) {C' C : CallRel (HLang cx I)} (hC : Cal
       have hst' := hstep_mono hle (hstep_mapOps hag hst)
       have hl := bindVals_length hb
       obtain ⟨rfl, hb'⟩ := bindVals_any hb e
-      obtain ⟨o, ho, hres⟩ := outBody hs hC (fun s' hs' => hin s' (List.mem_cons_of_mem _ hs'))
+      obtain ⟨o, ho, hres⟩ := outBody hs hC A hin' hR' hA' (hA 0 s e _ _ hs₀ hA₀ hb')
         (he.bind hs (hin s (List.mem_cons_self ..)).2 hl) hr
+      rw [hlen] at hres
       exact ⟨o, .step hst' hb' ho, hres⟩
     | halt hst =>
       simp only [List.map_cons, List.cons.injEq] at hl
@@ -270,7 +331,8 @@ theorem outBody (hs : SubOk keys rs sub) {C' C : CallRel (HLang cx I)} (hC : Cal
       simp only [List.map_cons, List.cons.injEq] at hl
       obtain ⟨rfl, rfl⟩ := hl
       obtain ⟨as₀, hi, rfl⟩ := call_mapOps hcall
-      have hops : ∀ o ∈ as₀, H.evalOp e' (sub o) = H.evalOp (pullSub keys sub e') o :=
+      have hops : ∀ o ∈ as₀, H.evalOp e' (sub o) =
+          H.evalOp (pullSub (s.inst.ops.flatMap Operand.ids) sub e') o :=
         fun o ho => hag o (by simp [hi, HInst.ops, Inst.args, ho])
       have ha' : as₀.mapM (H.evalOp e) = some _ :=
         mapM_mono hle ((mapM_agree _ _ sub as₀ hops).symm.trans ha)
@@ -280,14 +342,16 @@ theorem outBody (hs : SubOk keys rs sub) {C' C : CallRel (HLang cx I)} (hC : Cal
       · exact ⟨_, .callHalt hcall' ha' hoc, .inl ⟨x, rfl, hx⟩⟩
       · have hl := bindVals_length hb
         obtain ⟨rfl, hb'⟩ := bindVals_any hb e
-        obtain ⟨o, ho, hres⟩ := outBody hs hC (fun s' hs' => hin s' (List.mem_cons_of_mem _ hs'))
+        obtain ⟨o, ho, hres⟩ := outBody hs hC A hin' hR' hA' (hA 0 s e _ _ hs₀ hA₀ hb')
           (he.bind hs (hin s (List.mem_cons_self ..)).2 hl) hr
+        rw [hlen] at hres
         exact ⟨o, .call hcall' ha' hoc hb' ho, hres⟩
     | callHalt hcall ha hc =>
       simp only [List.map_cons, List.cons.injEq] at hl
       obtain ⟨rfl, rfl⟩ := hl
       obtain ⟨as₀, hi, rfl⟩ := call_mapOps hcall
-      have hops : ∀ o ∈ as₀, H.evalOp e' (sub o) = H.evalOp (pullSub keys sub e') o :=
+      have hops : ∀ o ∈ as₀, H.evalOp e' (sub o) =
+          H.evalOp (pullSub (s.inst.ops.flatMap Operand.ids) sub e') o :=
         fun o ho => hag o (by simp [hi, HInst.ops, Inst.args, ho])
       have ha' : as₀.mapM (H.evalOp e) = some _ :=
         mapM_mono hle ((mapM_agree _ _ sub as₀ hops).symm.trans ha)
@@ -298,11 +362,12 @@ theorem outBody (hs : SubOk keys rs sub) {C' C : CallRel (HLang cx I)} (hC : Cal
       · exact ⟨_, .callHalt hcall' ha' hoc, .inr (.inl ⟨_, rfl, rfl⟩)⟩
 
 /-- The caller's terminator, substituted, goes where the input's goes, or ends as it does. -/
-theorem outTerm (hs : SubOk keys rs sub) {t : HTerm} (ht : ∀ o ∈ t.ops, ∀ x ∈ o.ids, x ∈ keys) {e' e : H.HEnv}
-    (he : OutEnv keys rs sub e' e) {st : H.State} {r : TRes H.Val H.State H.Outcome}
+theorem outTerm (hs : SubOk keys rs L sub) {t : HTerm} (ht : ∀ o ∈ t.ops, ∀ x ∈ o.ids, x ∈ keys) {e' e : H.HEnv}
+    (he : OutEnv keys rs L sub e' e) (hR : ∀ o ∈ t.ops, H.evalOp e (ImmFold.aliasOp L o) = H.evalOp e o)
+    {st : H.State} {r : TRes H.Val H.State H.Outcome}
     (h : hTRes st (H.stepTerm I e' st (t.mapOps sub)) = some r) : hTRes st (H.stepTerm I e st t) = some r := by
-  rw [stepTerm_mapOps I st sub t fun o ho => pullSub_agree hs e' (ht o ho)] at h
-  exact hterm_mono (pullSub_le hs he) h
+  rw [stepTerm_mapOps I st sub t fun o ho => pullSub_agree hs e' fun x hx => List.mem_flatMap.mpr ⟨o, ho, hx⟩] at h
+  exact hterm_mono (pullSub_le hs he ht hR) h
 
 /-! ## Entering a block whose phis are retargeted -/
 
@@ -356,16 +421,16 @@ theorem map_if_retarget (sub : Operand → Operand) (b c : Nat) (retg : Bool) (l
 
 /-- Entering a block of the caller whose phis are retargeted (if `retg`) and substituted, from `prev'`, as the input
     enters it from `prev`: the same block, or `c` for `b` where `retg`. -/
-theorem outEnter (hs : SubOk keys rs sub) {B : HBlock} {c₀ : Nat}
+theorem outEnter (hs : SubOk keys rs L sub) {B : HBlock} {c₀ : Nat}
     (hB : ∀ φ ∈ B.phis, φ.dst ∈ keys ∧ φ.dst ∉ rs ∧ (∀ q ∈ φ.incoming, (∀ x ∈ q.1.ids, x ∈ keys) ∧ q.2 ≠ c₀))
     {b : Nat} {retg : Bool} {prev' prev : Option Nat}
     (hprev : (prev' = prev ∧ ∀ p, prev = some p → p ≠ c₀ ∧ (retg = true → p ≠ b)) ∨
       (prev' = some c₀ ∧ prev = some b ∧ retg = true))
-    {e' e e₁' : H.HEnv} (he : OutEnv keys rs sub e' e) {blk' : HBlock}
-    (hphis : blk'.phis = (if retg then B.phis.map (retarget b c₀) else B.phis).map (mapPhi sub))
+    {e' e e₁' : H.HEnv} (he : OutEnv keys rs L sub e' e)
+    (hR : ∀ φ ∈ B.phis, ∀ q ∈ φ.incoming, prev = some q.2 → H.evalOp e (ImmFold.aliasOp L q.1) = H.evalOp e q.1)
+    {blk' : HBlock} (hphis : blk'.phis = (if retg then B.phis.map (retarget b c₀) else B.phis).map (mapPhi sub))
     (h : (HLang cx I).enter e' prev' blk' = some e₁') :
-    ∃ e₁, (HLang cx I).enter e prev B = some e₁ ∧ OutEnv keys rs sub e₁' e₁ := by
-  have hle := pullSub_le hs he
+    ∃ e₁, (HLang cx I).enter e prev B = some e₁ ∧ OutEnv keys rs L sub e₁' e₁ := by
   have hinc : ∀ φ ∈ B.phis, (prev' >>= Steps.inc (if retg then retarget b c₀ φ else φ)) = (prev >>= Steps.inc φ) := by
     intro φ hφ
     have hc : ∀ q ∈ φ.incoming, q.2 ≠ c₀ := fun q hq => ((hB φ hφ).2.2 q hq).2
@@ -403,8 +468,7 @@ theorem outEnter (hs : SubOk keys rs sub) {B : HBlock} {c₀ : Nat}
           rw [← hi]
           simp only [Option.bind_some]
           have hmem := Steps.inc_mem hi.symm
-          rw [pullSub_agree hs e' ((hB φ hφ).2.2 _ hmem).1] at hv
-          exact evalOp_mono hle hv
+          exact read_agree hs he ((hB φ hφ).2.2 _ hmem).1 (hR φ hφ _ hmem hp) v hv
   unfold Lang.enter at h ⊢
   simp only [hSyn] at h ⊢
   rw [hphis, map_if_retarget] at h
