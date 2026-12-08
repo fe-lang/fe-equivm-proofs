@@ -373,7 +373,9 @@ def parseDecls (lines : List String) (table : Option (List (String × List Ty)) 
           if (tokens line).head? == some "br_table" then
             unless ((tokens line).getD 2 "").startsWith "block" do
               let n := (enumEntry (structs ++ known) e).map (·.2.length)
-              let sorted := (tags.map (·.2)).mergeSort fun a b => decide (a ≤ b)
+              -- The arms' tags: an immediate scrutinee's tag comes first and is no arm's.
+              let arms := if ((tokens rawLine).getD 1 "").endsWith ".enumtag" then tags.drop 1 else tags
+              let sorted := (arms.map (·.2)).mergeSort fun a b => decide (a ≤ b)
               unless n.isSome && tags.all (·.1 == e) && sorted == List.range (n.getD 0) do
                 throw s!"a br_table over enumtag(@{e}) without a default must have one arm for each variant: {line}"
         match ← statement (structs ++ known) b line with

@@ -369,7 +369,8 @@ theorem full_raw {structs : List (String × List Ty)} {f g f' : HFunc} {s : Inli
 /-- A `FuncSim` after a `FuncSimAt`: the output refines the intermediate function at any calls, which refines the input
     at the calls `C`. -/
 theorem FuncSim.trans_at {cx : H.Ctx} {I : Ethereum.ExecutionEnv} {C : CallRel (HLang cx I)} {f'' f' f : HFunc}
-    (h₁ : FuncSim (HLang cx I) (Rel.eq _) f'' f') (h₂ : FuncSimAt (HLang cx I) (Rel.eq _) C f' f) :
+    {E : (HLang cx I).Env → (HLang cx I).Env → Prop}
+    (h₁ : FuncSim (HLang cx I) (Rel.eqWith _ E) f'' f') (h₂ : FuncSimAt (HLang cx I) (Rel.eq _) C f' f) :
     FuncSimAt (HLang cx I) (Rel.eq _) C f'' f := by
   intro C' hC ρ args' args st' st o' ha hs h
   obtain rfl := Rel.eqWith_vals ha
@@ -407,5 +408,54 @@ theorem full_name {structs : List (String × List Ty)} {f g f' : HFunc} {s : Inl
     (hpg : hPre g = true) (hc : full structs f g s = .ok f') : f'.name = f.name := by
   obtain ⟨R, -, -, hcases⟩ := full_raw hpf hpg hc
   rcases hcases with ⟨-, rfl⟩ | ⟨-, D, -, rfl⟩ <;> rfl
+
+/-! ## The simple shapes -/
+
+theorem fullOf_callee (f g : HFunc) (s : InlineSite) : (fullOf f g s).callee = s.callee := by
+  unfold fullOf
+  split
+  · split <;> rfl
+  · rfl
+
+/-- An accepted merge keeps the function's name. -/
+theorem checkMergeH_name {f f' : HFunc} (h : checkMergeH f f' = true) : f'.name = f.name := by
+  unfold checkMergeH checkMerge at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  exact h.1.1.1.1
+
+/-- The caller after a site, full or simple, refines the caller, the input's calls answered by the module the callee is
+    found in: a simple site's is a merge of the full form (`mergeH_funcSim`), which refines the caller
+    (`full_funcSimAt`). -/
+theorem rebuild_funcSimAt {S : HSection} {f g f' : HFunc} {s : InlineSite}
+    (hg : S.module.func? s.callee = some g) (hpf : hPre f = true) (hpg : hPre g = true)
+    (hc : rebuild S.module.structs f g s = .ok f') (I : Ethereum.ExecutionEnv) :
+    FuncSimAt (HLang S.ctx I) (Rel.eq _) (ExecFunc (HLang S.ctx I) S.module.func?) f' f := by
+  unfold rebuild at hc
+  split at hc
+  · exact full_funcSimAt hg hpf hpg hc I
+  · obtain ⟨fT, -, hc⟩ := bind_ok hc
+    obtain ⟨fF, hF, hc⟩ := bind_ok hc
+    by_cases hm : checkMergeH fF fT = true
+    · simp only [hm, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc
+      cases hc
+      exact FuncSim.trans_at (mergeH_funcSim hm S.ctx I)
+        (full_funcSimAt (s := fullOf f g s) (by rw [fullOf_callee]; exact hg) hpf hpg hF I)
+    · simp only [hm, Bool.not_false, ↓reduceIte] at hc
+      cases hc
+
+/-- The caller after a site keeps its name. -/
+theorem rebuild_name {structs : List (String × List Ty)} {f g f' : HFunc} {s : InlineSite} (hpf : hPre f = true)
+    (hpg : hPre g = true) (hc : rebuild structs f g s = .ok f') : f'.name = f.name := by
+  unfold rebuild at hc
+  split at hc
+  · exact full_name hpf hpg hc
+  · obtain ⟨fT, -, hc⟩ := bind_ok hc
+    obtain ⟨fF, hF, hc⟩ := bind_ok hc
+    by_cases hm : checkMergeH fF fT = true
+    · simp only [hm, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc
+      cases hc
+      exact (checkMergeH_name hm).trans (full_name hpf hpg hF)
+    · simp only [hm, Bool.not_false, ↓reduceIte] at hc
+      cases hc
 
 end Fe.Sonatina.Stage3.Place.Inline

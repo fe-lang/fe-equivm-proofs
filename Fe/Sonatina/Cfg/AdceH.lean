@@ -41,7 +41,8 @@ or a change of the state (the output's state must equal the input's).  So per in
 * the pure scalar instructions (`Cfg/AdceHOps.lean`): a binary operation other than a generic
   division, on two scalars of one width (`exp`, `byte`, `signextend` only at 256 bits), a comparison,
   `is_zero`, `not`, `neg`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
-  `black_box`, and an overflow operation; each needs its operands to be scalars that fit their
+  `black_box`, an overflow operation, and an overflowing division (`evm_udivo`, `evm_sdivo`: the quotient
+  `evm_udiv`/`evm_sdiv` gives, below the width, and an `i1`); each needs its operands to be scalars that fit their
   declared types and its results declared at the width they have.
 * `sym_addr n` of a symbol `n` in `syms`, the symbols the check is told the context declares (at an
   address that fits a word: `HSection.declared` is the list for a section), with the one result
@@ -256,7 +257,7 @@ def blackBoxOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (
     (a : Operand) : Bool :=
   Ty.value τ && argOk structs decls τ (.op a)
 
-/-- An overflow operation on two scalars of one width: the wrapped result and an `i1`. -/
+/-- An overflow operation, or an overflowing division, on two scalars of one width: a result of that width and an `i1`. -/
 def ovfOk (decls : List (Nat × Ty)) (τ₁ τ₂ : Ty) (a b : Operand) : Bool :=
   valOp decls a && valOp decls b && opBits decls a == opBits decls b && decide (τ₂ = .int 1) &&
     match opBits decls a with
@@ -342,6 +343,7 @@ def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   | [(_, τ)], .base (.select c a b) => selectOk structs decls τ c a b
   | [(_, τ)], .base (.blackBox a) => blackBoxOk structs decls τ a
   | [(_, τ₁), (_, τ₂)], .base (.ovf _ a b) => ovfOk decls τ₁ τ₂ a b
+  | [(_, τ₁), (_, τ₂)], .divOvf _ a b => ovfOk decls τ₁ τ₂ a b
   | [(_, τ)], .base (.evm eop args) => evmOk decls τ eop args
   | [(_, τ)], .base (.keccakWords ws) => keccakWordsOk decls τ ws
   | [(_, τ)], .constRef ty g => constRefOk structs globals τ ty g
@@ -440,7 +442,8 @@ def whyInst (s : HStmt) : String :=
   | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
   | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. =>
     "an enum instruction: not proved removable here"
-  | .divOvf .. | .bswap _ => "an overflowing division or bswap: not proved removable here"
+  | .divOvf .. => "an overflowing division whose operands are not scalars of one width, or whose results are not an iN and an i1"
+  | .bswap _ => "a bswap: not proved removable here"
   | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
   | .objMaterializeStack .. => "an object instruction: not proved removable here"
   | .constRef .. => "a const.ref of a global the module lacks, of another type or not constant data, or one declared at another type than the reference (constRefOk)"

@@ -2222,8 +2222,8 @@ def enumFn (hdr body : String) : String := s!"func private %f({hdr}) \{\n    blo
 def enumRead (body : String) : Except String HModule :=
   Parse.parseModule (modText enumDecls [enumFn "v0.enumtag(@e3)" body])
 
-private def tableBody (table : String) : String :=
-  s!"        br_table v0 {table};\n    block1:\n        evm_stop;\n    block2:\n        evm_stop;\n    block3:\n        evm_stop;\n"
+private def tableBody (table : String) (scrut := "v0") : String :=
+  s!"        br_table {scrut} {table};\n    block1:\n        evm_stop;\n    block2:\n        evm_stop;\n    block3:\n        evm_stop;\n"
 
 -- The declarations are in the struct table: `e3` has three variants, so tags of 8 bits; `e2` has two, 1 bit.
 #guard match enumRead (tableBody "(0.enumtag(@e3) block1) (1.enumtag(@e3) block2) (2.enumtag(@e3) block3)") with
@@ -2252,6 +2252,23 @@ private def tableBody (table : String) : String :=
 #guard hasSub (errOf (enumRead (tableBody "(0.enumtag(@e3) block1) (1.enumtag(@e3) block2) (2.enumtag(@e3) block3) (3.enumtag(@e3) block1)")))
   "without a default must have one arm for each variant"
 #guard hasSub (errOf (enumRead (tableBody "(0.enumtag(@e2) block1) (1.enumtag(@e3) block2) (2.enumtag(@e3) block3)")))
+  "without a default must have one arm for each variant"
+-- An immediate scrutinee is no arm (Sonatina's module optimizer leaves such tables between passes): read, and
+-- refused for an arm missing (the scrutinee's tag, here), an arm twice, or arms of another enum.
+#guard match enumRead (tableBody "(1.enumtag(@e2) block1) (0.enumtag(@e2) block2)" (scrut := "1.enumtag(@e2)")) with
+  | .ok m => (m.func? "f").map (·.blocks.head!.term) ==
+      some (.base (.brTable (.imm 1 1) none [(.imm 1 1, 1), (.imm 1 0, 2)]))
+  | .error _ => false
+#guard (enumRead (tableBody "(0.enumtag(@e3) block1) (2.enumtag(@e3) block3) (1.enumtag(@e3) block2)" (scrut := "2.enumtag(@e3)"))).toOption.isSome
+#guard hasSub (errOf (enumRead (tableBody "(0.enumtag(@e2) block2)" (scrut := "1.enumtag(@e2)"))))
+  "without a default must have one arm for each variant"
+#guard hasSub (errOf (enumRead (tableBody "(0.enumtag(@e3) block1) (1.enumtag(@e3) block2)" (scrut := "2.enumtag(@e3)"))))
+  "without a default must have one arm for each variant"
+#guard hasSub (errOf (enumRead (tableBody "(1.enumtag(@e2) block1) (0.enumtag(@e2) block2) (1.enumtag(@e2) block3)" (scrut := "1.enumtag(@e2)"))))
+  "without a default must have one arm for each variant"
+#guard hasSub (errOf (enumRead (tableBody "(0.enumtag(@e2) block1) (1.enumtag(@e3) block2) (2.enumtag(@e3) block3)" (scrut := "0.enumtag(@e2)"))))
+  "without a default must have one arm for each variant"
+#guard hasSub (errOf (enumRead (tableBody "(0.enumtag(@e3) block1) (1.enumtag(@e3) block2) (2.enumtag(@e3) block3)" (scrut := "0.enumtag(@e2)"))))
   "without a default must have one arm for each variant"
 -- A tag of an enum the text does not declare, a variant twice, an enum with no variant, a payload naming nothing.
 #guard hasSub (errOf (Parse.parseModule (modText enumDecls [enumFn "v0.enumtag(@nope)" "        evm_stop;\n"])))
@@ -2394,6 +2411,11 @@ private def tableMod (scrut : String) : String :=
 #guard outcome apart (tableMod "0.i8") == "return []"
 #guard outcome apart (tableMod "1.i8") == "revert []"
 #guard outcome apart (tableMod "2.i8") == "ub"
+-- A table over an immediate tag goes to the arm of that tag.
+private def immTableMod (scrut : String) : String :=
+  enumMod s!"        br_table {scrut} (1.enumtag(@e2) block1) (0.enumtag(@e2) block2);\n    block1:\n        evm_stop;\n    block2:\n        evm_revert 0.i256 0.i256;\n"
+#guard outcome apart (immTableMod "1.enumtag(@e2)") == "return []"
+#guard outcome apart (immTableMod "0.enumtag(@e2)") == "revert []"
 -- A snapshot of a function that names an enum is read with the table of its text (`parseSnapshot`): the tag's
 -- width, `@E` and the names of the variants.
 private def snapFn (body : String) : String := s!"func private %g(v0.@e3) \{\n    block0:\n{body}}\n"
