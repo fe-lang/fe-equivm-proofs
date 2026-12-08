@@ -1,5 +1,4 @@
-import Fe.Sonatina.Stage3.Place.SpillJoin
-import Fe.Sonatina.Stage3.Place.FixQ
+import Fe.Sonatina.Stage3.Place.DeployAppend
 
 /-!
 # The deployed code is the runtime the runtime half is about
@@ -315,27 +314,6 @@ theorem stepTerm_revertWord {I : ExecutionEnv} {env : HEnv} {st : H.State} {a b 
   constructor <;> intro he <;> simp only [stepTerm] at he <;> (repeat' split at he) <;> simp_all
 
 /-! ## What H's runs of such a section return -/
-
-/-- A run of statements that goes on is a run of a prefix and then of the rest. -/
-theorem execBody_append {P : HSection} {I : ExecutionEnv} :
-    ∀ {xs ys : List HStmt} {env env₂ : HEnv} {st st₂ : H.State},
-      ExecBody P I env (xs ++ ys) st (.cont env₂ st₂) →
-      ∃ env₁ st₁, ExecBody P I env xs st (.cont env₁ st₁) ∧
-        ExecBody P I env₁ ys st₁ (.cont env₂ st₂)
-  | [], _, _, _, _, _, h => ⟨_, _, .nil, h⟩
-  | _ :: _, _, _, _, _, _, h => by
-    cases h with
-    | step hi hb hr =>
-      obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .step hi hb h1, h2⟩
-    | alloca hs hn ha hf hb hr =>
-      obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .alloca hs hn ha hf hb h1, h2⟩
-    | objAlloc hs hn ha hf hb hr =>
-      obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .objAlloc hs hn ha hf hb h1, h2⟩
-    | malloc hs hv hsc hbud ha hf hb hr =>
-      obtain ⟨_, _, h1, h2⟩ := execBody_append hr
-      exact ⟨_, _, .malloc hs hv hsc hbud ha hf hb h1, h2⟩
-    | call hs ha hc hb hr =>
-      obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .call hs ha hc hb h1, h2⟩
 
 /-- A statement `x = sym_addr sym` or `x = sym_size sym` binds `x` to the symbol's place or
     size. -/
