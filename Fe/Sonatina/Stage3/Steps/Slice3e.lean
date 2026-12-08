@@ -61,7 +61,7 @@ theorem slice3e_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
   rcases slice3d_deploy_code hv hc hp hd he hpre hmem hearly hhead hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
   · exact .inr ⟨feed, hreal, (Early.Front.check_sound (s.code "runtime") (s.code "init") hfront
-    (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) hp he hhead)).deploy_excuse hI hcf hcs hex⟩
+    (slice3d_globalsRead (m := m) (r := r) (e := e) (d := d) hp he hhead)).deploy_excuse hI hcf hcs hex ho⟩
 
 /-- The code reads each global of `h'`'s sections at its symbol, so it does those of the object just before
     `constref_specialize`: through `slice3d_globalsRead`, then the eight steps (`Early.Front.globalsRead_before`: the

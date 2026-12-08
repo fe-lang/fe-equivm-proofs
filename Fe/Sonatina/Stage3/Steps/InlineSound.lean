@@ -276,7 +276,7 @@ theorem stepOk_sound {h : H.Object} {c : Group.Step} (hc : (stepWhy h c).isNone 
 def passCheck : PassCheck where
   name := "inline"
   check h c := (stepWhy h c).isNone
-  soundIf _ _ _ _ hc := (stepOk_sound hc).toIf
+  soundIf _ _ _ _ hc := (stepOk_sound hc).toQ
   globalsRead {h c _ _} _ hr := by
     cases c with
     | unread _ => exact hr

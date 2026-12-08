@@ -251,7 +251,7 @@ theorem checkWith_sound (rc ic : ByteArray)
     {d : Rec} {h : H.Object} (hc : checkWith ce cp cv d h = true) : ObjRefinesQ rc ic (d.before h) h := by
   simp only [checkWith, Bool.and_eq_true] at hc
   obtain ⟨⟨hv, hp⟩, he⟩ := hc
-  exact (hce he).toIf.trans ((hcp hp).toIf.trans (hcv hv).toIf)
+  exact (hce he).toQ.trans ((hcp hp).toQ.trans (hcv hv).toQ)
 
 /-- The same for the globals the code reads. -/
 theorem checkWith_globalsRead
