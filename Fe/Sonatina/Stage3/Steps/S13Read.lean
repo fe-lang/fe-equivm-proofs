@@ -699,8 +699,8 @@ def objectsOf (text : String) :
   let groupAt (k : Nat) : Group.Step :=
     slot (do
       let (i, r) ← both fun p => p.listedAt k
-      let steps := i.steps.map (fun (sk, fs, ff) => (⟨sk, ⟨fs, []⟩, ⟨ff, []⟩⟩ : Group.Sub)) ++
-        r.steps.map fun (sk, fs, ff) => (⟨sk, ⟨[], fs⟩, ⟨[], ff⟩⟩ : Group.Sub)
+      let steps := i.steps.map (fun (sk, fs, ff) => (⟨sk, ⟨fs, []⟩, { init := ff }⟩ : Group.Sub)) ++
+        r.steps.map fun (sk, fs, ff) => (⟨sk, ⟨[], fs⟩, { runtime := ff }⟩ : Group.Sub)
       return ⟨steps, ⟨i.dropped, r.dropped⟩, ⟨i.added, r.added⟩⟩)
   -- the passes whose reader errors are not unread steps (`hardListed`) are always `.ok`
   let hardAt (k : Nat) : P Pre.Changed := changedAt k

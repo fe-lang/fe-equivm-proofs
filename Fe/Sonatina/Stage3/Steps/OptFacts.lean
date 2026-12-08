@@ -1,3 +1,4 @@
+import Fe.Sonatina.Steps.Eq
 import Fe.Sonatina.Steps.SchemasFacts
 
 /-!
@@ -22,6 +23,9 @@ group are its `SubFacts` (one `FuncFacts` per function the step lists, in each s
 functions `Group.Sub.changed` as they stood before the step), and a `Group.SubCheck` is handed the whole `Group.Sub`, so a checker
 of `licm`, `loop_strength_reduce`, `load_store`, `range_branch_simplify` or `known_bits_simplify` finds the facts of a function
 with `SubFacts.find?`.
+
+Version 14 adds the module optimizer's record (`ModOpt`), whose `inline` pass carries the sites of its inlined calls
+(`InlineSite`, in `SubFacts.sites`): the compiler's claims of how it rebuilt each caller, which the inliner's checker replays.
 
 **Ids** are the ids of the compiler's text (`vN`, `blockN`, an instruction's id in `FuncSnap.insts`), as JSON numbers, of the step's
 input unless the key says otherwise.  **Words** (intervals, immediates) are decimal strings, as the writer prints them
@@ -157,11 +161,55 @@ structure FuncFacts where
   loadStore : Option LoadStore := none
   deriving Repr, DecidableEq, Lean.ToExpr
 
+/-- A run of an id map of an inline site, `[c, n, len]` in the record: the callee's id `src + i` is the caller's `dst + i`, for
+    `i < len`. -/
+structure IdRun where
+  src : Nat
+  dst : Nat
+  len : Nat
+  deriving Repr, DecidableEq, Lean.ToExpr
+
+/-- How the inliner inlined a call (`SHAPE`): the trivial inliner's `remove`, `splice` and `splice_term`, or the full inliner's
+    `full`.  (`rewrite` never occurs; the reader refuses it.) -/
+inductive InlineShape where
+  | remove
+  | splice
+  | spliceTerm
+  | full
+  deriving Repr, DecidableEq, Lean.ToExpr
+
+/-- One inlined call of the module optimizer's `inline` pass (sidecar version 14: a function step `{"func": FUNC, "inline":
+    SITE}` of an `inline_trivial` or `inline_full` step), the compiler's claim of how it rebuilt the caller (`s4/modsteps`, the
+    rebuild rule):
+    - `caller`, `callee`: `FUNC`, `CALLEE`; the callee as the module had it when the site was inlined;
+    - `block`, `index`: the call is the statement line `index` of the caller's block `block` as it stood before the site, phis
+      counted (the statement `index - phis.length` of the block's body);
+    - `blocks`, `values`: the callee blocks copied, in the callee's layout order, and the callee statement and phi results
+      copied, each mapped to its id in the caller after the site;
+    - `cont`: the block that takes the rest of the call's block (`full`), `none` when the callee never returns;
+    - `returns`: for `full` with a `cont`, the callee blocks ending in `return`, in the order of the result phis' operands;
+    - `results`: the operand each result of the call stands for after the site (the copied operand of a single return, or the
+      result phi of several); empty for `splice_term` and for `full` without `cont`. -/
+structure InlineSite where
+  caller : String
+  callee : String
+  block : Nat
+  index : Nat
+  shape : InlineShape
+  blocks : List IdRun
+  values : List IdRun
+  cont : Option Nat
+  returns : List Nat
+  results : List Operand
+  deriving Repr, DecidableEq, Lean.ToExpr
+
 /-- The facts of the function steps of one step of a pass, per section: one `FuncFacts` for each function the step lists, named
-    by the function (the order is the step's, which is not the order of `Pre.Changed`'s functions). -/
+    by the function (the order is the step's, which is not the order of `Pre.Changed`'s functions); and for an `inline` step the
+    sites, in the order the compiler inlined them (one list for both sections, which hold the same module). -/
 structure SubFacts where
   init : List FuncFacts := []
   runtime : List FuncFacts := []
+  sites : List InlineSite := []
   deriving Repr, DecidableEq, Lean.ToExpr
 
 /-- The facts of the function `name`, in the section's list. -/
