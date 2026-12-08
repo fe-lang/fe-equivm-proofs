@@ -183,6 +183,9 @@ def phisTyped (X : Ctx) (phis : List Phi) (p : Nat) : Bool :=
 
 /-! ## Branches -/
 
+/-- Every key of a `br_table`'s cases is an immediate. -/
+def allImm (cs : List (Operand × Nat)) : Bool := cs.all fun p => p.1 matches .imm ..
+
 /-- The cases of a `br_table` whose keys are immediates, as words and targets. -/
 def immCases (cs : List (Operand × Nat)) : List (Nat × Nat) :=
   cs.filterMap fun p => match p.1 with
@@ -191,7 +194,7 @@ def immCases (cs : List (Operand × Nat)) : List (Nat × Nat) :=
 
 /-- The target a `br_table` on the word `n` takes, if all its keys are immediates: the first case of key `n`, else the default. -/
 def tableDest (n : Nat) (d : Option Nat) (cs : List (Operand × Nat)) : Option Nat :=
-  if cs.all fun p => p.1 matches .imm .. then
+  if allImm cs then
     (((immCases cs).find? (·.1 == n)).map (·.2)) <|> d
   else none
 
@@ -220,7 +223,7 @@ def termSlots (strict : Bool) (im : Img) (t t' : HTerm) : Option (List (Nat × N
     if !strict || opIn a' (im.op a) then some [(nz', nz), (z', z)] else none
   | .base (.brTable s d cs), .base (.brTable s' d' cs') =>
     if (!strict || opIn s' (im.op s)) && decide (cs'.map (·.1) = cs.map (·.1)) && d.isSome == d'.isSome &&
-        cs.all (fun p => p.1 matches .imm ..) then
+        allImm cs then
       some (d'.toList.zip d.toList ++ (cs'.map (·.2)).zip (cs.map (·.2)))
     else none
   | t, t' =>
@@ -232,10 +235,8 @@ def liveIdx (t' : HTerm) (n : Nat) : List Nat :=
   match t' with
   | .base (.br (.imm _ k) _ _) => [if k != 0 then 0 else 1]
   | .base (.brTable (.imm _ k) d cs) =>
-    if cs.all fun p => p.1 matches .imm .. then
-      match cs.findIdx? (fun p => match p.1 with
-        | .imm _ k' => k' == k
-        | .var _ => false) with
+    if allImm cs then
+      match ((immCases cs).map (·.1)).findIdx? (· == k) with
       | some j => [d.toList.length + j]
       | none => if d.isSome then [0] else []
     else List.range n

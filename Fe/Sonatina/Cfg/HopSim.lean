@@ -627,4 +627,682 @@ theorem hopBody_sim {C : CallRel (HLang cx I)} {env' : HEnv} {st : H.State} {poo
 
 end hops
 
+/-! ## What the check reads of the pair -/
+
+section ctx
+
+variable {f f' : HFunc}
+
+theorem Ctx.B_find (f f' : HFunc) (b : Nat) : (Ctx.of f f').B.find? b = f.block? b := by
+  simp [Ctx.of, Steps.NatMap.find?_ofListBy, HFunc.block?]
+
+theorem Ctx.B'_find (f f' : HFunc) (b : Nat) : (Ctx.of f f').B'.find? b = f'.block? b := by
+  simp [Ctx.of, Steps.NatMap.find?_ofListBy, HFunc.block?]
+
+theorem lookup_unit_isSome : ∀ (ks : List Nat) (k : Nat), ((ks.map (·, ())).lookup k).isSome = true ↔ k ∈ ks
+  | [], _ => by simp
+  | j :: ks, k => by
+    simp only [List.map_cons, List.lookup_cons, List.mem_cons]
+    by_cases hkj : k = j
+    · subst hkj; simp
+    · have : (k == j) = false := by simpa using hkj
+      simp only [this, hkj, false_or]
+      exact lookup_unit_isSome ks k
+
+theorem Ctx.isId_iff (f f' : HFunc) (k : Nat) : (Ctx.of f f').isId k = true ↔ k ∈ f.ids := by
+  simp only [Ctx.isId, Ctx.of, Steps.NatMap.find?_ofList]
+  exact lookup_unit_isSome _ _
+
+theorem Ctx.decl_find {f f' : HFunc} {v : Nat} {ty : Ty} (h : (Ctx.of f f').decl.find? v = some ty) : f.Decl v ty := by
+  simp only [Ctx.of, Steps.NatMap.find?_ofList] at h
+  exact DefinedH.decl_of_lookup h
+
+theorem inSet_setOf (ks : List Nat) (k : Nat) : inSet (setOf ks) k = true ↔ k ∈ ks := by
+  simp only [inSet, setOf, Steps.NatMap.find?_ofList]
+  exact lookup_unit_isSome _ _
+
+end ctx
+
+/-! ## Entering a block the input alone or both enter -/
+
+section enter
+
+variable {cx : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+
+theorem immFits_fits {b n : Nat} {ty : Ty} (h : immFits b n ty = true) (structs : List (String × List Ty)) :
+    (H.Val.int b n).fitsIn structs ty = true := by
+  cases ty <;> simp_all [immFits, Val.fitsIn]
+
+/-- The input enters a reachable block whose phis are typed on the edge: it binds each phi to its entry's value. -/
+theorem enter_typed (hP : hPre f = true) {env : HEnv} {p b : Nat} {blk : HBlock}
+    (hi : DefinedH.BlockInv f cx.structs env (some p) b) (hb : f.block? b = some blk)
+    (hty : phisTyped (Ctx.of f f') blk.phis p = true) :
+    ∃ env₁, (HLang cx I).enter env (some p) blk = some env₁ ∧
+      ∀ k, env₁[k]? = match (phiIns blk.phis p).lookup k with
+        | some o => H.evalOp env o
+        | none => env[k]? := by
+  simp only [phisTyped, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hty
+  obtain ⟨hnd, hall⟩ := hty
+  have hops := DefinedH.phi_operand hP hi hb
+  -- every phi's entry evaluates, to a value that fits the phi's type
+  have key : ∀ phis : List Phi, (∀ φ ∈ phis, φ ∈ blk.phis) →
+      ∃ vals, phis.mapM (fun φ => some p >>= Steps.inc φ >>= H.evalOp env) = some vals ∧
+        List.Forall₂ (fun φ v => v.fitsIn cx.structs φ.ty = true) phis vals := by
+    intro phis
+    induction phis with
+    | nil => intro _; exact ⟨[], rfl, .nil⟩
+    | cons φ phis ih =>
+      intro hsub
+      obtain ⟨vals, hm, hf⟩ := ih fun ψ hψ => hsub ψ (List.mem_cons_of_mem _ hψ)
+      have hφ := hsub φ (List.mem_cons_self ..)
+      obtain ⟨o, ho, val, hval, hfit⟩ := hops φ hφ
+      have hty := hall φ hφ
+      rw [ho] at hty
+      have hfits : val.fitsIn cx.structs φ.ty = true := by
+        cases o with
+        | imm b n =>
+          simp only [H.evalOp, Option.some.injEq] at hval
+          subst hval
+          exact immFits_fits hty _
+        | var v =>
+          simp only [decide_eq_true_eq] at hty
+          exact hfit v φ.ty rfl (Ctx.decl_find hty)
+      refine ⟨val :: vals, ?_, .cons hfits hf⟩
+      rw [List.mapM_cons, hm]
+      simp [ho, hval]
+  obtain ⟨vals, hm, hf⟩ := key blk.phis fun _ h => h
+  have key2 : ∀ (phis : List Phi) (vs : List H.Val), List.Forall₂ (fun φ v => v.fitsIn cx.structs φ.ty = true) phis vs →
+      ∀ x ∈ (phis.map fun φ => (φ.dst, φ.ty)).zip vs, x.2.fitsIn cx.structs x.1.2 = true := by
+    intro phis vs h
+    induction h with
+    | nil => intro x hx; simp at hx
+    | cons h₁ _ ih =>
+      intro x hx
+      simp only [List.map_cons, List.zip_cons_cons, List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact h₁
+      · exact ih x hx
+  have hc : ((blk.phis.map fun φ => (φ.dst, φ.ty)).length == vals.length &&
+      ((blk.phis.map fun φ => (φ.dst, φ.ty)).zip vals).all (fun (d, v) => v.fitsIn cx.structs d.2)) = true := by
+    simp only [Bool.and_eq_true, beq_iff_eq, List.length_map, List.all_eq_true]
+    exact ⟨hf.length_eq, fun x hx => key2 _ _ hf x hx⟩
+  have he : (HLang cx I).enter env (some p) blk =
+      some (((blk.phis.map fun φ => (φ.dst, φ.ty)).zip vals).foldl (fun env (d, v) => env.insert d.1 v) env) := by
+    show (blk.phis.mapM fun φ => some p >>= Steps.inc φ >>= H.evalOp env) >>= _ = _
+    rw [hm]
+    show H.bindVals cx.structs env (blk.phis.map fun φ => (φ.dst, φ.ty)) vals = _
+    unfold H.bindVals
+    simp only [hc, ↓reduceIte]
+  exact ⟨_, he, enter_get he hnd⟩
+
+end enter
+
+/-! ## Deciding a hop's branch -/
+
+section decide
+
+variable {ids : Nat → Prop}
+
+/-- What a fact says of an operand's value at the end of the output block, in the state `st`. -/
+def Fact.Holds (st : H.State) (env' : HEnv) (o : Operand) : Fact → Prop
+  | .word n => ∃ v, H.evalOp env' o = some v ∧ v.isScalar = true ∧ st.word v = n
+  | .nonzero => ∃ v, H.evalOp env' o = some v ∧ v.isScalar = true ∧ st.word v ≠ 0
+
+/-- A fact about an image of an operand holds of the operand in the input. -/
+theorem factOf_sound {im : Img} {kn : Operand → Option Fact} {env' env : HEnv} {st : H.State}
+    (hrel : ImgRel ids im env' env) (hkn : ∀ o fact, kn o = some fact → fact.Holds st env' o) {o : Operand}
+    (hids : ∀ x ∈ o.ids, ids x) {fact : Fact} (h : factOf im kn o = some fact) : fact.Holds st env o := by
+  obtain ⟨y, hy, hky⟩ := List.exists_of_findSome?_eq_some h
+  have hf := hkn y fact hky
+  cases fact with
+  | word n =>
+    obtain ⟨v, hv, hsc, hw⟩ := hf
+    exact ⟨v, evalOp_img hrel hids hy hv, hsc, hw⟩
+  | nonzero =>
+    obtain ⟨v, hv, hsc, hw⟩ := hf
+    exact ⟨v, evalOp_img hrel hids hy hv, hsc, hw⟩
+
+/-- The cases of a `br_table` whose keys are immediates evaluate to their words. -/
+theorem cases_imm (w : H.Val → Nat) (hw : ∀ b k, w (.int b k) = k) (env : HEnv) :
+    ∀ (cs : List (Operand × Nat)), allImm cs = true →
+      cs.mapM (H.caseEval w env) = some (immCases cs)
+  | [], _ => rfl
+  | (o, t) :: cs, h => by
+    simp only [allImm, List.all_cons, Bool.and_eq_true] at h
+    obtain ⟨ho, hcs⟩ := h
+    cases o with
+    | var => simp at ho
+    | imm b k =>
+      rw [List.mapM_cons, cases_imm w hw env cs hcs]
+      simp [H.caseEval, H.evalOp, H.scalarWord, Val.isScalar, hw, immCases]
+
+theorem find_imm_cases (n : Nat) (cs : List (Nat × Nat)) :
+    (cs.find? (·.1 == n)).map (·.2) = (cs.find? (·.1 == n)).map (·.2) := rfl
+
+/-- A hop's terminator goes where the facts decide. -/
+theorem decideTerm_sound {I : ExecutionEnv} {im : Img} {kn : Operand → Option Fact} {env' env : HEnv} {st : H.State}
+    (hrel : ImgRel ids im env' env) (hkn : ∀ o fact, kn o = some fact → fact.Holds st env' o) {t : HTerm}
+    (hids : ∀ o ∈ t.ops, ∀ x ∈ o.ids, ids x) {d : Nat} (h : decideTerm im kn t = some d) :
+    H.stepTerm I env st t = .goto d := by
+  have hw : ∀ b k, st.word (.int b k) = k := fun _ _ => rfl
+  cases t with
+  | base t =>
+    cases t with
+    | jump d' =>
+      simp only [decideTerm, Option.some.injEq] at h
+      subst h
+      rfl
+    | br a nz z =>
+      have ha : ∀ x ∈ a.ids, ids x := hids a (by simp [HTerm.ops, Term.args])
+      simp only [decideTerm] at h
+      split at h
+      · rename_i n hf
+        obtain ⟨v, hv, hsc, hwv⟩ := factOf_sound hrel hkn ha hf
+        simp only [Option.some.injEq] at h
+        subst h
+        simp [H.stepTerm, hv, hsc, hwv]
+      · rename_i hf
+        obtain ⟨v, hv, hsc, hwv⟩ := factOf_sound hrel hkn ha hf
+        simp only [Option.some.injEq] at h
+        subst h
+        simp [H.stepTerm, hv, hsc, hwv]
+      · cases h
+    | brTable sc dflt cs =>
+      have ha : ∀ x ∈ sc.ids, ids x := hids sc (by simp [HTerm.ops, Term.args])
+      simp only [decideTerm] at h
+      split at h
+      · rename_i n hf
+        obtain ⟨v, hv, hsc, hwv⟩ := factOf_sound hrel hkn ha hf
+        simp only [tableDest] at h
+        split at h
+        · rename_i hall
+          simp only [H.stepTerm, hv, cases_imm st.word hw env cs hall, hsc, ↓reduceIte, hwv]
+          rw [h]
+        · cases h
+      · cases h
+    | _ => simp [decideTerm] at h
+  | _ => simp [decideTerm] at h
+
+end decide
+
+/-! ## A hop the input alone runs -/
+
+section hop
+
+variable {cx : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+
+theorem View.enterIn_ok {v : View} (hv : v.Ok) (ins : List (Nat × Operand)) : (v.enterIn ins).Ok := by
+  intro k hk
+  simp only [View.enterIn, List.mem_append, not_or, List.mem_map] at hk
+  simp only [View.enterIn, Img.enter, enterImgs, List.map_nil, List.contains_nil, keepBy, List.filter_nil,
+    List.map_nil, List.append_nil]
+  rw [lookup_none_of_not_mem ins k fun p hp hpk => hk.2 ⟨p, hp, hpk⟩]
+  simp only [hv k hk.1]
+  simp
+
+/-- The input's hop block: entered from `prev`, its phis take their entries, its statements are computed by copies, and its
+    branch goes where the facts decide. -/
+theorem hop_step (hP : hPre f = true) {C : CallRel (HLang cx I)} {pool : List HStmt} {env' env : HEnv} {st : H.State}
+    (hp : CopiesOk cx I env' st pool) {kn : Operand → Option Fact}
+    (hkn : ∀ o fact, kn o = some fact → fact.Holds st env' o) {prev h : Nat} {hb : HBlock} {v v' : View} {next : Nat}
+    (hblk : f.block? h = some hb) (hty : phisTyped (Ctx.of f f') hb.phis prev = true)
+    (hbody : hopBody pool (v.enterIn (phiIns hb.phis prev)) hb.body = .ok v')
+    (hd : decideTerm v'.im kn hb.term = some next)
+    (hi : DefinedH.BlockInv f cx.structs env (some prev) h) (hrel : ImgRel (· ∈ f.ids) v.im env' env) :
+    ∃ env₂, OneBlock (HLang cx I) C f (env, some prev, h, st) (.next (env₂, some h, next, st)) ∧
+      ImgRel (· ∈ f.ids) v'.im env' env₂ ∧ (v.Ok → v'.Ok) := by
+  have hmem : hb ∈ f.blocks := List.mem_of_find?_eq_some hblk
+  have hin := HFunc.blockIn hmem
+  obtain ⟨env₁, he, hget⟩ := enter_typed (f' := f') (I := I) hP hi hblk hty
+  have hrel₁ : ImgRel (· ∈ f.ids) (v.enterIn (phiIns hb.phis prev)).im env' env₁ := by
+    refine hrel.enter (outs := []) (fun p hp x hx => ?_) (by simp) hget (fun k => by simp)
+    simp only [phiIns, List.mem_filterMap, Option.map_eq_some_iff] at hp
+    obtain ⟨φ, hφ, o, ho, rfl⟩ := hp
+    exact hin.phiOps φ hφ (o, prev) (Steps.inc_mem ho) x hx
+  obtain ⟨env₂, hx, hrel₂, hok⟩ := hopBody_sim (C := C) hp hbody hrel₁ fun s hs o ho x hx => hin.ops s hs o ho x hx
+  have ht : H.stepTerm I env₂ st hb.term = .goto next := decideTerm_sound hrel₂ hkn (fun o ho x hx => hin.term o ho x hx) hd
+  refine ⟨env₂, .goto hblk he hx (by show hTRes st (H.stepTerm I env₂ st hb.term) = _; rw [ht]; rfl), hrel₂,
+    fun hv => hok (View.enterIn_ok hv _)⟩
+
+/-- A threaded slot: from `h` entered from `prev`, the input runs the hops to `target`, entered from the last one; the images and
+    the run's invariant hold there. -/
+theorem hopRun_sim (hP : hPre f = true) {C : CallRel (HLang cx I)} {pool : List HStmt} {env' : HEnv} {st : H.State}
+    (hp : CopiesOk cx I env' st pool) {kn : Operand → Option Fact}
+    (hkn : ∀ o fact, kn o = some fact → fact.Holds st env' o) {target : Nat} :
+    ∀ (fuel prev h : Nat) (v : View) {last : Nat} {v' : View} {env : HEnv},
+      hopRun (Ctx.of f f') pool kn target fuel prev h v = .ok (last, v') →
+      DefinedH.BlockInv f cx.structs env (some prev) h → ImgRel (· ∈ f.ids) v.im env' env → v.Ok →
+      ∃ envl, (∀ o, ExecBlocksO (HLang cx I) C f (envl, some last, target, st) o →
+          ExecBlocksO (HLang cx I) C f (env, some prev, h, st) o) ∧
+        ImgRel (· ∈ f.ids) v'.im env' envl ∧ v'.Ok ∧ DefinedH.BlockInv f cx.structs envl (some last) target
+  | 0, _, _, _, _, _, _, h, _, _, _ => by simp [hopRun] at h
+  | fuel + 1, prev, h, v, last, v', env, hr, hi, hrel, hok => by
+    simp only [hopRun] at hr
+    split at hr
+    · cases hr
+    rename_i hb hblk
+    rw [Ctx.B_find] at hblk
+    split at hr
+    · cases hr
+    rename_i hty
+    simp only [Bool.not_eq_true', Bool.not_eq_false] at hty
+    split at hr
+    · cases hr
+    rename_i v₁ hbody
+    split at hr
+    · cases hr
+    rename_i next hd
+    obtain ⟨env₂, hx, hrel₂, hok₂⟩ := hop_step (C := C) hP hp hkn hblk hty hbody hd hi hrel
+    have hi₂ := DefinedH.oneBlock_inv hP hi hx
+    split at hr
+    · rename_i heq
+      simp only [Except.ok.injEq, Prod.mk.injEq] at hr
+      obtain ⟨rfl, rfl⟩ := hr
+      have : next = target := by simpa using heq
+      subst this
+      exact ⟨env₂, fun o ho => .next hx ho, hrel₂, hok₂ hok, hi₂⟩
+    · obtain ⟨envl, hfol, hrel', hok', hil⟩ := hopRun_sim hP hp hkn fuel h next v₁ hr hi₂ hrel₂ (hok₂ hok)
+      exact ⟨envl, fun o ho => .next hx (hfol o ho), hrel', hok', hil⟩
+
+end hop
+
+/-! ## Terminators slot by slot -/
+
+section term
+
+variable {I : ExecutionEnv} {ids : Nat → Prop}
+
+/-- The slot (by index, `termSlots`' order) the output's terminator takes: a `br` the first when its condition's word is not zero,
+    else the second; nothing is said of the others. -/
+def TakesSlot (I : ExecutionEnv) (env' : HEnv) (st : H.State) (t' : HTerm) (i : Nat) : Prop :=
+  match t' with
+  | .base (.br a _ _) => ∃ v, H.evalOp env' a = some v ∧ v.isScalar = true ∧ i = (if st.word v != 0 then 0 else 1)
+  | _ => True
+
+/-- The words of a `br_table`'s immediate keys. -/
+def caseKeys (cs : List (Operand × Nat)) : List Nat := (immCases cs).map (·.1)
+
+theorem immCases_snd : ∀ (cs : List (Operand × Nat)), allImm cs = true →
+    (immCases cs).map (·.2) = cs.map (·.2)
+  | [], _ => rfl
+  | (o, t) :: cs, h => by
+    simp only [allImm, List.all_cons, Bool.and_eq_true] at h
+    cases o with
+    | var => simp at h
+    | imm b k => simp [immCases, List.filterMap_cons] at ⊢; exact immCases_snd cs h.2
+
+theorem immCases_zip (cs : List (Operand × Nat)) (h : allImm cs = true) :
+    immCases cs = (caseKeys cs).zip (cs.map (·.2)) := by
+  rw [caseKeys, ← immCases_snd cs h]
+  exact (List.zip_unzip _).symm.trans (by simp [List.unzip_eq_map])
+
+theorem caseKeys_eq {cs cs' : List (Operand × Nat)} (h : cs'.map (·.1) = cs.map (·.1)) : caseKeys cs' = caseKeys cs := by
+  have key : ∀ l : List (Operand × Nat), caseKeys l = (l.map (·.1)).filterMap fun o => match o with
+      | .imm _ k => some k
+      | .var _ => none := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons p l ih =>
+      rcases p with ⟨o, t⟩
+      cases o <;> simp_all [caseKeys, immCases, List.filterMap_cons]
+  rw [key, key, h]
+
+theorem caseKeys_length {cs : List (Operand × Nat)} (h : allImm cs = true) :
+    (caseKeys cs).length = cs.length := by
+  have := congrArg List.length (immCases_snd cs h)
+  simpa [caseKeys] using this
+
+theorem find_zip (n : Nat) : ∀ (K T : List Nat), T.length = K.length →
+    ((K.zip T).find? (·.1 == n)).map (·.2) = (K.findIdx? (· == n)).bind (T[·]?)
+  | [], _, _ => rfl
+  | _ :: _, [], h => by simp at h
+  | k :: K, t :: T, h => by
+    simp only [List.zip_cons_cons, List.find?_cons, List.findIdx?_cons]
+    by_cases hk : k = n
+    · subst hk; simp
+    · have : (k == n) = false := by simpa using hk
+      simp only [this, Bool.false_eq_true, ↓reduceIte]
+      rw [find_zip n K T (by simpa using h)]
+      cases K.findIdx? (· == n) <;> simp
+
+theorem findIdx?_lt {α : Type} {p : α → Bool} : ∀ {l : List α} {j : Nat}, l.findIdx? p = some j → j < l.length
+  | [], _, h => by simp at h
+  | a :: l, j, h => by
+    rw [List.findIdx?_cons] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h; simp
+    · obtain ⟨j', hj', rfl⟩ := Option.map_eq_some_iff.mp h
+      simpa using findIdx?_lt hj'
+
+theorem zip_getElem? {α β : Type} : ∀ {A : List α} {B : List β} {j : Nat} {a : α} {b : β}, A[j]? = some a → B[j]? = some b →
+    (A.zip B)[j]? = some (a, b)
+  | [], _, _, _, _, h, _ => by simp at h
+  | _ :: _, [], _, _, _, _, h => by simp at h
+  | _ :: _, _ :: _, 0, _, _, h₁, h₂ => by simp_all
+  | _ :: A, _ :: B, j + 1, _, _, h₁, h₂ => by
+    simp only [List.zip_cons_cons, List.getElem?_cons_succ] at h₁ h₂ ⊢
+    exact zip_getElem? h₁ h₂
+
+theorem HTerm.succs_mapOps (g : Operand → Operand) (t : HTerm) : (t.mapOps g).succs = t.succs := by
+  cases t with
+  | base t => cases t <;> simp [HTerm.mapOps, Term.mapOps, HTerm.succs, Term.succs]
+  | _ => rfl
+
+/-- The output's terminator went to `d'`: it took a live slot, whose input target the input's terminator goes to. -/
+theorem termSlots_goto {im : Img} {t t' : HTerm} {slots : List (Nat × Nat)} (hs : termSlots true im t t' = some slots)
+    {env' env : HEnv} {st : H.State} (hrel : ImgRel ids im env' env) (hids : ∀ o ∈ t.ops, ∀ x ∈ o.ids, ids x) {d' : Nat}
+    (hg : H.stepTerm I env' st t' = .goto d') :
+    ∃ i d, i ∈ liveIdx t' slots.length ∧ slots[i]? = some (d', d) ∧ H.stepTerm I env st t = .goto d ∧
+      TakesSlot I env' st t' i := by
+  unfold termSlots at hs
+  split at hs
+  · -- jump
+    simp only [Option.some.injEq] at hs
+    subst hs
+    simp only [H.stepTerm, H.TRes.goto.injEq] at hg
+    subst hg
+    exact ⟨0, _, by simp [liveIdx], rfl, rfl, trivial⟩
+  · -- br
+    rename_i a nz z a' nz' z'
+    simp only [Bool.not_true, Bool.false_or, opIn_iff] at hs
+    split at hs
+    · rename_i ha'
+      simp only [Option.some.injEq] at hs
+      subst hs
+      have ha : ∀ x ∈ a.ids, ids x := hids a (by simp [HTerm.ops, Term.args])
+      simp only [H.stepTerm] at hg
+      split at hg
+      · rename_i v hv
+        split at hg
+        · rename_i hsc
+          simp only [H.TRes.goto.injEq] at hg
+          have hin := evalOp_img hrel ha ha' hv
+          refine ⟨if st.word v != 0 then 0 else 1, if st.word v != 0 then nz else z, ?_, ?_, ?_,
+            ⟨v, hv, hsc, rfl⟩⟩
+          · cases a' with
+            | imm b k =>
+              simp only [H.evalOp, Option.some.injEq] at hv
+              subst hv
+              simp [liveIdx, State.word, Val.word]
+            | var m =>
+              simp only [liveIdx, List.length_cons, List.length_nil, List.mem_range]
+              split <;> omega
+          · subst hg; split <;> rfl
+          · simp [H.stepTerm, hin, hsc]
+        · cases hg
+      · cases hg
+    · cases hs
+  · -- br_table
+    rename_i sc dflt cs sc' dflt' cs'
+    simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, opIn_iff, decide_eq_true_eq, beq_iff_eq] at hs
+    split at hs
+    · rename_i hc
+      obtain ⟨⟨⟨hsc', hkeys⟩, hdef⟩, hall⟩ := hc
+      have hsl := (Option.some.inj hs).symm
+      have ha : ∀ x ∈ sc.ids, ids x := hids sc (by simp [HTerm.ops, Term.args])
+      have hall' : allImm cs' = true := by
+        have : cs'.map (·.1) = cs.map (·.1) := hkeys
+        simp only [allImm, List.all_eq_true] at hall ⊢
+        intro p hp
+        have hm : p.1 ∈ cs.map (·.1) := this ▸ List.mem_map_of_mem hp
+        obtain ⟨q, hq, hqe⟩ := List.mem_map.mp hm
+        have := hall q hq
+        rw [hqe] at this
+        exact this
+      have hw : ∀ b k, st.word (.int b k) = k := fun _ _ => rfl
+      have hK := caseKeys_eq hkeys
+      have hlen : cs'.length = cs.length := by simpa using congrArg List.length hkeys
+      have hT' : (cs'.map (·.2)).length = (caseKeys cs).length := by
+        rw [List.length_map, caseKeys_length hall, hlen]
+      have hT : (cs.map (·.2)).length = (caseKeys cs).length := by rw [List.length_map, caseKeys_length hall]
+      have hdl : dflt'.toList.length = dflt.toList.length := by
+        cases dflt <;> cases dflt' <;> simp_all
+      have hslen : slots.length = dflt.toList.length + (caseKeys cs).length := by
+        rw [hsl]; simp [List.length_zip, hdl, hT', hT]
+      simp only [H.stepTerm] at hg
+      rw [cases_imm st.word hw env' cs' hall'] at hg
+      cases hv : H.evalOp env' sc' with
+      | none => rw [hv] at hg; simp at hg
+      | some v =>
+        rw [hv] at hg
+        simp only at hg
+        by_cases hsc : v.isScalar = true
+        swap
+        · simp [hsc] at hg
+        simp only [hsc, ↓reduceIte] at hg
+        have hin : H.evalOp env sc = some v := evalOp_img hrel ha hsc' hv
+        rw [immCases_zip cs' hall', hK, find_zip _ _ _ hT'] at hg
+        have hstep : ∀ r, ((((caseKeys cs).findIdx? (· == st.word v)).bind ((cs.map (·.2))[·]?)) <|> dflt) = r →
+            H.stepTerm I env st (.base (.brTable sc dflt cs)) = match r with
+              | some dest => .goto dest
+              | none => .halt .ub := by
+          intro r hr
+          simp only [H.stepTerm, hin]
+          rw [cases_imm st.word hw env cs hall]
+          simp only [hsc, ↓reduceIte]
+          rw [immCases_zip cs hall, find_zip _ _ _ hT, hr]
+          cases r <;> rfl
+        have hlive : ∀ i, (∀ b k, sc' = .imm b k → i ∈ liveIdx (.base (.brTable sc' dflt' cs')) slots.length) →
+            i < slots.length → i ∈ liveIdx (.base (.brTable sc' dflt' cs')) slots.length := by
+          intro i himm hi
+          cases sc' with
+          | imm b k => exact himm b k rfl
+          | var m => simpa [liveIdx] using hi
+        cases hj : (caseKeys cs).findIdx? (· == st.word v) with
+        | some j =>
+          have hjl : j < (caseKeys cs).length := findIdx?_lt hj
+          have hT'j : (cs'.map (·.2))[j]? = some (cs'.map (·.2))[j] := List.getElem?_eq_getElem (hT' ▸ hjl)
+          have hTj : (cs.map (·.2))[j]? = some (cs.map (·.2))[j] := List.getElem?_eq_getElem (hT ▸ hjl)
+          rw [hj, Option.bind_some, hT'j] at hg
+          have hg' : H.TRes.goto (cs'.map (·.2))[j] = .goto d' := hg
+          have hinput' : H.stepTerm I env st (.base (.brTable sc dflt cs)) = .goto (cs.map (·.2))[j] :=
+            hstep (some (cs.map (·.2))[j]) (by rw [hj, Option.bind_some, hTj]; rfl)
+          simp only [H.TRes.goto.injEq] at hg'
+          subst hg'
+          refine ⟨dflt'.toList.length + j, _, hlive (dflt'.toList.length + j) (fun b k hb => ?_) (by omega), ?_, hinput',
+            trivial⟩
+          · cases hb
+            simp only [H.evalOp, Option.some.injEq] at hv
+            subst hv
+            simp only [liveIdx, hall', ↓reduceIte]
+            have : (immCases cs').map (·.1) = caseKeys cs := hK
+            rw [this]
+            simp only [State.word, Val.word] at hj
+            rw [hj]
+            simp
+          · subst hsl
+            rw [List.getElem?_append_right (by simp [List.length_zip, hdl])]
+            simp only [List.length_zip, hdl, Nat.min_self, Nat.add_sub_cancel_left]
+            exact zip_getElem? hT'j hTj
+        | none =>
+          rw [hj, Option.bind_none] at hg
+          cases hd' : dflt' with
+          | none => rw [hd'] at hg; cases hg
+          | some x' =>
+            rw [hd'] at hg hlive hsl
+            have hg' : H.TRes.goto x' = .goto d' := hg
+            simp only [H.TRes.goto.injEq] at hg'
+            subst hg'
+            obtain ⟨x, rfl⟩ : ∃ x, dflt = some x := by
+              cases dflt with
+              | none => rw [hd'] at hdef; simp at hdef
+              | some x => exact ⟨x, rfl⟩
+            have hinput' : H.stepTerm I env st (.base (.brTable sc (some x) cs)) = .goto x :=
+              hstep (some x) (by rw [hj, Option.bind_none]; rfl)
+            refine ⟨0, x, hlive 0 (fun b k hb => ?_) (by rw [hslen]; simp), ?_, hinput', trivial⟩
+            · cases hb
+              simp only [H.evalOp, Option.some.injEq] at hv
+              subst hv
+              simp only [liveIdx, hall', ↓reduceIte]
+              have : (immCases cs').map (·.1) = caseKeys cs := hK
+              rw [this]
+              simp only [State.word, Val.word] at hj
+              rw [hj]
+              simp
+            · subst hsl; simp
+    · cases hs
+  · -- no slot
+    simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, List.isEmpty_iff] at hs
+    split at hs
+    · rename_i hc
+      obtain ⟨hsucc, hm⟩ := hc
+      simp only [matchTerm, Bool.and_eq_true, decide_eq_true_eq] at hm
+      have := DefinedH.stepTerm_goto hg
+      rw [hm.1, HTerm.succs_mapOps, hsucc] at this
+      cases this
+    · cases hs
+
+end term
+
+/-! ## Edges -/
+
+section edges
+
+variable {cx : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+
+theorem View.ofCorr_ok (c : Corr) : (View.ofCorr c).Ok := by
+  intro k hk
+  simp only [View.ofCorr, Img.ofMap_ofList, Corr.img] at hk ⊢
+  rw [lookup_none_of_not_mem c k fun p hp hpk => hk (List.mem_map.mpr ⟨p, hp, hpk⟩)]
+  rfl
+
+theorem View.ofCorr_im (c : Corr) : (View.ofCorr c).im = c.img := Img.ofMap_ofList c
+
+theorem View.enter_ok {v : View} (hv : v.Ok) (ins outs : List (Nat × Operand)) : (v.enter ins outs).Ok := by
+  intro k hk
+  simp only [View.enter, enterKeys, List.mem_append, List.mem_map, List.mem_filterMap, not_or, not_exists, not_and] at hk
+  obtain ⟨⟨⟨hk₁, hk₂⟩, hk₃⟩, hk₄⟩ := hk
+  simp only [View.enter, Img.enter]
+  rw [lookup_none_of_not_mem ins k fun p hp hpk => hk₂ p hp hpk]
+  simp only [hv k hk₁, enterImgs, keepBy, List.filter_cons, List.filter_nil]
+  have hc : (outs.map (·.1)).contains k = false := by
+    simp only [List.contains_eq_any_beq, List.any_map, List.any_eq_false, Function.comp_apply, beq_iff_eq]
+    exact fun p hp hpk => hk₃ p hp hpk.symm
+  have hf : (outs.filter fun p => opIn p.2 [.var k]) = [] := by
+    rw [List.filter_eq_nil_iff]
+    intro p hp hpk
+    rw [opIn_iff, List.mem_singleton] at hpk
+    exact hk₄ p hp (by rw [hpk])
+  simp only [hc, hf]
+  simp
+
+/-- The witness's images are among those of an edge, for every input name. -/
+theorem corrLe_sound {c : Corr} {v : View} (h : corrLe (Ctx.of f f') c v = true) (hv : v.Ok) :
+    Img.Le (· ∈ f.ids) c.img v.im := by
+  intro k hk y hy
+  simp only [corrLe, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', opIn_iff, Img.ofMap_ofList] at h
+  by_cases hm : k ∈ c.map (·.1) ++ v.keys
+  · rcases h k hm with h₁ | h₁
+    · rw [(Ctx.isId_iff f f' k).mpr hk] at h₁; cases h₁
+    · exact h₁ y hy
+  · simp only [List.mem_append, not_or] at hm
+    have hc : c.lookup k = none := lookup_none_of_not_mem c k fun p hp hpk => hm.1 (List.mem_map.mpr ⟨p, hp, hpk⟩)
+    simp only [Corr.img, hc, Option.getD_none] at hy
+    rw [hv k hm.2]
+    exact hy
+
+theorem phiIns_nodup {phis : List Phi} (h : (phis.map (·.dst)).Nodup) (p : Nat) : ((phiIns phis p).map (·.1)).Nodup := by
+  refine List.Nodup.sublist ?_ h
+  unfold phiIns
+  induction phis with
+  | nil => simp
+  | cons φ phis ih =>
+    simp only [List.filterMap_cons, List.map_cons]
+    cases Steps.inc φ p with
+    | none => exact (ih (List.Nodup.of_cons h)).cons _
+    | some o => exact (ih (List.Nodup.of_cons h)).cons_cons _
+
+/-- A checked edge: entering its target from the output block `src` in the output, and from its last block in the input, gives
+    the witness's images at the target. -/
+theorem edge_entry (hP : hPre f = true) {W : NatMap Entry} {src : Nat} {e : Edge}
+    (hok : edgeOk (Ctx.of f f') W src e = true) {env' env : HEnv}
+    (hrel : ImgRel (· ∈ f.ids) e.view.im env' env) (hvok : e.view.Ok)
+    (hi : DefinedH.BlockInv f cx.structs env (some e.pred) e.beta) :
+    ∃ ent, W.find? e.dst = some ent ∧ ent.beta = e.beta ∧
+      ∀ blk' env₁', f'.block? e.dst = some blk' → (HLang cx I).enter env' (some src) blk' = some env₁' →
+        ∃ blk env₁, f.block? ent.beta = some blk ∧ (HLang cx I).enter env (some e.pred) blk = some env₁ ∧
+          ImgRel (· ∈ f.ids) ent.corr.img env₁' env₁ := by
+  unfold edgeOk at hok
+  split at hok
+  · rename_i ent tb' tb hW hB' hB
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hok
+    obtain ⟨⟨⟨hbeta, hty⟩, hnd'⟩, hle⟩ := hok
+    rw [Ctx.B'_find] at hB'
+    rw [Ctx.B_find] at hB
+    refine ⟨ent, hW, hbeta, fun blk' env₁' hblk' he' => ?_⟩
+    rw [hB'] at hblk'
+    have htb : tb' = blk' := Option.some.inj hblk'
+    rw [← htb] at he'
+    obtain ⟨env₁, he, hget⟩ := enter_typed (f' := f') (I := I) hP hi hB hty
+    refine ⟨tb, env₁, hbeta ▸ hB, he, ?_⟩
+    have hmem : tb ∈ f.blocks := List.mem_of_find?_eq_some hB
+    have hin := HFunc.blockIn hmem
+    have hrel₁ := hrel.enter (ins := phiIns tb.phis e.pred) (outs := phiIns tb'.phis src)
+      (fun p hp x hx => by
+        simp only [phiIns, List.mem_filterMap, Option.map_eq_some_iff] at hp
+        obtain ⟨φ, hφ, o, ho, rfl⟩ := hp
+        exact hin.phiOps φ hφ (o, e.pred) (Steps.inc_mem ho) x hx)
+      (phiIns_nodup hnd' src) hget (enter_get he' hnd')
+    exact hrel₁.mono (corrLe_sound hle (View.enter_ok hvok _ _))
+  · cases hok
+
+end edges
+
+/-! ## What a run of an output block says -/
+
+section run
+
+variable {X : Ctx} {kb : KB} {W : NatMap Entry} {pool : List HStmt} {t' : HTerm} {fpred : Nat} {v : View}
+
+/-- Each live slot has its edge: direct, or threaded through a hop run. -/
+theorem slotEdges_mem {slots : List (Nat × Nat)} :
+    ∀ {is : List Nat} {es : List Edge}, slotEdges X kb W pool t' fpred v slots is = .ok es →
+      ∀ i ∈ is, ∀ d' t, slots[i]? = some (d', t) →
+        ∃ e ∈ es, e.dst = d' ∧ e.beta = betaOf X W d' t ∧
+          ((e.beta = t ∧ e.pred = fpred ∧ e.view = v) ∨
+            hopRun X pool (kb pool t' i) e.beta X.fuel fpred t v = .ok (e.pred, e.view))
+  | [], _, _, i, hi, _, _, _ => by cases hi
+  | j :: is, es, h, i, hi, d', t, hs => by
+    simp only [slotEdges] at h
+    split at h
+    · cases h
+    rename_i d₀ t₀ hj
+    have hrest : ∀ {es'}, slotEdges X kb W pool t' fpred v slots is = .ok es' → ∀ i ∈ is, ∀ d' t, slots[i]? = some (d', t) →
+        ∃ e ∈ es', e.dst = d' ∧ e.beta = betaOf X W d' t ∧
+          ((e.beta = t ∧ e.pred = fpred ∧ e.view = v) ∨
+            hopRun X pool (kb pool t' i) e.beta X.fuel fpred t v = .ok (e.pred, e.view)) :=
+      fun h' => slotEdges_mem h'
+    split at h
+    · rename_i hbd
+      cases hr : slotEdges X kb W pool t' fpred v slots is with
+      | error _ => rw [hr] at h; cases h
+      | ok es' =>
+        rw [hr] at h
+        simp only [Except.map, Except.ok.injEq] at h
+        subst h
+        rcases List.mem_cons.mp hi with rfl | hi'
+        · rw [hj] at hs
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs)
+          exact ⟨_, List.mem_cons_self .., rfl, rfl, .inl ⟨by simpa using hbd, rfl, rfl⟩⟩
+        · obtain ⟨e, he, h₁, h₂, h₃⟩ := hrest hr i hi' d' t hs
+          exact ⟨e, List.mem_cons_of_mem _ he, h₁, h₂, h₃⟩
+    · split at h
+      · cases h
+      rename_i last v' hhop
+      cases hr : slotEdges X kb W pool t' fpred v slots is with
+      | error _ => rw [hr] at h; cases h
+      | ok es' =>
+        rw [hr] at h
+        simp only [Except.map, Except.ok.injEq] at h
+        subst h
+        rcases List.mem_cons.mp hi with rfl | hi'
+        · rw [hj] at hs
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs)
+          exact ⟨_, List.mem_cons_self .., rfl, rfl, .inr hhop⟩
+        · obtain ⟨e, he, h₁, h₂, h₃⟩ := hrest hr i hi' d' t hs
+          exact ⟨e, List.mem_cons_of_mem _ he, h₁, h₂, h₃⟩
+
+end run
+
 end Fe.Sonatina.Cfg.Hop
