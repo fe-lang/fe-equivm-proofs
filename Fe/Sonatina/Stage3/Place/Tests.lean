@@ -12,8 +12,8 @@ for each attack of design §5.5 that applies without free-pointer restores (atta
 21, 27 for S8, S5 and S1; 3, 8, 22 for S3; 7 and the call footprint for S7; 9 for S6), and
 transient heap blocks (S10a: a block used after another allocation, a pointer stored, a block
 passed to or live across a call to a function that allocates, a block live across a loop's back
-edge that allocates; the real sections `FeCodeScalar`'s init and `NestedMsgReceiver`'s runtime
-accepted, `Store`'s runtime rejected by S3 in a callee), and spill reserves (S9) next to an exact
+edge that allocates; the real sections `FeCodeScalar`'s init, `NestedMsgReceiver`'s runtime and
+`Caller`'s runtime accepted, `Store`'s runtime rejected by S3 in a callee), and spill reserves (S9) next to an exact
 base, a fixed block and a terminal buffer.  The small ones run by `#guard`.
 -/
 
@@ -36,17 +36,21 @@ example : check feErc20Init.src feErc20Init.low feErc20Init.efp feErc20Init.rec 
 
 -- Transient heap blocks (S10a), in real sections: `FeCodeScalar`'s init copies the runtime
 -- code and a word into one (`evm_malloc`, `ptr_to_int`, `evm_code_copy`, `evm_mcopy`,
--- `evm_return`); `NestedMsgReceiver`'s runtime passes one to a function that only loads.
+-- `evm_return`); `Caller`'s runtime (`msg_nested_array_arg`, `-O1`, the S13Tests fixture) passes two to
+-- `decode_returndata`, which only loads.  `NestedMsgReceiver`'s runtime did so in corpus v21; the compiler of
+-- corpus v22 puts that object on the stack, so its section is placed with no heap block.
 place_fixture feCodeScalarInit "Fe/Sonatina/Stage3/Place/Tests/FeCodeScalar.O0.sidecar.json" "init"
 place_fixture nestedRt "Fe/Sonatina/Stage3/Place/Tests/NestedMsgReceiver.O0.sidecar.json" "runtime"
+place_fixture callerRt "Fe/Sonatina/Stage3/Steps/S13Tests/Caller.O1.sidecar.json" "runtime"
 place_fixture storeRt "Fe/Sonatina/Stage3/Place/Tests/Store.O0.sidecar.json" "runtime"
 
 example : check feCodeScalarInit.src feCodeScalarInit.low feCodeScalarInit.efp
     feCodeScalarInit.rec = true := by decide +kernel
 example : check nestedRt.src nestedRt.low nestedRt.efp nestedRt.rec = true := by decide +kernel
+example : check callerRt.src callerRt.low callerRt.efp callerRt.rec = true := by decide +kernel
 
 #guard feCodeScalarInit.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ none false)
-#guard nestedRt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ none false)
+#guard callerRt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ none false)
 #guard storeRt.rec.funcs.any fun fr => fr.mallocs.any (·.2 matches .heap _ none false)
 
 -- `Store`'s two transient blocks are passed to functions that store the pointer parameter into
