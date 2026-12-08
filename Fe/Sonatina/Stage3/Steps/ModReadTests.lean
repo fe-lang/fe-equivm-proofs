@@ -2,13 +2,13 @@ import Fe.Sonatina.Stage3.Steps.ModRead
 import Fe.Sonatina.Stage3.Steps.SelectRead
 
 /-!
-# Tests of the version-14 reader: the profile and the module optimizer's record (`s4/modsteps`)
+# Tests of the version-15 reader: the profile and the module optimizer's record (`s4/modsteps`)
 
-On FeConstant's sidecar at the module schedule `cfg` (`ModTests/FeConstant.cfg.sidecar.json`, `s4/modsteps/first/cfg/FeConstant`) and edited copies:
+On FeConstant's sidecar at the module schedule `cfg` (`ModTests/FeConstant.cfg.sidecar.json`, `s4/cutover/first15/cfg/FeConstant`) and edited copies:
 
 - the profile is read (`-O1`'s: the experimental schedule replaced the module schedule, so the record's passes are not the
   profile's, which the scripts' lint reports); the record replays from `ir_unoptimized` to `ir` and is two passes,
-  `fold_fresh` (nothing) and `cfg_cleanup` (one step listing 54 functions in both sections); `ModOpt.check` accepts it;
+  `fold_fresh` (nothing) and `cfg_cleanup` (one step listing 55 functions in both sections); `ModOpt.check` accepts it;
 - each function of `ir_unoptimized`, read alone from its text with the module's struct table, is the function
   `Select.moduleOfUnoptimized` reads, so the record's texts and `U` meet in `Select.check`;
 - refused by the reader, with the pass and the function: an edit that inserts other text, a function step left out, an edit
@@ -63,10 +63,10 @@ def modPass (i : Nat) (f : Json → Json) : Json → Json := modKey "module_step
   | [p0, ⟨_, .step c⟩] =>
     expect "fold_fresh changed nothing" p0.isEmpty
     let ok := match c.steps with
-      | [s] => s.kind == "cfg_cleanup" && s.changed.init.length == 54 && s.changed.init == s.changed.runtime &&
+      | [s] => s.kind == "cfg_cleanup" && s.changed.init.length == 55 && s.changed.init == s.changed.runtime &&
           c.dropped.isEmpty && c.added.isEmpty
       | _ => false
-    expect "one cfg_cleanup step of 54 functions in both sections" ok
+    expect "one cfg_cleanup step of 55 functions in both sections" ok
   | _ => throw (IO.userError "the record's shape")
   let U ← IO.ofExcept (Select.moduleOfUnoptimized text)
   let M ← IO.ofExcept (Select.moduleOf text)

@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.Unoptimized
 # Tests of the sidecar version 13 reader (`s3/v13-reader`)
 
 What version 12 added to the frame (the seventy-one passes, the groups, the rounds, the word terminals, `ir_unoptimized`), on
-FeConstant's record (`S13Tests/FeConstant.O0.sidecar.json`, corpus v21) and on hand-written objects:
+FeConstant's record (`S13Tests/FeConstant.O0.sidecar.json`, corpus v23) and on hand-written objects:
 
 - the three split groups (`Group.constrefPasses`, `Group.aggregatePasses`, `Group.rawPasses`): the passes are those of the
   record in order, an empty group is accepted without the object, a pass that lists a function or drops one is refused with
@@ -622,17 +622,19 @@ def oneSub (what : String) (steps : List Group.Step) (i : Nat) (kind : String) :
   let s ← oneSub "load_store" m.rawMemoryCleanup 7 "load_store"
   unless s.facts.init.isEmpty && s.facts.runtime.map (·.func) == [fn] do fail "load_store: the facts"
   let some ff := s.facts.find? false fn | fail "load_store: no facts of the function"
-  unless ff.loadStore == some { forwarded := [⟨428, .imm 4, .store 34⟩], removedStores := [⟨34, .dead⟩], deadMallocs := [] } &&
+  unless ff.loadStore == some { forwarded := [⟨418, .imm 4, .store 34⟩], removedStores := [⟨34, .dead⟩], deadMallocs := [] } &&
       ff.hoists.isEmpty && ff.strength.isEmpty && ff.ranges.isNone do
     fail "load_store: the facts of the step"
 
--- FeConstant at `-O1` (`feproofs/O1`): the last `load_store`, real, whole: a dead allocation.
+-- FalseNft at `-O1` (`top265/erc721_erc1155_try_transfer`): the last `load_store`, real, whole: a dead allocation (the
+-- buffer of the word `reuse_terminal_word_buffers` returned; FeConstant, the example before corpus v23, now returns its
+-- word directly and allocates nothing).
 #eval show IO Unit from do
-  let text ← IO.FS.readFile "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O1.sidecar.json"
-  let .ok (_, _, _, m, _, _, _) := objectsOf text | fail "FeConstant (-O1): not read"
+  let text ← IO.FS.readFile "Fe/Sonatina/Stage3/Steps/S13Tests/FalseNft.O1.sidecar.json"
+  let .ok (_, _, _, m, _, _, _) := objectsOf text | fail "FalseNft (-O1): not read"
   let s ← oneSub "load_store" m.rawMemoryCleanup 21 "load_store"
-  let some ff := s.facts.find? false "contract_runtime_root_FeConstant" | fail "load_store: no facts of the function"
-  unless ff.loadStore == some { forwarded := [], removedStores := [], deadMallocs := [20] } do fail "load_store: dead_mallocs"
+  let some ff := s.facts.find? false "contract_runtime_root_FalseNft" | fail "load_store: no facts of the function"
+  unless ff.loadStore == some { forwarded := [], removedStores := [], deadMallocs := [33] } do fail "load_store: dead_mallocs"
 
 -- the facts on the steps of a record: injected into FeConstant's record (`-O0`, with the raw cleanup's profile made `speed`)
 def jsonOf (s : String) : Json := (Json.parse s).toOption.getD .null
@@ -727,17 +729,17 @@ partial def stripNew : Json → Json
     -- the sidecar of corpus v20: version 12, facts without the three keys
     let v12 := (stripNew json).setObjVal! "version" (toJson 12) |>.compress
     errorsWith s!"{n}: version 12 (objectsOf)" "sidecar version 12: no record of the 71 passes" (objectsOf v12)
-    errorsWith s!"{n}: version 12 (the machine IR's reader)" "sidecar version 12, not one of [4, 5, 14]"
+    errorsWith s!"{n}: version 12 (the machine IR's reader)" "sidecar version 12, not one of [4, 5, 15]"
       (Fe.Sonatina.Parse.parseSidecar v12)
-    errorsWith s!"{n}: version 12 (the handover reader)" "sidecar version 12, not one of [4, 5, 14]"
+    errorsWith s!"{n}: version 12 (the handover reader)" "sidecar version 12, not one of [4, 5, 15]"
       (H.Parse.objectOfSidecar v12)
-    errorsWith s!"{n}: version 12 (the module)" "sidecar version 12, not one of [4, 5, 14]" (Select.moduleOf v12)
+    errorsWith s!"{n}: version 12 (the module)" "sidecar version 12, not one of [4, 5, 15]" (Select.moduleOf v12)
     for sec in ["init", "runtime"] do
       errorsWith s!"{n}: version 12 (placementOf {sec})" "sidecar version 12 has no placement record" (placementOf v12 sec)
-    -- the facts of version 12 in a sidecar that says 14: every reader of facts refuses them
+    -- the facts of version 12 in a sidecar that says 15: every reader of facts refuses them
     let shape12 := (stripNew json).compress
-    errorsWith s!"{n}: version 14 with version 12's facts (objectsOf)" "facts: no key hoists" (objectsOf shape12)
-    errorsWith s!"{n}: version 14 with version 12's facts (the machine IR's reader)" "facts: no key hoists"
+    errorsWith s!"{n}: version 15 with version 12's facts (objectsOf)" "facts: no key hoists" (objectsOf shape12)
+    errorsWith s!"{n}: version 15 with version 12's facts (the machine IR's reader)" "facts: no key hoists"
       (Fe.Sonatina.Parse.parseSidecar shape12)
     -- and the sidecar itself reads
     unless (objectsOf text).isOk && (Fe.Sonatina.Parse.parseSidecar text).isOk do fail s!"{n}: not read"

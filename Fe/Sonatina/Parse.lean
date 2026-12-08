@@ -929,7 +929,7 @@ def parseSectionModule (text : String) : P Module := do
 def sidecarVersions : List Nat := [4, 5, chainVersion]
 
 /-- The keys of a sidecar's JSON object in a sidecar of `version` (one of `sidecarVersions`), as `fe build --emit sidecar`
-    writes them (`sidecar.rs`): every sidecar of corpus v21 and every fixture has exactly these, and the readers reject
+    writes them (`sidecar.rs`): every sidecar of corpus v23 and every fixture has exactly these, and the readers reject
     any other (`Steps.Schemas.exactKeys`), as they do for the record of machine steps.  Version 12 adds `ir_unoptimized`,
     14 `profile` and `module_steps`. -/
 def sidecarKeys (version : Nat) : List String :=
