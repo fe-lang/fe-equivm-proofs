@@ -232,8 +232,8 @@ on sequences of generated calls, in an Osaka block, the fork Fe compiles for (EV
 calls that disagree, and writes its output under `.lake/export-corpus/`.
 
 The audit compares a third run of each creation and call: fe-spec's interpreter
-(`../fe-spec`, a formal semantics of Fe) on the contract's normalized IR, which the
-exporter's corpus driver serializes next to each Lean file (`<file>_<n>.ir.json`, format
+(a formal semantics of Fe, at the revision `lakefile.toml` pins) on the contract's normalized IR,
+which the exporter's corpus driver serializes next to each Lean file (`<file>_<n>.ir.json`, format
 version 2, linked against `library.ir.json`, the library of the whole corpus, or
 `<file>_<n>.ir.refused` with the construct the serializer stopped at). The interpreter runs on
 `specHost` (`Fe/EVM/SpecHost.lean`), fe-spec's host interface implemented by the operations of
@@ -259,8 +259,7 @@ interpreter and the bytecode (`noModel` and `agree2` in the totals).
 
 The expected results of the three-way audit are `scripts/expected/exports3.txt`, checked by
 `EXPECTED=scripts/expected/exports3.txt scripts/check_corpus.sh <fe checkout>` (and recorded with
-`BLESS=1`); CI does not run it, as it needs fe-spec next to this repository and a Fe checkout
-with the IR serializer.
+`BLESS=1`); CI does not run it, as it needs a Fe checkout with the IR serializer.
 
 `FeProofs/Targeted/` has contracts whose Fe tests make the calls that reach what generated calls
 and the fixtures do not: the scenarios of fe-spec's code reviews (`targeted_review1.fe` to
@@ -269,8 +268,8 @@ compiler (`targeted_differences.fe`). The audit also covers the IR fixtures of t
 those reviews wrote (`crates/lean-export/tests/fixtures/ir/*.fe`, with `lane_holds.fe`,
 `immutables.fe` and `trust.fe`), with generated calls.
 
-Run it with fe-spec checked out next to this repository and a Fe checkout whose
-`fe-lean-export` has the IR serializer (branch `ir-export` or later):
+Run it with a Fe checkout whose `fe-lean-export` has the IR serializer (branch `ir-export` or
+later):
 
 ```sh
 CARGO_TARGET_DIR=<a target directory> scripts/audit_exports.sh <fe checkout>
@@ -365,7 +364,8 @@ Sonatina IR, the byte checker and the validation of the machine-IR passes
 (`Sonatina/README.md`, `Sonatina/Steps/NOTES.md`). The default `lake build` builds it and
 `FeProofs`. The monad of exported code
 (`Fe.Core`, `Fe.Partial`) and the commands that embed exported text (`Fe.Embed`) are
-fe-spec's (`../fe-spec`), a dependency by path: one library under the root `Fe` per package,
+fe-spec's (`https://github.com/fe-lang/fe-spec`, a dependency by git revision, pinned in `lakefile.toml`
+and `lake-manifest.json`): one library under the root `Fe` per package,
 each naming its modules (`globs`). Lean's search path cannot split a root between two packages,
 so a file that imports both elaborates with `lake lean <file>`, which hands `lean` the location
 of each module, not with `lake env lean`.
@@ -431,6 +431,11 @@ A change that is meant to change an expected file updates it in the same commit:
 with `BLESS=1`, which copies the new output over the expected file, and review `git diff`. To move
 to another Fe commit, change `fe.pin`, update the exported text as in "Exported models", and bless
 the export audit.
+
+fe-spec is required by git revision, like EquiVM. To move to another revision, change `rev` of
+`fe-spec` in `lakefile.toml`, run `lake update fe-spec` (it changes only that package's entry in
+`lake-manifest.json`; check with `git diff lake-manifest.json`), build and audit, and commit both
+files together.
 
 ## Reproducing the bytecode
 
