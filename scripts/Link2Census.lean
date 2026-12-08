@@ -30,7 +30,7 @@ open Lean Fe.IR Fe.Link2 Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
 
 /-- The last component of `repr x`: a constructor's name. -/
 def ctorName {α : Type} [Repr α] (x : α) : String :=
-  let s := ((reprStr x).takeWhile (· != ' ')).toString
+  let s := ((reprStr x).takeWhile (!·.isWhitespace)).toString
   (s.splitOn ".").getLast?.getD s
 
 def baseName : PlaceBase → String
@@ -101,6 +101,69 @@ def needsOf (P : Program) (b : Body) : List String :=
   let extra := (stmts.filter (!s1.contains ·)) ++ (terms.filter (· != "return"))
   let dedup := extra.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
   (if b.blocks.size > 1 then ["blocks"] else []) ++
+    (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
+
+/-- A known constant of a body: a `bool` or an integer. -/
+abbrev Known := Std.HashMap ValueId (Bool ⊕ Int)
+
+/-- The constant an expression is, from the constants known (W1's `const_of`). -/
+def constOf (known : Known) : Fe.IR.Expr → Option (Bool ⊕ Int)
+  | .const (.value (.bool _ v)) | .const (.ref _ _ (some (.bool _ v))) => some (.inl v)
+  | .const (.value (.int _ v)) | .const (.ref _ _ (some (.int _ v))) => some (.inr v.val)
+  | .forward src => known.get? src.value
+  | .unary .not x => match known.get? x.value with
+    | some (.inl c) => some (.inl !c)
+    | _ => none
+  | .binary (.comp op) a b => match known.get? a.value, known.get? b.value with
+    | some (.inr x), some (.inr y) => some (.inl (match op with
+      | .eq => x == y | .notEq => x != y | .lt => x < y | .ltEq => x ≤ y | .gt => x > y | .gtEq => x ≥ y))
+    | some (.inl x), some (.inl y) => match op with
+      | .eq => some (.inl (x == y))
+      | .notEq => some (.inl (x != y))
+      | _ => none
+    | _, _ => none
+  | _ => none
+
+/-- The blocks of `b` reachable when a branch on a known constant takes its one side: W1's `live_blocks`, which
+    approximates N2's folds. -/
+def liveBlocks (b : Body) : List BlockId := Id.run do
+  let mut known : Known := {}
+  for _ in [0:3] do
+    for blk in b.blocks do
+      for st in blk.statements do
+        if let .define r e := st.kind then
+          if let some c := constOf known e then known := known.insert r c
+  let mut seen : List BlockId := []
+  let mut todo := [b.entry]
+  for _ in [0:b.blocks.size + 1] do
+    match todo with
+    | [] => break
+    | x :: rest =>
+      todo := rest
+      if seen.contains x then continue
+      seen := seen ++ [x]
+      let next := match (b.blocks[x]?).map (·.terminator) with
+        | some (.goto t) => [t.block]
+        | some (.branch c t e) => match known.get? c.value with
+          | some (.inl true) => [t.block]
+          | some (.inl false) => [e.block]
+          | _ => [t.block, e.block]
+        | some (.matchEnum _ _ cs d) => cs.toList.map (·.target.block) ++ (d.map (·.block)).toList
+        | some (.yield _ r) => [r.block]
+        | _ => []
+      todo := todo ++ next
+  return seen
+
+/-- `needsOf` over the live blocks. -/
+def liveNeedsOf (P : Program) (b : Body) : List String :=
+  let live := liveBlocks b
+  let blks := (b.blocks.toList.zipIdx.filter fun (_, i) => live.contains i).map (·.1)
+  let s1 := ["forward", "const value", "const ref", "load root", "store root"]
+  let stmts := blks.flatMap fun blk => blk.statements.toList.map (stmtName P)
+  let terms := blks.map (termName ·.terminator)
+  let extra := (stmts.filter (!s1.contains ·)) ++ (terms.filter (· != "return"))
+  let dedup := extra.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
+  (if live.length > 1 then ["blocks"] else []) ++
     (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
 
 /-! ## The first refusal, in the checker's order -/
@@ -238,6 +301,45 @@ def callees (f : HFunc) : List String :=
     | .base (.call g _) => some g
     | _ => none
 
+/-- The functions `f` calls in its blocks reachable when a `br` on an immediate takes its one side. -/
+def liveCallees (f : HFunc) : List String := Id.run do
+  let mut seen : List Nat := []
+  let mut todo := (f.blocks.head?.map (·.id)).toList
+  let mut out : List String := []
+  for _ in [0:f.blocks.length + 1] do
+    match todo with
+    | [] => break
+    | x :: rest =>
+      todo := rest
+      if seen.contains x then continue
+      seen := seen ++ [x]
+      let some blk := f.block? x | continue
+      out := out ++ blk.body.filterMap fun s => match s.inst with
+        | .base (.call g _) => some g
+        | _ => none
+      todo := todo ++ match blk.term with
+        | .base (.jump d) => [d]
+        | .base (.br (.imm _ w) nz z) => [if w != 0 then nz else z]
+        | .base (.br _ nz z) => [nz, z]
+        | .base (.brTable _ d cs) => d.toList ++ cs.map (·.2)
+        | _ => []
+  return out
+
+/-- The functions reachable from `g` by calls in live blocks, `g` first. -/
+def liveReach (M : HModule) (g : String) : List String := Id.run do
+  let mut seen := [g]
+  let mut todo := [g]
+  for _ in [0:M.funcs.length] do
+    match todo with
+    | [] => break
+    | x :: rest =>
+      todo := rest
+      for c in (M.func? x).map liveCallees |>.getD [] do
+        unless seen.contains c do
+          seen := seen ++ [c]
+          todo := todo ++ [c]
+  return seen
+
 /-- The functions reachable from `g` by calls, `g` first. -/
 def reach (M : HModule) (g : String) : List String := Id.run do
   let mut seen := [g]
@@ -276,6 +378,8 @@ structure Counts where
   armsOk : Nat := 0
   armsReachRead : Nat := 0
   armsReachAccepted : Nat := 0
+  armsLiveRead : Nat := 0
+  armsLiveAccepted : Nat := 0
   inits : Nat := 0
   checkAll : Nat := 0
   checkSome : Nat := 0
@@ -325,7 +429,7 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
   let some U := U | return { c with errors := c.errors + 1 }
   let P := linked.program
   let keys : Std.HashMap String Nat := linked.funcKeys.zipIdx.foldl (fun m (k, i) => m.insert k i) {}
-  let plans ← match Read.planOf keys.get? text with
+  let plans ← match Read.planOf P keys.get? text with
     | .ok ps => pure ps
     | .error e => IO.println s!"error\t{path}\trecord: {tab e}"; return { c with errors := c.errors + 1 }
   let jsonPlans := ((Json.parse text).toOption.map fun j => (j.getObjValD "plans").getArr?.toOption.getD #[]).getD #[]
@@ -341,10 +445,16 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
     match r with
     | .error e =>
       let gaps := if e.startsWith "gaps: " then (((e.drop 6).toString.splitOn ", ").foldl
-        (fun acc x => if acc.contains x then acc else acc ++ [x]) []) else [e]
+        (fun acc x => if acc.contains x then acc else acc ++ [x]) [])
+        else if e.startsWith "class " then [((e.splitOn " (").headD e)] else [e]
       for g in gaps do c := { c with unread := c.unread.add g }
       status := status.insert sym (some s!"unread: {gaps.headD e}")
-      IO.println s!"plan\t{path}\t{sym}\t{kind}\tunread\t{tab e}\t-\t\t"
+      let body? := ((((j.getObjValD "origin").getObjValD "body").getObjValAs? String "key").toOption.bind keys.get?).bind
+        fun fid => (P.funcs[fid]?).bind Func.body?
+      let (needs, live) := match body? with
+        | some b => (needsOf P b, liveNeedsOf P b)
+        | none => ([], [])
+      IO.println s!"plan\t{path}\t{sym}\t{kind}\tunread\t{tab e}\t-\t\t{", ".intercalate needs}\t{", ".intercalate live}"
     | .ok r =>
       c := { c with read := c.read + 1, bodyRead := c.bodyRead + (if isBody then 1 else 0) }
       if isBody then
@@ -353,16 +463,16 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
         if ok != why.isNone then
           c := { c with mismatches := c.mismatches + 1 }
           IO.println s!"mismatch\t{path}\t{sym}\t{ok}\t{why}"
-        let needs := match r.func? with
+        let (needs, live) := match r.func? with
           | some fid => match (P.funcs[fid]?).bind Func.body? with
-            | some b => needsOf P b
-            | none => []
-          | none => []
+            | some b => (needsOf P b, liveNeedsOf P b)
+            | none => ([], [])
+          | none => ([], [])
         if ok then c := { c with accepted := c.accepted + 1 }
         else c := { c with refused := c.refused.add (category (why.getD "?")) }
         for n in needs do c := { c with needs := c.needs.add n }
         status := status.insert sym (if ok then none else some (category (why.getD "?")))
-        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}"
+        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}\t{", ".intercalate live}"
       else
         status := status.insert sym none
         IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t-\t\t"
@@ -393,7 +503,17 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
       if cats.length == 1 then c := { c with armOnly := c.armOnly.add (cats.headD "") }
       c := { c with armsReachRead := c.armsReachRead + (if unread.isEmpty then 1 else 0) }
       c := { c with armsReachAccepted := c.armsReachAccepted + (if blocks.isEmpty then 1 else 0) }
-      IO.println s!"arm\t{path}\t{i}\t{arm.name}\t{ok}\t{tab why}\t{fs.length}\t{unread.length}\t{blocks.length - unread.length}\t{tab (", ".intercalate cats)}"
+      let live := (liveReach M w).drop 1
+      let liveBlocked := live.filter fun g => match status.get? g with
+        | some none => false
+        | _ => true
+      let liveUnread := live.filter fun g => match status.get? g with
+        | some (some why) => why.startsWith "unread"
+        | some none => false
+        | none => true
+      c := { c with armsLiveRead := c.armsLiveRead + (if liveUnread.isEmpty then 1 else 0),
+                    armsLiveAccepted := c.armsLiveAccepted + (if liveBlocked.isEmpty then 1 else 0) }
+      IO.println s!"arm\t{path}\t{i}\t{arm.name}\t{ok}\t{tab why}\t{fs.length}\t{unread.length}\t{blocks.length - unread.length}\t{tab (", ".intercalate cats)}\t{",".intercalate live}"
   -- init, and the whole check
   let iok := initOk P M U.initEntry fns
   let iwhy := if iok then "" else (initWhy P M U.initEntry fns).getD "?"
@@ -419,7 +539,7 @@ def main (roots : List String) : IO Unit := do
     for l in c.unread.lines "unread" do IO.println l
     for l in c.refused.lines "refused" do IO.println l
     for l in c.needs.lines "needs" do IO.println l
-    IO.println s!"# arms {c.arms}: B5 accepts {c.armsOk}; reach all read {c.armsReachRead}; reach all accepted {c.armsReachAccepted}"
+    IO.println s!"# arms {c.arms}: B5 accepts {c.armsOk}; reach all read {c.armsReachRead}; reach all accepted {c.armsReachAccepted}; live reach all read {c.armsLiveRead}; live reach all accepted {c.armsLiveAccepted}"
     for l in c.armWhy.lines "arm refused" do IO.println l
     for l in c.armBlock.lines "arm reach blocked" do IO.println l
     for l in c.armOnly.lines "arm reach blocked only" do IO.println l
