@@ -69,15 +69,15 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   for (n, file, counts) in [
       ("FeConstant", path "FeConstant", [27, 0, 11, 0]),
       ("FeScalarStore", path "FeScalarStore", [41, 0, 23, 0]),
-      ("FeERC20", path "FeERC20", [111, 0, 42, 0]),
-      ("Aborter", path "Aborter", [44, 0, 12, 0]),
+      ("FeERC20", path "FeERC20", [111, 0, 43, 0]),
+      ("Aborter", path "Aborter", [45, 0, 12, 0]),
       ("Response", path "Response", [42, 0, 20, 1]),
       ("ZeroOptionC", path "ZeroOptionC", [35, 0, 15, 1]),
       ("StorageOther", path "StorageOther", [0, 0, 1, 0]),
       ("NestedMsgReceiver", placeTest "NestedMsgReceiver", [53, 0, 18, 0]),
       ("Identity", placeTest "Identity", [15, 0, 23, 1]),
-      ("Store", placeTest "Store", [42, 0, 28, 1]),
-      ("WETH9", wethPath, [182, 0, 70, 1]),
+      ("Store", placeTest "Store", [42, 0, 29, 1]),
+      ("WETH9", wethPath, [183, 0, 72, 1]),
       ("FeCodeScalar", placeTest "FeCodeScalar", [31, 0, 25, 0])] do
     let (d, _, h₀) ← loadHead file
     unless listed d == counts do fail s!"{n}: the functions the passes list: {listed d}"

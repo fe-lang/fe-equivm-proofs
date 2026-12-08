@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.SelectExamples
 /-!
 # Kernel instances of `ModOpt.check` in parts (`s4/inline`)
 
-`inline_instance X "sidecar"` reads a sidecar of version 14 (`ModRead.recordOf`, `Select.moduleOfUnoptimized`,
+`inline_instance X "sidecar"` reads a sidecar of version 15 (`ModRead.recordOf`, `Select.moduleOfUnoptimized`,
 `Select.moduleOf`) and proves `X.modopt_check : ModOpt.check X.U X.M X.mo [] [] = true` from declarations the kernel checks one
 at a time, so that it frees its caches between them (`InlineSplit.lean`).  `X.modopt_check` is the module optimizer's
 slice alone (`ModOpt.check`, under the empty symbol tables, which it does not read), not `slice3g_sound`.  The parts:

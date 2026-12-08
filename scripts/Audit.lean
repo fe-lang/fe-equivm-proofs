@@ -64,6 +64,8 @@ import Fe.Sonatina.Stage3.Steps.LoadStore
 import Fe.Sonatina.Stage3.Steps.LsKernel
 import Fe.Sonatina.Stage3.Steps.LsKernelB
 import Fe.Sonatina.Stage3.Steps.TrivPhiKernel
+import Fe.Sonatina.Stage3.Steps.CleanupX
+import Fe.Sonatina.Stage3.Steps.BrCanonX
 import Fe.Sonatina.Stage3.Steps.ScalarCanonKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
@@ -224,7 +226,11 @@ the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvF
 (`Cfg/MergeCheck.lean`, `CfgCleanup`'s merges and bridges): the simulation `Cfg.merge_sim` with its pieces `chain_run`,
 `path_run` and `arrive` and its `FuncSim` `Cfg.merge_funcSim`, at H `Cfg.mergeH_funcSim` (with the laws `mergeLangH` and
 `esLawsHSub`) and the step `Merge.secCheckUpdate_sound`, `Merge.checkUpdate_sound` and
-`Merge.checkUpdate_globalsRead`; the cut after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
+`Merge.checkUpdate_globalsRead`; the block cleanup of the module optimizer (`CleanupX`: trivial phis aliased, dead phis and
+statements removed, branches to one block collapsed, then `Merge`: `CleanupX.hopsAB_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
+`checkUpdate_sound`); `branch_canonicalize` in general (`BrCanonX`: the normal form of a condition `normCond_spec`, the replaced
+terminators `TermEq.termSim`, `TermEq.termSimV`, `BrCanonX.termOk_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
+`checkUpdate_sound`); the cut after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
 `Cfg.trim_funcSimAt` and `Cfg.neverRet_module`, and the step `Trim.secCheckUpdate_sound`,
 `Trim.checkUpdate_sound` and `Trim.checkUpdate_globalsRead`; the composition of two checkers through an inferred
 function (`Cfg/Compose.lean`), `FuncSim.trans_eqWith` and `checkVia_funcSim`, and dead code with block removal built on
@@ -250,9 +256,12 @@ check (`Cfg.AdceH`, with the symbols it may remove a `sym_addr` of): its pieces 
 `adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
 `checkUpdate_globalsRead`; `s3/adce2`: the EVM reads it removes, `run_read`, `evmH_read`, `evmH_mload`, `evmH_keccak`,
 `dead_evm` and `dead_keccakWords`; `s3/adcex`: the `gep` with variable indices, `gepPath_run`, `dead_gep`, and the dead
-constant references `dead_constRef`, `dead_constProj`, `dead_constIndex`), and the check that also removes dead `alloca`s and `evm_malloc`s through the block injection with the input's heap
+constant references `dead_constRef`, `dead_constProj`, `dead_constIndex`; E1: the statements before `obj_lower`, `dead_objProj`,
+`dead_objIndex`, `dead_objLoad`, `dead_enumMake`, `dead_enumTag`, `dead_enumIsVariant`, `dead_enumExtract`, `dead_enumProj`,
+`dead_enumAssertRef`, `dead_enumGetTag`, `dead_bswap`, `dead_aggMake` (of a type of values too)), and the check that also removes
+dead `alloca`s, `evm_malloc`s and `obj.alloc`s through the block injection with the input's heap
 counter at least the output's (`Cfg.hstep_rel_le`, `Cfg.fundInjLeSub`, `s3/adcex`; `Cfg.AdceAlloc`): `checkFunc_spec`, `alloca_run`,
-`malloc_run`, `alloc_run`, `drops_run`, `body_sim`, `alloc_sim`, `checkFunc_sound`, the two
+`malloc_run`, `objAlloc_run`, `alloc_run`, `drops_run`, `body_sim`, `alloc_sim`, `checkFunc_sound`, the two
 compositions `FuncSim.trans_eq_inj` and `FuncSim.trans_inj_eq`, `Via.checkFunc_sound`, and the step
 `AdceAlloc.secCheckUpdate_sound`, `AdceAlloc.checkUpdate_sound` and `AdceAlloc.checkUpdate_globalsRead`; `s3/adce3`: the
 collapse of a branch whose targets reach one block (`Cfg.Collapse`: `checkFunc_spec`, `body_frame`, `body_get`, `local_scalar`,
@@ -628,9 +637,16 @@ open Lean
           ``Fe.Sonatina.Cfg.AdceH.gepPath_run, ``Fe.Sonatina.Cfg.AdceH.dead_gep,
           ``Fe.Sonatina.Cfg.AdceH.dead_constRef, ``Fe.Sonatina.Cfg.AdceH.dead_constProj,
           ``Fe.Sonatina.Cfg.AdceH.dead_constIndex,
+          ``Fe.Sonatina.Cfg.AdceH.dead_objProj, ``Fe.Sonatina.Cfg.AdceH.dead_objIndex,
+          ``Fe.Sonatina.Cfg.AdceH.dead_objLoad, ``Fe.Sonatina.Cfg.AdceH.dead_enumMake,
+          ``Fe.Sonatina.Cfg.AdceH.dead_enumTag, ``Fe.Sonatina.Cfg.AdceH.dead_enumIsVariant,
+          ``Fe.Sonatina.Cfg.AdceH.dead_enumExtract, ``Fe.Sonatina.Cfg.AdceH.dead_enumProj,
+          ``Fe.Sonatina.Cfg.AdceH.dead_enumAssertRef, ``Fe.Sonatina.Cfg.AdceH.dead_enumGetTag,
+          ``Fe.Sonatina.Cfg.AdceH.dead_bswap, ``Fe.Sonatina.Cfg.AdceH.dead_aggMake,
           ``Fe.Sonatina.Cfg.hstep_rel_le, ``Fe.Sonatina.Cfg.fundInjLeSub,
           ``Fe.Sonatina.Cfg.AdceAlloc.checkFunc_spec, ``Fe.Sonatina.Cfg.AdceAlloc.alloca_run,
           ``Fe.Sonatina.Cfg.AdceAlloc.malloc_run, ``Fe.Sonatina.Cfg.AdceAlloc.alloc_run,
+          ``Fe.Sonatina.Cfg.AdceAlloc.objAlloc_run,
           ``Fe.Sonatina.Cfg.AdceAlloc.drops_run, ``Fe.Sonatina.Cfg.AdceAlloc.body_sim,
           ``Fe.Sonatina.Cfg.AdceAlloc.alloc_sim, ``Fe.Sonatina.Cfg.AdceAlloc.checkFunc_sound,
           ``Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_eq_inj,
@@ -739,6 +755,17 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.TrivPhi.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.hopsAB_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.TermEq.termSim,
+          ``Fe.Sonatina.Stage3.Place.TermEq.termSimV,
+          ``Fe.Sonatina.Stage3.Place.BrCanonX.normCond_spec,
+          ``Fe.Sonatina.Stage3.Place.BrCanonX.termOk_sound,
+          ``Fe.Sonatina.Stage3.Place.BrCanonX.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.BrCanonX.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.BrCanonX.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkAdce_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkCfgCleanup_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkPostCfgCleanup_sound,

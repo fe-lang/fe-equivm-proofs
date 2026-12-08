@@ -9,7 +9,7 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 
 `lake lean scripts/HopCount.lean -- --run scripts/HopCount.lean MODE …`
 
-Mode `sidecars ROOT…`: for each sidecar (`*.sidecar.json`, version 14) under each `ROOT`, the record of the module optimizer
+Mode `sidecars ROOT…`: for each sidecar (`*.sidecar.json`, version 15) under each `ROOT`, the record of the module optimizer
 (`ModRead.recordOf`) and the objects after each pass (from the object `ir` denotes back, as `scripts/ModPassTable.lean`); for each
 pass `jump_thread` or `loop_rotate`, each function step of either section against the function of its name in the section of the
 object after the step: one line `step<TAB>path<TAB>pass<TAB>app<TAB>section:func<TAB>v1<TAB>imm<TAB>hPre<TAB>reason` (as below),

@@ -25,11 +25,11 @@ export TMPDIR=$LAND_TMP
 : "${LAND_CHAIN:=chain}"
 : "${LAND_BRANCH_PREFIX:=land}"
 
-# The corpus: v22 (sidecar version 14) at -O1 and -Os and with the verified profile (`-O1 --verified`, `-Os --verified`:
+# The corpus: v23 (sidecar version 15) at -O1 and -Os and with the verified profile (`-O1 --verified`, `-Os --verified`:
 # feproofs/O1v, feproofs/Osv, top265v), and the 265 top sidecars of each of top265 and top265v, which PassTable runs in six
 # parts each (hard-linked copies in $LAND_SPLITS, named dir__name, the parts of roots21's split).
-: "${LAND_CORPUS:=$PIPE/corpus-v22}"
-: "${LAND_SPLITS:=$PIPE/s4/modsteps/roots22}"
+: "${LAND_CORPUS:=$PIPE/corpus-v23}"
+: "${LAND_SPLITS:=$PIPE/s4/cutover/roots23}"
 # At most this many parallel corpus streams (lindog ran out of memory when a table ran beside a build).
 : "${LAND_STREAMS:=8}"
 # PassTable parts, NAME:DIRECTORY.  Their `.out` files are the table.

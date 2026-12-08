@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.SelectExamples
 /-!
 # WETH9 at `-O1`: the module `ir`
 
-The module `ir` of the corpus v21 sidecar of `Slice1Fixture.lean` and the entries of its object declaration
+The module `ir` of the corpus v23 sidecar of `Slice1Fixture.lean` and the entries of its object declaration
 (`select_fixture`).  At `-O1` it is the module Sonatina's module optimizer produced, not `ir_unoptimized`.
 -/
 

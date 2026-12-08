@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 # Tests of S13 (`s3/slice2/PLAN.md` §6 step 5)
 
 At the interpreter: `S13.check` on the real record of FeConstant, FeScalarStore, FeERC20 and Aborter as
-corpus v21 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 13), both
+corpus v23 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 15), both
 sections, accepts, and so does `Pre.check` on the record of the four passes before the split (no
 step, and the object before `fold_fresh` is the one before the split); mutants made by editing the
 objects the reader builds from the record (the record's `lowered` functions, or the functions of
@@ -516,14 +516,14 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
 
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
-  -- version 14 only (the reader's own check: the sidecar readers reject 13 too, below), and the record
+  -- version 15 only (the reader's own check: the sidecar readers reject 14 too, below), and the record
   -- must be there
-  for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13] do
+  for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] do
     errorsWith s!"version {v}" s!"sidecar version {v}: no record"
-      (objectsOf (text.replace "\"version\": 14" s!"\"version\": {v}"))
+      (objectsOf (text.replace "\"version\": 15" s!"\"version\": {v}"))
   errors "no record" (objectsOf (text.replace "\"pre_machine_steps\"" "\"pre_machine_steps_\""))
   let .ok (pre, S') := preOf text "runtime" | fail "FeConstant: no record"
-  unless pre.beforeFold.length == 52 && pre.changed.map (·.length) == [0, 0, 0, 0, 5] do
+  unless pre.beforeFold.length == 53 && pre.changed.map (·.length) == [0, 0, 0, 0, 5] do
     fail s!"FeConstant runtime: {pre.beforeFold.length} before fold_fresh, {pre.changed.map (·.length)} changed"
   unless (pre.before S').isOk do fail "FeConstant runtime: the record does not fit the section"
   errorsWith "a record of four passes" "the record has 4 passes, not 5"
@@ -959,17 +959,18 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
   let src (f : String → String) := obj (editLowering "init" "source_ir" (modStr f) json)
   let mach (f : String → String) := side (editLowering "init" "machine_ir" (modStr f) json)
   unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
-  -- version 13 (no `profile`, no `module_steps`) is not read by either reader, nor are 6, 7, 8, 9, 10, 11, 12 and 15
-  for v in [6, 7, 8, 9, 10, 11, 12, 13, 15] do
-    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 14]"
+  -- version 14 (`profile.passes` with `storage_forwarding`) is not read by either reader, nor are 6, 7, 8, 9, 10, 11,
+  -- 12, 13 and 16
+  for v in [6, 7, 8, 9, 10, 11, 12, 13, 14, 16] do
+    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 15]"
       (obj (json.setObjVal! "version" (toJson v)))
-    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 14]"
+    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 15]"
       (side (json.setObjVal! "version" (toJson v)))
-  -- the placement record is read from version 14 only: both sections of this file's version 14 read,
-  -- and no other version does, version 13 (the one before) among them
+  -- the placement record is read from version 15 only: both sections of this file's version 15 read,
+  -- and no other version does, version 14 (the one before) among them
   for sec in ["init", "runtime"] do
     unless (placementOf text sec).isOk do fail s!"FeConstant: the placement record of {sec}"
-    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15] do
+    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16] do
       errorsWith s!"placementOf, version {v}, {sec}" s!"sidecar version {v} has no placement record"
         (placementOf (json.setObjVal! "version" (toJson v)).compress sec)
   let func := "\nfunc "
@@ -1167,9 +1168,9 @@ among them the outputs between the rewrite and the cleanup, are not read. -/
   let kept (l : List RawSnap) := l.map fun s => (s.name, s.text, s.insts)
   let startSnaps := Json.arr (((record.getObjValD "lowered").getArr?.toOption.getD #[]).map fun f =>
     loweredSnap record ((f.getObjValAs? String "func").toOption.getD ""))
-  unless kept pre.mem.lowered == snapsOf startSnaps && pre.mem.lowered.length == 52 do
+  unless kept pre.mem.lowered == snapsOf startSnaps && pre.mem.lowered.length == 53 do
     fail "FeConstant runtime: the kept snapshots of the functions the memory legalization starts from"
-  unless kept pre.early.lowered == snapsOf (record.getObjValD "lowered") && pre.early.lowered.length == 52 do
+  unless kept pre.early.lowered == snapsOf (record.getObjValD "lowered") && pre.early.lowered.length == 53 do
     fail "FeConstant runtime: the kept `lowered` snapshots"
   unless kept pre.mem.legalizeEdgeSplit == (stepsOf 0).flatMap (·.2) &&
       kept pre.mem.memLegalize == (stepsOf 1).flatMap (·.2) &&
@@ -1667,12 +1668,12 @@ lists every function. -/
   let .ok pre := readPre id | fail "FeConstant: not read"
   -- the record, as it is
   unless pre.early.passes.map (·.kind) == passKinds.take plFold do fail "the early passes"
-  unless pre.early.lowered.length == 52 && pre.early.startDecls.startsWith "target = " do fail "the early lowered"
+  unless pre.early.lowered.length == 53 && pre.early.startDecls.startsWith "target = " do fail "the early lowered"
   unless pre.early.passes.all (fun p => !p.behavior.isSome || behaviorKinds.contains p.kind) do
     fail "func_behavior is there only for the kinds that read it"
   let some cfg := pre.early.passes[startPass]? | fail "no pass"
   unless cfg.kind == "evm_legalize_cfg_cleanup" && cfg.steps.map (fun (k, fs) => (k, fs.length)) ==
-      [("evm_legalize_cfg_cleanup", 52)] && (cfg.behavior.map (·.length)) == some 52 do
+      [("evm_legalize_cfg_cleanup", 53)] && (cfg.behavior.map (·.length)) == some 53 do
     fail "evm_legalize_cfg_cleanup lists every function and has the effects of every function"
   unless (pre.early.passes.filter (·.kind ∈ earlyNoStep)).all (·.steps.isEmpty) do fail "a prune has a step"
   -- composed, the early passes give the texts the memory legalization starts from
@@ -1714,7 +1715,7 @@ lists every function. -/
   let behavior (f : Array Json → Array Json) : Json → Json :=
     editEarly startPass (modObj "func_behavior" fun | .arr rs => .arr (f rs) | x => x)
   errorsWith "a function without effects" "the func_behavior of the pass evm_legalize_cfg_cleanup does not name the functions"
-    (read (behavior (·.extract 1 52)))
+    (read (behavior (·.extract 1 53)))
   errorsWith "effects of an unknown function" "the func_behavior of the pass evm_legalize_cfg_cleanup does not name the functions"
     (read (behavior fun rs => rs ++ #[(rs[0]!.setObjVal! "func" (.str "ghost"))]))
   errorsWith "effects of a function twice" "evm_legalize_cfg_cleanup func_behavior: a function twice"
@@ -1768,7 +1769,7 @@ lists every function. -/
     editEarly i (modObj "func_behavior" fun | .arr rs => .arr (rs.push (rs[0]!.setObjVal! "func" (.str "other"))) | x => x)
   let addOther := fun j => addEffects (plEdgeSplit + 2) (addEffects (plAdce + 2) (addEffects startPass (editEarly 0 (modObj "added" fun _ => .arr #[other]) j)))
   match readPre addOther with
-  | .ok p => unless p.mem.lowered.length == 53 && p.mem.lowered.getLast?.map (·.name) == some "other" &&
+  | .ok p => unless p.mem.lowered.length == 54 && p.mem.lowered.getLast?.map (·.name) == some "other" &&
         p.early.passes.head?.map (·.added.map (·.name)) == some ["other"] do fail "a function added: the record"
   | .error e => fail s!"a function added: not read: {e}"
   errorsWith "a function added that the section lacks" "other: an unchanged function differs from the section's" (read addOther)
