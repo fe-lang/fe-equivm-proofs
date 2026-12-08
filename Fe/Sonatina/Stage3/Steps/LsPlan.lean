@@ -5,7 +5,8 @@ import Fe.Sonatina.Stage3.Steps.ImmFold
 /-!
 # The functions between the hops of `load_store` (untrusted), and the write-only roots (`s3/loops`)
 
-`load_store`'s checker is four hops from the input `f` to the output `f'` (`LoadStore.checkFunc`):
+`load_store`'s checker (`LoadStore.checkFunc`) has four hops for memory, from the input `f` to the output `f'` (and others for
+`memzero`s and storage, between them):
 
 1. `f₁ = mapFunc L f`: the uses of each forwarded load replaced by the value `fwdOf` finds for it (`MemAvail`, `MemAvailHint`);
 2. `f₂`: `f₁` without those loads (`AdceH.checkFunc`);
