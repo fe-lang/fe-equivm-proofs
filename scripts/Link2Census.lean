@@ -11,13 +11,16 @@ checker, tab separated:
 
 - `plan` path, symbol, origin (`body`, or the entry function's kind), `read` or `unread`, the classes the plan names
   (or, unread, why), `checkFn`'s verdict for a body plan that reads (`true`, `false`, `-` otherwise), the first reason
-  `checkFn` refuses (`whyFn`, the checker's own order), what the body needs beyond slice S1 (`needsOf`);
+  `checkFn` refuses (`whyFn`, the checker's own order), what the body needs beyond slice S1 (`needsOf`), in its live
+  blocks (`liveNeedsOf`), and there less the folds (`liveNeedsAfter`, a read body plan);
 - `arm` path, arm index, name, `true`/`false` (B5, `recvOk`, the arm covered), the first reason, then the functions
   the arm's ABI function reaches by calls in U: how many, how many unread, how many read and refused, and the
   categories of what blocks them (gap kinds, refusal categories);
 - `init` path, `true`/`false` (B1, B2, `initOk`), the first reason;
 - `check` path, `Link2.check` with no arm left out, and with the arms B5 refuses left out (`true`/`false`);
 - `mismatch` path, symbol: `whyFn` and `checkFn` disagree (a consistency check of this script's mirror; none expected);
+- `fold` path, symbol, the first refusal before tip T4c1 (the plan read in N2's numbering, `stmtOk` without folds) where
+  that refusal is a fold's (`foldWhy`), and the first refusal now (`accepted` if none);
 - `error` path, why the files do not read.
 
 Per `ROOT`, the counts follow (`#` lines), each tally largest first.  `whyFn`, `recvWhy` and `initWhy` mirror
@@ -166,6 +169,25 @@ def liveNeedsOf (P : Program) (b : Body) : List String :=
   (if live.length > 1 then ["blocks"] else []) ++
     (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
 
+/-- `liveNeedsOf` less the folds: a `define` the plan carries by no instruction with its value held as an immediate or
+    nowhere (what a fold needs; the evaluator decides), other than a builtin's call (whose code U may carry in a
+    terminator). -/
+def liveNeedsAfter (P : Program) (b : Body) (r : FnRec) : List String :=
+  let live := liveBlocks b
+  let blks := (b.blocks.toList.zipIdx.filter fun (_, i) => live.contains i).map (·.1)
+  let s1 := ["forward", "const value", "const ref", "load root", "store root"]
+  let fold := fun (st : Statement) => match st.kind, r.stmts.lookup st.id with
+    | .define v _, some [⟨_, a, z⟩] => a == z && !(stmtName P st).startsWith "call builtin" && match r.val v with
+      | some (.imm ..) | none => true
+      | _ => false
+    | _, _ => false
+  let stmts := blks.flatMap fun blk => (blk.statements.toList.filter (!fold ·)).map (stmtName P)
+  let terms := blks.map (termName ·.terminator)
+  let extra := (stmts.filter (!s1.contains ·)) ++ (terms.filter (· != "return"))
+  let dedup := extra.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
+  (if live.length > 1 then ["blocks"] else []) ++
+    (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
+
 /-! ## The first refusal, in the checker's order -/
 
 /-- `segsOf`'s refusal. -/
@@ -184,17 +206,46 @@ def segsWhy (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat 
     | some _ => some "ranges: a statement over several ranges"
     | none => some "ranges: a statement the plan omits"
 
+/-- `stmtOk`, or, if `folds` is false, `stmtOk` before tip T4c1: without the fold kind. -/
+def stmtOkT (folds : Bool) (P : Program) (b : Body) (r : FnRec) (dN : List ValueId) (dU : List Nat) (st : Statement)
+    (seg : List HStmt) : Option (List ValueId × List Nat) :=
+  if folds then stmtOk P b r dN dU st seg
+  else match st.kind with
+    | .define _ (.load ..) | .store .. | .define _ (.forward _) | .define _ (.const _) => stmtOk P b r dN dU st seg
+    | _ => none
+
 /-- `segsOk`'s refusal: the first statement no template takes. -/
-def segsOkWhy (P : Program) (b : Body) (r : FnRec) : List ValueId → List Nat → List (Statement × List HStmt) →
-    Option String
+def segsOkWhy (folds : Bool) (P : Program) (b : Body) (r : FnRec) : List ValueId → List Nat →
+    List (Statement × List HStmt) → Option String
   | _, _, [] => none
   | dN, dU, (st, seg) :: rest =>
-    match stmtOk P b r dN dU st seg with
-    | some p => segsOkWhy P b r p.1 p.2 rest
+    match stmtOkT folds P b r dN dU st seg with
+    | some p => segsOkWhy folds P b r p.1 p.2 rest
     | none => some s!"statement: {stmtName P st} ({seg.length} instructions)"
 
-/-- `shapeOf`'s first refusal, `none` when it accepts. -/
-def whyFn (P : Program) (U : HModule) (r : FnRec) : Option String := do
+/-- The statement of the entry block at which `segsOf` or `segsOk` refuses first (with `stmtOkT folds`). -/
+def whereFn (folds : Bool) (P : Program) (U : HModule) (r : FnRec) : Option Nat := do
+  let f ← U.func? r.symbol
+  let body ← (P.funcs[← r.func?]?).bind Func.body?
+  let bUid ← jump? (← f.blocks.head?).term
+  let bU ← f.block? bUid
+  let blkN ← body.blocks[body.entry]?
+  let rec ranges : List Statement → Nat → Option Nat
+    | [], _ => none
+    | st :: sts, pos => match r.stmts.lookup st.id with
+      | some [⟨b', a, z⟩] => if b' = bUid ∧ a = pos ∧ pos ≤ z ∧ z ≤ pos + 1 then ranges sts z else some st.id
+      | _ => some st.id
+  let rec stmts : List ValueId → List Nat → List (Statement × List HStmt) → Option Nat
+    | _, _, [] => none
+    | dN, dU, (st, seg) :: rest => match stmtOkT folds P body r dN dU st seg with
+      | some p => stmts p.1 p.2 rest
+      | none => some st.id
+  match segsOf r bUid bU.body blkN.statements.toList 0 with
+  | none => ranges blkN.statements.toList 0
+  | some segs => stmts (inputTargets body) (f.params.map (·.1)) segs
+
+/-- `shapeOf`'s first refusal, `none` when it accepts; with `stmtOkT folds`. -/
+def whyFnT (folds : Bool) (P : Program) (U : HModule) (r : FnRec) : Option String := do
   let some f := U.func? r.symbol | return "no U function"
   let some fid := r.func? | return "synthetic"
   let some func := P.funcs[fid]? | return "no function"
@@ -205,8 +256,10 @@ def whyFn (P : Program) (U : HModule) (r : FnRec) : Option String := do
   let some blkN := body.blocks[body.entry]? | return "no entry block"
   let some segs := segsOf r bUid bU.body blkN.statements.toList 0 |
     return (segsWhy r bUid bU.body blkN.statements.toList 0).getD "ranges"
+  if !folds && (segsOkWhy folds P body r (inputTargets body) (f.params.map (·.1)) segs).isSome then
+    return (segsOkWhy folds P body r (inputTargets body) (f.params.map (·.1)) segs).getD "statement"
   let some d := segsOk P body r (inputTargets body) (f.params.map (·.1)) segs |
-    return (segsOkWhy P body r (inputTargets body) (f.params.map (·.1)) segs).getD "statement"
+    return (segsOkWhy folds P body r (inputTargets body) (f.params.map (·.1)) segs).getD "statement"
   if entryOk P body r f.params = false then return "entry"
   if pro.phis ≠ [] then return "prologue: phis"
   if pro.body.isEmpty = false then return "prologue: instructions"
@@ -217,6 +270,9 @@ def whyFn (P : Program) (U : HModule) (r : FnRec) : Option String := do
   if bU.phis ≠ [] then return "block phis"
   if termOk P body r d.1 blkN.terminator bU.term = false then return s!"terminator: {termName blkN.terminator}"
   none
+
+/-- `shapeOf`'s first refusal, `none` when it accepts. -/
+def whyFn (P : Program) (U : HModule) (r : FnRec) : Option String := whyFnT true P U r
 
 /-- The category of a refusal: its text up to the first parenthesis. -/
 def category (s : String) : String := ((s.splitOn " (").headD s).trimAscii.toString
@@ -380,6 +436,15 @@ structure Counts where
   /-- Body plans read that have a located gap, and those of them that have a class gap too. -/
   readLocated : Nat := 0
   readLocatedClass : Nat := 0
+  /-- Before tip T4c1 (the plans in N2's numbering, no fold kind): body plans read, accepted. -/
+  readBefore : Nat := 0
+  acceptedBefore : Nat := 0
+  /-- Body plans whose first refusal before tip T4c1 is a fold's, by what it is now. -/
+  foldNow : Tally := {}
+  foldBefore : Tally := {}
+  /-- Body plans whose N2 is not N0: renamed, and refused by the renaming. -/
+  renamed : Nat := 0
+  renameWhy : Tally := {}
 
 /-- The classes a plan names (`Class` constructors, the unsupported ones by kind). -/
 def classesOf (p : Json) : List String :=
@@ -420,9 +485,18 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
   let P := linked.program
   let M := U.module
   let keys : Std.HashMap String Nat := linked.funcKeys.zipIdx.foldl (fun m (k, i) => m.insert k i) {}
-  let plans ← match Read.planOf P keys.get? M text with
+  let tkeys : Std.HashMap String Nat := linked.typeKeys.zipIdx.foldl (fun m (k, i) => m.insert k i) {}
+  let resolve := Link.resolve tkeys keys
+  let plans ← match Read.planOf P keys.get? resolve M text with
     | .ok ps => pure ps
     | .error e => IO.println s!"error\t{path}\trecord: {tab e}"; return { c with errors := c.errors + 1 }
+  let before := (Read.planOf P keys.get? resolve M text (hints := false)).toOption.getD []
+  -- The record's bodies by key, and per body plan the N0 statements its N2 folded or dropped.
+  let bodies : Std.HashMap String Json := (((Json.parse text).toOption.bind fun j =>
+    ((j.getObjValD "bodies").getArr?.toOption)).getD #[]).foldl (fun m b =>
+      match b.getObjValAs? String "key" with
+      | .ok k => m.insert k b
+      | .error _ => m) {}
   let jsonPlans := ((Json.parse text).toOption.map fun j => (j.getObjValD "plans").getArr?.toOption.getD #[]).getD #[]
   let fns := plans.filterMap (·.2.toOption)
   -- per plan
@@ -463,19 +537,60 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
         if ok != why.isNone then
           c := { c with mismatches := c.mismatches + 1 }
           IO.println s!"mismatch\t{path}\t{sym}\t{ok}\t{why}"
-        let (needs, live) := match r.func? with
+        let (needs, live, after) := match r.func? with
           | some fid => match (P.funcs[fid]?).bind Func.body? with
-            | some b => (needsOf P b, liveNeedsOf P b)
-            | none => ([], [])
-          | none => ([], [])
+            | some b => (needsOf P b, liveNeedsOf P b, liveNeedsAfter P b r)
+            | none => ([], [], [])
+          | none => ([], [], [])
         if ok then c := { c with accepted := c.accepted + 1 }
         else c := { c with refused := c.refused.add (category (why.getD "?")) }
         for n in needs do c := { c with needs := c.needs.add n }
         status := status.insert sym (if ok then none else some (category (why.getD "?")))
-        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}\t{", ".intercalate live}"
+        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}\t{", ".intercalate live}\t{", ".intercalate after}"
       else
         status := status.insert sym none
         IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t-\t\t"
+  -- before tip T4c1 and now, per body plan
+  for (((sym, r0), (_, r1)), j) in (before.zip plans).zip jsonPlans.toList do
+    let .ok key := ((j.getObjValD "origin").getObjValD "body").getObjValAs? String "key" | continue
+    let some fid := keys[key]? | continue
+    let some b0 := (P.funcs[fid]?).bind Func.body? | continue
+    let nowWhy := match r1 with
+      | .error e => s!"unread: {e}"
+      | .ok r => (whyFn P M r).getD "accepted"
+    let now := category nowWhy
+    let n2 := (bodies[key]?).map (Read.n2Body resolve ·)
+    let differs := match n2 with
+      | some (.ok n) => n.body.blocks != b0.blocks
+      | _ => false
+    if differs then
+      c := { c with renamed := c.renamed + 1 }
+      if let .error e := r1 then if e.startsWith "N2" then c := { c with renameWhy := c.renameWhy.add (category e) }
+    let .ok r0 := r0 | continue
+    c := { c with readBefore := c.readBefore + 1 }
+    let why0 := whyFnT false P M r0
+    if why0.isNone then c := { c with acceptedBefore := c.acceptedBefore + 1 }
+    -- A fold's refusal: at an N0 statement N2 folded or dropped, or a range refusal after one.
+    let some (.ok n) := n2 | continue
+    unless differs do continue
+    let some why0 := why0 | continue
+    let some s := whereFn false P M r0 | continue
+    let some al := (Read.align P b0 n.body n.corr).toOption | continue
+    let entry := ((al.stmts.lookup b0.entry).getD [])
+    let gone := entry.filterMap fun (s0, s2?) =>
+      match s2? with
+      | none => some s0
+      | some s2 => match ((b0.blocks[b0.entry]?).bind fun bl => bl.statements.toList.find? (·.id == s0)),
+          ((n.body.blocks[b0.entry]?).bind fun bl => bl.statements.toList.find? (·.id == s2)) with
+        | some a, some z => match a.kind, z.kind with
+          | .define _ e, .define _ (.const _) => if e matches .const _ then none else some s0
+          | _, _ => none
+        | _, _ => none
+    let upTo := (entry.map (·.1)).takeWhile (· != s) ++ [s]
+    let isFold := (why0.startsWith "statement" && gone.contains s) || (why0.startsWith "ranges" && upTo.any gone.contains)
+    if isFold then
+      c := { c with foldBefore := c.foldBefore.add (category why0), foldNow := c.foldNow.add now }
+      IO.println s!"fold\t{path}\t{sym}\t{tab why0}\t{tab nowWhy}"
   -- per arm
   let abis := armAbis P M U.runtimeEntry
   let mut refusedArms : List Nat := []
@@ -536,6 +651,11 @@ def main (roots : List String) : IO Unit := do
       c ← contract p c
     IO.println s!"# {root}: {c.contracts} contracts, {c.errors} not read"
     IO.println s!"# plans {c.plans} (bodies {c.bodyPlans}); read {c.read} (bodies {c.bodyRead}); checkFn accepts {c.accepted}; mismatches {c.mismatches}"
+    IO.println s!"# before tip T4c1: body plans read {c.readBefore}, accepted {c.acceptedBefore}; N2 not N0 {c.renamed}"
+    for l in c.renameWhy.lines "renaming refused" do IO.println l
+    IO.println s!"# first refusal a fold's before tip T4c1: {c.foldNow.fold (fun n _ k => n + k) 0}"
+    for l in c.foldBefore.lines "fold: before" do IO.println l
+    for l in c.foldNow.lines "fold: now" do IO.println l
     IO.println s!"# located-only body plans {c.locatedOnly}: all located gaps dead {c.locatedDead}"
     for l in c.locatedLive.lines "located-only live" do IO.println l
     IO.println s!"# body plans read with a located gap {c.readLocated} (with a class gap too {c.readLocatedClass})"

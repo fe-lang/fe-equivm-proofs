@@ -1,4 +1,4 @@
-import Fe.Sonatina.Link2.SpecSteps
+import Fe.Sonatina.Link2.FoldSound
 
 /-!
 # The templates of slice S1 and their soundness (`s4/link2/POC-PLAN.md` §3.4 A1–A6, tip T2b)
@@ -13,6 +13,8 @@ and the U values bound before and after it):
 - A3 `define v = forward src`: no instruction, `v` held where `src` is;
 - A4 `define v = const ()` (unit, an empty tuple or struct): no instruction, `v` held nowhere;
 - A5 `define v = const c`, an integer or `bool` the compiler evaluated: no instruction, `v` held as an immediate;
+- a fold, `define v = e` of any other expression: no instruction, `v` held as an immediate (or nowhere, erased) of the
+  value the evaluator computes for `e` (`Fold.foldP`) from the values U holds as immediates (`known`);
 - A6 `return` / `return v` against U's `return` / `return ρ(v)` (`termOk`).
 
 A7, the entry, is `Link2/FuncSim.lean`'s (`enter`).
@@ -104,8 +106,8 @@ def loadOk (P : Program) (b : Body) (r : FnRec) (dN : List ValueId) (dU : List N
     List HStmt → Option (List ValueId × List Nat)
   | [⟨[(x, .int bits)], .base (.evm .sload [.var p])⟩] =>
     match place.base, int256? P place.ty, valClass P b v with
-    | .root k, some _, some (.word wbits _) =>
-      if bits = 256 ∧ wbits = 256 ∧ place.path.isEmpty = true ∧ v < b.values.size ∧ x ∉ dU ∧
+    | .root k, some sg, some (.word wbits sg') =>
+      if bits = 256 ∧ wbits = 256 ∧ sg' = sg ∧ place.path.isEmpty = true ∧ v < b.values.size ∧ x ∉ dU ∧
           valIs r v (some (.var x)) = true ∧ storageRoot P b r k = some p then
         some (v :: dN, x :: dU)
       else none
@@ -158,8 +160,9 @@ def constRel (P : Program) (b : Body) (r : FnRec) (v : ValueId) : ConstValue →
   | .tuple _ elems | .struct _ elems => elems.isEmpty && valClass P b v == some .erased && valIs r v none
   | .int ty n =>
     match intTy? P ty, valClass P b v with
-    | some t, some (.word bits _) =>
-      t.fits n.val && bits == t.bits && valIs r v (some (.imm t.bits (t.pattern n.val)))
+    | some t, some (.word bits sg) =>
+      t.fits n.val && bits == t.bits && sg == t.signed && bits != 1 &&
+        valIs r v (some (.imm t.bits (t.pattern n.val)))
     | _, _ => false
   | .bool _ c =>
     match valClass P b v with
@@ -174,8 +177,34 @@ def constOk (P : Program) (b : Body) (r : FnRec) (dN : List ValueId) (dU : List 
   | some cv => if v < b.values.size ∧ constRel P b r v cv = true then some (v :: dN, dU) else none
   | none => none
 
-/-- A1–A5: the statement `st` against the U instructions `seg` that carry it, with the N values `dN` defined and the
-    U values `dU` bound before it: those after it, if a template accepts the pair. -/
+/-- The value of the defined N value `u` of a word class that U holds as an immediate: the spec value of that class with
+    that bit pattern (`wordValue`). -/
+def known (P : Program) (b : Body) (r : FnRec) (dN : List ValueId) (u : ValueId) : Option Value :=
+  if u ∈ dN then
+    match valClass P b u, r.val u with
+    | some (.word bits sg), some (.imm _ x) => if 0 < bits then some (wordValue bits sg x) else none
+    | _, _ => none
+  else none
+
+/-- U holds the spec value `x` of class `c`, `v`'s, as the plan says: nowhere for an erased value, else as an immediate,
+    an integer's bit pattern (a value of its type, of more than one bit) or a `bool`'s `0` or `1` at `i1`. -/
+def heldAs (r : FnRec) (v : ValueId) : Class → Value → Bool
+  | .erased, _ => valIs r v none
+  | .word bits sg, .int n =>
+    bits != 1 && (Sem.IntTy.mk bits sg).fits n && valIs r v (some (.imm bits ((Sem.IntTy.mk bits sg).pattern n)))
+  | .word bits _, .bool c => bits == 1 && valIs r v (some (.imm 1 (if c then 1 else 0)))
+  | _, _ => false
+
+/-- A fold: `define v = e`, carried by nothing, whose value the evaluator computes (`Fold.foldP`) from the values U holds
+    as immediates (`known`), held as the plan says (`heldAs`). -/
+def foldOk (P : Program) (b : Body) (r : FnRec) (dN : List ValueId) (dU : List Nat) (v : ValueId) (e : Expr) :
+    Option (List ValueId × List Nat) :=
+  match valClass P b v, Fold.foldP P b (known P b r dN) e with
+  | some c, some x => if v < b.values.size ∧ heldAs r v c x = true then some (v :: dN, dU) else none
+  | _, _ => none
+
+/-- A1–A5 and folds: the statement `st` against the U instructions `seg` that carry it, with the N values `dN` defined
+    and the U values `dU` bound before it: those after it, if a template accepts the pair. -/
 def stmtOk (P : Program) (b : Body) (r : FnRec) (dN : List ValueId) (dU : List Nat) (st : Statement)
     (seg : List HStmt) : Option (List ValueId × List Nat) :=
   match st.kind with
@@ -183,6 +212,7 @@ def stmtOk (P : Program) (b : Body) (r : FnRec) (dN : List ValueId) (dU : List N
   | .store place op => storeOk P b r dN dU place op seg
   | .define v (.forward op) => if seg.isEmpty then forwardOk P b r dN dU v op else none
   | .define v (.const c) => if seg.isEmpty then constOk P b r dN dU v c else none
+  | .define v e => if seg.isEmpty then foldOk P b r dN dU v e else none
   | _ => none
 
 /-- U's return operands are where U holds the returned value. -/
@@ -306,7 +336,7 @@ theorem valRel_word256 {W : W} {s : InterpState} {sg : Bool} {x : Value} {h : Op
     ∃ n, x = .int n ∧ h = some (.int 256 ((Sem.IntTy.mk 256 sg).pattern n)) := by
   cases x <;> cases h <;> try simp [ValRel] at hr
   all_goals rename_i v; cases v <;> simp [ValRel] at hr
-  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨rfl, rfl, -⟩ := hr
   exact ⟨_, rfl, rfl⟩
 
 theorem valRel_stateRef {W : W} {s : InterpState} {sp : AddressSpace} {ref : Ref} {h : Option Fe.Sonatina.H.Val}
@@ -394,13 +424,78 @@ theorem constValue_empty (P : Program) (host : Fe.Host.Host Env World) {ty : Typ
 theorem pattern_signed (bits : Nat) (sg sg' : Bool) (n : Int) :
     (Sem.IntTy.mk bits sg).pattern n = (Sem.IntTy.mk bits sg').pattern n := rfl
 
-/-- A statement no U instruction carries (A3, A4, A5): one spec step defines its value, `Inv` kept, the H environment
-    unchanged. -/
+/-- The value `known` gives is the frame's. -/
+theorem known_sound {W : W} {s : InterpState} {P : Program} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv}
+    {dN : List ValueId} {dU : List Nat} (hinv : Inv W s P b r fr env dN dU) {u : ValueId} {y : Value}
+    (h : known P b r dN u = some y) : fr.env[u]? = some (some y) := by
+  unfold known at h
+  split at h
+  · next hu =>
+    split at h
+    · next bits sg _ x hcl hval =>
+      split at h
+      · next hb =>
+        cases h
+        obtain ⟨y', hy'⟩ := hinv.defined u hu
+        obtain ⟨c, hc, hrel⟩ := hinv.rel.2.2.2.2.1 u y' hy'
+        rw [hinv.body, hcl] at hc
+        cases hc
+        rw [hval] at hrel
+        obtain ⟨-, rfl⟩ := valRel_word_eq hb hrel
+        exact hy'
+      · cases h
+    · cases h
+  · cases h
+
+/-- What `heldAs` checks: the value related to what U holds for it, held in no U value. -/
+theorem heldAs_rel {W : W} {s : InterpState} {r : FnRec} {v : ValueId} {c : Class} {x : Value} {env : HEnv}
+    (h : heldAs r v c x = true) : ValRel W s c x ((r.val v).bind (evalOp env)) ∧ ∀ k, r.val v ≠ some (.var k) := by
+  unfold heldAs at h
+  split at h
+  · rw [valIs_eq h]
+    exact ⟨trivial, fun k hk => by cases hk⟩
+  · simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+    obtain ⟨⟨hb1, hf⟩, hvi⟩ := h
+    rw [valIs_eq hvi]
+    exact ⟨⟨rfl, rfl, hb1, hf⟩, fun k hk => by cases hk⟩
+  · simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, hvi⟩ := h
+    rw [valIs_eq hvi]
+    exact ⟨⟨rfl, rfl, rfl⟩, fun k hk => by cases hk⟩
+  · cases h
+
+/-- A fold: the statement's spec steps (a call's run through its callee), `Inv` kept, the cells, the world and the H
+    environment unchanged. -/
+theorem stmt0_fold {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {W : W} {s : InterpState}
+    {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {dN dN' : List ValueId} {dU dU' : List Nat} {blk : Block}
+    {id v : Nat} {e : Expr} {rest : List Frame} {w : World}
+    (hok : foldOk P b r dN dU v e = some (dN', dU')) (hinv : Inv W s P b r fr env dN dU)
+    (hat : AtStmt fr blk ⟨id, .define v e⟩) :
+    ∃ fr', Steps P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w ∧ fr'.block = fr.block ∧ fr'.stmt = fr.stmt + 1 ∧
+      Inv W s P b r fr' env dN' dU' := by
+  unfold foldOk at hok
+  split at hok
+  · next c x hc hx =>
+    split at hok
+    · next hcond =>
+      obtain ⟨hv, hheld⟩ := hcond
+      cases hok
+      have hfr : Fold.FrOk fr :=
+        ⟨hinv.rel.1, hinv.rel.2.1, hinv.rel.2.2.2.1, hinv.rel.2.2.1, hinv.body ▸ hinv.flags⟩
+      refine ⟨_, Fold.foldP_steps hat hfr hinv.body (fun u y h => known_sound hinv h) hx (hinv.envSize ▸ hv), rfl,
+        rfl, ?_⟩
+      obtain ⟨hrel, hnv⟩ := heldAs_rel (W := W) (s := s) (env := env) hheld
+      exact Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hc hrel (fun k hk => absurd hk (hnv k))
+    · cases hok
+  · cases hok
+
+/-- A statement no U instruction carries (A3, A4, A5, a fold): the spec's steps define its value, `Inv` kept, the H
+    environment unchanged. -/
 theorem stmt0_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {W : W} {s : InterpState}
     {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {dN dN' : List ValueId} {dU dU' : List Nat} {blk : Block}
     {st : Statement} {rest : List Frame} {w : World}
     (hok : stmtOk P b r dN dU st [] = some (dN', dU')) (hinv : Inv W s P b r fr env dN dU) (hat : AtStmt fr blk st) :
-    ∃ fr', StepTo P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w ∧ fr'.block = fr.block ∧
+    ∃ fr', Steps P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w ∧ fr'.block = fr.block ∧
       fr'.stmt = fr.stmt + 1 ∧ Inv W s P b r fr' env dN' dU' := by
   obtain ⟨id, kind⟩ := st
   have hsz : ∀ {v : ValueId}, v < b.values.size → v < fr.env.size := fun h => hinv.envSize ▸ h
@@ -420,7 +515,7 @@ theorem stmt0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         obtain ⟨hin, hv, hsome, hcl, hveq⟩ := hc
         cases hok
         obtain ⟨x, hx⟩ := hinv.defined _ hin
-        refine ⟨_, stepTo_forward P host I hat hx (hsz hv), rfl, rfl, ?_⟩
+        refine ⟨_, .single (stepTo_forward P host I hat hx (hsz hv)), rfl, rfl, ?_⟩
         obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp hsome
         obtain ⟨c', hc', hr'⟩ := hinv.rel.2.2.2.2.1 _ _ hx
         rw [hinv.body, ← hcl, hc] at hc'
@@ -443,21 +538,23 @@ theorem stmt0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
           | unit =>
             simp only [constRel, Bool.and_eq_true, beq_iff_eq] at hrel
             obtain ⟨hcl, hvi⟩ := hrel
-            refine ⟨_, stepTo_const P host I hat hcv (constValue_unit P host) (hsz hv), rfl, rfl, ?_⟩
+            refine ⟨_, .single <| stepTo_const P host I hat hcv (constValue_unit P host) (hsz hv), rfl, rfl, ?_⟩
             refine Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hcl ?_ ?_
             · rw [valIs_eq hvi]; trivial
             · intro k hk; rw [valIs_eq hvi] at hk; cases hk
           | tuple ty elems =>
             simp only [constRel, Bool.and_eq_true, beq_iff_eq] at hrel
             obtain ⟨⟨he, hcl⟩, hvi⟩ := hrel
-            refine ⟨_, stepTo_const P host I hat hcv (constValue_empty P host he).1 (hsz hv), rfl, rfl, ?_⟩
+            refine ⟨_, .single <| stepTo_const P host I hat hcv (constValue_empty P host he).1 (hsz hv), rfl, rfl,
+              ?_⟩
             refine Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hcl ?_ ?_
             · rw [valIs_eq hvi]; trivial
             · intro k hk; rw [valIs_eq hvi] at hk; cases hk
           | «struct» ty elems =>
             simp only [constRel, Bool.and_eq_true, beq_iff_eq] at hrel
             obtain ⟨⟨he, hcl⟩, hvi⟩ := hrel
-            refine ⟨_, stepTo_const P host I hat hcv (constValue_empty P host he).2 (hsz hv), rfl, rfl, ?_⟩
+            refine ⟨_, .single <| stepTo_const P host I hat hcv (constValue_empty P host he).2 (hsz hv), rfl, rfl,
+              ?_⟩
             refine Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hcl ?_ ?_
             · rw [valIs_eq hvi]; trivial
             · intro k hk; rw [valIs_eq hvi] at hk; cases hk
@@ -465,13 +562,14 @@ theorem stmt0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
             simp only [constRel] at hrel
             split at hrel
             · next t bits sg ht hcl =>
-              simp only [Bool.and_eq_true, beq_iff_eq] at hrel
-              obtain ⟨⟨hf, hb⟩, hvi⟩ := hrel
-              subst hb
-              refine ⟨_, stepTo_const P host I hat hcv (constValue_int P host ht hf) (hsz hv), rfl, rfl, ?_⟩
+              simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hrel
+              obtain ⟨⟨⟨⟨hf, hb⟩, hsg⟩, hb1⟩, hvi⟩ := hrel
+              subst hb hsg
+              refine ⟨_, .single <| stepTo_const P host I hat hcv (constValue_int P host ht hf) (hsz hv), rfl,
+                rfl, ?_⟩
               refine Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hcl ?_ ?_
               · rw [valIs_eq hvi]
-                exact ⟨rfl, rfl⟩
+                exact ⟨rfl, rfl, hb1, hf⟩
               · intro k hk; rw [valIs_eq hvi] at hk; cases hk
             · cases hrel
           | bool ty cb =>
@@ -481,7 +579,8 @@ theorem stmt0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
               simp only [Bool.and_eq_true, beq_iff_eq] at hrel
               obtain ⟨hb, hvi⟩ := hrel
               subst hb
-              refine ⟨_, stepTo_const P host I hat hcv (constValue_bool P host ty cb) (hsz hv), rfl, rfl, ?_⟩
+              refine ⟨_, .single <| stepTo_const P host I hat hcv (constValue_bool P host ty cb) (hsz hv), rfl,
+                rfl, ?_⟩
               refine Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hcl ?_ ?_
               · rw [valIs_eq hvi]
                 exact ⟨rfl, rfl, rfl⟩
@@ -492,13 +591,14 @@ theorem stmt0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
           | «enum» => simp [constRel] at hrel
         · cases hok
       · cases hok
+    all_goals exact stmt0_fold hok hinv hat
 
 /-- What a statement carried by one U instruction is (A1, A2). -/
 theorem stmt1_cases {P : Program} {b : Body} {r : FnRec} {dN dN' : List ValueId} {dU dU' : List Nat}
     {st : Statement} {i : HStmt} (hok : stmtOk P b r dN dU st [i] = some (dN', dU')) :
-    (∃ v pty mode x p k sg sg', st.kind = .define v (.load ⟨.root k, #[], pty⟩ mode) ∧
+    (∃ v pty mode x p k sg, st.kind = .define v (.load ⟨.root k, #[], pty⟩ mode) ∧
       i = ⟨[(x, .int 256)], .base (.evm .sload [.var p])⟩ ∧ int256? P pty = some sg ∧
-      valClass P b v = some (.word 256 sg') ∧ v < b.values.size ∧ x ∉ dU ∧ r.val v = some (.var x) ∧
+      valClass P b v = some (.word 256 sg) ∧ v < b.values.size ∧ x ∉ dU ∧ r.val v = some (.var x) ∧
       storageRoot P b r k = some p ∧ dN' = v :: dN ∧ dU' = x :: dU) ∨
     (∃ pty op p o k sg sg', st.kind = .store ⟨.root k, #[], pty⟩ op ∧
       i = ⟨[], .base (.evm .sstore [.var p, o])⟩ ∧ int256? P pty = some sg ∧
@@ -543,11 +643,11 @@ theorem stmt1_cases {P : Program} {b : Body} {r : FnRec} {dN dN' : List ValueId}
         · next _ _ _ k sg wbits sg' hsg hcl =>
           split at hok
           · next hc =>
-            obtain ⟨rfl, rfl, hpath, hv, hx, hvi, hroot⟩ := hc
+            obtain ⟨rfl, rfl, rfl, hpath, hv, hx, hvi, hroot⟩ := hc
             cases hok
             simp only [Array.isEmpty_iff] at hpath
             subst hpath
-            exact .inl ⟨v, pty, mode, x, p, k, sg, sg', rfl, rfl, hsg, hcl, hv, hx, valIs_eq hvi, hroot, rfl, rfl⟩
+            exact .inl ⟨v, pty, mode, x, p, k, _, rfl, rfl, hsg, hcl, hv, hx, valIs_eq hvi, hroot, rfl, rfl⟩
           · cases hok
         · cases hok
       · cases hok
@@ -583,7 +683,7 @@ theorem stmt1_step {P : Program} {regionLen : Nat} {creations : List (String × 
     ∃ fr' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w' ∧
       fr'.block = fr.block ∧ fr'.stmt = fr.stmt + 1 ∧ Inv W s P b r fr' env' dN' dU' ∧ StRel W s w' hs' := by
   obtain ⟨id, kind⟩ := st
-  rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, sg', hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl, rfl⟩ |
+  rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl, rfl⟩ |
     ⟨pty, op, p, o, k, sg, sg', hk, rfl, hsg, hcl, hin, hvo, hroot, rfl, rfl⟩
   · simp only at hk
     subst hk
@@ -600,7 +700,7 @@ theorem stmt1_step {P : Program} {regionLen : Nat} {creations : List (String × 
     · exact insert_ne (fun he => hx (he ▸ hj))
     · rw [hvx]
       simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self, hacc]
-      exact ⟨rfl, (pattern_ofPattern sg sg' (toNat_lt_pow _)).symm⟩
+      exact ⟨rfl, (pattern_ofPattern sg sg (toNat_lt_pow _)).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
     · intro j hj
       rw [hvx] at hj
       cases hj
@@ -638,7 +738,7 @@ theorem stmt1_exit {P : Program} {regionLen : Nat} {creations : List (String × 
     ∃ e', (∃ m s' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w m s' w' ∧
       StepExits P (specHost regionLen creations) I m s' w' e') ∧ ExitRel e e' := by
   obtain ⟨id, kind⟩ := st
-  rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, sg', hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl, rfl⟩ |
+  rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl, rfl⟩ |
     ⟨pty, op, p, o, k, sg, sg', hk, rfl, hsg, hcl, hin, hvo, hroot, rfl, rfl⟩
   · obtain ⟨info, a, hbk, hpin, hfr, ha⟩ := hinv.storageRoot hroot
     rw [stepInst_sload ha] at hi
@@ -670,7 +770,7 @@ theorem stmt1_noUb {P : Program} {I : ExecutionEnv} {W : W} {s : InterpState} {b
     {c : Fe.Sonatina.H.Ctx} {hs : Fe.Sonatina.H.State}
     (hok : stmtOk P b r dN dU st [i] = some (dN', dU')) (hinv : Inv W s P b r fr env dN dU) :
     stepInst c I env hs i.inst ≠ .ub := by
-  rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, sg', hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl, rfl⟩ |
+  rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl, rfl⟩ |
     ⟨pty, op, p, o, k, sg, sg', hk, rfl, hsg, hcl, hin, hvo, hroot, rfl, rfl⟩
   · obtain ⟨info, a, hbk, hpin, hfr, ha⟩ := hinv.storageRoot hroot
     rw [stepInst_sload ha]
@@ -690,7 +790,7 @@ theorem stmt1_noUb {P : Program} {I : ExecutionEnv} {W : W} {s : InterpState} {b
 theorem stmt1_inst {P : Program} {b : Body} {r : FnRec} {dN dN' : List ValueId} {dU dU' : List Nat}
     {st : Statement} {i : HStmt} (hok : stmtOk P b r dN dU st [i] = some (dN', dU')) :
     ∃ eop args, i.inst = .base (.evm eop args) := by
-  rcases stmt1_cases hok with ⟨_, _, _, _, p, _, _, _, _, rfl, _⟩ | ⟨_, _, p, o, _, _, _, _, rfl, _⟩
+  rcases stmt1_cases hok with ⟨_, _, _, _, p, _, _, _, rfl, _⟩ | ⟨_, _, p, o, _, _, _, _, rfl, _⟩
   · exact ⟨_, _, rfl⟩
   · exact ⟨_, _, rfl⟩
 
