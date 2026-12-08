@@ -66,6 +66,7 @@ import Fe.Sonatina.Stage3.Steps.LsKernelB
 import Fe.Sonatina.Stage3.Steps.TrivPhiKernel
 import Fe.Sonatina.Stage3.Steps.CleanupX
 import Fe.Sonatina.Stage3.Steps.BrCanonX
+import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.ScalarCanonKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
@@ -230,7 +231,11 @@ the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvF
 statements removed, branches to one block collapsed, then `Merge`: `CleanupX.hopsAB_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
 `checkUpdate_sound`); `branch_canonicalize` in general (`BrCanonX`: the normal form of a condition `normCond_spec`, the replaced
 terminators `TermEq.termSim`, `TermEq.termSimV`, `BrCanonX.termOk_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
-`checkUpdate_sound`); the cut after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
+`checkUpdate_sound`); `sccp_prune` in the module optimizer (`BranchPruneX`: a `br_table` on an immediate whose keys are
+immediates made the jump to the target it takes, compared by word as `H.stepTerm` does, `Cfg.BrConstX.step_brTable_imm`,
+`Cfg.BrConstX.brConstX_funcSim`; a branch on the flag of an overflow operation whose operands are constants of one width,
+`ImmFold.stepInst_ovf`, `BranchPruneX.constSimO`, `checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`); the cut
+after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
 `Cfg.trim_funcSimAt` and `Cfg.neverRet_module`, and the step `Trim.secCheckUpdate_sound`,
 `Trim.checkUpdate_sound` and `Trim.checkUpdate_globalsRead`; the composition of two checkers through an inferred
 function (`Cfg/Compose.lean`), `FuncSim.trans_eqWith` and `checkVia_funcSim`, and dead code with block removal built on
@@ -767,6 +772,13 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.BrCanonX.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.BrCanonX.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.BrCanonX.checkUpdate_sound,
+          ``Fe.Sonatina.Cfg.BrConstX.step_brTable_imm,
+          ``Fe.Sonatina.Cfg.BrConstX.brConstX_funcSim,
+          ``Fe.Sonatina.Stage3.Place.ImmFold.stepInst_ovf,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.constSimO,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPruneX.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkAdce_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkCfgCleanup_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkPostCfgCleanup_sound,
