@@ -16,9 +16,10 @@ object after that step.  Prints, tab separated:
 - `error`, path, reason: a sidecar whose record cannot be read or does not replay.
 
 Then, per `ROOT` and per pass and step kind (`kind`, pass, step kind, sidecars with such a step, sidecars all of whose such
-steps are accepted, function steps, accepted, refused, no checker, the first reason seen), and per pass (`passkind`, pass,
-sidecars where it changed something, accepted, refused, no checker, unread, the first reason seen).  This is the census that
-decides which checkers to extend.
+steps are accepted, function steps, accepted, refused, no checker, and the three most frequent reasons of the refused ones,
+each with its count), and per pass (`passkind`, pass, sidecars where it changed something, accepted, refused, no checker,
+unread, the three most frequent reasons).  A reason is counted by its class: without the step kind and the function it
+names, every number made `N` (`reasonClass`).  This is the census that decides which checkers to extend.
 -/
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place Fe.Sonatina.Stage3.Place.ModOpt
@@ -69,6 +70,26 @@ def functionSteps (h : H.Object) (p : Pass) : List (String × String × String �
           if pc.check hStep one then (s.kind, f.name, "accepted", "")
           else (s.kind, f.name, "refused", ((pc.why hStep one).map fun (_, _, r) => r).getD "refused, no reason")
 
+/-- The class of a reason `<kind>: <function>: <why>`: the `<why>`, every run of digits made `N`. -/
+def reasonClass (r : String) : String :=
+  let why := match r.splitOn ": " with
+    | _ :: _ :: rest@(_ :: _) => ": ".intercalate rest
+    | _ => r
+  let (out, _) := why.toList.foldl (fun (acc : String × Bool) c =>
+    if c.isDigit then (if acc.2 then acc else (acc.1.push 'N', true)) else (acc.1.push c, false)) ("", false)
+  out
+
+/-- A reason class counted once more. -/
+def countReason (rs : List (String × Nat)) (r : String) : List (String × Nat) :=
+  let k := reasonClass r
+  match rs.lookup k with
+  | some n => rs.map fun (k', m) => if k' == k then (k', n + 1) else (k', m)
+  | none => rs ++ [(k, 1)]
+
+/-- The three most frequent reason classes, with their counts. -/
+def topReasons (rs : List (String × Nat)) : String :=
+  " | ".intercalate (((rs.toArray.qsort (fun a b => a.2 > b.2)).toList.take 3).map fun (k, n) => s!"{n}x {k}")
+
 structure KindRow where
   sidecars : Nat := 0
   allAccepted : Nat := 0
@@ -76,7 +97,7 @@ structure KindRow where
   accepted : Nat := 0
   refused : Nat := 0
   noChecker : Nat := 0
-  reason : String := ""
+  reasons : List (String × Nat) := []
 
 structure PassRow where
   sidecars : Nat := 0
@@ -84,7 +105,7 @@ structure PassRow where
   refused : Nat := 0
   noChecker : Nat := 0
   unread : Nat := 0
-  reason : String := ""
+  reasons : List (String × Nat) := []
 
 def update {α : Type} [Inhabited α] (rows : List (String × α)) (k : String) (f : α → α) : List (String × α) :=
   match rows.lookup k with
@@ -128,7 +149,7 @@ def main (roots : List String) : IO Unit := do
                        refused := row.refused + (if v == "refused" then 1 else 0),
                        noChecker := row.noChecker + (if v == "no checker" then 1 else 0),
                        unread := row.unread + (if v == "unread" then 1 else 0),
-                       reason := if row.reason.isEmpty && (v == "refused" || v == "unread") then r else row.reason }
+                       reasons := if v == "refused" || v == "unread" then countReason row.reasons r else row.reasons }
           for (sk, f, fv, fr) in functionSteps hp p do
             IO.println s!"fn\t{path}\t{i}\t{p.name}\t{sk}\t{f}\t{fv}\t{tsv fr}"
             let key := s!"{p.name}\t{sk}"
@@ -140,12 +161,12 @@ def main (roots : List String) : IO Unit := do
               { row with steps := row.steps + 1, accepted := row.accepted + (if ok then 1 else 0),
                          refused := row.refused + (if fv == "refused" then 1 else 0),
                          noChecker := row.noChecker + (if fv == "no checker" then 1 else 0),
-                         reason := if row.reason.isEmpty && fv == "refused" then fr else row.reason }
+                         reasons := if fv == "refused" then countReason row.reasons fr else row.reasons }
         for (key, allOk) in seenKinds do
           kinds := update kinds key fun row =>
             { row with sidecars := row.sidecars + 1, allAccepted := row.allAccepted + (if allOk then 1 else 0) }
     for (key, r) in kinds do
-      IO.println s!"kind\t{key}\t{r.sidecars}\t{r.allAccepted}\t{r.steps}\t{r.accepted}\t{r.refused}\t{r.noChecker}\t{tsv r.reason}"
+      IO.println s!"kind\t{key}\t{r.sidecars}\t{r.allAccepted}\t{r.steps}\t{r.accepted}\t{r.refused}\t{r.noChecker}\t{tsv (topReasons r.reasons)}"
     for (name, r) in passes do
-      IO.println s!"passkind\t{name}\t{r.sidecars}\t{r.accepted}\t{r.refused}\t{r.noChecker}\t{r.unread}\t{tsv r.reason}"
+      IO.println s!"passkind\t{name}\t{r.sidecars}\t{r.accepted}\t{r.refused}\t{r.noChecker}\t{r.unread}\t{tsv (topReasons r.reasons)}"
     IO.println s!"# {root}: {paths.size} sidecars, {errors} reader errors"
