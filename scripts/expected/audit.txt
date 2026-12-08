@@ -23,6 +23,7 @@ Fe.Sonatina.Cfg.AdceAlloc.checkFunc_sound: [Classical.choice, Quot.sound, propex
 Fe.Sonatina.Cfg.AdceAlloc.checkFunc_spec: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.drops_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.malloc_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceAlloc.objAlloc_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.adce_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.body_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.checkFuncS_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -30,13 +31,25 @@ Fe.Sonatina.Cfg.AdceH.checkFuncS_spec: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.checkUpdate_globalsRead: [propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_aggMake: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_bswap: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_constIndex: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_constProj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_constRef: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_divOvf: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_enumAssertRef: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_enumExtract: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_enumGetTag: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_enumIsVariant: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_enumMake: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_enumProj: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_enumTag: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_evm: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_gep: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.dead_keccakWords: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_objIndex: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_objLoad: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.AdceH.dead_objProj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.declared_symbols: [propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.drops_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceH.enter_rm: [Classical.choice, Quot.sound, propext] + 0 native_decide
