@@ -23,7 +23,7 @@ open Fe.Sonatina.Stage3.Place.DefFacts (DefSpec)
     the fork, nor `ovf` and the overflowing divisions, which give two values). -/
 def pureOne : HInst → Bool
   | .base (.bin ..) | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _) | .base (.sat ..)
-  | .base (.cast ..) | .base (.select ..) | .base (.blackBox _) | .truncNuw .. | .bswap _ => true
+  | .base (.cast ..) | .base (.select ..) | .base (.blackBox _) | .base (.keccakWords _) | .truncNuw .. | .bswap _ => true
   | _ => false
 
 theorem pureOne_pure {i : HInst} (h : pureOne i = true) : i.Pure := by
