@@ -51,7 +51,8 @@ origin only for `add`/`sub` with an integer (`sub` with the pointer first), `or`
 on a pointer gives the integer of its word.  So each rule is an equality of VALUES for a pointer operand too, or asks that the operand be
 an integer:
 * `constOf`: `m` folds (`ImmFold.foldOf`, immediates only), or compares a value with itself (`BranchPrune.selfOf`: the same word);
-* `SccpAlias.identR`: `FoldRules.identityBin` by the declared types (`add x 0` at every width; `mul x 1`, `shl 0 x` below 256 bits);
+* `SccpAlias.identR`: `FoldRules.identityBin` by the declared types (`add x 0`, `sub x 0`, `or x 0`, `xor x 0`, `and x -1` at every
+  width; `mul x 1`, `shl 0 x`, `shr 0 x`, `sar 0 x`, `evm_udiv x 1` below 256 bits);
 * `cancelOf`: `sub y k` where `y = add x k` or `add k x`, and `add y k`, `add k y` where `y = sub x k`, `k` one immediate: `x` (a pointer
   `x` keeps its origin through both, `binVal_add_sub`, `binVal_sub_add`); with a variable `k` it is not an equality and is refused;
 * `subSelfOf`: `sub y x` where `y = add k x` or `add x k`: `k` (for a pointer, the difference of two words at one state,

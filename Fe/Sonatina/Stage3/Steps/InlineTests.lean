@@ -11,14 +11,15 @@ import Fe.Sonatina.H.Parse
   returns (result phis); a callee that ignores its parameter, the argument bound; the callee dropped by the following
   `dead_func_elim`, moved into the inline pass; two sites in one caller, in order.  Stable results: a callee that returns
   its parameter, the argument an immediate or a value of the caller (also a phi of a loop the call is in, rebound on each
-  turn); a callee that returns an immediate.
+  turn); a callee that returns an immediate.  The simple shapes: `remove`, `splice`, `splice_term`.
 - Refused, one per side condition: S1 (not a call of the callee), S2 (the callee not in SSA form), S3 (arity), S4 (an
   argument of another type), S5 (copied values not fresh), S6 (a returned value, parameter or immediate of another
   type), S7 (a result that is not the copy, or not the argument), S8 (a result defined twice: the caller not in SSA
   form), S9 (a stable result standing for a value not in scope at the call, in an unreachable block), S10 (a trivial
   phi in a successor), S11 (an argument not bound at the call: the counterexample of `s4/inline/HANDOFF.md`, refused
-  with the argument named).  Also: a caller the pass does not list, a dropped function still in `M`, sites in the
-  wrong order.
+  with the argument named).  Simple shapes: a `remove` whose callee is not a return alone, a `splice` of a callee of two
+  blocks, a `splice_term` whose call's block has a successor, a `splice` whose result is not the copy (its full form
+  refuses).  Also: a caller the pass does not list, a dropped function still in `M`, sites in the wrong order.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Inline.Tests
@@ -464,6 +465,74 @@ def site24 : InlineSite :=
   { caller := "main", callee := "g", block := 1, index := 0, shape := .full, blocks := [⟨0, 3, 1⟩],
     values := [], cont := some 2, returns := [0], results := [.var 1] }
 
+/-! ## The simple shapes -/
+
+/-- `remove`: the callee is a `return` of its parameter. -/
+def u30 : String := u21
+
+def m30 : String := "
+func private %main(v0.i256) {
+    block0:
+        v2.i256 = add v0 v0;
+        return;
+}
+" ++ idF
+
+def site30 : InlineSite :=
+  { caller := "main", callee := "g", block := 0, index := 0, shape := .remove, blocks := [], values := [],
+    cont := none, returns := [], results := [.var 0] }
+
+/-- `splice`: the callee's statement in place of the call. -/
+def spF : String := "
+func private %g(v0.i256) -> i256 {
+    block0:
+        v1.i256 = add v0 1.i256;
+        return v1;
+}
+"
+
+def u31 : String := sub u21 idF spF
+
+def m31 : String := "
+func private %main(v0.i256) {
+    block0:
+        v3.i256 = add v0 1.i256;
+        v2.i256 = add v3 v3;
+        return;
+}
+" ++ spF
+
+def site31 : InlineSite :=
+  { caller := "main", callee := "g", block := 0, index := 0, shape := .splice, blocks := [], values := [⟨1, 3, 1⟩],
+    cont := none, returns := [], results := [.var 3] }
+
+/-- `splice_term`: the callee's exit in place of the call and the rest of the block. -/
+def exF : String := "
+func private %t(v0.i256) {
+    block0:
+        evm_revert_word 1.i32 v0;
+}
+"
+
+def u32 : String := "
+func private %main(v0.i256) {
+    block0:
+        call %t v0;
+        return;
+}
+" ++ exF
+
+def m32 : String := "
+func private %main(v0.i256) {
+    block0:
+        evm_revert_word 1.i32 v0;
+}
+" ++ exF
+
+def site32 : InlineSite :=
+  { caller := "main", callee := "t", block := 0, index := 0, shape := .spliceTerm, blocks := [], values := [],
+    cont := none, returns := [], results := [] }
+
 /-! ## Accepted -/
 
 #eval show IO Unit from do
@@ -479,6 +548,9 @@ def site24 : InlineSite :=
   accepted "a stable result: a value of the caller" (hov u21) (hov m21) [inlinePass u21 ["main"] [site21]]
   accepted "a stable result: a phi of the loop" (hov u22) (hov m22) [inlinePass u22 ["main"] [site22]]
   accepted "a stable result: an immediate returned" (hov u23) (hov m23) [inlinePass u23 ["main"] [site23]]
+  accepted "remove" (hov u30) (hov m30) [inlinePass u30 ["main"] [site30]]
+  accepted "splice" (hov u31) (hov m31) [inlinePass u31 ["main"] [site31]]
+  accepted "splice_term" (hov u32) (hov m32) [inlinePass u32 ["main"] [site32]]
 
 /-! ## Refused, one per side condition -/
 
@@ -521,6 +593,22 @@ def site24 : InlineSite :=
     [inlinePass u10 ["main"] [site10]] 0 "inline" "block1 has a trivial phi"
   refused "S11: an argument not bound at the call" (hov u11) (hov m11) [inlinePass u11 ["main"] [site4]] 0 "inline"
     "the argument v2 of the call is not bound at the call"
+
+/-! ## Refused: the simple shapes -/
+
+#eval show IO Unit from do
+  refused "remove: the callee is not a return alone" (hov u31) (hov m31)
+    [inlinePass u31 ["main"] [{ site31 with shape := .remove }]] 0 "inline" "is not a return alone"
+  refused "splice: the callee is not one block" (hov (sub u31 "        v1.i256 = add v0 1.i256;\n        return v1;"
+      "        jump block1;\n\n    block1:\n        return v0;"))
+    (hov (sub m31 "        v1.i256 = add v0 1.i256;\n        return v1;" "        jump block1;\n\n    block1:\n        return v0;"))
+    [inlinePass (sub u31 "        v1.i256 = add v0 1.i256;\n        return v1;"
+      "        jump block1;\n\n    block1:\n        return v0;") ["main"] [site31]] 0 "inline" "is not one block"
+  refused "splice_term: the call's block has a successor" (hov (sub u32 "        return;\n}" "        jump block1;\n\n    block1:\n        return;\n}"))
+    (hov m32) [inlinePass (sub u32 "        return;\n}" "        jump block1;\n\n    block1:\n        return;\n}") ["main"] [site32]]
+    0 "inline" "has a successor"
+  refused "splice: a result that is not the copy" (hov u31) (hov m31)
+    [inlinePass u31 ["main"] [{ site31 with results := [.var 0] }]] 0 "inline" "stands for"
 
 /-! ## Refused by the pass -/
 

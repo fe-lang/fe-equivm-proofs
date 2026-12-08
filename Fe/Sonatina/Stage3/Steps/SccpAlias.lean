@@ -25,15 +25,17 @@ is a `bitcast` of its base (`GepFold`).  The check of a pair `f`, `f₂` is four
   - **R1, a fold** (`foldR`, `BranchPrune.foldA`): the constant `imm w n`;
   - **R3, an identity** (`identR`, `FoldRules.identityBin`): `mul x 1`, `add x 0`, `shl 0 x` are `x`, `mul x 0` is `0`, at the width `x` is
     declared (`mul x 1` and `shl 0 x` below 256 bits only: a variable of `i256` may hold a pointer);
-  - **R3, `trunc (zext y)`** (`truncR`, `FoldRules.truncZextOf`): `trunc u iM` of `u = zext y iK` (`zextsOf`), `y` declared `iM`, is `y`.
+  - **R3, `trunc (zext y)`** (`truncR`, `FoldRules.truncZextOf`): `trunc u iM` of `u = zext y iK` (`zextsOf`), `y` declared `iM`, is `y`;
+  - **R3, `trunc (sext y)`** (`sextR`, `FoldRules.truncSextOf`): the same for `u = sext y iK` (`sextsOf`).
 
   The aliases are inferred in the order of the statements, the blocks in reverse postorder (`orderOf`), so that a statement comes after
   the definitions of the values it reads; the first rule that applies gives the entry.  Each entry is located at the statement that
   defines it and its alias, if a value, is in scope there (`WfA`).  The client (`client`) carries what the rules read: the definitions of
-  the `zext`s (`DefFacts.DefPoint` of `zextSpec`) and that each bound value fits its declared type (`EnvFits`; `DeclsNodup` from strict
-  SSA, `declsNodup_of_hPre`); from them each rule's obligation holds at its statement (`FoldRules.hid_identity_obl`,
-  `hid_truncZext_obl`; `hstep_foldA` for a fold);
-* **hop B** (`AdceH`): the statements that became dead are removed;
+  the `zext`s and `sext`s (`DefFacts.DefPoint` of `zextSpec`, `sextSpec`) and that each bound value fits its declared type
+  (`EnvFits`; `DeclsNodup` from strict SSA, `declsNodup_of_hPre`); from them each rule's obligation holds at its statement
+  (`FoldRules.hid_identity_obl`, `hid_truncZext_obl`, `hid_truncSext_obl`; `hstep_foldA` for a fold);
+* **hop B** (`AdceH`): the statements and phis whose results the output does not name are removed (`dropLost`): the aliased ones,
+  and the ones that were dead already or became dead (`AdceH` checks that each is removable and named nowhere in what is left);
 * **hop C** (`GepFold`): the `gep`s with zero indices that `f₂` has as `bitcast`s.
 -/
 
@@ -44,7 +46,7 @@ open Fe.Sonatina.Steps (DomAt useOk)
 open Fe.Sonatina.Stage3.Place.ImmFold
 open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_idx completes_of_idx)
 open Fe.Sonatina.Stage3.Place.BranchPrune (foldA foldA_dsts foldA_eq_none hstep_foldA)
-open Fe.Sonatina.Stage3.Place.FoldRules (FitAt identityBin truncZextOf zextVal)
+open Fe.Sonatina.Stage3.Place.FoldRules (FitAt identityBin truncZextOf zextVal truncSextOf sextVal)
 open Fe.Sonatina.Stage3.Place.DefFacts (DefSpec DefPoint DefBlk)
 open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem ops_domAt uniqueDefs_of)
 
@@ -66,6 +68,18 @@ def zextOf (f : HFunc) (s : HStmt) : Option (Nat × Nat × Nat) :=
 /-- The `zext`s of `f`, `u ↦ (y, K)` (`zextOf`). -/
 def zextsOf (f : HFunc) : List (Nat × Nat × Nat) := (f.blocks.flatMap (·.body)).filterMap (zextOf f)
 
+/-- `u = sext y iK`, `iK` a type of H and `y` declared an integer below 256 bits: `(u, y, K)`. -/
+def sextOf (f : HFunc) (s : HStmt) : Option (Nat × Nat × Nat) :=
+  match s.dsts, s.inst with
+  | [(u, _)], .base (.cast .sext (.var y) (.int K)) =>
+    match tysOf f y with
+    | some (.int M) => if Ty.value (.int K) = true ∧ M ≠ 256 then some (u, y, K) else none
+    | _ => none
+  | _, _ => none
+
+/-- The `sext`s of `f`, `u ↦ (y, K)` (`sextOf`). -/
+def sextsOf (f : HFunc) : List (Nat × Nat × Nat) := (f.blocks.flatMap (·.body)).filterMap (sextOf f)
+
 /-- R1: the constant of a fold. -/
 def foldR (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
   (foldA L s).map fun p => (p.1, .imm p.2.1 p.2.2)
@@ -83,9 +97,18 @@ def truncR (tys : Nat → Option Ty) (zdefs : Nat → Option (Nat × Nat)) (L : 
   | [(v, _)], .base (.cast .trunc a (.int M)) => (truncZextOf tys zdefs (aliasOp L a) M).map (v, ·)
   | _, _ => none
 
+/-- R3: `v = trunc a iM` is the operand `truncSextOf` gives for `a` read through `L`. -/
+def sextR (tys : Nat → Option Ty) (sdefs : Nat → Option (Nat × Nat)) (L : List (Nat × Operand)) (s : HStmt) :
+    Option (Nat × Operand) :=
+  match s.dsts, s.inst with
+  | [(v, _)], .base (.cast .trunc a (.int M)) => (truncSextOf tys sdefs (aliasOp L a) M).map (v, ·)
+  | _, _ => none
+
 /-- `v ↦ o` is what the statement `s` of `f` gives by one of the rules, its operands read through `L`. -/
 def AliasRule (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Prop :=
-  foldR L s = some (v, o) ∨ identR (tysOf f) L s = some (v, o) ∨ truncR (tysOf f) (fun u => (zextsOf f).lookup u) L s = some (v, o)
+  foldR L s = some (v, o) ∨ identR (tysOf f) L s = some (v, o) ∨
+    truncR (tysOf f) (fun u => (zextsOf f).lookup u) L s = some (v, o) ∨
+    sextR (tysOf f) (fun u => (sextsOf f).lookup u) L s = some (v, o)
 
 instance (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Decidable (AliasRule f L s v o) := by
   unfold AliasRule; infer_instance
@@ -125,24 +148,40 @@ theorem truncR_eq {tys : Nat → Option Ty} {zdefs : Nat → Option (Nat × Nat)
     exact ⟨t, a, M, by rw [hd, hi], ho⟩
   · cases h
 
+theorem sextR_eq {tys : Nat → Option Ty} {sdefs : Nat → Option (Nat × Nat)} {L : List (Nat × Operand)} {s : HStmt} {v : Nat}
+    {o : Operand} (h : sextR tys sdefs L s = some (v, o)) :
+    ∃ t a M, s = ⟨[(v, t)], .base (.cast .trunc a (.int M))⟩ ∧ truncSextOf tys sdefs (aliasOp L a) M = some o := by
+  rcases s with ⟨ds, i⟩
+  unfold sextR at h
+  split at h
+  · next v' t a M hd hi =>
+    obtain ⟨o', ho, he⟩ := Option.map_eq_some_iff.mp h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    simp only at hd hi
+    exact ⟨t, a, M, by rw [hd, hi], ho⟩
+  · cases h
+
 section rule
 
 variable {f : HFunc} {L : List (Nat × Operand)} {s : HStmt} {v : Nat} {o : Operand}
 
 /-- A statement a rule aliases defines one value, the aliased one. -/
 theorem AliasRule.dsts (h : AliasRule f L s v o) : ∃ ty, s.dsts = [(v, ty)] := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · obtain ⟨w, n, hf, -⟩ := foldR_eq h
     exact foldA_dsts hf
   · obtain ⟨t, op, a, b, rfl, -⟩ := identR_eq h
     exact ⟨t, rfl⟩
   · obtain ⟨t, a, M, rfl, -⟩ := truncR_eq h
     exact ⟨t, rfl⟩
+  · obtain ⟨t, a, M, rfl, -⟩ := sextR_eq h
+    exact ⟨t, rfl⟩
 
 /-- No rule aliases a call. -/
 theorem AliasRule.not_call {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as)) :
     ¬ AliasRule f L s v o := by
-  rintro (h | h | h)
+  rintro (h | h | h | h)
   · obtain ⟨w, n, hf, -⟩ := foldR_eq h
     rw [foldA_eq_none (fun op a b h => by rw [hsi] at h; cases h) (fun op a b h => by rw [hsi] at h; cases h)
       (fun a h => by rw [hsi] at h; cases h) (fun op a ty h => by rw [hsi] at h; cases h)
@@ -152,6 +191,9 @@ theorem AliasRule.not_call {g : String} {as : List Operand} (hsi : s.inst = .bas
     rw [hse] at hsi
     cases hsi
   · obtain ⟨t, a, M, hse, -⟩ := truncR_eq h
+    rw [hse] at hsi
+    cases hsi
+  · obtain ⟨t, a, M, hse, -⟩ := sextR_eq h
     rw [hse] at hsi
     cases hsi
 
@@ -169,21 +211,22 @@ def orderOf (f : HFunc) : List HBlock :=
     let rpo := Steps.postAux (Steps.succMapOnce f.skel) (4 * n * (n + 1) + 4) [(e.id, false)] .empty []
     rpo.filterMap f.block? ++ f.blocks.filter fun b => !rpo.contains b.id
 
-/-- The alias the statement `s` gives by the first rule that applies: a fold, an identity, `trunc (zext y)`. -/
-def ruleOf (tys : Nat → Option Ty) (zdefs : Nat → Option (Nat × Nat)) (L : List (Nat × Operand)) (s : HStmt) :
+/-- The alias the statement `s` gives by the first rule that applies: a fold, an identity, `trunc (zext y)`, `trunc (sext y)`. -/
+def ruleOf (tys : Nat → Option Ty) (zdefs sdefs : Nat → Option (Nat × Nat)) (L : List (Nat × Operand)) (s : HStmt) :
     Option (Nat × Operand) :=
-  (foldR L s).or <| (identR tys L s).or (truncR tys zdefs L s)
+  (foldR L s).or <| (identR tys L s).or <| (truncR tys zdefs L s).or (sextR tys sdefs L s)
 
 /-- The aliases of a pair, in the order of the statements (`orderOf`): each statement of `f` that `f₂` lacks and that a rule aliases,
     from the aliases before it (an untrusted inference: `wfAB` checks it). -/
 def aliasesOf (f f₂ : HFunc) : List (Nat × Operand) :=
   let D := Cfg.declsOf f
   let Z := zextsOf f
+  let S := sextsOf f
   (orderOf f).foldl (fun L b => b.body.foldl (fun L s =>
     match s.dsts with
     | [(v, _)] =>
       if f₂.ids.contains v then L else
-      match ruleOf (fun x => D.lookup x) (fun u => Z.lookup u) L s with
+      match ruleOf (fun x => D.lookup x) (fun u => Z.lookup u) (fun u => S.lookup u) L s with
       | some p => L ++ [p]
       | none => L
     | _ => L) L) []
@@ -308,6 +351,68 @@ def zextSpec (c : H.Ctx) (f : HFunc) : DefSpec c where
     rw [hn (.var y) (by simp [HInst.ops, Inst.args]) y (by simp [Operand.ids])]
   stab _ _ _ := rfl
 
+theorem sextOf_eq {f : HFunc} {s : HStmt} {u y K : Nat} (h : sextOf f s = some (u, y, K)) :
+    ∃ t M, s = ⟨[(u, t)], .base (.cast .sext (.var y) (.int K))⟩ ∧ tysOf f y = some (.int M) ∧ Ty.value (.int K) = true ∧
+      M ≠ 256 := by
+  rcases s with ⟨ds, i⟩
+  unfold sextOf at h
+  split at h
+  · next u' t y' K' hd hi =>
+    split at h
+    · next M hty =>
+      split at h
+      · next hc =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        simp only at hd hi
+        exact ⟨t, M, by rw [hd, hi], hty, hc.1, hc.2⟩
+      · cases h
+    · cases h
+  · cases h
+
+theorem sextsOf_lookup {f : HFunc} (hP : hPre f = true) {u y K : Nat} (h : (sextsOf f).lookup u = some (y, K)) :
+    ∃ (ba ka : Nat) (blk : HBlock) (s : HStmt), f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ sextOf f s = some (u, y, K) := by
+  obtain ⟨s, hs, hz⟩ := List.mem_filterMap.mp (Steps.mem_of_lookup h)
+  obtain ⟨b, hb, hsb⟩ := List.mem_flatMap.mp hs
+  obtain ⟨ka, hka⟩ := List.mem_iff_getElem?.mp hsb
+  exact ⟨b.id, ka, b, s, hblock?_of_mem hP hb, hka, hz⟩
+
+/-- The definitions of the `sext`s of `f`: `u = sext y iK` gives `y`'s value sign-extended (`sextVal`), an integer by `EnvFits` and
+    `y`'s declaration; `run` reads `EnvFits` (`Q`). -/
+def sextSpec (c : H.Ctx) (f : HFunc) : DefSpec c where
+  supp s := (sextOf f s).isSome
+  val s e _ := match s.inst with
+    | .base (.cast _ (.var y) (.int K)) => (e[y]?).bind (sextVal K)
+    | _ => none
+  Q e := EnvFits c.structs f e
+  single {s} h := by
+    obtain ⟨⟨u, y, K⟩, hz⟩ := Option.isSome_iff_exists.mp h
+    obtain ⟨t, M, rfl, -⟩ := sextOf_eq hz
+    exact ⟨u, t, rfl⟩
+  run {I e st st' s vals} h hQ hs := by
+    obtain ⟨⟨u, y, K⟩, hz⟩ := Option.isSome_iff_exists.mp h
+    obtain ⟨t, M, rfl, hty, hK, hM⟩ := sextOf_eq hz
+    cases hs with
+    | ok hi =>
+      obtain ⟨x, v, hx, -, hv, rfl, -⟩ := FoldRules.stepInst_cast_ok.mp hi
+      have hyx : e[y]? = some x := hx
+      obtain ⟨n, rfl, -⟩ := FoldRules.fit_int (hQ y _ x (Steps.mem_of_lookup (l := Cfg.declsOf f) hty) hyx) hM
+      rw [castVal_intImm hK (.inr (.inl rfl))] at hv
+      cases hv
+      refine ⟨_, ?_, rfl⟩
+      show (e[y]?).bind (sextVal K) = _
+      rw [hyx]
+      rfl
+    | alloca hs' => cases hs'
+    | objAlloc hs' => cases hs'
+    | malloc hs' => cases hs'
+  agree {s e e' _} h hn := by
+    obtain ⟨⟨u, y, K⟩, hz⟩ := Option.isSome_iff_exists.mp h
+    obtain ⟨t, M, rfl, -⟩ := sextOf_eq hz
+    simp only
+    rw [hn (.var y) (by simp [HInst.ops, Inst.args]) y (by simp [Operand.ids])]
+  stab _ _ _ := rfl
+
 /-! ## Hop A -/
 
 section sim
@@ -336,7 +441,7 @@ theorem aliasOp_dom (hP : hPre f = true) (hC : AliasGen.Covered f L) {b k : Nat}
 theorem hid_rule (hP : hPre f = true) (hW : WfA f L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
     {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e) (hd : DefPoint (zextSpec c f) f b k e st)
-    (hfit : EnvFits c.structs f e) (hst : HStep c I e st s (.ok vals st')) :
+    (hds : DefPoint (sextSpec c f) f b k e st) (hfit : EnvFits c.structs f e) (hst : HStep c I e st s (.ok vals st')) :
     ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
   intro v o hl j hj
@@ -346,7 +451,7 @@ theorem hid_rule (hP : hPre f = true) (hW : WfA f L) {b k : Nat} {blk : HBlock} 
   have hC := hW.locatedDef.covered hP
   have hag := AliasGen.stmt_agree hP hC hb hr hs hα
   suffices hobl : FoldRules.Obl s.dsts v vals e o from hobl j hj
-  rcases hrule with h | h | h
+  rcases hrule with h | h | h | h
   · obtain ⟨w, n, hf, rfl⟩ := foldR_eq h
     exact FoldRules.obl_single hty ⟨_, hstep_foldA hst hf hag, rfl⟩
   · obtain ⟨t, op, a, a', rfl, hrec⟩ := identR_eq h
@@ -360,6 +465,16 @@ theorem hid_rule (hP : hPre f = true) (hW : WfA f L) {b k : Nat} {blk : HBlock} 
     obtain ⟨tz, Mz, rfl, -⟩ := zextOf_eq hzo
     obtain ⟨-, w, hw, hv⟩ := hd bz kz blz _ hbz hsz hsupp u (by simp) (aliasOp_dom hP hC hb hr hs ha hru)
     have hv' : (e[y]?).bind (zextVal K) = some w := hv
+    obtain ⟨yv, hy, hyv⟩ := Option.bind_eq_some_iff.mp hv'
+    exact ⟨yv, hy, by rw [hw, hyv]⟩
+  · obtain ⟨t, a, M, rfl, hrec⟩ := sextR_eq h
+    have ha : a ∈ HInst.ops (.base (.cast .trunc a (.int M))) := by simp [HInst.ops, Inst.args]
+    refine FoldRules.hid_truncSext_obl (fitAt_tysOf hfit) (hag a ha) hrec (fun u y K hru hz => ?_) hst
+    obtain ⟨bz, kz, blz, sz, hbz, hsz, hzo⟩ := sextsOf_lookup hP hz
+    have hsupp : (sextSpec c f).supp sz = true := by simp [sextSpec, hzo]
+    obtain ⟨tz, Mz, rfl, -⟩ := sextOf_eq hzo
+    obtain ⟨-, w, hw, hv⟩ := hds bz kz blz _ hbz hsz hsupp u (by simp) (aliasOp_dom hP hC hb hr hs ha hru)
+    have hv' : (e[y]?).bind (sextVal K) = some w := hv
     obtain ⟨yv, hy, hyv⟩ := Option.bind_eq_some_iff.mp hv'
     exact ⟨yv, hy, by rw [hw, hyv]⟩
 
@@ -379,29 +494,40 @@ theorem zextSpec_not_call {s : HStmt} {g : String} {as : List Operand} (hsi : s.
   obtain ⟨t, M, rfl, -⟩ := zextOf_eq hz
   cases hsi
 
-/-- The definitions of the `zext`s and the declared types along a run: the client of the aliases.  `zextSpec` reads no state, so
-    the definition fact holds at every state. -/
+theorem sextSpec_not_call {s : HStmt} {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as))
+    (h : (sextSpec c f).supp s = true) : False := by
+  obtain ⟨⟨u, y, K⟩, hz⟩ := Option.isSome_iff_exists.mp h
+  obtain ⟨t, M, rfl, -⟩ := sextOf_eq hz
+  cases hsi
+
+/-- The definitions of the `zext`s and `sext`s and the declared types along a run: the client of the aliases.  `zextSpec` and
+    `sextSpec` read no state, so the definition facts hold at every state. -/
 def client (hP : hPre f = true) (hW : WfA f L) : AliasGen.Client f L c I where
-  P b k e := (∀ st, DefPoint (zextSpec c f) f b k e st) ∧ EnvFits c.structs f e
+  P b k e := (∀ st, DefPoint (zextSpec c f) f b k e st) ∧ (∀ st, DefPoint (sextSpec c f) f b k e st) ∧ EnvFits c.structs f e
   stepOk hb hr hs _ hd hst hbv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
-      let ⟨w, hw, hv⟩ := (zextSpec c f).run hsupp hd.2 hst; ⟨w, hw, hv⟩,
+      let ⟨w, hw, hv⟩ := (zextSpec c f).run hsupp hd.2.2 hst; ⟨w, hw, hv⟩,
+      fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (sextSpec c f).run hsupp hd.2.2 hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
-        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2 hbv⟩
   stepCall hb hr hs _ hd hsi hbv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (zextSpec_not_call hsi hsupp).elim,
+      fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.1 _) hbv fun hsupp => (sextSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
-        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2 hbv⟩
   hidStep hb hr hs hα hd hst hbv :=
-    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_rule hP hW hb hr hs hα (hd.1 _) hd.2 hst)
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv (hid_rule hP hW hb hr hs hα (hd.1 _) (hd.2.1 _) hd.2.2 hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
     fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
-  Pb e prev _ := (∀ st, DefBlk (zextSpec c f) f e st prev) ∧ EnvFits c.structs f e
+  Pb e prev _ := (∀ st, DefBlk (zextSpec c f) f e st prev) ∧ (∀ st, DefBlk (sextSpec c f) f e st prev) ∧
+    EnvFits c.structs f e
   zero hb hi _ hpb he :=
     ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
-      EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2 (by rw [← enter_eq c I]; exact he)⟩
-  edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), hd.2⟩
-  init _ hbv := ⟨(fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
+      fun _ => DefFacts.defPoint_zero hP hb hi (hpb.2.1 _) he,
+      EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2.2 (by rw [← enter_eq c I]; exact he)⟩
+  edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), fun _ => DefFacts.defPoint_edge hb (hd.2.1 _), hd.2.2⟩
+  init _ hbv := ⟨(fun _ _ hp => by cases hp), (fun _ _ hp => by cases hp), EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
 
 /-- Hop A: the statements a rule aliases are replaced by their aliases. -/
 theorem foldSim (hP : hPre f = true) (hW : WfA f L) (I : ExecutionEnv) :
@@ -416,6 +542,14 @@ end sim
 def dropDefs (g : HFunc) (ks : List Nat) : HFunc :=
   { g with blocks := g.blocks.map fun b => { b with body := b.body.filter fun s => !(s.dsts.any fun d => ks.contains d.1) } }
 
+/-- `g` without the phis and the statements that define a value `f₂` does not name (`AdceH` checks that each is removable and that
+    nothing left names it). -/
+def dropLost (g f₂ : HFunc) : HFunc :=
+  let ids := f₂.ids
+  { g with blocks := g.blocks.map fun b => { b with
+      phis := b.phis.filter fun φ => ids.contains φ.dst
+      body := b.body.filter fun s => s.dsts.all fun d => ids.contains d.1 } }
+
 /-- The check of a pair: the static loads made `bitcast`s of their immediates (hop L), hop A, the dead statements removed, and the
     `gep`s with zero indices made `bitcast`s. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f₂ : HFunc) : Bool :=
@@ -425,7 +559,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
       let L := aliasesOf f₁ f₂
       wfAB f₁ L &&
         let g := mapFunc L f₁
-        let fa := dropDefs g (L.map (·.1))
+        let fa := dropLost g f₂
         AdceH.checkFunc structs globals g fa && GepFold.checkFunc structs fa f₂
 
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f₂ : HFunc}
@@ -504,7 +638,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f�
       if !wfAB f₁ L then some "an alias is not what a rule gives at the statement that defines it, or not in scope there"
       else
         let g := mapFunc L f₁
-        let fa := dropDefs g (L.map (·.1))
+        let fa := dropLost g f₂
         if !AdceH.checkFunc structs globals g fa then
           some s!"a statement the output lacks is not a fold, or its value is still used: {(AdceH.whyFunc structs globals g fa).getD ""}"
         else if !GepFold.checkFunc structs fa f₂ then

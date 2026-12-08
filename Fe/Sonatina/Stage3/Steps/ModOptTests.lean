@@ -8,10 +8,10 @@ import Fe.Sonatina.H.Parse
 `ModOpt.why` agreeing on each verdict (`none` exactly when accepted).
 
 - Accepted: the empty record between equal modules, and a record whose passes changed nothing (the names `fold_fresh`,
-  `jump_thread` have no checker); a `cfg_cleanup` pass (`Merge`) among passes that changed nothing; two `cfg_cleanup` passes
+  `code_sink` have no checker); a `cfg_cleanup` pass (`Merge`) among passes that changed nothing; two `cfg_cleanup` passes
   that merge one block each, in the order they ran; a `dead_func_elim` pass (`Prune`) that drops a function; a
   `dead_arg_elim` pass (`SigOpt`) that drops a parameter with its arguments.
-- Refused, with the pass and the reason: an unknown kind (`jump_thread`) that changed a function; a `cfg_cleanup` pass whose
+- Refused, with the pass and the reason: an unknown kind (`code_sink`) that changed a function; a `cfg_cleanup` pass whose
   step has a kind with no checker; a step its checker refuses; an unread pass; the two `cfg_cleanup` passes in the wrong
   order; `dead_func_elim` dropping a function the output still has; `dead_arg_elim` whose output still reads the dropped
   parameter.
@@ -131,13 +131,13 @@ func private %dead() {
 #eval show IO Unit from do
   accepted "the empty record" (hov u1) (hov u1) []
   accepted "passes that changed nothing" (hov u1) (hov u1)
-    [emptyPass "fold_fresh", emptyPass "jump_thread", emptyPass "cfg_cleanup", emptyPass "dead_func_elim"]
+    [emptyPass "fold_fresh", emptyPass "code_sink", emptyPass "cfg_cleanup", emptyPass "dead_func_elim"]
   accepted "a step that lists no function, of a kind with no checker" (hov u1) (hov u1)
-    [⟨"jump_thread", .step ⟨[⟨"jump_thread", ⟨[], []⟩, {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩⟩]
+    [⟨"code_sink", .step ⟨[⟨"code_sink", ⟨[], []⟩, {}⟩], ⟨[], []⟩, ⟨[], []⟩⟩⟩]
   accepted "cfg_cleanup" (hov u1) (hov m1)
-    [emptyPass "fold_fresh", passOf "cfg_cleanup" "cfg_cleanup" u1 ["f"], emptyPass "jump_thread"]
+    [emptyPass "fold_fresh", passOf "cfg_cleanup" "cfg_cleanup" u1 ["f"], emptyPass "code_sink"]
   accepted "two cfg_cleanup passes" (hov u1) (hov m1)
-    [passOf "cfg_cleanup" "cfg_cleanup" u1 ["f"], emptyPass "jump_thread", passOf "cfg_cleanup" "cfg_cleanup" mid1 ["f"]]
+    [passOf "cfg_cleanup" "cfg_cleanup" u1 ["f"], emptyPass "code_sink", passOf "cfg_cleanup" "cfg_cleanup" mid1 ["f"]]
   accepted "dead_func_elim" (hov (u1 ++ deadF)) (hov u1) [passOf "dead_func_elim" "" (u1 ++ deadF) [] ["dead"]]
   -- `M` a selection of `U`'s functions: the dropped function need not be recorded (`Select.check`)
   accepted "a dropped function the record omits" (hov (u1 ++ deadF)) (hov u1) []
@@ -148,9 +148,9 @@ func private %dead() {
 
 #eval show IO Unit from do
   refused "an unknown kind that changed a function" (hov u1) (hov m1)
-    [emptyPass "fold_fresh", passOf "jump_thread" "jump_thread" u1 ["f"]] 1 "jump_thread" "" "no checker for the pass jump_thread"
-  refused "a step kind with no checker" (hov u1) (hov m1) [passOf "cfg_cleanup" "jump_thread" u1 ["f"]] 0 "cfg_cleanup" "init"
-    "no checker for the step kind jump_thread"
+    [emptyPass "fold_fresh", passOf "code_sink" "code_sink" u1 ["f"]] 1 "code_sink" "" "no checker for the pass code_sink"
+  refused "a step kind with no checker" (hov u1) (hov m1) [passOf "cfg_cleanup" "code_sink" u1 ["f"]] 0 "cfg_cleanup" "init"
+    "no checker for the step kind code_sink"
   refused "a step its checker refuses" (hov u1) (hov (sub m1 "sub v2 v0" "sub v2 v1"))
     [passOf "cfg_cleanup" "cfg_cleanup" u1 ["f"]] 0 "cfg_cleanup" "init" "f: "
   refused "an unread pass" (hov u1) (hov m1) [⟨"cfg_cleanup", .unread "adds the function g"⟩] 0 "cfg_cleanup" ""

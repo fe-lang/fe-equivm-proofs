@@ -34,6 +34,10 @@ mentions, and distinct (S5); each copied `return` returns as many operands as th
 S6), and a single return's results are the copies of its operands (S7); a result that stands for a value of the caller
 (a stable result: the callee returns a parameter, read as the argument) names one in scope at the call (S9); no phi is left
 trivial (S10).
+
+A site of a simple shape (`remove`, `splice`, `splice_term`: a callee of one block, whose copy replaces the call) is
+computed by its own rule (`simple`) and accepted if it is the full form of the same site (`fullOf`: the callee's block
+and the continuation at spare ids) with those two blocks merged into the call's block (`checkMergeH`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Inline
@@ -297,6 +301,53 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
   let blocks ← if s.cont.isSome then pure blocks else dropRegion blocks c
   return { f with blocks }
 
+/-! ## The simple shapes -/
+
+/-- The witness of shape `full` a site of a simple shape is checked through: the callee's one block copied at the spare
+    id `nextBlock f`, and if it returns, the continuation at the next id. -/
+def fullOf (f g : HFunc) (s : InlineSite) : InlineSite :=
+  let nb := nextBlock f
+  match g.blocks with
+  | [B] => match B.term with
+    | .base (.ret _) => { s with shape := .full, blocks := [⟨B.id, nb, 1⟩], cont := some (nb + 1), returns := [B.id] }
+    | _ => { s with shape := .full, blocks := [⟨B.id, nb, 1⟩], cont := none, returns := [] }
+  | _ => s
+
+/-- The caller after a site of a simple shape, by its rule: `remove` deletes the call (the callee is a `return` alone),
+    `splice` puts the callee's statements in its place (the callee ends in a `return`), `splice_term` puts the callee's
+    statements and its exit in place of the call and the rest of the block (the call's block has no successor); every
+    reference to a result of the call is replaced by what it stands for. -/
+def simple (f g : HFunc) (s : InlineSite) : Except String HFunc := do
+  let ⟨b, pre, rs, args, post⟩ ← callAt f s
+  let [B] := g.blocks | throw s!"{g.name} is not one block"
+  let σ := sigma g.params args s.values
+  let body := B.body.map (copyStmt σ fun x => (runMap s.values x).getD x)
+  let b' : HBlock ← match s.shape, B.term with
+    | .remove, .base (.ret _) =>
+      unless B.body.isEmpty do throw s!"{g.name} is not a return alone"
+      pure ⟨b.id, b.phis, pre ++ post, b.term⟩
+    | .splice, .base (.ret _) => pure ⟨b.id, b.phis, pre ++ body ++ post, b.term⟩
+    | .spliceTerm, t =>
+      unless t.succs.isEmpty && !(t matches .base (.ret _)) do throw s!"{g.name} does not end in an exit"
+      unless b.term.succs.isEmpty do throw s!"block{b.id} has a successor"
+      pure ⟨b.id, b.phis, pre ++ body, t.mapOps σ⟩
+    | _, _ => throw s!"{g.name} does not end as the shape requires"
+  let sub := subst rs s.results
+  return { f with blocks := f.blocks.map fun X =>
+    let X := if X.id == b.id then b' else X
+    ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ }
+
+/-- The caller after a site: a full one by `full`; a simple one by its rule (`simple`), accepted if it is the full form
+    (`full` of `fullOf`) with the copied block and the continuation merged into the call's block (`checkMergeH`). -/
+def rebuild (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : Except String HFunc :=
+  match s.shape with
+  | .full => full structs f g s
+  | _ => do
+    let fT ← simple f g s
+    let fF ← full structs f g (fullOf f g s)
+    unless checkMergeH fF fT do throw "the caller is not the full form with the callee's block merged into the call's"
+    pure fT
+
 /-! ## The sites of a pass, replayed -/
 
 /-- The names in `ok` are of functions the running module has that `hPre` accepts: `h` is added after the test. -/
@@ -331,9 +382,7 @@ def site (M : HModule) (ok : List String) (s : InlineSite) : Except String (HMod
   let some g := M.funcN s.callee | throw s!"no callee {s.callee}"
   let ok ← ensure ok g
   let ok ← (ensure ok f).mapError (callerWhy f s)
-  let f' ← match s.shape with
-    | .full => full M.structs f g s
-    | _ => throw "a trivial shape (not checked yet)"
+  let f' ← rebuild M.structs f g s
   return (M.updateF [f'], ok.filter (!nameEq · f.name))
 
 /-- The sites in order, on the running module; an error names the site's index, caller and callee. -/

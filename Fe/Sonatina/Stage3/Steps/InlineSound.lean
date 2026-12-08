@@ -3,7 +3,7 @@ import Fe.Sonatina.Stage3.Steps.InlineFull
 /-!
 # The inline pass checker and its soundness (`s4/inline`)
 
-- `site_sound`: one site refines the section (`full_funcSimAt` for the caller, the identity for the rest), keeps what
+- `site_sound`: one site refines the section (`rebuild_funcSimAt` for the caller, the identity for the rest), keeps what
   `ok` claims and changes only the caller.
 - `replay_sound`: the sites in order.
 - `secOk_sound`: the section before the pass (the dropped functions added, the listed ones put back) is refined by the
@@ -93,14 +93,9 @@ theorem site_sound {S : HSection} {ok ok' : List String} {s : InlineSite} {M' : 
   have hg' : S.module.func? s.callee = some g := (HModule.funcN_eq _ _).symm.trans hg
   obtain ⟨hok₁, hpg⟩ := ensure_ok hok (hgn ▸ hg') he₁
   obtain ⟨hok₂, hpf⟩ := ensure_ok hok₁ (hfn ▸ hf') he₂
-  cases hsh : s.shape with
-  | remove | splice | spliceTerm => rw [hsh] at h; simp only at h; obtain ⟨_, h', -⟩ := bind_ok h; cases h'
-  | full =>
-  rw [hsh] at h
-  simp only at h
   obtain ⟨f', hfull, h⟩ := bind_ok h
   cases h
-  have hname : f'.name = f.name := full_name hpf hpg hfull
+  have hname : f'.name = f.name := rebuild_name hpf hpg hfull
   have hfunc : ∀ n, (S.module.updateF [f']).func? n =
       (S.module.func? n).map fun h => if h.name == f'.name then f' else h := updateF_func? _ _
   refine ⟨?_, fun n hn => ?_, rfl, rfl, rfl, fun n hn => ?_⟩
@@ -122,7 +117,7 @@ theorem site_sound {S : HSection} {ok ok' : List String} {s : InlineSite} {M' : 
           subst this
           rw [hf'] at hS
           cases hS
-          exact full_funcSimAt hg' hpf hpg hfull I
+          exact rebuild_funcSimAt hg' hpf hpg hfull I
         · rw [if_neg (by simpa using hh)] at hn
           subst hn
           exact FuncSim.refl (Rel.eq_fund _) _ _
