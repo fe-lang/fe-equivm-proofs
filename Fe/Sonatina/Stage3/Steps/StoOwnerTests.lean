@@ -156,6 +156,15 @@ theorem sec_refines (Q : ExecutionEnv → Prop) : H.SecRefinesQ Q (sec f₁) (se
   obtain ⟨rfl, rfl⟩ := hg'
   exact ⟨f₁, by simp [sec, HModule.func?, f₁, fn], fun I _ => fwd _ I⟩
 
+/-- `SimInv.eqSubVO` gives what `StoFwdSim.client` asks of its invariant: a load reads back the word a store of its kind wrote
+    (`hself`, the store variant), a valid environment (`hSE`), and states that advance by `State.Ext` (`hSA`). -/
+theorem client_args (c : H.Ctx) (I : ExecutionEnv) (stores : Bool) :
+    (stores = true → ∀ {e st}, (AliasGen.SimInv.eqSubVO c I).V e st → ∀ t k w,
+      sWord t I (sStore t I st.world.accounts k w) k = w) ∧
+    (∀ {e st}, (AliasGen.SimInv.eqSubVO c I).V e st → EnvValid st.blocks.size e) ∧
+    (∀ {st st'}, (AliasGen.SimInv.eqSubVO c I).adv st st' → st.Ext st') :=
+  ⟨fun _ _ _ hV t _ _ => sWord_sStore_self t hV.2, fun h => h.1.1, id⟩
+
 /-- Without the code owner's account the store is dropped and the load reads 0. -/
 theorem load_reads_zero (I : ExecutionEnv) {σ : AccountMap} (h : σ.get? I.codeOwner = none) (k v : UInt256) :
     sWord false I (sStore false I σ k v) k = ⟨0⟩ := by
