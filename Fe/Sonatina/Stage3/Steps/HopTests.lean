@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.ModOpt
 /-!
 # Tests of the checker of `jump_thread` and `loop_rotate` (`Cfg/HopCheck.lean`)
 
-`Cfg.Hop.checkFunc` (with `HopDecide.hopKb`, the knowledge of tip T4, and `immKb`, immediates only) and `whyFunc`, which must
+`Cfg.Hop.checkFunc` (with `HopDecide.hopKb`, the knowledge of tips T4 and T5, and `immKb`, immediates only) and `whyFunc`, which must
 agree with it, on real function steps of corpus v22 (`top265v`), the examples of `s4/passes/DESIGN-CFG.md` §1:
 
 - `jump_thread`: a branch decided by copies that fold (`lone`, class B1), by an immediate condition and a phi entry that is an
@@ -14,8 +14,8 @@ agree with it, on real function steps of corpus v22 (`top265v`), the examples of
   name the predecessor's own branch is on (`lowprod`, B5, the edge pin);
 - `loop_rotate`: a reused preheader and a plain latch (`mix1`), a created preheader with phis and a split latch (`mix2`), an
   aggregate copied (`mandel`), a created preheader with no phi and two loops (`words`);
-- refused until tip T5: a branch decided by an `enum.make` variant (`modexp`, B6) and by a pin on a dominating edge (`weth`,
-  B7).
+- tip T5: a branch decided by the variant of an `enum.make` of the block (`modexp`, B6) and by the branch of the edges into the
+  block (`weth`, B7).
 
 Then one refused mutant per condition the check tests, each refused for the reason it should be, one per kind of fact the
 knowledge `hopKb` gives, and the entries `jump_thread` and `loop_rotate` of `ModOpt.table`.
@@ -1894,7 +1894,8 @@ global private const @layout_4 $const_region_2 = {1, 0, 0, 0};
 
 #eval show IO Unit from do
   for (what, p) in [("lone", lone), ("viewer", viewer), ("store", store), ("probe", probe), ("bank", bank),
-      ("chain", chain), ("lowprod", lowprod), ("mix1", mix1), ("mix2", mix2), ("mandel", mandel), ("words", words)] do
+      ("chain", chain), ("lowprod", lowprod), ("mix1", mix1), ("mix2", mix2), ("mandel", mandel), ("words", words),
+      ("modexp", modexp), ("weth", weth)] do
     accepts what HopDecide.hopKb p
   -- immediates alone decide B2 and B3, and loop rotation decides nothing
   for (what, p) in [("viewer", viewer), ("store", store), ("bank", bank), ("mix1", mix1), ("mix2", mix2),
@@ -1905,9 +1906,9 @@ global private const @layout_4 $const_region_2 = {1, 0, 0, 0};
   refuses "probe (immediates)" "is not decided" immKb probe
   -- the edge pin needs the output block's own branch
   refuses "lowprod (immediates)" "is not decided" immKb lowprod
-  -- tip T5
-  refuses "modexp" "is not decided" HopDecide.hopKb modexp
-  refuses "weth" "is not decided" HopDecide.hopKb weth
+  -- an `enum.make` variant, and the edges into the block
+  refuses "modexp (immediates)" "is not decided" immKb modexp
+  refuses "weth (immediates)" "is not decided" immKb weth
 
 /-! ## Mutants: one per condition -/
 
@@ -1959,6 +1960,85 @@ global private const @layout_4 $const_region_2 = {1, 0, 0, 0};
   -- block17, and on to block18, whose statements no copy computes
   refuses "edge pin" "block18: no copy computes" kb (lowprod.editAfter "br v423 block16 block13;" "br v423 block17 block13;")
 
+/-! ## The knowledge of tip T5: the variants of the enum values a block makes, the edges into a block
+
+`hopKb` on single queries of the output of `modexp` (block21 makes `v31` of variant 1, its copy `v48 = enum.is_variant v31
+#variant_1`) and of `weth` (block16 ends in `br v26 block26 block28`, `v26` an `i1`), then one case per condition each is refused
+for, and refused mutants of the steps. -/
+
+/-- The output block `b` of `p` with the statements after its first `pre` as the copies: what `hopKb` gives of `o`. -/
+def kbAt (p : Pair) (b pre : Nat) (o : Operand) : IO (Option Fact) := do
+  let f' ← readFn p.header p.after p.name
+  let some blk := f'.block? b | fail s!"no block{b}"
+  return HopDecide.hopKb f' b (blk.body.drop pre) blk.term 0 o
+
+def kbIs (what : String) (p : Pair) (b pre : Nat) (o : Operand) (fact : Option Fact) : IO Unit := do
+  let r ← kbAt p b pre o
+  unless r == fact do fail s!"{what}: {repr r}, not {repr fact}"
+
+/-- What `edgePin` gives of `r` at the output block `X` of `p`. -/
+def edgeIs (what : String) (p : Pair) (X r : Nat) (fact : Option Fact) : IO Unit := do
+  let f' ← readFn p.header p.after p.name
+  let e := HopDecide.edgePin f' X r
+  unless e == fact do fail s!"{what}: {repr e}, not {repr fact}"
+
+#eval show IO Unit from do
+  let kb := HopDecide.hopKb
+  -- variants: `v48` is 1, and `v49 = enum.is_variant v32 #variant_1` of block22, `v32` of variant 0, is 0
+  kbIs "variant" modexp 21 2 (.var 48) (some (.word 1))
+  kbIs "variant 0" modexp 22 1 (.var 49) (some (.word 0))
+  -- V2: a statement after the `enum.make` binds `v31` again
+  kbIs "variant rebound" (modexp.editAfter "        v48.i1 = enum.is_variant v31 #variant_1;\n"
+    "        v48.i1 = enum.is_variant v31 #variant_1;\n        v31.@layout_6 = enum.make @layout_6 #variant_0;\n") 21 2
+    (.var 48) (some (.word 0))
+  kbIs "variant rebound (no enum)" (modexp.editAfter "        v48.i1 = enum.is_variant v31 #variant_1;\n"
+    "        v48.i1 = enum.is_variant v31 #variant_1;\n        v31.i256 = add v0 v0;\n") 21 2 (.var 48) none
+  -- V2: the block does not make `v31` (block2 ends with the copy, but `v31` is made in block21)
+  kbIs "variant made elsewhere" (modexp.editAfter "        (v36.i256, v37.i1) = umulo v35 8.i256;\n"
+    "        (v36.i256, v37.i1) = umulo v35 8.i256;\n        v50.i1 = enum.is_variant v31 #variant_1;\n") 2 5
+    (.var 50) none
+  -- V1: a copy that is no `enum.tag` or `enum.is_variant`
+  kbIs "variant of no tag" (modexp.editAfter "v48.i1 = enum.is_variant v31 #variant_1;" "v48.i1 = is_zero v0;") 21 2
+    (.var 48) none
+  -- the copy before the `enum.make`: the block's statements are not the input's
+  refuses "copy before the make" "differs" kb (modexp.editAfter
+    "        v31.@layout_6 = enum.make @layout_6 #variant_1 v30;\n        v48.i1 = enum.is_variant v31 #variant_1;\n"
+    "        v48.i1 = enum.is_variant v31 #variant_1;\n        v31.@layout_6 = enum.make @layout_6 #variant_1 v30;\n")
+  -- the copy's result of another type than the input statement's
+  refuses "copy of another type" "no copy computes" kb (modexp.editAfter "v48.i1 = enum.is_variant" "v48.i8 = enum.is_variant")
+  -- the variant made: block22 makes variant 1, so the input's hop goes on to block2, not to the output's block3, and block2's
+  -- statements are no copies of block22
+  let v1 := "v32.@layout_6 = enum.make @layout_6 #variant_1;"
+  refuses "the variant made" "slot 0 to block3: block2: no copy computes" kb
+    ((modexp.editBefore "v32.@layout_6 = enum.make @layout_6 #variant_0;" v1).editAfter
+      "v32.@layout_6 = enum.make @layout_6 #variant_0;" v1)
+  -- the edge pin: `v26` is not zero in block26 and zero in block28
+  kbIs "edge pin" weth 26 4 (.var 26) (some .nonzero)
+  kbIs "edge pin zero" weth 28 1 (.var 26) (some (.word 0))
+  edgeIs "edge pin" weth 26 26 (some .nonzero)
+  -- E1: the entry block (no block goes to it)
+  edgeIs "entry" weth 0 26 none
+  -- E2: a block that goes to block26 by `jump`, by `br_table`, by both slots, or on the other slot; block26 its own
+  -- predecessor on the other slot
+  let extra (t : String) := weth.editAfter "    block28:\n" s!"    block99:\n        {t}\n\n    block28:\n"
+  edgeIs "jump into the block" (extra "jump block26;") 26 26 none
+  edgeIs "br_table into the block" (extra "br_table v26 block26 (1.i1 block28);") 26 26 none
+  edgeIs "both slots" (extra "br v26 block26 block26;") 26 26 none
+  edgeIs "the other slot" (extra "br v26 block28 block26;") 26 26 none
+  edgeIs "own predecessor" (weth.editAfter "        v32.i256 = shl v31 v27;\n        jump block31;"
+    "        v32.i256 = shl v31 v27;\n        br v26 block31 block26;") 26 26 none
+  edgeIs "another condition" (extra "br v5 block26 block28;") 26 26 none
+  -- E3: the block binds `v26`
+  edgeIs "bound in the block" (weth.editAfter "        v32.i256 = shl v31 v27;\n        jump block31;"
+    "        v32.i256 = shl v31 v27;\n        v26.i1 = lt v21 32.i256;\n        jump block31;") 26 26 none
+  -- E4: `v26` declared as a word, which a pointer fits
+  let wide := "v26.i256 = lt v21 32.i256;"
+  edgeIs "a word" (weth.editAfter "v26.i1 = lt v21 32.i256;" wide) 26 26 none
+  refuses "a word" "is not decided" kb ((weth.editBefore "v26.i1 = lt v21 32.i256;" wide).editAfter
+    "v26.i1 = lt v21 32.i256;" wide)
+  -- a block no run reaches that jumps to block26: the threaded slot is not decided
+  refuses "jump into the block" "is not decided" kb (extra "jump block26;")
+
 /-! ## The witness -/
 
 #eval show IO Unit from do
@@ -2006,7 +2086,7 @@ def modCheck (name : String) (p : Pair) (after : String) : IO (Bool × Option (N
   | (false, some (0, "loop_rotate", _, _)) => pure ()
   | r => fail s!"loop_rotate mutant: expected refused by the pass, got {repr r}"
   -- threaded steps are accepted by the table's `jump_thread`
-  for (what, p) in [("viewer", viewer), ("lone", lone), ("lowprod", lowprod)] do
+  for (what, p) in [("viewer", viewer), ("lone", lone), ("lowprod", lowprod), ("modexp", modexp), ("weth", weth)] do
     match ← modCheck "jump_thread" p p.after with
     | (true, none) => pure ()
     | r => fail s!"jump_thread {what}: expected accepted, got {repr r}"

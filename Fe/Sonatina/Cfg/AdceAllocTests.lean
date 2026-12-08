@@ -10,7 +10,7 @@ text syntax.
 
 Accepted: a dead `alloca` of a struct, of an array, of a scalar; two of them, with a kept statement
 between; one in a loop body; with a dead `agg.make` and the empty block the step removes, as the corpus
-has them.  Rejected: an `alloca` whose result a kept statement names; an `alloca` declared at
+has them; a dead `obj.alloc`, alone and with its dead `obj.proj` and `obj.load` (E1).  Rejected: an `alloca` whose result a kept statement names; an `alloca` declared at
 another type than a pointer or a word; an `alloca` of a type too large for any address word; a removed
 call; a changed terminator or phi; a kept `alloca` that is not the output's.
 -/
@@ -212,5 +212,17 @@ func private %f(v0.i256) -> i256 {
 #guard !via [] (viaMallocPre.replace "return v0;" "return v2;") viaPost
 -- an `evm_malloc` whose result a kept statement uses
 #guard !via [] (viaMallocPre.replace "return v0;" "mstore v1 v0 i256;\n        return v0;") viaPost
+
+/-! ## The hop that removes `obj.alloc`s (E1) -/
+
+-- a dead `obj.alloc`, as `aggregate_scalarize` removes it; its result declared at a word too
+#guard hopAccepts objTypes (allocPre "v1.objref<@s> = obj.alloc @s;") allocPost
+#guard hopAccepts objTypes (allocPre "v1.i256 = obj.alloc @s;") allocPost
+-- rejected: a result declared at another type than a pointer, an object reference or a word
+#guard hopRejects "a statement that is not an allocation the check can remove" objTypes
+  (allocPre "v1.i8 = obj.alloc @s;") allocPost
+-- through the injection: the dead `obj.alloc`, its dead `obj.proj` and `obj.load`, and the empty block
+#guard via objTypes (viaPre.replace "v1.*@layout_1 = alloca @layout_1;\n        v2.@layout_1 = agg.make @layout_1 v0;"
+  "v1.objref<@s> = obj.alloc @s;\n        v2.objref<i64> = obj.proj v1 1.i64;\n        v3.i64 = obj.load v2;") viaPost
 
 end Fe.Sonatina.Cfg.AdceAlloc.Tests

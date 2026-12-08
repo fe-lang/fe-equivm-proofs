@@ -8,7 +8,7 @@ import Fe.Sonatina.Cfg.AggFacts
 the same state, or halts `ub` or `exhausted` (which excuse any output).  This file proves it of the
 scalar statements `rmInstS` accepts, at operands that evaluate to values that fit their declared
 types (`DefinedH.OperandOk`, which `DefinedH.stmt_uses` gives at a point of the input): a binary
-operation, a comparison, `iszero`, `not`, `neg`, a cast, `trunc_nuw`, `select`, `black_box`
+operation, a comparison, `iszero`, `not`, `neg`, `bswap` (`bswapNat_lt_width`), a cast, `trunc_nuw`, `select`, `black_box`
 an overflow operation and an overflowing division.  What each needs is that H's run is not stuck: its operands have a value
 type and agree in width (`Val.fits_bits`), and its result fits the declared type (the results are
 `wrap`ped to the width, `wrap_lt`, or an `i1`, or an operand's own value).  `Cfg/AdceHRun.lean` has
@@ -384,6 +384,56 @@ theorem dead_neg {a : Operand} (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .base
     (by rw [hinst]; simp [H.stepInst, hxa, hsc]) (fitsIn_dstInt hdst (by
       rw [hn]
       exact fits_int_self (wrap_lt _ _)))
+
+
+/-- The bytes of `x` read in reverse into a number from `a < 256 ^ k`: below `256 ^ (k + l.length)`. -/
+theorem foldl_bytes_lt (x : Nat) : ∀ (l : List Nat) (a k : Nat), a < 256 ^ k →
+    l.foldl (fun acc i => acc * 256 + x / 256 ^ i % 256) a < 256 ^ (k + l.length)
+  | [], a, k, h => by simpa using h
+  | i :: l, a, k, h => by
+    have hd : x / 256 ^ i % 256 < 256 := Nat.mod_lt _ (by norm_num)
+    have h' : a * 256 + x / 256 ^ i % 256 < 256 ^ (k + 1) := by
+      rw [pow_succ]
+      omega
+    have := foldl_bytes_lt x l _ (k + 1) h'
+    simp only [List.foldl_cons, List.length_cons]
+    rwa [show k + (l.length + 1) = k + 1 + l.length by omega]
+
+/-- `bswap` of a value of a width of the IR is below it. -/
+theorem bswapNat_lt_width {n w : Nat} (hn : widths.contains n = true) (hw : w < 2 ^ n) :
+    bswapNat n w < 2 ^ n := by
+  unfold bswapNat
+  split
+  · exact hw
+  · have h := foldl_bytes_lt w (List.range (n / 8)) 0 0 (by norm_num)
+    simp only [List.length_range, Nat.zero_add] at h
+    have hp : 256 ^ (n / 8) = 2 ^ n := by
+      simp [widths] at hn
+      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | omega | norm_num
+    rwa [hp] at h
+
+theorem dead_bswap {a : Operand} (hd : s.dsts = [(d, τ)]) (hinst : s.inst = .bswap a)
+    (h : unOk f.decls τ a = true) (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) :
+    DeadAt c I env st s := by
+  have hxo := hx a (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args])
+  obtain ⟨xa, n, hxa, hsc, rfl, hdst⟩ := unOk_eval h hxo
+  have ha : valOp f.decls a = true := by
+    unfold unOk at h
+    simp only [Bool.and_eq_true] at h
+    exact h.1
+  obtain ⟨xa', ta, hxa', -, htv, hfa⟩ := valOp_eval ha hxo
+  rw [hxa, Option.some.injEq] at hxa'
+  subst hxa'
+  have hb := fits_bits hfa
+  have hwid : widths.contains xa.bits = true := by
+    rw [hb]
+    cases ta <;> simp_all [Ty.value, Ty.bits, widths]
+  have hw : st.word xa < 2 ^ xa.bits := by
+    rw [hb]
+    exact word_lt st hfa
+  exact DeadAt.ok1 (v := H.Val.int xa.bits (bswapNat xa.bits (st.word xa))) hd
+    (by rw [hinst]; simp [H.stepInst, hxa, hsc])
+    (fitsIn_dstInt hdst (fits_int_self (bswapNat_lt_width hwid hw)))
 
 theorem dead_cast {cop : CastOp} {a : Operand} {ty : Ty} (hd : s.dsts = [(d, τ)])
     (hinst : s.inst = .base (.cast cop a ty)) (h : castOk f.decls τ a ty = true)
