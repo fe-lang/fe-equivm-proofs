@@ -1,6 +1,71 @@
 {
-  "version": 13,
+  "version": 14,
   "object": "ConstTable3",
+  "profile": {
+    "name": "O0",
+    "level": "O0",
+    "module": {
+      "steps": [],
+      "inliner": {
+        "enable_noop": true,
+        "enable_return_alias": true,
+        "enable_wrapper_rewrite": true,
+        "enable_single_block_splice": true,
+        "splice_max_insts": 6,
+        "splice_require_pure": false,
+        "enable_full_inliner": false,
+        "max_inlinee_blocks": 0,
+        "max_inlinee_insts": 0,
+        "free_casts": false,
+        "max_growth_per_caller": 0,
+        "max_total_growth": 0,
+        "max_inline_depth": 8,
+        "allow_inline_recursive": false,
+        "call_site_insts": 0,
+        "max_single_use_caller_insts": 1024,
+        "inline_threshold": 24,
+        "inline_threshold_cold": 12,
+        "small_function_block_limit": 0,
+        "small_function_inst_limit": 0,
+        "small_function_bonus": 0,
+        "callsite_known_arg_use_bonus": 0,
+        "callsite_known_arg_bonus_cap": 0,
+        "single_use_bonus": 12,
+        "leaf_bonus": 4,
+        "call_overhead_bonus": 6,
+        "call_return_overhead_bonus": 0,
+        "call_arg_shuffle_bonus": 0,
+        "call_result_shuffle_bonus": 0,
+        "loop_call_overhead_scale": 0,
+        "duplicated_block_penalty": 1,
+        "multi_use_inst_free_allowance": 5,
+        "multi_use_excess_inst_penalty": 1,
+        "loop_penalty": 20,
+        "scalarization_bonus_cap": 10,
+        "scalarization_helper_cluster_bonus": 4
+      },
+      "keep_tail_callee_args": false
+    },
+    "passes": {
+      "return_data_size_bound": true,
+      "storage_forwarding": true
+    },
+    "late_cleanup": "off",
+    "stackify_search": "fast",
+    "immediates": "gas",
+    "constref_specialization": false,
+    "object_combine": false,
+    "object_abi_cleanup": false,
+    "aggregate_cleanup": false,
+    "post_legalize_cfg_cleanup": true,
+    "raw_memory_cleanup": false,
+    "malloc_promotion": false,
+    "free_ptr_restore": false,
+    "machine_round": false,
+    "fallthrough_layout": false,
+    "late_block_merge": false,
+    "section_merge": false
+  },
   "ir": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        br_table 2.i256 block1 (0.i256 block2) (1.i256 block3) (2.i256 block4);\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        evm_stop;\n\n    block3:\n        evm_stop;\n\n    block4:\n        evm_return 0.i256 0.i256;\n}\n\n\nobject @ConstTable3 {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
   "ir_unoptimized": "target = \"evm-ethereum-osaka\"\nevm_fixed_memory_limit = 0x0\n\nfunc private %root() {\n    block0:\n        br_table 2.i256 block1 (0.i256 block2) (1.i256 block3) (2.i256 block4);\n\n    block1:\n        evm_revert 0.i256 0.i256;\n\n    block2:\n        evm_stop;\n\n    block3:\n        evm_stop;\n\n    block4:\n        evm_return 0.i256 0.i256;\n}\n\n\nobject @ConstTable3 {\n    section init {\n        entry %root;\n    }\n    section runtime {\n        entry %root;\n    }\n}\n",
   "sections": [
@@ -1430,5 +1495,6 @@
         }
       }
     }
-  ]
+  ],
+  "module_steps": {"passes":[{"kind":"fold_fresh","decls":null,"added":[],"removed":[],"steps":[]}]}
 }
