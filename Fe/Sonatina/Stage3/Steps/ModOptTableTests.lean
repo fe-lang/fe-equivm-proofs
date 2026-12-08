@@ -407,4 +407,10 @@ func private %main(v0.i256) -> i256 {
   (olsFn "v3.i256 = add v0 1.i256;")
   (olsFn "v3.i256 = add v0 2.i256;")
 
+-- a field stored and loaded back: the load forwarded (`ObjLs`), the store and the root removed
+#eval pair "object_load_store" "object_load_store" "type @p = {i256, i256};\n"
+  (olsFn "v1.objref<@p> = obj.alloc @p;\n        v2.objref<i256> = obj.proj v1 1.i256;\n        obj.store v2 v0;\n        v3.i256 = obj.load v2;")
+  ((olsFn "").replace "return v3;" "return v0;")
+  ((olsFn "").replace "return v3;" "return 1.i256;")
+
 end Fe.Sonatina.Stage3.Place.ModOpt.TableTests

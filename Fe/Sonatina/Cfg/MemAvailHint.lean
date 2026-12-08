@@ -137,8 +137,10 @@ def availHint (structs : List (String × List Ty)) (f : HFunc) : Entry :=
 
 /-! ## The forwardable loads from the claims -/
 
-/-- The forwardable loads of a function that `rm` names: each block from the facts claimed at its entry. -/
-def fwdOf (structs : List (String × List Ty)) (f : HFunc) (R : Entry) (rm : Nat → Bool) : List (Nat × Operand) :=
-  f.blocks.flatMap fun b => scanBody structs f rm (R.get b.id) b.body
+/-- The forwardable loads of a function that `rm` names, with the field values `X` proposes: each block from the facts claimed
+    at its entry. -/
+def fwdOf (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (R : Entry) (rm : Nat → Bool) :
+    List (Nat × Operand) :=
+  f.blocks.flatMap fun b => scanBody structs f X rm (R.get b.id) b.body
 
 end Fe.Sonatina.Cfg.MemAvail
