@@ -64,6 +64,7 @@ import Fe.Sonatina.Stage3.Steps.LoadStore
 import Fe.Sonatina.Stage3.Steps.LsKernel
 import Fe.Sonatina.Stage3.Steps.LsKernelB
 import Fe.Sonatina.Stage3.Steps.TrivPhiKernel
+import Fe.Sonatina.Stage3.Steps.CleanupX
 import Fe.Sonatina.Stage3.Steps.ScalarCanonKernel
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeKernel
@@ -224,7 +225,9 @@ the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvF
 (`Cfg/MergeCheck.lean`, `CfgCleanup`'s merges and bridges): the simulation `Cfg.merge_sim` with its pieces `chain_run`,
 `path_run` and `arrive` and its `FuncSim` `Cfg.merge_funcSim`, at H `Cfg.mergeH_funcSim` (with the laws `mergeLangH` and
 `esLawsHSub`) and the step `Merge.secCheckUpdate_sound`, `Merge.checkUpdate_sound` and
-`Merge.checkUpdate_globalsRead`; the cut after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
+`Merge.checkUpdate_globalsRead`; the block cleanup of the module optimizer (`CleanupX`: trivial phis aliased, dead phis and
+statements removed, branches to one block collapsed, then `Merge`: `CleanupX.hopsAB_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
+`checkUpdate_sound`); the cut after a call that never returns (`Cfg/Trim.lean`): `Cfg.trim_sim`,
 `Cfg.trim_funcSimAt` and `Cfg.neverRet_module`, and the step `Trim.secCheckUpdate_sound`,
 `Trim.checkUpdate_sound` and `Trim.checkUpdate_globalsRead`; the composition of two checkers through an inferred
 function (`Cfg/Compose.lean`), `FuncSim.trans_eqWith` and `checkVia_funcSim`, and dead code with block removal built on
@@ -739,6 +742,10 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.TrivPhi.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkUpdate_globalsRead,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.hopsAB_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.checkFunc_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupX.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkAdce_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkCfgCleanup_sound,
           ``Fe.Sonatina.Stage3.Place.Early.checkPostCfgCleanup_sound,
