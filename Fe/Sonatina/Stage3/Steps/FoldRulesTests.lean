@@ -198,7 +198,22 @@ def t256 := tys [(1, .int 256)]
 #guard identityBin t128 .mul (.var 1) (.imm 64 1) == none
 #guard identityBin t128 .mul (.var 2) (.imm 128 1) == none
 #guard identityBin t128 .add (.var 1) (.imm 128 1) == none
-#guard identityBin t128 .sub (.var 1) (.imm 128 0) == none
+#guard identityBin t128 .sub (.var 1) (.imm 128 0) == some (.var 1)
+#guard identityBin t128 .sub (.imm 128 0) (.var 1) == none
+-- `or`, `xor` with `0` and `and` with all ones, at every width; a mask that is not all ones
+#guard identityBin t256 .or (.var 1) (.imm 256 0) == some (.var 1)
+#guard identityBin t256 .xor (.imm 256 0) (.var 1) == some (.var 1)
+#guard identityBin t256 .and (.var 1) (.imm 256 (2 ^ 256 - 1)) == some (.var 1)
+#guard identityBin t128 .and (.imm 128 (2 ^ 128 - 1)) (.var 1) == some (.var 1)
+#guard identityBin t128 .and (.var 1) (.imm 128 (2 ^ 128 - 2)) == none
+#guard identityBin t128 .and (.var 1) (.imm 128 (2 ^ 64 - 1)) == none
+-- `shr 0 x`, `sar 0 x`, `evm_udiv x 1` below 256 bits only
+#guard identityBin t128 .shr (.imm 128 0) (.var 1) == some (.var 1)
+#guard identityBin t128 .sar (.imm 128 0) (.var 1) == some (.var 1)
+#guard identityBin t128 .evmUdiv (.var 1) (.imm 128 1) == some (.var 1)
+#guard identityBin t256 .shr (.imm 256 0) (.var 1) == none
+#guard identityBin t256 .sar (.imm 256 0) (.var 1) == none
+#guard identityBin t256 .evmUdiv (.var 1) (.imm 256 1) == none
 
 /-- A pointer value and its word: the result of `binVal` is never the pointer but for `add x 0`. -/
 def ptr : H.Val := .ptr 0 5
@@ -214,6 +229,11 @@ def ptr : H.Val := .ptr 0 5
 -- at 128 bits the values are integers
 #guard H.binVal st0 .mul (.int 128 5) (.int 128 1) == some (.int 128 5)
 #guard H.binVal st0 .shl (.int 128 0) (.int 128 5) == some (.int 128 5)
+-- the pointer kept by `sub x 0`, `or`, `xor` with `0`, `and` with all ones; not by `shr 0 x`, `sar 0 x`, `evm_udiv x 1`
+#guard H.binVal st0 .sub ptr (.int 256 0) == some ptr && H.binVal st0 .or (.int 256 0) ptr == some ptr
+#guard H.binVal st0 .xor ptr (.int 256 0) == some ptr && H.binVal st0 .and (.int 256 (2 ^ 256 - 1)) ptr == some ptr
+#guard H.binVal st0 .shr (.int 256 0) ptr != some ptr && H.binVal st0 .evmUdiv ptr (.int 256 1) != some ptr
+#guard H.binVal st0 .sar (.int 128 0) (.int 128 (2 ^ 128 - 3)) == some (.int 128 (2 ^ 128 - 3))
 
 -- `trunc (zext y)`
 def zd : Nat → Option (Nat × Nat) := fun u => if u = 7 then some (1, 128) else none
@@ -228,5 +248,13 @@ def t64 := tys [(1, .int 64), (7, .int 128)]
 -- `zext` of an integer and of a pointer: H's value, and the extension `zextVal` says (only the integer's is state-free)
 #guard H.castVal st0 .zext (.int 64 9) (.int 128) == zextVal 128 (.int 64 9)
 #guard zextVal 128 ptr == none
+
+-- `trunc (sext y)`
+#guard truncSextOf t64 zd (.var 7) 64 == some (.var 1)
+#guard truncSextOf t64 zd (.var 7) 32 == none
+#guard truncSextOf (tys [(1, .int 256)]) (fun u => if u = 7 then some (1, 256) else none) (.var 7) 256 == none
+-- the sign extension of a negative `i64` and its truncation back
+#guard (H.castVal st0 .sext (.int 64 (2 ^ 64 - 3)) (.int 128)) == sextVal 128 (.int 64 (2 ^ 64 - 3))
+#guard (sextVal 128 (.int 64 (2 ^ 64 - 3))).bind (fun v => H.castVal st0 .trunc v (.int 64)) == some (.int 64 (2 ^ 64 - 3))
 
 end Fe.Sonatina.Stage3.Place.FoldRules.Tests

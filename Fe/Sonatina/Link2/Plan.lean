@@ -6,8 +6,8 @@ import Fe.Sonatina.Syntax
 
 The record the compiler will write (C2) for each function of the handover module U: where each value and root of the
 normalized body it lowers lives in U, which U instructions carry each statement, and how its parameters carry the
-body's inputs.  Tip T2 writes these records by hand as Lean values for four functions; the reader (T1) fills the same
-type from the sidecar.  Everything here is a hint: the checker (`Link2/FuncSim.lean`) verifies every field it uses, and
+body's inputs.  Tips T2 and T3 write these records by hand as Lean values; the reader (T1) fills the same type from the
+compiler's record.  Everything here is a hint: the checker (`Link2/FuncSim.lean`) verifies every field it uses, and
 no soundness proof depends on a field being right.
 
 The fields are §2.2's.  One representation choice: `Origin.body` names the body by its `FuncId` in the program, the
@@ -139,6 +139,19 @@ def arity (r : FnRec) : Nat :=
   | .body _ ps _ => ps.length
   | .synthetic _ => 0
 
+/-- The record of an entry function (`origin.synthetic`): what it is.  Its template reads the rest from the program's
+    contract plan. -/
+def ofEntry (symbol : String) (kind : Synthetic) : FnRec :=
+  { symbol, origin := .synthetic kind, params := [], ret := .erased, prologue := [], blocks := [], helpers := [],
+    values := [], roots := [], stmts := [], phis := [] }
+
 end FnRec
+
+/-- The plan of one compile (§2.2): a record per U function, and the arms of the program's runtime plan, by their index
+    there, that the runtime claim leaves out (§2.2 `uncovered`, decision D-B). -/
+structure Plan where
+  fns : List FnRec
+  uncovered : List Nat
+  deriving Repr, DecidableEq, Inhabited
 
 end Fe.Link2

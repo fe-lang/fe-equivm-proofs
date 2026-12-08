@@ -23,6 +23,12 @@ globs = ["FeModel", "Fe.EVM.+", "Fe.Sonatina.+"]
 [[lean_lib]]
 name = "FeProofs"
 
+# Kernel instances too slow for every build and landing run, not among the default targets: `lake build SlowInstances`
+# (the inliner's FeERC20 instance, `s4/inline/HANDOFF.md`).
+[[lean_lib]]
+name = "SlowInstances"
+globs = ["SlowInstances.+"]
+
 # ECDSARECOVER for EVMLean, by the exported model of fevm's secp256k1 code: see
 # `FeProofs/Precompiles/Secp256k1/Main.lean`.  The export audit builds it.
 [[lean_exe]]

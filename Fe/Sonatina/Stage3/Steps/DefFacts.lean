@@ -18,7 +18,7 @@ hold of them: a supported statement defines one value, its run gives `val` at th
 spec's fact `Q`: `True` for a pure statement, `EnvFits` for a cast, whose value reads the width of its operand), `val` reads the
 environment only at the operands, and `val` is the same at every later state of a run where the environment is valid (`stab`: the
 word of a pointer into an existing block does not change, `State.Ext`).  A spec whose value reads no state (`AggAlias.makeSpec`,
-`CastAlias.castSpec`, `LicmHoist.hoistSpec`, `SccpAlias.zextSpec`) ignores the state, and its `stab` is `rfl`.
+`CastAlias.castSpec`, `LicmHoist.hoistSpec`, `SccpAlias.zextSpec`, `SccpAlias.sextSpec`) ignores the state, and its `stab` is `rfl`.
 `DefPoint S f b k e st` is the fact at the point before statement `k` of block `b`: each supported statement of `f` whose result
 is in scope has its operands in scope where it is and its result, bound, is its `val` at `e` and `st`.  `defPoint_zero`,
 `defPoint_succ` and `defPoint_edge` carry it through a block entry, a statement and a block end at one state, as
