@@ -840,6 +840,25 @@ theorem View.enterIn_ok {v : View} (hv : v.Ok) (ins : List (Nat × Operand)) : (
   simp only [hv k hk.1]
   simp
 
+/-- The input enters a hop block from `prev`, its phis taking their entries, and runs its statements, each computed by copies. -/
+theorem hop_body (hP : hPre f = true) {C : CallRel (HLang cx I)} {pool : List HStmt} {env' env : HEnv} {st : H.State}
+    (hp : CopiesOk cx I env' st pool) {prev h : Nat} {hb : HBlock} {v v' : View}
+    (hblk : f.block? h = some hb) (hty : phisTyped (Ctx.of f f') hb.phis prev = true)
+    (hbody : hopBody pool (v.enterIn (phiIns hb.phis prev)) hb.body = .ok v')
+    (hi : DefinedH.BlockInv f cx.structs env (some prev) h) (hrel : ImgRel (· ∈ f.ids) v.im env' env) :
+    ∃ env₁ env₂, (HLang cx I).enter env (some prev) hb = some env₁ ∧
+      ExecBodyO (HLang cx I) C env₁ hb.body st (.cont env₂ st) ∧ ImgRel (· ∈ f.ids) v'.im env' env₂ ∧ (v.Ok → v'.Ok) := by
+  have hmem : hb ∈ f.blocks := List.mem_of_find?_eq_some hblk
+  have hin := HFunc.blockIn hmem
+  obtain ⟨env₁, he, hget⟩ := enter_typed (f' := f') (I := I) hP hi hblk hty
+  have hrel₁ : ImgRel (· ∈ f.ids) (v.enterIn (phiIns hb.phis prev)).im env' env₁ := by
+    refine hrel.enter (outs := []) (fun p hp x hx => ?_) (by simp) hget (fun k => by simp)
+    simp only [phiIns, List.mem_filterMap, Option.map_eq_some_iff] at hp
+    obtain ⟨φ, hφ, o, ho, rfl⟩ := hp
+    exact hin.phiOps φ hφ (o, prev) (Steps.inc_mem ho) x hx
+  obtain ⟨env₂, hx, hrel₂, hok⟩ := hopBody_sim (C := C) hp hbody hrel₁ fun s hs o ho x hx => hin.ops s hs o ho x hx
+  exact ⟨env₁, env₂, he, hx, hrel₂, fun hv => hok (View.enterIn_ok hv _)⟩
+
 /-- The input's hop block: entered from `prev`, its phis take their entries, its statements are computed by copies, and its
     branch goes where the facts decide. -/
 theorem hop_step (hP : hPre f = true) {C : CallRel (HLang cx I)} {pool : List HStmt} {env' env : HEnv} {st : H.State}
@@ -851,18 +870,10 @@ theorem hop_step (hP : hPre f = true) {C : CallRel (HLang cx I)} {pool : List HS
     (hi : DefinedH.BlockInv f cx.structs env (some prev) h) (hrel : ImgRel (· ∈ f.ids) v.im env' env) :
     ∃ env₂, OneBlock (HLang cx I) C f (env, some prev, h, st) (.next (env₂, some h, next, st)) ∧
       ImgRel (· ∈ f.ids) v'.im env' env₂ ∧ (v.Ok → v'.Ok) := by
-  have hmem : hb ∈ f.blocks := List.mem_of_find?_eq_some hblk
-  have hin := HFunc.blockIn hmem
-  obtain ⟨env₁, he, hget⟩ := enter_typed (f' := f') (I := I) hP hi hblk hty
-  have hrel₁ : ImgRel (· ∈ f.ids) (v.enterIn (phiIns hb.phis prev)).im env' env₁ := by
-    refine hrel.enter (outs := []) (fun p hp x hx => ?_) (by simp) hget (fun k => by simp)
-    simp only [phiIns, List.mem_filterMap, Option.map_eq_some_iff] at hp
-    obtain ⟨φ, hφ, o, ho, rfl⟩ := hp
-    exact hin.phiOps φ hφ (o, prev) (Steps.inc_mem ho) x hx
-  obtain ⟨env₂, hx, hrel₂, hok⟩ := hopBody_sim (C := C) hp hbody hrel₁ fun s hs o ho x hx => hin.ops s hs o ho x hx
+  have hin := HFunc.blockIn (List.mem_of_find?_eq_some hblk)
+  obtain ⟨env₁, env₂, he, hx, hrel₂, hok⟩ := hop_body (C := C) hP hp hblk hty hbody hi hrel
   have ht : H.stepTerm I env₂ st hb.term = .goto next := decideTerm_sound hrel₂ hkn (fun o ho x hx => hin.term o ho x hx) hd
-  refine ⟨env₂, .goto hblk he hx (by show hTRes st (H.stepTerm I env₂ st hb.term) = _; rw [ht]; rfl), hrel₂,
-    fun hv => hok (View.enterIn_ok hv _)⟩
+  exact ⟨env₂, .goto hblk he hx (by show hTRes st (H.stepTerm I env₂ st hb.term) = _; rw [ht]; rfl), hrel₂, hok⟩
 
 /-- A threaded slot: from `h` entered from `prev`, the input runs the hops to `target`, entered from the last one; the images and
     the run's invariant hold there. -/
@@ -1153,6 +1164,88 @@ theorem termSlots_goto {im : Img} {t t' : HTerm} {slots : List (Nat × Nat)} (hs
       cases this
     · cases hs
 
+/-- The output's terminator returned or halted: the input's terminator does the same. -/
+theorem termSlots_end {im : Img} {t t' : HTerm} {slots : List (Nat × Nat)} (hs : termSlots true im t t' = some slots)
+    {env' env : HEnv} {st : H.State} (hrel : ImgRel ids im env' env) (hids : ∀ o ∈ t.ops, ∀ x ∈ o.ids, ids x)
+    {r : H.TRes} (hr : H.stepTerm I env' st t' = r) (hk : (∃ vs, r = .ret vs) ∨ ∃ o, r = .halt o) :
+    H.stepTerm I env st t = r := by
+  have hng : ∀ d, r ≠ .goto d := by rintro d rfl; rcases hk with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+  unfold termSlots at hs
+  split at hs
+  · simp [H.stepTerm] at hr; exact absurd hr.symm (hng _)
+  · simp only [H.stepTerm] at hr
+    split at hr
+    · split at hr
+      · exact absurd hr.symm (hng _)
+      · subst hr; rcases hk with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+    · subst hr; rcases hk with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+  · rename_i sc dflt cs sc' dflt' cs'
+    simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, opIn_iff, decide_eq_true_eq, beq_iff_eq] at hs
+    split at hs
+    · rename_i hc
+      obtain ⟨⟨⟨hsc', hkeys⟩, hdef⟩, hall⟩ := hc
+      have ha : ∀ x ∈ sc.ids, ids x := hids sc (by simp [HTerm.ops, Term.args])
+      have hall' : allImm cs' = true := by
+        have : cs'.map (·.1) = cs.map (·.1) := hkeys
+        simp only [allImm, List.all_eq_true] at hall ⊢
+        intro p hp
+        have hm : p.1 ∈ cs.map (·.1) := this ▸ List.mem_map_of_mem hp
+        obtain ⟨q, hq, hqe⟩ := List.mem_map.mp hm
+        have := hall q hq
+        rw [hqe] at this
+        exact this
+      have hw : ∀ b k, st.word (.int b k) = k := fun _ _ => rfl
+      have hK := caseKeys_eq hkeys
+      have hlen : cs'.length = cs.length := by simpa using congrArg List.length hkeys
+      have hT' : (cs'.map (·.2)).length = (caseKeys cs).length := by
+        rw [List.length_map, caseKeys_length hall, hlen]
+      have hT : (cs.map (·.2)).length = (caseKeys cs).length := by rw [List.length_map, caseKeys_length hall]
+      simp only [H.stepTerm] at hr
+      rw [cases_imm st.word hw env' cs' hall'] at hr
+      cases hv : H.evalOp env' sc' with
+      | none => rw [hv] at hr; subst hr; rcases hk with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+      | some v =>
+        rw [hv] at hr
+        simp only at hr
+        by_cases hsc : v.isScalar = true
+        swap
+        · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at hr; subst hr
+          rcases hk with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+        simp only [hsc, ↓reduceIte] at hr
+        have hin : H.evalOp env sc = some v := evalOp_img hrel ha hsc' hv
+        rw [immCases_zip cs' hall', hK, find_zip _ _ _ hT'] at hr
+        simp only [H.stepTerm, hin]
+        rw [cases_imm st.word hw env cs hall]
+        simp only [hsc, ↓reduceIte]
+        rw [immCases_zip cs hall, find_zip _ _ _ hT]
+        cases hj : (caseKeys cs).findIdx? (· == st.word v) with
+        | some j =>
+          have hjl : j < (caseKeys cs).length := findIdx?_lt hj
+          rw [hj, Option.bind_some, List.getElem?_eq_getElem (hT' ▸ hjl)] at hr
+          exact absurd hr.symm (hng _)
+        | none =>
+          rw [hj, Option.bind_none] at hr
+          cases hd' : dflt' with
+          | some x' => rw [hd'] at hr; exact absurd hr.symm (hng _)
+          | none =>
+            have : dflt = none := by cases dflt with
+              | none => rfl
+              | some x => rw [hd'] at hdef; simp at hdef
+            subst this
+            rw [hd'] at hr
+            rw [← hr]
+            rfl
+    · cases hs
+  · simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, List.isEmpty_iff] at hs
+    split at hs
+    · rename_i hc
+      obtain ⟨-, hm⟩ := hc
+      simp only [matchTerm, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, opIn_iff] at hm
+      obtain ⟨heq, hg⟩ := hm
+      rw [heq] at hr
+      rw [stepTerm_img hrel hg hids (by rw [hr]; rcases hk with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl), hr]
+    · cases hs
+
 end term
 
 /-! ## Edges -/
@@ -1304,5 +1397,431 @@ theorem slotEdges_mem {slots : List (Nat × Nat)} :
           exact ⟨e, List.mem_cons_of_mem _ he, h₁, h₂, h₃⟩
 
 end run
+
+/-! ## One output block -/
+
+section block
+
+variable {cx : H.Ctx} {I : ExecutionEnv} {f f' : HFunc}
+
+theorem mergeHop_spec {X : Ctx} {pool : List HStmt} {beta : Nat} {t₀ t' t : HTerm} {fpred : Nat} {v v' : View}
+    (h : mergeHop X pool beta t₀ t' v = .ok (t, fpred, v')) :
+    (t = t₀ ∧ fpred = beta ∧ v' = v) ∨
+      ∃ hb, t₀ = .base (.jump fpred) ∧ X.B.find? fpred = some hb ∧ phisTyped X hb.phis beta = true ∧
+        hopBody pool (v.enterIn (phiIns hb.phis beta)) hb.body = .ok v' ∧ t = hb.term := by
+  unfold mergeHop at h
+  split at h
+  · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact .inl ⟨rfl, rfl, rfl⟩
+  · rename_i hh _ _
+    split at h
+    · cases h
+    rename_i hb hfind
+    split at h
+    · cases h
+    rename_i hty
+    split at h
+    · cases h
+    rename_i v₁ hbody
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact .inr ⟨hb, rfl, hfind, by simpa using hty, hbody, rfl⟩
+  · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact .inl ⟨rfl, rfl, rfl⟩
+
+theorem Img.same_empty (im : Img) : im.same (inSet .empty) = im := by
+  funext k
+  simp only [Img.same, inSet, Steps.NatMap.find?, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, keepBy]
+  rw [List.filter_eq_self]
+  intro y _
+  cases y <;> rfl
+
+/-- The images after the statements both run and the copies are their own outside the listed names and the copies'. -/
+theorem view₂_ok (c : Corr) (seen : NatMap Unit) (pool : List HStmt) :
+    (⟨((View.ofCorr c).im.same (inSet seen)).drop (inSet (setOf (poolDsts pool))),
+      (View.ofCorr c).keys ++ poolDsts pool⟩ : View).Ok := by
+  intro k hk
+  simp only [List.mem_append, not_or] at hk
+  have h₀ := View.ofCorr_ok c k hk.1
+  simp only [Img.drop, Img.same, h₀]
+  have hp : inSet (setOf (poolDsts pool)) k = false := by
+    cases h : inSet (setOf (poolDsts pool)) k
+    · rfl
+    · exact absurd ((inSet_setOf _ _).mp h) hk.2
+  split
+  · simp [keepBy, hp]
+  · rename_i hs
+    simp [keepBy, hp, Bool.eq_false_iff.mpr hs]
+
+/-- Where the input is when the output's block reaches its terminator, in the state `st₁`: in the block `fpred` (`β`, or the
+    block a merged hop runs), entered and its statements run, with the images there; the blocks before it (`β`, for a merged hop)
+    run from `s`. -/
+structure AtTerm (cx : H.Ctx) (I : ExecutionEnv) (f : HFunc) (C : CallRel (HLang cx I)) (s : (HLang cx I).BState)
+    (env' : HEnv) (st₁ : H.State) (pool : List HStmt) (t : HTerm) (fpred : Nat) (v : View) : Prop where
+  copies : CopiesOk cx I env' st₁ pool
+  ok : v.Ok
+  pre : ∃ envF prevF stF blkF envE envC,
+    (∀ o, ExecBlocksO (HLang cx I) C f (envF, prevF, fpred, stF) o → ExecBlocksO (HLang cx I) C f s o) ∧
+    DefinedH.BlockInv f cx.structs envF prevF fpred ∧ f.block? fpred = some blkF ∧ blkF.term = t ∧
+    (HLang cx I).enter envF prevF blkF = some envE ∧ ExecBodyO (HLang cx I) C envE blkF.body stF (.cont envC st₁) ∧
+    ImgRel (· ∈ f.ids) v.im env' envC
+
+/-- After the input's block `β` ran its statements: its terminator, or the merged hop's, is where the input stands. -/
+theorem tail_phase (hP : hPre f = true) {C : CallRel (HLang cx I)} {pool : List HStmt} {beta : Nat} {blk : HBlock}
+    {t' t : HTerm} {fpred : Nat} {v₃ v₄ : View} (hm : mergeHop (Ctx.of f f') pool beta blk.term t' v₃ = .ok (t, fpred, v₄))
+    (hblk : f.block? beta = some blk) {env prev : _} {st stA : H.State}
+    (hinv : DefinedH.BlockInv f cx.structs env prev beta) {env₁ envA env' : HEnv}
+    (he : (HLang cx I).enter env prev blk = some env₁) (hbA : ExecBodyO (HLang cx I) C env₁ blk.body st (.cont envA stA))
+    (hcop : CopiesOk cx I env' stA pool) (hrel : ImgRel (· ∈ f.ids) v₃.im env' envA) (hok : v₃.Ok) :
+    AtTerm cx I f C (env, prev, beta, st) env' stA pool t fpred v₄ := by
+  rcases mergeHop_spec hm with ⟨rfl, rfl, rfl⟩ | ⟨hb, hj, hfind, hty, hbody, rfl⟩
+  · exact ⟨hcop, hok, env, prev, st, blk, env₁, envA, fun _ h => h, hinv, hblk, rfl, he, hbA, hrel⟩
+  · rw [Ctx.B_find] at hfind
+    have hone : OneBlock (HLang cx I) C f (env, prev, beta, st) (.next (envA, some beta, fpred, stA)) :=
+      .goto hblk he hbA (by show hTRes stA (H.stepTerm I envA stA blk.term) = _; rw [hj]; rfl)
+    have hi₂ := DefinedH.oneBlock_inv hP hinv hone
+    obtain ⟨envE, envC, he₂, hx₂, hrel₂, hok₂⟩ := hop_body (C := C) hP hcop hfind hty hbody hi₂ hrel
+    exact ⟨hcop, hok₂ hok, envA, some beta, stA, hb, envE, envC, fun _ h => .next hone h, hi₂, hfind, rfl, he₂, hx₂,
+      hrel₂⟩
+
+theorem walkSame_length {strict : Bool} {im : Img} : ∀ {seen seen' : NatMap Unit} {ss ss' : List HStmt},
+    walkSame strict im seen ss ss' = .ok seen' → ss.length ≤ ss'.length
+  | _, _, [], _, _ => by simp
+  | _, _, _ :: _, [], h => by simp [walkSame] at h
+  | _, _, _ :: ss, _ :: ss', h => by
+    simp only [walkSame] at h
+    split at h
+    · cases h
+    · simpa using walkSame_length h
+
+/-- The statements of an output block and those the input runs for them: the input halts with an excuse, or as the output did, or
+    both reach the terminator. -/
+theorem body_phase (hP : hPre f = true) {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eqSub (HLang cx I)) C' C)
+    {kb : KB} {Wm : NatMap Entry} {b' : HBlock} {beta : Nat} {c : Corr} {es : List Edge}
+    (hrun : runBlock (Ctx.of f f') kb true Wm b' beta c = .ok es)
+    {env prev : _} {st : H.State} {blk : HBlock} (hblk : f.block? beta = some blk)
+    (hinv : DefinedH.BlockInv f cx.structs env prev beta) {env₁ : HEnv}
+    (he : (HLang cx I).enter env prev blk = some env₁) {env'₁ : HEnv}
+    (hrel : ImgRel (· ∈ f.ids) c.img env'₁ env₁) {bo' : (HLang cx I).BO}
+    (hbody : ExecBodyO (HLang cx I) C' env'₁ b'.body st bo') :
+    (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBlocksO (HLang cx I) C f (env, prev, beta, st) (.halt x)) ∨
+      (∃ x, bo' = .halt x ∧ ExecBlocksO (HLang cx I) C f (env, prev, beta, st) (.halt x)) ∨
+      ∃ env'₂ st₁ pool t fpred v₄ slots, bo' = .cont env'₂ st₁ ∧
+        AtTerm cx I f C (env, prev, beta, st) env'₂ st₁ pool t fpred v₄ ∧
+        termSlots true v₄.im t b'.term = some slots ∧
+        slotEdges (Ctx.of f f') kb Wm pool b'.term fpred v₄ slots (liveIdx b'.term slots.length) = .ok es := by
+  have hin := HFunc.blockIn (List.mem_of_find?_eq_some hblk)
+  have hids : ∀ s ∈ blk.body, ∀ o ∈ s.inst.ops, ∀ x ∈ o.ids, x ∈ f.ids := fun s hs o ho x hx => hin.ops s hs o ho x hx
+  have hrel₀ : ImgRel (· ∈ f.ids) ((View.ofCorr c).im.same (inSet .empty)) env'₁ env₁ := by
+    rw [Img.same_empty, View.ofCorr_im]; exact hrel
+  unfold runBlock at hrun
+  rw [Ctx.B_find, hblk] at hrun
+  simp only at hrun
+  by_cases hsame : b'.id = beta
+  · -- the block stands for itself: its statements are the input's, then the copies
+    have hsb : (b'.id == beta) = true := by simp [hsame]
+    simp only [hsb, ↓reduceIte] at hrun
+    split at hrun
+    · cases hrun
+    rename_i seen hw
+    split at hrun
+    · cases hrun
+    rename_i hpoolc
+    have hpool : poolOk (b'.body.drop blk.body.length) = true := by simpa using hpoolc
+    split at hrun
+    · cases hrun
+    rename_i t fpred v₄ hm
+    split at hrun
+    · cases hrun
+    rename_i slots hts
+    have hlen : (b'.body.take blk.body.length).length = blk.body.length := by
+      have := walkSame_length hw
+      simp only [List.length_take] at this ⊢
+      omega
+    rw [← List.take_append_drop blk.body.length b'.body] at hbody
+    rcases ExecBodyO.split hbody with ⟨x, rfl, hx⟩ | ⟨envA', stA, hx₁, hx₂⟩
+    · -- the output halts at a statement both run
+      obtain ⟨b, hb, hbr⟩ := walkSame_sim hC hw hlen hids hrel₀ hx
+      cases b with
+      | cont _ _ => exact absurd hbr id
+      | halt y =>
+        have hdone : ExecBlocksO (HLang cx I) C f (env, prev, beta, st) (.halt y) := .done (.bodyHalt hblk he hb)
+        rcases hbr with hx' | hx'
+        · exact .inl ⟨y, hx', hdone⟩
+        · cases hx'; exact .inr (.inl ⟨_, rfl, hdone⟩)
+    · obtain ⟨b, hb, hbr⟩ := walkSame_sim hC hw hlen hids hrel₀ hx₁
+      cases b with
+      | halt y =>
+        rcases hbr with hx' | hx'
+        · exact .inl ⟨y, hx', .done (.bodyHalt hblk he hb)⟩
+        · cases hx'
+      | cont envA stA' =>
+        obtain ⟨rfl, hrelA⟩ := hbr
+        simp only [poolOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hpool
+        obtain ⟨⟨hpure, hnd⟩, hstab⟩ := hpool
+        obtain ⟨env'₂, rfl, hframe, hcop⟩ := pool_run hpure hnd hstab hx₂
+        have hrel₂ := hrelA.drop (rb := inSet (setOf (poolDsts (b'.body.drop blk.body.length))))
+          (env₁' := env'₂) fun m hm => hframe m fun hm' => by rw [(inSet_setOf _ _).mpr hm'] at hm; cases hm
+        exact .inr (.inr ⟨env'₂, stA, _, t, fpred, v₄, slots, rfl,
+          tail_phase hP hm hblk hinv he hb (fun s hs => ⟨hpure s hs, hcop s hs⟩) hrel₂ (view₂_ok c seen _), hts, hrun⟩)
+  · -- a new block: copies only, and the input's statements computed by them
+    have hsb : (b'.id == beta) = false := by simp [hsame]
+    simp only [hsb, Bool.false_eq_true, ↓reduceIte, List.drop_zero] at hrun
+    split at hrun
+    · cases hrun
+    rename_i hpoolc
+    have hpool : poolOk b'.body = true := by simpa using hpoolc
+    split at hrun
+    · cases hrun
+    rename_i v₃ hhb
+    split at hrun
+    · cases hrun
+    rename_i t fpred v₄ hm
+    split at hrun
+    · cases hrun
+    rename_i slots hts
+    simp only [poolOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hpool
+    obtain ⟨⟨hpure, hnd⟩, hstab⟩ := hpool
+    obtain ⟨env'₂, rfl, hframe, hcop⟩ := pool_run hpure hnd hstab hbody
+    have hcopies : CopiesOk cx I env'₂ st b'.body := fun s hs => ⟨hpure s hs, hcop s hs⟩
+    have hrel₂ := hrel₀.drop (rb := inSet (setOf (poolDsts b'.body)))
+      (env₁' := env'₂) fun m hm => hframe m fun hm' => by rw [(inSet_setOf _ _).mpr hm'] at hm; cases hm
+    obtain ⟨envA, hbA, hrelA, hokA⟩ := hopBody_sim (C := C) hcopies hhb hrel₂ hids
+    exact .inr (.inr ⟨env'₂, st, _, t, fpred, v₄, slots, rfl,
+      tail_phase hP hm hblk hinv he hbA hcopies hrelA (hokA (view₂_ok c .empty _)), hts, hrun⟩)
+
+end block
+
+/-! ## The simulation -/
+
+section sim
+
+variable {cx : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} {kb : KB} {W : Witness}
+
+/-- What makes a knowledge sound: each fact it gives of an output operand holds at the end of the output block, given that the
+    copies' equations hold there and the slot its terminator takes. -/
+def KbOk (kb : KB) : Prop :=
+  ∀ (cx : H.Ctx) (I : ExecutionEnv) (pool : List HStmt) (t' : HTerm) (env' : HEnv) (st : H.State) (i : Nat),
+    CopiesOk cx I env' st pool → TakesSlot I env' st t' i → ∀ o fact, kb pool t' i o = some fact → fact.Holds st env' o
+
+theorem immKb_ok : KbOk immKb := by
+  intro cx I pool t' env' st i _ _ o fact h
+  cases o with
+  | var => simp [immKb] at h
+  | imm b n =>
+    simp only [immKb, Option.some.injEq] at h
+    subst h
+    exact ⟨.int b n, rfl, rfl, rfl⟩
+
+/-- The block states the simulation relates: the output entering a live block of the witness, the input entering the block it
+    stands for, in the same state, the input's run a run of `f`; and if the output enters its block, the input enters its own, and
+    the witness's images there relate the two. -/
+def Q (f f' : HFunc) (W : Witness) (cx : H.Ctx) (I : ExecutionEnv) (s' s : (HLang cx I).BState) : Prop :=
+  ∃ ent, (NatMap.ofList W).find? s'.2.2.1 = some ent ∧ s.2.2.1 = ent.beta ∧ s'.2.2.2 = s.2.2.2 ∧
+    DefinedH.BlockInv f cx.structs s.1 s.2.1 s.2.2.1 ∧
+    ∀ blk' env₁', f'.block? s'.2.2.1 = some blk' → (HLang cx I).enter s'.1 s'.2.1 blk' = some env₁' →
+      ∃ blk env₁, f.block? ent.beta = some blk ∧ (HLang cx I).enter s.1 s.2.1 blk = some env₁ ∧
+        ImgRel (· ∈ f.ids) ent.corr.img env₁' env₁
+
+/-- What the check says of a block of the witness. -/
+theorem checkPair_block (h : checkPair kb f f' W = true) {b : Nat} {ent : Entry}
+    (hW : (NatMap.ofList W).find? b = some ent) :
+    hPre f = true ∧ ∃ blk', f'.block? b = some blk' ∧ ∃ es,
+      runBlock (Ctx.of f f') kb true (NatMap.ofList W) blk' ent.beta ent.corr = .ok es ∧
+      ∀ e ∈ es, edgeOk (Ctx.of f f') (NatMap.ofList W) b e = true := by
+  simp only [checkPair, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨-, hP⟩, hall⟩ := h
+  refine ⟨hP, ?_⟩
+  rw [Steps.NatMap.find?_ofList] at hW
+  have hb := hall (b, ent) (mem_of_lookup hW)
+  simp only at hb
+  split at hb
+  · rename_i blk' hblk'
+    rw [Ctx.B'_find] at hblk'
+    split at hb
+    · rename_i es hes
+      exact ⟨blk', hblk', es, hes, fun e he => List.all_eq_true.mp hb e he⟩
+    · cases hb
+  · cases hb
+
+/-- One output block is matched by the input: an excuse, its end, or a block state related again. -/
+theorem sim_step (hkb : KbOk kb) (h : checkPair kb f f' W = true) {C' C : CallRel (HLang cx I)}
+    (hC : CallLe (Rel.eqSub (HLang cx I)) C' C) :
+    Sim (HLang cx I) C' C f' f (Q f f' W cx I) (fun o' o => o' = o) := by
+  rintro ⟨env', prev', id', st'⟩ ⟨env, prev, b, st⟩ n' ⟨ent, hW, hb, hst, hinv, hentry⟩ hone
+  simp only at hW hb hst hinv hentry
+  subst hb; subst hst
+  obtain ⟨hP, blk', hblk', es, hrun, hedges⟩ := checkPair_block h hW
+  -- the output enters its block, the input its own
+  have hstart : ∀ {b₀ env₁'}, hSyn.block? f' id' = some b₀ → (HLang cx I).enter env' prev' b₀ = some env₁' →
+      b₀ = blk' ∧ ∃ blk env₁, f.block? ent.beta = some blk ∧ (HLang cx I).enter env prev blk = some env₁ ∧
+        ImgRel (· ∈ f.ids) ent.corr.img env₁' env₁ := by
+    intro b₀ env₁' hb₀ he
+    have hb₀' : f'.block? id' = some b₀ := hb₀
+    rw [hblk'] at hb₀'
+    have e := Option.some.inj hb₀'
+    subst e
+    exact ⟨rfl, hentry _ env₁' hblk' he⟩
+  -- the terminator stage, for a goto
+  have hgoto : ∀ {env'₂ st₁ pool t fpred v₄ slots d},
+      AtTerm cx I f C (env, prev, ent.beta, st') env'₂ st₁ pool t fpred v₄ →
+      termSlots true v₄.im t blk'.term = some slots →
+      slotEdges (Ctx.of f f') kb (NatMap.ofList W) pool blk'.term fpred v₄ slots (liveIdx blk'.term slots.length) = .ok es →
+      H.stepTerm I env'₂ st₁ blk'.term = .goto d →
+      ∃ t₁, Q f f' W cx I (env'₂, some id', d, st₁) t₁ ∧
+        ∀ o, ExecBlocksO (HLang cx I) C f t₁ o → ExecBlocksO (HLang cx I) C f (env, prev, ent.beta, st') o := by
+    intro env'₂ st₁ pool t fpred v₄ slots d hat hts hse hg
+    obtain ⟨hcop, hok, envF, prevF, stF, blkF, envE, envC, hpre, hinvF, hblkF, rfl, heF, hbodyF, hrelC⟩ := hat
+    have hinF := HFunc.blockIn (List.mem_of_find?_eq_some hblkF)
+    obtain ⟨i, T, hi, hslot, hgT, htake⟩ := termSlots_goto hts hrelC (fun o ho x hx => hinF.term o ho x hx) hg
+    obtain ⟨e, hes, hdst, hbeta, hdir | hthr⟩ := slotEdges_mem hse i hi d T hslot
+    · obtain ⟨hbT, hpred, hview⟩ := hdir
+      have hoF : OneBlock (HLang cx I) C f (envF, prevF, fpred, stF) (.next (envC, some fpred, T, st₁)) :=
+        .goto hblkF heF hbodyF (by show hTRes st₁ (H.stepTerm I envC st₁ blkF.term) = _; rw [hgT]; rfl)
+      have hiT := DefinedH.oneBlock_inv hP hinvF hoF
+      rw [← hpred, ← hbT] at hiT
+      obtain ⟨ent', hW', hbe', hent'⟩ := edge_entry (cx := cx) (I := I) hP (hedges e hes) (hview ▸ hrelC)
+        (hview ▸ hok) hiT
+      refine ⟨(envC, some e.pred, e.beta, st₁), ⟨ent', ?_, hbe'.symm, rfl, hiT, ?_⟩, fun o ho => hpre o (.next hoF ?_)⟩
+      · simpa [hdst] using hW'
+      · simpa [hdst] using hent'
+      · rw [hpred, hbT] at ho; exact ho
+    · have hoF : OneBlock (HLang cx I) C f (envF, prevF, fpred, stF) (.next (envC, some fpred, T, st₁)) :=
+        .goto hblkF heF hbodyF (by show hTRes st₁ (H.stepTerm I envC st₁ blkF.term) = _; rw [hgT]; rfl)
+      have hiT := DefinedH.oneBlock_inv hP hinvF hoF
+      obtain ⟨envl, hfol, hrell, hokl, hil⟩ := hopRun_sim (C := C) hP hcop
+        (hkb cx I pool blk'.term env'₂ st₁ i hcop htake) _ fpred T v₄ hthr hiT hrelC hok
+      obtain ⟨ent', hW', hbe', hent'⟩ := edge_entry (cx := cx) (I := I) hP (hedges e hes) hrell hokl hil
+      refine ⟨(envl, some e.pred, e.beta, st₁), ⟨ent', ?_, hbe'.symm, rfl, hil, ?_⟩,
+        fun o ho => hpre o (.next hoF (hfol o ho))⟩
+      · simpa [hdst] using hW'
+      · simpa [hdst] using hent'
+  -- the terminator stage, for a return or a halt
+  have hend : ∀ {env'₂ st₁ pool t fpred v₄ slots r}, AtTerm cx I f C (env, prev, ent.beta, st') env'₂ st₁ pool t fpred v₄ →
+      termSlots true v₄.im t blk'.term = some slots → H.stepTerm I env'₂ st₁ blk'.term = r →
+      ((∃ vs, r = .ret vs) ∨ ∃ o, r = .halt o) →
+      ∃ fpred blkF envF prevF stF envE envC,
+        (∀ o, ExecBlocksO (HLang cx I) C f (envF, prevF, fpred, stF) o →
+          ExecBlocksO (HLang cx I) C f (env, prev, ent.beta, st') o) ∧
+        f.block? fpred = some blkF ∧ (HLang cx I).enter envF prevF blkF = some envE ∧
+        ExecBodyO (HLang cx I) C envE blkF.body stF (.cont envC st₁) ∧ H.stepTerm I envC st₁ blkF.term = r := by
+    intro env'₂ st₁ pool t fpred v₄ slots r hat hts hr hk
+    obtain ⟨hcop, hok, envF, prevF, stF, blkF, envE, envC, hpre, hinvF, hblkF, rfl, heF, hbodyF, hrelC⟩ := hat
+    have hinF := HFunc.blockIn (List.mem_of_find?_eq_some hblkF)
+    exact ⟨fpred, blkF, envF, prevF, stF, envE, envC, hpre, hblkF, heF, hbodyF,
+      termSlots_end hts hrelC (fun o ho x hx => hinF.term o ho x hx) hr hk⟩
+  cases hone with
+  | goto hb₀ he hbody ht =>
+    obtain ⟨rfl, blk, env₁, hblk, he₁, hrel⟩ := hstart hb₀ he
+    rcases body_phase hP hC hrun hblk hinv he₁ hrel hbody with
+      ⟨x, hx, hxs⟩ | ⟨x, hx, _⟩ | ⟨env'₂, st₁, pool, t, fpred, v₄, slots, hbo, hat, hts, hse⟩
+    · exact .inl ⟨x, hx, hxs⟩
+    · cases hx
+    · cases hbo
+      obtain ⟨hg, rfl⟩ := hTRes_goto ht
+      exact .inr (hgoto hat hts hse hg)
+  | ret hb₀ he hbody ht =>
+    obtain ⟨rfl, blk, env₁, hblk, he₁, hrel⟩ := hstart hb₀ he
+    rcases body_phase hP hC hrun hblk hinv he₁ hrel hbody with
+      ⟨x, hx, hxs⟩ | ⟨x, hx, _⟩ | ⟨env'₂, st₁, pool, t, fpred, v₄, slots, hbo, hat, hts, hse⟩
+    · exact .inl ⟨x, hx, hxs⟩
+    · cases hx
+    · cases hbo
+      obtain ⟨hr, rfl⟩ := hTRes_ret ht
+      obtain ⟨fp, blkF, envF, prevF, stF, envE, envC, hpre, hblkF, heF, hbodyF, hin⟩ :=
+        hend hat hts hr (.inl ⟨_, rfl⟩)
+      exact .inr ⟨_, hpre _ (.done (.ret hblkF heF hbodyF
+        (by show hTRes _ (H.stepTerm I envC _ blkF.term) = _; rw [hin]; rfl))), rfl⟩
+  | halt hb₀ he hbody ht =>
+    obtain ⟨rfl, blk, env₁, hblk, he₁, hrel⟩ := hstart hb₀ he
+    rcases body_phase hP hC hrun hblk hinv he₁ hrel hbody with
+      ⟨x, hx, hxs⟩ | ⟨x, hx, _⟩ | ⟨env'₂, st₁, pool, t, fpred, v₄, slots, hbo, hat, hts, hse⟩
+    · exact .inl ⟨x, hx, hxs⟩
+    · cases hx
+    · cases hbo
+      have hr := hTRes_halt ht
+      obtain ⟨fp, blkF, envF, prevF, stF, envE, envC, hpre, hblkF, heF, hbodyF, hin⟩ :=
+        hend hat hts hr (.inr ⟨_, rfl⟩)
+      exact .inr ⟨_, hpre _ (.done (.halt hblkF heF hbodyF
+        (by show hTRes _ (H.stepTerm I envC _ blkF.term) = _; rw [hin]; rfl))), rfl⟩
+  | bodyHalt hb₀ he hbody =>
+    obtain ⟨rfl, blk, env₁, hblk, he₁, hrel⟩ := hstart hb₀ he
+    rcases body_phase hP hC hrun hblk hinv he₁ hrel hbody with
+      ⟨x, hx, hxs⟩ | ⟨x, hx, hxs⟩ | ⟨env'₂, st₁, pool, t, fpred, v₄, slots, hbo, -⟩
+    · exact .inl ⟨x, hx, hxs⟩
+    · cases hx; exact .inr ⟨_, hxs, rfl⟩
+    · cases hbo
+
+/-- A pair the check accepts with a sound knowledge: the output refines the input, for any calls. -/
+theorem checkPair_sound (hkb : KbOk kb) (h : checkPair kb f f' W = true) (cx : H.Ctx) (I : ExecutionEnv) :
+    FuncSim (HLang cx I) (Rel.eqSub (HLang cx I)) f' f := by
+  intro C C' hC ρ args' args st' st o' hargs hst hx
+  obtain rfl := Rel.eqWith_vals hargs
+  have hst' : st' = st := hst
+  subst hst'
+  obtain ⟨e', env, he', hp, hrun⟩ := hx
+  have h₀ := h
+  simp only [checkPair, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h₀
+  obtain ⟨⟨⟨⟨-, hpar⟩, hentry⟩, hP⟩, -⟩ := h₀
+  have hhead' : f'.blocks.head? = some e' := he'
+  cases hfh : f.blocks.head? with
+  | none => rw [hfh, hhead'] at hentry; cases hentry
+  | some e =>
+    rw [hfh, hhead'] at hentry
+    simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff, decide_eq_true_eq] at hentry
+    obtain ⟨⟨hid, hphis⟩, hW⟩ := hentry
+    have hp' : H.bindVals cx.structs {} f.params args' = some env := by
+      have : H.bindVals cx.structs {} f'.params args' = some env := hp
+      rwa [hpar] at this
+    -- the first block of each is the block of its id
+    have hfirst : ∀ (g : HFunc) (b : HBlock), g.blocks.head? = some b → g.block? b.id = some b := by
+      intro g b hb
+      cases hg : g.blocks with
+      | nil => rw [hg] at hb; cases hb
+      | cons b₁ bs => rw [hg] at hb; cases hb; simp [HFunc.block?, hg]
+    have hQ : Q f f' W cx I (env, none, e'.id, st') (env, none, e.id, st') := by
+      refine ⟨⟨e.id, []⟩, by rw [Steps.NatMap.find?_ofList]; exact hW, rfl, rfl,
+        DefinedH.entry_inv hP hfh hp', fun blk' env₁' hblk' hen => ?_⟩
+      have hblk'' : f'.block? e'.id = some blk' := hblk'
+      rw [hfirst f' e' hhead'] at hblk''
+      have hbe := Option.some.inj hblk''
+      subst hbe
+      refine ⟨e, env, hfirst f e hfh, ?_, ?_⟩
+      · show (HLang cx I).enter env none e = some env
+        simp only [Lang.enter, hSyn, hphis]
+        simp [H.bindVals]
+      · -- the output's entry block has no phi either: entering it from nowhere binds nothing
+        have : env₁' = env := by
+          have hen' : (e'.phis.mapM fun φ => none >>= Steps.inc φ >>= H.evalOp env) >>=
+              (fun vals => H.bindVals cx.structs env (e'.phis.map fun φ => (φ.dst, φ.ty)) vals) = some env₁' := hen
+          cases hps : e'.phis with
+          | nil =>
+            rw [hps] at hen'
+            simpa [H.bindVals] using hen'.symm
+          | cons φ ps =>
+            rw [hps] at hen'
+            simp at hen'
+        subst this
+        intro k _ y hy v hv
+        simp only [Corr.img, List.lookup_nil, Option.getD_none, List.mem_singleton] at hy
+        subst hy
+        exact hv
+    obtain ⟨o, ho, hor⟩ := (sim_step hkb h hC).run hrun (env, none, e.id, st') hQ
+    refine ⟨o, ⟨e, env, hfh, hp', ho⟩, ?_⟩
+    rcases hor with ⟨x, rfl, hx⟩ | rfl
+    · exact .inl ⟨x, rfl, hx⟩
+    · exact .inr (Rel.eqWith_fres_refl _)
+
+/-- The check of a function pair, with a sound knowledge: the output refines the input, for any calls. -/
+theorem checkFunc_sound (hkb : KbOk kb) (h : checkFunc kb f f' = true) (cx : H.Ctx) (I : ExecutionEnv) :
+    FuncSim (HLang cx I) (Rel.eqSub (HLang cx I)) f' f := by
+  unfold checkFunc at h
+  split at h
+  · exact checkPair_sound hkb h cx I
+  · cases h
+
+end sim
 
 end Fe.Sonatina.Cfg.Hop
