@@ -301,29 +301,12 @@ def callees (f : HFunc) : List String :=
     | .base (.call g _) => some g
     | _ => none
 
-/-- The functions `f` calls in its blocks reachable when a `br` on an immediate takes its one side. -/
-def liveCallees (f : HFunc) : List String := Id.run do
-  let mut seen : List Nat := []
-  let mut todo := (f.blocks.head?.map (·.id)).toList
-  let mut out : List String := []
-  for _ in [0:f.blocks.length + 1] do
-    match todo with
-    | [] => break
-    | x :: rest =>
-      todo := rest
-      if seen.contains x then continue
-      seen := seen ++ [x]
-      let some blk := f.block? x | continue
-      out := out ++ blk.body.filterMap fun s => match s.inst with
-        | .base (.call g _) => some g
-        | _ => none
-      todo := todo ++ match blk.term with
-        | .base (.jump d) => [d]
-        | .base (.br (.imm _ w) nz z) => [if w != 0 then nz else z]
-        | .base (.br _ nz z) => [nz, z]
-        | .base (.brTable _ d cs) => d.toList ++ cs.map (·.2)
-        | _ => []
-  return out
+/-- The functions `f` calls in its blocks reachable when a branch on an immediate takes its one side
+    (`Read.liveUBlocks`). -/
+def liveCallees (f : HFunc) : List String :=
+  (Read.liveUBlocks f).flatMap fun x => ((f.block? x).map fun blk => blk.body.filterMap fun s => match s.inst with
+    | .base (.call g _) => some g
+    | _ => none).getD []
 
 /-- The functions reachable from `g` by calls in live blocks, `g` first. -/
 def liveReach (M : HModule) (g : String) : List String := Id.run do
@@ -390,6 +373,13 @@ structure Counts where
   armBlock : Tally := {}
   armOnly : Tally := {}
   initWhy : Tally := {}
+  /-- Body plans whose only gaps are located ones (`check_v2.py`'s count), and those with all of them in dead code. -/
+  locatedOnly : Nat := 0
+  locatedDead : Nat := 0
+  locatedLive : Tally := {}
+  /-- Body plans read that have a located gap, and those of them that have a class gap too. -/
+  readLocated : Nat := 0
+  readLocatedClass : Nat := 0
 
 /-- The classes a plan names (`Class` constructors, the unsupported ones by kind). -/
 def classesOf (p : Json) : List String :=
@@ -428,13 +418,13 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
   let some linked := linked | return { c with errors := c.errors + 1 }
   let some U := U | return { c with errors := c.errors + 1 }
   let P := linked.program
+  let M := U.module
   let keys : Std.HashMap String Nat := linked.funcKeys.zipIdx.foldl (fun m (k, i) => m.insert k i) {}
-  let plans ← match Read.planOf P keys.get? text with
+  let plans ← match Read.planOf P keys.get? M text with
     | .ok ps => pure ps
     | .error e => IO.println s!"error\t{path}\trecord: {tab e}"; return { c with errors := c.errors + 1 }
   let jsonPlans := ((Json.parse text).toOption.map fun j => (j.getObjValD "plans").getArr?.toOption.getD #[]).getD #[]
   let fns := plans.filterMap (·.2.toOption)
-  let M := U.module
   -- per plan
   let mut status : Std.HashMap String (Option String) := {}  -- none: accepted; some why
   for ((sym, r), j) in plans.zip jsonPlans.toList do
@@ -442,6 +432,16 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
     let kind := if isBody then "body" else ((j.getObjValD "origin").getObjValD "synthetic").compress
     let cls := ", ".intercalate (classesOf j)
     c := { c with plans := c.plans + 1, bodyPlans := c.bodyPlans + (if isBody then 1 else 0) }
+    let kinds := ((j.getObjValD "gaps").getArr?.toOption.getD #[]).toList.map fun g =>
+      (g.getObjValAs? String "kind").toOption.getD "?"
+    let located := ["unsited", "unsitedBlock", "slotWithoutRoot", "projectionCall"]
+    if isBody && !kinds.isEmpty && kinds.all located.contains then
+      let why := ((M.func? sym).map fun f => (Read.gapsWhy f j).toOption.getD ["unreadable"]).getD ["no U function"]
+      c := { c with locatedOnly := c.locatedOnly + 1, locatedDead := c.locatedDead + (if why.isEmpty then 1 else 0) }
+      for w in why do c := { c with locatedLive := c.locatedLive.add w }
+    if isBody && r.isOk && kinds.any located.contains then
+      c := { c with readLocated := c.readLocated + 1,
+                    readLocatedClass := c.readLocatedClass + (if kinds.contains "class" then 1 else 0) }
     match r with
     | .error e =>
       let gaps := if e.startsWith "gaps: " then (((e.drop 6).toString.splitOn ", ").foldl
@@ -536,6 +536,9 @@ def main (roots : List String) : IO Unit := do
       c ← contract p c
     IO.println s!"# {root}: {c.contracts} contracts, {c.errors} not read"
     IO.println s!"# plans {c.plans} (bodies {c.bodyPlans}); read {c.read} (bodies {c.bodyRead}); checkFn accepts {c.accepted}; mismatches {c.mismatches}"
+    IO.println s!"# located-only body plans {c.locatedOnly}: all located gaps dead {c.locatedDead}"
+    for l in c.locatedLive.lines "located-only live" do IO.println l
+    IO.println s!"# body plans read with a located gap {c.readLocated} (with a class gap too {c.readLocatedClass})"
     for l in c.unread.lines "unread" do IO.println l
     for l in c.refused.lines "refused" do IO.println l
     for l in c.needs.lines "needs" do IO.println l

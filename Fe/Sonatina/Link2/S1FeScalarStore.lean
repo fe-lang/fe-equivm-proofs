@@ -11,10 +11,10 @@ import Fe.IR.Load
 and `__FeScalarStore_init` (`init`), each against the body it lowers.  Function-level theorems: nothing contract-level is
 claimed here.
 
-- `P`: the spec-ir of corpus v23's `feproofs/O0/FeScalarStore` (`Tests/FeScalarStore.O0.spec-ir{,.library}.json`),
+- `P`: the spec-ir of corpus v23-l2's `feproofs/O0/FeScalarStore` (`Tests/FeScalarStore.O0.spec-ir{,.library}.json`),
   loaded by `fe_program`.
 - `irU`: the module `ir_unoptimized` of the same compile's sidecar (`Stage3/Steps/S13Tests/FeScalarStore.O0.sidecar.json`,
-  byte-identical to corpus v23's), read by `select_unoptimized` (equal to `ir` at `-O0`).
+  byte-identical to corpus v23's and v23-l2's), read by `select_unoptimized` (equal to `ir` at `-O0`).
 - The records (`arm0Rec`, `arm1Rec`, `initRec`) are the compiler's (§2.2), read from the same compile's lowering record
   (`Tests/FeScalarStore.O0.link2.json`) by `link2_plan`; the checker verifies every field it reads, so a wrong record
   fails the check, never the soundness.
@@ -34,9 +34,9 @@ fe_program P from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.spec-ir.json" using 
 select_fixture ir "Fe/Sonatina/Stage3/Steps/S13Tests/FeScalarStore.O0.sidecar.json"
 select_unoptimized irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeScalarStore.O0.sidecar.json" like ir
 
-/- The compiler's lowering record of the same compile (`Tests/FeScalarStore.O0.link2.json`, corpus v23's): a record
-    per function of `irU` with no gap, `plan.«symbol»`. -/
-link2_plan plan from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.link2.json" for P using lib
+/- The compiler's lowering record of the same compile (`Tests/FeScalarStore.O0.link2.json`, corpus v23-l2's): a record
+    per function of `irU` with no gap but located ones in dead code (`Read.gapsWhy`), `plan.«symbol»`. -/
+link2_plan plan from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.link2.json" for P using lib on irU
 
 /-- The plan of `__FeScalarStore_recv_0_0(v0) -> i256 { jump 1; v2 = evm_sload v0; return v2 }`: the `get` arm, whose
     one statement `define v0 = load (root r0) []` is the `evm_sload` of the field's slot, U parameter `v0`. -/
