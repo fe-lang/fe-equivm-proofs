@@ -40,7 +40,7 @@ or a change of the state (the output's state must equal the input's).  So per in
   pointer or `i256`.  Never stuck.
 * the pure scalar instructions (`Cfg/AdceHOps.lean`): a binary operation other than a generic
   division, on two scalars of one width (`exp`, `byte`, `signextend` only at 256 bits), a comparison,
-  `is_zero`, `not`, `neg`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
+  `is_zero`, `not`, `neg`, `bswap`, a cast, `trunc_nuw` (which is `ub` past its width, and of a pointer to a narrow type), `select`,
   `black_box`, an overflow operation, and an overflowing division (`evm_udivo`, `evm_sdivo`: the quotient
   `evm_udiv`/`evm_sdiv` gives, below the width, and an `i1`); each needs its operands to be scalars that fit their
   declared types and its results declared at the width they have.
@@ -244,7 +244,7 @@ def cmpOk (decls : List (Nat × Ty)) (τ : Ty) (a b : Operand) : Bool :=
 def isZeroOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && decide (τ = .int 1)
 
-/-- `not` and `neg` of a scalar, to an integer of its width. -/
+/-- `not`, `neg` and `bswap` of a scalar, to an integer of its width. -/
 def unOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && match opBits decls a with
     | some n => dstInt τ n
@@ -454,6 +454,7 @@ def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   | [(_, τ)], .enumProj name obj variant k => enumProjOk structs decls τ name obj variant k
   | [(_, τ)], .enumAssertVariantRef name obj _ => enumAssertRefOk structs decls τ name obj
   | [(_, τ)], .enumGetTag name obj => enumGetTagOk structs decls τ name obj
+  | [(_, τ)], .bswap a => unOk decls τ a
   | _, _ => false
 
 /-- No symbol is known to the check: a `sym_addr` is refused. -/
@@ -538,7 +539,7 @@ def whyInst (s : HStmt) : String :=
   | .mloadBytes .. => "a memory read not proved removable here"
   | .base (.bin ..) => "a binary operation that may be stuck (a generic division, operands of different widths or not of a value type) or whose result type is not its width"
   | .base (.cmp ..) | .base (.isZero _) => "a comparison whose operands are not scalars of one width, or whose result is not an i1"
-  | .base (.not _) | .base (.neg _) => "a unary operation whose operand is not a scalar, or whose result is not of its width"
+  | .base (.not _) | .base (.neg _) | .bswap _ => "a unary operation whose operand is not a scalar, or whose result is not of its width"
   | .base (.cast ..) | .truncNuw .. => "a cast of an operand that is not a scalar, to a type that is not a value type or is not the result's"
   | .base (.select ..) | .base (.blackBox _) => "a select or black_box whose operands are not of the result's value type"
   | .base (.ovf ..) => "an overflow operation whose operands are not scalars of one width, or whose results are not an iN and an i1"
@@ -552,7 +553,6 @@ def whyInst (s : HStmt) : String :=
   | .enumGetTag .. => "an enum.get_tag of an enum the table lacks, of a reference that is no scalar, or a result not declared at the width of its tags (enumGetTagOk)"
   | .enumAssertVariant .. => "an enum.assert_variant: not proved removable here"
   | .divOvf .. => "an overflowing division whose operands are not scalars of one width, or whose results are not an iN and an i1"
-  | .bswap _ => "a bswap: not proved removable here"
   | .objProj .. => "an obj.proj of a base that is no scalar, along a path H does not define, or whose result type is no pointer, reference or word (objProjOk)"
   | .objIndex .. => "an obj.index of a base that is no scalar, into a type that is no array or by an index that is no scalar, or whose result type is no pointer, reference or word (objIndexOk)"
   | .objLoad .. => "an obj.load of a reference that is no scalar, of a type that is neither of H nor of values with a size, or declared at another type (objLoadOk)"

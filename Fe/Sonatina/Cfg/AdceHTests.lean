@@ -426,6 +426,8 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard accepts [] (scalarPre "v2.i256, v3.i1 = evm_udivo v0 v1;") scalarPost
 #guard accepts [] (scalarPre "v2.i8, v3.i1 = evm_sdivo v8 v8;") scalarPost
 #guard accepts [] (scalarPre "v2.i8 = add v8 v8;") scalarPost
+#guard accepts [] (scalarPre "v2.i256 = bswap v0;") scalarPost
+#guard accepts [] (scalarPre "v2.i8 = bswap v8;") scalarPost
 
 /- Rejected: a generic division is stuck in H; operands of two widths, or a result declared at
    another width, are stuck at the binding; `evm_exp` computes a word, which does not fit an `i8`;
@@ -437,6 +439,7 @@ func private %f(v0.i256, v1.i256, v8.i8) -> i256 {
 #guard rejects "a comparison whose operands" [] (scalarPre "v2.i1 = lt v0 v8;") scalarPost
 #guard rejects "a comparison whose operands" [] (scalarPre "v2.i256 = lt v0 v1;") scalarPost
 #guard rejects "a unary operation" [] (scalarPre "v2.i8 = not v0;") scalarPost
+#guard rejects "a unary operation" [] (scalarPre "v2.i8 = bswap v0;") scalarPost
 #guard rejects "a cast of an operand" [] (scalarPre "v2.i8 = zext v8 i256;") scalarPost
 #guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i256, v3.i1 = evm_udivo v0 v8;") scalarPost
 #guard rejects "an overflowing division whose operands" [] (scalarPre "v2.i8, v3.i1 = evm_udivo v0 v1;") scalarPost

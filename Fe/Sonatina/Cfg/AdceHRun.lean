@@ -843,6 +843,7 @@ theorem rmInstS_dead {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {sym
   · next d τ name obj variant k hd hinst => exact dead_enumProj hd hinst h hx
   · next d τ name obj variant hd hinst => exact dead_enumAssertRef hd hinst h hx
   · next d τ name obj hd hinst => exact dead_enumGetTag hd hinst h hx
+  · next d τ a hd hinst => exact dead_bswap hd hinst h hx
   · cases h
 
 end Fe.Sonatina.Cfg.AdceH
