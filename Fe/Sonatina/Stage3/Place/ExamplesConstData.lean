@@ -70,7 +70,7 @@ theorem FieldProj.globalsRead : FieldProj.h.runtime.GlobalsRead FieldProj.runtim
   rw [← FieldProj.code_runtime, ← FieldProj.code_init]
   exact globalsRead_of_placeCheck FieldProj.placeCheck
 
-theorem FieldProj.deployCheck : FieldProj.s.deployCheck FieldProj.h = true := by decide +kernel
+theorem FieldProj.deployTail : FieldProj.s.deployTail FieldProj.h = some 0 := by decide +kernel
 
 /-- A deployment by FieldProj's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -84,7 +84,8 @@ theorem FieldProj.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substat
         FieldProj.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← FieldProj.code_init] at hI
   rw [← FieldProj.code_runtime]
-  exact slice1_deploy_code FieldProj.validate FieldProj.check FieldProj.placeCheck FieldProj.deployCheck hI
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code FieldProj.validate FieldProj.check FieldProj.placeCheck FieldProj.deployTail hI
     ho hperm hcf hx
 
 end Fe.Sonatina.Stage3.Place.ExamplesConstData

@@ -89,7 +89,7 @@ theorem Lottery.globalsRead : Lottery.h.runtime.GlobalsRead Lottery.runtimeBin �
   rw [← Lottery.code_runtime, ← Lottery.code_init]
   exact globalsRead_of_placeCheck Lottery.placeCheck
 
-theorem Lottery.deployCheck : Lottery.s.deployCheck Lottery.h = true := by decide +kernel
+theorem Lottery.deployTail : Lottery.s.deployTail Lottery.h = some 0 := by decide +kernel
 
 /-- A deployment by Lottery's init bytes that succeeds deploys its runtime bytes, unless H's init
     section has a run that is `ub` or `exhausted` under the call's real feed. -/
@@ -103,7 +103,8 @@ theorem Lottery.deploy_code {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
         Lottery.h.Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← Lottery.code_init] at hI
   rw [← Lottery.code_runtime]
-  exact slice1_deploy_code Lottery.validate Lottery.check Lottery.placeCheck Lottery.deployCheck hI
+  refine Or.imp_left tail_zero ?_
+  exact slice1_deploy_code Lottery.validate Lottery.check Lottery.placeCheck Lottery.deployTail hI
     ho hperm hcf hx
 
 /-! ## Blake2F -/

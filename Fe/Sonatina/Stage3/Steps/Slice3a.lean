@@ -93,17 +93,17 @@ theorem slice3a_sound {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Rec
   exact ⟨hR.of_frame hr, hD.of_frame hr⟩
 
 /-- `slice2_deploy_code` for the object `r.before h` before `fold_fresh`: a deployment by the init
-    bytes that succeeds returns the runtime bytes as the code, unless, under the call's real feed,
+    bytes that succeeds returns the runtime bytes followed by `K` bytes as the code, unless, under the call's real feed,
     that object's init section has a run that is `ub` or `exhausted`. -/
 theorem slice3a_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {rr ri : Record}
     (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkSpills s = true)
-    (hp : s.placeCheck h' rr ri = true) (hd : s.deployCheck h' = true)
+    (hp : s.placeCheck h' rr ri = true) {K : Nat} (hd : s.deployTail h' = some K)
     (he : S13.check h h' = true) (hpre : Pre.check r h = true)
     {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
     (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
     {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
-    code = s.code "runtime" ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
+    (∃ tail, code = s.code "runtime" ++ tail ∧ tail.size = K) ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
       ((r.before h).Deploy args I (World.init σ A feed) .ub ∨
         (r.before h).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice2_deploy_code hv hc hp hd he hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩

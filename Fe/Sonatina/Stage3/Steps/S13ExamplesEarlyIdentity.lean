@@ -66,9 +66,10 @@ theorem Identity.deploy_code_bin_early {σ σ₀ : AccountMap} {g : UInt256} {A 
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3c_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.check _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.deployCheck Identity.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.Identity.deployTail Identity.s13_check_h
     Identity.pre_check Identity.mem_check Identity.early_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just after `evm_legalize` at its symbol

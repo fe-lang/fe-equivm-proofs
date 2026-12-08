@@ -100,7 +100,8 @@ theorem MultiToken.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A :
         (Object.ofModule MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).init.symbols (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))).runtime.symbols).Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.code_runtime]
-  exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.check _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.placeCheck _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.deployCheck MultiToken.s13_check_h
+  refine Or.imp_left tail_zero ?_
+  exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.check _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.placeCheck _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.deployTail MultiToken.s13_check_h
     MultiToken.pre_check MultiToken.mem_check MultiToken.early_check MultiToken.head_check MultiToken.front_check
     MultiToken.select_check hI ho hperm hcf hcs hx
 

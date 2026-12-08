@@ -13,7 +13,7 @@ FeConstant's runtime and 75 functions of FeERC20's, by `MemLeg.checkUpdate`).  T
 wrote (the `.bin` files) refine the object `FeConstant.mem.before (FeConstant.pre.before
 FeConstant.before)`, the IR as `lowered` records it, before `legalize_edge_split`, `mem_legalize` and
 `mem_cleanup` (and likewise for FeERC20).  The deployment and globals links of Slice 3b are
-instantiated at the same objects, with `deployCheck` decided by the kernel (`embedsGlobals` is part of `placeCheck`)
+instantiated at the same objects, with `deployTail` decided by the kernel (`embedsGlobals` is part of `placeCheck`)
 (`slice3b_deploy_code`, `slice3b_globalsRead`).
 -/
 
@@ -56,7 +56,7 @@ theorem FeConstant.refines_bin_h00 :
 
 /-- A deployment by FeConstant's init bytes that succeeds deploys its runtime bytes, unless the init
 section of the object before the memory legalization has a run that is `ub` or `exhausted` under the
-call's real feed (`slice3b_deploy_code`; `deployCheck` decided by the kernel). -/
+call's real feed (`slice3b_deploy_code`; `deployTail` decided by the kernel). -/
 theorem FeConstant.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray}
     (hI : I.code = _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.initBin ++ args)
@@ -71,10 +71,11 @@ theorem FeConstant.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Su
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3b_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployCheck FeConstant.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployTail FeConstant.s13_check_h
     FeConstant.pre_check FeConstant.mem_check hI ho hperm hcf hcs hx
 
 /-- The bytes embed the sections' globals (`placeCheck` has `embedsGlobals`), so the code reads each global
@@ -133,10 +134,11 @@ theorem FeERC20.deploy_code_bin {σ σ₀ : AccountMap} {g : UInt256} {A : Subst
             (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime]
+  refine Or.imp_left tail_zero ?_
   exact slice3b_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check
     _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck
-    _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployCheck FeERC20.s13_check_h
+    _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployTail FeERC20.s13_check_h
     FeERC20.pre_check FeERC20.mem_check hI ho hperm hcf hcs hx
 
 theorem FeERC20.globalsRead_mem :

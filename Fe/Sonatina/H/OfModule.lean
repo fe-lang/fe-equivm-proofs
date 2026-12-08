@@ -16,7 +16,7 @@ it only reaches what the entry reaches.
 The symbol tables are not in `ir`.  A section's symbol table is the machine's layout, `(name, offset,
 size)` for each `$global` and each `&embed`: `ir` names the embeds (`embed .runtime as &x`) and the
 globals, and the offsets and sizes are the compiler's placement, tied to the bytes by the other links
-(`embedsGlobals`, `placeCheck`, `deployCheck`).  So they are parameters, as in every slice.
+(`embedsGlobals`, `placeCheck`, `deployTail`).  So they are parameters, as in every slice.
 -/
 
 namespace Fe.Sonatina.H

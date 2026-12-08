@@ -57,7 +57,8 @@ theorem FeConstant.deploy_code_bin_head {σ σ₀ : AccountMap} {g : UInt256} {A
           (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))).Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.code_runtime]
-  exact slice3d_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployCheck FeConstant.s13_check_h
+  refine Or.imp_left tail_zero ?_
+  exact slice3d_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.FeConstant.deployTail FeConstant.s13_check_h
     FeConstant.pre_check FeConstant.mem_check FeConstant.early_check FeConstant.head_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just before `expand_abi` at its symbol (`slice3d_globalsRead`). -/
@@ -105,7 +106,8 @@ theorem FeERC20.deploy_code_bin_head {σ σ₀ : AccountMap} {g : UInt256} {A : 
           (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))).Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.code_runtime]
-  exact slice3d_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployCheck FeERC20.s13_check_h
+  refine Or.imp_left tail_zero ?_
+  exact slice3d_deploy_code _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.validate _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.check _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.placeCheck _root_.Fe.Sonatina.Stage3.Place.Examples.FeERC20.deployTail FeERC20.s13_check_h
     FeERC20.pre_check FeERC20.mem_check FeERC20.early_check FeERC20.head_check hI ho hperm hcf hcs hx
 
 /-- The code reads each global of the object just before `expand_abi` at its symbol (`slice3d_globalsRead`). -/

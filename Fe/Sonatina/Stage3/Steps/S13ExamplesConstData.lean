@@ -100,7 +100,8 @@ theorem FieldProj.deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : 
         (Object.ofModule FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).init.symbols (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))).runtime.symbols).Deploy args I (World.init σ A feed) .exhausted) := by
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_init] at hI
   rw [← _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.code_runtime]
-  exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.check _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.placeCheck _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.deployCheck FieldProj.s13_check_h
+  refine Or.imp_left tail_zero ?_
+  exact slice3f_deploy_code _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.validate _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.check _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.placeCheck _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.deployTail FieldProj.s13_check_h
     FieldProj.pre_check FieldProj.mem_check FieldProj.early_check FieldProj.head_check FieldProj.front_check
     FieldProj.select_check hI ho hperm hcf hcs hx
 
