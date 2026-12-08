@@ -29,7 +29,8 @@ The functions between the hops are built from the pair (`LsPlan`, `StoFwd`, `Sto
 compiler's record is read.  The hops up to 2c compose at the function level (`FuncSimV.trans`), the others at the level of the
 sections (`H.SecRefines.trans`: `Rel.injW` and `Rel.injLeSub` do not compose with each other).  A store's value is not forwarded
 to a storage load after it: `Fe.EVM.storeWord` drops a store when the code owner has no account, and the load then reads 0
-(`StoFwd.fwdList true` is the planner of that hop, which no check uses).
+(`StoFwd.fwdList true` is the planner of that hop, with its checks, `StoFwd.hintOk true`, the integer class of the stored values
+and the chains resolved; `StoFwdSim.client` is its proof at any relation that keeps the account, which no check uses yet).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LoadStore
