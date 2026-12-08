@@ -47543,11 +47543,50 @@
           "kind": "class"
         },
         {
-          "insts": 8,
-          "kind": "unsited"
+          "at": [
+            {
+              "block": 10,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 12,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 18,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 20,
+              "start": 0,
+              "stop": 2
+            }
+          ],
+          "kind": "unsited",
+          "terms": [
+            10,
+            11,
+            12,
+            14,
+            15,
+            16,
+            18,
+            19,
+            20,
+            22,
+            23,
+            24
+          ]
         },
         {
-          "kind": "projectionCall"
+          "kind": "projectionCall",
+          "n": [
+            9,
+            17
+          ]
         },
         {
           "kind": "unsitedBlock",
@@ -59766,11 +59805,58 @@
       ],
       "gaps": [
         {
-          "insts": 12,
-          "kind": "unsited"
+          "at": [
+            {
+              "block": 11,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 13,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 15,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 17,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 19,
+              "start": 0,
+              "stop": 2
+            },
+            {
+              "block": 21,
+              "start": 0,
+              "stop": 2
+            }
+          ],
+          "kind": "unsited",
+          "terms": [
+            11,
+            12,
+            13,
+            15,
+            17,
+            19,
+            20,
+            21
+          ]
         },
         {
-          "kind": "projectionCall"
+          "kind": "projectionCall",
+          "n": [
+            25,
+            48,
+            67,
+            77
+          ]
         },
         {
           "kind": "unsitedBlock",
@@ -65390,5 +65476,5 @@
     }
   ],
   "specIrError": null,
-  "version": 1
+  "version": 2
 }

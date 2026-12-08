@@ -1,6 +1,7 @@
 import Fe.Sonatina.Cfg.Conv
 import Fe.Sonatina.Cfg.Rename
 import Fe.Sonatina.Stage3.Steps.S11a
+import Fe.Sonatina.Cfg.StaticRef
 
 /-!
 # A clone of a function that reads a `const.ref` for one parameter (`s3/constref`)
@@ -78,23 +79,6 @@ theorem foldl_insert_agree (X : Nat → Prop) :
     · rfl
     · exact h y hy
 
-theorem foldl_insert_frame (k : Nat) :
-    ∀ (l : List ((Nat × Ty) × H.Val)) {e : HEnv}, (∀ q ∈ l, q.1.1 ≠ k) →
-      (l.foldl (fun env q => env.insert q.1.1 q.2) e)[k]? = e[k]?
-  | [], _, _ => rfl
-  | q :: l, e, h => by
-    simp only [List.foldl_cons]
-    rw [foldl_insert_frame k l (fun q' hq' => h q' (List.mem_cons_of_mem _ hq')), insert_get]
-    simp [h q (List.mem_cons_self ..)]
-
-theorem bindVals_frame {structs : List (String × List Ty)} {e e₁ : HEnv} {ds : List (Nat × Ty)} {vs : List H.Val}
-    (h : H.bindVals structs e ds vs = some e₁) {k : Nat} (hk : ∀ d ∈ ds, d.1 ≠ k) : e₁[k]? = e[k]? := by
-  unfold H.bindVals at h
-  split at h
-  · cases h
-    exact foldl_insert_frame k _ fun q hq => hk q.1 (List.of_mem_zip hq).1
-  · cases h
-
 /-- Binding the same values to the same ids keeps the agreement on the ids of `f`, and the clone's `v` as it was. -/
 theorem bind_agree {structs : List (String × List Ty)} (hv : v ∉ f.ids) {e' e e₁' : HEnv} {ds : List (Nat × Ty)}
     {vs : List H.Val} (h : ∀ x ∈ f.ids, e'[x]? = e[x]?) (hds : ∀ d ∈ ds, d.1 ∈ f.ids)
@@ -118,33 +102,6 @@ end lemmas
 section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv}
-
-/-- `v = const.ref $g` gives the reference to the whole global, and keeps the state; it never ends a run otherwise. -/
-theorem hstep_constRef {e : HEnv} {st : H.State} {ds : List (Nat × Ty)} {ty : Ty} {g : String}
-    {r : SRes H.Val H.State H.Outcome} (h : HStep c I e st ⟨ds, .constRef ty g⟩ r) :
-    ∃ st₁, r = .ok [.cref ty g []] st₁ ∧ st₁ = st := by
-  cases h with
-  | ok hi =>
-    simp only [H.stepInst] at hi
-    split at hi
-    · split at hi
-      · cases hi
-      · split at hi
-        · cases hi
-          exact ⟨_, rfl, rfl⟩
-        · cases hi
-    · cases hi
-  | exit hi =>
-    simp only [H.stepInst] at hi
-    split at hi <;> (try split at hi) <;> (try split at hi) <;> cases hi
-  | ub hi =>
-    simp only [H.stepInst] at hi
-    split at hi <;> (try split at hi) <;> (try split at hi) <;> cases hi
-  | alloca hs => cases hs
-  | objAlloc hs => cases hs
-  | malloc hs => cases hs
-  | exhausted hs => cases hs
-
 
 variable {f : HFunc} {p v : Nat} {a : H.Val}
 

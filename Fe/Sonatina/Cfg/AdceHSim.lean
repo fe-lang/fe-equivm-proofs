@@ -13,7 +13,10 @@ The proof is `Cfg/MiniAdceD.lean`'s (`rmD_sim`: a simulation `Q` on block states
 input's `DefinedH.BlockInv`, and `OutDef`: the output never binds a value it does not define), with
 three changes.  Any number of statements and phis are removed (`Merge`).  A removed statement is run
 by the input before the next kept one (`drops_run`): it steps to values that bind in the same state,
-or halts `ub` (`rmInstS_dead`, at the operands `DefinedH.stmt_uses` gives at that point).  A removed
+or halts `ub` (`rmInstS_dead`, at the operands `DefinedH.stmt_uses` gives at that point; a dead `const.load` of a static
+reference, `dead_constLoad`, also at `FoldRules.SRInv` for the table `SccpLoad.refsOf` of the input, which the run carries
+beside `PointInv`: it holds once the parameters are bound, `srinv_params`, and is kept by a block entry, `srinv_enter`, and by
+the statements, `srinv_body`).  A removed
 phi is evaluated and bound by the input's `enter` (`enter_rm`), from the operand `DefinedH.phi_operand`
 gives, which fits the phi's type because `rmPhi` checks every incoming operand does.
 
@@ -24,7 +27,7 @@ anyway, so that the output is a function of H.
 
 namespace Fe.Sonatina.Cfg.AdceH
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.DefinedH
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.DefinedH Fe.Sonatina.Stage3.Place
 
 /-- The output's bindings are the input's. -/
 abbrev Sub (e' e : HEnv) : Prop := ∀ (k : Nat) (v : H.Val), e'[k]? = some v → e[k]? = some v
@@ -154,19 +157,26 @@ theorem drops_run {syms : List String} (hsyms : SymsDeclared c syms) (hP : hPre 
     (hr : (f.dom.reach.find? b).isSome = true) (st : H.State) {e' : HEnv}
     (hod : OutD c I f' e') :
     ∀ (ds : List HStmt), (∀ d ∈ ds, RmStmt c.structs c.globals syms f f' d) → ∀ {k : Nat} {rest : List HStmt},
-      bb.body.drop k = ds ++ rest → ∀ {e : HEnv}, PointInv f c.structs b k e → Sub e' e →
+      bb.body.drop k = ds ++ rest → ∀ {e : HEnv}, PointInv f c.structs b k e →
+      FoldRules.SRInv (SccpLoad.refsOf c.structs f) e → Sub e' e →
       (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBodyO (HLang c I) C e ds st (.halt x)) ∨
         ∃ e₂, ExecBodyO (HLang c I) C e ds st (.cont e₂ st) ∧
-          PointInv f c.structs b (k + ds.length) e₂ ∧ Sub e' e₂
-  | [], _, k, rest, hk, e, hpi, hle => .inr ⟨e, .nil, by simpa using hpi, hle⟩
-  | d :: ds, hds, k, rest, hk, e, hpi, hle => by
+          PointInv f c.structs b (k + ds.length) e₂ ∧ FoldRules.SRInv (SccpLoad.refsOf c.structs f) e₂ ∧ Sub e' e₂
+  | [], _, k, rest, hk, e, hpi, hsr, hle => .inr ⟨e, .nil, by simpa using hpi, hsr, hle⟩
+  | d :: ds, hds, k, rest, hk, e, hpi, hsr, hle => by
     have hs : bb.body[k]? = some d := by
       have := congrArg (·[0]?) hk
       simpa [List.getElem?_drop] using this
     obtain ⟨hrm, hfresh⟩ := hds d (List.mem_cons_self ..)
     have hx := stmt_uses hP hbb hr hs hpi
-    rcases rmInstS_dead (I := I) (st := st) hsyms hrm hx with ⟨vs, e₂, hst, hbind⟩ | ⟨x, hst, hx'⟩
+    have hdead : DeadAt c I e st d := by
+      rcases hrm with hrm | hrm
+      · exact rmInstS_dead hsyms hrm hx
+      · exact dead_constLoad hrm hsr hx
+    rcases hdead with ⟨vs, e₂, hst, hbind⟩ | ⟨x, hst, hx'⟩
     · have hpi₂ := point_succ hP hbb hs hpi hbind
+      have hsr₂ := FoldRules.srinv_ok rfl (SccpLoad.refsOf_wf c.structs f) (List.mem_of_find?_eq_some hbb)
+        (List.mem_of_getElem? hs) hsr hst hbind
       have hle₂ : Sub e' e₂ := fun k' v hk' => by
         have hnot : k' ∉ d.dsts.map (·.1) := fun hm => by
           obtain ⟨dd, hdd, rfl⟩ := List.mem_map.mp hm
@@ -179,13 +189,32 @@ theorem drops_run {syms : List String} (hsyms : SymsDeclared c syms) (hP : hPre 
         rw [List.drop_drop] at this
         simpa [Nat.add_comm] using this
       rcases drops_run hsyms hP hbb hr st hod ds (fun d' hd' => hds d' (List.mem_cons_of_mem _ hd')) hk'
-          hpi₂ hle₂ with ⟨x, hx, h⟩ | ⟨e₃, h, hpi₃, hle₃⟩
+          hpi₂ hsr₂ hle₂ with ⟨x, hx, h⟩ | ⟨e₃, h, hpi₃, hsr₃, hle₃⟩
       · exact .inl ⟨x, hx, .step hst hbind h⟩
-      · refine .inr ⟨e₃, .step hst hbind h, ?_, hle₃⟩
+      · refine .inr ⟨e₃, .step hst hbind h, ?_, hsr₃, hle₃⟩
         have : k + 1 + ds.length = k + (d :: ds).length := by simp [Nat.add_comm, Nat.add_left_comm]
         rw [← this]
         exact hpi₃
     · exact .inl ⟨x, hx', .halt hst⟩
+
+/-- A run of statements of a block of `f` that goes on keeps `SRInv`: a statement that gives its values (`FoldRules.srinv_ok`) or a
+    call (`FoldRules.srinv_call`) binds no static variable but by its one statement. -/
+theorem srinv_body {S : List FoldRules.SEntry} (hW : FoldRules.StaticWf f c.structs S) {bb : HBlock} (hbb : bb ∈ f.blocks)
+    {l : List HStmt} {e e₂ : (HLang c I).Env} {st st₂ : (HLang c I).St} (h : ExecBodyO (HLang c I) C e l st (.cont e₂ st₂)) :
+    (∀ s ∈ l, s ∈ bb.body) → FoldRules.SRInv S e → FoldRules.SRInv S e₂ := by
+  generalize hbo : BOut.cont e₂ st₂ = bo at h
+  induction h with
+  | nil => intro _ hsr; cases hbo; exact hsr
+  | step hs hbv _ ih =>
+    intro hl hsr
+    exact ih hbo (fun s' hs' => hl s' (List.mem_cons_of_mem _ hs'))
+      (FoldRules.srinv_ok rfl hW hbb (hl _ (List.mem_cons_self ..)) hsr hs hbv)
+  | halt => cases hbo
+  | call hs _ _ hbv _ ih =>
+    intro hl hsr
+    exact ih hbo (fun s' hs' => hl s' (List.mem_cons_of_mem _ hs'))
+      (FoldRules.srinv_call hW hbb (hl _ (List.mem_cons_self ..)) hsr (hSyn_call.mp hs) hbv)
+  | callHalt => cases hbo
 
 /-- A block's statements with the removed ones run by the input: from the output's run, the input's
     run halts `ub`, or relates to it (the same state; the output's bindings are in the input's). -/
@@ -195,20 +224,20 @@ theorem body_sim {syms : List String} (hsyms : SymsDeclared c syms) {C' : CallRe
     ∀ {out inp : List HStmt}, Merge (RmStmt c.structs c.globals syms f f') out inp → ∀ {k : Nat},
       bb.body.drop k = inp → (∀ s ∈ out, ∀ d ∈ s.dsts, Defines hSyn f' d.1) →
       ∀ {e' e : (HLang c I).Env} {st : (HLang c I).St}, OutD c I f' e' →
-      PointInv f c.structs b k e → Sub e' e →
+      PointInv f c.structs b k e → FoldRules.SRInv (SccpLoad.refsOf c.structs f) e → Sub e' e →
       ∀ {bo' : (HLang c I).BO}, ExecBodyO (HLang c I) C' e' out st bo' →
         ∃ bo, ExecBodyO (HLang c I) C e inp st bo ∧ (Rel.eqSub (HLang c I)).bref () bo' bo
-  | _, _, .last hds, k, hk, _, e', e, st, hod, hpi, hle, bo', h => by
+  | _, _, .last hds, k, hk, _, e', e, st, hod, hpi, hsr, hle, bo', h => by
     cases h
-    rcases drops_run hsyms hP hbb hr st hod _ hds (rest := []) (by simpa using hk) hpi hle with
-      ⟨x, hx, h⟩ | ⟨e₂, h, -, hle₂⟩
+    rcases drops_run hsyms hP hbb hr st hod _ hds (rest := []) (by simpa using hk) hpi hsr hle with
+      ⟨x, hx, h⟩ | ⟨e₂, h, -, -, hle₂⟩
     · exact ⟨_, h, .inl ⟨x, rfl, hx⟩⟩
     · exact ⟨_, h, .inr ⟨(), trivial, Rel.eqSub_env_of hle₂, rfl⟩⟩
   | _, _, .cons (ds := ds) (a := a) (out := out) (inp := inp) hds hm, k, hk, hdef,
-      e', e, st, hod, hpi, hle, bo', h => by
+      e', e, st, hod, hpi, hsr, hle, bo', h => by
     have hF := fundH c I
-    rcases drops_run hsyms hP hbb hr st hod ds hds (rest := a :: inp) hk hpi hle with
-      ⟨x, hx, hdr⟩ | ⟨e₂, hdr, hpi₂, hle₂⟩
+    rcases drops_run hsyms hP hbb hr st hod ds hds (rest := a :: inp) hk hpi hsr hle with
+      ⟨x, hx, hdr⟩ | ⟨e₂, hdr, hpi₂, hsr₂, hle₂⟩
     · exact ⟨_, ExecBodyO.append_halt hdr, .inl ⟨x, rfl, hx⟩⟩
     have hk₂ : bb.body.drop (k + ds.length) = [a] ++ inp := by
       have := congrArg (List.drop ds.length) hk
@@ -232,6 +261,12 @@ theorem body_sim {syms : List String} (hsyms : SymsDeclared c syms) {C' : CallRe
           have hst₃' : st₁' = st₃ := hst₃
           subst hst₃'
           have hpi₃ := execBody_inv hP hbb hbo (k := k + ds.length) (post := inp) hk₂ hpi₂
+          have hsr₃ := srinv_body (SccpLoad.refsOf_wf c.structs f) (List.mem_of_find?_eq_some hbb) hbo
+            (fun s' hs' => by
+              have : s' = a := by simpa using hs'
+              subst this
+              have := congrArg (·[0]?) hk₂
+              exact List.mem_of_getElem? (by simpa [List.getElem?_drop] using this)) hsr₂
           have hod₃ : OutD c I f' e₁' :=
             OutDef.body (rmLawsH c I) h₁ (fun s' hs' => hdef s' (by
               have : s' = a := by simpa using hs'
@@ -243,7 +278,7 @@ theorem body_sim {syms : List String} (hsyms : SymsDeclared c syms) {C' : CallRe
               have := congrArg (List.drop [a].length) hk₂
               rw [List.drop_drop, List.drop_left] at this
               simpa [Nat.add_comm] using this)
-            (fun s' hs' => hdef s' (List.mem_cons_of_mem _ hs')) hod₃ hpi₃ (Rel.eqSub_env he₃) h₂
+            (fun s' hs' => hdef s' (List.mem_cons_of_mem _ hs')) hod₃ hpi₃ hsr₃ (Rel.eqSub_env he₃) h₂
           exact ⟨bo, ExecBodyO.append hdr (ExecBodyO.append hbo hrun), hbr⟩
 
 end run
@@ -433,11 +468,12 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {syms : List String} {f f' : HFu
       ∀ s ∈ hSyn.body b, ∀ d ∈ hSyn.dsts s, Defines hSyn f' d.1 := fun b hb =>
     ⟨fun φ hφ => .inr ⟨b, hb, .inl (List.mem_map_of_mem hφ)⟩,
      fun s hs d hd => .inr ⟨b, hb, .inr ⟨s, hs, List.mem_map_of_mem hd⟩⟩⟩
+  have hW := SccpLoad.refsOf_wf c.structs f
   let Q : (HLang c I).BState → (HLang c I).BState → Prop := fun ⟨e', p', b', st'⟩ ⟨e, p, b, st⟩ =>
-    p' = p ∧ b' = b ∧ OutD c I f' e' ∧ BlockInv f c.structs e p b ∧
+    p' = p ∧ b' = b ∧ OutD c I f' e' ∧ BlockInv f c.structs e p b ∧ FoldRules.SRInv (SccpLoad.refsOf c.structs f) e ∧
       (p = none → ∀ bb, f.block? b = some bb → bb.phis = []) ∧ Sub e' e ∧ st' = st
   have sim : Sim (HLang c I) C' C f' f Q ((Rel.eqSub (HLang c I)).fres ρ) := by
-    rintro ⟨e', p, id, st₁'⟩ ⟨e, p₀, id₀, st₁⟩ n' ⟨hp, hid, hod, hbi, hnone, hle, hst₁⟩ h₁
+    rintro ⟨e', p, id, st₁'⟩ ⟨e, p₀, id₀, st₁⟩ n' ⟨hp, hid, hod, hbi, hsr, hnone, hle, hst₁⟩ h₁
     subst p₀
     subst id₀
     have hst₁' : st₁' = st₁ := hst₁
@@ -447,6 +483,8 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {syms : List String} {f f' : HFu
     have hobm := List.mem_of_find?_eq_some hob
     obtain ⟨e₁, he₁, hle₁⟩ := enter_rm hs.pre hbb hobm hphis hbi hle (outDef_ids hod) (fun h => hnone h bb hbb) he₁'
     have hpi := point_zero hs.pre hbi hbb he₁
+    have hbbm := List.mem_of_find?_eq_some hbb
+    have hsr₁ := FoldRules.srinv_enter hW hbbm hsr ((enter_eq c I e p bb).trans he₁)
     have hod₁ : OutD c I f' e₁' := by
       unfold Lang.enter at he₁'
       rcases hm : (hSyn.phis ob).mapM (fun φ => p >>= Steps.inc φ >>= (HLang c I).evalOp e') with
@@ -458,14 +496,14 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {syms : List String} {f f' : HFu
       exact (hdefB ob hobm).1 φ hφ
     rcases hrest with ⟨x', hb', rfl⟩ | ⟨e₂', st₂', r', hb', ht', rfl⟩
     · obtain ⟨bo, hbo, hbr⟩ := body_sim hsyms hC hs.pre hbb hbi.reach hbody (k := 0)
-        (by simp) (hdefB ob hobm).2 hod₁ hpi hle₁ hb'
+        (by simp) (hdefB ob hobm).2 hod₁ hpi hsr₁ hle₁ hb'
       rcases hbr with ⟨x, rfl, hx⟩ | hbr
       · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hbo)⟩
       cases bo with
       | cont _ _ => exact hbr.elim
       | halt x => exact .inr ⟨_, .done (.bodyHalt hbb he₁ hbo), hbr⟩
     · obtain ⟨bo, hbo, hbr⟩ := body_sim hsyms hC hs.pre hbb hbi.reach hbody (k := 0)
-        (by simp) (hdefB ob hobm).2 hod₁ hpi hle₁ hb'
+        (by simp) (hdefB ob hobm).2 hod₁ hpi hsr₁ hle₁ hb'
       rcases hbr with ⟨x, rfl, hx⟩ | hbr
       · exact .inl ⟨x, hx, .done (.bodyHalt hbb he₁ hbo)⟩
       cases bo with
@@ -487,7 +525,7 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {syms : List String} {f f' : HFu
             have hst₃' : st₃' = st₃ := hst₃
             subst hst₃'
             exact .inr ⟨_, ⟨rfl, rfl, hod₂, oneBlock_inv hs.pre hbi (.goto hbb he₁ hbo hr),
-              fun h => by simp at h, Rel.eqSub_env he₂, rfl⟩,
+              srinv_body hW hbbm hbo (fun _ h => h) hsr₁, fun h => by simp at h, Rel.eqSub_env he₂, rfl⟩,
               fun o ho => .next (.goto hbb he₁ hbo hr) ho⟩
           | ret _ _ => exact hrr.elim
           | halt _ => exact hrr.elim
@@ -526,7 +564,7 @@ theorem adce_sim {c : H.Ctx} {I : ExecutionEnv} {syms : List String} {f f' : HFu
     cases hbb
     exact entry_phis hs.pre hh
   obtain ⟨o, ho, hor⟩ := sim.run hr' (env, none, hSyn.bid e₀, st')
-    ⟨rfl, hid, hod₀, entry_inv hs.pre hh hp, fun _ => hfirst, Rel.eqSub_env henv, rfl⟩
+    ⟨rfl, hid, hod₀, entry_inv hs.pre hh hp, FoldRules.srinv_params hW hp, fun _ => hfirst, Rel.eqSub_env henv, rfl⟩
   exact ⟨o, ⟨e₀, env, hh, hp, ho⟩, hor⟩
 
 /-- An accepted pair, in a context that declares the symbols the check was given, is a refinement. -/
