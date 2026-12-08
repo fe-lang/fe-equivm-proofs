@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.AdceHEvm
 import Fe.Sonatina.Cfg.AggFactsV
+import Fe.Sonatina.Cfg.ConstInit
 
 /-!
 # A removable statement runs to values that bind, or to `ub` (`s3/adceh`)
@@ -30,7 +31,7 @@ The statements of the IR before `obj_lower` (E1, `s4/passes/E1-LIST.md`):
 
 namespace Fe.Sonatina.Cfg.AdceH
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.DefinedH
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.DefinedH Fe.Sonatina.Stage3.Place
 
 /-! ## Operands -/
 
@@ -419,6 +420,45 @@ theorem dead_constIndex {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {env : HEnv} 
         simp only [Val.fitsIn]
         exact ty_beq_self elem
     | int _ | ptr _ | objRef _ | unit | struct _ | constRef _ | enum _ => simp at hrest
+
+/-- A dead `const.load` of a static reference (`constLoadOk`), at a point where its reference is bound and the variables of the table hold
+    nothing or their references (`FoldRules.SRInv`): it gives the leaf's value, which fits the type (`ConstData.ginitToVal_fitsIn`), or
+    is `ub` past an array's end. -/
+theorem dead_constLoad {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {S : List FoldRules.SEntry} {env : HEnv} {st : H.State}
+    {s : HStmt} (h : constLoadOk c.structs c.globals S s = true) (hsr : FoldRules.SRInv S env)
+    (hx : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) : DeadAt c I env st s := by
+  unfold constLoadOk at h
+  split at h
+  · next d τ ty x hd hinst =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl, hcd⟩, hrest⟩ := h
+    cases hq : S.find? (·.x == x) with
+    | none => simp [hq] at hrest
+    | some q =>
+      simp only [hq, Bool.and_eq_true, decide_eq_true_eq] at hrest
+      obtain ⟨hqty, hrest⟩ := hrest
+      obtain ⟨v, hv, -⟩ := hx (.var x) (by simp [hinst, H.HInst.args, H.HInst.skel, Inst.args])
+      have hqx : q.x = x := by simpa using List.find?_some hq
+      have h0 : env[x]? = some (.cref q.r.ty q.r.g q.r.path) := by
+        rcases hsr q (List.mem_of_find?_eq_some hq) with h0 | h0 <;> rw [hqx] at h0
+        · simp [H.evalOp, h0] at hv
+        · exact h0
+      rw [hqty] at h0
+      cases hgl : c.globals.find? (·.name == q.r.g) with
+      | none => simp [hgl] at hrest
+      | some gl =>
+        simp only [hgl] at hrest
+        cases hpath : H.evalConstPath c.structs gl.ty gl.init q.r.path with
+        | invalid => simp [hpath] at hrest
+        | oob =>
+          exact DeadAt.ub (by rw [hinst]; simp [H.stepInst, H.evalOp, h0, hcd, H.Ctx.global?, hgl, hpath, bne])
+        | ok leafTy leafInit =>
+          simp only [hpath, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists] at hrest
+          obtain ⟨rfl, w, hw⟩ := hrest
+          exact DeadAt.ok1 hd
+            (by rw [hinst]; simp [H.stepInst, H.evalOp, h0, hcd, H.Ctx.global?, hgl, hpath, hw, bne])
+            (ConstData.ginitToVal_fitsIn _ _ _ _ _ hw)
+  · cases h
 
 /-! ## Symbols -/
 

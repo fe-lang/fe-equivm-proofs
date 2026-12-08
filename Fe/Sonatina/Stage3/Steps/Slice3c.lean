@@ -58,7 +58,7 @@ theorem slice3c_deploy_code {s : Sidecar} {h h' : H.Object} {r : Pre.Rec} {m : M
         (e.before (m.before (r.before h))).Deploy args I (World.init σ A feed) .exhausted) := by
   rcases slice3b_deploy_code hv hc hp hd he hpre hmem hI ho hperm hcf hcs hx with hcode | ⟨feed, hreal, hex⟩
   · exact .inl hcode
-  · exact .inr ⟨feed, hreal, (Early.check_sound (s.code "runtime") (s.code "init") hearly).deploy_excuse hI hcf hcs hex⟩
+  · exact .inr ⟨feed, hreal, (Early.check_sound (s.code "runtime") (s.code "init") hearly).deploy_excuse hI hcf hcs hex ho⟩
 
 /-- An accepted edge split: the code reads each global of the sections of `h'` at its symbol (`placeCheck`
     has `embedsGlobals`), so it does those of `h`, of `r.before h`, of `m.before (r.before h)` and of

@@ -264,7 +264,8 @@ check (`Cfg.AdceH`, with the symbols it may remove a `sym_addr` of): its pieces 
 `adce_sim`, and its soundness (`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound` and
 `checkUpdate_globalsRead`; `s3/adce2`: the EVM reads it removes, `run_read`, `evmH_read`, `evmH_mload`, `evmH_keccak`,
 `dead_evm` and `dead_keccakWords`; `s3/adcex`: the `gep` with variable indices, `gepPath_run`, `dead_gep`, and the dead
-constant references `dead_constRef`, `dead_constProj`, `dead_constIndex`; E1: the statements before `obj_lower`, `dead_objProj`,
+constant references `dead_constRef`, `dead_constProj`, `dead_constIndex`, and a dead `const.load` of a static reference,
+`dead_constLoad`, with `srinv_body`; E1: the statements before `obj_lower`, `dead_objProj`,
 `dead_objIndex`, `dead_objLoad`, `dead_enumMake`, `dead_enumTag`, `dead_enumIsVariant`, `dead_enumExtract`, `dead_enumProj`,
 `dead_enumAssertRef`, `dead_enumGetTag`, `dead_bswap`, `dead_aggMake` (of a type of values too)), and the check that also removes
 dead `alloca`s, `evm_malloc`s and `obj.alloc`s through the block injection with the input's heap
@@ -652,7 +653,8 @@ open Lean
           ``Fe.Sonatina.Cfg.AdceH.dead_evm, ``Fe.Sonatina.Cfg.AdceH.dead_keccakWords,
           ``Fe.Sonatina.Cfg.AdceH.gepPath_run, ``Fe.Sonatina.Cfg.AdceH.dead_gep,
           ``Fe.Sonatina.Cfg.AdceH.dead_constRef, ``Fe.Sonatina.Cfg.AdceH.dead_constProj,
-          ``Fe.Sonatina.Cfg.AdceH.dead_constIndex,
+          ``Fe.Sonatina.Cfg.AdceH.dead_constIndex, ``Fe.Sonatina.Cfg.AdceH.dead_constLoad,
+          ``Fe.Sonatina.Cfg.AdceH.srinv_body,
           ``Fe.Sonatina.Cfg.AdceH.dead_objProj, ``Fe.Sonatina.Cfg.AdceH.dead_objIndex,
           ``Fe.Sonatina.Cfg.AdceH.dead_objLoad, ``Fe.Sonatina.Cfg.AdceH.dead_enumMake,
           ``Fe.Sonatina.Cfg.AdceH.dead_enumTag, ``Fe.Sonatina.Cfg.AdceH.dead_enumIsVariant,
