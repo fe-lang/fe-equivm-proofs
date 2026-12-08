@@ -170,13 +170,14 @@ def liveNeedsOf (P : Program) (b : Body) : List String :=
     (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
 
 /-- `liveNeedsOf` less the folds: a `define` the plan carries by no instruction with its value held as an immediate or
-    nowhere (what a fold needs; the evaluator decides). -/
+    nowhere (what a fold needs; the evaluator decides), other than a builtin's call (whose code U may carry in a
+    terminator). -/
 def liveNeedsAfter (P : Program) (b : Body) (r : FnRec) : List String :=
   let live := liveBlocks b
   let blks := (b.blocks.toList.zipIdx.filter fun (_, i) => live.contains i).map (·.1)
   let s1 := ["forward", "const value", "const ref", "load root", "store root"]
   let fold := fun (st : Statement) => match st.kind, r.stmts.lookup st.id with
-    | .define v _, some [⟨_, a, z⟩] => a == z && match r.val v with
+    | .define v _, some [⟨_, a, z⟩] => a == z && !(stmtName P st).startsWith "call builtin" && match r.val v with
       | some (.imm ..) | none => true
       | _ => false
     | _, _ => false
