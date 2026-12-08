@@ -11,7 +11,8 @@ checker, tab separated:
 
 - `plan` path, symbol, origin (`body`, or the entry function's kind), `read` or `unread`, the classes the plan names
   (or, unread, why), `checkFn`'s verdict for a body plan that reads (`true`, `false`, `-` otherwise), the first reason
-  `checkFn` refuses (`whyFn`, the checker's own order), what the body needs beyond slice S1 (`needsOf`);
+  `checkFn` refuses (`whyFn`, the checker's own order), what the body needs beyond slice S1 (`needsOf`), in its live
+  blocks (`liveNeedsOf`), and there less the folds (`liveNeedsAfter`, a read body plan);
 - `arm` path, arm index, name, `true`/`false` (B5, `recvOk`, the arm covered), the first reason, then the functions
   the arm's ABI function reaches by calls in U: how many, how many unread, how many read and refused, and the
   categories of what blocks them (gap kinds, refusal categories);
@@ -162,6 +163,24 @@ def liveNeedsOf (P : Program) (b : Body) : List String :=
   let blks := (b.blocks.toList.zipIdx.filter fun (_, i) => live.contains i).map (·.1)
   let s1 := ["forward", "const value", "const ref", "load root", "store root"]
   let stmts := blks.flatMap fun blk => blk.statements.toList.map (stmtName P)
+  let terms := blks.map (termName ·.terminator)
+  let extra := (stmts.filter (!s1.contains ·)) ++ (terms.filter (· != "return"))
+  let dedup := extra.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
+  (if live.length > 1 then ["blocks"] else []) ++
+    (if b.drops.any (!·.updates.isEmpty) then ["drop flags"] else []) ++ dedup
+
+/-- `liveNeedsOf` less the folds: a `define` the plan carries by no instruction with its value held as an immediate or
+    nowhere (what a fold needs; the evaluator decides). -/
+def liveNeedsAfter (P : Program) (b : Body) (r : FnRec) : List String :=
+  let live := liveBlocks b
+  let blks := (b.blocks.toList.zipIdx.filter fun (_, i) => live.contains i).map (·.1)
+  let s1 := ["forward", "const value", "const ref", "load root", "store root"]
+  let fold := fun (st : Statement) => match st.kind, r.stmts.lookup st.id with
+    | .define v _, some [⟨_, a, z⟩] => a == z && match r.val v with
+      | some (.imm ..) | none => true
+      | _ => false
+    | _, _ => false
+  let stmts := blks.flatMap fun blk => (blk.statements.toList.filter (!fold ·)).map (stmtName P)
   let terms := blks.map (termName ·.terminator)
   let extra := (stmts.filter (!s1.contains ·)) ++ (terms.filter (· != "return"))
   let dedup := extra.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
@@ -517,16 +536,16 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
         if ok != why.isNone then
           c := { c with mismatches := c.mismatches + 1 }
           IO.println s!"mismatch\t{path}\t{sym}\t{ok}\t{why}"
-        let (needs, live) := match r.func? with
+        let (needs, live, after) := match r.func? with
           | some fid => match (P.funcs[fid]?).bind Func.body? with
-            | some b => (needsOf P b, liveNeedsOf P b)
-            | none => ([], [])
-          | none => ([], [])
+            | some b => (needsOf P b, liveNeedsOf P b, liveNeedsAfter P b r)
+            | none => ([], [], [])
+          | none => ([], [], [])
         if ok then c := { c with accepted := c.accepted + 1 }
         else c := { c with refused := c.refused.add (category (why.getD "?")) }
         for n in needs do c := { c with needs := c.needs.add n }
         status := status.insert sym (if ok then none else some (category (why.getD "?")))
-        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}\t{", ".intercalate live}"
+        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}\t{", ".intercalate live}\t{", ".intercalate after}"
       else
         status := status.insert sym none
         IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t-\t\t"
