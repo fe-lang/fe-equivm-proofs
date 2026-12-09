@@ -71,6 +71,27 @@ def Facts.impliesIv (F G : List (Nat × Iv)) : Bool :=
     | some j => j.subset p.2
     | none => false
 
+/-- `F` claims at least what `G` does about the intervals, indexing `F` in a `NatMap` when `G` has several entries (`impliesIvM_eq`). -/
+def Facts.impliesIvM (F G : List (Nat × Iv)) : Bool :=
+  match G with
+  | [] => true
+  | [p] => match F.lookup p.1 with
+    | some j => j.subset p.2
+    | none => false
+  | _ =>
+    let M := Steps.NatMap.ofList F
+    G.all fun p => match M.find? p.1 with
+      | some j => j.subset p.2
+      | none => false
+
+theorem Facts.impliesIvM_eq (F G : List (Nat × Iv)) : Facts.impliesIvM F G = Facts.impliesIv F G := by
+  cases G with
+  | nil => rfl
+  | cons p ps =>
+    cases ps with
+    | nil => simp [Facts.impliesIvM, Facts.impliesIv]
+    | cons q qs => simp only [Facts.impliesIvM, Facts.impliesIv, Steps.NatMap.find?_ofList]
+
 /-- The operands of a variable are read the same in two environments. -/
 theorem evalOp_frame {e e' : HEnv} {o : Operand} (h : ∀ v, o = .var v → e'[v]? = e[v]?) :
     evalOp e' o = evalOp e o := by

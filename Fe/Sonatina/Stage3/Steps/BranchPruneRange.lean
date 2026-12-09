@@ -235,6 +235,68 @@ end sim
 
 /-! ## The check -/
 
+/-- Check `WfR` (or fallback `WfZ`) with lazy hint escalation: empty hints first, then integer claims `R`, then word claims `RW`,
+    then `Cae` claims (`RI`, `RW`, and `RZ`), reusing precomputed maps (`checkHintsR_sound`). -/
+def checkHintsR (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (dm : Steps.NatMap (Nat × Nat × HStmt)) (record : Hint) (L : List (Nat × Operand)) : Bool :=
+  let okNil := f.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
+  if !okNil then false
+  else if wfRBM bm dm [] [] L then true
+  else
+    let pre := hintPreWith f bm TD.reach
+    let R := deriveHintT .int f pre record
+    let okR := hintOkWith .int f TD.reach pre.preds R
+    if okR && wfRBM bm dm R [] L then true
+    else
+      let RW := wordHintWith f pre record
+      if okR && wfRBM bm dm R RW L then true
+      else
+        let tys := f.tyMap
+        let T : Transfer := ⟨Cae.zextStep tys, fun _ => []⟩
+        let TZ : Transfer := ⟨Cae.wzStep tys, wentry⟩
+        let RI := deriveHintT T f pre record
+        if !hintOkWith T f TD.reach pre.preds RI then false
+        else if wfZBM f bm D TD tys dm T TZ RI RW [] L then true
+        else wfZBM f bm D TD tys dm T TZ RI RW (Cae.zHintWith f tys pre) L
+
+theorem checkHintsR_sound {f : HFunc} (hP : hPre f = true) {record : Hint} {L : List (Nat × Operand)}
+    (h : checkHintsR f f.blockMap (Steps.defsOf f.skel) f.dom f.defMap record L = true) (c : H.Ctx)
+    (I : ExecutionEnv) (hcf : CalldataFits I) : FuncSimV c I (mapFunc L f) f := by
+  unfold checkHintsR at h
+  dsimp only at h
+  split at h; · cases h
+  rename_i hnil
+  have hokNil : (f.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true := by simpa using hnil
+  split at h
+  · rename_i hw0
+    exact rangeSim hP (wfR_of_wfRBM hP hw0) (hintOkT_of_phis_nodup hokNil) (hintOkT_of_phis_nodup hokNil) c I hcf
+  split at h
+  · rename_i hw1
+    simp only [Bool.and_eq_true] at hw1
+    have hokR := hintOkT_of_hintOkWith_hPre hP hw1.1
+    exact rangeSim hP (wfR_of_wfRBM hP hw1.2) hokR (hintOkT_of_phis_nodup hokNil) c I hcf
+  split at h
+  · rename_i hw2
+    simp only [Bool.and_eq_true] at hw2
+    have hokR := hintOkT_of_hintOkWith_hPre hP hw2.1
+    exact rangeSim hP (wfR_of_wfRBM hP hw2.2) hokR (wordHintWith_ok hP rfl rfl hokR) c I hcf
+  split at h; · cases h
+  rename_i hokI
+  have hokI0 : hintOkWith (Cae.zextT f) f f.dom.reach (predMap f)
+      (deriveHintT ⟨Cae.zextStep f.tyMap, fun _ => []⟩ f (hintPreWith f f.blockMap f.dom.reach) record) = true := by
+    have h1 : hintOkWith ⟨Cae.zextStep f.tyMap, fun _ => []⟩ f f.dom.reach
+        (hintPreWith f f.blockMap f.dom.reach).preds
+        (deriveHintT ⟨Cae.zextStep f.tyMap, fun _ => []⟩ f (hintPreWith f f.blockMap f.dom.reach) record) = true := by
+      simpa only [Bool.not_eq_true', Bool.not_eq_false] using hokI
+    exact h1
+  have hokI' : hintOkT (Cae.zextT f) f
+      (deriveHintT ⟨Cae.zextStep f.tyMap, fun _ => []⟩ f (hintPreWith f f.blockMap f.dom.reach) record) = true :=
+    hintOkT_of_hintOkWith_hPre hP hokI0
+  split at h
+  · rename_i hzw1
+    exact zSim hP (wfZ_of_wfZBM hP hzw1) hokI' (wordHintWith_ok hP rfl rfl hokI') (Cae.hintOkT_nil hokI') c I hcf
+  · exact zSim hP (wfZ_of_wfZBM hP h) hokI' (wordHintWith_ok hP rfl rfl hokI') (Cae.zHintWith_ok hP rfl rfl hokI') c I hcf
+
 /-- The check of a pair decided by ranges (`range_branch_simplify`): `record` is the compiler's claims for `f`, which the check does
     not trust; it seeds the integer claims and the claims about the words.  The conditions are decided by the integer claims of the
     `.int` transfer (`wfRB`), or else by those of `Cae.zextT` (`wfZB`, with the claims of CAE). -/
@@ -245,17 +307,7 @@ def checkFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (re
     tailOk structs globals (mapFunc L f) f' &&
       let S := DomScope.of f
       hPreWith S.skel S.dom &&
-      let bm := f.blockMap
-      let dm := f.defMap
-      let pre := hintPre f
-      let R := deriveHintT .int f pre record
-      let RW := wordHint f pre record
-      (hintOk f R && wfRBM bm dm R RW L ||
-        (let tys := f.tyMap
-         let T : Transfer := ⟨Cae.zextStep tys, fun _ => []⟩
-         let TZ : Transfer := ⟨Cae.wzStep tys, wentry⟩
-         let RI := deriveHintT T f pre record
-         hintOkT T f RI && wfZBM f bm S.defs S.dom tys dm T TZ RI RW (Cae.zHint f pre) L))
+      checkHintsR f f.blockMap S.defs S.dom f.defMap record L
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f f' : HFunc}
@@ -265,13 +317,10 @@ theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HG
   rcases hd : decideOf f f' with _ | L
   · rw [hd] at h; cases h
   rw [hd] at h
-  simp only [DomScope.of, Bool.and_eq_true, Bool.or_eq_true] at h
+  simp only [DomScope.of, Bool.and_eq_true] at h
   obtain ⟨ht, hP, hw⟩ := h
   have hP' : hPre f = true := hP
-  refine FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg)) ?_
-  rcases hw with ⟨hok, hw⟩ | ⟨hok, hw⟩
-  · exact rangeSim hP' (wfR_of_wfRBM hP' hw) hok (wordHint_ok hok) c I hcf
-  · exact zSim hP' (wfZ_of_wfZBM hP' hw) hok (wordHint_ok hok) (Cae.zHint_ok hok) c I hcf
+  exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg)) (checkHintsR_sound hP' hw c I hcf)
 
 /-! ## As a step -/
 

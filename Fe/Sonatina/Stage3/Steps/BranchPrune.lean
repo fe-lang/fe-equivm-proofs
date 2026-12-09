@@ -34,8 +34,9 @@ open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem)
 /-- The conditions the pass decided: `c ↦ imm 1 k` for each block where `f` has `br c nz z`, `nz ≠ z`, and `f'` has the `jump` to the
     target the value `k` of `c` takes (`k = 1` for `nz`).  A condition decided both ways makes no list. -/
 def decideOf (f f' : HFunc) : Option (List (Nat × Operand)) :=
+  let bm' := f'.blockMap
   f.blocks.foldlM (fun L b =>
-    match b.term, (f'.block? b.id).map (·.term) with
+    match b.term, (bm'.find? b.id).map (·.term) with
     | .base (.br (.var c) nz z), some (.base (.jump t)) =>
       if nz != z && (t == nz || t == z) then
         let k := if t == nz then 1 else 0
@@ -65,16 +66,25 @@ def wfDB (f : HFunc) (K : Konst) (L : List (Nat × Operand)) : Bool :=
 
 /-- `f₁` with the terminators `f'` has where they are a branch on an immediate made the jump it takes. -/
 def jumpsOf (f₁ f' : HFunc) : HFunc :=
-  { f₁ with blocks := f₁.blocks.map fun b => match f'.block? b.id with
+  let bm' := f'.blockMap
+  { f₁ with blocks := f₁.blocks.map fun b => match bm'.find? b.id with
     | some b' => if BrConst.termOk b b'.term then { b with term := b'.term } else b
     | none => b }
 
 /-- `f₁` without the blocks `f'` lacks, and each phi with the entries of the predecessors that are gone dropped. -/
 def restrictF (f₁ f' : HFunc) : HFunc :=
-  let bs := f₁.blocks.filter fun b => (f'.block? b.id).isSome
-  let live (id : Nat) : List Nat := (bs.filter fun p => p.term.succs.contains id).map (·.id)
+  let bm' := f'.blockMap
+  let bs := f₁.blocks.filter fun b => (bm'.find? b.id).isSome
+  let liveMap : Steps.NatMap (Steps.NatMap Unit) :=
+    bs.foldl (fun m p =>
+      p.term.succs.foldl (fun m s =>
+        let ps := (m.find? s).getD .empty
+        m.insert s (ps.insert p.id ())) m) .empty
   { f₁ with blocks := bs.map fun b =>
-    { b with phis := b.phis.map fun φ => { φ with incoming := φ.incoming.filter fun q => (live b.id).contains q.2 } } }
+    if b.phis.isEmpty then b
+    else
+      let ps := (liveMap.find? b.id).getD .empty
+      { b with phis := b.phis.map fun φ => { φ with incoming := φ.incoming.filter fun q => (ps.find? q.2).isSome } } }
 
 /-- What comes after hop A, whichever way the conditions were decided: `f'` is `f₁`, the function with the decided conditions
     replaced by their immediates, with the branches on immediates made jumps, the blocks that leaves unreachable removed, the phi

@@ -857,6 +857,22 @@ theorem hintOkW_nil {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = t
   have := hintOkT_nodup h hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
 
+/-- The claims about the words of `f`, checked with `hintOkWith` reusing `pre.reach` and `pre.preds` (`wordHintWith_ok`). -/
+def wordHintWith (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
+  let RW := deriveHintT .word f pre record
+  if hintOkWith .word f pre.reach pre.preds RW then RW else []
+
+theorem wordHintWith_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R record : Hint} (hP : Cfg.hPre f = true)
+    (hr : pre.reach = f.dom.reach) (hp : pre.preds = predMap f) (h : hintOkT T f R = true) :
+    hintOkW f (wordHintWith f pre record) = true := by
+  unfold wordHintWith
+  dsimp only
+  split
+  · rename_i hc
+    rw [hr, hp] at hc
+    exact hintOkT_of_hintOkWith_hPre hP hc
+  · exact hintOkW_nil h
+
 /-- The claims about the words of `f`, found as the integer ones are (`deriveHintT`: the record-free claims met with those seeded by the
     record, so that the record only adds), and checked (`hintOkW`); the empty hint if the result is not inductive (`hintOkW_nil`).
     `pre` is `hintPre f`, which a check computes once for the integer and the word claims. -/

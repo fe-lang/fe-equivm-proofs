@@ -54,12 +54,12 @@ def twinOp (t p : HInst) : Bool :=
 /-- One block: the input's statements `ss` against the output's `ts`.  A checked statement whose flag the output does not name is
     eliminated: if the output has the plain operation in its place, a twin with the output's result and the input's operands is put
     before it, and its value is renamed to the twin's.  The statements, the renamings of values, and the flags. -/
-def planBody (ids ids' : List Nat) : List HStmt → List HStmt → List HStmt × List (Nat × Operand) × List Nat
+def planBody (ids ids' : Steps.NatMap Unit) : List HStmt → List HStmt → List HStmt × List (Nat × Operand) × List Nat
   | [], _ => ([], [], [])
   | s :: ss, ts =>
     match s.dsts, plainOf s.inst with
     | [(v, _), (o, _)], some p =>
-      if ids'.contains o then
+      if (ids'.find? o).isSome then
         let r := planBody ids ids' ss ts.tail
         (s :: r.1, r.2)
       else
@@ -67,7 +67,7 @@ def planBody (ids ids' : List Nat) : List HStmt → List HStmt → List HStmt ×
         | t :: ts' =>
           match t.dsts with
           | [(v', τ)] =>
-            if twinOp t.inst p && !ids.contains v' then
+            if twinOp t.inst p && (ids.find? v').isNone then
               let r := planBody ids ids' ss ts'
               (⟨[(v', τ)], p⟩ :: s :: r.1, (v, .var v') :: r.2.1, o :: r.2.2)
             else
@@ -92,8 +92,8 @@ structure Plan where
 
 /-- The plan of a pair, block by block (blocks in the same order). -/
 def plan (f f' : HFunc) : Plan :=
-  let ids := f.ids
-  let ids' := f'.ids
+  let ids : Steps.NatMap Unit := .ofList (f.ids.map (·, ()))
+  let ids' : Steps.NatMap Unit := .ofList (f'.ids.map (·, ()))
   let rs := (f.blocks.zip f'.blocks).map fun q => (q.1, planBody ids ids' q.1.body q.2.body)
   ⟨{ f with blocks := rs.map fun r => { r.1 with body := r.2.1 } }, rs.flatMap (·.2.2.1),
     rs.flatMap fun r => r.2.2.2.map fun o => (o, .imm 1 0)⟩
@@ -129,6 +129,44 @@ theorem twinOk_spec {s s' : HStmt} {v : Nat} {t : Operand} (h : twinOk s s' v t 
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨rfl, rfl⟩, hi⟩ := h
   exact ⟨ty, o, τ, p, v', τ', rfl, rfl, rfl, hi, rfl⟩
+
+/-- `TwinAt` of each entry, using precomputed `blockMap` and `defMap`. -/
+def twinsBM (bm : Steps.NatMap HBlock) (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) : Bool :=
+  L.all fun q => match dm.find? q.1 with
+    | some (bId, k + 1, s) => match bm.find? bId with
+      | some blk => match blk.body[k]? with
+        | some s' => twinOk s s' q.1 q.2
+        | none => false
+      | none => false
+    | _ => false
+
+theorem twinsBM_sound {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : twinsBM f.blockMap f.defMap L = true) : ∀ v t, L.lookup v = some t → TwinAt f v t := by
+  intro v t hl
+  have he := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  cases hdm : f.defMap.find? v with
+  | none => simp [hdm] at he
+  | some p =>
+    obtain ⟨bId, k, s⟩ := p
+    cases k with
+    | zero => simp [hdm] at he
+    | succ k' =>
+      simp only [hdm] at he
+      cases hbm : f.blockMap.find? bId with
+      | none => simp [hbm] at he
+      | some blk =>
+        simp only [hbm] at he
+        cases hs' : blk.body[k']? with
+        | none => simp [hs'] at he
+        | some s' =>
+          simp only [hs'] at he
+          obtain ⟨ty, o, τ, p', v', τ', hsd, hp, hsd', hi, ht⟩ := twinOk_spec he
+          obtain ⟨blk', hbm', hbId, hs, -⟩ := HFunc.defMap_mem hdm
+          have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+          have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+          have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+          rw [hbk] at hs
+          exact ⟨bId, k', blk, s, s', v', τ', p', hfb, hs, ⟨ty, o, τ, hsd⟩, hp, hs', hsd', hi, ht⟩
 
 /-- `TwinAt` of each entry, as a check. -/
 def twinsB (f : HFunc) (L : List (Nat × Operand)) : Bool :=
@@ -472,27 +510,78 @@ def claimsOf (P : Plan) : Claims :=
   let pre := hintPre f₂
   ⟨f₂, deriveHintT (zextT f₂) f₂ pre [], wordHint f₂ pre [], zHint f₂ pre⟩
 
+/-- Check `FlagAt` for all entries `L` with lazy hint escalation: empty hints first, then integer claims `R`, then word claims `RW`,
+    then `zext` word claims `RZ`, reusing precomputed maps (`flagsCheck_sound`). -/
+def flagsCheck (f₂ : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) : Bool :=
+  let okNil := f₂.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
+  if !okNil then false
+  else if L.isEmpty then true
+  else
+    let T : Transfer := ⟨zextStep tys, fun _ => []⟩
+    let TZ : Transfer := ⟨wzStep tys, wentry⟩
+    if flagsBM f₂ bm D TD tys dm T [] [] TZ [] L then true
+    else
+      let pre := hintPreWith f₂ bm TD.reach
+      let R := deriveHintT T f₂ pre []
+      if !hintOkWith T f₂ TD.reach pre.preds R then false
+      else if flagsBM f₂ bm D TD tys dm T R [] TZ [] L then true
+      else
+        let RW := wordHintWith f₂ pre []
+        if flagsBM f₂ bm D TD tys dm T R RW TZ [] L then true
+        else
+          let RZ := zHintWith f₂ tys pre
+          flagsBM f₂ bm D TD tys dm T R RW TZ RZ L
+
+theorem flagsCheck_sound {f₂ : HFunc} (hP : hPre f₂ = true) {L : List (Nat × Operand)}
+    (h : flagsCheck f₂ f₂.blockMap (Steps.defsOf f₂.skel) f₂.dom f₂.tyMap f₂.defMap L = true) :
+    ∃ R RW RZ, hintOkT (zextT f₂) f₂ R = true ∧ hintOkW f₂ RW = true ∧ hintOkT (wordZT f₂) f₂ RZ = true ∧
+      ∀ o t, L.lookup o = some t → FlagAt f₂ (zextT f₂) R RW RZ o t := by
+  unfold flagsCheck at h
+  dsimp only at h
+  split at h; · cases h
+  rename_i hnil
+  have hokNil : (f₂.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true := by simpa using hnil
+  split at h
+  · rename_i hemp
+    have hL : L = [] := List.isEmpty_iff.mp hemp
+    exact ⟨[], [], [], hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil,
+      fun _ _ hl => by rw [hL] at hl; cases hl⟩
+  split at h
+  · rename_i hf0
+    exact ⟨[], [], [], hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil,
+      flagsBM_sound hP hf0⟩
+  split at h; · cases h
+  rename_i hokR
+  have hokR0 : hintOkWith (zextT f₂) f₂ f₂.dom.reach (predMap f₂)
+      (deriveHintT ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂ (hintPreWith f₂ f₂.blockMap f₂.dom.reach) []) = true := by
+    have h1 : hintOkWith ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂ f₂.dom.reach
+        (hintPreWith f₂ f₂.blockMap f₂.dom.reach).preds
+        (deriveHintT ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂ (hintPreWith f₂ f₂.blockMap f₂.dom.reach) []) = true := by
+      simpa only [Bool.not_eq_true', Bool.not_eq_false] using hokR
+    exact h1
+  have hokR' : hintOkT (zextT f₂) f₂
+      (deriveHintT ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂ (hintPreWith f₂ f₂.blockMap f₂.dom.reach) []) = true :=
+    hintOkT_of_hintOkWith_hPre hP hokR0
+  split at h
+  · rename_i hf1
+    exact ⟨_, [], [], hokR', hintOkT_nil hokR', hintOkT_nil hokR', flagsBM_sound hP hf1⟩
+  split at h
+  · rename_i hf2
+    exact ⟨_, _, [], hokR', wordHintWith_ok hP rfl rfl hokR', hintOkT_nil hokR', flagsBM_sound hP hf2⟩
+  · exact ⟨_, _, _, hokR', wordHintWith_ok hP rfl rfl hokR', zHintWith_ok hP rfl rfl hokR', flagsBM_sound hP h⟩
+
 /-- `f'` is `f` with each checked statement whose flag is false (`flagFalse`) replaced by its plain operation: the twins added, the
     values renamed to them, the flags made `0.i1`, the checked statements removed. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   let P := plan f f'
   let f₂ := mapFunc P.vals P.mid
-  AddFresh.addOkWithB AddFresh.arithInst f P.mid && hPre P.mid && twinsB P.mid P.vals &&
+  AddFresh.addOkWithB AddFresh.arithInst f P.mid && hPre P.mid &&
+    (if P.vals.isEmpty then true else twinsBM P.mid.blockMap P.mid.defMap P.vals) &&
     AdceH.checkFunc structs globals (mapFunc P.flags f₂) f' &&
     let S₂ := DomScope.of f₂
     hPreWith S₂.skel S₂.dom &&
-      if P.flags.isEmpty then hintOkT (zextT f₂) f₂ []
-      else
-        let bm := f₂.blockMap
-        let tys := f₂.tyMap
-        let dm := f₂.defMap
-        let T : Transfer := ⟨zextStep tys, fun _ => []⟩
-        let TZ : Transfer := ⟨wzStep tys, wentry⟩
-        let pre := hintPre f₂
-        let R := deriveHintT T f₂ pre []
-        let RW := wordHint f₂ pre []
-        let RZ := zHint f₂ pre
-        hintOkT T f₂ R && flagsBM f₂ bm S₂.defs S₂.dom tys dm T R RW TZ RZ P.flags
+      flagsCheck f₂ f₂.blockMap S₂.defs S₂.dom f₂.tyMap f₂.defMap P.flags
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
@@ -503,20 +592,18 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   simp only [DomScope.of, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨hadd, hP₁⟩, htw⟩, hA⟩, hP₂, hfl⟩ := h
   have hP₂' : hPre (mapFunc P.vals P.mid) = true := hP₂
-  have hsim : FuncSimV c I (mapFunc P.flags (mapFunc P.vals P.mid)) (mapFunc P.vals P.mid) := by
-    split at hfl
+  have htw' : ∀ v t, P.vals.lookup v = some t → TwinAt P.mid v t := by
+    split at htw
     · rename_i hemp
-      have hnil : P.flags = [] := List.isEmpty_iff.mp hemp
-      exact flagSim hP₂' (fun _ _ hl => by rw [hnil] at hl; cases hl) hfl (hintOkT_nil hfl) (hintOkT_nil hfl) c I hcf
-        (zextT_sound hcf _)
-    · simp only [Bool.and_eq_true] at hfl
-      obtain ⟨hok, hfb⟩ := hfl
-      have hokW := wordHint_ok (record := []) (pre := hintPre (mapFunc P.vals P.mid)) hok
-      have hokZ := zHint_ok (pre := hintPre (mapFunc P.vals P.mid)) hok
-      exact flagSim hP₂' (flagsBM_sound hP₂' hfb) hok hokW hokZ c I hcf (zextT_sound hcf _)
+      have hnil : P.vals = [] := List.isEmpty_iff.mp hemp
+      intro v t hl; rw [hnil] at hl; cases hl
+    · exact twinsBM_sound hP₁ htw
+  obtain ⟨R, RW, RZ, hok, hokW, hokZ, hflag⟩ := flagsCheck_sound hP₂' hfl
+  have hsim : FuncSimV c I (mapFunc P.flags (mapFunc P.vals P.mid)) (mapFunc P.vals P.mid) :=
+    flagSim hP₂' hflag hok hokW hokZ c I hcf (zextT_sound hcf _)
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg))
     (FuncSimV.trans hsim
-      (FuncSimV.trans (twinSim hP₁ (twinsB_sound hP₁ htw) c I)
+      (FuncSimV.trans (twinSim hP₁ htw' c I)
         (FuncSim.ofEqSub (AddFresh.addFresh_sim
           (AddFresh.addOkWithB_sound (fun _ hs => AddFresh.pure_of_arithInst hs) hadd)))))
 

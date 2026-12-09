@@ -560,6 +560,115 @@ def hintOkT (T : Transfer) (f : HFunc) (R : Hint) : Bool :=
       (reach.find? p.id).isNone ||
         Facts.impliesIv (enterFacts (edgeFacts (exitFrom T ((M.find? p.id).getD []) p) p.term blk.id) blk p.id) c
 
+/-- Lookup in a `NatMap` built from blocks with distinct ids by `foldr` under a predicate. -/
+theorem exits_find? {α : Type} (cond : HBlock → Bool) (val : HBlock → α) :
+    ∀ (bs : List HBlock), (bs.map (·.id)).Nodup → ∀ p ∈ bs, cond p = true →
+      (bs.foldr (fun q (acc : Steps.NatMap α) => if cond q then acc.insert q.id (val q) else acc) .empty).find? p.id =
+        some (val p)
+  | [], _, _, hm, _ => by cases hm
+  | q :: qs, hnd, p, hm, hc => by
+    obtain ⟨hq, hnd⟩ := List.nodup_cons.mp hnd
+    simp only [List.foldr_cons]
+    rcases List.mem_cons.mp hm with rfl | hmq
+    · simp [hc]
+    · have hne : p.id ≠ q.id := fun heq => hq (List.mem_map.mpr ⟨p, hmq, heq⟩)
+      split
+      · simp only [Steps.NatMap.find?_insert, hne, ↓reduceIte]
+        exact exits_find? cond val qs hnd p hmq hc
+      · exact exits_find? cond val qs hnd p hmq hc
+
+/-- Fast `hintOkT` using precomputed `reach` and `P`, caching `exitFrom` once per reachable predecessor that feeds a non-empty claim,
+    skipping blocks with no claims, and checking implication with `Facts.impliesIvM` (`hintOkT_of_hintOkWith`). -/
+def hintOkWith (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (P : Steps.NatMap (List HBlock)) (R : Hint) : Bool :=
+  match R with
+  | [] => f.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
+  | _ =>
+    let M := Steps.NatMap.ofList R
+    let headId := f.blocks.head?.map (·.id)
+    let entry := T.entry f
+    let exits : Steps.NatMap Facts :=
+      f.blocks.foldr (fun p acc =>
+        if (reach.find? p.id).isSome && p.term.succs.any (fun s => !((M.find? s).getD []).isEmpty) then
+          acc.insert p.id (exitFrom T ((M.find? p.id).getD []) p)
+        else acc) .empty
+    f.blocks.all fun blk =>
+      let c := (M.find? blk.id).getD []
+      decide ((blk.phis.map (·.dst)).Nodup) &&
+      (c.isEmpty ||
+        ((headId != some blk.id || Facts.impliesIvM entry c) &&
+        ((P.find? blk.id).getD []).all fun p =>
+          (reach.find? p.id).isNone ||
+            match exits.find? p.id with
+            | some F => Facts.impliesIvM (enterFacts (edgeFacts F p.term blk.id) blk p.id) c
+            | none => false))
+
+/-- When block ids are distinct, `hintOkWith` implies `hintOkT`. -/
+theorem hintOkT_of_hintOkWith {T : Transfer} {f : HFunc} {R : Hint} (hnd : (f.blocks.map (·.id)).Nodup)
+    (h : hintOkWith T f f.dom.reach (predMap f) R = true) : hintOkT T f R = true := by
+  cases R with
+  | nil =>
+    refine List.all_eq_true.mpr fun blk hb => ?_
+    have hphi := List.all_eq_true.mp h blk hb
+    simp [Steps.NatMap.find?_ofList, Facts.impliesIv, hphi]
+  | cons r rs =>
+    unfold hintOkWith at h
+    unfold hintOkT
+    refine List.all_eq_true.mpr fun blk hb => ?_
+    have hblk := List.all_eq_true.mp h blk hb
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at hblk ⊢
+    obtain ⟨hphi, hc⟩ := hblk
+    cases hce : (((Steps.NatMap.ofList (r :: rs)).find? blk.id).getD []).isEmpty with
+    | true =>
+      have hcnil : ((Steps.NatMap.ofList (r :: rs)).find? blk.id).getD [] = [] := List.isEmpty_iff.mp hce
+      refine ⟨⟨Or.inr (by simp [hcnil, Facts.impliesIv]), hphi⟩, List.all_eq_true.mpr fun p _ => ?_⟩
+      simp [hcnil, Facts.impliesIv]
+    | false =>
+      rw [hce] at hc
+      rcases hc with hc | ⟨hent, hps⟩
+      · cases hc
+      · refine ⟨⟨?_, hphi⟩, List.all_eq_true.mpr fun p hp => ?_⟩
+        · rcases hent with hent | hent
+          · exact Or.inl hent
+          · exact Or.inr (by rw [← Facts.impliesIvM_eq]; exact hent)
+        · have hp' := List.all_eq_true.mp hps p hp
+          simp only [Bool.or_eq_true] at hp' ⊢
+          rcases hp' with hr | hmatch
+          · exact Or.inl hr
+          · cases hrf : f.dom.reach.find? p.id with
+            | none => exact Or.inl (by simp)
+            | some u =>
+              refine Or.inr ?_
+              have hpm : p ∈ predsOf f blk.id := by rwa [← predMap_find f blk.id]
+              simp only [predsOf, List.mem_filter, decide_eq_true_eq] at hpm
+              let cond : HBlock → Bool := fun q =>
+                (f.dom.reach.find? q.id).isSome &&
+                  q.term.succs.any (fun s => !(((Steps.NatMap.ofList (r :: rs)).find? s).getD []).isEmpty)
+              have hcond : cond p = true := by
+                simp only [cond, hrf, Option.isSome_some, Bool.true_and, List.any_eq_true]
+                exact ⟨blk.id, hpm.2, by simp [hce]⟩
+              have hex := exits_find? cond
+                (fun q => exitFrom T (((Steps.NatMap.ofList (r :: rs)).find? q.id).getD []) q)
+                f.blocks hnd p hpm.1 hcond
+              dsimp only [cond] at hex
+              simp only [Bool.and_eq_true] at hex
+              rw [hex] at hmatch
+              dsimp only at hmatch
+              rwa [Facts.impliesIvM_eq] at hmatch
+
+/-- `hintOkWith` implies `hintOkT` under `hPre f = true`. -/
+theorem hintOkT_of_hintOkWith_hPre {T : Transfer} {f : HFunc} {R : Hint} (hP : Cfg.hPre f = true)
+    (h : hintOkWith T f f.dom.reach (predMap f) R = true) : hintOkT T f R = true :=
+  hintOkT_of_hintOkWith (by
+    have := Cfg.DefinedH.hPre_ids hP
+    simpa [Cfg.DefinedH.skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using this) h
+
+/-- The empty hint is inductive whenever every block's phi destinations are distinct. -/
+theorem hintOkT_of_phis_nodup {T : Transfer} {f : HFunc}
+    (h : (f.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true) : hintOkT T f [] = true := by
+  refine List.all_eq_true.mpr fun blk hb => ?_
+  have hphi := List.all_eq_true.mp h blk hb
+  simp [Steps.NatMap.find?_ofList, Facts.impliesIv, hphi]
+
 /-- What `hintOkT` checks of a block of the function. -/
 theorem hintOkT_blk {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
     (((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (T.entry f) (R.get blk.id)) &&
@@ -628,18 +737,26 @@ theorem hintOk_pred {f : HFunc} {R : Hint} (h : hintOk f R = true) {blk p : HBlo
 
 /-- The intervals of two claims joined: a value both claim, with the join of the intervals. -/
 def joinIv (a b : List (Nat × Iv)) : List (Nat × Iv) :=
-  a.filterMap fun p => match b.lookup p.1 with
-    | some j => some (p.1, p.2.join j)
-    | none => none
+  match a, b with
+  | [], _ | _, [] => []
+  | _, _ =>
+    let bm := Steps.NatMap.ofList b
+    a.filterMap fun p => match bm.find? p.1 with
+      | some j => some (p.1, p.2.join j)
+      | none => none
 
 /-- A set of values: the map for membership and the list of its elements, each once. -/
 structure VarSet where
   map : Steps.NatMap Unit := .empty
   elems : List Nat := []
 
+/-- The set `s` with the value `v` added. -/
+def VarSet.insert (s : VarSet) (v : Nat) : VarSet :=
+  if (s.map.find? v).isSome then s else ⟨s.map.insert v (), v :: s.elems⟩
+
 /-- The set `s` with the values `vs` added. -/
 def VarSet.add (s : VarSet) (vs : List Nat) : VarSet :=
-  vs.foldl (fun s v => if (s.map.find? v).isSome then s else ⟨s.map.insert v (), v :: s.elems⟩) s
+  vs.foldl VarSet.insert s
 
 def VarSet.mem (s : VarSet) (v : Nat) : Bool := (s.map.find? v).isSome
 
@@ -665,10 +782,13 @@ def liveRound (B : Steps.NatMap HBlock) (order : List Nat) (U : Steps.NatMap (Li
       let out := blk.term.succs.foldl (fun a c => match B.find? c with
         | none => a
         | some cb =>
-          let phis := cb.phis.map (·.dst)
-          a.add ((((E.find? c).map (·.elems)).getD []).filter (fun v => !phis.contains v) ++ phiOpsFrom cb b))
+          let ce := ((E.find? c).map (·.elems)).getD []
+          if cb.phis.isEmpty then a.add ce
+          else
+            let phis := cb.phis.map (·.dst)
+            (a.add (ce.filter fun v => !phis.contains v)).add (phiOpsFrom cb b))
         ({} : VarSet)
-      let e := (out.add uses).elems.foldl (fun (s : VarSet) v => if (defs.find? v).isSome then s else s.add [v]) {}
+      let e := (out.add uses).elems.foldl (fun (s : VarSet) v => if (defs.find? v).isSome then s else s.insert v) {}
       E.insert b e
     | _, _ => E) E
 
@@ -698,12 +818,15 @@ structure HintPre where
   blocks : Steps.NatMap HBlock
   preds : Steps.NatMap (List HBlock)
 
-def hintPre (f : HFunc) : HintPre :=
-  let B := blockMap f
+/-- Build `HintPre` reusing precomputed block map `B` and reachable set `reach`. -/
+def hintPreWith (f : HFunc) (B : Steps.NatMap HBlock) (reach : Steps.NatMap Unit) : HintPre :=
   let order := rpoOf f B
   { order, pos := order.zipIdx.foldr (fun (b, i) m => m.insert b i) .empty,
     live := liveSets B order (.ofList (f.blocks.map fun b => (b.id, useDefs b))) (f.blocks.length + 3) .empty,
-    reach := f.dom.reach, blocks := B, preds := predMap f }
+    reach, blocks := B, preds := predMap f }
+
+def hintPre (f : HFunc) : HintPre :=
+  hintPreWith f (blockMap f) f.dom.reach
 
 /-- The position of `b` in the order, its length for a block not in it (as `List.idxOf`). -/
 def HintPre.posOf (pre : HintPre) (b : Nat) : Nat := (pre.pos.find? b).getD pre.order.length
@@ -747,6 +870,32 @@ def enterAll (T : Transfer) (R : HintM) (blk : HBlock) (ps : List HBlock) (cache
     let (F, cache) := exitCached T R q cache
     (enterFacts (edgeFacts F q.term blk.id) blk q.id :: gs, cache)) ([], cache)
 
+/-- Drop duplicate `(v, iv)` entries in `O(n log n)`, preserving order of first appearance. -/
+def dedupIvs (l : List (Nat × Iv)) : List (Nat × Iv) :=
+  (l.foldl (fun (acc, (seen : Steps.NatMap (List Iv))) p =>
+    let prev := (seen.find? p.1).getD []
+    if prev.contains p.2 then (acc, seen)
+    else (p :: acc, seen.insert p.1 (p.2 :: prev))) ([], .empty)).1.reverse
+
+/-- Compute `candidateT` together with its `ExitCache` and working map `HintM` so `pruneT` can reuse the cached exit facts. -/
+def candidateWithCache (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : List Nat × HintM × ExitCache :=
+  let recM : HintM := .ofList record
+  let entry := f.blocks.head?.map (·.id)
+  let entryIvs := T.entry f
+  pre.order.foldl (fun (keys, (R : HintM), cache) b => match pre.blocks.find? b with
+    | none => (keys, R, cache)
+    | some blk =>
+      let live := (pre.live.find? b).getD {}
+      if entry == some b then
+        (b :: keys, R.insert b (entryIvs.filter fun p => live.mem p.1), cache)
+      else
+        let (gs, cache) := enterAll T R blk ((pre.predsAt b).filter fun p => pre.posOf p.id < pre.posOf b) cache
+        let derived : List (Nat × Iv) := match gs with
+          | [] => []
+          | g :: gs => gs.foldl joinIv g
+        let candIvs := (HintM.get recM b ++ derived).filter fun p => live.mem p.1
+        (b :: keys, R.insert b (dedupIvs candIvs), cache)) (([] : List Nat), (.empty : HintM), (.empty : ExitCache))
+
 /-- The claims from the facts of the predecessors that come earlier in the order (a back edge is ignored), behind the record's for a
     block it claims for; the entry block claims `T.entry f`.  Only the values live at the entry of a block are claimed there.
 
@@ -759,30 +908,30 @@ def enterAll (T : Transfer) (R : HintM) (blk : HBlock) (ps : List HBlock) (cache
     stays live came back once per block along a path (`Blake2F`'s `compress` at the inline rung: about 2,300 entries a block where
     no block has 26 live values). -/
 def candidateT (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
-  let recM : HintM := .ofList record
-  let entry := f.blocks.head?.map (·.id)
-  let (keys, R, _) := pre.order.foldl (fun (keys, (R : HintM), cache) b => match pre.blocks.find? b with
-    | none => (keys, R, cache)
-    | some blk =>
-      let (gs, cache) := enterAll T R blk ((pre.predsAt b).filter fun p => pre.posOf p.id < pre.posOf b) cache
-      let derived : List (Nat × Iv) := match gs with
-        | [] => []
-        | g :: gs => gs.foldl joinIv g
-      let facts : List (Nat × Iv) := if entry == some b then T.entry f else (HintM.get recM b ++ derived).eraseDups
-      let live := (pre.live.find? b).getD {}
-      (b :: keys, R.insert b (facts.filter fun p => live.mem p.1), cache)) (([] : List Nat), (.empty : HintM), (.empty : ExitCache))
+  let (keys, R, _) := candidateWithCache T f pre record
   HintM.toHint R keys
 
-/-- `pruneT` on the blocks `keys`, with the exit facts of the previous rounds. -/
-def pruneLoop (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) : Nat → HintM → ExitCache → HintM
-  | 0, R, _ => R
+/-- `pruneLoop` returning both the pruned `HintM` and the updated `ExitCache`. -/
+def pruneLoopCache (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) :
+    Nat → HintM → ExitCache → HintM × ExitCache
+  | 0, R, cache => (R, cache)
   | n + 1, R, cache =>
     let (R', cache) := keys.foldr (fun b ((acc : HintM), cache) => match pre.blocks.find? b with
       | none => (acc.insert b [], cache)
       | some blk =>
-        let (gs, cache) := enterAll T R blk ((pre.predsAt b).filter fun q => (pre.reach.find? q.id).isSome) cache
-        (acc.insert b ((HintM.get R b).filter fun p => gs.all fun g => Facts.impliesIv g [p]), cache)) ((.empty : HintM), cache)
-    if HintM.sameOn keys R R' then R else pruneLoop T f pre keys n R' cache
+        let cur := HintM.get R b
+        if cur.isEmpty then (acc.insert b [], cache)
+        else
+          let (gs, cache) := enterAll T R blk ((pre.predsAt b).filter fun q => (pre.reach.find? q.id).isSome) cache
+          let gms := gs.map Steps.NatMap.ofList
+          (acc.insert b (cur.filter fun p => gms.all fun m => match m.find? p.1 with
+            | some j => j.subset p.2
+            | none => false), cache)) ((.empty : HintM), cache)
+    if HintM.sameOn keys R R' then (R, cache) else pruneLoopCache T f pre keys n R' cache
+
+/-- `pruneT` on the blocks `keys`, with the exit facts of the previous rounds. -/
+def pruneLoop (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) (n : Nat) (R : HintM) (cache : ExitCache) : HintM :=
+  (pruneLoopCache T f pre keys n R cache).1
 
 /-- Delete the claims no reachable predecessor supports, until none is left to delete (at most `n` rounds); a block's exit facts are
     computed again only when its claims changed. -/
@@ -792,9 +941,11 @@ def pruneT (T : Transfer) (f : HFunc) (pre : HintPre) (n : Nat) (R : Hint) : Hin
 
 /-- The claims of one block with one entry per value: the meet of all its entries, in the order of first appearance. -/
 def meetAll (l : List (Nat × Iv)) : List (Nat × Iv) :=
-  l.foldl (fun acc p => match acc.lookup p.1 with
-    | some _ => acc.map fun q => if q.1 == p.1 then (q.1, q.2.meet p.2) else q
-    | none => acc ++ [p]) []
+  let (ord, m) := l.foldl (fun (ord, (m : Steps.NatMap Iv)) p =>
+    match m.find? p.1 with
+    | some j => (ord, m.insert p.1 (j.meet p.2))
+    | none => (p.1 :: ord, m.insert p.1 p.2)) ([], .empty)
+  ord.reverse.filterMap fun v => (m.find? v).map (v, ·)
 
 /-- Two systems of claims met: per block, per value, the meet of every claim either system makes (a value one of them claims keeps
     that claim).  The blocks are those of the first system, then those only the second names. -/
@@ -807,7 +958,29 @@ def meetHints (A B : Hint) : Hint :=
 /-- `M` claims every value `A` claims, at each block, with an interval inside `A`'s. -/
 def Hint.atLeast (M A : Hint) : Bool :=
   let MM : HintM := .ofList M
-  A.all fun (b, fa) => fa.all fun p => ((HintM.get MM b).lookup p.1).any (·.subset p.2)
+  A.all fun (b, fa) =>
+    if fa.isEmpty then true
+    else
+      let mb := Steps.NatMap.ofList (HintM.get MM b)
+      fa.all fun p => (mb.find? p.1).any (·.subset p.2)
+
+/-- `recordHintT` starting from a precomputed candidate `(keys, CM, cache)` to reuse `ExitCache`. -/
+def recordHintCache (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) (CM : HintM) (cache : ExitCache)
+    (record : Hint) : Hint × ExitCache :=
+  let (AM, cache) := pruneLoopCache T f pre keys 40 CM cache
+  let A := HintM.toHint AM keys
+  if record.isEmpty then (A, cache)
+  else
+    let (keysB, BM0, cacheB) := candidateWithCache T f pre record
+    let (BM, cacheB) := pruneLoopCache T f pre keysB 40 BM0 cacheB
+    let B := HintM.toHint BM keysB
+    if B == A then (A, cache)
+    else
+      let M0 := meetHints A B
+      let keysM := M0.map (·.1)
+      let (MM, cacheM) := pruneLoopCache T f pre keysM 40 (.ofList M0) cacheB
+      let M := HintM.toHint MM keysM
+      if M.atLeast A then (M, cacheM) else (A, cache)
 
 /-- The claims of `f` from its forward edges and the record's (untrusted: `hintOk` checks them).
 
@@ -821,10 +994,8 @@ def Hint.atLeast (M A : Hint) : Bool :=
 
     `C` is the record-free candidate `candidateT T f pre []`, which `deriveHintT` computes once for this and `loopHintT`. -/
 def recordHintT (T : Transfer) (f : HFunc) (pre : HintPre) (C record : Hint) : Hint :=
-  let A := pruneT T f pre 40 C
-  let B := if record.isEmpty then A else pruneT T f pre 40 (candidateT T f pre record)
-  let M := pruneT T f pre 40 (meetHints A B)
-  if M.atLeast A then M else A
+  let keys := C.map (·.1)
+  (recordHintCache T f pre keys (.ofList C) .empty record).1
 
 /-! ## Claims around loops -/
 
@@ -834,7 +1005,8 @@ def loopHeaders (pre : HintPre) : List Nat :=
 
 /-- `new` widened against `old`: an end that moved out goes to the end of the word. -/
 def widenIvs (old new : List (Nat × Iv)) : List (Nat × Iv) :=
-  new.map fun (v, j) => match old.lookup v with
+  let om := Steps.NatMap.ofList old
+  new.map fun (v, j) => match om.find? v with
     | some i => (v, ⟨if j.lo < i.lo then 0 else j.lo, if i.hi < j.hi then 2 ^ 256 - 1 else j.hi⟩)
     | none => (v, j)
 
@@ -874,8 +1046,8 @@ def narrowRound (T : Transfer) (f : HFunc) (pre : HintPre) (R : HintM) (cache : 
       match gs with
       | [] => (R, cache)
       | g :: gs =>
-        let j := gs.foldl joinIv g
-        let new := (HintM.get R b).filterMap fun (v, i) => (j.lookup v).map fun i' => (v, i.meet i')
+        let jm := Steps.NatMap.ofList (gs.foldl joinIv g)
+        let new := (HintM.get R b).filterMap fun (v, i) => (jm.find? v).map fun i' => (v, i.meet i')
         (if (R.find? b).isSome then R.insert b new else R, cache)) (R, cache)
 
 /-- `narrowRound` until nothing changes at the blocks `keys`, `n` sweeps at most. -/
@@ -885,23 +1057,35 @@ def narrowT (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) : Nat �
     let (R', cache) := narrowRound T f pre R cache
     if HintM.sameOn keys R R' then R else narrowT T f pre keys n R' cache
 
+/-- `loopHintT` given precomputed loop headers `hdrList`. -/
+def loopHintWith (T : Transfer) (f : HFunc) (pre : HintPre) (C : Hint) (hdrList : List Nat) : Hint :=
+  let keys := C.map (·.1)
+  let hdrs : Steps.NatMap Unit := .ofList (hdrList.map (·, ()))
+  let (G, cache) := growT T f pre keys hdrs 2 30 0 (.ofList C) .empty
+  pruneT T f pre 40 (HintM.toHint (narrowT T f pre keys 2 G cache) keys)
+
 /-- The claims of `f` around its loops: from the forward candidate, rounds over every edge (a loop header joins what its back edges
     give) to a fixpoint, widening a loop header's claim that still grows after two rounds to the end of the word, then narrowing sweeps
     that give back the bounds the edges carry (a loop's exit test), pruned.  `C` is the record-free candidate `candidateT T f pre []`. -/
 def loopHintT (T : Transfer) (f : HFunc) (pre : HintPre) (C : Hint) : Hint :=
-  let keys := C.map (·.1)
-  let hdrs : Steps.NatMap Unit := .ofList ((loopHeaders pre).map (·, ()))
-  let (G, cache) := growT T f pre keys hdrs 2 30 0 (.ofList C) .empty
-  pruneT T f pre 40 (HintM.toHint (narrowT T f pre keys 2 G cache) keys)
+  loopHintWith T f pre C (loopHeaders pre)
 
 /-- The claims of `f` (untrusted: `hintOk` checks them): the forward claims with the record's (`recordHintT`), met with the claims around
     loops (`loopHintT`), kept only if the meet claims at least what the first does (`Hint.atLeast`), so that no claim of
     `recordHintT` is lost, whatever the loops give.  `pre` is `hintPre f`, which a check computes once for all its derivations. -/
 def deriveHintT (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
-  let C := candidateT T f pre []
-  let R0 := recordHintT T f pre C record
-  let M := pruneT T f pre 40 (meetHints R0 (loopHintT T f pre C))
-  if M.atLeast R0 then M else R0
+  let (keys, CM, cache) := candidateWithCache T f pre []
+  let (R0, cache) := recordHintCache T f pre keys CM cache record
+  let hdrs := loopHeaders pre
+  if hdrs.isEmpty then R0
+  else
+    let hdrMap : Steps.NatMap Unit := .ofList (hdrs.map (·, ()))
+    let (G, cache) := growT T f pre keys hdrMap 2 30 0 CM cache
+    let (L, cache) := pruneLoopCache T f pre keys 40 (narrowT T f pre keys 2 G cache) cache
+    let M0 := meetHints R0 (HintM.toHint L keys)
+    let keysM := M0.map (·.1)
+    let M := HintM.toHint (pruneLoop T f pre keysM 40 (.ofList M0) cache) keysM
+    if M.atLeast R0 then M else R0
 
 /-- The integer claims from the earlier predecessors (`candidateT`). -/
 def candidate (f : HFunc) (record : Hint) : Hint := candidateT .int f (hintPre f) record

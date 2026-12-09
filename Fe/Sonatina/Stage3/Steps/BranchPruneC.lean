@@ -92,10 +92,82 @@ def nextOf (f : HFunc) (L : List (Nat × Operand)) : HFunc :=
   let lset := natSet (L.map (·.1))
   { g with blocks := g.blocks.map fun b => { b with phis := b.phis.filter fun φ => !inSet lset φ.dst } }
 
+/-- Map each phi destination of `f` to its block and phi (`phiMap_mem`). -/
+def phiMap (f : HFunc) : Steps.NatMap (HBlock × Phi) :=
+  f.blocks.foldr (fun b m => b.phis.foldr (fun φ m => m.insert φ.dst (b, φ)) m) .empty
+
+theorem phiMap_mem_phis {b : HBlock} {v : Nat} {b' : HBlock} {φ' : Phi} :
+    ∀ (ps : List Phi) (m : Steps.NatMap (HBlock × Phi)),
+      (ps.foldr (fun φ acc => acc.insert φ.dst (b, φ)) m).find? v = some (b', φ') →
+      (b' = b ∧ φ' ∈ ps ∧ φ'.dst = v) ∨ m.find? v = some (b', φ')
+  | [], _, h => .inr h
+  | φ :: ps, m, h => by
+    simp only [List.foldr_cons, Steps.NatMap.find?_insert] at h
+    split at h
+    · rename_i heq
+      cases h
+      exact .inl ⟨rfl, by simp, heq.symm⟩
+    · rcases phiMap_mem_phis ps m h with ⟨rfl, hm, hd⟩ | hm
+      · exact .inl ⟨rfl, List.mem_cons_of_mem _ hm, hd⟩
+      · exact .inr hm
+
+theorem phiMap_mem_blocks {v : Nat} {b' : HBlock} {φ' : Phi} :
+    ∀ (bs : List HBlock),
+      (bs.foldr (fun (b : HBlock) (m : Steps.NatMap (HBlock × Phi)) =>
+        b.phis.foldr (fun φ acc => acc.insert φ.dst (b, φ)) m) .empty).find? v = some (b', φ') →
+      b' ∈ bs ∧ φ' ∈ b'.phis ∧ φ'.dst = v
+  | [], h => by cases h
+  | b :: bs, h => by
+    simp only [List.foldr_cons] at h
+    rcases phiMap_mem_phis b.phis _ h with ⟨rfl, hφ, hd⟩ | hm
+    · exact ⟨by simp, hφ, hd⟩
+    · obtain ⟨hb, hφ, hd⟩ := phiMap_mem_blocks bs hm
+      exact ⟨List.mem_cons_of_mem _ hb, hφ, hd⟩
+
+theorem phiMap_mem {f : HFunc} {v : Nat} {b : HBlock} {φ : Phi} (h : (phiMap f).find? v = some (b, φ)) :
+    b ∈ f.blocks ∧ φ ∈ b.phis ∧ φ.dst = v :=
+  phiMap_mem_blocks f.blocks h
+
+/-- `atEntryB` using precomputed `blockMap` and `phiMap` (`atEntry_of_BM`). -/
+def atEntryBM (bm : Steps.NatMap HBlock) (pm : Steps.NatMap (HBlock × Phi)) (D : Steps.NatMap Steps.Def)
+    (T : Steps.DomTree) (v : Nat) (o : Operand) : Bool :=
+  match pm.find? v with
+  | some (b, φ) =>
+    φ.dst == v &&
+      φ.incoming.all (fun q => !(match bm.find? q.2 with | some pb => pb.term.succs.contains b.id | none => false) || q.1 == o) &&
+      match o with
+      | .imm _ _ => true
+      | .var x => !(b.phis.any (·.dst == x)) && useOk D T b.id 0 (.var x)
+  | none => false
+
+theorem atEntry_of_BM {f : HFunc} (hP : hPre f = true) {v : Nat} {o : Operand}
+    (h : atEntryBM f.blockMap (phiMap f) (Steps.defsOf f.skel) f.dom v o = true) : ∃ ba, AtEntry f ba v o := by
+  unfold atEntryBM at h
+  cases hpm : (phiMap f).find? v with
+  | none => simp [hpm] at h
+  | some p =>
+    obtain ⟨b, φ⟩ := p
+    simp only [hpm, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hdst, hinc⟩, hop⟩ := h
+    obtain ⟨hbm, hφ, _⟩ := phiMap_mem hpm
+    refine ⟨b.id, b, φ, hblock?_of_mem hP hbm, hφ, hdst, fun q hq ⟨pblk, hpb, hsucc⟩ => ?_, fun x hx => ?_⟩
+    · have hq' := List.all_eq_true.mp hinc q hq
+      have hbmq : f.blockMap.find? q.2 = some pblk := (HFunc.blockMap_find? f q.2).trans hpb
+      have hsc : pblk.term.succs.contains b.id = true := List.contains_iff_mem.mpr hsucc
+      simp only [hbmq, hsc, Bool.not_true, Bool.false_or, beq_iff_eq] at hq'
+      exact hq'
+    · subst hx
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hop
+      refine ⟨fun hm => ?_, Steps.useOk_sound (hPre_ids hP) hop.2⟩
+      obtain ⟨φ', hφ', hd⟩ := List.mem_map.mp hm
+      exact hop.1 φ' hφ' hd
+
 /-- A round as a check: the entries are located at block entries, and the phis are the dead code of the substituted function. -/
 def roundB (structs : List (String × List Ty)) (globals : List HGlobal) (f : HFunc) (L : List (Nat × Operand)) : Bool :=
   let S := DomScope.of f
-  hPreWith S.skel S.dom && L.all (fun p => atEntryB f S.defs S.dom p.1 p.2) &&
+  let bm := f.blockMap
+  let pm := phiMap f
+  hPreWith S.skel S.dom && L.all (fun p => atEntryBM bm pm S.defs S.dom p.1 p.2) &&
     AdceH.checkFunc structs globals (mapFunc L f) (nextOf f L)
 
 theorem roundSim {structs : List (String × List Ty)} {globals : List HGlobal} {f : HFunc} {L : List (Nat × Operand)}
@@ -105,7 +177,7 @@ theorem roundSim {structs : List (String × List Ty)} {globals : List HGlobal} {
   obtain ⟨⟨hP, hL⟩, hA⟩ := h
   refine FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
     (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg) (entrySim hP (fun v o hl => ?_) c I)
-  exact atEntry_of_B hP (hL (v, o) (Steps.mem_of_lookup hl))
+  exact atEntry_of_BM hP (hL (v, o) (Steps.mem_of_lookup hl))
 
 /-- The rounds, at most `n`, from `f` to `f'`. -/
 def foldPhis (structs : List (String × List Ty)) (globals : List HGlobal) : Nat → HFunc → HFunc → Bool

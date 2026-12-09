@@ -326,6 +326,23 @@ theorem hintOkT_nil {T T' : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T' f R
   have := hintOkT_nodup h hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
 
+/-- The claims about the words with the rule, reusing precomputed `tys` and `pre` (`zHintWith_ok`). -/
+def zHintWith (f : HFunc) (tys : Steps.NatMap Ty) (pre : HintPre) : Hint :=
+  let TZ : Transfer := ⟨wzStep tys, wentry⟩
+  let RZ := deriveHintT TZ f pre []
+  if hintOkWith TZ f pre.reach pre.preds RZ then RZ else []
+
+theorem zHintWith_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R : Hint} (hP : Cfg.hPre f = true)
+    (hr : pre.reach = f.dom.reach) (hp : pre.preds = predMap f) (h : hintOkT T f R = true) :
+    hintOkT (wordZT f) f (zHintWith f (tyMap f) pre) = true := by
+  unfold zHintWith
+  dsimp only
+  split
+  · rename_i hc
+    rw [hr, hp] at hc
+    exact hintOkT_of_hintOkWith_hPre hP hc
+  · exact hintOkT_nil h
+
 /-- The claims about the words with the rule, derived (`deriveHintT`) and kept if inductive, else none. -/
 def zHint (f : HFunc) (pre : HintPre) : Hint :=
   let TZ := wordZT f

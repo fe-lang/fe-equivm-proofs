@@ -354,10 +354,64 @@ def entryOk (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps
                     | some (v', bb) => v' == v && t == .imm 1 (if bb then 1 else 0)
                     | none => false)
 
+/-- Check `entryOk` at a specific statement `(b, k, s)` using a precomputed `NatMap` of `L` (`aliasWf_of_aliasWfM`). -/
+def entryOkAt (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) (R RW : Hint)
+    (LM : Steps.NatMap Operand) (b : HBlock) (k : Nat) (s : HStmt) (v : Nat) (t : Operand) : Bool :=
+  let ok (xd : Nat) : Bool := (t == .var xd || LM.find? xd == some t) &&
+    useOk D dom b.id k t && useOk D dom b.id k (.var xd)
+  match identityOf s with
+  | some (v', xd) => v' == v && ok xd
+  | none => match fitIdOf s with
+    | some (v', xd) => v' == v && ok xd
+    | none => match maskOf s with
+      | some (v', xd, m) => v' == v && maskOk T f R RW b k xd m && ok xd
+      | none => match sextOf s with
+        | some (v', bi, xd) => v' == v && sextOk (kTake b k) bi xd && ok xd
+        | none => match foldOf s with
+          | some (v', w, n) => v' == v && t == .imm w n
+          | none => s.dsts.map (·.1) == [v] &&
+              (match decidedBy (factsTakeT T R b k) s v with
+                | some bb => t == .imm 1 (if bb then 1 else 0)
+                | none => match cmpConst (kTake b k) s with
+                  | some (v', bb) => v' == v && t == .imm 1 (if bb then 1 else 0)
+                  | none => false)
+
+/-- `aliasWf` using precomputed `blockMap`, `defs`, `dom`, `defMap`, and a `NatMap` for `L` (`aliasWf_of_aliasWfM`). -/
+def aliasWfM (T : Transfer) (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree)
+    (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
+  let LM : Steps.NatMap Operand := .ofList L
+  L.all fun p => match dm.find? p.1 with
+    | some (bId, k, s) => match bm.find? bId with
+      | some b => entryOkAt T f D dom R RW LM b k s p.1 p.2
+      | none => false
+    | none => false
+
 def aliasWf (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
   let D := Steps.defsOf f.skel
   let dom := f.dom
   L.all fun p => entryOk T f D dom R RW L p.1 p.2
+
+theorem aliasWf_of_aliasWfM {T : Transfer} {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
+    (hP : hPre f = true) (h : aliasWfM T f f.blockMap (Steps.defsOf f.skel) f.dom f.defMap R RW L = true) :
+    aliasWf T f R RW L = true := by
+  refine List.all_eq_true.mpr fun p hp => ?_
+  have he := List.all_eq_true.mp h p hp
+  cases hdm : f.defMap.find? p.1 with
+  | none => simp [hdm] at he
+  | some q =>
+    obtain ⟨bId, k, s⟩ := q
+    simp only [hdm] at he
+    cases hbm : f.blockMap.find? bId with
+    | none => simp [hbm] at he
+    | some b =>
+      simp only [hbm] at he
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+      have hfb : f.block? bId = some b := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = b := Option.some.inj (hfb'.symm.trans hfb)
+      subst hbk
+      refine List.any_eq_true.mpr ⟨blk', hbm', List.any_eq_true.mpr ⟨(s, k), List.mem_zipIdx_iff_getElem?.mpr hs', ?_⟩⟩
+      simpa only [entryOkAt, Steps.NatMap.find?_ofList] using he
 
 /-! ## What the check gives -/
 
@@ -724,20 +778,59 @@ end sim
     `record` is the compiler's claims for `f₁`, which the check does not trust. -/
 def checkFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) :
     Bool :=
-  let pre := hintPre f₁
-  let R := deriveHintT T f₁ pre record
-  let RW := wordHint f₁ pre record
-  let L := aliases T f₁ R f₂
-  hPre f₁ && hintOkT T f₁ R && aliasWf T f₁ R RW L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
+  let S := DomScope.of f₁
+  if !hPreWith S.skel S.dom then false
+  else
+    let okNil := f₁.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
+    if !okNil then false
+    else
+      let bm := f₁.blockMap
+      let dm := f₁.defMap
+      let L0 := aliases T f₁ [] f₂
+      if aliasWfM T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFunc structs globals (mapFunc L0 f₁) f₂ then true
+      else
+        let pre := hintPreWith f₁ bm S.dom.reach
+        let R := deriveHintT T f₁ pre record
+        if !hintOkWith T f₁ S.dom.reach pre.preds R then false
+        else
+          let L := aliases T f₁ R f₂
+          if aliasWfM T f₁ bm S.defs S.dom dm R [] L then
+            AdceH.checkFunc structs globals (mapFunc L f₁) f₂
+          else
+            let RW := wordHintWith f₁ pre record
+            aliasWfM T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits and the transfer keeps its claims. -/
 theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
     (h : checkFuncT T structs globals record f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) (hT : T.IntSound I) : FuncSimV c I f₂ f₁ := by
-  simp only [checkFuncT, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hP, hok⟩, hW⟩, hA⟩ := h
-  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg))
-    (aliasSim hP ⟨_, wordHint_ok hok, wf_of_aliasWf hP hW⟩ hok c I hcf hT)
+  unfold checkFuncT at h
+  dsimp only [DomScope.of] at h
+  split at h; · cases h
+  rename_i hP
+  have hP' : hPre f₁ = true := by
+    have hp : hPreWith f₁.skel (Steps.domTree f₁.skel) = true := by simpa using hP
+    exact hp
+  split at h; · cases h
+  rename_i hnil
+  have hokNil : (f₁.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true := by simpa using hnil
+  split at h
+  · rename_i h0
+    simp only [Bool.and_eq_true] at h0
+    have hok0 : hintOkT T f₁ [] = true := hintOkT_of_phis_nodup hokNil
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h0.2 c I hc hg))
+      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h0.1)⟩ hok0 c I hcf hT)
+  split at h; · cases h
+  rename_i hokR
+  have hokR' : hintOkT T f₁ (deriveHintT T f₁ (hintPreWith f₁ f₁.blockMap f₁.dom.reach) record) = true :=
+    hintOkT_of_hintOkWith_hPre hP' (by simpa [hintPreWith, HFunc.dom] using hokR)
+  split at h
+  · rename_i hW1
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h c I hc hg))
+      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' hW1)⟩ hokR' c I hcf hT)
+  · simp only [Bool.and_eq_true] at h
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h.2 c I hc hg))
+      (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h.1)⟩ hokR' c I hcf hT)
 
 /-- The check by the integer claims, or else, in a constructor (`codeFits`), the check by the integer claims with the size of the
     code below `2 ^ 64` (`Transfer.code`), or else the check of a demand round (`KbDemand.checkFunc`). -/
