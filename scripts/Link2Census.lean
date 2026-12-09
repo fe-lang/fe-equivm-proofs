@@ -12,7 +12,8 @@ checker, tab separated:
 - `plan` path, symbol, origin (`body`, or the entry function's kind), `read` or `unread`, the classes the plan names
   (or, unread, why), `checkFn`'s verdict for a body plan that reads (`true`, `false`, `-` otherwise), the first reason
   `checkFn` refuses (`whyFn`, the checker's own order), what the body needs beyond slice S1 (`needsOf`), in its live
-  blocks (`liveNeedsOf`), and there less the folds (`liveNeedsAfter`, a read body plan);
+  blocks (`liveNeedsOf`), and there less the folds (`liveNeedsAfter`, a read body plan), and whether `checkFn` accepts
+  every record of the plan's `closure` (`covered`: `checkFns` over it, what `checkFn_sound` needs);
 - `arm` path, arm index, name, `true`/`false` (B5, `recvOk`, the arm covered), the first reason, then the functions
   the arm's ABI function reaches by calls in U: how many, how many unread, how many read and refused, and the
   categories of what blocks them (gap kinds, refusal categories);
@@ -245,6 +246,31 @@ def stmtOkT (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRe
     | .define _ (.load ..) | .store .. | .define _ (.forward _) | .define _ (.const _) => stmtOk P fns b r a st seg
     | _ => none
 
+/-- Why `callOk` refuses a call of a body, in its order. -/
+def callOkWhy (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) :
+    List HStmt → String
+  | [⟨dsts, .base (.call g ops)⟩] =>
+    match st.kind, recOf fns g with
+    | .define v (.call _ f args effs), some r' =>
+      if r'.func? ≠ some f then "callee: another body"
+      else if !effs.isEmpty then "effect arguments"
+      else if args.size ≠ r'.arity then "arity"
+      else if ops.length ≠ r'.params.length then "U arguments"
+      else if !args.all (fun o => (a.cls o.value).isSome) then "argument undefined"
+      else if r'.params.any (fun p => p.input matches .effect _) then "callee: effect parameter"
+      else if !(r'.params.zip ops).all (fun (p, o) => paramOk r a args p o) then "argument not held"
+      else if !(v < b.values.size) then "result"
+      else if valClass P b v ≠ some r'.ret then "result class"
+      else match dsts with
+        | [] => if valIs r v none then "?" else "result held"
+        | [(y, _)] => if y ∈ a.dU then "result bound" else if !valIs r v (some (.var y)) then "result held" else "?"
+        | _ => "results"
+    | .define _ (.call ..), none => "callee: no record"
+    | _, _ => "not a call"
+  | [] => "no U instruction"
+  | [_] => "U: not a call"
+  | _ => "U: several"
+
 /-- `segsOk`'s refusal: the first statement no template takes. -/
 def segsOkWhy (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs →
     List (Statement × List HStmt) → Option String
@@ -252,7 +278,15 @@ def segsOkWhy (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : Fn
   | a, (st, seg) :: rest =>
     match stmtOkT folds P fns b r a st seg with
     | some a' => segsOkWhy folds P fns b r a' rest
-    | none => some s!"statement: {stmtName P st} ({seg.length} instructions)"
+    | none =>
+      let why := match st.kind with
+        | .define _ (.call _ f _ _) => match P.funcs[f]? with
+          | some func => match func.kind with
+            | .body .. => s!"; {callOkWhy P fns b r a st seg}"
+            | _ => ""
+          | none => ""
+        | _ => ""
+      some s!"statement: {stmtName P st} ({seg.length} instructions{why})"
 
 /-- The statement of the entry block at which `segsOf` or `segsOk` refuses first (with `stmtOkT folds`). -/
 def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Nat := do
@@ -300,7 +334,7 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   if r.phis ≠ [] then return "phis"
   if r.blocks ≠ [(body.entry, [bUid])] then return "blocks: more than one"
   if bU.phis ≠ [] then return "block phis"
-  if termOk P body r d.dN blkN.terminator bU.term = false then return s!"terminator: {termName blkN.terminator}"
+  if termOk r d.dN blkN.terminator bU.term = false then return s!"terminator: {termName blkN.terminator}"
   none
 
 /-- `shapeOf`'s first refusal, `none` when it accepts. -/
@@ -447,6 +481,10 @@ structure Counts where
   read : Nat := 0
   bodyRead : Nat := 0
   accepted : Nat := 0
+  /-- Body plans whose `closure` `checkFn` accepts whole; those `checkFn` accepts that it does not, by the first refused
+      record's refusal. -/
+  covered : Nat := 0
+  uncovered : Tally := {}
   mismatches : Nat := 0
   arms : Nat := 0
   armsOk : Nat := 0
@@ -539,6 +577,9 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
       | .error _ => m) {}
   let jsonPlans := ((Json.parse text).toOption.map fun j => (j.getObjValD "plans").getArr?.toOption.getD #[]).getD #[]
   let fns := plans.filterMap (·.2.toOption)
+  -- `checkFn` per record, then per body plan whether it accepts the plan's whole closure (`checkFns` over it).
+  let localOk : Std.HashMap String Bool := fns.foldl (fun m r => m.insert r.symbol (checkFn P M fns r)) {}
+  let covered := fun (r : FnRec) => (closure M fns r).all fun r' => localOk.getD r'.symbol false
   -- per plan
   let mut status : Std.HashMap String (Option String) := {}  -- none: accepted; some why
   for ((sym, r), j) in plans.zip jsonPlans.toList do
@@ -572,7 +613,8 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
     | .ok r =>
       c := { c with read := c.read + 1, bodyRead := c.bodyRead + (if isBody then 1 else 0) }
       if isBody then
-        let ok := checkFn P M fns r
+        let ok := localOk.getD r.symbol false
+        let cov := covered r
         let why := whyFn P M fns r
         if ok != why.isNone then
           c := { c with mismatches := c.mismatches + 1 }
@@ -587,11 +629,18 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
             for (k, v) in foldVerdicts P b r do
               c := { c with foldCounted := c.foldCounted + 1, foldAccepted := c.foldAccepted + (if v.isNone then 1 else 0) }
               if let some why := v then c := { c with foldRefused := c.foldRefused.add s!"{k}: {why}" }
+        if cov then c := { c with covered := c.covered + 1 }
+        else if ok then
+          let fs := closure M fns r
+          let why' := match fs.find? (fun r' => !localOk.getD r'.symbol false) with
+            | some r' => category ((whyFn P M fns r').getD "?")
+            | none => "?"
+          c := { c with uncovered := c.uncovered.add why' }
         if ok then c := { c with accepted := c.accepted + 1 }
         else c := { c with refused := c.refused.add (category (why.getD "?")) }
         for n in needs do c := { c with needs := c.needs.add n }
         status := status.insert sym (if ok then none else some (category (why.getD "?")))
-        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}\t{", ".intercalate live}\t{", ".intercalate after}"
+        IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t{ok}\t{tab (why.getD "")}\t{", ".intercalate needs}\t{", ".intercalate live}\t{", ".intercalate after}\t{cov}"
       else
         status := status.insert sym none
         IO.println s!"plan\t{path}\t{sym}\t{kind}\tread\t{cls}\t-\t\t"
@@ -695,7 +744,7 @@ def main (roots : List String) : IO Unit := do
     for p in ← recordsUnder root do
       c ← contract p c
     IO.println s!"# {root}: {c.contracts} contracts, {c.errors} not read"
-    IO.println s!"# plans {c.plans} (bodies {c.bodyPlans}); read {c.read} (bodies {c.bodyRead}); checkFn accepts {c.accepted}; mismatches {c.mismatches}"
+    IO.println s!"# plans {c.plans} (bodies {c.bodyPlans}); read {c.read} (bodies {c.bodyRead}); checkFn accepts {c.accepted}; closure covered {c.covered}; mismatches {c.mismatches}"
     IO.println s!"# before tip T4c1: body plans read {c.readBefore}, accepted {c.acceptedBefore}; N2 not N0 {c.renamed}"
     for l in c.renameWhy.lines "renaming refused" do IO.println l
     IO.println s!"# first refusal a fold's before tip T4c1: {c.foldNow.fold (fun n _ k => n + k) 0}"
@@ -708,6 +757,7 @@ def main (roots : List String) : IO Unit := do
     IO.println s!"# body plans read with a located gap {c.readLocated} (with a class gap too {c.readLocatedClass})"
     for l in c.unread.lines "unread" do IO.println l
     for l in c.refused.lines "refused" do IO.println l
+    for l in c.uncovered.lines "accepted, a callee refused" do IO.println l
     for l in c.needs.lines "needs" do IO.println l
     IO.println s!"# arms {c.arms}: B5 accepts {c.armsOk}; reach all read {c.armsReachRead}; reach all accepted {c.armsReachAccepted}; live reach all read {c.armsLiveRead}; live reach all accepted {c.armsLiveAccepted}"
     for l in c.armWhy.lines "arm refused" do IO.println l
