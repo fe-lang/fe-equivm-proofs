@@ -27,11 +27,12 @@ def get (R : Entry α) (b : Nat) : List α := (R.lookup b).getD []
 def exitOf (tr : List α → HStmt → List α) (R : Entry α) (blk : HBlock) : List α := blk.body.foldl tr (get R blk.id)
 
 /-- The claims are inductive: the entry block claims nothing, and each block's claims pass `ok` at it and are facts at the end
-    of each reachable predecessor. -/
+    of each reachable predecessor.  The reachable blocks are found once (`f.dom` computes the dominator tree). -/
 def hintOk (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (R : Entry α) : Bool :=
+  let reach := f.dom.reach
   f.blocks.all fun blk =>
     ((f.blocks.head?.map (·.id)) != some blk.id || (get R blk.id).isEmpty) && (get R blk.id).all (ok blk) &&
-    (predsOf f blk.id).all fun p => (f.dom.reach.find? p.id).isNone || (get R blk.id).all (exitOf tr R p).contains
+    (predsOf f blk.id).all fun p => (reach.find? p.id).isNone || (get R blk.id).all (exitOf tr R p).contains
 
 section
 
@@ -64,24 +65,25 @@ end
 
 /-! ## Finding the claims (untrusted) -/
 
-/-- The claims at `blk`: the facts at the end of every reachable predecessor found so far (`X`; one not found yet is skipped),
+/-- The claims at `blk`: the facts at the end of every predecessor in `reach` found so far (`X`; one not found yet is skipped),
     each passing `ok`; none at the entry block. -/
-def meetAt (ok : HBlock → α → Bool) (f : HFunc) (X : List (Nat × List α)) (blk : HBlock) : List α :=
+def meetAt (ok : HBlock → α → Bool) (f : HFunc) (reach : Steps.NatMap Unit) (X : List (Nat × List α)) (blk : HBlock) :
+    List α :=
   if f.blocks.head?.map (·.id) == some blk.id then []
   else
-    match (predsOf f blk.id).filterMap fun p => if (f.dom.reach.find? p.id).isSome then X.lookup p.id else none with
+    match (predsOf f blk.id).filterMap fun p => if (reach.find? p.id).isSome then X.lookup p.id else none with
     | [] => []
     | g :: gs => (g.filter (ok blk)).filter fun φ => gs.all (·.contains φ)
 
 /-- One pass over the blocks in the order: each block claims the meet of its predecessors' ends as found so far, and a block
     whose claims changed has its end found again.  Whether a claim changed. -/
-def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (order : List Nat)
-    (st : Entry α × List (Nat × List α) × Bool) : Entry α × List (Nat × List α) × Bool :=
+def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (reach : Steps.NatMap Unit)
+    (order : List Nat) (st : Entry α × List (Nat × List α) × Bool) : Entry α × List (Nat × List α) × Bool :=
   order.foldl (fun (st : Entry α × List (Nat × List α) × Bool) b => match f.block? b with
     | none => st
     | some blk =>
       let (R, X, _) := st
-      let new := meetAt ok f X blk
+      let new := meetAt ok f reach X blk
       match R.lookup b with
       | some old => if new.length == old.length && new.all old.contains then st else
         let R' := (b, new) :: R.filter (·.1 != b)
@@ -91,17 +93,17 @@ def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f :
         (R', (b, exitOf tr R' blk) :: X, true)) st
 
 /-- Passes until one changes no claim (at most `n`); `none` if none is stable by then. -/
-def fix (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (order : List Nat) :
-    Nat → Entry α × List (Nat × List α) → Option (Entry α)
+def fix (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (reach : Steps.NatMap Unit)
+    (order : List Nat) : Nat → Entry α × List (Nat × List α) → Option (Entry α)
   | 0, _ => none
   | n + 1, (R, X) =>
-    let (R', X', ch) := pass tr ok f order (R, X, false)
-    if ch then fix tr ok f order n (R', X') else some R'
+    let (R', X', ch) := pass tr ok f reach order (R, X, false)
+    if ch then fix tr ok f reach order n (R', X') else some R'
 
 /-- Claims for the entry of each block of `f`, none if the passes do not settle (untrusted: `hintOk` checks them).  Each pass
     recomputes every block's claims from its predecessors' ends, so a block whose end gains a fact after its own claims lost one
     (a load that makes a new fact once the old one is gone) passes it on. -/
 def hint (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) : Entry α :=
-  (fix tr ok f (rpo f) (f.blocks.length + 2) ([], [])).getD []
+  (fix tr ok f f.dom.reach (rpo f) (f.blocks.length + 2) ([], [])).getD []
 
 end Fe.Sonatina.Cfg.EntryHint

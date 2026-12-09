@@ -63,58 +63,9 @@ def accessM (structs : List (String × List Ty)) (D : Steps.NatMap HStmt) (a : O
   | some (r, o), some n => if 0 < n ∧ o + n < 2 ^ 256 then some (r, o, n) else none
   | _, _ => none
 
-/-- `MemAvailHint.availHint` with maps (predecessors, positions, entries, exits): the same claims, blocks claiming nothing left
-    out. -/
+/-- `MemAvailHint.availHint` with `accessM`: the same claims under strict SSA. -/
 def availHintM (structs : List (String × List Ty)) (f : HFunc) : Entry :=
-  let acc := accessM structs (defMap f)
-  let D := Steps.defsOf f.skel
-  let T := f.dom
-  let order := RangeH.rpo f
-  let pos : Steps.NatMap Nat := Steps.NatMap.ofList order.zipIdx
-  let B : Steps.NatMap HBlock := Steps.NatMap.ofList (f.blocks.map fun b => (b.id, b))
-  let preds : Steps.NatMap (List Nat) := f.blocks.foldl (fun M p =>
-    p.term.succs.eraseDups.foldl (fun M t => M.insert t (((M.find? t).getD []) ++ [p.id])) M) .empty
-  let exitM (R : Steps.NatMap (List Fact)) (blk : HBlock) : List Fact := blk.body.foldl (trWith acc) ((R.find? blk.id).getD [])
-  let entry := f.blocks.head?.map (·.id)
-  let (R, X) := order.foldl (fun (st : Steps.NatMap (List Fact) × Steps.NatMap (List Fact)) b =>
-    match B.find? b with
-    | none => st
-    | some blk =>
-      let (R, X) := st
-      let pb := (pos.find? b).getD 0
-      let facts : List Fact :=
-        if entry == some b then []
-        else
-          match (((preds.find? b).getD []).filter fun p => match pos.find? p with
-              | some i => i < pb
-              | none => false).map (fun p => edgeFacts D T blk ((X.find? p).getD [])) with
-          | [] => []
-          | g :: gs => gs.foldl (fun acc h => acc.filter h.contains) g
-      let R := R.insert b facts
-      (R, X.insert b (exitM R blk))) (.empty, .empty)
-  let pass (st : Steps.NatMap (List Fact) × Steps.NatMap (List Fact) × Bool) :=
-    order.foldl (fun (st : Steps.NatMap (List Fact) × Steps.NatMap (List Fact) × Bool) b =>
-      match B.find? b with
-      | none => st
-      | some blk =>
-        let (R, X, _) := st
-        let gs := (((preds.find? b).getD []).filter fun q => (T.reach.find? q).isSome).map fun q =>
-          edgeFacts D T blk ((X.find? q).getD [])
-        let old := (R.find? b).getD []
-        let new := old.filter fun φ => gs.all (·.contains φ)
-        if new.length == old.length then st
-        else
-          let R := R.insert b new
-          (R, X.insert b (exitM R blk), true)) st
-  let rec fix : Nat → Steps.NatMap (List Fact) → Steps.NatMap (List Fact) → Steps.NatMap (List Fact)
-    | 0, R, _ => R
-    | n + 1, R, X =>
-      let (R', X', ch) := pass (R, X, false)
-      if ch then fix n R' X' else R'
-  let R := fix (f.blocks.length + 2) R X
-  order.filterMap fun b => match R.find? b with
-    | some (φ :: φs) => some (b, φ :: φs)
-    | _ => none
+  EntryHint.hint (trWith (accessM structs (defMap f))) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f
 
 /-- The output's `extract_value`s whose result is no id of the input and that no load's chain placed (`skip`), each with its
     anchor: the first result of the last statement before it that defines an id of the input (`none`: the block's start). -/
@@ -279,7 +230,7 @@ def plan (structs : List (String × List Ty)) (f f' : HFunc) : Plan :=
             | none => q
           | none => q
         | _, _ => q
-      (F', q')) (R.get b.id, acc)).2) ⟨top, [], [], [], .empty, .empty⟩
+      (F', q')) (EntryHint.get R b.id, acc)).2) ⟨top, [], [], [], .empty, .empty⟩
   let f₁ := { f with blocks := f.blocks.map fun b =>
     let fresh := (B'.find? b.id).map (fun b' => freshByAnchor fids P.placed b'.body) |>.getD []
     { b with body := mergeBody fresh P.ch b.body } }

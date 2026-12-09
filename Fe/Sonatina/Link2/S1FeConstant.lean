@@ -19,6 +19,7 @@ namespace Fe.Link2.FeConstant
 def arm0Rec : FnRec := records.«__FeConstant_recv_0_0»
 
 /-- FeConstant's `answer` arm, as a function: `__FeConstant_recv_0_0` simulates `recv0::arm0`. -/
-theorem arm0_sim : FuncSim P irU.module arm0Rec := checkFn_sound (by decide +kernel)
+theorem arm0_sim : FuncSim P irU.module arm0Rec :=
+  checkFn_sound (fs := [arm0Rec]) (by decide +kernel) (List.mem_singleton_self _)
 
 end Fe.Link2.FeConstant

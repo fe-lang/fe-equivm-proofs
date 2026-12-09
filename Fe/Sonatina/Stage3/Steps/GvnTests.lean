@@ -53,6 +53,11 @@ index (in one block, and in a dominated block), a chain of extracts, two makes o
 `add`, a dead extract, a phi inserted for an extract of a phi of aggregates.  Refused: a representative that does not dominate (sibling
 block, defined after), another index, another aggregate, a make of other fields, a representative declared at another type, an extract
 with a variable index, an extract and a make H is stuck at (hop B does not remove them), a use left unreplaced.
+
+GV-REF, the address computations (`Gvn.refOne`): accepted, two `obj.proj`s (in one block and in a dominated block), two `obj.index`s at
+a variable index, two `const.ref`s with a `const.index` through the removed one, two `const.index`s.  Refused: a representative in the
+sibling block, another field, another index, another declared type, two `obj.load`s (object reads stay out), an `obj.proj` H is
+stuck at.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.Gvn.Tests
@@ -760,5 +765,82 @@ def aggPhiOut : String := aggBranch x5 "" ""
   (aggFn ("v5.@p = agg.make @p v2 v2;\nv7.i256 = extract_value v5 1.i256;\nreturn v7;"))
 -- the use left unreplaced
 #guard rejects "named in the output" (aggFn (x5 ++ "\n" ++ x6 ++ "\n" ++ mul6 ++ "\n" ++ ret7)) (aggFn (x5 ++ "\n" ++ mul6 ++ "\n" ++ ret7))
+
+/-! ## GV-REF: `obj.proj`, `obj.index`, `const.ref`, `const.index` (`Gvn.refOne`)
+
+`v3` is a reference to an object of struct type `@p` (`{i64, i256}`), `v4` to an array of three `i256`; `$a` is the constant array
+`[10, 20, 30]` of `i64`.  The merged references are read by `obj.load` and `const.load`, which GVN does not merge. -/
+
+/-- One block over the references `v3.objref<@p>`, `v4.objref<[i256; 3]>` and the scalars `v1.i64`, `v2.i256`. -/
+def refFn (body : String) : String := "
+func private %f(v1.i64, v2.i256, v3.objref<@p>, v4.objref<[i256; 3]>, v11.i1) -> i256 {
+    block0:
+        @B@
+}
+".replace "@B@" body
+
+/-- A branch over the same parameters, as `branch`. -/
+def refBranch (b0 b1 b2 b3 : String) : String := ((((("
+func private %f(v1.i64, v2.i256, v3.objref<@p>, v4.objref<[i256; 3]>, v11.i1) -> i256 {
+    block0:
+        @B0@
+        br v11 block1 block2;
+    block1:
+        @B1@
+        jump block3;
+    block2:
+        @B2@
+        jump block3;
+    block3:
+        @B3@
+}
+").replace "@B0@" b0).replace "@B1@" b1).replace "@B2@" b2).replace "@B3@" b3)
+
+def p5 : String := "v5.objref<i256> = obj.proj v3 1.i256;"
+def p6 : String := "v6.objref<i256> = obj.proj v3 1.i256;"
+def ld6 : String := "v7.i256 = obj.load v6;"
+def ld5 : String := "v7.i256 = obj.load v5;"
+
+#guard match read (refFn (p5 ++ "\n" ++ ret2)) with
+  | .ok f => f.blocks.any fun b => b.body.any fun s => (s.inst matches .objProj _ (.var 3) [.imm 256 1])
+  | .error _ => false
+
+-- two `obj.proj`s of one reference at one field: the second removed, its read replaced
+#guard acceptsMut (refFn (p5 ++ "\n" ++ p6 ++ "\n" ++ ld6 ++ "\n" ++ ret7)) (refFn (p5 ++ "\n" ++ ld5 ++ "\n" ++ ret7))
+  [("obj.proj v3 1", "obj.proj v3 0")]
+-- in a block the representative dominates
+#guard accepts (refBranch p5 "" "" (p6 ++ "\n" ++ ld6 ++ "\n" ++ ret7)) (refBranch p5 "" "" (ld5 ++ "\n" ++ ret7))
+-- two `obj.index`s at one variable index
+#guard acceptsMut (refFn ("v5.objref<i256> = obj.index v4 v2;\nv6.objref<i256> = obj.index v4 v2;\n" ++ ld6 ++ "\n" ++ ret7))
+  (refFn ("v5.objref<i256> = obj.index v4 v2;\n" ++ ld5 ++ "\n" ++ ret7))
+  [("obj.index v4 v2", "obj.index v4 1.i256")]
+-- two `const.ref`s of one global, and the `const.index` through the removed one
+#guard acceptsMut (refFn ("v5.constref<[i64; 3]> = const.ref $a;\nv6.constref<[i64; 3]> = const.ref $a;\n" ++
+    "v8.constref<i64> = const.index v6 1.i256;\nv9.i64 = const.load v8;\nv7.i256 = zext v9 i256;\nreturn v7;"))
+  (refFn ("v5.constref<[i64; 3]> = const.ref $a;\nv8.constref<i64> = const.index v5 1.i256;\nv9.i64 = const.load v8;\n" ++
+    "v7.i256 = zext v9 i256;\nreturn v7;"))
+  [("const.index v5 1", "const.index v5 2")]
+-- two `const.index`s at one index
+#guard accepts (refFn ("v5.constref<[i64; 3]> = const.ref $a;\nv6.constref<i64> = const.index v5 v2;\n" ++
+    "v8.constref<i64> = const.index v5 v2;\nv9.i64 = const.load v8;\nv7.i256 = zext v9 i256;\nreturn v7;"))
+  (refFn ("v5.constref<[i64; 3]> = const.ref $a;\nv6.constref<i64> = const.index v5 v2;\nv9.i64 = const.load v6;\n" ++
+    "v7.i256 = zext v9 i256;\nreturn v7;"))
+
+-- the representative in the sibling block
+#guard rejects "not in scope" (refBranch "" p5 (p6 ++ "\n" ++ ld6) ret2) (refBranch "" p5 ld5 ret2)
+-- another field, another index
+#guard rejects "not the same instruction" (refFn ("v5.objref<i64> = obj.proj v3 0.i256;\n" ++ p6 ++ "\n" ++ ld6 ++ "\n" ++ ret7))
+  (refFn ("v5.objref<i64> = obj.proj v3 0.i256;\n" ++ ld5 ++ "\n" ++ ret7))
+#guard rejects "not the same instruction" (refFn ("v5.objref<i256> = obj.index v4 v2;\nv6.objref<i256> = obj.index v4 1.i256;\n" ++
+    ld6 ++ "\n" ++ ret7)) (refFn ("v5.objref<i256> = obj.index v4 v2;\n" ++ ld5 ++ "\n" ++ ret7))
+-- another declared type: the copy at `i256` of a reference at `objref<i256>`
+#guard rejects "not the same instruction" (refFn (p5 ++ "\nv6.i256 = obj.proj v3 1.i256;\nv7.i256 = add v6 v2;\nreturn v7;"))
+  (refFn (p5 ++ "\nv7.i256 = add v5 v2;\nreturn v7;"))
+-- an object read is no address computation: two `obj.load`s stay
+#guard rejects "is an obj.load" (refFn (p5 ++ "\nv6.i256 = obj.load v5;\nv8.i256 = obj.load v5;\nv7.i256 = add v6 v8;\nreturn v7;"))
+  (refFn (p5 ++ "\nv6.i256 = obj.load v5;\nv7.i256 = add v6 v6;\nreturn v7;"))
+-- an `obj.proj` H is stuck at (field 5 of a two-field struct) merges in hop A, but hop B (`AdceH`) does not remove it
+#guard rejects "objProjOk" (refFn ("v5.objref<i256> = obj.proj v3 5.i256;\nv6.objref<i256> = obj.proj v3 5.i256;\n" ++ ld6 ++ "\n" ++
+    ret7)) (refFn ("v5.objref<i256> = obj.proj v3 5.i256;\n" ++ ld5 ++ "\n" ++ ret7))
 
 end Fe.Sonatina.Stage3.Place.Gvn.Tests

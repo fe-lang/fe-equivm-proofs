@@ -13,7 +13,8 @@ the same with the store and the root dead; a load replaced by an earlier load of
 another; a dead `evm_malloc` with its `ptr_to_int` and a store through it; a function as it is.
 
 Tier B (`## Across blocks`): a load replaced by a value stored in an earlier block, through a diamond where both sides keep the fact,
-past a loop that writes another field, and by a phi's value; rejected: a join where one predecessor lacks the fact or the two give
+past a loop that writes another field, by a phi's value, and after a loop that stores the place by the header's load (the claims
+are found again from the predecessors' ends, not only deleted); rejected: a join where one predecessor lacks the fact or the two give
 another value, a loop that writes the place on its back edge, a call or a store through an unknown pointer in a block between, a
 claim at the entry block, a claim a predecessor does not give, and a claim that names a value not in scope or a phi of its block
 (`hintOk` on hand-written claims).
@@ -394,6 +395,36 @@ def fact (root off : Nat) (val : Operand) : MemAvail.Fact := ⟨root, off, .int 
 #guard !hk (phiPre "") [(0, []), (1, [fact 1 0 (.var 2)]), (2, [])]
 #guard !hk (phiPre "") [(0, []), (1, []), (2, [fact 1 0 (.var 99)])]
 
+
+
+/-- A loop whose body stores the place: once the entry's claim is gone, the header's load makes the fact, and the load after the
+    loop reads it (`EntryHint.hint` finds the claims again from the predecessors' ends; deleting claims alone loses it). -/
+def regainPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        jump block1;
+
+    block1:
+        v2.i256 = mload v1 i256;
+        v3.i1 = lt v2 10.i256;
+        br v3 block2 block3;
+
+    block2:
+        v4.i256 = add v2 1.i256;
+        mstore v1 v4 i256;
+        jump block1;
+
+    block3:
+        v5.i256 = mload v1 i256;
+        call %g v1;
+        return v5;
+}
+"
+#guard hk regainPre (hkOf regainPre)
+#guard (hkOf regainPre).lookup 3 == some [fact 1 0 (.var 2)]
+#guard accepts [] regainPre (regainPre.replace "        v5.i256 = mload v1 i256;\n" "" |>.replace "return v5;" "return v2;")
 
 /-- A narrower store, then a wider load. -/
 def narrowPre : String := "
