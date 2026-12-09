@@ -15,7 +15,10 @@ open Fe.Sonatina Fe.Sonatina.Steps
 
 /-! ## The function as machine IR syntax -/
 
-/-- An instruction as one of the machine IR's syntax that reads the same operands. -/
+/-- An instruction as one of the machine IR's syntax that reads the same operands: itself, or for
+    one the machine IR has no constructor for, `evm_keccak256_words` (`gep`, `agg.make`),
+    `memzero` (`evm_mload_bytes`) or `black_box` (`trunc_nuw`, `extract_value` with a constant
+    index) of its operands. -/
 def HInst.skel : HInst → Inst
   | .base i => i
   | .gep _ b idxs => .keccakWords (b :: idxs)
@@ -40,7 +43,15 @@ def HInst.skel : HInst → Inst
   | .constIndex _ b i => .keccakWords [b, i]
   | .constLoad _ r => .blackBox r
 
-/-- A terminator as one of the machine IR's syntax with the same successors and operands. -/
+/-- A terminator as one of the machine IR's syntax with the same successors and operands.
+
+    The skeleton is read for these two facts only, its operand list (`Term.args`: `HTerm.uses`, rule S8's `notObserved`,
+    `FnUnp.topnd`, `HFunc.skel`'s dominance and strict SSA, `wfH`'s operand checks, `HTerm.ops_eq_args`) and its successors
+    (`Term.succs`: `DefinedH.skel_succs`); nothing looks at which terminator it is.  `Term` is the machine IR's own syntax, which
+    every machine pass and its semantics match on, so the word terminals (`evm_return_word w`, `evm_revert_bare_word w`: one
+    operand, no successor, no memory) have no constructor of their own here: their skeleton is `evm_selfdestruct w`, the machine
+    terminator with the same operand list and successors.  `skel_returnWord`, `skel_revertBareWord` and `succs_returnWord`
+    pin the two facts, so that a use of the kind would have to confront them; `H/Tests.lean` checks them too. -/
 def HTerm.skel : HTerm → Term
   | .base t => t
   | .returnCode o l => .evmReturn o l
@@ -77,7 +88,8 @@ def HInst.args (i : HInst) : List Operand := i.skel.args
 /-- The operands a terminator reads. -/
 def HTerm.args (t : HTerm) : List Operand := t.skel.args
 
-/-- The operands the point before statement `k` of the block uses. -/
+/-- The operands the point before statement `k` of the block uses: statement `k`'s, or the
+    terminator's for `k` the statement count. -/
 def HBlock.usesAt (blk : HBlock) (k : Nat) : List Operand :=
   match blk.body[k]? with
   | some s => s.inst.args
@@ -188,7 +200,8 @@ def Parse.declTypes (params : List (Nat × Ty)) (blocks : List HBlock) : List (N
   params ++ blocks.flatMap fun b =>
     b.phis.map (fun p => (p.dst, p.ty)) ++ b.body.flatMap (·.dsts)
 
-/-- The declared type of each value of `f`: parameters, phis, statement results. -/
+/-- The declared type of each value of `f`: parameters, phis, statement results (the table
+    `wfH` and the readers look types up in). -/
 def HFunc.decls (f : HFunc) : List (Nat × Ty) :=
   Parse.declTypes f.params f.blocks
 

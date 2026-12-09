@@ -465,7 +465,10 @@ theorem refinesDeployH_spilled_with {plan : String → SpillPlan} {s : Sidecar} 
         obtain ⟨out, hout, hmat⟩ := hi I σ A feed args r hv hI ho hperm ha hrun
         exact .inr ⟨feed, hr, out, hout, hmat.agrees hag'⟩
 
-/-- The runtime half: `ImplementsH` of the spilled model, and the checker. -/
+/-- The runtime half: `ImplementsH` of the spilled model, and the checker.  Either H has a run
+    that is `ub` or `exhausted` under a real feed (then `RefinesOnH` holds by that run), or none
+    has, and then the spilled model's run never panics: a panic is matched by an H run that ends in
+    the same panic, which H has none of. -/
 theorem refinesOnH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills s = true)
     (hi : ImplementsH h (s.spilledModel s.spillPlan) CalldataFits) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits :=

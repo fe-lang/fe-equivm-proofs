@@ -13,8 +13,10 @@ namespace Fe.Sonatina.Cfg.AdceNorm
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 open Fe.Sonatina.Cfg.AdceAlloc
 
+/-- The output's block of the id. -/
 def outBlock (f' : HFunc) (id : Nat) : Option HBlock := f'.blocks.find? (·.id == id)
 
+/-- Where a slot of a terminator goes, through the blocks the output lacks that are empty `jump`s. -/
 def skip (g f' : HFunc) : Nat → Nat → Nat
   | 0, d => d
   | n + 1, d =>
@@ -27,6 +29,7 @@ def skip (g f' : HFunc) : Nat → Nat → Nat
       else d
     | _, _ => d
 
+/-- The block a branch of `b` collapses to, if every target ends at one block. -/
 def collapseTo (g f' : HFunc) (b : HBlock) : Option Nat :=
   let n := g.blocks.length
   match b.term with
@@ -38,6 +41,8 @@ def collapseTo (g f' : HFunc) (b : HBlock) : Option Nat :=
     if cases.all fun k => skip g f' n k.2 == x then some x else none
   | _ => none
 
+/-- The block's branch is one the pass collapsed: the block is one the output lacks, or the output ends it
+    in a jump. -/
 def collapseHint (f' : HFunc) (b : HBlock) : Bool :=
   match outBlock f' b.id with
   | none => true
@@ -49,9 +54,13 @@ def isBranchTerm : HTerm → Bool
   | .base (.br ..) | .base (.brTable ..) => true
   | _ => false
 
+/-- The block `b`'s branch is collapsed: the block `b` branches, the pass collapsed it, and its targets end
+    at one block. -/
 def collapsible (g f' : HFunc) (b : HBlock) : Option Nat :=
   if isBranchTerm b.term && collapseHint f' b then collapseTo g f' b else none
 
+/-- `g` with the branches that the output has as jumps, and those of the blocks it lacks, made jumps where
+    their targets end at one block; `none` if there is none. -/
 def collapseStep? (g f' : HFunc) : Option HFunc :=
   if g.blocks.any fun b => (collapsible g f' b).isSome then
     some { g with blocks := g.blocks.map fun b =>
@@ -65,6 +74,9 @@ def isAllocStmt (s : HStmt) : Bool :=
   | .base (.alloca _) | .base (.malloc _) | .objAlloc _ => true
   | _ => false
 
+/-- The statements of `g`'s block, each with whether it is a candidate for removal: the output's block
+    `o` has the others, in order, matched by their results (as `AdceH.mergeOk` matches them, but not
+    comparing the statements: the hop does); an `alloca` stays. -/
 def classify : List HStmt → List HStmt → List (HStmt × Bool)
   | [], _ => []
   | s :: ss, [] => (s, !s.dsts.isEmpty && !isAllocStmt s) :: classify ss []
@@ -72,6 +84,7 @@ def classify : List HStmt → List HStmt → List (HStmt × Bool)
     if s.dsts == t.dsts then (s, false) :: classify ss ts
     else (s, !s.dsts.isEmpty && !isAllocStmt s) :: classify ss (t :: ts)
 
+/-- A phi the output's block lacks (the output has no such block: `none`). -/
 def candPhi (b' : Option HBlock) (φ : Phi) : Bool :=
   match b' with
   | none => true
@@ -79,10 +92,14 @@ def candPhi (b' : Option HBlock) (φ : Phi) : Bool :=
 
 def usedIds (os : List Operand) : List Nat := os.flatMap Operand.ids
 
+/-- Add the candidates' results among `xs`. -/
 def addC (cands : NatMap Unit) (K : NatMap Unit × Bool) (xs : List Nat) : NatMap Unit × Bool :=
   xs.foldl (fun (K : NatMap Unit × Bool) x =>
     if (cands.find? x).isSome && (K.1.find? x).isNone then (K.1.insert x (), true) else K) K
 
+/-- The candidates' results that must stay defined: those the terminators and the phis that stay name, and
+    those that a candidate whose result stays names, to a fixpoint.  (A statement that stays names no
+    candidate, if the output is a function: a candidate is not defined there.) -/
 def keepFix (cands : NatMap Unit) (cl : List (List Nat × List Nat)) : Nat → NatMap Unit → NatMap Unit
   | 0, K => K
   | n + 1, K =>
@@ -98,8 +115,11 @@ def baseKeep (cands : NatMap Unit) (g f' : HFunc) : NatMap Unit :=
       if candPhi b' φ then K else addC cands K (φ.incoming.flatMap (·.1.ids))) K)
     (NatMap.empty, false)).1
 
+/-- The number of statements and phis. -/
 def size (g : HFunc) : Nat := g.blocks.foldl (fun n b => n + b.body.length + b.phis.length) 0
 
+/-- `c` without the statements and phis the output lacks and nothing left names; `none` if there is
+    none. -/
 def deadStep? (c f' : HFunc) : Option HFunc :=
   let info := c.blocks.map fun b =>
     let b' := outBlock f' b.id
@@ -119,19 +139,26 @@ def deadStep? (c f' : HFunc) : Option HFunc :=
         if ret.map (·.dsts) == o.map (·.dsts) then o else ret } }
   if size d < size c then some d else none
 
+/-- The output with the statements of `g`: what the last hop (the removal of dead `alloca`s) takes as its
+    input. -/
 def plus (g f' : HFunc) : HFunc :=
   { f' with blocks := f'.blocks.map fun b' => match g.blocks.find? (·.id == b'.id) with
     | some b => { b' with body := b.body }
     | none => b' }
 
+/-- Some `alloca` of `g` has a result the output does not define. -/
 def hasDeadAlloc (g f' : HFunc) : Bool :=
   g.blocks.any fun b => b.body.any fun s =>
     isAllocStmt s && !((outBlock f' b.id).any fun o => o.body.any (·.dsts == s.dsts))
 
+/-- The end: the output is `g` without its empty blocks and, if `g` has dead `alloca`s, which `AdceAlloc`
+    removes, without them.  (`hasDeadAlloc` only chooses between the two checks.) -/
 def finish (structs : List (String × List Ty)) (f' g : HFunc) : Bool :=
   if hasDeadAlloc g f' then AdceAlloc.checkFunc structs (plus g f') f' && checkTunnelH g (plus g f')
   else checkTunnelH g f'
 
+/-- Rounds of one hop: a collapse of the branches that now lead to one block, else the removal of the
+    statements and phis nothing names, else the end. -/
 def go (structs : List (String × List Ty)) (globals : List HGlobal) (f' : HFunc) : Nat → HFunc → Bool
   | 0, _ => false
   | n + 1, g =>
@@ -142,6 +169,8 @@ def go (structs : List (String × List Ty)) (globals : List HGlobal) (f' : HFunc
       | some d => AdceH.checkFunc structs globals g d && go structs globals f' n d
       | none => finish structs f' g
 
+/-- The check of the pass `evm_legalize_adce` on one function: `f'` is `f` with dead statements, phis and
+    `alloca`s removed, the blocks they empty removed and the branches that lead to one block made jumps. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   go structs globals f' (2 * f.blocks.length + 3) f
 

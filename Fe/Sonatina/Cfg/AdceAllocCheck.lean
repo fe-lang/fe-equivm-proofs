@@ -11,6 +11,8 @@ namespace Fe.Sonatina.Cfg.AdceAlloc
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg.AdceH
 
+/-- An `alloca` the input can run: a type of known size small enough for an address word, one result
+    declared at a pointer or a word. -/
 def allocaOk (structs : List (String × List Ty)) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [(_, τ)], .base (.alloca ty) =>
@@ -19,11 +21,15 @@ def allocaOk (structs : List (String × List Ty)) (s : HStmt) : Bool :=
       | none => false
   | _, _ => false
 
+/-- An `evm_malloc` the input can run, or exhaust the heap at: an immediate operand that fits its
+    width, one result declared at a pointer or a word. -/
 def mallocOk (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [(_, τ)], .base (.malloc (.imm b v)) => gepDst τ && decide (v < 2 ^ b)
   | _, _ => false
 
+/-- An `obj.alloc` the input can run: a type of known size small enough for an address word, one result declared
+    at a pointer, an object reference or a word. -/
 def objAllocOk (structs : List (String × List Ty)) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [(_, τ)], .objAlloc ty =>
@@ -32,19 +38,24 @@ def objAllocOk (structs : List (String × List Ty)) (s : HStmt) : Bool :=
       | none => false
   | _, _ => false
 
+/-- A dead allocation `AdceAlloc` can remove: an `alloca`, an `evm_malloc` or an `obj.alloc`. -/
 def allocOk (structs : List (String × List Ty)) (s : HStmt) : Bool :=
   allocaOk structs s || mallocOk s || objAllocOk structs s
 
+/-- A block of the input `b` and of the output `b'`: the same id, phis and terminator; the
+    statements merge, removing only dead allocations. -/
 def blockOk (structs : List (String × List Ty)) (fresh : Nat → Bool) (b b' : HBlock) : Bool :=
   b'.id == b.id && decide (b'.phis = b.phis) && decide (b'.term = b.term) &&
     mergeOk (fun s => allocOk structs s && s.dsts.all fun d => fresh d.1) b.body b'.body
 
+/-- `f'` is `f` with dead allocations removed. -/
 def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
   let ids' := f'.idSet
   f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
     (f'.blocks.zip f.blocks).all fun p => blockOk structs (fun x => (ids'.find? x).isNone) p.2 p.1
 
+/-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
   if f'.name != f.name then some "the name differs"
   else if !decide (f'.params = f.params) then some "the parameters differ"

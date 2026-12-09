@@ -11,11 +11,15 @@ namespace Fe.Sonatina.Cfg.AdceH
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
 
+/-- `out` is `inp` with removable elements removed: each element of `out` comes after a (possibly
+    empty) run of removed elements of `inp`, and the removed elements after the last one end `inp`. -/
 inductive Merge {α : Type} (rm : α → Prop) : List α → List α → Prop
   | last {ds : List α} : (∀ d ∈ ds, rm d) → Merge rm [] ds
   | cons {ds : List α} {a : α} {out inp : List α} :
       (∀ d ∈ ds, rm d) → Merge rm out inp → Merge rm (a :: out) (ds ++ a :: inp)
 
+/-- The check of `Merge`, the input first: an element the output has is the input's next one; an
+    input element that is not is removed, if `rm` allows. -/
 def mergeOk {α : Type} [DecidableEq α] (rm : α → Bool) : List α → List α → Bool
   | [], [] => true
   | [], _ :: _ => false
@@ -49,6 +53,8 @@ theorem mergeOk_spec {α : Type} [DecidableEq α] {rm : α → Bool} :
           · exact h.1
           · exact hds d hd) hm
 
+/-- The first reason `mergeOk` rejects, if it does: the input element `a` is neither the
+    output's next nor removable (`why a`), or the output has an element the input lacks. -/
 def mergeWhy {α : Type} [DecidableEq α] (rm : α → Bool) (why : α → String) :
     List α → List α → Option String
   | [], [] => none
@@ -58,22 +64,30 @@ def mergeWhy {α : Type} [DecidableEq α] (rm : α → Bool) (why : α → Strin
     if a = o then mergeWhy rm why inp out
     else if rm a then mergeWhy rm why inp (o :: out) else some (why a)
 
+/-- The type an operand has: a variable's declared type, `iN` for an `N`-bit immediate. -/
 def opTy (decls : List (Nat × Ty)) : Operand → Option Ty
   | .var x => decls.lookup x
   | .imm bits _ => some (.int bits)
 
+/-- The operand has a value type (an integer of a Sonatina width or a pointer), so it evaluates to
+    a scalar. -/
 def scalarOp (decls : List (Nat × Ty)) (o : Operand) : Bool := (opTy decls o).any Ty.value
 
+/-- An `agg.make` field, or a phi's operand, fits the type `τ`: a variable is declared at `τ`, an
+    immediate fits it, and `zero.F` is `F = τ`, an aggregate type (no word, no object reference) with a zero. -/
 def argOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) : AggArg → Bool
   | .op (.var x) => decide (decls.lookup x = some τ)
   | .op (.imm b v) => (H.Val.int b v).fitsIn structs τ
   | .zero t => decide (t = τ) && !Ty.value t && !Ty.isObjRef t && (H.Val.zeroOf structs sizeFuel t).isSome
 
+/-- A `gep` result is a pointer or a word: a pointer or a word fits it. -/
 def gepDst (τ : Ty) : Bool := match τ with
   | .ptr _ => true
   | .int n => n == 256
   | _ => false
 
+/-- An `agg.make ty args` with one result declared at `ty`: `ty` is a struct or array type of H or of
+    values (an enum among its leaves), one field operand for each field, each fitting its field's type. -/
 def aggMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty)
     (args : List AggArg) : Bool :=
   match ty.fieldTys structs with
@@ -82,24 +96,35 @@ def aggMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (�
       (args.zip tys).all fun p => argOk structs decls p.2 p.1
   | none => false
 
+/-- An `extract_value a k` of the field `k` of an aggregate declared at a struct or array type,
+    with one result declared at the field's type. -/
 def extractOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty)
     (a : Operand) (k : Nat) : Bool :=
   match (opTy decls a).bind (·.fieldTys structs) with
   | some tys => decide (tys[k]? = some τ)
   | none => false
 
+/-- An `mload a ty` of a scalar address, of a type of H, with one result declared at `ty`. -/
 def mloadOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty)
     (a : Operand) : Bool :=
   scalarOp decls a && decide (τ = ty) && Ty.hType structs sizeFuel ty
 
+/-- An immediate fits its width: it evaluates to an integer of its own type. -/
 def immOk : Operand → Bool
   | .imm b v => decide (v < 2 ^ b)
   | .var _ => true
 
+/-- The operand has a value type (an integer of a Sonatina width, or a pointer) and, if it is an
+    immediate, fits it: it evaluates to a scalar that fits its type. -/
 def valOp (decls : List (Nat × Ty)) (o : Operand) : Bool := (opTy decls o).any Ty.value && immOk o
 
+/-- The width of an operand's type. -/
 def opBits (decls : List (Nat × Ty)) (o : Operand) : Option Nat := (opTy decls o).map Ty.bits
 
+/-- The path of a `gep` through the type `ty` is one H defines whatever its variable indices hold: an index
+    through a pointer or an array is any scalar of a value type (it is multiplied by the element's size,
+    which `sizeOf` gives), an index through a struct is an immediate that names a field (`gepOffset` reads
+    the field from the index's word, and is stuck past the last one). -/
 def gepPathOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) :
     Ty → List Operand → Bool
   | _, [] => true
@@ -116,40 +141,53 @@ def gepPathOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) :
     | none => false
   | _, _ => false
 
+/-- A `gep` of a scalar base, along a path H defines whatever its variable indices hold, to a pointer
+    or a word. -/
 def gepOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ pt : Ty)
     (base : Operand) (idxs : List Operand) : Bool :=
   scalarOp decls base && gepDst τ && gepPathOk structs decls (.ptr pt) idxs
 
+/-- An integer of `n` bits fits the declared type `τ`: `τ = iN`, or a pointer if `n = 256`. -/
 def dstInt (τ : Ty) (n : Nat) : Bool :=
   decide (τ = .int n) || (n == 256 && match τ with | .ptr _ => true | _ => false)
 
+/-- The EVM's `exp`, `byte` and `signextend` compute on words. -/
 def wideOp : BinOp → Bool
   | .evmExp | .evmByte | .evmSignExtend => true
   | _ => false
 
+/-- A binary operation (not a generic division, which is stuck) on two scalars of one width, to a
+    result of that width.  The EVM's `exp`, `byte` and `signextend` compute on words: their result
+    fits a narrower integer only by luck, so only at 256 bits. -/
 def binOk (decls : List (Nat × Ty)) (τ : Ty) (op : BinOp) (a b : Operand) : Bool :=
   !op.generic && valOp decls a && valOp decls b && opBits decls a == opBits decls b &&
     match opBits decls a with
     | some n => dstInt τ n && (n == 256 || !wideOp op)
     | none => false
 
+/-- A comparison of two scalars of one width, to an `i1`. -/
 def cmpOk (decls : List (Nat × Ty)) (τ : Ty) (a b : Operand) : Bool :=
   valOp decls a && valOp decls b && opBits decls a == opBits decls b && decide (τ = .int 1)
 
+/-- `iszero` of a scalar, to an `i1`. -/
 def isZeroOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && decide (τ = .int 1)
 
+/-- `not`, `neg` and `bswap` of a scalar, to an integer of its width. -/
 def unOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   valOp decls a && match opBits decls a with
     | some n => dstInt τ n
     | none => false
 
+/-- A cast of a scalar to a value type, with one result declared at it. -/
 def castOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) (ty : Ty) : Bool :=
   valOp decls a && Ty.value ty && decide (τ = ty)
 
+/-- `trunc_nuw` of a scalar to an integer value type. -/
 def truncOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) (ty : Ty) : Bool :=
   valOp decls a && Ty.value ty && decide (τ = ty) && (ty matches .int _)
 
+/-- `select` and `black_box` of values of the declared type: the result is one of them. -/
 def selectOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty)
     (c a b : Operand) : Bool :=
   valOp decls c && Ty.value τ && argOk structs decls τ (.op a) && argOk structs decls τ (.op b)
@@ -158,12 +196,18 @@ def blackBoxOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (
     (a : Operand) : Bool :=
   Ty.value τ && argOk structs decls τ (.op a)
 
+/-- An overflow operation, or an overflowing division, on two scalars of one width: a result of that width and an `i1`. -/
 def ovfOk (decls : List (Nat × Ty)) (τ₁ τ₂ : Ty) (a b : Operand) : Bool :=
   valOp decls a && valOp decls b && opBits decls a == opBits decls b && decide (τ₂ = .int 1) &&
     match opBits decls a with
     | some n => decide (τ₁ = .int n)
     | none => false
 
+/-- The EVM operations whose run reads the execution environment or the world, or computes a word
+    from its operands, and gives one word: `Fe.EVM`'s definition of each is a `read` or a `get` and a
+    `return`, so the run leaves the world as it is, does not exit and ends (the model counts no gas and
+    keeps no access list or substate: nothing warms).  Not `gas` (it takes the next entry of the feed:
+    the world changes, and an empty feed diverges), nor a store, a copy, a log, a call or a creation. -/
 def evmReadOp : EvmOp → Bool
   | .address | .origin | .caller | .callValue | .calldataSize | .codeSize | .gasPrice
   | .returnDataSize | .coinbase | .timestamp | .number | .prevRandao | .gasLimit | .chainId
@@ -171,22 +215,32 @@ def evmReadOp : EvmOp → Bool
   | .blockHash | .blobHash | .codeLoad | .sload | .tload | .addMod | .mulMod => true
   | _ => false
 
+/-- A removable EVM operation: a read of the context or the world, a computation, or a read of
+    memory (`mload`, `keccak256`: `ub` out of a block, which excuses); scalar operands, as many as
+    the operation takes, one result declared at a word. -/
 def evmOk (decls : List (Nat × Ty)) (τ : Ty) (eop : EvmOp) (args : List Operand) : Bool :=
   (evmReadOp eop || decide (eop = .mload) || decide (eop = .keccak256)) &&
     eop.arity.map (·.1) == some args.length && args.all (valOp decls) && dstInt τ 256
 
+/-- The hash of the words of scalar operands: one word, no state change. -/
 def keccakWordsOk (decls : List (Nat × Ty)) (τ : Ty) (ws : List Operand) : Bool :=
   ws.all (valOp decls) && dstInt τ 256
 
+/-- A `const.ref` of a global of the module whose type is `ty`, which is constant data (`stepInst` is
+    stuck at an unknown global, one of another type, and at a type that is not constant data), with one result
+    declared at `constref<ty>`, the type of the reference it gives. -/
 def constRefOk (structs : List (String × List Ty)) (globals : List HGlobal) (τ ty : Ty) (g : String) :
     Bool :=
   decide (τ = .constRef ty) && (globals.find? (·.name == g)).any (·.ty == ty) &&
     Ty.constData structs sizeFuel ty
 
+/-- An index that is an immediate, non-negative as `const.proj` reads it. -/
 def projIdx : Operand → Option Nat
   | .imm b v => if v < 2 ^ (b - 1) then some v else none
   | .var _ => none
 
+/-- A `const.proj` of a base declared at `constref<baseTy>`, through immediate non-negative field indices
+    that `constProjTy` follows, with one result declared at the reference to the field's type. -/
 def constProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty)
     (base : Operand) (idxs : List Operand) : Bool :=
   decide (opTy decls base = some (.constRef baseTy)) &&
@@ -196,12 +250,19 @@ def constProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) 
       | none => false
     | none => false
 
+/-- A `const.index` of a base declared at `constref<[elem; n]>` by a scalar of a value type, with one result
+    declared at `constref<elem>`. -/
 def constIndexOk (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand) : Bool :=
   decide (opTy decls base = some (.constRef baseTy)) && valOp decls idx &&
     match baseTy with
     | .array elem _ => decide (τ = .constRef elem)
     | _ => false
 
+/-- A dead `const.load T x` of a static reference `x` of the table `S` (`FoldRules.SRInv`: `x` holds `cref T g path` whenever it holds
+    anything; `stepInst` is stuck at any other reference), `T` constant data (stuck otherwise), of a global the module has (stuck
+    otherwise), whose initializer the path follows to a leaf of type `T` with a value (`.ok`: the value fits `T`,
+    `ConstData.ginitToVal_fitsIn`), or past an array's end (`.oob`: the load is `ub`, which excuses the output); with one result declared
+    at `T`.  A path the initializer does not follow (`.invalid`) is stuck and refused. -/
 def constLoadOk (structs : List (String × List Ty)) (globals : List HGlobal) (S : List FoldRules.SEntry) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [(_, τ)], .constLoad ty (.var x) =>
@@ -215,28 +276,38 @@ def constLoadOk (structs : List (String × List Ty)) (globals : List HGlobal) (S
     | none => false
   | _, _ => false
 
+/-- A type whose values are the pointers and the words: a pointer, an object reference or `i256`. -/
 def refDst (τ : Ty) : Bool :=
   match τ with
   | .ptr _ | .objRef _ => true
   | .int n => n == 256
   | _ => false
 
+/-- The operand has a value type or an object reference type: it evaluates to a scalar. -/
 def objOp (decls : List (Nat × Ty)) (o : Operand) : Bool :=
   (opTy decls o).any fun t => Ty.value t || Ty.isObjRef t
 
+/-- An `obj.proj` of a scalar base, along the path `gepPathOk` accepts from `*baseTy` after the reference's own
+    leading `0`, with one result declared at a pointer, an object reference or a word. -/
 def objProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty) (base : Operand)
     (idxs : List Operand) : Bool :=
   objOp decls base && refDst τ && gepPathOk structs decls (.ptr baseTy) (.imm 256 0 :: idxs)
 
+/-- An `obj.index` of a scalar base into an array, by a scalar index (in bounds or not: no `ub`), with one result
+    declared at a pointer, an object reference or a word. -/
 def objIndexOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ baseTy : Ty) (base idx : Operand) :
     Bool :=
   objOp decls base && refDst τ && (baseTy matches .array _ _) &&
     gepPathOk structs decls (.ptr baseTy) [.imm 256 0, idx]
 
+/-- An `obj.load` of a scalar reference, of a type of H or of a type of values that has a size other than `0`, with
+    one result declared at it. -/
 def objLoadOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ ty : Ty) (obj : Operand) : Bool :=
   objOp decls obj && decide (τ = ty) &&
     (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty && (H.sizeOf structs sizeFuel ty).any (· != 0))
 
+/-- An `enum.make` of the variant `variant` of the enum `name`: the tag fits its width, one field operand for each field
+    of the variant, each fitting its type, and one result declared at the enum. -/
 def enumMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String) (variant : Nat)
     (args : List AggArg) : Bool :=
   decide (τ = .enum name) && match enumEntry structs name, structs.lookup (variantName name variant) with
@@ -244,16 +315,20 @@ def enumMakeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (
         args.length == tys.length && (args.zip tys).all fun p => argOk structs decls p.2 p.1
     | _, _ => false
 
+/-- An `enum.tag` of a value declared at an enum, with one result declared at the width of its tags. -/
 def enumTagOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   match opTy decls a with
   | some (.enum name) => (enumEntry structs name).any fun e => decide (τ = .int e.1)
   | _ => false
 
+/-- An `enum.is_variant` of a value declared at an enum, with one result declared `i1`. -/
 def enumIsVariantOk (decls : List (Nat × Ty)) (τ : Ty) (a : Operand) : Bool :=
   match opTy decls a with
   | some (.enum _) => decide (τ = .int 1)
   | _ => false
 
+/-- An `enum.extract` of the field `k` of the variant `variant` of a value declared at an enum (`ub` at another variant),
+    with one result declared at the field's type. -/
 def enumExtractOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (a : Operand)
     (variant k : Nat) : Bool :=
   match opTy decls a with
@@ -262,18 +337,33 @@ def enumExtractOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)
     | none => false
   | _ => false
 
+/-- An `enum.proj` of a scalar reference along a field H places, with one result declared at a pointer, an object
+    reference or a word. -/
 def enumProjOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String) (obj : Operand)
     (variant k : Nat) : Bool :=
   objOp decls obj && refDst τ && (enumFieldOffset structs (H.sizeOf structs H.sizeFuel) name variant k).isSome
 
+/-- An `enum.assert_variant_ref` of an enum the table declares (`ub` at an unreadable or another tag; else the
+    reference itself), of an operand declared at a pointer, an object reference or a word, with one result declared at
+    one of them. -/
 def enumAssertRefOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String)
     (obj : Operand) : Bool :=
   (opTy decls obj).any refDst && immOk obj && refDst τ && (enumEntry structs name).isSome
 
+/-- An `enum.get_tag` of an enum the table declares (`ub` at an unreadable tag), of a scalar reference, with one result
+    declared at the width of its tags. -/
 def enumGetTagOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (name : String)
     (obj : Operand) : Bool :=
   objOp decls obj && (enumEntry structs name).any fun e => decide (τ = .int e.1)
 
+/-- The statement is removable: it is never stuck at operands that evaluate to values of their
+    declared types, never exits, diverges or changes the state, and its values fit their declared
+    types.  It may be `ub` (excused).  `syms` are the symbols the context declares (at an address
+    that fits a word), which the soundness proof is given (`SymsDeclared`): a `sym_addr` of one is
+    removable, of another it is stuck.  The general alternative to a list of names is a
+    client-justified removal, the same gap as the vault issue
+    `fe-equivm-proofs-adce-h-refuses-pure-evm-reads`; a dead `const.load` is removed so, under the
+    invariant of the static references (`constLoadOk`, beside `rmInstS`). -/
 def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (decls : List (Nat × Ty)) (s : HStmt) : Bool :=
   match s.dsts, s.inst with
@@ -310,6 +400,7 @@ def rmInstS (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   | [(_, τ)], .bswap a => unOk decls τ a
   | _, _ => false
 
+/-- No symbol is known to the check: a `sym_addr` is refused. -/
 def rmInst (structs : List (String × List Ty)) (globals : List HGlobal) (decls : List (Nat × Ty))
     (s : HStmt) : Bool :=
   rmInstS structs globals [] decls s
@@ -318,12 +409,18 @@ theorem rmInst_eq {structs : List (String × List Ty)} {globals : List HGlobal}
     {decls : List (Nat × Ty)} {s : HStmt} :
     rmInst structs globals decls s = rmInstS structs globals [] decls s := rfl
 
+/-- The symbols of a section that its context declares at an address that fits a word: the names to
+    give `checkFuncS` of a section's function. -/
 def _root_.Fe.Sonatina.H.HSection.declared (S : HSection) : List String :=
   (S.symbols.map (·.1)).filter fun n => (S.symbols.lookup n).any fun p => decide (p.1 < 2 ^ 256)
 
+/-- A phi is removable: each operand it takes fits its type, so that entering the block binds it. -/
 def rmPhi (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (φ : Phi) : Bool :=
   φ.incoming.all fun q => argOk structs decls φ.ty (.op q.1)
 
+/-- A block of the input `b` and of the output `b'`: the same id and terminator; the phis and the
+    statements merge, removing only removable ones (`rmInstS`, or a dead `const.load` of a static reference of `S`, `constLoadOk`)
+    whose values `fresh` (not named in the output) allows. -/
 def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (S : List FoldRules.SEntry)
     (decls : List (Nat × Ty)) (fresh : Nat → Bool) (b b' : HBlock) : Bool :=
   b'.id == b.id && decide (b'.term = b.term) &&
@@ -331,6 +428,8 @@ def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
     mergeOk (fun s => (rmInstS structs globals syms decls s || constLoadOk structs globals S s) && s.dsts.all fun d => fresh d.1)
       b.body b'.body
 
+/-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`.  The declarations of `f`, its
+    static references and the ids of `f'` are computed once, not per block. -/
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length then false else
@@ -342,6 +441,7 @@ def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (sy
     (f'.blocks.zip f.blocks).all fun p =>
       blockOk structs globals syms S decls (fun x => (ids.find? x).isNone) p.2 p.1
 
+/-- `f'` is `f` with dead statements and phis removed: no symbol is known to the check. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   checkFuncS structs globals [] f f'
 

@@ -249,6 +249,8 @@ theorem hat_congr_dom
       · exact phi_of_definedIn hU hd hdef ▸ ha
   | imm => rfl
 
+/-- A use the check of strict SSA accepts at a point of a block where the invariant holds reads,
+    through `σ`, the same value. -/
 theorem hat_congr {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     (F : CCFacts O f f') {env : Env} {b k : Nat} (ht : PointTPI (CCtx.of O f f') f env b)
     {o : Operand} (hu : useOk (defsOf f) (domTree f) b k o = true) :

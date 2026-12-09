@@ -11,6 +11,7 @@ namespace Fe.Sonatina.Stage3.Place.LoadStore
 
 open Fe.Sonatina Fe.Sonatina.H
 
+/-- Each entry of `L` is the result of a statement of `f`, and its value, if it is one, is in scope there. -/
 def locatedB (f : HFunc) (L : List (Nat × Operand)) : Bool :=
   let F := f.skel
   let D := Steps.defsOf F

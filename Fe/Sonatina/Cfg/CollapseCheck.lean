@@ -11,15 +11,19 @@ namespace Fe.Sonatina.Cfg.Collapse
 
 open Fe.Sonatina Fe.Sonatina.H
 
+/-- The values a block defines, with their declared types: its phis', then its statements'. -/
 def defs (b : HBlock) : List (Nat × Ty) :=
   b.phis.map (fun φ => (φ.dst, φ.ty)) ++ b.body.flatMap (·.dsts)
 
+/-- The operand is an immediate, or a value the block defines exactly once, at a value type. -/
 def localOp (b : HBlock) : Operand → Bool
   | .imm _ _ => true
   | .var v => match (defs b).filter (·.1 == v) with
     | [d] => Ty.value d.2
     | _ => false
 
+/-- From the block `last`, which jumped to `d`: the empty blocks of `g` (no phi, no statement, a `jump`) from
+    `d` to `x`; the block that jumps to `x`. -/
 def chaseEnd (g : HFunc) (x : Nat) : Nat → Nat → Nat → Option Nat
   | 0, _, _ => none
   | n + 1, last, d =>
@@ -33,16 +37,19 @@ def chaseEnd (g : HFunc) (x : Nat) : Nat → Nat → Nat → Option Nat
         else none
       | none => none
 
+/-- `x`'s phis take the same operands from `q` and from `last`. -/
 def agreeAt (g : HFunc) (q last x : Nat) : Bool :=
   match g.block? x with
   | some bx => phisAgree q last bx.phis bx.phis
   | none => false
 
+/-- The target `d` of a slot of the block `q` reaches `x`. -/
 def reaches (g : HFunc) (q d x : Nat) : Bool :=
   match chaseEnd g x g.blocks.length q d with
   | some last => last == q || agreeAt g q last x
   | none => false
 
+/-- The terminator `t'` of the output's block is the input block `b`'s, or the `jump` it collapses to. -/
 def termOk (g : HFunc) (b : HBlock) (t' : HTerm) : Bool :=
   decide (t' = b.term) ||
     match b.term, t' with
@@ -135,6 +142,7 @@ def checkFunc (g c : HFunc) : Bool :=
     (c.blocks.zip g.blocks).all fun p =>
       p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.body = p.2.body) && termOkM B n p.2 p.1.term
 
+/-- Why a branch of the block `b` is not collapsed to `jump x`: its operands, its targets, or `x`'s phis. -/
 def whyBranch (g : HFunc) (b : HBlock) (x : Nat) : String :=
   let slots : List Nat := match b.term with
     | .base (.br _ nz z) => [nz, z]
@@ -152,6 +160,7 @@ def whyBranch (g : HFunc) (b : HBlock) (x : Nat) : String :=
     s!"a target does not reach block{x} through empty blocks"
   else s!"the phis of block{x} take other operands from the block than from the empty block the input enters it from"
 
+/-- Why `checkFunc` refuses the pair, if it does. -/
 def whyFunc (g c : HFunc) : Option String :=
   if c.name != g.name then some "the name differs"
   else if !decide (c.params = g.params) then some "the parameters differ"

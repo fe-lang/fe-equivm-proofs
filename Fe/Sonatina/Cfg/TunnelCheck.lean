@@ -39,8 +39,11 @@ namespace TCtx
 
 variable (Y : Syn F B S T) (X : TCtx B)
 
+/-- The output has a block of this id. -/
 def kept (n : Nat) : Bool := (X.B'.find? n).isSome
 
+/-- `r` is a block of the input that the output lacks, with no phi and no statement, that jumps to
+    `d`. -/
 def tunnel (r : Nat) : Option Nat :=
   if X.kept r then none
   else match X.B.find? r with
@@ -52,20 +55,27 @@ def tunnel (r : Nat) : Option Nat :=
       else none
     | none => none
 
+/-- From the block `q`, the target `d` of one of its slots in the input, through the empty blocks
+    the output lacks, to the first block it has, `t`, and the block the input enters it from. -/
 def chase : Nat → Nat → Nat → Option (Nat × Nat)
   | 0, _, _ => none
   | n + 1, q, d => if X.kept d then some (d, q) else (X.tunnel Y d).bind fun d₂ => chase n d d₂
 
+/-- On the edge into `t` from the block `q` in the output, which is from `last` in the input, the
+    phis of `t` take the same operands. -/
 def edgeOk (q last t : Nat) : Bool :=
   match X.B'.find? t, X.B.find? t with
   | some tb', some tb => phisAgree q last (Y.phis tb') (Y.phis tb)
   | _, _ => false
 
+/-- An output slot of the block `q` targeting `d'` where the input's targets `d`. -/
 def tgt (q d' d : Nat) : Bool :=
   match X.chase Y X.fuel q d with
   | some (t, last) => t == d' && X.edgeOk Y q last t
   | none => false
 
+/-- An output block: an input block's, with its statements and phis' destinations and types, and its
+    terminator the input's slot by slot. -/
 def blockOk [DecidableEq S] (b' : B) : Bool :=
   match X.B.find? (Y.bid b') with
   | some b => decide (Y.body b' = Y.body b) && phisAligned (Y.phis b') (Y.phis b) &&

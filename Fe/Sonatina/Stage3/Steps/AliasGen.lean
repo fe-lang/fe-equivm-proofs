@@ -247,6 +247,18 @@ def AtEnterW (f : HFunc) (T : Steps.DomTree) (L : List (Nat × Operand)) (ba v :
     ∀ q ∈ φ.incoming, (∃ pblk, f.block? q.2 = some pblk ∧ ba ∈ pblk.term.succs) →
       ∀ t, EnterOp blk q.2 o t → q.1 = t ∨ ∃ y, q.1 = .var y ∧ L.lookup y = some t
 
+/-- `v ↦ o` is located at the entry of block `ba`, where `enter` binds `v` (and the alias, when it is a phi of `ba`).  It requires:
+    * `v` is the result of a phi `φ` of `ba`;
+    * the value of `o`, if it is one, is in scope at the entry of `ba` (a phi of `ba`, a parameter, or defined strictly above);
+    * for each real predecessor `p` of `ba` (a block of `f` whose terminator lists `ba`), each operand `a` of `φ` from `p` and each
+      operand `t` the alias takes on entering from `p` (`EnterOp`): `a` is `t`, or a value that `L` aliases to `t`.
+
+    Entering `ba` from `p` binds `v` to the value of `a` and the alias to the value of `t`, both read at the end of `p`, where the
+    aliases hold (`AliasBlk`): so the two are one (`alias_zero`).  No statement defines `v` or the alias where `v` is in scope
+    (`entry_not_defined`), so a client owes nothing for the entry.  Two phis of a loop header whose operands from the latch are
+    aliased are such an entry: each is justified at the latch's end by entries that were themselves justified earlier in the
+    same run, and the simulation's induction on the run (`execBlocks_mapV`, then `body_mapV`) reads at each point only what held
+    at an earlier one, so the justification may go around the loop. -/
 abbrev AtEnter (f : HFunc) (L : List (Nat × Operand)) (ba v : Nat) (o : Operand) : Prop :=
   AtEnterW f f.dom L ba v o
 
