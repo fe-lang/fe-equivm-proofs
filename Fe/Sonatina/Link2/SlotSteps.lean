@@ -1,12 +1,14 @@
-import Fe.Sonatina.Link2.SpecSteps
+import Fe.Sonatina.Link2.FoldSound
 
 /-!
 # The spec's steps of the slot statements (tip T4c, the slot templates)
 
 The steps of the statements the slot templates take (`Link2/Slots.lean`), each on a root located at a whole cell
 (`Ref.cell id []`): `store (root k) [] ← src` writes the cell, `define v = load (root k) []` reads it,
-`define v = makeView (root k) []` defines `v` as the reference to it.  Each takes three steps: the place, the walk, and
-the definition or the finish.
+`define v = makeView (root k) []` defines `v` as the reference to it; and C6's loads through a view `c`, a reference
+to the part `p` of a cell: `define v = load (capabilityTarget c) []` reads that part, `define v = load
+(capabilityTarget c) [.field k]` its field `k`.  Each takes three steps: the place, the walk, and the definition or the
+finish.
 -/
 
 namespace Fe.Link2
@@ -31,11 +33,37 @@ theorem setCell_ne {s : InterpState} {id j : Nat} {x : Value} (h : j ≠ id) :
 theorem stateT_get_run {σ : Type} {m : Type → Type} [Monad m] (s : σ) :
     (StateT.get : StateT σ m σ).run s = pure (s, s) := rfl
 
-/-- Reading a whole cell that holds `x`. -/
-theorem readCell_run {ρ σ : Type} {s : InterpState} {id : Nat} {x : Value} (h : s.cells[id]? = some (some x)) :
-    (readCell id [] : InterpM ρ σ Value).run s = pure (x, s) := by
-  simp only [readCell, getThe, MonadStateOf.get, StateT.run_bind, stateT_get_run, pure_bind, h, Value.get]
+/-- The part of a value along a path: along its first steps, then the rest. -/
+theorem _root_.Fe.Sem.Value.get_append (x : Value) (p q : List CellStep) :
+    x.get (p ++ q) = (x.get p).bind (·.get q) := by
+  induction p generalizing x with
+  | nil => rfl
+  | cons s p ih =>
+    cases x <;> cases s <;> simp only [List.cons_append, Value.get]
+    all_goals first
+      | rfl
+      | (split <;> simp_all <;> rfl)
+      | (split <;> (try split) <;> simp_all <;> rfl)
+
+/-- Reading the part `path` of a cell that holds `x`, where `x` has the part `y`. -/
+theorem readCell_run {ρ σ : Type} {s : InterpState} {id : Nat} {path : List CellStep} {x y : Value}
+    (h : s.cells[id]? = some (some x)) (hg : x.get path = .ok y) :
+    (readCell id path : InterpM ρ σ Value).run s = pure (y, s) := by
+  simp only [readCell, getThe, MonadStateOf.get, StateT.run_bind, stateT_get_run, pure_bind, h, hg]
   rfl
+
+/-- The type of field `k` of the product type `T`. -/
+theorem stepTy_field {ρ σ : Type} {P : Program} {T part : TypeId} {info : TypeInfo} {k : Nat}
+    (h : P.types[T]? = some info) (hf : (fieldTys info).bind (·[k]?) = some part) :
+    (stepTy P T (.field k) : InterpM ρ σ TypeId) = pure part := by
+  rw [stepTy, Fold.typeInfo_eq h, pure_bind]
+  rcases info with ⟨name, kind⟩
+  cases kind
+  case struct fields =>
+    simp only [fieldTys, Option.bind_some, Array.getElem?_map, Option.map_eq_some_iff] at hf
+    obtain ⟨a, ha, rfl⟩ := hf
+    simp [ha, expectSome_some]
+  all_goals simp_all [fieldTys, expectSome_some]
 
 /-- Writing a whole cell that exists: the cells with it holding `x`. -/
 theorem writeCell_run {ρ σ : Type} {s : InterpState} {id : Nat} {x : Value} (h : id < s.cells.size) :
@@ -88,7 +116,7 @@ theorem steps_loadCell {fr : Frame} {blk : Block} {id' v k cid : Nat} {pty : Typ
     rfl
   · unfold StepTo
     simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace, loadRef,
-      StateT.run_map, StateT.run_bind, readCell_run hc, StateT.run_pure]
+      StateT.run_map, StateT.run_bind, readCell_run (path := []) (y := x) hc rfl, StateT.run_pure]
     rfl
   · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
@@ -110,6 +138,58 @@ theorem steps_viewCell {fr : Frame} {blk : Block} {id' v k cid : Nat} {pty : Typ
   · unfold StepTo
     simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace, wholeRef,
       packedLane?]
+    rfl
+  · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
+/-- `define v = load (capabilityTarget c) []`, `c` a reference to the part `p` of the cell `cid`, of a capability type
+    of target `T`, the cell holding `x`, whose part `p` is `y`: the place, the walk, which reads the part, and the
+    definition of `v` as `y`. -/
+theorem steps_loadView0 {fr : Frame} {blk : Block} {id' v c cid : Nat} {p : List CellStep} {pty : TypeId}
+    {mode : ReadMode} {cinfo : ValueInfo} {tinfo : TypeInfo} {kind : CapabilityKind} {T : TypeId} {x y : Value}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.load ⟨.capabilityTarget c, #[], pty⟩ mode)⟩)
+    (hc : fr.env[c]? = some (some (.ref (.cell cid p)))) (hty : fr.body.values[c]? = some cinfo)
+    (hti : P.types[cinfo.ty]? = some tinfo) (hk : tinfo.kind = .capability kind T)
+    (hx : s.cells[cid]? = some (some x)) (hg : x.get p = .ok y) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v y).succ :: rest⟩ s w := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.cell cid p) T [] (.load v pty)] } :: rest⟩)
+    (s₁ := s) (w₁ := w) ?_ (.step (m₁ := ⟨{ fr with work := [.define v y] } :: rest⟩) (s₁ := s) (w₁ := w) ?_
+      (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, Frame.value, hc, Frame.valueTy, hty, expectSome_some,
+      map_pure, pure_bind, selectAccess, Fold.typeInfo_eq hti, hk, pinRef]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace, loadRef,
+      StateT.run_map, StateT.run_bind, readCell_run hx hg, StateT.run_pure]
+    rfl
+  · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
+/-- `define v = load (capabilityTarget c) [.field k]`, `c` as for `steps_loadView0`, `T` a product type with a field
+    `k`, the cell's part `p ++ [.field k]` being `y`: the place, the walk, which steps to the field and reads it, and
+    the definition of `v` as `y`. -/
+theorem steps_loadView1 {fr : Frame} {blk : Block} {id' v c cid k : Nat} {p : List CellStep} {pty : TypeId}
+    {mode : ReadMode} {cinfo : ValueInfo} {tinfo Tinfo : TypeInfo} {kind : CapabilityKind} {T part : TypeId}
+    {x y : Value} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.load ⟨.capabilityTarget c, #[.field k], pty⟩ mode)⟩)
+    (hc : fr.env[c]? = some (some (.ref (.cell cid p)))) (hty : fr.body.values[c]? = some cinfo)
+    (hti : P.types[cinfo.ty]? = some tinfo) (hk : tinfo.kind = .capability kind T)
+    (hT : P.types[T]? = some Tinfo) (hf : (fieldTys Tinfo).bind (·[k]?) = some part)
+    (hx : s.cells[cid]? = some (some x)) (hg : x.get (p ++ [.field k]) = .ok y) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v y).succ :: rest⟩ s w := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.cell cid p) T [.field k] (.load v pty)] } :: rest⟩)
+    (s₁ := s) (w₁ := w) ?_ (.step (m₁ := ⟨{ fr with work := [.define v y] } :: rest⟩) (s₁ := s) (w₁ := w) ?_
+      (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, Frame.value, hc, Frame.valueTy, hty, expectSome_some,
+      map_pure, pure_bind, selectAccess, Fold.typeInfo_eq hti, hk, pinRef]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, refStep, stepTy_field hT hf,
+      Fold.typeInfo_eq hT, pinRef, afterPlace, loadRef, StateT.run_map, StateT.run_bind, readCell_run hx hg,
+      StateT.run_pure]
     rfl
   · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
