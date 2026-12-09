@@ -1056,8 +1056,8 @@ def checkBlock (code : CodeSection) (tree : PcTree (Operation × Option Nat × N
     `ret` and their predecessors, with the return address at the bottom of their entry stacks,
     and none in a function that does not return; each `ret` with as many values as it returns. -/
 def funcChecks (low : Lowering) (entry : String) (hint : FuncHint) (f : Func)
-    (entryBlock : Block) (p : FuncPlan) (L : Live) : List (Bool × String) :=
-  let fr := frameOf low entry f
+    (entryBlock : Block) (p : FuncPlan) (L : Live) (fr : Frame := frameOf low entry f) :
+    List (Bool × String) :=
   [(inClass hint, s!"{hint.name} is outside the class"),
    (p.words.all (·.1 < fr.retId) && (p.isEmpty || f.liveClosed p L),
     s!"the spill plan of {hint.name} does not fit its machine IR"),
@@ -1098,15 +1098,16 @@ def funcSpill (plan : SpillPlan) (G : Guard) (name : String) (f : Func) (eb : Bl
 /-- Function `hint` of the section is as `funcChecks` says and matches its bytes, block by
     block. -/
 def checkFunc (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat)) (low : Lowering) (plan : SpillPlan) (G : Guard)
-    (entry : String) (hint : FuncHint) (rets : List (String × Bool) := retTable low) : Except String Unit := do
+    (entry : String) (hint : FuncHint) (cs : String → Option Callee := calleesWith (retTable low) low entry) : Except String Unit := do
   let some f := low.machine.funcN hint.name | throw s!"no machine IR of {hint.name}"
   let some entryBlock := f.blocks.head? | throw s!"{hint.name} has no entry block"
   let sp := funcSpill plan G hint.name f entryBlock
-  (funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD []) sp.live).forM
+  let fr := frameOfWith cs f
+  (funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD []) sp.live fr).forM
     fun (ok, msg) => unless ok do throw msg
   let pm := placeMapOf low hint.name
   let place := fun b => pm.find? b
-  f.blocks.forM (checkBlock code tree low hint f (frameOfWith (calleesWith rets low entry) f) sp (hint.name == entry)
+  f.blocks.forM (checkBlock code tree low hint f fr sp (hint.name == entry)
     entryBlock place (zeroRank f place f.blocks.length))
 
 /-- Every function of the section matches its bytes, the section's entry among them: its
@@ -1119,8 +1120,9 @@ def checkSection (code : CodeSection) (entry : String) (plan : SpillPlan) :
   unless low.funcs.any (·.name == entry) do throw "no hint of the entry function"
   let low := { low with machine := low.machine.instrument plan }
   let tree := codeTree code.bytecode
-  let rets := retTable low
-  low.funcs.forM fun h => checkFunc code tree low plan (plan.guard low.machine) entry h rets
+  let G := plan.guard low.machine
+  let cs := calleesWith (retTable low) low entry
+  low.funcs.forM fun h => checkFunc code tree low plan G entry h cs
 
 /-- The entry function of each section of the sidecar's object. -/
 def entries (s : Sidecar) : List (String × String) :=

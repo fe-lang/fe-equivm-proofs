@@ -453,9 +453,7 @@ private theorem foldl_addUseOp (l : List Operand) (m : Steps.NatMap Nat) (x : Na
       simp only [addUseOp, Steps.NatMap.find?_insert]
       by_cases h : x = y
       · subst h; simp; omega
-      · have h1 : (x == y) = false := beq_false_of_ne h
-        have h2 : (y == x) = false := beq_false_of_ne (Ne.symm h)
-        simp [h1, h2]
+      · simp [h, Ne.symm h]
 
 private theorem foldl_addUseOp_inc (l : List (Operand × Nat)) (m : Steps.NatMap Nat) (x : Nat) :
     ((l.foldl (fun m q => addUseOp m q.1) m).find? x).getD 0 =
@@ -465,15 +463,15 @@ private theorem foldl_addUseOp_inc (l : List (Operand × Nat)) (m : Steps.NatMap
   | cons q rest ih =>
     simp only [List.foldl_cons, List.filter_cons]
     cases hq : q.1 with
-    | imm w n => simp [addUseOp, ih]
+    | imm w n =>
+      simp only [addUseOp]
+      exact ih m
     | var y =>
       rw [ih]
       simp only [addUseOp, Steps.NatMap.find?_insert]
       by_cases h : x = y
       · subst h; simp; omega
-      · have h1 : (x == y) = false := beq_false_of_ne h
-        have h2 : (y == x) = false := beq_false_of_ne (Ne.symm h)
-        simp [h1, h2]
+      · simp [h, Ne.symm h]
 
 private theorem foldl_phis_uses (ps : List Phi) (m : Steps.NatMap Nat) (x : Nat) :
     ((ps.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m).find? x).getD 0 =
@@ -1110,13 +1108,17 @@ theorem walkBlocksM_eq (fx : Fx) (idom : Nat → Option Nat) :
     ∀ st E bs, walkBlocksM fx fx.f.ids idom st E bs = walkBlocks fx idom st E bs
   | _, _, [] => rfl
   | st, E, (b, b') :: rest => by
-    simp only [walkBlocksM, walkBlocks, fzOfWith_eq, startOfWith, startOf, fzStart]
+    simp only [walkBlocksM, walkBlocks, fzOfWith_eq, fzStart]
+    have hst : startOfWith st idom E b (fzOf fx b) = startOf fx st idom E b := rfl
+    rw [hst]
     cases startOf fx st idom E b with
     | error _ => rfl
     | ok p =>
-      cases walkBody fx { st with lin := p.1, loc := p.2, fz := fzStart fx b, ints := [] } b.body b'.body with
+      dsimp only
+      cases walkBody fx { st with lin := p.1, loc := p.2, fz := b.phis.map (·.dst) ++ fzOf fx b, ints := [] } b.body b'.body with
       | error _ => rfl
       | ok q =>
+        dsimp only
         by_cases h : q.2.isEmpty
         · simp [h, walkBlocksM_eq]
         · simp [h]

@@ -308,6 +308,8 @@ theorem checkFunc_ok {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G
   | none => simp [he] at h
   | some eb =>
   simp only [he] at h
+  have hfr : frameOfWith (callees low entry) f = frameOf low entry f := rfl
+  simp only [hfr] at h
   obtain ⟨h1, h2⟩ := forM_bind_ok h
   refine ⟨f, eb, rfl, he, fun x hx => ?_, forM_ok h2⟩
   have := forM_ok h1 x hx

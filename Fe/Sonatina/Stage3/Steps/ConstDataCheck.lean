@@ -411,7 +411,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     have hall := List.find?_eq_none.mp hdi
     have key : ∀ y ∈ st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn), ¬ st.erased y.1 ∧ y.1 ∉ (fxOf cx f).refParams := by
       intro y hy
-      have h1 : dynIndexOk (fxOf cx f) st y.1 = true := by simpa using hall y hy
+      have h1 : dynIndexOk (fxOf cx f) st y.1 = true := by simpa [fxOf, HFunc.idSet] using hall y hy
       simp only [dynIndexOk, Bool.and_eq_true] at h1
       obtain ⟨⟨⟨h1a, h1b⟩, h1c⟩, h1d⟩ := h1
       refine ⟨?_, fun hm => ?_⟩
