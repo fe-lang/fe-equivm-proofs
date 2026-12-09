@@ -19,6 +19,9 @@ decoded `CallData` U holds in `v1`; statements 6 and 11 are `define 6 = makeView
   view or a load: a slot not yet stored; a path; a root the plan does not hold in SSA values; a value held elsewhere,
   or not of the body; a U instruction carrying it.  The entry: a local slot the plan holds nowhere, marks erased, or
   holds in an object.
+- Block bases (`SlotAbs.le`, a base against an exit state): accepted, no slot, the same entries, fewer; refused, a slot
+  of another U operand, of another class, a root the exit state does not name.  `SlotAbs.meet` keeps the entries two
+  states have alike.
 -/
 
 namespace Fe.Link2.Reader
@@ -145,5 +148,25 @@ def anInst : HStmt := ⟨[(1, .struct "layout_1")], .base (.call "input" [])⟩
 #guard !entryOk P draBody { draRec with roots := [] } draParams
 #guard !entryOk P draBody { draRec with roots := [(0, .erased)] } draParams
 #guard !entryOk P draBody { draRec with roots := [(0, .obj 0)] } draParams
+
+/-! ## Block bases -/
+
+/-- An exit state with two slots: root 0 after the store, and a root 2 holding a byte. -/
+def exitSlots : SlotAbs := ⟨[(0, .var 1, callData), (2, .imm 8 1, .word 8 false)]⟩
+
+-- accepted: no slot, the same entries, fewer
+#guard SlotAbs.le {} exitSlots
+#guard SlotAbs.le exitSlots exitSlots
+#guard SlotAbs.le stored exitSlots
+
+-- refused: a slot of another U operand, of another class, a root the exit state does not name
+#guard !SlotAbs.le ⟨[(0, .var 2, callData)]⟩ exitSlots
+#guard !SlotAbs.le ⟨[(0, .var 1, .word 256 false)]⟩ exitSlots
+#guard !SlotAbs.le ⟨[(1, .var 1, callData)]⟩ exitSlots
+#guard !SlotAbs.le exitSlots stored
+
+-- the meet: the entries both have alike
+#guard (SlotAbs.meet exitSlots ⟨[(0, .var 1, callData), (2, .imm 8 2, .word 8 false)]⟩).slots == stored.slots
+#guard (SlotAbs.meet exitSlots exitSlots).slots == exitSlots.slots
 
 end Fe.Link2.Reader

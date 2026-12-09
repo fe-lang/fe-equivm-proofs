@@ -24,6 +24,13 @@ What `funcSim` uses of it (the interface; the statements are fixed, the proofs a
 - `slot1_sound`: a statement one U instruction carries, `Sim` of the instruction's run (`InstRun`: every instruction
   but a call);
 - `slot1_noCall`: that instruction is no call.
+
+What the block graph (C11, `Link2/Blocks.lean`) uses of the slot state:
+
+- `RootsInv.jump`: `RootsInv` holds at the head of the block a jump enters;
+- `SlotAbs.le` with `RootsInv.weaken`: a block's base knows no more of the slots than an exit state, checked on every
+  edge into the block;
+- `SlotAbs.meet`: a finder for the bases, untrusted: nothing rests on it, as every edge is checked by `SlotAbs.le`.
 -/
 
 namespace Fe.Link2
@@ -307,5 +314,47 @@ theorem slot1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Sta
     (hok : slotOk P b r a st [i] = some a') (_g : String) (_ops : List Fe.Sonatina.Operand) :
     i.inst ≠ .base (.call _g _ops) := by
   simp [slotOk] at hok
+
+/-! ## Blocks: the slot state at a block's head -/
+
+/-- `x` knows no more of the slots than `x'`: each slot entry of `x` is the entry `x'` has for its root (the first
+    one, which is what `RootsInv` reads), with the same U operand and class. -/
+def SlotAbs.le (x x' : SlotAbs) : Bool :=
+  x.slots.all fun (k, o, c) => match x'.slots.lookup k with
+    | some (o', c') => opEq o' o && decide (c' = c)
+    | none => false
+
+theorem SlotAbs.le_lookup {x x' : SlotAbs} (h : x.le x' = true) {k : RootId} {e : Fe.Sonatina.Operand × Class}
+    (hk : x.slots.lookup k = some e) : x'.slots.lookup k = some e := by
+  rcases e with ⟨o, c⟩
+  have hall := List.all_eq_true.mp h _ (mem_of_lookup hk)
+  cases hl : x'.slots.lookup k with
+  | none => simp [hl] at hall
+  | some e' =>
+    rcases e' with ⟨o', c'⟩
+    simp only [hl, Bool.and_eq_true, decide_eq_true_eq] at hall
+    obtain ⟨ho, rfl⟩ := hall
+    rw [opEq_eq ho]
+
+/-- A finder, untrusted: the slot entries of `x` that `y` has alike, a candidate for the base of a block that `x` and
+    `y` both jump to.  Nothing rests on it: every edge is checked by `SlotAbs.le`. -/
+def SlotAbs.meet (x y : SlotAbs) : SlotAbs :=
+  ⟨x.slots.filter fun (k, o, c) => match y.slots.lookup k with
+    | some (o', c') => opEq o' o && decide (c' = c)
+    | none => false⟩
+
+/-- `RootsInv` under a slot state that knows less. -/
+theorem RootsInv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
+    {x x' : SlotAbs} {env : HEnv} (h : RootsInv G s base P b r fr x' env) (hle : SlotAbs.le x x' = true) :
+    RootsInv G s base P b r fr x env := by
+  refine ⟨h.params, fun k hk => ?_, h.distinct⟩
+  obtain ⟨id, hfr, hb, hlt, hc⟩ := h.slots k hk
+  exact ⟨id, hfr, hb, hlt, fun o c hl => hc o c (SlotAbs.le_lookup hle hl)⟩
+
+/-- `RootsInv` across a jump, at the head of block `j`: it reads only the frame's roots. -/
+theorem RootsInv.jump {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
+    {x : SlotAbs} {env : HEnv} {j : BlockId} (h : RootsInv G s base P b r fr x env) :
+    RootsInv G s base P b r { fr with block := j, stmt := 0, work := [] } x env :=
+  ⟨h.params, h.slots, h.distinct⟩
 
 end Fe.Link2
