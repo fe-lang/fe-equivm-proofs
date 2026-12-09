@@ -78,15 +78,10 @@ def _root_.Fe.Sem.Frame.jumpTo (fr : Frame) (j : BlockId) : Frame := { fr with b
 @[simp] theorem jumpTo_stmt (fr : Frame) (j : BlockId) : (fr.jumpTo j).stmt = 0 := rfl
 @[simp] theorem jumpTo_body (fr : Frame) (j : BlockId) : (fr.jumpTo j).body = fr.body := rfl
 
-/-- A local copy of builder B's `RootsInv.jump` (tip s2), until it lands. -/
-theorem RootsInv.jumpTo {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
-    {x : SlotAbs} {env : HEnv} (h : RootsInv G s base P b r fr x env) (j : BlockId) :
-    RootsInv G s base P b r (fr.jumpTo j) x env := h
-
 /-- `Inv` after a jump that passes no argument. -/
 theorem Inv.jumpTo {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a : Abs} (h : Inv G s base P b r fr env a) (j : BlockId) : Inv G s base P b r (fr.jumpTo j) env a :=
-  ⟨rfl, h.pending, h.borrows, h.sessions, h.vals, h.rho, h.roots.jumpTo j, h.varsIn, h.body, h.flags, h.envSize,
+  ⟨rfl, h.pending, h.borrows, h.sessions, h.vals, h.rho, h.roots.jump, h.varsIn, h.body, h.flags, h.envSize,
     h.baseLe⟩
 
 /-- A frame past its block's statements, with no work: its step runs the block's terminator. -/
