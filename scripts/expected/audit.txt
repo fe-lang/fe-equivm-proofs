@@ -30,6 +30,7 @@ Fe.Link2.noRet_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.op1_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.runtime_exec_armOf: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.slot0_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.slot1_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_eq_inj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_inj_eq: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.Via.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
