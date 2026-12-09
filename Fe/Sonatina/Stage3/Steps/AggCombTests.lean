@@ -3,7 +3,7 @@ import Fe.Sonatina.Cfg.AdceHTests
 import Fe.Sonatina.H.Tests
 
 /-!
-# Tests of η and the constant projections of `aggregate_combine` (`Stage3/Steps/AggComb.lean`, `s4/passes`)
+# Tests of η, the constant projections and the enum reads of `aggregate_combine` (`Stage3/Steps/AggComb.lean`, `s4/passes`)
 
 `AggComb.checkFunc` on hand-written pairs in the IR text syntax, in the shapes of the recorded steps.
 
@@ -16,6 +16,11 @@ AC-CONST, accepted: a field of a constant struct; an element of a constant array
 projections, the second of the first).  Refused, each by `whyFunc`: the projection at another index, a projection of another
 reference, an extract of an aggregate that is no constant load, an element past the array's length (`ub` to load), a load of a value
 that is no projection.
+
+AC-ENUM, accepted: the tag of a make read by a `br_table` (the immediate tag), a variant test, a field, an assert of the make's
+variant removed, an assert the output keeps, an assert of another variant or of a parameter removed (`ub` in the input, or nothing).
+Refused: another tag, another variant test's value, another field, a tag of an enum that is no make, an assert of a value that is
+no enum.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.AggComb.Tests
@@ -25,7 +30,7 @@ open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests
 def types : List String :=
   ["type @p = {i256, i256};", "type @q = {i256, i256};", "type @r = {@p, i256};",
    "global private const @p $s = {7, 8};", "global private const [i256; 3] $a = [1, 2, 3];",
-   "global private const @r $t = {{1, 2}, 3};"]
+   "global private const @r $t = {{1, 2}, 3};", "type @e = enum {\n#a(i256),\n#b,\n};"]
 
 def reads (text : String) : Bool :=
   match H.Parse.parseModule (hdr types ++ text) with
@@ -298,5 +303,106 @@ func private %main() -> i256 {
 #guard accepts ffPre ffPost && oldRefuses ffPre ffPost
 -- the second projection of the reference, not of the first projection
 #guard rejects "the field of a constant load" ffPre (ffPost.replace "const.proj v5 1.i256" "const.proj v1 1.i256")
+
+/-! ## AC-ENUM: the reads of an enum made in the function -/
+
+def tagPre (src : String := "v3") : String := s!"
+func private %main(v2.i256, v5.@e) -> i256 \{
+    block0:
+        v3.@e = enum.make @e #a v2;
+        v4.enumtag(@e) = enum.tag {src};
+        br_table v4 block1 (0.enumtag(@e) block1) (1.enumtag(@e) block2);
+    block1:
+        return v2;
+    block2:
+        return 0.i256;
+}
+"
+
+def tagPost (tag : String := "0") : String := s!"
+func private %main(v2.i256, v5.@e) -> i256 \{
+    block0:
+        br_table {tag}.enumtag(@e) block1 (0.enumtag(@e) block1) (1.enumtag(@e) block2);
+    block1:
+        return v2;
+    block2:
+        return 0.i256;
+}
+"
+
+#guard accepts (tagPre) (tagPost) && oldRefuses (tagPre) (tagPost)
+-- another tag; the tag of an enum that is no make
+#guard rejects "terminator" (tagPre) (tagPost "1")
+#guard rejects "terminator" (tagPre "v5") (tagPost)
+
+def readPre (rd : String) (ty : String := "i256") : String := s!"
+func private %main(v2.i256) -> {ty} \{
+    block0:
+        v3.@e = enum.make @e #a v2;
+        {rd}
+        return v4;
+}
+"
+
+def readPost (ret : String) (ty : String := "i256") : String := s!"
+func private %main(v2.i256) -> {ty} \{
+    block0:
+        return {ret};
+}
+"
+
+-- the variant test, the field
+#guard accepts (readPre "v4.i1 = enum.is_variant v3 #b;" "i1") (readPost "0.i1" "i1") &&
+  oldRefuses (readPre "v4.i1 = enum.is_variant v3 #b;" "i1") (readPost "0.i1" "i1")
+#guard accepts (readPre "v4.i1 = enum.is_variant v3 #a;" "i1") (readPost "1.i1" "i1")
+#guard rejects "terminator" (readPre "v4.i1 = enum.is_variant v3 #b;" "i1") (readPost "1.i1" "i1")
+#guard accepts (readPre "v4.i256 = enum.extract v3 #a 0.i256;") (readPost "v2") &&
+  oldRefuses (readPre "v4.i256 = enum.extract v3 #a 0.i256;") (readPost "v2")
+#guard rejects "terminator" (readPre "v4.i256 = enum.extract v3 #a 0.i256;") (readPost "0.i256")
+
+/-! ## AC-ENUM: the asserts of the make's variant -/
+
+def assertPre (V : String := "#a") (src : String := "v3") : String := s!"
+func private %main(v2.i256, v5.@e) -> i256 \{
+    block0:
+        v3.@e = enum.make @e #a v2;
+        enum.assert_variant {src} {V};
+        v4.i256 = enum.extract v3 #a 0.i256;
+        return v4;
+}
+"
+
+def assertPost : String := "
+func private %main(v2.i256, v5.@e) -> i256 {
+    block0:
+        return v2;
+}
+"
+
+#guard accepts (assertPre) assertPost && oldRefuses (assertPre) assertPost
+-- an assert the output keeps
+#guard accepts (assertPre) "
+func private %main(v2.i256, v5.@e) -> i256 {
+    block0:
+        v3.@e = enum.make @e #a v2;
+        enum.assert_variant v3 #a;
+        return v2;
+}
+"
+-- an assert of another variant (`ub` in the input), an assert of a parameter declared at the enum
+#guard accepts (assertPre "#b") assertPost
+#guard accepts (assertPre (src := "v5")) assertPost
+-- an assert of a value that is no enum: `assertPre` with the assert reading `v2`, declared at `i256` (the parser refuses such an
+-- assert, so the function is built here)
+def assertNoEnum : HFunc :=
+  let f := (readMod types assertPre).2.2
+  { f with blocks := f.blocks.map fun b => { b with body := b.body.map fun s => match s.inst with
+      | .enumAssertVariant _ V => ⟨[], .enumAssertVariant (.var 2) V⟩
+      | _ => s } }
+
+#guard let (s, g, _) := readMod types assertPre
+  let f₂ := (readFn types assertPost).2
+  !checkFunc s g assertNoEnum f₂ && (whyFunc s g assertNoEnum f₂).any (has · "enum.assert_variant the output lacks") &&
+    assertNoEnum.blocks.any fun b => b.body.any fun s => s.inst == .enumAssertVariant (.var 2) 0
 
 end Fe.Sonatina.Stage3.Place.AggComb.Tests
