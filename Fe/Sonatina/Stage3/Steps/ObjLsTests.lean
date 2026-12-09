@@ -11,7 +11,8 @@ loads hop 2 forwards, so a refusal is pinned to the fact that is missing.
 Accepted: a field of an `obj.alloc` stored and loaded back, in its block and in a later block; past a store to the other field, to
 another root, past a statement that writes no memory; after a store of the same field, the new value; after a store of the whole
 object, the field read off the value stored (the planner's `extract_value`, folded into the operand of the `agg.make`, or the
-output's own `extract_value`), a field of a field too; an `obj.index` at an immediate in bounds; the dead stores and the root removed.
+output's own `extract_value`), a field of a field too; an `obj.index` at an immediate in bounds; after a loop whose body stores the
+field, the value of the header's load; the dead stores and the root removed.
 
 Rejected, one per condition: a call, a store through a parameter, a store of an enum (`objStoreV`), an `obj.materialize.stack`, a
 store through a variable index, in the block or on one side of a diamond; a parameter as the root of the store and the load; an
@@ -213,6 +214,36 @@ def diaA : String := dia "v4.i256 = add v0 1.i256;" true
 #guard !hk diaA [(2, [fact 1 32 (.var 4)])]
 -- a side with a call does not give it
 #guard !hk (dia "call %h v8;" true) [(1, [fact 1 32 (.var 0)]), (2, [fact 1 32 (.var 0)])]
+
+/-- A loop whose body stores the field: once the entry's claim is gone, the header's load makes the fact, and the load after the
+    loop reads it (the planner's claims are found again from the predecessors' ends, not only deleted). -/
+def regainPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.objref<@p> = obj.alloc @p;
+        v2.objref<i256> = obj.proj v1 1.i256;
+        obj.store v2 v0;
+        jump block1;
+
+    block1:
+        v3.i256 = obj.load v2;
+        v4.i1 = lt v3 10.i256;
+        br v4 block2 block3;
+
+    block2:
+        v5.i256 = add v3 1.i256;
+        obj.store v2 v5;
+        jump block1;
+
+    block3:
+        v6.i256 = obj.load v2;
+        call %g v1;
+        return v6;
+}
+"
+#guard hk regainPre (hkOf regainPre)
+#guard (hkOf regainPre).lookup 3 == some [fact 1 32 (.var 3)]
+#guard accepts regainPre (regainPre.replace "        v6.i256 = obj.load v2;\n" "" |>.replace "return v6;" "return v3;")
 
 /-! ## The other conditions of the check -/
 
