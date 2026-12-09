@@ -946,11 +946,14 @@ theorem makeSpec_not_call {s : HStmt} {g : String} {as : List Operand} (hsi : s.
   obtain ⟨_, _, _, _, rfl⟩ := AggAlias.makeSupp_inv h
   cases hsi
 
-/-- The definitions of the `zext`s, the `sext`s and the makes, the declared types and the integers of the class along a run: the
-    client of the aliases of `WfAX`.  None of the three specs reads the state, so the definition facts hold at every state. -/
+/-- The definitions of the `zext`s, the `sext`s and the makes, the declared types, the integers of the class and the point
+    invariant (the operands of a statement evaluate to values of their declared types, which a cast of the class reads) along a
+    run: the client of the aliases of `WfAX`.  None of the three specs reads the state, so the definition facts hold at every
+    state. -/
 def clientX (hP : hPre f = true) (hW : WfAX f L) : AliasGen.Client f L c I where
   P b k e := (∀ st, DefPoint (zextSpec c f) f b k e st) ∧ (∀ st, DefPoint (sextSpec c f) f b k e st) ∧
-    (∀ st, DefPoint (AggAlias.makeSpec c) f b k e st) ∧ EnvFits c.structs f e ∧ StoFwd.IntEnv (intCls f) e
+    (∀ st, DefPoint (AggAlias.makeSpec c) f b k e st) ∧ EnvFits c.structs f e ∧ StoFwd.IntEnv (intCls f) e ∧
+    PointInv f c.structs b k e
   stepOk hb hr hs _ hd hst hbv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
       let ⟨w, hw, hv⟩ := (zextSpec c f).run hsupp hd.2.2.2.1 hst; ⟨w, hw, hv⟩,
@@ -960,17 +963,19 @@ def clientX (hP : hPre f = true) (hW : WfAX f L) : AliasGen.Client f L c I where
       let ⟨w, hw, hv⟩ := (AggAlias.makeSpec c).run hsupp trivial hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2.1 hbv,
-      StoFwd.intEnv_step (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd.2.2.2.2 hst hbv⟩
+      StoFwd.intEnv_step (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd.2.2.2.2.1
+        (stmt_uses hP hb hr hs hd.2.2.2.2.2) hst hbv, point_succ hP hb hs hd.2.2.2.2.2 hbv⟩
   stepCall hb hr hs _ hd hsi hbv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (zextSpec_not_call hsi hsupp).elim,
       fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.1 _) hbv fun hsupp => (sextSpec_not_call hsi hsupp).elim,
       fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.2.1 _) hbv fun hsupp => (makeSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2.1 hbv,
-      StoFwd.intEnv_call (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hd.2.2.2.2 hbv⟩
+      StoFwd.intEnv_call (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hd.2.2.2.2.1 hbv,
+      point_succ hP hb hs hd.2.2.2.2.2 hbv⟩
   hidStep hb hr hs hα hd hst hbv :=
     completes_of_idx hP hW.locatedMix hb hr hs hbv
-      (hidX hP hW hb hr hs hα (hd.1 _) (hd.2.1 _) (hd.2.2.1 _) hd.2.2.2.1 hd.2.2.2.2 hst)
+      (hidX hP hW hb hr hs hα (hd.1 _) (hd.2.1 _) (hd.2.2.1 _) hd.2.2.2.1 hd.2.2.2.2.1 hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedMix hb hr hs hbv
     fun _ _ hl _ hj => (hid_callX hP hW hb hs hsi hl (mem_of_idx hj)).elim
   Pb e prev _ := (∀ st, DefBlk (zextSpec c f) f e st prev) ∧ (∀ st, DefBlk (sextSpec c f) f e st prev) ∧
@@ -980,9 +985,10 @@ def clientX (hP : hPre f = true) (hW : WfAX f L) : AliasGen.Client f L c I where
       fun _ => DefFacts.defPoint_zero hP hb hi (hpb.2.1 _) he,
       fun _ => DefFacts.defPoint_zero hP hb hi (hpb.2.2.1 _) he,
       EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2.2.2.1 (by rw [← enter_eq c I]; exact he),
-      StoFwd.intEnv_enter (intOk_intCls f) (List.mem_of_find?_eq_some hb) he hpb.2.2.2.2⟩
+      StoFwd.intEnv_enter (intOk_intCls f) (List.mem_of_find?_eq_some hb) he hpb.2.2.2.2,
+      point_zero hP hi hb (by rw [← enter_eq c I]; exact he)⟩
   edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), fun _ => DefFacts.defPoint_edge hb (hd.2.1 _),
-    fun _ => DefFacts.defPoint_edge hb (hd.2.2.1 _), hd.2.2.2⟩
+    fun _ => DefFacts.defPoint_edge hb (hd.2.2.1 _), hd.2.2.2.1, hd.2.2.2.2.1⟩
   init _ hbv := ⟨(fun _ _ hp => by cases hp), (fun _ _ hp => by cases hp), (fun _ _ hp => by cases hp),
     EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv, StoFwd.intEnv_init (intOk_intCls f) hbv⟩
 
