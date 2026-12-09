@@ -1,10 +1,14 @@
 import Fe.Sonatina.Stage3.Steps.LsCover
+import Fe.Sonatina.Stage3.Steps.LsFacts
 
 /-!
 # Overwritten `memzero`s and `mstore`s: the proof (`load_store`, hop E1)
 
-`covSim`: an output that `covOk` accepts refines its input, for any calls.  The output's run comes from `FuncSim.refl`, and the
-input runs each of its blocks (`execBlocks_cov`): the same statements, but for the removed ones.  The input runs a removed one
+`covSim`: an output that `covOk` accepts refines its input, at `Rel.eqSubV` (`FuncSimV`: the calls keep pointers valid).  The
+output's run comes from `FuncSim.refl`, and the input runs each of its blocks (`execBlocks_cov`): the same statements, but for
+the removed ones.  The input's run keeps `LsFacts.PointFacts` (`facts_step`, `facts_call`, `body_facts`,
+`oneBlock_facts`): an `evm_mcopy` of a window reads another root's block than its destination's (`mcopy_blocks`, from
+`LsAvail.norm_sound` and `LsAvail.RootInv`), where the two runs agree.  The input runs a removed one
 to `ub`, or to a state that differs from the output's only in the bytes it wrote (`drop_run`; `Agree`, `PendP`).  The statements
 of the window after it (`step`) run in both, the same instruction from the same environment: a binary operation, a cast, an
 `mstore` and a `memzero` depend on the state only through the address words and the blocks' sizes (`winStep`), and write the
@@ -14,7 +18,10 @@ states are equal (`Agree.eq`).
 
 namespace Fe.Sonatina.Stage3.Place.LsCover
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
+open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH Fe.Sonatina.Cfg.MemAvail
+open Fe.Sonatina.Steps (DomAt)
+open Fe.Sonatina.Stage3.Place.LsAvail Fe.Sonatina.Stage3.Place.LsFacts
+open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint DefBlk)
 
 /-! ## Pending bytes -/
 
@@ -242,7 +249,8 @@ def WRes.run (st : H.State) : WRes → H.IRes
   | .ub => .ub
   | .stuck m => .stuck m
 
-/-- `H.stepInst` of a binary operation, a cast, an `mstore` and a `memzero`, apart from the state they write. -/
+/-- `H.stepInst` of a binary operation, a cast, an `mstore`, a `memzero` and an `evm_mcopy`, apart from the state they write
+    (an `evm_mcopy` reads the cells of its source in the state it is given). -/
 def winStep (c : H.Ctx) (env : HEnv) (st : H.State) : HInst → WRes
   | .base i =>
     let op (o : Operand) (k : H.Val → WRes) : WRes := match H.evalOp env o with
@@ -271,10 +279,22 @@ def winStep (c : H.Ctx) (env : HEnv) (st : H.State) : HInst → WRes
     | .memzero d l => op d fun x => op l fun n => match st.range x (w n) with
       | some r => .ok [] r ((⟨Array.replicate (w n) 0⟩ : ByteArray).toList.map .byte)
       | none => .ub
+    | .evm .mcopy args => match args.mapM (H.evalOp env) with
+      | some vs =>
+        if vs.all H.Val.isScalar then match vs with
+          | [x, y, l] => match st.range x (w l) with
+            | some rd => match st.range y (w l) with
+              | some rs => .ok [] rd ((st.cells rs (w l)).map H.MByte.init)
+              | none => .ub
+            | none => .ub
+          | _ => .stuck "an EVM operation with the wrong number of operands"
+        else .stuck "an aggregate operand of a scalar instruction"
+      | none => .stuck "an operand with no value"
     | _ => .stuck ""
   | _ => .stuck ""
 
-theorem stepInst_win {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} {i : HInst} (hw : winInst i = true) :
+theorem stepInst_win {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f : HFunc} {T : Track} {env : HEnv}
+    {st : H.State} {i : HInst} (hw : winInst structs f T i = true) :
     H.stepInst c I env st i = (winStep c env st i).run st := by
   cases i
   case base i =>
@@ -331,10 +351,85 @@ theorem stepInst_win {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : H.State} 
       cases n.isScalar
       · rfl
       cases st.range x (st.word n) <;> rfl
+    case evm eop args =>
+      obtain rfl : eop = .mcopy := by cases eop <;> first | rfl | simp [winInst] at hw
+      simp only [H.stepInst, winStep]
+      cases args.mapM (H.evalOp env) with
+      | none => rfl
+      | some vs =>
+        dsimp only
+        split
+        · match vs with
+          | [x, y, l] =>
+            simp only [H.evmH, EvmOp.arity, EvmOp.memFree, List.length_cons, List.length_nil, Option.map_some,
+              bne_self_eq_false, Bool.false_eq_true, ite_false]
+            cases st.range x (st.word l) with
+            | none => rfl
+            | some rd => cases st.range y (st.word l) <;> rfl
+          | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [H.evmH, EvmOp.arity, WRes.run]
+        · rfl
     all_goals simp [winInst] at hw
   all_goals simp [winInst] at hw
 
-theorem winStep_congr {P : Nat → Nat → Prop} {σs σo : H.State} (hA : Agree P σs σo) (c : H.Ctx) (env : HEnv) (i : HInst) :
+theorem mapM_three {α β : Type} {g : α → Option β} {a b d : α} {x y z : β} (h : [a, b, d].mapM g = some [x, y, z]) :
+    g a = some x ∧ g b = some y ∧ g d = some z := by
+  cases ha : g a <;> cases hb : g b <;> cases hd : g d <;> simp_all [List.mapM_cons]
+
+/-- The cells of a range of `n` bytes are `n`. -/
+theorem range_cells_length {st : H.State} {y : H.Val} {n : Nat} {rs : H.Range} (h : st.range y n = some rs) :
+    (st.cells rs n).length = n := by
+  unfold State.range at h
+  by_cases hn : n = 0
+  · simp only [hn, ite_true, Option.some.injEq] at h
+    subst h
+    simp [State.cells, hn]
+  · simp only [hn, ite_false] at h
+    cases y with
+    | ptr b o =>
+      cases hblk : st.blocks[b]? with
+      | none => simp [hblk] at h
+      | some blk =>
+        simp only [hblk] at h
+        split at h
+        · cases h
+          simp [State.cells, State.cellsAt, hblk]
+        · cases h
+    | _ => simp at h
+
+/-- A range at a block is the pointer's. -/
+theorem range_at {st : H.State} {y : H.Val} {n bq oq : Nat} (h : st.range y n = some (.at bq oq)) : y = .ptr bq oq := by
+  unfold State.range at h
+  split at h
+  · simp at h
+  · cases y with
+    | ptr b o =>
+      simp only at h
+      split at h
+      · split at h
+        · simp only [Option.some.injEq, H.Range.at.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          rfl
+        · cases h
+      · cases h
+    | _ => simp at h
+
+/-- States equal but in some cells of other blocks have the same cells in block `b`. -/
+theorem Agree.cellsAt {P : Nat → Nat → Prop} {σs σo : H.State} (h : Agree P σs σo) {b : Nat} (hb : ∀ i, ¬ P b i)
+    (o n : Nat) : σs.cellsAt b o n = σo.cellsAt b o n := by
+  have hm := h.blk b
+  simp only [blkMeta] at hm
+  unfold State.cellsAt
+  cases hs : σs.blocks[b]? <;> cases ho : σo.blocks[b]? <;> simp only [hs, ho, Option.map_none, Option.map_some,
+    reduceCtorEq] at hm ⊢
+  refine List.map_congr_left fun i _ => ?_
+  have hc := h.cell b (o + i) (hb _)
+  simpa [State.cell, hs, ho] using hc
+
+/-- A window's instruction does the same in two states equal but in some cells, given that an `evm_mcopy`'s source has the
+    same cells in both. -/
+theorem winStep_congr {P : Nat → Nat → Prop} {σs σo : H.State} (hA : Agree P σs σo) (c : H.Ctx) (env : HEnv) (i : HInst)
+    (hcp : ∀ args vs x y l rs, i = .base (.evm .mcopy args) → args.mapM (H.evalOp env) = some vs → vs = [x, y, l] →
+      σo.range y (σo.word l) = some rs → σs.cells rs (σo.word l) = σo.cells rs (σo.word l)) :
     winStep c env σs i = winStep c env σo i := by
   have hw := hA.word
   have hr := hA.range
@@ -344,7 +439,35 @@ theorem winStep_congr {P : Nat → Nat → Prop} {σs σo : H.State} (hA : Agree
   have hc : ∀ op x ty, H.castVal σs op x ty = H.castVal σo op x ty := by
     intro op x ty
     simp only [H.castVal, hw]
-  cases i <;> simp only [winStep, hw, hr, hb, hc]
+  cases i
+  case base i =>
+    cases i
+    case evm eop args =>
+      cases eop
+      case mcopy =>
+        simp only [winStep, hw, hr]
+        cases hv : args.mapM (H.evalOp env) with
+        | none => rfl
+        | some vs =>
+          dsimp only
+          split
+          · match vs, hv with
+            | [x, y, l], hv =>
+              dsimp only
+              cases σo.range x (σo.word l) with
+              | none => rfl
+              | some rd =>
+                dsimp only
+                cases hrs : σo.range y (σo.word l) with
+                | none => rfl
+                | some rs =>
+                  dsimp only
+                  rw [hcp args _ x y l rs rfl hv rfl hrs]
+            | [], _ | [_], _ | [_, _], _ | _ :: _ :: _ :: _ :: _, _ => rfl
+          · rfl
+      all_goals rfl
+    all_goals simp only [winStep, hw, hr, hb, hc]
+  all_goals rfl
 
 theorem range_ptr' {st : H.State} {b o n : Nat} {r : H.Range} (h : st.range (.ptr b o) n = some r) :
     (n = 0 ∧ r = .empty) ∨ (r = .at b o ∧ o + n < 2 ^ 256) := by
@@ -402,6 +525,47 @@ theorem winStep_memzero_at {c : H.Ctx} {env : HEnv} {st : H.State} {p : Operand}
     · exact .inr ⟨rfl, rfl⟩
     · exact .inl rfl
 
+/-- What an `evm_mcopy` of a window does: its values and its write. -/
+theorem winStep_mcopy {c : H.Ctx} {env : HEnv} {st : H.State} {args : List Operand} {vs : List H.Val} {r : H.Range}
+    {cs : List H.MByte} (h : winStep c env st (.base (.evm .mcopy args)) = .ok vs r cs) :
+    ∃ x y l rs, args.mapM (H.evalOp env) = some [x, y, l] ∧ st.range x (st.word l) = some r ∧
+      st.range y (st.word l) = some rs ∧ vs = [] ∧ cs = (st.cells rs (st.word l)).map H.MByte.init := by
+  unfold winStep at h
+  dsimp only at h
+  split at h
+  · rename_i vs' hv
+    split at h
+    · split at h
+      · rename_i x y l _
+        split at h
+        · rename_i rd hrd
+          split at h
+          · rename_i rs hrs
+            simp only [WRes.ok.injEq] at h
+            obtain ⟨rfl, rfl, rfl⟩ := h
+            exact ⟨x, y, l, rs, hv, hrd, hrs, rfl, rfl⟩
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+theorem winStep_mcopy_at {c : H.Ctx} {env : HEnv} {st : H.State} {p q : Operand} {bits m b o' : Nat}
+    {vs : List H.Val} {r : H.Range} {cs : List H.MByte} (hp : H.evalOp env p = some (.ptr b o'))
+    (h : winStep c env st (.base (.evm .mcopy [p, q, .imm bits m])) = .ok vs r cs) :
+    cs.length = m ∧ (r = .at b o' ∨ (r = .empty ∧ m = 0)) := by
+  obtain ⟨x, y, l, rs, hv, hrd, hrs, -, rfl⟩ := winStep_mcopy h
+  obtain ⟨hx, -, hl⟩ := mapM_three hv
+  rw [hp] at hx
+  cases hx
+  cases hl
+  have w1 : st.word (.int bits m) = m := rfl
+  rw [w1] at hrd hrs
+  refine ⟨by rw [List.length_map, w1, range_cells_length hrs], ?_⟩
+  rcases range_ptr' hrd with ⟨rfl, rfl⟩ | ⟨rfl, -⟩
+  · exact .inr ⟨rfl, rfl⟩
+  · exact .inl rfl
+
 /-- A write the window credits is at the known offset, of the count it credits. -/
 theorem written_at {c : H.Ctx} {b o d m : Nat} {T : Track} {env : HEnv} {st : H.State} {s : HStmt}
     {vs : List H.Val} {r : H.Range} {cs : List H.MByte} (hT : TrackInv b o T env) (hwr : written T s = some (d, m))
@@ -425,6 +589,12 @@ theorem written_at {c : H.Ctx} {b o d m : Nat} {T : Track} {env : HEnv} {st : H.
     simp only [Prod.mk.injEq] at hdm
     obtain ⟨rfl, rfl⟩ := hdm
     exact winStep_memzero_at (offOf_eval hT hd') hs
+  · rename_i p q bits m' hi
+    rw [hi] at hs
+    obtain ⟨d', hd', hdm⟩ := Option.map_eq_some_iff.mp hwr
+    simp only [Prod.mk.injEq] at hdm
+    obtain ⟨rfl, rfl⟩ := hdm
+    exact winStep_mcopy_at (offOf_eval hT hd') hs
   · cases hwr
 
 theorem castVal_keep {op : CastOp} {ty : Ty} (h : keepsPtr op ty = true) (st : H.State) (b o : Nat) :
@@ -496,8 +666,9 @@ theorem track_succ {c : H.Ctx} {b o : Nat} {T : Track} {env env₂ : HEnv} {s : 
     · exact hkeep p hp
   · exact hkeep
 
-theorem hstep_inst {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {σ : H.State} {s : HStmt}
-    {R : SRes H.Val H.State H.Outcome} (hw : winInst s.inst = true) (h : HStep c I env σ s R) :
+theorem hstep_inst {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f : HFunc} {T : Track} {env : HEnv}
+    {σ : H.State} {s : HStmt} {R : SRes H.Val H.State H.Outcome} (hw : winInst structs f T s.inst = true)
+    (h : HStep c I env σ s R) :
     (∃ vs σ', R = .ok vs σ' ∧ H.stepInst c I env σ s.inst = .ok vs σ') ∨
     (∃ ex, R = .halt (.ends (.error ex)) ∧ H.stepInst c I env σ s.inst = .exit ex) ∨
     (R = .halt .ub ∧ H.stepInst c I env σ s.inst = .ub) := by
@@ -511,21 +682,42 @@ theorem hstep_inst {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {σ : H.State} {s
   | exhausted hs => rw [hs] at hw; simp [winInst] at hw
 
 /-- A statement of a window, run by the output, is run by the input: the same `ub`, or the same values, the window's invariant
-    holding after it. -/
-theorem win_next {c : H.Ctx} {I : ExecutionEnv} {T : Track} {U : Pend} {w' : Option (Track × Pend)} {s : HStmt}
-    {env : HEnv} {σs σo : H.State} (hst : step T U s = some w') (hW : WinInv (some (T, U)) env σs σo)
+    holding after it.  Given that an `evm_mcopy`'s destination and source point into two blocks. -/
+theorem win_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Track} {U : Pend} {w' : Option (Track × Pend)} {s : HStmt}
+    {env : HEnv} {σs σo : H.State} (hst : step c.structs f T U s = some w') (hW : WinInv (some (T, U)) env σs σo)
+    (hsrc : ∀ d q l, s.inst = .base (.evm .mcopy [d, q, l]) → ∀ bd od bq oq, H.evalOp env d = some (.ptr bd od) →
+      H.evalOp env q = some (.ptr bq oq) → bd ≠ bq)
     {R : SRes H.Val H.State H.Outcome} (h : HStep c I env σo s R) :
     (∃ x, R = .halt x ∧ HStep c I env σs s (.halt x)) ∨
     ∃ vs σo' σs', R = .ok vs σo' ∧ HStep c I env σs s (.ok vs σs') ∧
       ∀ env₂, H.bindVals c.structs env s.dsts vs = some env₂ → WinInv w' env₂ σs' σo' := by
-  have hwin : winInst s.inst = true := by
+  have hwin : winInst c.structs f T s.inst = true := by
     unfold step at hst
     split at hst <;> simp_all
   have hw' : w' = if (pendAfter T U s).isEmpty then none else some (trackStep T s, pendAfter T U s) := by
     simp only [step, hwin, ite_true, Option.some.injEq] at hst
     exact hst.symm
   obtain ⟨b, o, n, hA, hn, hon, hT⟩ := hW
-  have hcong := winStep_congr hA c env s.inst
+  -- an `evm_mcopy` reads a block of the source, another than the destination's, which the window knows: the same cells
+  have hcp : ∀ args vs x y l rs, s.inst = .base (.evm .mcopy args) → args.mapM (H.evalOp env) = some vs → vs = [x, y, l] →
+      σo.range y (σo.word l) = some rs → σs.cells rs (σo.word l) = σo.cells rs (σo.word l) := by
+    intro args vs x y l rs hi hv hvs hrs
+    subst hvs
+    rw [hi] at hwin
+    match args, hv, hwin with
+    | [d, q, .imm bits m], hv, hwin =>
+      simp only [winInst, Bool.and_eq_true] at hwin
+      obtain ⟨dd, hdd⟩ := Option.isSome_iff_exists.mp hwin.1
+      obtain ⟨-, hy, -⟩ := mapM_three hv
+      cases rs with
+      | empty => rfl
+      | «at» bq oq =>
+        obtain rfl := range_at hrs
+        have hne := hsrc d q _ hi b _ bq oq (offOf_eval hT hdd) hy
+        exact hA.cellsAt (fun i hp => hne hp.1.symm) oq _
+    | [], _, hwin | [_], _, hwin | [_, _], _, hwin | _ :: _ :: _ :: _ :: _, _, hwin => simp [winInst] at hwin
+    | [_, _, .var _], _, hwin => simp [winInst] at hwin
+  have hcong := winStep_congr hA c env s.inst hcp
   rcases hstep_inst hwin h with ⟨vs, σo', rfl, hok⟩ | ⟨ex, rfl, hex⟩ | ⟨rfl, hub⟩
   · rw [stepInst_win hwin] at hok
     cases hWs : winStep c env σo s.inst with
@@ -663,6 +855,122 @@ theorem drop_run {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : N
           exact hval'
       all_goals simp [State.range, hn] at hr
 
+/-! ## What the input's run keeps -/
+
+section facts
+
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv}
+  {st st' : H.State}
+
+/-- A statement that goes on keeps the facts of the run, from the point before it to the point after it. -/
+theorem facts_step (hP : hPre f = true) (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) (hK : PointFacts c f b k e st) {vals : List H.Val} (hst : HStep c I e st s (.ok vals st'))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) : PointFacts c f b (k + 1) e₁ st' := by
+  have hext := HStep.ext hst
+  obtain ⟨hv, hm₁⟩ := HStep.valid hst hK.ev hK.mv
+  have hdp := DefFacts.defPoint_succ (st := st) hP hb hr hs hK.dp hbv (fun hsupp => (addrSpec c).run hsupp trivial hst)
+  refine ⟨point_succ hP hb hs hK.pi hbv, hdp, ?_, bindVals_valid (hK.ev.mono hext.size_le) hv hbv, hm₁⟩
+  by_cases hroot : isRoot s = true
+  · exact rootInv_root hroot hK.ri hK.ev hext hst hbv
+  · exact rootInv_nonroot hP hb hs (by simpa using hroot) hK.ri hext hbv
+
+/-- A call answered by a call relation that keeps pointers valid keeps the facts of the run. -/
+theorem facts_call {C : CallRel (HLang c I)} (hC : CallValid C) (hP : hPre f = true) (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) (hK : PointFacts c f b k e st) {g : String}
+    {as : List Operand} {vs rs : List H.Val} (hsi : s.inst = .base (.call g as)) (ha : as.mapM (H.evalOp e) = some vs)
+    (hc : C g vs st (.ret rs st')) (hbv : H.bindVals c.structs e s.dsts rs = some e₁) : PointFacts c f b (k + 1) e₁ st' := by
+  obtain ⟨hext, hrs, hm₁, -⟩ := hC g vs st rs st' hc (mapM_evalOp_valid hK.ev ha) hK.mv
+  have hdp := DefFacts.defPoint_succ (st := st) hP hb hr hs hK.dp hbv
+    (fun hsupp => by simp [addrSpec, addrStep, hsi] at hsupp)
+  exact ⟨point_succ hP hb hs hK.pi hbv, hdp,
+    rootInv_nonroot hP hb hs (by simp [isRoot, hsi]) hK.ri hext hbv, bindVals_valid (hK.ev.mono hext.size_le) hrs hbv, hm₁⟩
+
+/-- An `evm_mcopy` a window holds: its destination and its source read back to two roots, which hold two blocks. -/
+theorem mcopy_blocks (hP : hPre f = true) (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) (hK : PointFacts c f b k e st) {T : Track} (hw : winInst c.structs f T s.inst = true) :
+    ∀ d q l, s.inst = .base (.evm .mcopy [d, q, l]) → ∀ bd od bq oq, H.evalOp e d = some (.ptr bd od) →
+      H.evalOp e q = some (.ptr bq oq) → bd ≠ bq := by
+  intro d q l hi bd od bq oq hd hq
+  have hdom : ∀ x, (.var x = d ∨ .var x = q) → DomAt f.skel f.dom b k x := fun x hx =>
+    ops_dom hP hb hr hs (.var x) (by rw [hi]; rcases hx with rfl | rfl <;> simp [HInst.ops, Inst.args]) x rfl
+  rw [hi] at hw
+  have hok : srcOk c.structs f d q = true := by
+    cases l with
+    | imm _ _ => simp only [winInst, Bool.and_eq_true] at hw; exact hw.2
+    | var _ => simp [winInst] at hw
+  match d, q, hok with
+  | .var xd, .var xq, hok =>
+    simp only [srcOk] at hok
+    split at hok
+    · rename_i rd od' rq oq' hnd hnq
+      have hne : rd ≠ rq := by simpa using hok
+      obtain ⟨bd', -, hrvd, hrd, hxd, -, -⟩ :=
+        norm_sound hP hb hr hK.dp hK.pi hK.ri normFuel xd rd od' hnd (hdom xd (.inl rfl))
+      obtain ⟨bq', -, hrvq, hrq, hxq, -, -⟩ :=
+        norm_sound hP hb hr hK.dp hK.pi hK.ri normFuel xq rq oq' hnq (hdom xq (.inr rfl))
+      have h1 : bd = bd' := by
+        simp only [H.evalOp, hxd, Option.some.injEq, H.Val.ptr.injEq] at hd
+        exact hd.1.symm
+      have h2 : bq = bq' := by
+        simp only [H.evalOp, hxq, Option.some.injEq, H.Val.ptr.injEq] at hq
+        exact hq.1.symm
+      subst h1 h2
+      exact hK.ri.2 rd rq bd bq 0 0 hrvd hrvq hne hrd hrq
+    · cases hok
+  | .var _, .imm _ _, hok => simp [srcOk] at hok
+  | .imm _ _, _, hok => simp [srcOk] at hok
+
+/-- What the input's run keeps on entering a block from `prev`: the roots, the address statements above, and a valid
+    environment and memory. -/
+structure BlkFacts (c : H.Ctx) (f : HFunc) (e : HEnv) (st : H.State) (prev : Option Nat) : Prop where
+  ri : RootInv f e st
+  dp : DefBlk (addrSpec c) f e st prev
+  ev : EnvValid st.blocks.size e
+  mv : MemValid st
+
+theorem pointFacts_zero (hP : hPre f = true) {prev : Option Nat} (hb : f.block? b = some blk)
+    (hi : BlockInv f c.structs e prev b) (hF : BlkFacts c f e st prev) (he : (HLang c I).enter e prev blk = some e₁) :
+    PointFacts c f b 0 e₁ st := by
+  have he' : H.enter c.structs e prev blk = some e₁ := by rw [enter_eq c I]; exact he
+  exact ⟨point_zero hP hi hb he, DefFacts.defPoint_zero hP hb hi hF.dp he', rootInv_enter hP hb hF.ri he',
+    enter_valid hF.ev he', hF.mv⟩
+
+/-- The input's run of the rest `l` of a block, from the point before statement `k`, keeps the facts to its end. -/
+theorem body_facts {C : CallRel (HLang c I)} (hC : CallValid C) (hP : hPre f = true) (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) :
+    ∀ (l : List HStmt) {k : Nat} {e e' : (HLang c I).Env} {st st' : (HLang c I).St}, blk.body.drop k = l →
+      ExecBodyO (HLang c I) C e l st (.cont e' st') → PointFacts c f b k e st → PointFacts c f b (k + l.length) e' st'
+  | [], k, e, e', st, st', _, h, hK => by
+    cases h
+    simpa using hK
+  | s :: ss, k, e, e', st, st', hk, h, hK => by
+    have hs : blk.body[k]? = some s := by
+      have := congrArg (·[0]?) hk
+      simpa [List.getElem?_drop] using this
+    have hk' : blk.body.drop (k + 1) = ss := by
+      have := congrArg (List.drop 1) hk
+      rw [List.drop_drop] at this
+      simpa [Nat.add_comm] using this
+    have hlen : k + (s :: ss).length = k + 1 + ss.length := by simp only [List.length_cons]; omega
+    rw [hlen]
+    cases h with
+    | step hst hbv hrest => exact body_facts hC hP hb hr ss hk' hrest (facts_step hP hb hr hs hK hst hbv)
+    | call hcs ha hc hbv hrest =>
+      exact body_facts hC hP hb hr ss hk' hrest (facts_call hC hP hb hr hs hK (hSyn_call.mp hcs) ha hc hbv)
+
+/-- One block of the input's run, to the next block state, keeps the facts on entering it. -/
+theorem oneBlock_facts {C : CallRel (HLang c I)} (hC : CallValid C) (hP : hPre f = true) {s t : (HLang c I).BState}
+    (hbi : BlockInv f c.structs s.1 s.2.1 s.2.2.1) (hF : BlkFacts c f s.1 s.2.2.2 s.2.1)
+    (h : OneBlock (HLang c I) C f s (.next t)) : BlkFacts c f t.1 t.2.2.2 t.2.1 := by
+  cases h with
+  | goto hb he hbody ht =>
+    obtain ⟨-, rfl⟩ := hTRes_goto ht
+    have hK := body_facts hC hP hb hbi.reach _ (k := 0) rfl hbody (pointFacts_zero hP hb hbi hF he)
+    rw [Nat.zero_add] at hK
+    exact ⟨hK.ri, DefFacts.defPoint_edge hb hK.dp, hK.ev, hK.mv⟩
+
+end facts
+
 /-! ## A block's statements -/
 
 section body
@@ -670,21 +978,21 @@ section body
 variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
 
 /-- The input runs the statements `inp` of its block from the place `k` as the output runs `out`: or it halts `ub`. -/
-theorem body_cov {f : HFunc} (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
+theorem body_cov {f : HFunc} (hP : hPre f = true) (hC : CallValid C) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
     (hr : (f.dom.reach.find? b).isSome = true) :
-    ∀ (inp : List HStmt) (w : Option (Track × Pend)) (out : List HStmt), go f.decls w inp out = true →
+    ∀ (inp : List HStmt) (w : Option (Track × Pend)) (out : List HStmt), go c.structs f w inp out = true →
     ∀ {k : Nat}, bb.body.drop k = inp → ∀ {env : (HLang c I).Env} {σs σo : (HLang c I).St} {bo : (HLang c I).BO},
-    PointInv f c.structs b k env → WinInv w env σs σo → ExecBodyO (HLang c I) C env out σo bo →
+    PointFacts c f b k env σs → WinInv w env σs σo → ExecBodyO (HLang c I) C env out σo bo →
     (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBodyO (HLang c I) C env inp σs (.halt x)) ∨
       ExecBodyO (HLang c I) C env inp σs bo
-  | [], w, out, hg, k, hk, env, σs, σo, bo, hpi, hW, h => by
+  | [], w, out, hg, k, hk, env, σs, σo, bo, hK, hW, h => by
     simp only [go, Bool.and_eq_true, Option.isNone_iff_eq_none, List.isEmpty_iff] at hg
     obtain ⟨rfl, rfl⟩ := hg
     have hW' : σs = σo := hW
     subst hW'
     cases h
     exact .inr .nil
-  | s :: ss, w, out, hg, k, hk, env, σs, σo, bo, hpi, hW, h => by
+  | s :: ss, w, out, hg, k, hk, env, σs, σo, bo, hK, hW, h => by
     have hs : bb.body[k]? = some s := by
       have := congrArg (·[0]?) hk
       simpa [List.getElem?_drop] using this
@@ -709,12 +1017,13 @@ theorem body_cov {f : HFunc} (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb :
         subst hW'
         cases h with
         | step hst hbv hrest =>
-          rcases body_cov hP hbb hr ss none ts hg hk' (point_succ hP hbb hs hpi hbv) rfl hrest with ⟨x, hx, h'⟩ | h'
+          rcases body_cov hP hC hbb hr ss none ts hg hk' (facts_step hP hbb hr hs hK hst hbv) rfl hrest with ⟨x, hx, h'⟩ | h'
           · exact .inl ⟨x, hx, .step hst hbv h'⟩
           · exact .inr (.step hst hbv h')
         | halt hst => exact .inr (.halt hst)
         | call hcs ha hc hbv hrest =>
-          rcases body_cov hP hbb hr ss none ts hg hk' (point_succ hP hbb hs hpi hbv) rfl hrest with ⟨x, hx, h'⟩ | h'
+          rcases body_cov hP hC hbb hr ss none ts hg hk' (facts_call hC hP hbb hr hs hK (hSyn_call.mp hcs) ha hc hbv) rfl
+            hrest with ⟨x, hx, h'⟩ | h'
           · exact .inl ⟨x, hx, .call hcs ha hc hbv h'⟩
           · exact .inr (.call hcs ha hc hbv h')
         | callHalt hcs ha hc => exact .inr (.callHalt hcs ha hc)
@@ -723,7 +1032,7 @@ theorem body_cov {f : HFunc} (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb :
         dsimp only at hg
         split at hg
         · rename_i w' hst
-          have hwin : winInst s.inst = true := by
+          have hwin : winInst c.structs f T s.inst = true := by
             unfold step at hst
             split at hst <;> simp_all
           have hnc : ∀ {g as}, hSyn.call? s = some (g, as) → False := fun hcs => by
@@ -731,15 +1040,17 @@ theorem body_cov {f : HFunc} (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb :
             simp [winInst] at hwin
           cases h with
           | step hst' hbv hrest =>
-            rcases win_next hst hW hst' with ⟨x, hx, -⟩ | ⟨vs, σo', σs', hR, hsrc, hW'⟩
+            rcases win_next hst hW (mcopy_blocks hP hbb hr hs hK hwin) hst' with
+              ⟨x, hx, -⟩ | ⟨vs, σo', σs', hR, hsrc, hW'⟩
             · cases hx
             · cases hR
-              rcases body_cov hP hbb hr ss w' ts hg hk' (point_succ hP hbb hs hpi hbv) (hW' _ hbv) hrest with
+              rcases body_cov hP hC hbb hr ss w' ts hg hk' (facts_step hP hbb hr hs hK hsrc hbv) (hW' _ hbv) hrest with
                 ⟨x, hx, h'⟩ | h'
               · exact .inl ⟨x, hx, .step hsrc hbv h'⟩
               · exact .inr (.step hsrc hbv h')
           | halt hst' =>
-            rcases win_next hst hW hst' with ⟨x, hx, hsrc⟩ | ⟨vs, σo', σs', hR, -, -⟩
+            rcases win_next hst hW (mcopy_blocks hP hbb hr hs hK hwin) hst' with
+              ⟨x, hx, hsrc⟩ | ⟨vs, σo', σs', hR, -, -⟩
             · cases hx
               exact .inr (.halt hsrc)
             · cases hR
@@ -754,9 +1065,9 @@ theorem body_cov {f : HFunc} (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb :
       · rename_i a n hd
         have hbv : H.bindVals c.structs env s.dsts [] = some env := by
           simp [(dropOf_spec hd).1, H.bindVals]
-        rcases drop_run (I := I) (σ := σs) hd (stmt_uses hP hbb hr hs hpi) with hub | ⟨σs', hst, hW'⟩
+        rcases drop_run (I := I) (σ := σs) hd (stmt_uses hP hbb hr hs hK.pi) with hub | ⟨σs', hst, hW'⟩
         · exact .inl ⟨.ub, .inl rfl, .halt hub⟩
-        · rcases body_cov hP hbb hr ss _ out hg hk' (point_succ hP hbb hs hpi hbv) hW' h with ⟨x, hx, h'⟩ | h'
+        · rcases body_cov hP hC hbb hr ss _ out hg hk' (facts_step hP hbb hr hs hK hst hbv) hW' h with ⟨x, hx, h'⟩ | h'
           · exact .inl ⟨x, hx, .step hst hbv h'⟩
           · exact .inr (.step hst hbv h')
       · cases hg
@@ -766,13 +1077,13 @@ end body
 /-! ## The function -/
 
 /-- What `covOk` checks. -/
-structure Spec (f f' : HFunc) : Prop where
+structure Spec (structs : List (String × List Ty)) (f f' : HFunc) : Prop where
   pre : hPre f = true
   params : f'.params = f.params
   blocks : List.Forall₂ (fun ob bb : HBlock => ob.id = bb.id ∧ ob.phis = bb.phis ∧ ob.term = bb.term ∧
-    go f.decls none bb.body ob.body = true) f'.blocks f.blocks
+    go structs f none bb.body ob.body = true) f'.blocks f.blocks
 
-theorem covOk_spec {f f' : HFunc} (h : covOk f f' = true) : Spec f f' := by
+theorem covOk_spec {structs : List (String × List Ty)} {f f' : HFunc} (h : covOk structs f f' = true) : Spec structs f f' := by
   simp only [covOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨hP, -⟩, hpar⟩, -⟩, hlen⟩, hall⟩ := h
   refine ⟨hP, hpar, List.forall₂_iff_zip.mpr ⟨hlen, fun hm => ?_⟩⟩
@@ -800,8 +1111,9 @@ section func
 
 variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
 
-theorem oneBlock_cov {f f' : HFunc} (hS : Spec f f') {s : (HLang c I).BState} {n : Next (HLang c I)}
-    (hbi : BlockInv f c.structs s.1 s.2.1 s.2.2.1) (h : OneBlock (HLang c I) C f' s n) :
+theorem oneBlock_cov {f f' : HFunc} (hS : Spec c.structs f f') (hC : CallValid C) {s : (HLang c I).BState}
+    {n : Next (HLang c I)} (hbi : BlockInv f c.structs s.1 s.2.1 s.2.2.1) (hF : BlkFacts c f s.1 s.2.2.2 s.2.1)
+    (h : OneBlock (HLang c I) C f' s n) :
     (∃ x, (x = .ub ∨ x = .exhausted) ∧ OneBlock (HLang c I) C f s (.done (.halt x))) ∨ OneBlock (HLang c I) C f s n := by
   obtain ⟨env, prev, id, st⟩ := s
   have key : ∀ {ob : HBlock} {env₁ : HEnv} {bo : (HLang c I).BO}, hSyn.block? f' id = some ob →
@@ -816,8 +1128,8 @@ theorem oneBlock_cov {f f' : HFunc} (hS : Spec f f') {s : (HLang c I).BState} {n
         simp only [Lang.enter, hSyn, hphis]
       rw [this]
       exact he
-    exact ⟨bb, hbb, he', hterm, body_cov hS.pre hbb hbi.reach bb.body none ob.body hgo (k := 0) (by simp)
-      (point_zero hS.pre hbi hbb he') rfl hbody⟩
+    exact ⟨bb, hbb, he', hterm, body_cov hS.pre hC hbb hbi.reach bb.body none ob.body hgo (k := 0) (by simp)
+      (pointFacts_zero hS.pre hbb hbi hF he') rfl hbody⟩
   cases h with
   | goto hb he hbody ht =>
     obtain ⟨bb, hbb, he', hterm, hr⟩ := key hb he hbody
@@ -840,39 +1152,45 @@ theorem oneBlock_cov {f f' : HFunc} (hS : Spec f f') {s : (HLang c I).BState} {n
     · exact .inl ⟨x, hx, .bodyHalt hbb he' h'⟩
     · exact .inr (.bodyHalt hbb he' h')
 
-theorem execBlocks_cov {f f' : HFunc} (hS : Spec f f') {s : (HLang c I).BState} {o : (HLang c I).FO}
-    (h : ExecBlocksO (HLang c I) C f' s o) : BlockInv f c.structs s.1 s.2.1 s.2.2.1 →
+theorem execBlocks_cov {f f' : HFunc} (hS : Spec c.structs f f') (hC : CallValid C) {s : (HLang c I).BState}
+    {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C f' s o) : BlockInv f c.structs s.1 s.2.1 s.2.2.1 →
+    BlkFacts c f s.1 s.2.2.2 s.2.1 →
     (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBlocksO (HLang c I) C f s (.halt x)) ∨ ExecBlocksO (HLang c I) C f s o := by
   induction h with
   | next h₁ _ ih =>
-    intro hbi
-    rcases oneBlock_cov hS hbi h₁ with ⟨x, hx, h₁'⟩ | h₁'
+    intro hbi hF
+    rcases oneBlock_cov hS hC hbi hF h₁ with ⟨x, hx, h₁'⟩ | h₁'
     · exact .inl ⟨x, hx, .done h₁'⟩
-    · rcases ih (oneBlock_inv hS.pre hbi h₁') with ⟨x, hx, h₂⟩ | h₂
+    · rcases ih (oneBlock_inv hS.pre hbi h₁') (oneBlock_facts hC hS.pre hbi hF h₁') with ⟨x, hx, h₂⟩ | h₂
       · exact .inl ⟨x, hx, .next h₁' h₂⟩
       · exact .inr (.next h₁' h₂)
   | done h₁ =>
-    intro hbi
-    rcases oneBlock_cov hS hbi h₁ with ⟨x, hx, h₁'⟩ | h₁'
+    intro hbi hF
+    rcases oneBlock_cov hS hC hbi hF h₁ with ⟨x, hx, h₁'⟩ | h₁'
     · exact .inl ⟨x, hx, .done h₁'⟩
     · exact .inr (.done h₁')
 
 end func
 
-/-- An accepted pair is a refinement, at every call relation: from the same arguments and state, the input's run halts `ub` or
-    `exhausted`, or is the output's. -/
-theorem covSim {f f' : HFunc} (h : covOk f f' = true) (c : H.Ctx) (I : ExecutionEnv) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
+/-- An accepted pair is a refinement at `Rel.eqSubV`: from the same valid arguments and state, under calls that keep pointers
+    valid, the input's run halts `ub` or `exhausted`, or is the output's. -/
+theorem covSim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (h : covOk c.structs f f' = true) : FuncSimV c I f' f := by
   have hS := covOk_spec h
-  intro C C' hC ρ args' args st' st o' ha hs hrun
-  obtain ⟨og, ⟨e', env, he', hp, hr⟩, hog⟩ := FuncSim.refl (fundH c I) f' C C' hC ρ args' args st' st o' ha hs hrun
+  intro C hC C' hC' ρ args' args st' st o' ha hs hrun
+  obtain ⟨og, ⟨e', env, he', hp, hr⟩, hog⟩ :=
+    FuncSim.refl (Rel.eqSubV_fund c I) f' C C' hC' ρ args' args st' st o' ha hs hrun
   obtain ⟨e₀, he₀, hP₀⟩ := head_cov hS.blocks he'
   have hp₂ : H.bindVals c.structs {} f.params args = some env := by
     rw [← hS.params]
     exact hp
   have hid : hSyn.bid e' = hSyn.bid e₀ := hP₀.1
   rw [hid] at hr
-  rcases execBlocks_cov hS hr (entry_inv hS.pre he₀ hp₂) with ⟨x, hx, hb⟩ | hb
+  obtain ⟨-, hvs⟩ := Rel.eqSubV_vals ha
+  obtain ⟨-, hsz, hm⟩ := hs
+  subst hsz
+  have hF : BlkFacts c f env st none :=
+    ⟨rootInv_init hS.pre hp₂, (fun p hp' => by cases hp'), bindVals_valid (EnvValid.empty _) hvs hp₂, hm⟩
+  rcases execBlocks_cov hS hC hr (entry_inv hS.pre he₀ hp₂) hF with ⟨x, hx, hb⟩ | hb
   · exact ⟨.halt x, ⟨e₀, env, he₀, hp₂, hb⟩, .inl ⟨x, rfl, hx⟩⟩
   · exact ⟨og, ⟨e₀, env, he₀, hp₂, hb⟩, hog⟩
 
