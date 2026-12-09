@@ -91,12 +91,13 @@ def keepsBranch (t t' : HTerm) : Bool :=
 /-- The block a branch of `b` collapses to: the end of its first target's chain, if `Collapse` accepts the collapse to it and the
     block of `f'` that `b` ends up in does not keep the branch. -/
 def collapseTarget (B B' : Steps.NatMap HBlock) (n : Nat) (P : Steps.NatMap Nat) (b : HBlock) : Option Nat :=
-  if (imageIn P B' n b.id).any (fun b' => keepsBranch b.term b'.term) then none else
   let x? : Option Nat := match b.term with
     | .base (.br _ nz _) => some (chainEnd B n nz)
     | .base (.brTable _ (some d₀) _) => some (chainEnd B n d₀)
     | _ => none
-  x?.bind fun x => if Collapse.termOkM B n b (.base (.jump x)) then some x else none
+  x?.bind fun x =>
+    if (imageIn P B' n b.id).any (fun b' => keepsBranch b.term b'.term) then none
+    else if Collapse.termOkM B n b (.base (.jump x)) then some x else none
 
 /-- `g` with the branches `collapseTarget` finds made jumps; `none` if it finds none (hop C is then skipped). -/
 def collapseAll? (g f' : HFunc) : Option HFunc :=
@@ -113,9 +114,7 @@ def collapseAll? (g f' : HFunc) : Option HFunc :=
 
 /-- `f` with the trivial phis `L` aliased (hop A); `f` itself when there is none (hop A is then skipped). -/
 def aliased (L : List (Nat × Operand)) (f : HFunc) : HFunc :=
-  match L with
-  | [] => f
-  | _ => mapFunc L f
+  ImmFold.mapFuncM L f
 
 /-! ## The check -/
 
@@ -127,8 +126,11 @@ def hopsAB (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
     | [] => AdceH.checkFunc S.module.structs S.module.globals f f₂
     | _ =>
       let Sc := DomScope.of f
-      L.all (fun p => AliasGen.atEnterB f Sc.defs Sc.dom L p.1 p.2) &&
-        AdceH.checkFunc S.module.structs S.module.globals (mapFunc L f) f₂ && hPreWith Sc.skel Sc.dom
+      let bm := f.blockMap
+      let pm := AliasGen.phiMap f
+      let LM := Steps.NatMap.ofList L
+      L.all (fun p => AliasGen.atEnterBM bm pm Sc.defs Sc.dom LM p.1 p.2) &&
+        AdceH.checkFunc S.module.structs S.module.globals (ImmFold.mapFuncM L f) f₂ && hPreWith Sc.skel Sc.dom
 
 /-- `f'` is `f` with trivial phis substituted, dead phis and statements removed, branches to one block made jumps, blocks merged
     and forwarding blocks removed.  The hops are checked from the last: hop D is cheap and refuses most of what is refused,
@@ -152,11 +154,12 @@ theorem hopsAB_sound {S : HSection} {f f₂ : HFunc} {L : List (Nat × Operand)}
     dsimp only at h
     exact AdceH.checkFunc_sound h S.ctx I rfl rfl
   | cons p L =>
-    simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
+    simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, ImmFold.mapFuncM_eq,
+      Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨hL, hA⟩, hP⟩ := h
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
       (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFunc_sound hA S.ctx I rfl rfl)
-      (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_B hP (hL (v, o) (Steps.mem_of_lookup hl)))
+      (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_BM hP (hL (v, o) (Steps.mem_of_lookup hl)))
 
 theorem collapse_sound {f₂ : HFunc} {c₃ : Option HFunc} (h : c₃.all (Collapse.checkFunc f₂) = true) (c : H.Ctx)
     (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (c₃.getD f₂) f₂ := by

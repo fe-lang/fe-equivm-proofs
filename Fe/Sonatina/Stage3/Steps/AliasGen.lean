@@ -898,6 +898,105 @@ theorem atEnter_of_B (hP : hPre f = true) {v : Nat} {o : Operand}
       | imm _ _ => rw [hq1] at he; cases he
       | var y => rw [hq1] at he; exact ⟨y, rfl, by simpa using he⟩
 
+/-- Map each phi destination of `f` to its enclosing block and phi (`phiMap_mem`). -/
+def phiMap (f : HFunc) : Steps.NatMap (HBlock × Phi) :=
+  f.blocks.foldr (fun b m => b.phis.foldr (fun φ m => m.insert φ.dst (b, φ)) m) .empty
+
+theorem phiMap_mem_phis {b : HBlock} {v : Nat} {b' : HBlock} {φ' : Phi} :
+    ∀ (ps : List Phi) (m : Steps.NatMap (HBlock × Phi)),
+      (ps.foldr (fun φ acc => acc.insert φ.dst (b, φ)) m).find? v = some (b', φ') →
+      (b' = b ∧ φ' ∈ ps ∧ φ'.dst = v) ∨ m.find? v = some (b', φ')
+  | [], _, h => .inr h
+  | φ :: ps, m, h => by
+    simp only [List.foldr_cons, Steps.NatMap.find?_insert] at h
+    split at h
+    · rename_i heq
+      cases h
+      exact .inl ⟨rfl, by simp, heq.symm⟩
+    · rcases phiMap_mem_phis ps m h with ⟨rfl, hm, hd⟩ | hm
+      · exact .inl ⟨rfl, List.mem_cons_of_mem _ hm, hd⟩
+      · exact .inr hm
+
+theorem phiMap_mem_blocks {v : Nat} {b' : HBlock} {φ' : Phi} :
+    ∀ (bs : List HBlock),
+      (bs.foldr (fun (b : HBlock) (m : Steps.NatMap (HBlock × Phi)) =>
+        b.phis.foldr (fun φ acc => acc.insert φ.dst (b, φ)) m) .empty).find? v = some (b', φ') →
+      b' ∈ bs ∧ φ' ∈ b'.phis ∧ φ'.dst = v
+  | [], h => by cases h
+  | b :: bs, h => by
+    simp only [List.foldr_cons] at h
+    rcases phiMap_mem_phis b.phis _ h with ⟨rfl, hφ, hd⟩ | hm
+    · exact ⟨by simp, hφ, hd⟩
+    · obtain ⟨hb, hφ, hd⟩ := phiMap_mem_blocks bs hm
+      exact ⟨List.mem_cons_of_mem _ hb, hφ, hd⟩
+
+theorem phiMap_mem {f : HFunc} {v : Nat} {b : HBlock} {φ : Phi} (h : (phiMap f).find? v = some (b, φ)) :
+    b ∈ f.blocks ∧ φ ∈ b.phis ∧ φ.dst = v :=
+  phiMap_mem_blocks f.blocks h
+
+/-- `sameOpB` looking up aliases in a `NatMap` (`sameOpBM_eq`). -/
+def sameOpBM (LM : Steps.NatMap Operand) (a t : Operand) : Bool :=
+  a == t || match a with
+    | .var y => LM.find? y == some t
+    | .imm _ _ => false
+
+theorem sameOpBM_eq (L : List (Nat × Operand)) (a t : Operand) :
+    sameOpBM (Steps.NatMap.ofList L) a t = sameOpB L a t := by
+  cases a <;> simp [sameOpBM, sameOpB, Steps.NatMap.find?_ofList]
+
+/-- `atEnterB` using precomputed `blockMap`, `phiMap`, and `NatMap` of `L` (`atEnter_of_BM`). -/
+def atEnterBM (bm : Steps.NatMap HBlock) (pm : Steps.NatMap (HBlock × Phi)) (D : Steps.NatMap Steps.Def)
+    (T : Steps.DomTree) (LM : Steps.NatMap Operand) (v : Nat) (o : Operand) : Bool :=
+  match pm.find? v with
+  | some (b, φ) =>
+    φ.dst == v &&
+      (match o with
+       | .var x => Steps.useOk D T b.id 0 (.var x)
+       | .imm _ _ => true) &&
+      φ.incoming.all fun q =>
+        !(match bm.find? q.2 with | some pb => pb.term.succs.contains b.id | none => false) ||
+          (enterOps b q.2 o).all (sameOpBM LM q.1)
+  | none => false
+
+theorem atEnter_of_BM (hP : hPre f = true) {v : Nat} {o : Operand}
+    (h : atEnterBM f.blockMap (phiMap f) (Steps.defsOf f.skel) f.dom (Steps.NatMap.ofList L) v o = true) :
+    ∃ ba, AtEnter f L ba v o := by
+  unfold atEnterBM at h
+  cases hpm : (phiMap f).find? v with
+  | none => simp [hpm] at h
+  | some p =>
+    obtain ⟨b, φ⟩ := p
+    simp only [hpm, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hdst, hsc⟩, hall⟩ := h
+    obtain ⟨hbm, hφ, _⟩ := phiMap_mem hpm
+    refine ⟨b.id, b, φ, hblock?_of_mem hP hbm, hφ, hdst, fun x hx => ?_, fun q hq ⟨pblk, hpb, hsucc⟩ t ht => ?_⟩
+    · subst hx
+      exact Steps.useOk_sound (hPre_ids hP) hsc
+    · have hq' := List.all_eq_true.mp hall q hq
+      have hbmq : f.blockMap.find? q.2 = some pblk := (HFunc.blockMap_find? f q.2).trans hpb
+      have hsc' : pblk.term.succs.contains b.id = true := List.contains_iff_mem.mpr hsucc
+      simp only [hbmq, hsc', Bool.not_true, Bool.false_or] at hq'
+      have htm : t ∈ enterOps b q.2 o := by
+        rcases ht with ⟨ψ, hψ, rfl, q', hq', hq'2, rfl⟩ | ⟨hno, rfl⟩
+        · have hany : (b.phis.any (·.dst == ψ.dst)) = true := List.any_eq_true.mpr ⟨ψ, hψ, by simp⟩
+          simp only [enterOps, hany, ↓reduceIte, List.mem_flatMap]
+          exact ⟨ψ, hψ, by simp only [beq_self_eq_true, ↓reduceIte, List.mem_map, List.mem_filter, beq_iff_eq]; exact ⟨q', ⟨hq', hq'2⟩, rfl⟩⟩
+        · cases t with
+          | imm _ _ => simp [enterOps]
+          | var x =>
+            have hany : (b.phis.any (·.dst == x)) = false := List.any_eq_false.mpr fun ψ hψ hd =>
+              hno x rfl (List.mem_map.mpr ⟨ψ, hψ, by simpa using hd⟩)
+            simp [enterOps, hany]
+      have hs := List.all_eq_true.mp hq' t htm
+      rw [sameOpBM_eq] at hs
+      unfold sameOpB at hs
+      rcases Bool.or_eq_true_iff.mp hs with he | he
+      · exact .inl (by simpa using he)
+      · right
+        cases hq1 : q.1 with
+        | imm _ _ => rw [hq1] at he; cases he
+        | var y => rw [hq1] at he; exact ⟨y, rfl, by simpa using he⟩
+
 end inv
 
 /-! ## The simulation -/

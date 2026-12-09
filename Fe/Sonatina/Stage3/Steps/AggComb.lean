@@ -124,6 +124,37 @@ def rwsOk (Ld : List (Nat × HInst)) (g g' : HFunc) : Bool :=
     | some s' => rwOk DS D T b.id k s s'
     | none => true
 
+/-- `rwsOk` when `Ld` is empty is trivially true. -/
+theorem rwsOk_nil (g g' : HFunc) : rwsOk [] g g' = true := by
+  unfold rwsOk
+  refine List.all_eq_true.mpr fun b _ => List.all_eq_true.mpr fun ⟨s, k⟩ _ => ?_
+  simp [cRw]
+
+/-- `rwsOk` using precomputed `stmts` map and `DomScope` (`rwsOkM_eq`). -/
+def rwsOkM (Ld : List (Nat × HInst)) (g g' : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) : Bool :=
+  if Ld.isEmpty then true
+  else
+    let DSM : Steps.NatMap HStmt := .ofList (stmtsOf g')
+    let LdM : Steps.NatMap HInst := .ofList Ld
+    g.blocks.all fun b => b.body.zipIdx.all fun (s, k) =>
+      match (extractOf s).bind fun t => (LdM.find? t.1).map fun i => (⟨s.dsts, i⟩ : HStmt) with
+      | some s' =>
+        match extractOf s, s'.inst with
+        | some (_, w, j), .constLoad _ (.var p) =>
+          match (DSM.find? p).bind projOf, (DSM.find? w).bind loadOf with
+          | some (q, j'), some q' => j' == j && q' == q && useOk D T b.id k (.var w)
+          | _, _ => false
+        | _, _ => false
+      | none => true
+
+theorem rwsOkM_eq (Ld : List (Nat × HInst)) (g g' : HFunc) :
+    rwsOkM Ld g g' (Steps.defsOf g'.skel) g'.dom = rwsOk Ld g g' := by
+  cases Ld with
+  | nil => simp [rwsOkM, rwsOk_nil]
+  | cons p ps =>
+    unfold rwsOkM rwsOk cRw rwOk
+    simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, Steps.NatMap.find?_ofList]
+
 /-! ## AC-ETA: the makes of the fields of an aggregate -/
 
 /-- The extracts of `g`: `(x, u, i)` for `x = extract_value u i`. -/
@@ -135,6 +166,15 @@ def extractsOf (g : HFunc) : List (Nat × Nat × Nat) :=
 def etaOf (X : List (Nat × Nat × Nat)) (L : List (Nat × Operand)) (args : List AggArg) : Option Nat :=
   let src (p : AggArg × Nat) : Option Nat := match p.1 with
     | .op (.var x) => (X.lookup x).bind fun t => if t.2 == p.2 then srcOf L t.1 else none
+    | _ => none
+  match args.zipIdx.mapM src with
+  | some (a :: as) => if as.all (· == a) then some a else none
+  | _ => none
+
+/-- `etaOf` using precomputed `NatMap`s for `X` and `L`. -/
+def etaOfM (XM : Steps.NatMap (Nat × Nat)) (LM : Steps.NatMap Operand) (args : List AggArg) : Option Nat :=
+  let src (p : AggArg × Nat) : Option Nat := match p.1 with
+    | .op (.var x) => (XM.find? x).bind fun t => if t.2 == p.2 then AggAlias.srcOfM LM t.1 else none
     | _ => none
   match args.zipIdx.mapM src with
   | some (a :: as) => if as.all (· == a) then some a else none
@@ -155,13 +195,41 @@ def inferAux (M : List (Nat × List AggArg)) (X : List (Nat × Nat × Nat)) (EM 
       es.filterMap (AggEnum.resolve EM L))
     if L' == L then L else inferAux M X EM ls ms es seeds n L'
 
+/-- `inferAux` using precomputed `NatMap`s for `M`, `X`, `EM`, and each round's `L`. -/
+def inferAuxM (MM : Steps.NatMap (List AggArg)) (XM : Steps.NatMap (Nat × Nat))
+    (EMM : Steps.NatMap (Nat × List AggArg)) (ls : List (Nat × Nat × Nat)) (ms : List (Nat × List AggArg))
+    (es : List HStmt) (seeds : List (Nat × Operand)) :
+    Nat → List (Nat × Operand) → List (Nat × Operand)
+  | 0, L => L
+  | n + 1, L =>
+    let LM := Steps.NatMap.ofList L
+    let L' := seeds ++ (ls.filterMap (AggAlias.resolveM MM LM) ++
+      ms.filterMap (fun m => (etaOfM XM LM m.2).map fun a => (m.1, .var a)) ++
+      es.filterMap (AggEnum.resolveM EMM LM))
+    if L' == L then L else inferAuxM MM XM EMM ls ms es seeds n L'
+
+theorem inferAuxM_seeds (MM : Steps.NatMap (List AggArg)) (XM : Steps.NatMap (Nat × Nat))
+    (EMM : Steps.NatMap (Nat × List AggArg)) (ls : List (Nat × Nat × Nat)) (ms : List (Nat × List AggArg))
+    (es : List HStmt) (seeds : List (Nat × Operand)) :
+    ∀ n L, (∃ rest, L = seeds ++ rest) → ∃ rest, inferAuxM MM XM EMM ls ms es seeds n L = seeds ++ rest
+  | 0, _, h => h
+  | n + 1, L, h => by
+    unfold inferAuxM
+    dsimp only
+    split
+    · exact h
+    · exact inferAuxM_seeds MM XM EMM ls ms es seeds n _ ⟨_, rfl⟩
+
 /-- The aliases of a pair: the seeds of the splits, the extracts `f₂` lost (class A), the makes `f₂` lost (η), the enum reads `f₂`
     lost. -/
 def aliases (g f₂ : HFunc) (S : List Sp) : List (Nat × Operand) :=
   let ls := lost g f₂
   let ms := lostMakes g f₂
   let es := AggEnum.lostReads g f₂
-  inferAux (makesOf g) (extractsOf g) (AggEnum.makesOf g) ls ms es (seedL S) (ls.length + ms.length + es.length + 2) (seedL S)
+  let MM := Steps.NatMap.ofList (makesOf g)
+  let XM := Steps.NatMap.ofList (extractsOf g)
+  let EMM := Steps.NatMap.ofList (AggEnum.makesOf g)
+  inferAuxM MM XM EMM ls ms es (seedL S) (ls.length + ms.length + es.length + 2) (seedL S)
 
 /-- `v ↦ .var a` is an η entry the proof can use: `v = agg.make T args` is a statement of `g` at `(b, k)`, `T` a struct or an array
     type; the make has a field (its extract says `a` holds an aggregate); `a` is declared at `T` (so it holds as many fields as the
@@ -177,6 +245,50 @@ def etaOk (g : HFunc) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree) (Dc : Li
           | _ => false
     | _, _, _ => false
 
+/-- `etaOk` using precomputed `defMap`, declaration map, extract map, and `L` map (`etaOk_of_M`). -/
+def etaOkM (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree)
+    (DcM : Steps.NatMap Ty) (XM : Steps.NatMap (Nat × Nat)) (LM : Steps.NatMap Operand) (v : Nat) (o : Operand) : Bool :=
+  match dm.find? v with
+  | some (bid, k, s) => match s.dsts, s.inst, o with
+    | [(v', _)], .aggMake ty args, .var a =>
+      v' == v && isAgg ty && !args.isEmpty && decide (DcM.find? a = some ty) && useOk D Tr bid k (.var a) &&
+        args.zipIdx.all fun (ag, i) => match ag with
+          | .op (.var x) => (XM.find? x).any fun t => t.2 == i && AggAlias.srcOfM LM t.1 == some a && useOk D Tr bid k (.var t.1)
+          | _ => false
+    | _, _, _ => false
+  | none => false
+
+theorem etaOk_of_M {g : HFunc} {D : Steps.NatMap Steps.Def} {Tr : Steps.DomTree} {L : List (Nat × Operand)}
+    {v : Nat} {o : Operand}
+    (h : etaOkM g.defMap D Tr (Steps.NatMap.ofList (Cfg.declsOf g)) (Steps.NatMap.ofList (extractsOf g))
+      (Steps.NatMap.ofList L) v o = true) :
+    etaOk g D Tr (Cfg.declsOf g) (extractsOf g) L v o = true := by
+  unfold etaOkM at h
+  cases hdm : g.defMap.find? v with
+  | none => rw [hdm] at h; cases h
+  | some q =>
+    obtain ⟨bid, k, s⟩ := q
+    rw [hdm] at h
+    dsimp only at h
+    obtain ⟨blk, hbm, hbid, hget, _⟩ := HFunc.defMap_mem hdm
+    subst hbid
+    unfold etaOk
+    refine List.any_eq_true.mpr ⟨blk, hbm, List.any_eq_true.mpr ⟨(s, k), List.mem_zipIdx_iff_getElem?.mpr hget, ?_⟩⟩
+    rcases s with ⟨ds, inst⟩
+    cases ds with
+    | nil => cases h
+    | cons d ds =>
+      cases ds with
+      | cons _ _ => cases h
+      | nil =>
+        cases inst with
+        | aggMake ty args =>
+          cases o with
+          | imm _ _ => cases h
+          | var a =>
+            simpa only [Steps.NatMap.find?_ofList, AggAlias.srcOfM_eq] using h
+        | _ => cases h
+
 /-- The entries of `L` other than the seeds are class A's (`AggAlias.entryOk`), η's (`etaOk`) or enum reads' (`AggEnum.enumOk`). -/
 def entriesOk (g : HFunc) (D : Steps.NatMap Steps.Def) (S : List Sp) (L : List (Nat × Operand)) : Bool :=
   let T := g.dom
@@ -187,23 +299,101 @@ def entriesOk (g : HFunc) (D : Steps.NatMap Steps.Def) (S : List Sp) (L : List (
   (L.filter fun p => !S.any (·.p == p.1)).all fun p =>
     AggAlias.entryOk g D T M L p.1 p.2 || etaOk g D T Dc X L p.1 p.2 || AggEnum.enumOk g D T EM L p.1 p.2
 
+/-- `entriesOk` using precomputed maps (`entriesOk_of_M`). -/
+def entriesOkM (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    (DcM : Steps.NatMap Ty) (MM : Steps.NatMap (List AggArg)) (XM : Steps.NatMap (Nat × Nat))
+    (EMM : Steps.NatMap (Nat × List AggArg)) (LM : Steps.NatMap Operand) (S : List Sp) (L : List (Nat × Operand)) : Bool :=
+  let SMap : Steps.NatMap Unit := .ofList (S.map fun sd => (sd.p, ()))
+  L.all fun p =>
+    (SMap.find? p.1).isSome ||
+      AggAlias.entryOkM dm D T MM LM p.1 p.2 || etaOkM dm D T DcM XM LM p.1 p.2 || AggEnum.enumOkM dm D T EMM LM p.1 p.2
+
+theorem entriesOk_of_M {g : HFunc} {D : Steps.NatMap Steps.Def} {S : List Sp} {L : List (Nat × Operand)}
+    (h : entriesOkM g.defMap D g.dom (Steps.NatMap.ofList (Cfg.declsOf g)) (Steps.NatMap.ofList (makesOf g))
+      (Steps.NatMap.ofList (extractsOf g)) (Steps.NatMap.ofList (AggEnum.makesOf g)) (Steps.NatMap.ofList L) S L = true) :
+    entriesOk g D S L = true := by
+  unfold entriesOkM at h
+  unfold entriesOk
+  refine List.all_eq_true.mpr fun p hp => ?_
+  obtain ⟨hpm, hns⟩ := List.mem_filter.mp hp
+  have hp' := List.all_eq_true.mp h p hpm
+  have hnone : (Steps.NatMap.ofList (S.map fun sd => (sd.p, ()))).find? p.1 = none := by
+    rw [Steps.NatMap.find?_ofList]
+    cases hlk : (S.map fun sd => (sd.p, ())).lookup p.1 with
+    | none => rfl
+    | some _ =>
+      have hmem := Steps.mem_of_lookup hlk
+      obtain ⟨sd, hsd, heq⟩ := List.mem_map.mp hmem
+      have h1 : sd.p = p.1 := congrArg Prod.fst heq
+      simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hns
+      exact absurd h1 (hns sd hsd)
+  simp only [hnone, Option.isSome_none, Bool.false_or, Bool.or_eq_true] at hp' ⊢
+  rcases hp' with (h1 | h2) | h3
+  · exact Or.inl (Or.inl (AggAlias.entryOk_of_entryOkM h1))
+  · exact Or.inl (Or.inr (etaOk_of_M h2))
+  · exact Or.inr (AggEnum.enumOk_of_M h3)
+
 /-! ## The check -/
 
 /-- The instructions `g` may add: `AddFresh`'s (`agg.make`, `extract_value`) and the constant projections. -/
 def combInst (i : HInst) : Bool := AddFresh.freshInst i || projInst i
 
+/-- Check `hPre g'`, reusing `hPre g₃` when `g' = g₃`. -/
+def checkPre' (g' g₃ : HFunc) : Bool :=
+  decide (g' = g₃) || hPre g'
+
+theorem checkPre'_sound {g' g₃ : HFunc} (hP₃ : hPre g₃ = true) (h : checkPre' g' g₃ = true) : hPre g' = true := by
+  simp only [checkPre', Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with rfl | h
+  · exact hP₃
+  · exact h
+
+/-- Check `rwsOk Ld g g'`, short-circuiting when `Ld` is empty and reusing `g₃`'s `DomScope` when `g' = g₃`. -/
+def checkRw (Ld : List (Nat × HInst)) (g g' g₃ : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) : Bool :=
+  if Ld.isEmpty then true
+  else if decide (g' = g₃) then rwsOkM Ld g g₃ D T
+  else rwsOkM Ld g g' (Steps.defsOf g'.skel) g'.dom
+
+theorem checkRw_sound {Ld : List (Nat × HInst)} {g g' g₃ : HFunc}
+    (h : checkRw Ld g g' g₃ (Steps.defsOf g₃.skel) g₃.dom = true) : rwsOk Ld g g' = true := by
+  unfold checkRw at h
+  split at h
+  · rename_i hemp
+    rw [List.isEmpty_iff.mp hemp]
+    exact rwsOk_nil g g'
+  · split at h
+    · rename_i heq
+      have heq' : g' = g₃ := of_decide_eq_true heq
+      rw [heq']
+      rwa [rwsOkM_eq] at h
+    · rwa [rwsOkM_eq] at h
+
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
-  let S := seedsOf f₁ f₂
+  let pl := AggSplit.planOf f₁ f₂
+  let S := pl.seeds
+  if !decide ((S.map (·.p)).Nodup) then false else
   let Ld := loadsOf f₂
-  let g := addProjs (projsOf f₁ f₂) Ld (addNew f₁ f₂)
+  let g := addProjs (projsOf f₁ f₂) Ld (AggSplit.addNewWith pl f₁ f₂)
+  if !AddFresh.addOkWithB combInst f₁ g then false else
   let g' := rwFunc Ld g
-  let K := AggEnum.keepOf f₂
+  let K := AggEnum.keepOfM f₂.blockMap
   let g₃ := AggEnum.dropFunc K g'
+  let Sc₃ := DomScope.of g₃
+  if !hPreWith Sc₃.skel Sc₃.dom then false else
+  if !checkPre' g' g₃ then false else
+  if !checkRw Ld g g' g₃ Sc₃.defs Sc₃.dom then false else
+  let DcM := Steps.NatMap.ofList g₃.decls
+  if !AggEnum.dropsOkM DcM Sc₃.defs Sc₃.dom K g' then false else
   let L := aliases g₃ f₂ S
-  let D := Steps.defsOf g₃.skel
-  decide ((S.map (·.p)).Nodup) && AddFresh.addOkWithB combInst f₁ g && hPre g' && rwsOk Ld g g' && hPre g₃ &&
-    AggEnum.dropsOk K g' && S.all (AggSplit.splitOk g₃ D g₃.dom (makesOf g₃) L) && AggSplit.coveredOk g₃ D S &&
-    entriesOk g₃ D S L && AdceH.checkFunc structs globals (mapFunc L g₃) f₂
+  let bm := g₃.blockMap
+  let dm := g₃.defMap
+  let MM := Steps.NatMap.ofList (makesOf g₃)
+  let XM := Steps.NatMap.ofList (extractsOf g₃)
+  let EMM := Steps.NatMap.ofList (AggEnum.makesOf g₃)
+  let LM := Steps.NatMap.ofList L
+  S.all (AggSplit.splitOkM bm Sc₃.defs Sc₃.dom MM LM) && AggSplit.coveredOkM g₃ bm Sc₃.defs Sc₃.dom S &&
+    entriesOkM dm Sc₃.defs Sc₃.dom DcM MM XM EMM LM S L &&
+    AdceH.checkFunc structs globals (ImmFold.mapFuncM L g₃) f₂
 
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
   let S := seedsOf f₁ f₂
@@ -1080,7 +1270,7 @@ theorem inferAux_seeds (M : List (Nat × List AggArg)) (X ls : List (Nat × Nat 
     · exact inferAux_seeds M X ls EM ms es seeds n _ ⟨_, rfl⟩
 
 theorem aliases_seeds (g f₂ : HFunc) (S : List Sp) : ∃ rest, aliases g f₂ S = seedL S ++ rest :=
-  inferAux_seeds _ _ _ _ _ _ _ _ _ ⟨[], by simp⟩
+  inferAuxM_seeds _ _ _ _ _ _ _ _ _ ⟨[], by simp⟩
 
 /-- The pieces of a check give `Wf`. -/
 theorem wf_of_checks {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true)
@@ -1265,8 +1455,53 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     (h : checkFunc structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
-  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hadd⟩, hP⟩, hR⟩, hP₃⟩, hD⟩, hS⟩, hC⟩, hE⟩, hA⟩ := h
+  unfold checkFunc at h
+  dsimp only [DomScope.of] at h
+  split at h; · cases h
+  rename_i hnd0
+  have hnd : ((AggSplit.planOf f₁ f₂).seeds.map (·.p)).Nodup := by simpa using hnd0
+  split at h; · cases h
+  rename_i hadd0
+  have hadd : AddFresh.addOkWithB combInst f₁
+      (addProjs (projsOf f₁ f₂) (loadsOf f₂) (AggSplit.addNewWith (AggSplit.planOf f₁ f₂) f₁ f₂)) = true := by
+    simpa using hadd0
+  split at h; · cases h
+  rename_i hP₃0
+  set g := addProjs (projsOf f₁ f₂) (loadsOf f₂) (AggSplit.addNewWith (AggSplit.planOf f₁ f₂) f₁ f₂)
+  set g' := rwFunc (loadsOf f₂) g
+  set K := AggEnum.keepOfM f₂.blockMap
+  set g₃ := AggEnum.dropFunc K g'
+  have hP₃ : hPre g₃ = true := by
+    have h1 : hPreWith g₃.skel (Steps.domTree g₃.skel) = true := by simpa using hP₃0
+    exact h1
+  split at h; · cases h
+  rename_i hP'0
+  have hP : hPre g' = true := checkPre'_sound hP₃ (by simpa using hP'0)
+  split at h; · cases h
+  rename_i hR0
+  have hR : rwsOk (loadsOf f₂) g g' = true := checkRw_sound (by
+    have h1 : checkRw (loadsOf f₂) g g' g₃ (Steps.defsOf g₃.skel) (Steps.domTree g₃.skel) = true := by simpa using hR0
+    exact h1)
+  split at h; · cases h
+  rename_i hD0
+  have hD : AggEnum.dropsOk K g' = true := by
+    have h1 : AggEnum.dropsOkM (Steps.NatMap.ofList g₃.decls) (Steps.defsOf g₃.skel) g₃.dom K g' = true := by
+      simpa using hD0
+    rwa [AggEnum.dropsOkM_eq] at h1
+  simp only [Bool.and_eq_true, ImmFold.mapFuncM_eq] at h
+  obtain ⟨⟨⟨hSm, hCm⟩, hEm⟩, hA⟩ := h
+  have hS : (AggSplit.planOf f₁ f₂).seeds.all
+      (AggSplit.splitOk g₃ (Steps.defsOf g₃.skel) g₃.dom (makesOf g₃) (aliases g₃ f₂ (AggSplit.planOf f₁ f₂).seeds)) = true := by
+    refine List.all_eq_true.mpr fun sd hsd => ?_
+    have h1 := List.all_eq_true.mp hSm sd hsd
+    rwa [AggSplit.splitOkM_eq] at h1
+  have hC := AggSplit.coveredOk_of_M hnd hCm
+  have hE : entriesOk g₃ (Steps.defsOf g₃.skel) (AggSplit.planOf f₁ f₂).seeds (aliases g₃ f₂ (AggSplit.planOf f₁ f₂).seeds) = true := by
+    have hEm' : entriesOkM g₃.defMap (Steps.defsOf g₃.skel) g₃.dom (Steps.NatMap.ofList (Cfg.declsOf g₃))
+        (Steps.NatMap.ofList (makesOf g₃)) (Steps.NatMap.ofList (extractsOf g₃))
+        (Steps.NatMap.ofList (AggEnum.makesOf g₃)) (Steps.NatMap.ofList (aliases g₃ f₂ (AggSplit.planOf f₁ f₂).seeds))
+        (AggSplit.planOf f₁ f₂).seeds (aliases g₃ f₂ (AggSplit.planOf f₁ f₂).seeds) = true := hEm
+    exact entriesOk_of_M hEm'
   have hW := wf_of_checks hP₃ hS hE (aliases_seeds _ _ _)
   exact FuncSim.trans_eqWith (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
     (AdceH.checkFunc_sound hA c I hc hg)

@@ -366,9 +366,10 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
   unfold checkFunc at h
   dsimp only at h
+  split at h; · cases h
   split at h
   · exact AdceH.checkFunc_sound h c I hc hg
-  · simp only [DomScope.of, Bool.and_eq_true] at h
+  · simp only [DomScope.of, ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
     obtain ⟨⟨hP, hW⟩, hA⟩ := h
     exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg)
       (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)

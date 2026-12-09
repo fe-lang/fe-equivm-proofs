@@ -251,11 +251,12 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
       simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hguard
       exact hguard.2
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-    obtain ⟨⟨⟨hpre, hparams⟩, -⟩, hall⟩ := h
+    obtain ⟨⟨⟨hparams, -⟩, hall⟩, hpre⟩ := h
     refine ⟨hpre, hparams, ?_⟩
     rw [List.forall₂_iff_zip]
     refine ⟨hlen, fun {b' b} hm => ?_⟩
     have hb := hall (b', b) hm
+    rw [blockOkM_eq] at hb
     simp only [blockOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
     obtain ⟨⟨⟨hid, hterm⟩, hphis⟩, hbody⟩ := hb
     refine ⟨hid, hterm, Merge.mono (fun φ hφ => ?_) (mergeOk_spec hphis),

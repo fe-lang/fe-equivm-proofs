@@ -82,6 +82,55 @@ def enumOk (g : HFunc) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree) (M : Li
           (fieldOf s m.2).all fun om => useOk D Tr b.id k om
     | none => false
 
+/-- `aliasOf` looking up aliases in a `NatMap` (`aliasOfM_eq`). -/
+def aliasOfM (LM : Steps.NatMap Operand) (s : HStmt) (V : Nat) (args : List AggArg) : Option Operand :=
+  match s.dsts, s.inst with
+  | [(_, .int W)], .enumTag _ => some (.imm W V)
+  | [_], .enumIsVariant _ V' => some (.imm 1 (if V == V' then 1 else 0))
+  | [_], .enumExtract .. => (fieldOf s args).map (ImmFold.aliasOpM LM)
+  | _, _ => none
+
+theorem aliasOfM_eq (L : List (Nat × Operand)) (s : HStmt) (V : Nat) (args : List AggArg) :
+    aliasOfM (Steps.NatMap.ofList L) s V args = aliasOf L s V args := by
+  simp only [aliasOfM, aliasOf, ImmFold.aliasOpM_eq]
+
+/-- `resolve` using precomputed `NatMap`s for `M` and `L`. -/
+def resolveM (MM : Steps.NatMap (Nat × List AggArg)) (LM : Steps.NatMap Operand) (s : HStmt) : Option (Nat × Operand) :=
+  (readOf s).bind fun t => (AggAlias.srcOfM LM t.2).bind fun a => (MM.find? a).bind fun m => (aliasOfM LM s m.1 m.2).map (t.1, ·)
+
+/-- `enumOk` using precomputed `defMap`, enum makes map, and `L` map (`enumOk_of_M`). -/
+def enumOkM (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree)
+    (MM : Steps.NatMap (Nat × List AggArg)) (LM : Steps.NatMap Operand) (v : Nat) (o : Operand) : Bool :=
+  match dm.find? v with
+  | some (bid, k, s) => match readOf s with
+    | some (v', u) => v' == v && (AggAlias.srcOfM LM u).any fun a => (MM.find? a).any fun m =>
+        aliasOfM LM s m.1 m.2 == some o && useOk D Tr bid k (.var a) && useOk D Tr bid k o &&
+          (fieldOf s m.2).all fun om => useOk D Tr bid k om
+    | none => false
+  | none => false
+
+theorem enumOk_of_M {g : HFunc} {D : Steps.NatMap Steps.Def} {Tr : Steps.DomTree} {L : List (Nat × Operand)}
+    {v : Nat} {o : Operand}
+    (h : enumOkM g.defMap D Tr (Steps.NatMap.ofList (makesOf g)) (Steps.NatMap.ofList L) v o = true) :
+    enumOk g D Tr (makesOf g) L v o = true := by
+  unfold enumOkM at h
+  cases hdm : g.defMap.find? v with
+  | none => rw [hdm] at h; cases h
+  | some q =>
+    obtain ⟨bid, k, s⟩ := q
+    rw [hdm] at h
+    dsimp only at h
+    obtain ⟨blk, hbm, hbid, hget, _⟩ := HFunc.defMap_mem hdm
+    subst hbid
+    unfold enumOk
+    refine List.any_eq_true.mpr ⟨blk, hbm, List.any_eq_true.mpr ⟨(s, k), List.mem_zipIdx_iff_getElem?.mpr hget, ?_⟩⟩
+    cases hr : readOf s with
+    | none => rw [hr] at h; cases h
+    | some t =>
+      obtain ⟨v', u⟩ := t
+      rw [hr] at h
+      simpa only [hr, AggAlias.srcOfM_eq, Steps.NatMap.find?_ofList, aliasOfM_eq] using h
+
 /-! ## The asserts -/
 
 /-- `enum.assert_variant u V`: `(u, V)`. -/
@@ -93,6 +142,10 @@ def assertOf (s : HStmt) : Option (Nat × Nat) :=
 /-- The statements of block `b` the output keeps: all but the asserts its block `b` does not have. -/
 def keepOf (f₂ : HFunc) (b : Nat) (s : HStmt) : Bool :=
   (assertOf s).isNone || (f₂.block? b).any fun bb => bb.body.contains s
+
+/-- `keepOf` using a precomputed `blockMap` of `f₂`. -/
+def keepOfM (bm₂ : Steps.NatMap HBlock) (b : Nat) (s : HStmt) : Bool :=
+  (assertOf s).isNone || (bm₂.find? b).any fun bb => bb.body.contains s
 
 /-- A block without the statements `K` drops. -/
 def dropBlk (K : Nat → HStmt → Bool) (b : HBlock) : HBlock := { b with body := b.body.filter (K b.id) }
@@ -117,6 +170,22 @@ def dropsOkL (decls : List (Nat × Ty)) (D : Steps.NatMap Steps.Def) (Tr : Steps
     else (assertOf s).any (fun t => (decls.lookup t.1).any isEnum && useOk D Tr b k (.var t.1)) &&
       dropsOkL decls D Tr K b rest k
 
+/-- `dropsOkL` looking up variable types in a `NatMap` (`dropsOkLM_eq`). -/
+def dropsOkLM (DcM : Steps.NatMap Ty) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree) (K : HStmt → Bool) (b : Nat) :
+    List HStmt → Nat → Bool
+  | [], _ => true
+  | s :: rest, k =>
+    if K s then dropsOkLM DcM D Tr K b rest (k + 1)
+    else (assertOf s).any (fun t => (DcM.find? t.1).any isEnum && useOk D Tr b k (.var t.1)) &&
+      dropsOkLM DcM D Tr K b rest k
+
+theorem dropsOkLM_eq (decls : List (Nat × Ty)) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree) (K : HStmt → Bool)
+    (b : Nat) : ∀ (body : List HStmt) (k : Nat),
+    dropsOkLM (Steps.NatMap.ofList decls) D Tr K b body k = dropsOkL decls D Tr K b body k
+  | [], _ => rfl
+  | s :: rest, k => by
+    simp only [dropsOkLM, dropsOkL, Steps.NatMap.find?_ofList, dropsOkLM_eq]
+
 /-- The drops of `K` in `g`, checked in `dropFunc K g`. -/
 def dropsOk (K : Nat → HStmt → Bool) (g : HFunc) : Bool :=
   let g' := dropFunc K g
@@ -124,6 +193,16 @@ def dropsOk (K : Nat → HStmt → Bool) (g : HFunc) : Bool :=
   let D := Steps.defsOf g'.skel
   let T := g'.dom
   g.blocks.all fun b => dropsOkL Dc D T (K b.id) b.id b.body 0
+
+/-- `dropsOk` reusing precomputed `DcM`, `D`, and `T` of `dropFunc K g` (`dropsOkM_eq`). -/
+def dropsOkM (DcM : Steps.NatMap Ty) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (K : Nat → HStmt → Bool)
+    (g : HFunc) : Bool :=
+  g.blocks.all fun b => dropsOkLM DcM D T (K b.id) b.id b.body 0
+
+theorem dropsOkM_eq (K : Nat → HStmt → Bool) (g : HFunc) :
+    dropsOkM (Steps.NatMap.ofList (dropFunc K g).decls) (Steps.defsOf (dropFunc K g).skel) (dropFunc K g).dom K g =
+      dropsOk K g := by
+  simp only [dropsOkM, dropsOk, dropsOkLM_eq]
 
 /-! ## The definitions of the enum makes -/
 

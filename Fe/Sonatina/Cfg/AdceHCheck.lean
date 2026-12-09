@@ -428,18 +428,208 @@ def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
     mergeOk (fun s => (rmInstS structs globals syms decls s || constLoadOk structs globals S s) && s.dsts.all fun d => fresh d.1)
       b.body b'.body
 
+/-- `opTy` looking up variable types in a `NatMap` (`opTyM_eq`). -/
+def opTyM (M : Steps.NatMap Ty) : Operand → Option Ty
+  | .var x => M.find? x
+  | .imm bits _ => some (.int bits)
+
+theorem opTyM_eq (decls : List (Nat × Ty)) (o : Operand) : opTyM (Steps.NatMap.ofList decls) o = opTy decls o := by
+  cases o <;> simp [opTyM, opTy, Steps.NatMap.find?_ofList]
+
+/-- `argOk` looking up variable types in a `NatMap` (`argOkM_eq`). -/
+def argOkM (structs : List (String × List Ty)) (M : Steps.NatMap Ty) (τ : Ty) : AggArg → Bool
+  | .op (.var x) => decide (M.find? x = some τ)
+  | .op (.imm b v) => (H.Val.int b v).fitsIn structs τ
+  | .zero t => decide (t = τ) && !Ty.value t && !Ty.isObjRef t && (H.Val.zeroOf structs sizeFuel t).isSome
+
+theorem argOkM_eq (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (τ : Ty) (a : AggArg) :
+    argOkM structs (Steps.NatMap.ofList decls) τ a = argOk structs decls τ a := by
+  cases a with
+  | op o => cases o <;> simp [argOkM, argOk, Steps.NatMap.find?_ofList]
+  | zero t => rfl
+
+/-- `gepPathOk` looking up variable types in a `NatMap` (`gepPathOkM_eq`). -/
+def gepPathOkM (structs : List (String × List Ty)) (M : Steps.NatMap Ty) : Ty → List Operand → Bool
+  | _, [] => true
+  | .ptr elem, i :: rest | .array elem _, i :: rest =>
+    (opTyM M i).any Ty.value && immOk i && (H.sizeOf structs H.sizeFuel elem).isSome && gepPathOkM structs M elem rest
+  | .struct name, .imm _ k :: rest =>
+    match structs.lookup name with
+    | some fields =>
+      match fields[k]? with
+      | some field =>
+        ((fields.take k).foldlM (fun acc t => (acc + ·) <$> H.sizeOf structs H.sizeFuel t) 0).isSome &&
+          gepPathOkM structs M field rest
+      | none => false
+    | none => false
+  | _, _ => false
+
+theorem gepPathOkM_eq (structs : List (String × List Ty)) (decls : List (Nat × Ty)) :
+    ∀ (ty : Ty) (idxs : List Operand), gepPathOkM structs (Steps.NatMap.ofList decls) ty idxs = gepPathOk structs decls ty idxs
+  | _, [] => rfl
+  | .ptr elem, i :: rest => by
+    simp only [gepPathOkM, gepPathOk, valOp, opTyM_eq, gepPathOkM_eq]
+  | .array elem _, i :: rest => by
+    simp only [gepPathOkM, gepPathOk, valOp, opTyM_eq, gepPathOkM_eq]
+  | .struct name, .imm b k :: rest => by
+    simp only [gepPathOkM, gepPathOk]
+    cases structs.lookup name with
+    | none => rfl
+    | some fields =>
+      dsimp only
+      cases fields[k]? with
+      | none => rfl
+      | some field => simp only [gepPathOkM_eq]
+  | .struct _, .var _ :: _ | .int _, _ :: _ | .unit, _ :: _ | .objRef _, _ :: _ | .constRef _, _ :: _ | .enum _, _ :: _ => rfl
+
+/-- `rmInstS` looking up variable types in a `NatMap` (`rmInstSM_eq`). -/
+def rmInstSM (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (M : Steps.NatMap Ty) (s : HStmt) : Bool :=
+  let scalarOpM (o : Operand) : Bool := (opTyM M o).any Ty.value
+  let valOpM (o : Operand) : Bool := (opTyM M o).any Ty.value && immOk o
+  let opBitsM (o : Operand) : Option Nat := (opTyM M o).map Ty.bits
+  let objOpM (o : Operand) : Bool := (opTyM M o).any fun t => Ty.value t || Ty.isObjRef t
+  match s.dsts, s.inst with
+  | [(_, τ)], .aggMake ty args =>
+    match ty.fieldTys structs with
+    | some tys => decide (τ = ty) && (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty) &&
+        args.length == tys.length && (args.zip tys).all fun p => argOkM structs M p.2 p.1
+    | none => false
+  | [(_, τ)], .extractConst a k =>
+    match (opTyM M a).bind (·.fieldTys structs) with
+    | some tys => decide (tys[k]? = some τ)
+    | none => false
+  | [(_, τ)], .base (.mload a ty) => scalarOpM a && decide (τ = ty) && Ty.hType structs sizeFuel ty
+  | [(_, τ)], .gep (.ptr pt) base idxs => scalarOpM base && gepDst τ && gepPathOkM structs M (.ptr pt) idxs
+  | [(_, τ)], .truncNuw a ty => valOpM a && Ty.value ty && decide (τ = ty) && (ty matches .int _)
+  | [(_, τ)], .base (.bin op a b) =>
+    !op.generic && valOpM a && valOpM b && opBitsM a == opBitsM b &&
+      match opBitsM a with
+      | some n => dstInt τ n && (n == 256 || !wideOp op)
+      | none => false
+  | [(_, τ)], .base (.cmp _ a b) => valOpM a && valOpM b && opBitsM a == opBitsM b && decide (τ = .int 1)
+  | [(_, τ)], .base (.isZero a) => valOpM a && decide (τ = .int 1)
+  | [(_, τ)], .base (.not a) | [(_, τ)], .base (.neg a) =>
+    valOpM a && match opBitsM a with | some n => dstInt τ n | none => false
+  | [(_, τ)], .base (.cast _ a ty) => valOpM a && Ty.value ty && decide (τ = ty)
+  | [(_, τ)], .base (.select c a b) => valOpM c && Ty.value τ && argOkM structs M τ (.op a) && argOkM structs M τ (.op b)
+  | [(_, τ)], .base (.blackBox a) => Ty.value τ && argOkM structs M τ (.op a)
+  | [(_, τ₁), (_, τ₂)], .base (.ovf _ a b) | [(_, τ₁), (_, τ₂)], .divOvf _ a b =>
+    valOpM a && valOpM b && opBitsM a == opBitsM b && decide (τ₂ = .int 1) &&
+      match opBitsM a with | some n => decide (τ₁ = .int n) | none => false
+  | [(_, τ)], .base (.evm eop args) =>
+    (evmReadOp eop || decide (eop = .mload) || decide (eop = .keccak256)) &&
+      eop.arity.map (·.1) == some args.length && args.all valOpM && dstInt τ 256
+  | [(_, τ)], .base (.keccakWords ws) => ws.all valOpM && dstInt τ 256
+  | [(_, τ)], .constRef ty g => constRefOk structs globals τ ty g
+  | [(_, τ)], .constProj baseTy base idxs =>
+    decide (opTyM M base = some (.constRef baseTy)) &&
+      match idxs.mapM projIdx with
+      | some ks => !ks.isEmpty && match constProjTy structs baseTy ks with
+        | some fty => decide (τ = .constRef fty)
+        | none => false
+      | none => false
+  | [(_, τ)], .constIndex baseTy base idx =>
+    decide (opTyM M base = some (.constRef baseTy)) && valOpM idx &&
+      match baseTy with | .array elem _ => decide (τ = .constRef elem) | _ => false
+  | [(_, τ)], .base (.symAddr n) => decide (τ = .int 256) && syms.contains n
+  | [(_, τ)], .objProj baseTy base idxs => objOpM base && refDst τ && gepPathOkM structs M (.ptr baseTy) (.imm 256 0 :: idxs)
+  | [(_, τ)], .objIndex baseTy base idx =>
+    objOpM base && refDst τ && (baseTy matches .array _ _) && gepPathOkM structs M (.ptr baseTy) [.imm 256 0, idx]
+  | [(_, τ)], .objLoad ty obj =>
+    objOpM obj && decide (τ = ty) &&
+      (Ty.hType structs sizeFuel ty || Ty.vType structs sizeFuel ty && (H.sizeOf structs sizeFuel ty).any (· != 0))
+  | [(_, τ)], .enumMake name variant args =>
+    decide (τ = .enum name) && match enumEntry structs name, structs.lookup (variantName name variant) with
+      | some (tb, vs), some tys => decide (variant < vs.length) && decide (variant < 2 ^ tb) &&
+          args.length == tys.length && (args.zip tys).all fun p => argOkM structs M p.2 p.1
+      | _, _ => false
+  | [(_, τ)], .enumTag a =>
+    match opTyM M a with | some (.enum name) => (enumEntry structs name).any fun e => decide (τ = .int e.1) | _ => false
+  | [(_, τ)], .enumIsVariant a _ =>
+    match opTyM M a with | some (.enum _) => decide (τ = .int 1) | _ => false
+  | [(_, τ)], .enumExtract a variant k =>
+    match opTyM M a with
+    | some (.enum name) => match structs.lookup (variantName name variant) with
+      | some tys => decide (tys[k]? = some τ)
+      | none => false
+    | _ => false
+  | [(_, τ)], .enumProj name obj variant k =>
+    objOpM obj && refDst τ && (enumFieldOffset structs (H.sizeOf structs H.sizeFuel) name variant k).isSome
+  | [(_, τ)], .enumAssertVariantRef name obj _ =>
+    (opTyM M obj).any refDst && immOk obj && refDst τ && (enumEntry structs name).isSome
+  | [(_, τ)], .enumGetTag name obj =>
+    objOpM obj && (enumEntry structs name).any fun e => decide (τ = .int e.1)
+  | [(_, τ)], .bswap a => valOpM a && match opBitsM a with | some n => dstInt τ n | none => false
+  | _, _ => false
+
+theorem rmInstSM_eq (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (decls : List (Nat × Ty)) (s : HStmt) :
+    rmInstSM structs globals syms (Steps.NatMap.ofList decls) s = rmInstS structs globals syms decls s := by
+  rcases s with ⟨ds, i⟩
+  rcases ds with _ | ⟨⟨v₁, τ₁⟩, _ | ⟨⟨v₂, τ₂⟩, _ | _⟩⟩
+  · rfl
+  · have hval : (fun o => (opTy decls o).any Ty.value && immOk o) = valOp decls := by funext o; rfl
+    cases i with
+    | base bi =>
+      cases bi <;> simp [rmInstSM, rmInstS, mloadOk, binOk, cmpOk, isZeroOk, unOk, castOk, selectOk, blackBoxOk, evmOk,
+        keccakWordsOk, scalarOp, valOp, opBits, opTyM_eq, argOkM_eq, hval]
+    | gep ty _ _ =>
+      cases ty <;> simp [rmInstSM, rmInstS, gepOk, scalarOp, opTyM_eq, gepPathOkM_eq]
+    | _ =>
+      simp [rmInstSM, rmInstS, aggMakeOk, extractOk, truncOk, constProjOk, constIndexOk, objProjOk, objIndexOk, objLoadOk,
+        enumMakeOk, enumTagOk, enumIsVariantOk, enumExtractOk, enumProjOk, enumAssertRefOk, enumGetTagOk, unOk,
+        valOp, opBits, objOp, opTyM_eq, argOkM_eq, gepPathOkM_eq]
+  · cases i with
+    | base bi =>
+      cases bi <;> simp [rmInstSM, rmInstS, ovfOk, valOp, opBits, opTyM_eq]
+    | _ =>
+      simp [rmInstSM, rmInstS, ovfOk, valOp, opBits, opTyM_eq]
+  · rfl
+
+/-- `rmPhi` looking up variable types in a `NatMap` (`rmPhiM_eq`). -/
+def rmPhiM (structs : List (String × List Ty)) (M : Steps.NatMap Ty) (φ : Phi) : Bool :=
+  φ.incoming.all fun q => argOkM structs M φ.ty (.op q.1)
+
+theorem rmPhiM_eq (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (φ : Phi) :
+    rmPhiM structs (Steps.NatMap.ofList decls) φ = rmPhi structs decls φ := by
+  simp only [rmPhiM, rmPhi, argOkM_eq]
+
+/-- `blockOk` looking up variable types in a `NatMap` (`blockOkM_eq`). -/
+def blockOkM (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (S : List FoldRules.SEntry)
+    (M : Steps.NatMap Ty) (fresh : Nat → Bool) (b b' : HBlock) : Bool :=
+  b'.id == b.id && decide (b'.term = b.term) &&
+    mergeOk (fun φ => rmPhiM structs M φ && fresh φ.dst) b.phis b'.phis &&
+    mergeOk (fun s => (rmInstSM structs globals syms M s || constLoadOk structs globals S s) && s.dsts.all fun d => fresh d.1)
+      b.body b'.body
+
+theorem blockOkM_eq (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (S : List FoldRules.SEntry) (decls : List (Nat × Ty)) (fresh : Nat → Bool) (b b' : HBlock) :
+    blockOkM structs globals syms S (Steps.NatMap.ofList decls) fresh b b' =
+      blockOk structs globals syms S decls fresh b b' := by
+  have h1 : (fun φ => rmPhiM structs (Steps.NatMap.ofList decls) φ && fresh φ.dst) =
+      (fun φ => rmPhi structs decls φ && fresh φ.dst) := by
+    funext φ; rw [rmPhiM_eq]
+  have h2 : (fun s => (rmInstSM structs globals syms (Steps.NatMap.ofList decls) s || constLoadOk structs globals S s) &&
+        s.dsts.all fun d => fresh d.1) =
+      (fun s => (rmInstS structs globals syms decls s || constLoadOk structs globals S s) &&
+        s.dsts.all fun d => fresh d.1) := by
+    funext s; rw [rmInstSM_eq]
+  simp only [blockOkM, blockOk, h1, h2]
+
 /-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`.  The declarations of `f`, its
     static references and the ids of `f'` are computed once, not per block. -/
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length then false else
-  let decls := f.decls
+  let declsM := Steps.NatMap.ofList f.decls
   let hasCL := f.blocks.any fun b => b.body.any fun s => match s.inst with | .constLoad _ _ => true | _ => false
   let S := if hasCL then SccpLoad.refsOf structs f else []
   let ids := f'.idSet
-  hPre f && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
-    (f'.blocks.zip f.blocks).all fun p =>
-      blockOk structs globals syms S decls (fun x => (ids.find? x).isNone) p.2 p.1
+  decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
+    ((f'.blocks.zip f.blocks).all fun p =>
+      blockOkM structs globals syms S declsM (fun x => (ids.find? x).isNone) p.2 p.1) &&
+    hPre f
 
 /-- `f'` is `f` with dead statements and phis removed: no symbol is known to the check. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
