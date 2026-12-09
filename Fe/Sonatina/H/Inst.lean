@@ -213,26 +213,6 @@ def castVal (st : State) (op : CastOp) (x : Val) (ty : Ty) : Option Val :=
     | _, .agg _, _ | _, .cref .., _ => none
     | op, x, _ => some (.int bits (op.eval x.bits (st.word x) bits))
 
-/-- The offset a `gep` adds, from the type `ty` it steps through and its indices (§3.2):
-    through a pointer or an array, the index times the element's size; through a struct, the
-    sizes of the fields before the index.  `none` through a scalar, out of a struct's fields,
-    or for a size `sizeOf` does not give.  Indices are read as unsigned words, as machine
-    lowering reads a dynamic one (`lower_gep`). -/
-def gepOffset (structs : List (String × List Ty)) (word : Val → Nat) : Ty → List Val → Option Nat
-  | _, [] => some 0
-  | .ptr elem, i :: rest | .array elem _, i :: rest => do
-    let size ← sizeOf structs sizeFuel elem
-    let off ← gepOffset structs word elem rest
-    return word i * size + off
-  | .struct name, i :: rest => do
-    let fields ← structs.lookup name
-    let k := word i
-    let field ← fields[k]?
-    let before ← (fields.take k).foldlM (fun acc t => (acc + ·) <$> sizeOf structs sizeFuel t) 0
-    let off ← gepOffset structs word field rest
-    return before + off
-  | _, _ :: _ => none
-
 /-- The EVM operations that touch no memory: the machine IR's interpreter runs them
     (`EvmOp.run`), and so does H. -/
 def _root_.Fe.Sonatina.EvmOp.memFree : EvmOp → Bool
@@ -372,72 +352,6 @@ def evmH (I : ExecutionEnv) (st : State) (op : EvmOp) (args : List Val) : IRes :
           (uw v) input I.perm
   | .msize, _ => .stuck "evm_msize is not in H (E4)"
   | _, _ => .stuck "an EVM operation with the wrong operands"
-
-/-- The index a value is, if it is an integer that is not negative as a signed one of its width:
-    `const.proj` takes no other (Sonatina's verifier: `const.proj index must be a non-negative
-    immediate value`, where `1.i1` is negative, `true` being all ones).  The verifier asks for an
-    immediate; H asks for the value only, so that the meaning of an instruction stays that of its
-    operands' values, which every renaming of operands (`stepInst_mapOps`, SCCP, GVN) keeps: an
-    instruction stuck on a variable and defined on the immediate it is folded to would not refine. -/
-def Val.nonnegIdx : Val → Option Nat
-  | .int bits n => if n < 2 ^ (bits - 1) then some n else none
-  | _ => none
-
-/-- Where a constant reference's path ends in its global's initializer. -/
-inductive CPathRes where
-  /-- The type and initializer at the path. -/
-  | ok (ty : Ty) (init : GInit)
-  /-- An array index at or past the array's length: `const.load` there is `ub`. -/
-  | oob
-  /-- The path or the initializer is not of the type: `const.load` there is stuck. -/
-  | invalid
-  deriving Repr, DecidableEq
-
-/-- The type and initializer a path of struct-field and array-element indices leads to in an
-    initializer `init` of type `ty` (Sonatina's `const.proj` and `const.index`).  An array index
-    past the length is `oob`, whatever follows it. -/
-def evalConstPath (structs : List (String × List Ty)) : Ty → GInit → List Nat → CPathRes
-  | ty, init, [] => .ok ty init
-  | .struct name, .struct fields, k :: rest =>
-    match structs.lookup name with
-    | some ftys =>
-      match ftys[k]?, fields[k]? with
-      | some fty, some finit => evalConstPath structs fty finit rest
-      | _, _ => .invalid
-    | none => .invalid
-  | .array elem len, .array items, k :: rest =>
-    if items.length != len then .invalid
-    else if h : k < items.length then evalConstPath structs elem items[k] rest
-    else .oob
-  | _, _, _ :: _ => .invalid
-
-/-- The value of an initializer of type `ty` (`const.load`): an integer leaf in the range of its
-    type (`i1`: 0 or 1) as the integer of that width (a negative leaf wrapped to its two's
-    complement), an array of exactly its length and a struct with one initializer per field, as the
-    aggregates of their values; `none` for an initializer that is not of its type, within `fuel`
-    levels of nesting. -/
-def ginitToVal (structs : List (String × List Ty)) : Nat → Ty → GInit → Option Val
-  | _, .int bits, .int n =>
-    if widths.contains bits && intFits bits n then some (.int bits (wrap bits n)) else none
-  | 0, _, _ => none
-  | fuel + 1, .array elem len, .array items =>
-    if items.length == len then .agg <$> items.mapM (ginitToVal structs fuel elem) else none
-  | fuel + 1, .struct name, .struct fields => do
-    let ftys ← structs.lookup name
-    if ftys.length == fields.length then
-      .agg <$> (ftys.zip fields).mapM fun (t, g) => ginitToVal structs fuel t g
-    else none
-  | _ + 1, _, _ => none
-
-/-- The type `const.proj` reaches through the struct-field indices `ks` from `ty`: structs only
-    (an array is indexed by `const.index`). -/
-def constProjTy (structs : List (String × List Ty)) : Ty → List Nat → Option Ty
-  | ty, [] => some ty
-  | .struct name, k :: rest => do
-    let ftys ← structs.lookup name
-    let fty ← ftys[k]?
-    constProjTy structs fty rest
-  | _, _ :: _ => none
 
 /-- Run an instruction other than `alloca`, `evm_malloc` and `call` (which the relation runs):
     the values it gives and the state after it, or how the run ends. -/

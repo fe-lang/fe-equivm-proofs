@@ -199,29 +199,6 @@ def State.loadTy (structs : List (String × List Ty)) (st : State) (b : Nat) :
       return (acc.1 ++ [v], acc.2 + m)) ([], 0)
     return (.agg vs, n)
 
-/-- The bytes of a size, in Sonatina's EVM layout (`crates/ir/src/isa/evm.rs`): every scalar and
-    pointer a word, a struct the sum of its fields, an array its length times its element's.
-    `none` past `fuel` levels of nesting, for a struct the module does not declare, and for a
-    `constref<_>`, which has no storage in H (Sonatina's layout gives it a word; no H value of a
-    type that holds one is stored: `alloca`, `obj.alloc` and `evm_malloc` of one are stuck, as
-    `mload`, `mstore` and `agg.make` are, `Ty.hType`). -/
-def sizeOf (structs : List (String × List Ty)) : Nat → Ty → Option Nat
-  | _, .int _ | _, .ptr _ | _, .objRef _ => some 32
-  | _, .unit => some 0
-  | _, .constRef _ => none
-  | 0, _ => none
-  | fuel + 1, .array elem len => (sizeOf structs fuel elem).map (len * ·)
-  | fuel + 1, .enum name => do
-    let (_, vs) ← enumEntry structs name
-    let sizes ← vs.mapM fun t => sizeOf structs fuel t
-    return 32 + sizes.foldl max 0
-  | fuel + 1, .struct name => do
-    let fields ← structs.lookup name
-    fields.foldlM (fun acc t => (acc + ·) <$> sizeOf structs fuel t) 0
-
-/-- The nesting `sizeOf` allows: far more than any type of the corpus. -/
-def sizeFuel : Nat := 64
-
 /-! ## Values of types that hold an enum (E3b)
 
 An enum value is `agg [tag, agg fields-of-its-variant]` (V3) and says nothing of the payload words its

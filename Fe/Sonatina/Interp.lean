@@ -67,16 +67,6 @@ structure Ctx where
 /-- A run past what the semantics defines: it does not terminate. -/
 def stuck {α : Type} : FeM α := Fe.M.diverge
 
-/-- `n` modulo `2 ^ bits`. -/
-def wrap (bits : Nat) (n : Int) : Nat := (n % (2 ^ bits : Int)).toNat
-
-/-- The two's complement integer of a value of `bits` bits. -/
-def signed (bits value : Nat) : Int :=
-  if value < 2 ^ (bits - 1) then value else (value : Int) - 2 ^ bits
-
-/-- `n` is a signed integer of `bits` bits. -/
-def fitsSigned (bits : Nat) (n : Int) : Bool := -(2 ^ (bits - 1) : Int) ≤ n && n < 2 ^ (bits - 1)
-
 def word (v : UInt256) : Val := .int 256 v.toNat
 
 def bool (b : Bool) : Val := .int 1 (if b then 1 else 0)

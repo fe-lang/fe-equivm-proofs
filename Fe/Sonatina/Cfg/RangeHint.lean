@@ -635,29 +635,6 @@ def joinIv (a b : List (Nat × Iv)) : List (Nat × Iv) :=
     | some j => some (p.1, p.2.join j)
     | none => none
 
-/-- Depth first search: the finish order consed, so that it is the reverse postorder; `vis` the blocks visited. -/
-def dfs (succ : Nat → List Nat) : Nat → List (Nat × Bool) → Steps.NatMap Unit → List Nat → List Nat
-  | 0, _, _, post => post
-  | _, [], _, post => post
-  | fuel + 1, (b, true) :: st, vis, post => dfs succ fuel st vis (b :: post)
-  | fuel + 1, (b, false) :: st, vis, post =>
-    if (vis.find? b).isSome then dfs succ fuel st vis post
-    else dfs succ fuel ((succ b).map (·, false) ++ (b, true) :: st) (vis.insert b ()) post
-
-/-- The blocks of `f` by id: for an id, its first block, the one `HFunc.block?` finds. -/
-def blockMap (f : HFunc) : Steps.NatMap HBlock := .ofListBy (·.id) f.blocks
-
-/-- The blocks reachable from the entry, in reverse postorder, with the blocks by id `B`. -/
-def rpoOf (f : HFunc) (B : Steps.NatMap HBlock) : List Nat :=
-  match f.blocks.head? with
-  | none => []
-  | some e =>
-    let n := f.blocks.length + 1
-    dfs (fun b => ((B.find? b).map (·.term.succs)).getD []) (4 * n * n) [(e.id, false)] .empty []
-
-/-- The blocks reachable from the entry, in reverse postorder. -/
-def rpo (f : HFunc) : List Nat := rpoOf f (blockMap f)
-
 /-- A set of values: the map for membership and the list of its elements, each once. -/
 structure VarSet where
   map : Steps.NatMap Unit := .empty

@@ -21,15 +21,6 @@ namespace Fe.Sonatina.H
 
 open Ethereum Fe Fe.EVM Fe.Sonatina
 
-deriving instance DecidableEq for HInst
-deriving instance DecidableEq for HTerm
-deriving instance DecidableEq for HStmt
-deriving instance DecidableEq for HBlock
-deriving instance DecidableEq for HFunc
-deriving instance DecidableEq for HModule
-deriving instance DecidableEq for HSection
-deriving instance DecidableEq for Object
-
 /-! ## Replacing functions -/
 
 /-- The module with the functions `fs` in place of those of the same name. -/
