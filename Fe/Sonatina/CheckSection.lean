@@ -803,9 +803,30 @@ theorem find_table {v : UInt256} : ∀ {cs : List (Nat × Nat)},
         simp [h, this]
     simp only [List.find?_cons, heq, find_table fun kd' h' => hcs kd' (List.mem_cons_of_mem _ h')]
 
-theorem nodup_iff : ∀ (l : List Nat), nodup l = true ↔ l.Nodup
-  | [] => by simp [nodup]
-  | x :: xs => by simp [nodup, nodup_iff xs]
+theorem nodupAux_iff (seen : Steps.NatMap Unit) :
+    ∀ (l : List Nat), nodupAux seen l = true ↔ l.Nodup ∧ ∀ x ∈ l, seen.find? x = none
+  | [] => by simp [nodupAux]
+  | x :: xs => by
+    simp only [nodupAux, Bool.and_eq_true, Option.isNone_iff_eq_none, nodupAux_iff, List.nodup_cons,
+      List.mem_cons, forall_eq_or_imp]
+    constructor
+    · rintro ⟨hx, hnd, hrest⟩
+      refine ⟨⟨fun hmem => ?_, hnd⟩, hx, fun y hy => ?_⟩
+      · have := hrest x hmem; simp [Steps.NatMap.find?_insert] at this
+      · have := hrest y hy
+        rw [Steps.NatMap.find?_insert] at this
+        by_cases h : y = x
+        · simp [h] at this
+        · simp [h] at this; exact this
+    · rintro ⟨⟨hnot, hnd⟩, hx, hrest⟩
+      refine ⟨hx, hnd, fun y hy => ?_⟩
+      rw [Steps.NatMap.find?_insert]
+      split_ifs with h
+      · exact absurd (h ▸ hy) hnot
+      · exact hrest y hy
+
+theorem nodup_iff (l : List Nat) : nodup l = true ↔ l.Nodup := by
+  simp [nodup, nodupAux_iff, Steps.NatMap.find?_empty]
 
 /-- The successor's entry slots, as the predecessor's expressions give them, have the words
     its values have once entered. -/

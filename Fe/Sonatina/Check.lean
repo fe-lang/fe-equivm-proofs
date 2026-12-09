@@ -1,6 +1,7 @@
 import Fe.Sonatina.Hints
 import Fe.Sonatina.Decode
 import Fe.Sonatina.Plan
+import Fe.Sonatina.Steps.NatMap
 
 /-!
 # Checking bytes against the machine IR
@@ -897,29 +898,45 @@ def zeroRank (f : Func) (place : Nat → Option Nat) : Nat → Nat → Nat
     | some s => if place s == place b then zeroRank f place n s + 1 else 0
     | none => 0
 
-/-- No value occurs twice. -/
-def nodup : List Nat → Bool
+/-- No value occurs twice (tail-recursive over a `NatMap` set). -/
+def nodupAux (seen : Steps.NatMap Unit) : List Nat → Bool
   | [] => true
-  | x :: xs => !xs.contains x && nodup xs
+  | x :: xs => (seen.find? x).isNone && nodupAux (seen.insert x ()) xs
+
+/-- No value occurs twice. -/
+def nodup (l : List Nat) : Bool := nodupAux .empty l
 
 /-- Whether the function's code does nothing to memory beyond its machine IR. -/
 def inClass (f : FuncHint) : Bool :=
   f.spills.all (fun sp => !(sp.location matches .frame _)) && !f.frame.dynamicFrame &&
     !f.frame.lazyFrame && !f.frame.dynSpInit && f.frame.callPreserves == 0
 
-/-- The blocks from which the function may return: those that end in `ret`, and those with a
-    successor among them, found in as many rounds as the function has blocks. -/
-def returning (f : Func) : List Nat :=
-  (List.range f.blocks.length).foldl (fun S _ => f.blocks.filterMap fun b =>
-    if (b.term matches .ret _) || b.term.succs.any S.contains then some b.id else none) []
+/-- Reverse-BFS worklist from the blocks that end in `ret`. -/
+def returningAux (P : Steps.NatMap (List Nat)) : Nat → List Nat → Steps.NatMap Unit → Steps.NatMap Unit
+  | 0, _, seen => seen
+  | _ + 1, [], seen => seen
+  | fuel + 1, b :: work, seen =>
+    if (seen.find? b).isSome then returningAux P fuel work seen
+    else returningAux P fuel ((P.find? b).getD [] ++ work) (seen.insert b ())
+
+/-- The blocks from which the function may return, as a set (reverse BFS from `ret` blocks). -/
+def returningSet (f : Func) : Steps.NatMap Unit :=
+  let P : Steps.NatMap (List Nat) := f.blocks.foldl (fun m b =>
+    b.term.succs.eraseDups.foldl (fun m s => m.insert s (b.id :: (m.find? s).getD [])) m) .empty
+  let roots := f.blocks.filterMap fun b => if b.term matches .ret _ then some b.id else none
+  let n := f.blocks.length
+  returningAux P (4 * n * (n + 1) + 4) roots .empty
 
 /-- The blocks found are all of them: no other block ends in `ret` or goes to one of them. -/
 def returningClosed (f : Func) : Bool :=
-  f.blocks.all fun b => (returning f).contains b.id ||
-    !(b.term matches .ret _) && !b.term.succs.any (returning f).contains
+  let R := returningSet f
+  f.blocks.all fun b => (R.find? b.id).isSome ||
+    !(b.term matches .ret _) && !b.term.succs.any fun s => (R.find? s).isSome
 
 /-- Whether the function returns: it may from its entry block. -/
-def returns (f : Func) : Bool := (f.blocks.head?.map ((returning f).contains ·.id)).getD false
+def returns (f : Func) : Bool :=
+  let R := returningSet f
+  (f.blocks.head?.map fun b => (R.find? b.id).isSome).getD false
 
 /-- The values a function defines: its parameters, phis and statements' results. -/
 def _root_.Fe.Sonatina.Func.defs (f : Func) : List Nat :=
@@ -943,7 +960,9 @@ def callees (low : Lowering) (entry : String) (g : String) : Option Callee := do
 
 /-- The frame of function `f` of the section. -/
 def frameOf (low : Lowering) (entry : String) (f : Func) : Frame :=
-  ⟨f.fresh, returns f, fun b => returns f && (returning f).contains b, callees low entry⟩
+  let R := returningSet f
+  let rets := (f.blocks.head?.map fun b => (R.find? b.id).isSome).getD false
+  ⟨f.fresh, rets, fun b => rets && (R.find? b).isSome, callees low entry⟩
 
 /-- Block `b` of function `f` matches its bytes, from its offset and planned entry stack, the
     section entry's block's events led by the free pointer's store. -/
