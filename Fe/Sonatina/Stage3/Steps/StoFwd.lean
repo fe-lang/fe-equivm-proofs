@@ -184,14 +184,23 @@ def storeVal (C : Nat → Bool) : Operand → Bool
   | .var x => C x
   | .imm w n => w == 256 && decide (n < 2 ^ 256)
 
-/-- The class of the values stores make facts of: `intClass` with facts from stores, else none. -/
-def classOf (stores : Bool) (f : HFunc) : Nat → Bool :=
-  if stores then fun x => ((intClass f).find? x).isSome else fun _ => false
+/-- The class of the values stores make facts of, from the integer class `K` of the function: `K` with facts from stores,
+    else none. -/
+def classIn (stores : Bool) (K : Steps.NatMap Unit) : Nat → Bool :=
+  if stores then fun x => (K.find? x).isSome else fun _ => false
 
-/-- The values a store makes a fact of: with facts from stores, those of `classOf` (`storeVal`), else none. -/
-def svOf (stores : Bool) (f : HFunc) : Operand → Bool :=
-  let C := classOf stores f
+/-- The values a store makes a fact of, from the integer class `K`: with facts from stores, those of `classIn` (`storeVal`),
+    else none. -/
+def svIn (stores : Bool) (K : Steps.NatMap Unit) : Operand → Bool :=
+  let C := classIn stores K
   fun v => stores && storeVal C v
+
+/-- `classIn` of the function's integer class.  The checks compute `intClass f` once and pass it to `classIn` and `svIn`: a
+    closure built from `intClass f` would compute the class again at each query. -/
+def classOf (stores : Bool) (f : HFunc) : Nat → Bool := classIn stores (intClass f)
+
+/-- `svIn` of the function's integer class. -/
+def svOf (stores : Bool) (f : HFunc) : Operand → Bool := svIn stores (intClass f)
 
 /-! ## The facts at the entry of a block -/
 
@@ -210,17 +219,20 @@ abbrev Entry := EntryHint.Entry SFact
 /-- The class of stored values is closed (`intOk`), and the claims are inductive (`EntryHint.hintOk`): none at the entry block,
     each in scope at its block, and each a fact at the end of every reachable predecessor, back edges included. -/
 def hintOk (stores : Bool) (f : HFunc) (R : Entry) : Bool :=
-  intOk (classOf stores f) f && EntryHint.hintOk (tr (svOf stores f) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R
+  let K := intClass f
+  intOk (classIn stores K) f && EntryHint.hintOk (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R
 
 /-- The checker's claims (untrusted: `hintOk` checks them). -/
 def stoHint (stores : Bool) (f : HFunc) : Entry :=
-  EntryHint.hint (tr (svOf stores f) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f
+  let K := intClass f
+  EntryHint.hint (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f
 
 /-- The forwardable loads of `f` that `f'` lacks, each block from the facts `R` claims at its entry, with whether a store made
     the fact. -/
 def fwdListB (stores : Bool) (f f' : HFunc) (R : Entry) : List (Nat × Operand × Bool) :=
   let ids := f'.ids
-  let sv := svOf stores f
+  let K := intClass f
+  let sv := svIn stores K
   f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !ids.contains y) (EntryHint.get R b.id) b.body
 
 /-- The value an operand resolves to through the aliases `L`, following at most `n` of them. -/

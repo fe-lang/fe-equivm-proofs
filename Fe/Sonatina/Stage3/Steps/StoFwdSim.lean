@@ -335,7 +335,7 @@ theorem entry_holds {f : HFunc} (hP : hPre f = true) {I : ExecutionEnv} {structs
 
 theorem svOf_spec {stores : Bool} {f : HFunc} {v : Operand} (h : svOf stores f v = true) :
     stores = true ∧ storeVal (classOf stores f) v = true := by
-  simpa [svOf] using h
+  simpa [svOf, svIn, classOf] using h
 
 theorem hintOk_int {stores : Bool} {f : HFunc} {R : Entry} (h : hintOk stores f R = true) : intOk (classOf stores f) f = true := by
   simp only [hintOk, Bool.and_eq_true] at h
