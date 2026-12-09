@@ -63,7 +63,9 @@ def infer (f f' : HFunc) : List (Nat × Operand) :=
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length then false else
   let L := infer f f'
-  hPre f && L.all (fun p => AliasGen.atEnterB f L p.1 p.2) && AdceH.checkFunc structs globals (ImmFold.mapFunc L f) f'
+  let S := DomScope.of f
+  hPreWith S.skel S.dom && L.all (fun p => AliasGen.atEnterB f S.defs S.dom L p.1 p.2) &&
+    AdceH.checkFunc structs globals (ImmFold.mapFunc L f) f'
 
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
@@ -72,7 +74,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   unfold checkFunc at h
   split at h
   · cases h
-  · simp only [Bool.and_eq_true, List.all_eq_true] at h
+  · simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨hP, hL⟩, hA⟩ := h
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
       (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg)
@@ -84,7 +86,8 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   match hWhy f with
   | some (r, w) => some s!"the input fails hPre: {r} ({w})"
   | none =>
-    match L.find? fun p => !AliasGen.atEnterB f L p.1 p.2 with
+    let S := DomScope.of f
+    match L.find? fun p => !AliasGen.atEnterB f S.defs S.dom L p.1 p.2 with
     | some p =>
       some s!"phi v{p.1} is not aliased to an operand located at its block's entry (an immediate or a value in scope at the entry, and on every edge from a predecessor the phi's operand it or aliased to it)"
     | none => AdceH.whyFunc structs globals (ImmFold.mapFunc L f) f'

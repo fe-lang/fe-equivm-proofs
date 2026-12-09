@@ -3,6 +3,7 @@ import Fe.Sonatina.Stage3.Steps.PureSpec
 import Fe.Sonatina.Stage3.Steps.AliasGenV
 import Fe.Sonatina.Cfg.PtrAgree
 import Fe.Sonatina.Cfg.IntVars
+import Fe.Sonatina.Cfg.Scope
 
 /-!
 # `gvn_rewrite`: the state-free classes (`s3/gvn`, stage G1), the pure instructions (G2), the identities and cancellations (G2c), the phis (G3)
@@ -418,22 +419,17 @@ analysis is redone per statement, entry or operand.  The proofs read the lookups
 
 /-- What the rules read of a function, bound once (`Scope.of`).  Every check binds it once per function and passes it to each call it
     makes; the default `Scope.of f` of `targetOk` serves only the statements of the proofs (audited texts), never a check. -/
-structure Scope where
+structure Scope extends DomScope where
   /-- The declared types, by value. -/
   tys : NatMap Ty
   /-- The integers of `intSrcs`. -/
   ints : List Nat
   /-- The instructions of the single-result statements, by result. -/
   insts : NatMap HInst
-  /-- The definitions (`Steps.defsOf`). -/
-  defs : NatMap Steps.Def
-  /-- The dominator tree. -/
-  dom : Steps.DomTree
 
 /-- What the rules read of `f`. -/
 def Scope.of (f : HFunc) : Scope :=
-  let F := f.skel
-  ⟨.ofList (Cfg.declsOf f), intSrcs f, .ofList (defInsts f), Steps.defsOf F, Steps.domTree F⟩
+  ⟨DomScope.of f, f.tyMap, intSrcs f, .ofList (defInsts f)⟩
 
 /-- The declared type of `x`. -/
 def Scope.ty (S : Scope) (x : Nat) : Option Ty := S.tys.find? x
@@ -845,7 +841,7 @@ def fill (f : HFunc) (lost : NatMap Unit) (L : List (Nat × Operand)) : List (Na
   O.foldl (fun L b =>
     let L := b.phis.foldl (fun L φ =>
       if (lost.find? φ.dst).isNone || (L.lookup φ.dst).isSome then L
-      else match b.phis.find? fun ψ => ψ.dst != φ.dst && (lost.find? ψ.dst).isNone && AliasGen.atEnterB f L φ.dst (.var ψ.dst) with
+      else match b.phis.find? fun ψ => ψ.dst != φ.dst && (lost.find? ψ.dst).isNone && AliasGen.atEnterB f S.defs S.dom L φ.dst (.var ψ.dst) with
         | some ψ => L ++ [(φ.dst, .var ψ.dst)]
         | none => L) L
     b.body.zipIdx.foldl (fun L q => match q.1.dsts with
@@ -885,9 +881,9 @@ def phisOf (f f₁ : HFunc) (L : List (Nat × Operand)) : List (Nat × HInst) :=
     one of whose phis is `v` (`AliasGen.atEnterB`); and each fact is well formed (`phiOk`). -/
 def aliasesOkSt (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : Bool :=
   let S := Scope.of f
-  hPre f && L.all (fun p => (match p.2 with
+  hPreWith S.skel S.dom && L.all (fun p => (match p.2 with
     | .var r => entryOk f L p.1 r
-    | .imm .. => false) || stmtEntryOk S f L Φ p.1 p.2 || AliasGen.atEnterB f L p.1 p.2) &&
+    | .imm .. => false) || stmtEntryOk S f L Φ p.1 p.2 || AliasGen.atEnterB f S.defs S.dom L p.1 p.2) &&
     Φ.all fun p => phiOk S f L Φ p.1 p.2
 
 /-- What `aliasesOkSt` says of each entry and each fact. -/
@@ -898,7 +894,7 @@ def GvnWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : P
 
 theorem gvnWf_of_aliasesOkSt {f : HFunc} {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} (h : aliasesOkSt f L Φ = true) :
     hPre f = true ∧ GvnWf f L Φ := by
-  simp only [aliasesOkSt, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [aliasesOkSt, Scope.of, DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨hP, hL⟩, hΦ⟩ := h
   refine ⟨hP, fun w o hl => ?_, fun x i hxi => phiWf_of hP (hΦ (x, i) hxi)⟩
   have hw := hL (w, o) (Steps.mem_of_lookup hl)
@@ -1724,7 +1720,7 @@ def instKind : HInst → String
 def whyEntry (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p : Nat × Operand) : Option String :=
   let ok := (match p.2 with
     | .var r => entryOk f L p.1 r
-    | .imm .. => false) || stmtEntryOk S f L Φ p.1 p.2 || AliasGen.atEnterB f L p.1 p.2
+    | .imm .. => false) || stmtEntryOk S f L Φ p.1 p.2 || AliasGen.atEnterB f S.defs S.dom L p.1 p.2
   if ok then none else
   match locate f p.1 with
   | none => some s!"v{p.1}, a phi replaced by {repr p.2}, is not located at its block's entry: from some predecessor its operand is neither the one the replacement takes nor aliased to it, or the replacement is not in scope at the entry"

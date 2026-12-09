@@ -126,8 +126,9 @@ def hopsAB (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
     match L with
     | [] => AdceH.checkFunc S.module.structs S.module.globals f f₂
     | _ =>
-      L.all (fun p => AliasGen.atEnterB f L p.1 p.2) && AdceH.checkFunc S.module.structs S.module.globals (mapFunc L f) f₂ &&
-        hPre f
+      let Sc := DomScope.of f
+      L.all (fun p => AliasGen.atEnterB f Sc.defs Sc.dom L p.1 p.2) &&
+        AdceH.checkFunc S.module.structs S.module.globals (mapFunc L f) f₂ && hPreWith Sc.skel Sc.dom
 
 /-- `f'` is `f` with trivial phis substituted, dead phis and statements removed, branches to one block made jumps, blocks merged
     and forwarding blocks removed.  The hops are checked from the last: hop D is cheap and refuses most of what is refused,
@@ -151,7 +152,7 @@ theorem hopsAB_sound {S : HSection} {f f₂ : HFunc} {L : List (Nat × Operand)}
     dsimp only at h
     exact AdceH.checkFunc_sound h S.ctx I rfl rfl
   | cons p L =>
-    simp only [Bool.and_eq_true, List.all_eq_true] at h
+    simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨hL, hA⟩, hP⟩ := h
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
       (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFunc_sound hA S.ctx I rfl rfl)
@@ -210,7 +211,7 @@ def whyFunc (S : HSection) (f f' : HFunc) : Option String :=
     some s!"hop D: {((Merge.whyFunc f₃ f').map fun (c, d) => s!"{c} ({d})").getD ""}"
   else if !c.all (Collapse.checkFunc f₂) then
     some s!"hop C: {(Collapse.whyFunc f₂ f₃).getD ""}"
-  else if !skipAB && !L.isEmpty && !L.all (fun p => AliasGen.atEnterB f L p.1 p.2) then
+  else if !skipAB && !L.isEmpty && (let Sc := DomScope.of f; !L.all (fun p => AliasGen.atEnterB f Sc.defs Sc.dom L p.1 p.2)) then
     some "hop A: a trivial phi is not aliased to an operand located at its block's entry"
   else if !skipAB && !AdceH.checkFunc S.module.structs S.module.globals f₁ f₂ then
     some s!"hop B: {(AdceH.whyFunc S.module.structs S.module.globals f₁ f₂).getD ""}"

@@ -48,7 +48,7 @@ def pair : HFunc := loop [phiOf 1 0 1, phiOf 2 0 2] []
 
 def pairL : List (Nat × Operand) := [(1, .var 2)]
 
-theorem pair_check : (hPre pair && pairL.all fun p => atEnterB pair pairL p.1 p.2) = true := by decide +kernel
+theorem pair_check : (hPre pair && pairL.all fun p => atEnterB pair (Steps.defsOf pair.skel) pair.dom pairL p.1 p.2) = true := by decide +kernel
 
 /-- `return v1` read as `return v2`: the same behaviour, for any calls. -/
 theorem pair_sim (c : H.Ctx) (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc pairL pair) pair := by
@@ -56,12 +56,15 @@ theorem pair_sim (c : H.Ctx) (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   exact enterSim h.1 fun v o hl => atEnter_of_B h.1 (h.2 (v, o) (Steps.mem_of_lookup hl))
 
+private def atEnter (f : HFunc) (L : List (Nat × Operand)) (v : Nat) (o : Operand) : Bool :=
+  atEnterB f (Steps.defsOf f.skel) f.dom L v o
+
 -- the preheader's operands differ (0 and 1): refused
-#guard !atEnterB (loop [phiOf 1 0 1, phiOf 2 1 2] []) pairL 1 (.var 2)
+#guard !atEnter (loop [phiOf 1 0 1, phiOf 2 1 2] []) pairL 1 (.var 2)
 -- `v2` lists `block0` twice, the second with another operand: `enter` reads the first, the check asks every one
-#guard !atEnterB (loop [phiOf 1 0 1, ⟨2, .int 256, [(.imm 256 0, 0), (.imm 256 1, 0), (.var 2, 2)]⟩] []) pairL 1 (.var 2)
+#guard !atEnter (loop [phiOf 1 0 1, ⟨2, .int 256, [(.imm 256 0, 0), (.imm 256 1, 0), (.var 2, 2)]⟩] []) pairL 1 (.var 2)
 -- without the entry on the back edge: `v1` and `v2` read from `block2` are neither one operand nor aliased
-#guard !atEnterB pair [(1, .var 2), (2, .var 1)] 1 (.imm 256 0)
+#guard !atEnter pair [(1, .var 2), (2, .var 1)] 1 (.imm 256 0)
 
 /-! ## Two induction phis: the header's entry and the latch's statement justify each other -/
 
@@ -72,12 +75,12 @@ def indL : List (Nat × Operand) := [(1, .var 2), (4, .var 5)]
 
 #guard hPre (ind 1) && hPre (ind 2)
 -- congruent: `v1 ↦ v2` located at the header's entry (through `v4 ↦ v5` at the latch's end), `v4 ↦ v5` the same instruction
-#guard atEnterB (ind 1) indL 1 (.var 2)
+#guard atEnter (ind 1) indL 1 (.var 2)
 #guard LicmHoist.entryOkBy Gvn.pureOne (ind 1) indL 4 5
 -- not congruent (`v5 = add v2 2`): `AtEnter` of `v1 ↦ v2` trusts `L`'s entry `v4 ↦ v5`, which the client's check refuses
-#guard atEnterB (ind 2) indL 1 (.var 2)
+#guard atEnter (ind 2) indL 1 (.var 2)
 #guard !LicmHoist.entryOkBy Gvn.pureOne (ind 2) indL 4 5
 -- an alias that is no phi of the header and not in scope at its entry: refused
-#guard !atEnterB (ind 1) [(1, .var 5)] 1 (.var 5)
+#guard !atEnter (ind 1) [(1, .var 5)] 1 (.var 5)
 
 end Fe.Sonatina.Stage3.Place.AliasGen.Tests

@@ -9,6 +9,7 @@ import Fe.Sonatina.Stage3.Steps.StoInt
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Compose
 import Fe.Sonatina.Cfg.EnvFacts
+import Fe.Sonatina.Cfg.Scope
 
 /-!
 # The folds of `sccp_fold` (`s3/sccp`)
@@ -84,8 +85,23 @@ def zextOf (f : HFunc) (s : HStmt) : Option (Nat × Nat × Nat) :=
     | _ => none
   | _, _ => none
 
+/-- `zextOf` backed by a precomputed type lookup `tys`. -/
+def zextOfT (tys : Nat → Option Ty) (s : HStmt) : Option (Nat × Nat × Nat) :=
+  match s.dsts, s.inst with
+  | [(u, _)], .base (.cast .zext (.var y) (.int K)) =>
+    match tys y with
+    | some (.int M) => if Ty.value (.int K) = true ∧ M ≠ 256 then some (u, y, K) else none
+    | _ => none
+  | _, _ => none
+
 /-- The `zext`s of `f`, `u ↦ (y, K)` (`zextOf`). -/
-def zextsOf (f : HFunc) : List (Nat × Nat × Nat) := (f.blocks.flatMap (·.body)).filterMap (zextOf f)
+def zextsOf (f : HFunc) : List (Nat × Nat × Nat) :=
+  let T := f.tyMap
+  (f.blocks.flatMap (·.body)).filterMap (zextOfT T.find?)
+
+theorem zextOfT_eq (f : HFunc) (s : HStmt) : zextOfT f.tyMap.find? s = zextOf f s := by
+  have htys : f.tyMap.find? = tysOf f := funext fun x => HFunc.tyMap_find?_declsOf f x
+  simp only [zextOfT, zextOf, htys]
 
 /-- `u = sext y iK`, `iK` a type of H and `y` declared an integer below 256 bits: `(u, y, K)`. -/
 def sextOf (f : HFunc) (s : HStmt) : Option (Nat × Nat × Nat) :=
@@ -96,8 +112,23 @@ def sextOf (f : HFunc) (s : HStmt) : Option (Nat × Nat × Nat) :=
     | _ => none
   | _, _ => none
 
+/-- `sextOf` backed by a precomputed type lookup `tys`. -/
+def sextOfT (tys : Nat → Option Ty) (s : HStmt) : Option (Nat × Nat × Nat) :=
+  match s.dsts, s.inst with
+  | [(u, _)], .base (.cast .sext (.var y) (.int K)) =>
+    match tys y with
+    | some (.int M) => if Ty.value (.int K) = true ∧ M ≠ 256 then some (u, y, K) else none
+    | _ => none
+  | _, _ => none
+
 /-- The `sext`s of `f`, `u ↦ (y, K)` (`sextOf`). -/
-def sextsOf (f : HFunc) : List (Nat × Nat × Nat) := (f.blocks.flatMap (·.body)).filterMap (sextOf f)
+def sextsOf (f : HFunc) : List (Nat × Nat × Nat) :=
+  let T := f.tyMap
+  (f.blocks.flatMap (·.body)).filterMap (sextOfT T.find?)
+
+theorem sextOfT_eq (f : HFunc) (s : HStmt) : sextOfT f.tyMap.find? s = sextOf f s := by
+  have htys : f.tyMap.find? = tysOf f := funext fun x => HFunc.tyMap_find?_declsOf f x
+  simp only [sextOfT, sextOf, htys]
 
 /-- R1: the constant of a fold. -/
 def foldR (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
@@ -403,7 +434,9 @@ def orderOf (f : HFunc) : List HBlock :=
   | some e =>
     let n := f.blocks.length
     let rpo := Steps.postAux (Steps.succMapOnce f.skel) (4 * n * (n + 1) + 4) [(e.id, false)] .empty []
-    rpo.filterMap f.block? ++ f.blocks.filter fun b => !rpo.contains b.id
+    let B := Steps.NatMap.ofListBy (·.id) f.blocks
+    let R := natSet rpo
+    rpo.filterMap B.find? ++ f.blocks.filter fun b => !inSet R b.id
 
 /-- The alias the statement `s` of one result gives by the first rule that applies: a fold, an identity, `trunc (zext y)`,
     `trunc (sext y)`, `not` of an immediate, a mask over a known width, an identity at 256 bits of a variable of the class `C`. -/
@@ -422,31 +455,61 @@ def phiOf (f : HFunc) (L : List (Nat × Operand)) (b : HBlock) (φ : Phi) : Opti
     statement of `f` that `f₂` lacks and that a rule aliases, from the aliases before it (an untrusted inference: `wfAXB` checks
     it). -/
 def aliasesOf (f f₂ : HFunc) : List (Nat × Operand) :=
-  let D := Cfg.declsOf f
-  let Z := zextsOf f
-  let S := sextsOf f
+  let Sc := DomScope.of f
+  let T := f.tyMap
+  let Z := Steps.NatMap.ofList (zextsOf f)
+  let S := Steps.NatMap.ofList (sextsOf f)
   let M := AggAlias.makesOf f
   let C := intCls f
+  let ids₂ := f₂.idSet
   (orderOf f).foldl (fun L b =>
     let L := b.phis.foldl (fun L φ =>
-      if f₂.ids.contains φ.dst then L else
+      if inSet ids₂ φ.dst then L else
       match phiOf f L b φ with
-      | some t => if AliasGen.atEnterB f L φ.dst t then L ++ [(φ.dst, t)] else L
+      | some t => if AliasGen.atEnterB f Sc.defs Sc.dom L φ.dst t then L ++ [(φ.dst, t)] else L
       | none => L) L
     b.body.foldl (fun L s =>
       match s.dsts with
       | [(v, _)] =>
-        if f₂.ids.contains v then L else
-        match (ruleOf (fun x => D.lookup x) (fun u => Z.lookup u) (fun u => S.lookup u) C L s).or (extractR M L s) with
+        if inSet ids₂ v then L else
+        match (ruleOf T.find? Z.find? S.find? C L s).or (extractR M L s) with
         | some p => L ++ [p]
         | none => L
       | [(v, _), (o, _)] =>
         match ovfOf (s.mapOps (aliasOp L)) with
         | some (r₁, r₂) =>
-          let L := if f₂.ids.contains v then L else L ++ [(v, .imm r₁.2.1 r₁.2.2)]
-          if f₂.ids.contains o then L else L ++ [(o, .imm r₂.2.1 r₂.2.2)]
+          let L := if inSet ids₂ v then L else L ++ [(v, .imm r₁.2.1 r₁.2.2)]
+          if inSet ids₂ o then L else L ++ [(o, .imm r₂.2.1 r₂.2.2)]
         | none => L
       | _ => L) L) []
+
+/-- Boolean check of `RuleXC` using precomputed type, zext and sext maps. -/
+def ruleXCB (tys : Nat → Option Ty) (zdefs sdefs : Nat → Option (Nat × Nat)) (C : Nat → Bool)
+    (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Bool :=
+  decide (foldR L s = some (v, o)) || decide (identR tys L s = some (v, o)) ||
+    decide (truncR tys zdefs L s = some (v, o)) || decide (sextR tys sdefs L s = some (v, o)) ||
+    decide (notR L s = some (v, o)) || decide (maskR tys zdefs L s = some (v, o)) ||
+    ovfR L s v o || decide (intIdR C L s = some (v, o))
+
+theorem ruleXCB_sound {f : HFunc} {C : Nat → Bool} {L : List (Nat × Operand)} {s : HStmt} {v : Nat} {o : Operand}
+    (h : ruleXCB f.tyMap.find? (Steps.NatMap.ofList (zextsOf f)).find? (Steps.NatMap.ofList (sextsOf f)).find? C L s v o = true) :
+    RuleXC f C L s v o := by
+  have htys : f.tyMap.find? = tysOf f := funext fun x => HFunc.tyMap_find?_declsOf f x
+  have hz : (Steps.NatMap.ofList (zextsOf f)).find? = (zextsOf f).lookup :=
+    funext fun u => Steps.NatMap.find?_ofList (zextsOf f) u
+  have hs : (Steps.NatMap.ofList (sextsOf f)).find? = (sextsOf f).lookup :=
+    funext fun u => Steps.NatMap.find?_ofList (sextsOf f) u
+  rw [htys, hz, hs] at h
+  simp only [ruleXCB, Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with (((((((h | h) | h) | h) | h) | h) | h) | h)
+  · exact .inl (.inl h)
+  · exact .inl (.inr (.inl h))
+  · exact .inl (.inr (.inr (.inl h)))
+  · exact .inl (.inr (.inr (.inr h)))
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr (.inl h)))
+  · exact .inr (.inr (.inr (.inr h)))
 
 /-- Each entry `v ↦ o` of `L` is what a statement of `f` gives by a rule (`RuleX`), the value of `o`, if it is one, in scope at that
     statement; or the extract of the field of a make in scope (`AggAlias.Entry`); or a phi whose operands are one through `L`, at the
@@ -460,22 +523,27 @@ def WfAX (f : HFunc) (L : List (Nat × Operand)) : Prop :=
 /-- `WfAX` as a boolean: a statement that defines the entry's value and gives it by a rule, its alias in scope there (`useOk`); or
     `AggAlias.entryOk`; or `AliasGen.atEnterB`. -/
 def wfAXB (f : HFunc) (L : List (Nat × Operand)) : Bool :=
-  let D := Steps.defsOf f.skel
+  let Sc := DomScope.of f
+  let T := f.tyMap
+  let Z := Steps.NatMap.ofList (zextsOf f)
+  let Sx := Steps.NatMap.ofList (sextsOf f)
+  let M := AggAlias.makesOf f
   let C := intCls f
   L.all fun p => (f.blocks.any fun b => b.body.zipIdx.any fun q =>
-      q.1.dsts.any (·.1 == p.1) && decide (RuleXC f C L q.1 p.1 p.2) && useOk D f.dom b.id q.2 p.2) ||
-    AggAlias.entryOk f D f.dom (AggAlias.makesOf f) L p.1 p.2 || AliasGen.atEnterB f L p.1 p.2
+      q.1.dsts.any (·.1 == p.1) && ruleXCB T.find? Z.find? Sx.find? C L q.1 p.1 p.2 &&
+      useOk Sc.defs Sc.dom b.id q.2 p.2) ||
+    AggAlias.entryOk f Sc.defs Sc.dom M L p.1 p.2 || AliasGen.atEnterB f Sc.defs Sc.dom L p.1 p.2
 
 theorem wfAX_of_wfAXB {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} (h : wfAXB f L = true) : WfAX f L := by
   intro v o hl
   have h1 := List.all_eq_true.mp h (v, o) (Steps.mem_of_lookup hl)
-  simp only [Bool.or_eq_true] at h1
+  simp only [DomScope.defs_of, DomScope.dom_of, Bool.or_eq_true] at h1
   rcases h1 with (h1 | h1) | h1
   · obtain ⟨b, hbm, h2⟩ := List.any_eq_true.mp h1
     obtain ⟨⟨s, k⟩, hsk, h3⟩ := List.any_eq_true.mp h2
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h3
+    simp only [Bool.and_eq_true] at h3
     obtain ⟨⟨-, hr⟩, hu⟩ := h3
-    exact .inl ⟨b.id, k, b, s, hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, hr, fun x hx => by
+    exact .inl ⟨b.id, k, b, s, hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, ruleXCB_sound hr, fun x hx => by
       subst hx
       exact Steps.useOk_sound (hPre_ids hP) hu⟩
   · exact .inr (.inl (AggAlias.entry_of_entryOk hP h1))
@@ -540,6 +608,7 @@ theorem zextOf_eq {f : HFunc} {s : HStmt} {u y K : Nat} (h : zextOf f s = some (
 theorem zextsOf_lookup {f : HFunc} (hP : hPre f = true) {u y K : Nat} (h : (zextsOf f).lookup u = some (y, K)) :
     ∃ (ba ka : Nat) (blk : HBlock) (s : HStmt), f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ zextOf f s = some (u, y, K) := by
   obtain ⟨s, hs, hz⟩ := List.mem_filterMap.mp (Steps.mem_of_lookup h)
+  rw [zextOfT_eq] at hz
   obtain ⟨b, hb, hsb⟩ := List.mem_flatMap.mp hs
   obtain ⟨ka, hka⟩ := List.mem_iff_getElem?.mp hsb
   exact ⟨b.id, ka, b, s, hblock?_of_mem hP hb, hka, hz⟩
@@ -602,6 +671,7 @@ theorem sextOf_eq {f : HFunc} {s : HStmt} {u y K : Nat} (h : sextOf f s = some (
 theorem sextsOf_lookup {f : HFunc} (hP : hPre f = true) {u y K : Nat} (h : (sextsOf f).lookup u = some (y, K)) :
     ∃ (ba ka : Nat) (blk : HBlock) (s : HStmt), f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ sextOf f s = some (u, y, K) := by
   obtain ⟨s, hs, hz⟩ := List.mem_filterMap.mp (Steps.mem_of_lookup h)
+  rw [sextOfT_eq] at hz
   obtain ⟨b, hb, hsb⟩ := List.mem_flatMap.mp hs
   obtain ⟨ka, hka⟩ := List.mem_iff_getElem?.mp hsb
   exact ⟨b.id, ka, b, s, hblock?_of_mem hP hb, hka, hz⟩

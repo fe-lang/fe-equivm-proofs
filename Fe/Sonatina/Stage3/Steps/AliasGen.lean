@@ -629,15 +629,16 @@ def sameOpB (L : List (Nat × Operand)) (a t : Operand) : Bool :=
     | .imm _ _ => false
 
 /-- `v ↦ o` is located at the entry of a block as `AtEnter` asks, as a check. -/
-def atEnterB (f : HFunc) (L : List (Nat × Operand)) (v : Nat) (o : Operand) : Bool :=
+def atEnterB (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (L : List (Nat × Operand)) (v : Nat) (o : Operand) : Bool :=
   f.blocks.any fun b => b.phis.any fun φ => φ.dst == v &&
     (match o with
-     | .var x => Steps.useOk (Steps.defsOf f.skel) f.dom b.id 0 (.var x)
+     | .var x => Steps.useOk D T b.id 0 (.var x)
      | .imm _ _ => true) &&
     f.blocks.all fun pb => !pb.term.succs.contains b.id ||
       φ.incoming.all fun q => q.2 != pb.id || (enterOps b pb.id o).all (sameOpB L q.1)
 
-theorem atEnter_of_B (hP : hPre f = true) {v : Nat} {o : Operand} (h : atEnterB f L v o = true) : ∃ ba, AtEnter f L ba v o := by
+theorem atEnter_of_B (hP : hPre f = true) {v : Nat} {o : Operand}
+    (h : atEnterB f (Steps.defsOf f.skel) f.dom L v o = true) : ∃ ba, AtEnter f L ba v o := by
   unfold atEnterB at h
   obtain ⟨b, hbm, h⟩ := List.any_eq_true.mp h
   obtain ⟨φ, hφ, h⟩ := List.any_eq_true.mp h
