@@ -31,31 +31,46 @@ def argHeld (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (index : Nat) (v
     | some (k, _) => r.params[j]? == some ⟨.param index, c⟩ && valIs r v (some (.var k))
     | none => false
 
-/-- `materialize` keeps the argument of an input that defines `v` of class `c`: the class is not erased, so U holds the
-    argument and it is related, or `v`'s type is no capability (an erased capability's argument may be no reference,
-    which `materialize` puts in a fresh cell). -/
-def keepsArg (P : Program) (b : Body) (v : ValueId) (c : Class) : Bool :=
-  c != .erased || b.values[v]?.all fun info => !capTy P info.ty
-
 /-- The class of argument `index` as the plan takes it: that of the first plan parameter that carries it, or erased if
     none does. -/
 def inputClass (r : FnRec) (index : Nat) : Class :=
   ((r.params.find? (·.input == .param index)).map (·.cls)).getD .erased
 
-/-- An input of the body: argument `index` (no session copy) taken as a value of its class, the plan's
-    (`inputClass`), held as the plan says. -/
+/-- The U parameter that carries argument `index`, and its class: the first plan parameter's that carries it. -/
+def carrier? (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (index : Nat) : Option (Nat × Class) :=
+  ((r.params.zip params).find? (·.1.input == .param index)).map fun q => (q.2.1, q.1.cls)
+
+/-- `ty` is a type of `P` and no capability: `materialize` keeps a value of it. -/
+def plainTy (P : Program) (ty : TypeId) : Bool :=
+  match (P.types[ty]?).map (·.kind) with
+  | some (.capability ..) | none => false
+  | _ => true
+
+/-- An input of the body, no session copy: argument `index` taken as a value of its class, the plan's (`inputClass`),
+    held as the plan says, the class of the value's type unless the plan erases the argument (then it is unread); or
+    written to a parameter's place U promotes to SSA values (`ssaSlot`), of a type that is no capability, the U parameter
+    that carries the argument of a class that reads no cell. -/
 def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (input : Input) : Bool :=
   match input.input, input.target with
   | .param index _ sc, .value v =>
     !sc && decide (v < b.values.size) && decide (index < r.arity) &&
       match valClass P b v with
-      | some c => c == inputClass r index && argHeld r params index v c && keepsArg P b v c
+      | some c => (c == inputClass r index || inputClass r index == .erased) &&
+          argHeld r params index v (inputClass r index)
       | none => false
+  | .param index _ sc, .root k =>
+    !sc && decide (index < r.arity) && ssaSlot b r k && (b.roots[k]?).any (fun info => plainTy P info.ty) &&
+      (carrier? r params index).any (·.2.cellFree)
   | _, _ => false
+
+/-- Where an input puts its argument: a value, or a root. -/
+def targetKey : InputTarget → Nat × Nat
+  | .value v => (0, v)
+  | .root k => (1, k)
 
 /-- A root of the body: a provider root, of a `uses` parameter or a contract field, held by the U parameter that carries
     the caller's effect argument of its provider, as a whole-slot place in the root's space; or a local slot U promotes
-    to SSA values (C8). -/
+    to SSA values (C8), or a parameter's place it promotes. -/
 def rootOk (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (k : RootId) (info : RootInfo) : Bool :=
   match info.kind, r.root k with
   | .provider bd, some (.param p) =>
@@ -64,19 +79,19 @@ def rootOk (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (k : RootId) (inf
       | .rootProvider => false) &&
     (List.range params.length).any fun j =>
       params[j]?.map (·.1) == some p && r.params[j]? == some ⟨.effect bd.provider, .stateRef info.space⟩
-  | .localSlot _, some .ssa => true
+  | .localSlot _, some .ssa | .paramPlace _, some .ssa => true
   | _, _ => false
 
 /-- A7: the body against its U function's parameters `params`: as many arguments as the plan's origin, one plan
-    parameter per U parameter, the U parameters distinct, every root and input as above, no drop flag updated, and every
-    root the plan names held by a U parameter. -/
+    parameter per U parameter, the U parameters distinct, every root and input as above, no two inputs to one value or
+    root, no drop flag updated, and every root the plan names held by a U parameter. -/
 def entryOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Bool :=
   b.paramCount == r.arity && r.params.length == params.length && decide (params.map (·.1)).Nodup &&
     b.drops.all (·.updates.isEmpty) &&
     (List.range b.roots.size).all (fun k => match b.roots[k]? with
       | some info => rootOk r params k info
       | none => false) &&
-    b.inputs.all (inputOk P b r params) &&
+    b.inputs.all (inputOk P b r params) && decide (b.inputs.toList.map (targetKey ·.target)).Nodup &&
     r.roots.all fun (_, src) => match src with
       | .param p => (params.map (·.1)).contains p
       | _ => true
@@ -87,33 +102,35 @@ def inputVals (r : FnRec) (b : Body) : List (ValueId × Class) :=
     | .param index _ _, .value v => some (v, inputClass r index)
     | _, _ => none
 
+/-- The slot state the root inputs give: each parameter's place holds what the U parameter that carries its argument
+    holds, of that parameter's class. -/
+def inputSlots (r : FnRec) (b : Body) (params : List (Nat × Fe.Sonatina.Ty)) : SlotAbs :=
+  ⟨b.inputs.toList.filterMap fun input => match input.input, input.target with
+    | .param index _ _, .root k => (carrier? r params index).map fun q => (k, .var q.1, q.2)
+    | _, _ => none⟩
+
 /-- The checker's state at the body's entry: the inputs' values defined, of their arguments' classes, the U parameters
-    `params` bound, no slot state. -/
+    `params` bound, the parameters' places U promotes holding their arguments (`inputSlots`). -/
 def entryAbs (_P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
-  ⟨inputVals r b, params.map (·.1), {}⟩
+  ⟨inputVals r b, params.map (·.1), inputSlots r b params⟩
 
 /-! ## The frame `enter` makes -/
 
 /-- Where a root is at the start of a call, `n` the next fresh cell: a provider's, its provider's effect argument; a
-    local slot, the cell `n`. -/
+    local slot or a parameter's place, the cell `n`. -/
 def rootRefAt (effects : Array (Nat × Ref)) (n : Nat) (info : RootInfo) : Option Ref :=
   match info.kind with
   | .provider bd => effectOf effects bd.provider
-  | .localSlot _ => some (.cell n [])
+  | .localSlot _ | .paramPlace _ => some (.cell n [])
   | _ => none
-
-/-- A root `enter` makes a fresh cell for, of those `entryOk` accepts: a local slot. -/
-def slotRoot (info : RootInfo) : Bool :=
-  match info.kind with
-  | .localSlot _ => true
-  | _ => false
 
 /-- The roots' locations at the start of a call, `n` the next fresh cell. -/
 def rootsFrom (effects : Array (Nat × Ref)) : Nat → List RootInfo → List (Option Ref)
   | _, [] => []
   | n, info :: L => rootRefAt effects n info :: rootsFrom effects (if slotRoot info then n + 1 else n) L
 
-/-- The cells `s` with a fresh empty cell per local slot of `L`, in order: the cells `enter` makes. -/
+/-- The cells `s` with a fresh empty cell per local slot and parameter's place of `L`, in order: the cells `enter`
+    makes. -/
 def pushSlots (s : InterpState) : List RootInfo → InterpState
   | [] => s
   | info :: L =>
@@ -219,27 +236,81 @@ theorem mapM_roots_run {ρ σ : Type} {effects : Array (Nat × Ref)} {F : RootIn
     simp only [pure_bind, StateT.run_pure, rootsFrom, pushSlots]
     split <;> simp_all
 
-/-- The frame after an input: argument `index` defines value `v`. -/
-def stepInput (args : Array Value) (fr : Frame) (input : Input) : Frame :=
+/-- `materialize` of `x` at the type `ty` of `P`, against the cells `s`: a capability's argument that is no reference
+    goes to a fresh cell. -/
+def matRun (P : Program) (ty : TypeId) (x : Value) (s : InterpState) : Value × InterpState :=
+  match (P.types[ty]?).map (·.kind), x with
+  | some (.capability ..), .ref r => (.ref r, s)
+  | some (.capability _ target), x =>
+    (.ref (.cell s.cells.size []), { s with cells := s.cells.push (some x), tys := s.tys.push target })
+  | _, x => (x, s)
+
+/-- The frame and the cells after an input, `b` the body: argument `index` defines value `v` as `materialize` makes
+    it, or is written to the cell of root `k`. -/
+def stepInput (P : Program) (b : Body) (args : Array Value) (q : Frame × InterpState) (input : Input) :
+    Frame × InterpState :=
   match input.input, input.target with
-  | .param index _ _, .value v => fr.setVal v (args[index]?.getD default)
-  | _, _ => fr
+  | .param index _ _, .value v =>
+    let m := matRun P ((b.values[v]?.map (·.ty)).getD 0) (args[index]?.getD default) q.2
+    (q.1.setVal v m.1, m.2)
+  | .param index _ _, .root k =>
+    match q.1.roots[k]? with
+    | some (some (.cell c [])) => (q.1, q.2.setCell c (args[index]?.getD default))
+    | _ => q
+  | _, _ => q
 
 theorem noFlags_of {b : Body} (h : b.drops.all (·.updates.isEmpty) = true) : NoFlags b := by
   intro d hd
   rw [hd] at h
   simpa using h
 
-/-- A value of a type that has a class, and is a reference if the type is a capability: `materialize` keeps it. -/
-theorem materialize_of {P : Program} {ty : TypeId} {c : Class} {x : Value} (h : classOf P ty = some c)
-    (hx : capTy P ty = true → ∃ r, x = .ref r) :
-    (materialize P ty x : InterpM Env World Value) = pure x := by
-  cases hi : P.types[ty]? with
-  | none => rw [classOf_none hi] at h; cases h
-  | some info =>
-    cases hkd : info.kind <;> simp [materialize, typeInfo, hi, hkd]
-    obtain ⟨r, rfl⟩ := hx (by simp [capTy, hi, hkd])
-    rfl
+/-- `materialize` at a type of `P`. -/
+theorem materialize_run {P : Program} {ty : TypeId} {info : TypeInfo} (h : P.types[ty]? = some info) (x : Value)
+    (s : InterpState) : (materialize P ty x : InterpM Env World Value).run s = pure (matRun P ty x s) := by
+  unfold materialize matRun
+  simp only [typeInfo, h, expectSome_some, pure_bind, Option.map_some]
+  generalize info.kind = k
+  cases k <;> cases x <;> first | rfl | simp [StateT.run_bind, newCell_run]
+
+/-- A reference, or a value of a type that is no capability: `materialize` keeps it, and the cells. -/
+theorem matRun_keep {P : Program} {ty : TypeId} {x : Value} (s : InterpState)
+    (hx : capTy P ty = true → ∃ r, x = .ref r) : matRun P ty x s = (x, s) := by
+  cases hk : (P.types[ty]?).map (·.kind) with
+  | none => simp [matRun, hk]
+  | some k =>
+    cases k with
+    | capability ck target =>
+      obtain ⟨r, rfl⟩ := hx (by simp [capTy, hk])
+      simp [matRun, hk]
+    | _ => simp [matRun, hk]
+
+/-- `materialize` keeps the cells it finds. -/
+theorem matRun_cells (P : Program) (ty : TypeId) (x : Value) (s : InterpState) :
+    CellsKeep s.cells.size s (matRun P ty x s).2 := by
+  unfold matRun
+  split
+  · exact CellsKeep.refl _ s
+  · exact ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
+  · exact CellsKeep.refl _ s
+
+/-- A whole write of a cell. -/
+theorem writeCell_run {ρ σ : Type} {s : InterpState} {c : Nat} (x : Value) (h : c < s.cells.size) :
+    (writeCell c [] x : InterpM ρ σ Unit).run s = pure ((), s.setCell c x) := by
+  unfold writeCell
+  simp only [getThe, MonadStateOf.get, StateT.run_bind, stateT_get_run, pure_bind, h, dite_true]
+  split <;> simp [Value.set, InterpState.setCell, Array.setIfInBounds, h] <;> rfl
+
+/-- A `foldlM` in `InterpM` each of whose steps, while `Q` holds, is a function of the value and the cells. -/
+theorem foldlM_run {ρ σ α β : Type} {f : β → α → InterpM ρ σ β} {g : β × InterpState → α → β × InterpState}
+    {Q : β × InterpState → Prop} :
+    ∀ {l : List α} {b : β} {s : InterpState},
+      (∀ x ∈ l, ∀ b s, Q (b, s) → (f b x).run s = pure (g (b, s) x) ∧ Q (g (b, s) x)) → Q (b, s) →
+      (l.foldlM f b).run s = pure (l.foldl g (b, s))
+  | [], _, _, _, _ => rfl
+  | x :: l, b, s, h, hq => by
+    obtain ⟨he, hq'⟩ := h x List.mem_cons_self b s hq
+    rw [List.foldlM_cons, StateT.run_bind, he, pure_bind]
+    exact foldlM_run (fun y hy b' s' hb' => h y (List.mem_cons_of_mem _ hy) b' s' hb') hq'
 
 /-- The argument of an input U holds, of a class that is not erased, is related to what U passes. -/
 theorem argHeld_rel {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {W : W}
@@ -317,37 +388,54 @@ theorem bindVals_get {structs : List (String × List Fe.Sonatina.Ty)} {params : 
       · exact ih _ hnd'.2 hm
   · cases hp
 
-/-- An input `entryOk` accepts: argument `index` taken as value `v`, of a class. -/
+/-- An input `entryOk` accepts: argument `index` taken as value `v`, of its argument's class (the value's type's, or
+    erased); or written to a parameter's place `k` U promotes, the U parameter `p` carrying it at a class `c`. -/
 theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {input : Input}
     (h : inputOk P b r params input = true) :
-    ∃ index sp v c, input = ⟨.param index sp false, .value v⟩ ∧ v < b.values.size ∧ index < r.arity ∧
-      valClass P b v = some c ∧ argHeld r params index v c = true ∧ keepsArg P b v c = true := by
+    (∃ index sp v c, input = ⟨.param index sp false, .value v⟩ ∧ v < b.values.size ∧ index < r.arity ∧
+      valClass P b v = some c ∧ (c = inputClass r index ∨ inputClass r index = .erased) ∧
+      argHeld r params index v (inputClass r index) = true) ∨
+    (∃ index sp k info p c, input = ⟨.param index sp false, .root k⟩ ∧ index < r.arity ∧ ssaSlot b r k = true ∧
+      b.roots[k]? = some info ∧ plainTy P info.ty = true ∧ carrier? r params index = some (p, c) ∧
+      c.cellFree = true) := by
   obtain ⟨inp, tgt⟩ := input
   cases inp with
   | effect => cases tgt <;> simp [inputOk] at h
   | param index sp sc =>
     cases tgt with
-    | root => simp [inputOk] at h
+    | root k =>
+      simp only [inputOk, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, Option.any_eq_true] at h
+      obtain ⟨⟨⟨⟨hsc, hi⟩, hs⟩, info, hk, hpl⟩, ⟨p, c⟩, hc, hcf⟩ := h
+      subst hsc
+      exact .inr ⟨index, sp, k, info, p, c, rfl, hi, hs, hk, hpl, hc, hcf⟩
     | value v =>
       simp only [inputOk, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
       obtain ⟨⟨⟨hsc, hv⟩, hi⟩, hc⟩ := h
       subst hsc
       split at hc
       · next c hcl =>
-        simp only [Bool.and_eq_true] at hc
-        exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1.2, hc.2⟩
+        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hc
+        exact .inl ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1, hc.2⟩
       · cases hc
 
-/-- The class of an input `entryOk` accepts is its argument's (`inputClass`). -/
-theorem inputOk_class {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {index : Nat}
-    {sp : AddressSpace} {sc : Bool} {v : ValueId} (h : inputOk P b r params ⟨.param index sp sc, .value v⟩ = true) :
-    valClass P b v = some (inputClass r index) := by
-  simp only [inputOk, Bool.and_eq_true] at h
-  split at h
-  · next c hcl =>
-    simp only [Bool.and_eq_true, beq_iff_eq] at h
-    rw [hcl, h.2.1.1]
-  · simp at h
+/-- The U parameter `carrier?` names, at the plan parameter that carries the argument. -/
+theorem carrier?_spec {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {index p : Nat} {c : Class}
+    (h : carrier? r params index = some (p, c)) :
+    ∃ j ty, params[j]? = some (p, ty) ∧ r.params[j]? = some ⟨.param index, c⟩ := by
+  simp only [carrier?, Option.map_eq_some_iff] at h
+  obtain ⟨⟨pr, p', ty⟩, hf, he⟩ := h
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  have hp := List.find?_some hf
+  simp only [beq_iff_eq] at hp
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (List.mem_of_find?_eq_some hf)
+  rw [List.getElem?_zip_eq_some] at hj
+  refine ⟨j, ty, hj.2, ?_⟩
+  rw [hj.1]
+  obtain ⟨inp, cls⟩ := pr
+  simp only at hp
+  subst hp
+  rfl
 
 /-- The checks of `entryOk`, as propositions. -/
 structure EntryFacts (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Prop where
@@ -357,14 +445,15 @@ structure EntryFacts (P : Program) (b : Body) (r : FnRec) (params : List (Nat ×
   flags : NoFlags b
   roots : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → rootOk r params k info = true
   inputs : ∀ input ∈ b.inputs.toList, inputOk P b r params input = true
+  targets : (b.inputs.toList.map (targetKey ·.target)).Nodup
   rootsIn : ∀ (k p : Nat), (k, RootSrc.param p) ∈ r.roots → p ∈ params.map (·.1)
 
 theorem entryFacts {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)}
     (h : entryOk P b r params = true) : EntryFacts P b r params := by
   simp only [entryOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true, List.mem_range,
     Array.all_eq_true_iff_forall_mem] at h
-  obtain ⟨⟨⟨⟨⟨⟨ha, hl⟩, hnd⟩, hf⟩, hroots⟩, hinp⟩, hrin⟩ := h
-  refine ⟨ha, hl, hnd, noFlags_of hf, ?_, fun x hx => hinp x (by simpa using hx), ?_⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨ha, hl⟩, hnd⟩, hf⟩, hroots⟩, hinp⟩, htg⟩, hrin⟩ := h
+  refine ⟨ha, hl, hnd, noFlags_of hf, ?_, fun x hx => hinp x (by simpa using hx), htg, ?_⟩
   · intro k info hk
     have hlt : k < b.roots.size := by
       rcases Nat.lt_or_ge k b.roots.size with h | h

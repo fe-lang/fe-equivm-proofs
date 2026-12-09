@@ -19,8 +19,8 @@ local slots and root inputs):
 The roots `RootsInv` relates:
 - a root the plan holds in a U parameter: a provider's, located, the parameter holding it as a whole-slot place in the
   root's space (A7);
-- a local slot U promotes to SSA values (`ssaSlot`, C8): located at a whole cell of the frame's own, no other such slot
-  at the same cell; when the slot state names a U operand and a class for it (set by the template that stores it, not
+- a local slot or a parameter's place U promotes to SSA values (`ssaSlot`, C8): located at a whole cell of the frame's
+  own, no other such slot at the same cell; when the slot state names a U operand and a class for it (set by the template that stores it, not
   read from the root's type), the cell holds a value related to the operand under that class, one that reads no cell;
 - a root of a root provider (the `Evm` object): located at a plain reference (`plainRef`: no entry lane, no partial
   lane), the caller's effect argument (`EffectsOk`) or a fresh cell.
@@ -137,11 +137,21 @@ theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
 
 /-! ## Promoted slots -/
 
-/-- The root `k` is a local slot U promotes to SSA values (C8). -/
+/-- A root `enter` makes a fresh cell for: a local slot, or the place of a parameter. -/
+def slotRoot (info : RootInfo) : Bool :=
+  match info.kind with
+  | .localSlot _ | .paramPlace _ => true
+  | _ => false
+
+/-- A root `enter` makes a fresh cell for is no temporary and no capability's representation. -/
+theorem slotRoot_kept {info : RootInfo} (h : slotRoot info = true) :
+    ∀ src, info.kind ≠ .temporary src ∧ info.kind ≠ .capabilityRepresentation src := by
+  intro src
+  cases hk : info.kind <;> simp [slotRoot, hk] at h ⊢
+
+/-- The root `k` is a local slot or a parameter's place U promotes to SSA values (C8). -/
 def ssaSlot (b : Body) (r : FnRec) (k : RootId) : Bool :=
-  r.root k == some .ssa && match (b.roots[k]?).map (·.kind) with
-    | some (RootKind.localSlot _) => true
-    | _ => false
+  r.root k == some .ssa && (b.roots[k]?).any slotRoot
 
 /-- A root that is no temporary and no capability's representation: a definition keeps its location. -/
 theorem setVal_roots_kept {fr : Frame} {v : ValueId} {y : Value} {k : RootId} {ref : Option Ref} {info : RootInfo}
@@ -156,17 +166,9 @@ theorem setVal_roots_kept {fr : Frame} {v : ValueId} {y : Value} {k : RootId} {r
   · rfl
 
 theorem ssaSlot_kind {b : Body} {r : FnRec} {k : RootId} (h : ssaSlot b r k = true) :
-    r.root k = some .ssa ∧ ∃ info name, b.roots[k]? = some info ∧ info.kind = .localSlot name := by
-  simp only [ssaSlot, Bool.and_eq_true, beq_iff_eq] at h
-  refine ⟨h.1, ?_⟩
-  cases hk : b.roots[k]? with
-  | none => simp [hk] at h
-  | some info =>
-    simp only [hk, Option.map_some] at h
-    obtain ⟨-, h⟩ := h
-    split at h
-    · next name he => exact ⟨info, name, rfl, by simpa using he⟩
-    · cases h
+    r.root k = some .ssa ∧ ∃ info, b.roots[k]? = some info ∧ slotRoot info = true := by
+  simp only [ssaSlot, Bool.and_eq_true, beq_iff_eq, Option.any_eq_true] at h
+  exact ⟨h.1, h.2⟩
 
 /-! ## The relation -/
 
@@ -206,8 +208,8 @@ theorem RootsInv.roots_setVal {v : ValueId} {y : Value} (h : RootsInv G s base P
   refine ⟨fun k info p hi hr ref href => ?_, fun k hk ref href => ?_⟩
   · obtain ⟨bd, -, hkind, -, -⟩ := h.params k info p hi hr
     exact setVal_roots_kept href (hb ▸ hi) fun src => by rw [hkind]; exact ⟨nofun, nofun⟩
-  · obtain ⟨-, info, name, hi, hkind⟩ := ssaSlot_kind hk
-    exact setVal_roots_kept href (hb ▸ hi) fun src => by rw [hkind]; exact ⟨nofun, nofun⟩
+  · obtain ⟨-, info, hi, hsr⟩ := ssaSlot_kind hk
+    exact setVal_roots_kept href (hb ▸ hi) (slotRoot_kept hsr)
 
 /-- `RootsInv` after a definition. -/
 theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r fr x env) (hb : fr.body = b) :
