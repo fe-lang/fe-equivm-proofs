@@ -1037,7 +1037,7 @@ theorem body_demand (hP : hPre f = true) (hU : UsesWf f D) (hL : EntriesOk f D L
         rw [← mapM_agree (H.evalOp e') (H.evalOp e) (aliasOp L) as₀
           (fun o ho => heq o (by simp [hsi, HInst.ops, Inst.args, ho]))]
         exact ha
-      obtain ⟨hext, hrs, hm₁⟩ := hC _ _ _ _ _ hc (mapM_evalOp_valid hV ha') hm
+      obtain ⟨hext, hrs, hm₁, -⟩ := hC _ _ _ _ _ hc (mapM_evalOp_valid hV ha') hm
       have hbv'' : H.bindVals c.structs e' s.dsts rs = some e₁' := hbv'
       obtain ⟨e₁, hbv₂, hagr₁⟩ := bind_agree (hagr.ext hext hV' hV) hbv'' rfl (by
         intro j d v' v hd hv' hv; rw [hv'] at hv; obtain rfl := Option.some.inj hv; exact .inl rfl)

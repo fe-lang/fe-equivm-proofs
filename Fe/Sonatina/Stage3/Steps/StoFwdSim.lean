@@ -410,7 +410,7 @@ def bodyClient (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.bloc
     refine tr_inv hP hb hr hs (hSE hV) (hSA hadv) (hF blk hb) hst hbv fun t a v hsto hsv => ?_
     obtain ⟨hst', hv⟩ := svOf_spec hsv
     exact store_holds hI hst hbv hsto hv (hself hst' hV t)
-  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ hK hsi hbv _ _ := by
+  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ hK hsi hbv _ _ _ := by
     refine ⟨point_succ hP hb hs hK.1 hbv,
       intEnv_call hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hK.2.1 hbv, fun blk' hb' => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
