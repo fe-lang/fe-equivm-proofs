@@ -1,16 +1,18 @@
 import Fe.Sonatina.Stage3.Steps.LsPlan
 
 /-!
-# Overwritten `memzero`s: the check (`load_store`, hop E1)
+# Overwritten `memzero`s and `mstore`s: the check (`load_store`, hop E1)
 
 `load_store` removes a `memzero p n` that the statements after it in its block overwrite before anything can read or observe
 memory: the zero-fill of a fresh `evm_malloc` buffer that the `mstore`s after it fill (`memzero v21 32; mstore v21 v20;
-evm_return v21 32`).  It also removes a `memzero p 0`, which writes nothing.
+evm_return v21 32`).  It also removes a `memzero p 0`, which writes nothing, and an `mstore` that the statements after it
+overwrite.
 
 `covOk f f'` accepts `f'` when `f` is in strict SSA form (`hPre`) and `f'` is `f` with some statements removed (`go`, block by
-block: the same name, parameters, return types, block ids, phis and terminators), each `memzero (var a) (imm n)` with `a`
-declared at a value type (`AdceH.scalarOp`: strict SSA binds `a` there to a value that fits it, so the input steps at the
-statement: it writes, or it is `ub`), and
+block: the same name, parameters, return types, block ids, phis and terminators), each `memzero (var a) (imm n)` or
+`mstore (var a) v ty` (`n = 32`) with `a` declared at a value type (`AdceH.scalarOp`: strict SSA binds `a` there to a value that
+fits it) and, for the `mstore`, `v` a value of the value type `ty` (`AdceH.valOp`, `AdceH.opTy`), so that the input steps at the
+statement: it writes `n` bytes, or it is `ub`; and
 
 * `n = 0`: the statement writes nothing (`State.range` of no bytes is `.empty`); or
 * `n > 0`, and the **window** after it in the output covers its `n` bytes (`step`).  From the place of the removed statement,
@@ -94,10 +96,15 @@ def step (T : Track) (U : Pend) (s : HStmt) : Option (Option (Track × Pend)) :=
   if winInst s.inst then some (if (pendAfter T U s).isEmpty then none else some (trackStep T s, pendAfter T U s))
   else none
 
-/-- A statement the output may lack: `memzero (var a) (imm n)`, `a` declared at a value type; its address and byte count. -/
+/-- A statement the output may lack, `a` declared at a value type: `memzero (var a) (imm n)`, or `mstore (var a) v ty` of a
+    value `v` of the value type `ty` (`AdceH.valOp`: declared there, or an immediate that fits it), which writes 32 bytes; its
+    address and byte count. -/
 def dropOf (decls : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
   match s.dsts, s.inst with
   | [], .base (.memzero (.var a) (.imm _ n)) => if AdceH.scalarOp decls (.var a) then some (a, n) else none
+  | [], .base (.mstore (.var a) v ty) =>
+    if AdceH.scalarOp decls (.var a) && AdceH.valOp decls v && decide (AdceH.opTy decls v = some ty) then some (a, 32)
+    else none
   | _, _ => none
 
 /-- The input's statements `inp` against the output's `out`, inside a window `w` or outside one (`none`): an input statement that
@@ -116,7 +123,7 @@ def go (decls : List (Nat × Ty)) : Option (Track × Pend) → List HStmt → Li
       | some (a, n) => go decls (if n = 0 then none else some ([(a, 0)], [(0, n)])) ss out
       | none => false
 
-/-- `f'` is `f` with overwritten `memzero`s and `memzero`s of no bytes removed. -/
+/-- `f'` is `f` with overwritten `memzero`s and `mstore`s, and `memzero`s of no bytes, removed. -/
 def covOk (f f' : HFunc) : Bool :=
   hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
@@ -132,7 +139,8 @@ def whyCov (f f' : HFunc) : Option String :=
     if !(p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term)) then
       some s!"block {p.2.id}: the ids, phis or terminators differ"
     else if !go f.decls none p.2.body p.1.body then
-      some s!"block {p.2.id}: a removed statement is not a memzero of no bytes or one the statements after it rewrite before a read"
+      some s!"block {p.2.id}: a removed statement is not a memzero of no bytes, or a memzero or mstore the statements after it \
+        rewrite before a read"
     else none
 
 /-! ## The function after the hop (untrusted) -/
