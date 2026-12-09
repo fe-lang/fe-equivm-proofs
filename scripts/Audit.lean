@@ -311,7 +311,8 @@ it evaluates returns the value) and `Fe.Link2.Fold.foldP_steps` (a `define` it e
 calls of bodies, `Fe.Link2.call_sound` and `Fe.Link2.callHalt_sound`, and their kernel instance
 `Fe.Link2.Reader.aps_sim`; C3's comparisons, `Fe.Link2.cmp_sound`, and the templates of one pure U instruction,
 `Fe.Link2.op1_sound`; C7's aggregates, `Fe.Link2.agg_sound`, with their kernel instance
-`Fe.Link2.Holder.newCallData_sim`, and the aggregate fold, `Fe.Link2.aggFold_sound`.  Run:
+`Fe.Link2.Holder.newCallData_sim`, and the aggregate fold, `Fe.Link2.aggFold_sound`; C8's statements on local slots U
+holds in SSA values, `Fe.Link2.slot0_sound`, and the entry of a body with such slots, `Fe.Link2.enter_sound`.  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -364,6 +365,7 @@ open Lean
           ``Fe.Link2.call_sound, ``Fe.Link2.callHalt_sound, ``Fe.Link2.Reader.aps_sim,
           ``Fe.Link2.cmp_sound, ``Fe.Link2.op1_sound,
           ``Fe.Link2.agg_sound, ``Fe.Link2.aggFold_sound, ``Fe.Link2.Holder.newCallData_sim,
+          ``Fe.Link2.slot0_sound, ``Fe.Link2.enter_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,

@@ -488,14 +488,15 @@ theorem callFunc_emptyBody {P : Program} {f : FuncId} (he : emptyBody P f = true
         · intro k p hk'; simp [r0] at hk'
       have hA : ArgsRel ({} : W) s r0 #[] effects [] :=
         ⟨by simp [r0, FnRec.arity], rfl, by intro j p x hp; simp [r0] at hp⟩
-      have hent := enter_eq (host := host) hfunc hk hE hA
-      rw [hin] at hent
+      have hent := enter_run (host := host) (s := s) hfunc hk hE hA
+      rw [hin, hro] at hent
       apply callFunc_returnsTo
-      refine ⟨frame0 f b effects, s, w, frame0 f b effects, ?_, .refl _ _ _, ?_⟩
+      refine ⟨frame0 f b effects s.cells.size, s, w, frame0 f b effects s.cells.size, ?_, .refl _ _ _, ?_⟩
       · unfold EnterOk
         rw [hent]
         rfl
-      · refine ⟨rfl, rfl, rfl, fun s' => by rw [applyFlags_eq (fr := frame0 f b effects) (noFlags_of hdr)]; rfl,
+      · refine ⟨rfl, rfl, rfl, fun s' => by
+          rw [applyFlags_eq (fr := frame0 f b effects s.cells.size) (noFlags_of hdr)]; rfl,
           blk, none, hbe, ?_, ?_, rfl⟩
         · simp [frame0, hst]
         · revert ht
