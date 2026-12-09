@@ -6,9 +6,9 @@ import Fe.Sonatina.Cfg.AdceHTests
 
 `StoFwd.fwdList` on hand-written pairs, with facts from stores and loads (`true`) or from loads only (`false`), in a block
 (no claims) and across blocks (the claims of `StoFwd.stoHint`, and `StoFwd.hintOk` on hand-written claims); the integer class of
-the values a store makes a fact of (`StoFwd.intOk`) and the chains through forwarded store values (`StoFwd.resolve`); `StoDead.deadOk` on
-hand-written pairs, one refused pair per condition and the accepted shapes; `LoadStore.checkFunc` with both, which forwards from
-stores and loads.
+the values a store makes a fact of (`StoFwd.intOk`, with `StoFwd.narrowCast`) and the chains through forwarded store values
+(`StoFwd.resolve`); `StoDead.deadOk` on hand-written pairs, one refused pair per condition and the accepted shapes;
+`LoadStore.checkFunc` with both, which forwards from stores and loads.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoTests
@@ -121,6 +121,8 @@ def stl (pre x : String) : List (Nat × Operand) :=
 #guard stl "        v4.i256 = evm_sload 3.i256;\n" "v4" = [(1, .var 4)]
 #guard stl "        v4.i8 = trunc v0 i8;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
 #guard stl "        v4.i1 = lt v0 2.i256;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
+-- and a cast of a variable declared at a narrower integer type (`StoFwd.narrowCast`): a `bitcast` of an `i1`
+#guard stl "        v4.i1 = lt v0 2.i256;\n        v5.i256 = bitcast v4 i256;\n" "v5" = [(1, .var 5)]
 -- not: a parameter (it may be a pointer), an `add` of one, a memory load at `i256` (its cells may hold a pointer), a
 -- `ptr_to_int`, a call's result
 #guard stl "" "v0" = []
@@ -128,12 +130,16 @@ def stl (pre x : String) : List (Nat × Operand) :=
 #guard stl "        v4.i256 = mload v9 i256;\n" "v4" = []
 #guard stl "        v4.i256 = ptr_to_int v9 i256;\n" "v4" = []
 #guard stl "        v4.i256 = call %g v0;\n" "v4" = []
+-- not: a `bitcast` of a variable declared at `i256`
+#guard stl "        v4.i256 = bitcast v0 i256;\n" "v4" = []
 -- the class's check: a parameter, a phi, a statement result outside `intInst` or at another type are refused
 #guard StoFwd.intOk (· == 4) (pre ("        v4.i256 = mul v0 2.i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 0) (pre ret)
 #guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = add v0 1.i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = mload v9 i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 4) (pre ("        v4.i1 = lt v0 2.i256;\n" ++ ret))
+#guard StoFwd.intOk (· == 5) (pre ("        v4.i1 = lt v0 2.i256;\n        v5.i256 = bitcast v4 i256;\n" ++ ret))
+#guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = bitcast v0 i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 5) (pre (j1 ++ "        v5.i256 = phi (1.i256 block0) (v5 block1);\n        br v0 block1 block2;\n    block2:\n" ++ ret))
 #guard StoFwd.intOk (StoFwd.classOf true (pre (s0 ++ ret))) (pre (s0 ++ ret))
 -- a chain: `v2` forwarded to the stored `5`, stored at slot 1 and loaded back as `v1`, which resolves to `5`

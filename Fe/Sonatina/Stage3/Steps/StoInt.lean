@@ -7,10 +7,11 @@ import Fe.Sonatina.Cfg.PtrValidInst
 A store makes a storage fact only of a value of the integer class (`StoFwd.storeVal`), since a load gives the stored word back as
 an integer (`.int 256 w`) and an `i256` value may be a pointer.  `IntEnv C e`: each variable of `C` that `e` binds holds an
 `i256` integer below `2 ^ 256`.  In such an environment an instruction of `intInst C` gives no pointer (`stepInst_int`, case by
-case: `IntRes`), and its one result, bound at `i256` (`bindVals` checks `Val.fitsIn`), is then such an integer.  So, when the
-class is closed (`intOk C f`), a statement keeps `IntEnv` (`intEnv_step`), and so do a call, whose results are in no class
-(`intEnv_call`), the phis (`intEnv_enter`) and the parameters (`intEnv_init`), none of which is in it.  A store's value of the
-class is an integer the load reads back (`storeVal_int`).
+case: `IntRes`), and so does a `narrowCast` where its operand is bound to a value of its declared type (`stepInst_narrowCast`:
+`Val.fitsIn` admits a pointer only at `i256`); its one result, bound at `i256` (`bindVals` checks `Val.fitsIn`), is then such
+an integer.  So, when the class is closed (`intOk C f`), a statement keeps `IntEnv` (`intEnv_step`), and so do a call, whose
+results are in no class (`intEnv_call`), the phis (`intEnv_enter`) and the parameters (`intEnv_init`), none of which is in it.
+A store's value of the class is an integer the load reads back (`storeVal_int`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoFwd
@@ -164,6 +165,32 @@ theorem stepInst_int_cast (hI : IntEnv C e) {op : CastOp} {a : Operand} {ty : Ty
     | int_close
     | exact IntRes.one (castVal_int (h.imp id fun h => intOp_spec hI h ‹H.evalOp e a = some _›) ‹H.castVal _ _ _ _ = some _›) _
 
+/-- A `narrowCast` gives no pointer: its operand, bound where its value fits its declared integer type other than `i256`, is
+    an integer. -/
+theorem stepInst_narrowCast {f : HFunc} {i : HInst} (h : narrowCast f.decls i = true)
+    (hok : ∀ o ∈ i.args, DefinedH.OperandOk f c.structs e o) : IntRes (H.stepInst c I e st i) := by
+  obtain ⟨op, a, ty, w, rfl, hd, hw⟩ : ∃ op a ty w, i = .base (.cast op (.var a) ty) ∧ f.decls.lookup a = some (.int w) ∧
+      w ≠ 256 := by
+    unfold narrowCast at h
+    split at h
+    · rename_i op a ty
+      split at h
+      · rename_i w hd
+        exact ⟨op, a, ty, w, rfl, hd, by simpa using h⟩
+      · cases h
+    · cases h
+  obtain ⟨v, hv, hfit⟩ := hok (.var a) (by simp [HInst.args, HInst.skel, Inst.args])
+  have hp : v.isPtr = false := by
+    have hf := hfit a (.int w) rfl (DefinedH.decl_of_lookup hd)
+    cases v <;> simp_all [Val.fitsIn, H.Val.isPtr]
+  unfold H.stepInst
+  simp only []
+  repeat' split
+  all_goals first
+    | int_close
+    | (obtain rfl := Option.some.inj (hv.symm.trans ‹H.evalOp e (.var a) = some _›)
+       exact IntRes.one (castVal_int (.inr hp) ‹H.castVal _ _ _ _ = some _›) _)
+
 theorem stepInst_int_select (hI : IntEnv C e) {x a b : Operand} (h : intInst C (.base (.select x a b)) = true) :
     IntRes (H.stepInst c I e st (.base (.select x a b))) := by
   simp only [intInst, Bool.and_eq_true] at h
@@ -280,9 +307,11 @@ theorem intOk_phis (h : intOk C f = true) {blk : HBlock} (hb : blk ∈ f.blocks)
     simp only [intOk, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
     exact (h.2 blk hb).1 φ hφ
 
-/-- A statement of `f` binds a variable of `C` only as the one `i256` result of an instruction of the class. -/
+/-- A statement of `f` binds a variable of `C` only as the one `i256` result of an instruction of the class or a
+    `narrowCast`. -/
 theorem intOk_stmt (h : intOk C f = true) {blk : HBlock} (hb : blk ∈ f.blocks) {s : HStmt} (hs : s ∈ blk.body) :
-    (∀ d ∈ s.dsts, C d.1 = false) ∨ (∃ x, s.dsts = [(x, .int 256)]) ∧ intInst C s.inst = true := by
+    (∀ d ∈ s.dsts, C d.1 = false) ∨
+      (∃ x, s.dsts = [(x, .int 256)]) ∧ (intInst C s.inst = true ∨ narrowCast f.decls s.inst = true) := by
   simp only [intOk, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', Bool.or_eq_true, beq_iff_eq] at h
   rcases (h.2 blk hb).2 s hs with h1 | ⟨⟨hl, ht⟩, hi⟩
   · exact .inl h1
@@ -316,21 +345,23 @@ theorem fitsIn_int256 {structs : List (String × List Ty)} {v : H.Val} (h : v.fi
   | agg fs => simp [Val.fitsIn, Ty.fieldTys] at h
   | cref => simp [Val.fitsIn] at h
 
-/-- A statement of `f` that goes on keeps the class's values integers. -/
+/-- A statement of `f` that goes on, its operands bound to values of their declared types, keeps the class's values
+    integers. -/
 theorem intEnv_step {c : H.Ctx} {I : ExecutionEnv} (hC : intOk C f = true) {blk : HBlock} (hb : blk ∈ f.blocks) {s : HStmt}
     (hs : s ∈ blk.body) {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val} (hI : IntEnv C e)
+    (hok : ∀ o ∈ s.inst.args, DefinedH.OperandOk f c.structs e o)
     (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) : IntEnv C e₁ := by
   rcases intOk_stmt hC hb hs with hn | ⟨⟨x, hd⟩, hi⟩
   · exact intEnv_bind_out hn hbv hI
   have hvals : ∀ v ∈ vals, v.isPtr = false := by
     cases h with
     | ok hi' =>
-      have := stepInst_int (c := c) (I := I) (st := st) hI hi
-      rw [hi'] at this
-      exact this
-    | alloca hs' => rw [hs'] at hi; simp [intInst] at hi
-    | objAlloc hs' => rw [hs'] at hi; simp [intInst] at hi
-    | malloc hs' => rw [hs'] at hi; simp [intInst] at hi
+      have hR : IntRes (H.stepInst c I e st s.inst) := hi.elim (stepInst_int hI) (stepInst_narrowCast · hok)
+      rw [hi'] at hR
+      exact hR
+    | alloca hs' => rw [hs'] at hi; simp [intInst, narrowCast] at hi
+    | objAlloc hs' => rw [hs'] at hi; simp [intInst, narrowCast] at hi
+    | malloc hs' => rw [hs'] at hi; simp [intInst, narrowCast] at hi
   have hframe := (DefinedH.bindVals_get hbv).1
   rw [hd] at hbv hframe
   match vals, hbv, hvals with
@@ -356,7 +387,7 @@ theorem intEnv_call {structs : List (String × List Ty)} (hC : intOk C f = true)
   rcases intOk_stmt hC hb hs with hn | ⟨-, hi⟩
   · exact intEnv_bind_out hn hbv hI
   · rw [hsi] at hi
-    simp [intInst] at hi
+    simp [intInst, narrowCast] at hi
 
 /-- Entering a block keeps them: its phis are in no class. -/
 theorem intEnv_enter {structs : List (String × List Ty)} (hC : intOk C f = true) {blk : HBlock} (hb : blk ∈ f.blocks)

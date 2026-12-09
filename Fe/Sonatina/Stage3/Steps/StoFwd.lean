@@ -34,7 +34,8 @@ pointer, a memory load of a pointer's bytes keep it one), which the store writes
 integer.  So a store makes a fact only of a value of the **integer class**: an `i256` immediate, or a variable of `classOf`, each
 the one result, at `i256`, of a statement whose rule gives no pointer (`intInst`: arithmetic and comparisons, a `select` or a
 pointer-keeping `add`/`sub`/`and`/`or`/`xor` or cast of class operands, `zext`/`sext`/`trunc`, the EVM reads and storage loads,
-hashes, ...), never a parameter, a phi, a call's result or a memory load.  `intClass` finds the class (untrusted); `intOk`
+hashes, ...), or a cast of a variable declared at a narrower integer type (`narrowCast`: strict SSA typing makes its value an
+integer), never a parameter, a phi, a call's result or a memory load.  `intClass` finds the class (untrusted); `intOk`
 checks it, as part of `hintOk`.
 
 A store's value may itself be a forwarded load (`sstore b y` after `y = sload a` forwarded to `o`): its fact names `y`, which the
@@ -153,19 +154,30 @@ def intInst (C : Nat → Bool) : HInst → Bool
   | .gep _ b _ | .objProj _ b _ | .objIndex _ b _ | .enumProj _ b .. | .enumAssertVariantRef _ b _ => intOp C b
   | _ => false
 
+/-- A cast of a variable declared at an integer type other than `i256`: the variable's value fits its type, and `Val.fitsIn`
+    admits a pointer only at `i256`, so the value is an integer, which no cast makes a pointer of. -/
+def narrowCast (decls : List (Nat × Ty)) : HInst → Bool
+  | .base (.cast _ (.var a) _) => match decls.lookup a with
+    | some (.int w) => w != 256
+    | _ => false
+  | _ => false
+
 /-- The class `C` is closed: no parameter or phi of `f` is in it, and a statement with a result in it has that one result, at
-    `i256`, and an instruction of `intInst C`. -/
+    `i256`, and an instruction of `intInst C` or a `narrowCast`. -/
 def intOk (C : Nat → Bool) (f : HFunc) : Bool :=
   f.params.all (fun p => !C p.1) && f.blocks.all fun b => b.phis.all (fun φ => !C φ.dst) &&
     b.body.all fun s => s.dsts.all (fun d => !C d.1) ||
-      (s.dsts.length == 1 && s.dsts.all (·.2 == .int 256) && intInst C s.inst)
+      (s.dsts.length == 1 && s.dsts.all (·.2 == .int 256) && (intInst C s.inst || narrowCast f.decls s.inst))
 
-/-- One pass over the statements: those whose one `i256` result `intInst` of the class so far admits join it; with whether one
-    did.  A `Steps.NatMap`, which the kernel reduces (the checks run there, `decide +kernel`). -/
+/-- One pass over the statements: those whose one `i256` result `intInst` of the class so far, or `narrowCast`, admits join it;
+    with whether one did.  A `Steps.NatMap`, which the kernel reduces (the checks run there, `decide +kernel`). -/
 def classStep (f : HFunc) (C : Steps.NatMap Unit) : Steps.NatMap Unit × Bool :=
   f.blocks.foldl (fun acc b => b.body.foldl (fun acc s => match s.dsts with
     | [(x, .int 256)] =>
-      if (acc.1.find? x).isNone && intInst (fun y => (acc.1.find? y).isSome) s.inst then (acc.1.insert x (), true) else acc
+      if (acc.1.find? x).isNone &&
+          (intInst (fun y => (acc.1.find? y).isSome) s.inst || narrowCast f.decls s.inst) then
+        (acc.1.insert x (), true)
+      else acc
     | _ => acc) acc) (C, false)
 
 /-- Passes until the class stops growing (at most `n`). -/

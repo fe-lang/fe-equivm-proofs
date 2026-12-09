@@ -388,24 +388,28 @@ theorem fwdWf_of {f' : HFunc} (hP : hPre f = true) (hL : LocatedDef f (fwdList s
   obtain ⟨b, k, blk, s, src, hb, hs, hf⟩ := fwdListB_mem hP (Steps.mem_of_lookup hl₀)
   exact ⟨b, k, blk, s, src, o₀, hb, hs, hf, hch⟩
 
-/-- The fact at each point: the class's values are integers, and the facts the scan has there hold.  At the relation of any
+/-- The fact at each point: the values in scope are bound to values of their types, the class's values are integers, and the
+    facts the scan has there hold.  At the relation of any
     `SimInv` whose invariant gives a valid environment (`hSE`) and whose states advance by `State.Ext` (`hSA`), given, when
     stores make facts, that a load of a slot reads back the word a store wrote (`hself`). -/
 def bodyClient (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.size e)
     (hSA : ∀ {st st'}, S.adv st st' → st.Ext st')
     (hself : stores = true → ∀ {e st}, S.V e st → ∀ t k w, sWord t I (sStore t I st.world.accounts k w) k = w)
     (hP : hPre f = true) (hC : intOk (classOf stores f) f = true) (hW : FwdWf stores f R L) : BodyClientV f L c I S where
-  P b k e st := IntEnv (classOf stores f) e ∧
+  P b k e st := PointInv f c.structs b k e ∧ IntEnv (classOf stores f) e ∧
     ∀ blk, f.block? b = some blk → SFactsInv f I b k e st (factsAt (svOf stores f) f.decls R blk k)
   stepOk {b k blk s e e₁ st st' vals} hb hr hs _ hV hK hst hbv _ hadv := by
-    refine ⟨intEnv_step hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hK.1 hst hbv, fun blk' hb' => ?_⟩
+    obtain ⟨hpi, hI, hF⟩ := hK
+    refine ⟨point_succ hP hb hs hpi hbv, intEnv_step hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hI
+      (stmt_uses hP hb hr hs hpi) hst hbv, fun blk' hb' => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
-    refine tr_inv hP hb hr hs (hSE hV) (hSA hadv) (hK.2 blk hb) hst hbv fun t a v hsto hsv => ?_
+    refine tr_inv hP hb hr hs (hSE hV) (hSA hadv) (hF blk hb) hst hbv fun t a v hsto hsv => ?_
     obtain ⟨hst', hv⟩ := svOf_spec hsv
-    exact store_holds hK.1 hst hbv hsto hv (hself hst' hV t)
+    exact store_holds hI hst hbv hsto hv (hself hst' hV t)
   stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ hK hsi hbv _ _ := by
-    refine ⟨intEnv_call hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hK.1 hbv, fun blk' hb' => ?_⟩
+    refine ⟨point_succ hP hb hs hK.1 hbv,
+      intEnv_call hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hK.2.1 hbv, fun blk' hb' => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
     intro φ hφ
@@ -420,7 +424,7 @@ def bodyClient (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.bloc
       have hat := List.find?_some hfind
       simp only [SFact.at, Bool.and_eq_true, beq_iff_eq] at hat
       obtain ⟨ht, ha⟩ := hat
-      obtain ⟨⟨-, hSv⟩, x', hx', hv'⟩ := hK.2 _ hb φ (List.mem_of_find?_eq_some hfind)
+      obtain ⟨⟨-, hSv⟩, x', hx', hv'⟩ := hK.2.2 _ hb φ (List.mem_of_find?_eq_some hfind)
       rw [ha, hx] at hx'
       cases hx'
       rw [hd] at hj
@@ -452,8 +456,9 @@ def client (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.s
     (hP : hPre f = true) (hR : hintOk stores f R = true) (hW : FwdWf stores f R L) : ClientV f L c I S where
   toBodyClientV := bodyClient S hSE hSA hself hP (hintOk_int hR) hW
   Pb env st _ b := IntEnv (classOf stores f) env ∧ ∀ blk, f.block? b = some blk → ∀ φ ∈ EntryHint.get R b, φ.Holds I env st
-  zero {env env₁ st prev b blk} hb _ _ _ hpb he := by
-    refine ⟨intEnv_enter (hintOk_int hR) (List.mem_of_find?_eq_some hb) he hpb.1, fun blk' hb' φ hφ => ?_⟩
+  zero {env env₁ st prev b blk} hb hi _ _ hpb he := by
+    refine ⟨point_zero (I := I) hP hi hb (by rw [← enter_eq c I]; exact he),
+      intEnv_enter (hintOk_int hR) (List.mem_of_find?_eq_some hb) he hpb.1, fun blk' hb' φ hφ => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     have hbid : blk.id = b := by simpa using List.find?_some hb
     simp only [factsAt, List.take_zero, List.foldl_nil] at hφ
@@ -463,7 +468,7 @@ def client (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.s
     rw [hbid] at this
     exact this
   edge {b blk e st dest} hb hr _ _ hK hterm := by
-    refine ⟨hK.1, fun dblk hd φ hφ => ?_⟩
+    refine ⟨hK.2.1, fun dblk hd φ hφ => ?_⟩
     have hdid : dblk.id = dest := by simpa using List.find?_some hd
     have hbid : blk.id = b := by simpa using List.find?_some hb
     have hp : blk ∈ RangeH.predsOf f dblk.id :=
@@ -471,7 +476,7 @@ def client (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.s
     have hex := EntryHint.hintOk_pred (hintOk_claims hR) (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
       (by rw [hdid]; exact hφ)
     rw [exitOf_eq] at hex
-    exact (hK.2 blk hb φ hex).2
+    exact (hK.2.2 blk hb φ hex).2
   init {blk args env st} hhead hbv _ := by
     refine ⟨intEnv_init (hintOk_int hR) hbv, fun dblk _ φ hφ => ?_⟩
     rw [EntryHint.hintOk_entry (hintOk_claims hR) hhead] at hφ
