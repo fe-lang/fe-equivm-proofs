@@ -326,6 +326,57 @@ theorem hopInj {structs : List (String × List Ty)} {globals : List HGlobal} {f 
   subst hc
   exact LsDeadSim.deadOk_sound hD
 
+/-! ## Witness-passing soundness (skips untrusted `plan`/stage builders in the kernel) -/
+
+/-- Witness-passing hops 1 to 4: proves `FuncSimV c I f₃ f` from explicit witnesses
+    `(f₁, f₂, f₃, X, R, L)` and separate conjunct proofs, without running `ObjLs.plan`,
+    `stage2`, or `foldsOf` inside the kernel. -/
+theorem witnessHopV {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' f₁ f₂ f₃ : HFunc} {X : List (Nat × Nat)} {R : Entry} {L : List (Nat × Operand)}
+    (hA : AddFresh.addOkB f f₁ = true)
+    (hP : hPre f₁ = true)
+    (hR : hintOk structs f₁ R = true)
+    (hL : fwdOf structs f₁ X R (fun y => !inSet (natSet f'.ids) y) = L)
+    (hLoc : LoadStore.locatedB f₁ L = true)
+    (hD : Cfg.AdceH.checkFunc structs globals (mapFunc L f₁) f₂ = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals)
+    (hG : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₃ f₂) :
+    FuncSimV c I f₃ f := by
+  subst hc
+  have hLoc' : LoadStore.locatedB f₁ (fwdOf c.structs f₁ X R (fun y => !inSet (natSet f'.ids) y)) = true := by
+    rw [hL]; exact hLoc
+  have hfwd : FuncSimV c I (mapFunc L f₁) f₁ := by
+    rw [← hL]
+    exact fwdSim hP hR (fwdWf_of hP (LoadStore.locatedB_sound hP hLoc'))
+  exact FuncSimV.trans (FuncSim.ofEqSub hG)
+    (FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound hD c I rfl hg))
+      (FuncSimV.trans hfwd
+        (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA)))))
+
+/-- Witness-passing section refinement: proves `H.SecRefines (S'.update pre) S'` from explicit
+    per-function intermediate stages `(p3, p4)` without invoking `ObjLs.plan`, `stage2`,
+    `stage3`, `deadVals`, or `dropStores` inside the kernel. -/
+theorem secWitness_sound {S' : HSection} {pre : List HFunc} {p3 p4 : HFunc → HFunc}
+    (hn3 : ∀ f, (p3 f).name = f.name) (hn4 : ∀ f, (p4 f).name = f.name)
+    (hV : ∀ f ∈ pre, ∀ I, FuncSimV S'.ctx I (p3 f) f)
+    (hInj : ∀ f ∈ pre, ∀ I, FuncSim (HLang S'.ctx I) (Rel.injW S'.ctx I) (p4 f) (p3 f))
+    (hNorm : ∀ f ∈ pre, ∃ f', S'.module.func? f.name = some f' ∧
+      (f' = p4 f ∨ Cfg.AdceNorm.checkFunc S'.module.structs S'.module.globals (p4 f) f' = true)) :
+    H.SecRefines (S'.update pre) S' := by
+  have h1 : H.SecRefines (S'.update pre) (S'.update (pre.map p3)) := by
+    simpa only [List.map_id] using LoadStore.secV (p := id) (p' := p3) (fun _ => rfl) hn3 hV
+  have h2 : H.SecRefines (S'.update (pre.map p3)) (S'.update (pre.map p4)) :=
+    LoadStore.secInj hn3 hn4 hInj
+  have h3 : H.SecRefines (S'.update (pre.map p4)) S' := by
+    refine AdceNorm.secCheckUpdate_sound (List.all_eq_true.mpr fun g hg => ?_)
+    obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hg
+    obtain ⟨f', hf', hok⟩ := hNorm f hf
+    rw [hn4 f, hf']
+    rcases hok with rfl | hc
+    · simp
+    · simp [hc]
+  exact h1.trans (h2.trans h3)
+
 /-! ## The sections -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is the pair `checkFunc` accepts. -/

@@ -513,6 +513,19 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg)
       (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
 
+/-- Witness-passing soundness for `AggAlias`: takes an explicit alias list `L` and separate
+    `hPre`, `aliasWfWith`, and `AdceH` proofs, avoiding running untrusted `inferAux`/`makesOf`
+    inside the kernel and allowing each conjunct to be checked in its own declaration. -/
+theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f₁ f₂ : HFunc} {L : List (Nat × Operand)}
+    (hP : hPre f₁ = true)
+    (hW : aliasWfWith f₁ (Steps.defsOf f₁.skel) f₁.dom L = true)
+    (hA : AdceH.checkFunc structs globals (mapFunc L f₁) f₂ = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ :=
+  FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg)
+    (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its extracts substituted. -/
