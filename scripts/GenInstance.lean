@@ -618,75 +618,26 @@ def findInlinePass (mo : ModOpt.Rec) (M : Select.Handover) :
       | _ => go ps hEnd
   go mo (ModOpt.objOf M [] [])
 
-partial def combineLeafTree (pfx : String) (leafNames : Array (String × Nat × Nat)) (tag : String) (a b : Nat) :
-    String × String × String × Nat × Nat :=
-  if b ≤ a + 1 then
-    let (nm, sLo, sHi) := leafNames[a]!
-    let expr := "[" ++ ", ".intercalate (((List.range (sHi - sLo)).map (· + sLo)).map fun i => s!"site_{i}") ++ "]"
-    ("", nm, expr, sLo, sHi)
-  else
-    let mid := (a + b) / 2
-    let (c1, n1, e1, lo1, hi1) := combineLeafTree pfx leafNames s!"{tag}L" a mid
-    let (c2, n2, e2, _lo2, hi2) := combineLeafTree pfx leafNames s!"{tag}R" mid b
-    let thm := s!"{pfx}_{tag}"
-    let e := s!"({e1} ++ {e2})"
-    let step :=
-      s!"private theorem {thm} : Inline.replayOk M_{lo1} ok_{lo1} {lo1} {e} = .ok (M_{hi2}, ok_{hi2}) := by\n" ++
-      s!"  have h := Inline.replayOk_append {n1} {e2}\n" ++
-      s!"  rw [show {lo1} + ({e1}).length = {hi1} by rfl] at h\n" ++
-      s!"  exact h.trans {n2}\n"
-    (c1 ++ c2 ++ step, thm, e, lo1, hi2)
-
-partial def emitSliceChain (pfx : String) (lo hi : Nat) : String × String :=
-  let len := hi - lo
-  if len == 0 then
-    ("", "rfl")
-  else if len == 1 then
-    ("", s!"step_{lo}")
-  else if len ≤ 32 then
-    Id.run do
-      let mut out := s!"private theorem {pfx}_{hi} : Inline.replayOk M_{hi} ok_{hi} {hi} [] = .ok (M_{hi}, ok_{hi}) := rfl\n"
-      for rev in List.range len do
-        let k := hi - 1 - rev
-        let cur := "[" ++ ", ".intercalate (((List.range (hi - k)).map (· + k)).map fun i => s!"site_{i}") ++ "]"
-        let tail := "[" ++ ", ".intercalate (((List.range (hi - k - 1)).map (· + k + 1)).map fun i => s!"site_{i}") ++ "]"
-        out := out ++
-          s!"private theorem {pfx}_{k} : Inline.replayOk M_{k} ok_{k} {k} {cur} = .ok (M_{hi}, ok_{hi}) := by\n" ++
-          s!"  have h := Inline.replayOk_append step_{k} {tail}\n" ++
-          s!"  simpa only [List.singleton_append, List.length_singleton] using h.trans {pfx}_{k + 1}\n"
-      return (out, s!"{pfx}_{lo}")
-  else
-    Id.run do
-      let subChunks := chunksOf 32 ((List.range len).map (· + lo))
-      let mut out := ""
-      let mut leafNames : Array (String × Nat × Nat) := #[]
-      for (sc, scIdx) in subChunks.zipIdx do
-        let sLo := sc.head!
-        let sHi := sLo + sc.length
-        let (code, nm) := emitSliceChain s!"{pfx}_s{scIdx}" sLo sHi
-        out := out ++ code
-        leafNames := leafNames.push (nm, sLo, sHi)
-      let (combCode, rootNm, _, _, _) := combineLeafTree pfx leafNames "t" 0 leafNames.size
-      return (out ++ combCode, rootNm)
-
 partial def combineChunkTree (chunkSize numSites : Nat) (tag : String) (a b : Nat) :
-    String × String × String × Nat × Nat :=
+    String × String × String × Nat × Nat × List Nat :=
   if b ≤ a + 1 then
     let lo := a * chunkSize
     let hi := Nat.min (lo + chunkSize) numSites
-    ("", s!"chunk_{a}", s!"chunkSites_{a}", lo, hi)
+    ("", s!"chunk_{a}", s!"chunkSites_{a}", lo, hi, [a])
   else
     let mid := (a + b) / 2
-    let (c1, n1, e1, lo1, hi1) := combineChunkTree chunkSize numSites s!"{tag}L" a mid
-    let (c2, n2, e2, _lo2, hi2) := combineChunkTree chunkSize numSites s!"{tag}R" mid b
+    let (c1, n1, e1, lo1, hi1, cs1) := combineChunkTree chunkSize numSites s!"{tag}L" a mid
+    let (c2, n2, e2, _lo2, hi2, cs2) := combineChunkTree chunkSize numSites s!"{tag}R" mid b
     let thm := s!"tree_{tag}"
     let e := s!"({e1} ++ {e2})"
+    let lenLemmas := ", ".intercalate (cs1.map fun c => s!"len_chunkSites_{c}")
+    let simpArgs := if cs1.length == 1 then lenLemmas else s!"List.length_append, {lenLemmas}"
     let step :=
       s!"private theorem {thm} : Inline.replayOk M_{lo1} ok_{lo1} {lo1} {e} = .ok (M_{hi2}, ok_{hi2}) := by\n" ++
       s!"  have h := Inline.replayOk_append {n1} {e2}\n" ++
-      s!"  rw [show {lo1} + ({e1}).length = {hi1} by rfl] at h\n" ++
+      s!"  rw [show {lo1} + ({e1}).length = {hi1} by simp only [{simpArgs}]] at h\n" ++
       s!"  exact h.trans {n2}\n"
-    (c1 ++ c2 ++ step, thm, e, lo1, hi2)
+    (c1 ++ c2 ++ step, thm, e, lo1, hi2, cs1 ++ cs2)
 
 def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : IO Unit := do
   let text ← IO.FS.readFile sidecarPath
@@ -696,44 +647,45 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
     | throw (IO.userError s!"Select.moduleOf failed on {sidecarPath}")
   let some (M0, sites) := findInlinePass mo M
     | throw (IO.userError s!"no non-empty inline pass found in {sidecarPath}")
-  -- Replay offline and deduplicate HFuncs by (name -> list of (HFunc, idx))
+  let numSites := sites.length
+  let numChunks := (numSites + chunkSize - 1) / chunkSize
+  -- Replay offline and record/deduplicate HFuncs only at chunk boundaries
   let mut fnBuckets : Std.HashMap String (List (HFunc × Nat)) := {}
   let mut fnList : Array HFunc := #[]
-  let mut mods : Array (List Nat) := #[]
-  let mut oks : Array (List String) := #[]
+  let mut boundaryMods : Array (Nat × List Nat) := #[]
+  let mut boundaryOks : Array (Nat × List String) := #[]
   let mut curM := M0
   let mut curOk : List String := []
-  let mut initIds : List Nat := []
-  for f in curM.funcs do
-    let bucket := fnBuckets.getD f.name []
-    match bucket.find? (fun p => p.1 == f) with
-    | some (_, idx) => initIds := initIds ++ [idx]
-    | none =>
-      let idx := fnList.size
-      fnList := fnList.push f
-      fnBuckets := fnBuckets.insert f.name ((f, idx) :: bucket)
-      initIds := initIds ++ [idx]
-  mods := mods.push initIds
-  oks := oks.push curOk
+  let recordBoundary (k : Nat) (m : HModule) (ok : List String)
+      (fnBuckets : Std.HashMap String (List (HFunc × Nat))) (fnList : Array HFunc)
+      (boundaryMods : Array (Nat × List Nat)) (boundaryOks : Array (Nat × List String)) :=
+    Id.run do
+      let mut fb := fnBuckets
+      let mut fl := fnList
+      let mut ids : List Nat := []
+      for f in m.funcs do
+        let bucket := fb.getD f.name []
+        match bucket.find? (fun p => p.1 == f) with
+        | some (_, idx) => ids := ids ++ [idx]
+        | none =>
+          let idx := fl.size
+          fl := fl.push f
+          fb := fb.insert f.name ((f, idx) :: bucket)
+          ids := ids ++ [idx]
+      return (fb, fl, boundaryMods.push (k, ids), boundaryOks.push (k, ok))
+  let (fb, fl, bm, bo) := recordBoundary 0 curM curOk fnBuckets fnList boundaryMods boundaryOks
+  fnBuckets := fb; fnList := fl; boundaryMods := bm; boundaryOks := bo
   for (site, k) in sites.zipIdx do
     match Inline.site curM curOk site with
     | .error e => throw (IO.userError s!"pre-flight failed at inline site {k}: {e}")
     | .ok (M', ok') =>
       curM := M'
       curOk := ok'
-      let mut ids : List Nat := []
-      for f in curM.funcs do
-        let bucket := fnBuckets.getD f.name []
-        match bucket.find? (fun p => p.1 == f) with
-        | some (_, idx) => ids := ids ++ [idx]
-        | none =>
-          let idx := fnList.size
-          fnList := fnList.push f
-          fnBuckets := fnBuckets.insert f.name ((f, idx) :: bucket)
-          ids := ids ++ [idx]
-      mods := mods.push ids
-      oks := oks.push curOk
-  IO.println s!"pre-flight OK: {name} inline ({sites.length} sites, {fnList.size} unique HFuncs, chunk = {chunkSize})"
+      let next := k + 1
+      if next % chunkSize == 0 || next == numSites then
+        let (fb, fl, bm, bo) := recordBoundary next curM curOk fnBuckets fnList boundaryMods boundaryOks
+        fnBuckets := fb; fnList := fl; boundaryMods := bm; boundaryOks := bo
+  IO.println s!"pre-flight OK: {name} inline ({sites.length} sites, {fnList.size} boundary HFuncs, {numChunks} chunks of {chunkSize})"
 
   let ns := s!"Fe.Generated.{name}Inline"
   let imp (m : String) := s!"import {modPrefix}.{m}"
@@ -750,8 +702,6 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
     defs := defs ++ s!"noncomputable def fn_{idx} : HFunc :=\n  {fmtHFunc f}\n\n"
   for (site, k) in sites.zipIdx do
     defs := defs ++ s!"noncomputable def site_{k} : OptFacts.InlineSite :=\n  {fmtInlineSite site}\n\n"
-  let numSites := sites.length
-  let numChunks := (numSites + chunkSize - 1) / chunkSize
   for c in List.range numChunks do
     let lo := c * chunkSize
     let hi := Nat.min (lo + chunkSize) numSites
@@ -761,11 +711,11 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
     if numChunks == 0 then "[]"
     else balancedAppend ((List.range numChunks).map (fun c => s!"chunkSites_{c}")).toArray 0 numChunks
   defs := defs ++ s!"\nnoncomputable def allSites : List OptFacts.InlineSite := {allChunksExpr}\n\n"
-  for (ids, k) in mods.toList.zipIdx do
+  for (k, ids) in boundaryMods.toList do
     let fnRefs := fmtList (fun idx => s!"fn_{idx}") ids
     defs := defs ++ s!"noncomputable def M_{k} : HModule := \{ structs := structs, funcs := {fnRefs}, fixedLimit := fixedLimit, globals := globals }\n"
   defs := defs ++ "\n"
-  for (ok, k) in oks.toList.zipIdx do
+  for (k, ok) in boundaryOks.toList do
     defs := defs ++ s!"noncomputable def ok_{k} : List String := {fmtList fmtStr ok}\n"
   defs := defs ++ s!"\nend {ns}\n"
   writeOut outDir "InlineDefs.lean" defs
@@ -775,17 +725,14 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
   for c in List.range numChunks do
     let lo := c * chunkSize
     let hi := Nat.min (lo + chunkSize) numSites
-    let mut body :=
+    let body :=
       "import Fe.Sonatina.Stage3.Steps.InlineCheck\n" ++
       s!"{imp "InlineDefs"}\n\n" ++
       s!"namespace {ns}\n\n" ++
-      "open Fe.Sonatina.Stage3.Place\n\n"
-    for k in List.range (hi - lo) do
-      let idx := lo + k
-      body := body ++
-        s!"theorem step_{idx} : Inline.replayOk M_{idx} ok_{idx} {idx} [site_{idx}] = .ok (M_{idx + 1}, ok_{idx + 1}) :=\n" ++
-        "  Inline.replayOk_of_replayOkB (by decide +kernel)\n\n"
-    body := body ++ s!"end {ns}\n"
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      s!"theorem chunk_{c} : Inline.replayOk M_{lo} ok_{lo} {lo} chunkSites_{c} = .ok (M_{hi}, ok_{hi}) :=\n" ++
+      "  Inline.replayOk_of_replayOkB (by decide +kernel)\n\n" ++
+      s!"end {ns}\n"
     writeOut outDir s!"Chunk_{c}.lean" body
     chunkImports := chunkImports ++ s!"{imp s!"Chunk_{c}"}\n"
 
@@ -798,11 +745,12 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
   for c in List.range numChunks do
     let lo := c * chunkSize
     let hi := Nat.min (lo + chunkSize) numSites
-    let (code, rootNm) := emitSliceChain s!"c{c}" lo hi
-    chain := chain ++ code ++
-      s!"private theorem chunk_{c} : Inline.replayOk M_{lo} ok_{lo} {lo} chunkSites_{c} = .ok (M_{hi}, ok_{hi}) := {rootNm}\n\n"
-  let (treeCode, rootThm, _, _, _) :=
-    if numChunks == 0 then ("", "rfl", "[]", 0, 0)
+    chain := chain ++
+      s!"private theorem len_chunkSites_{c} : chunkSites_{c}.length = {hi - lo} := by\n" ++
+      s!"  simp only [chunkSites_{c}, List.length_append]; rfl\n"
+  chain := chain ++ "\n"
+  let (treeCode, rootThm, _, _, _, _) :=
+    if numChunks == 0 then ("", "rfl", "[]", 0, 0, [])
     else combineChunkTree chunkSize numSites "root" 0 numChunks
   chain := chain ++ treeCode ++
     s!"\ntheorem replay_ok : Inline.replayOk M_0 [] 0 allSites = .ok (M_{numSites}, ok_{numSites}) :=\n" ++
