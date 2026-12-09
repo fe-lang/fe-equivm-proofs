@@ -72,13 +72,13 @@ def onlyFrom (f : HFunc) (P T : Nat) : Bool := f.blocks.all fun b => b.id == P |
 
 /-- The pin `(T, r, v)` is well formed in `f`: `r` is an `i1` that a statement of `f` defines in a block strictly above `T`; a block `P`
     ends in `br r nz z` with `nz ≠ z` and `T` the target that `r = v` takes (`nz` for `v = 1`, `z` for `v = 0`), and no other block lists
-    `T`; `T` is not the entry block. -/
-def pinOk (f : HFunc) (T r v : Nat) : Bool :=
-  decide (tysOf f r = some (.int 1)) && (f.blocks.head?.map (·.id)) != some T &&
+    `T`; `T` is not the entry block.  `G` is what the rules read of `f` (`Gvn.Scope.of f`: the declared types, the dominator tree). -/
+def pinOk (G : Gvn.Scope) (f : HFunc) (T r v : Nat) : Bool :=
+  decide (G.ty r = some (.int 1)) && (f.blocks.head?.map (·.id)) != some T &&
     f.blocks.any (fun P => match brOf P.term with
       | some (r', nz, z) => r' == r && nz != z && ((T == nz && v == 1) || (T == z && v == 0)) && onlyFrom f P.id T
       | none => false) &&
-    f.blocks.any fun b => b.body.any fun s => s.dsts.map (·.1) == [r] && f.dom.anc b.id T && b.id != T
+    f.blocks.any fun b => b.body.any fun s => s.dsts.map (·.1) == [r] && G.dom.anc b.id T && b.id != T
 
 /-- What `pinOk` says. -/
 def PinWf (f : HFunc) (T r v : Nat) : Prop :=
@@ -89,8 +89,9 @@ def PinWf (f : HFunc) (T r v : Nat) : Prop :=
       r ∈ sR.dsts.map (·.1) ∧ f.dom.Anc bR T ∧ bR ≠ T
 
 /-- `pinOk` as a proposition (`f` in strict SSA form, so a block is found by its id). -/
-theorem pinWf_of_pinOk {f : HFunc} (hP : hPre f = true) {T r v : Nat} (h : pinOk f T r v = true) : PinWf f T r v := by
-  simp only [pinOk, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, List.any_eq_true] at h
+theorem pinWf_of_pinOk {f : HFunc} (hP : hPre f = true) {T r v : Nat} (h : pinOk (Gvn.Scope.of f) f T r v = true) :
+    PinWf f T r v := by
+  simp only [pinOk, Gvn.Scope.ty_of, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, List.any_eq_true] at h
   obtain ⟨⟨⟨hty, hent⟩, P, hPm, hP'⟩, bR, hbR, s, hs, hsr⟩ := h
   refine ⟨hty, hent, ?_, ?_⟩
   · rcases hbo : brOf P.term with _ | ⟨r', nz, z⟩
@@ -117,8 +118,19 @@ def rawPins (f : HFunc) : List (Nat × Nat × Nat) :=
     | some (r, nz, z) => [(nz, r, 1), (z, r, 0)]
     | none => []
 
-/-- The well formed pins of `f`. -/
-def pinsOf (f : HFunc) : List (Nat × Nat × Nat) := (rawPins f).filter fun p => pinOk f p.1 p.2.1 p.2.2
+/-- The well formed pins of `f` (`G`, what the rules read of `f`). -/
+def pinsOf (f : HFunc) (G : Gvn.Scope := Gvn.Scope.of f) : List (Nat × Nat × Nat) :=
+  (rawPins f).filter fun p => pinOk G f p.1 p.2.1 p.2.2
+
+/-- What the decisions read of a function, bound once (`Scope.of`): what the rules read, and the pins. -/
+structure Scope extends Gvn.Scope where
+  /-- The well formed pins. -/
+  pins : List (Nat × Nat × Nat)
+
+/-- What the decisions read of `f`. -/
+def Scope.of (f : HFunc) : Scope :=
+  let G := Gvn.Scope.of f
+  ⟨G, pinsOf f G⟩
 
 /-- The pins of `f` are well formed. -/
 theorem pinWf_of_mem {f : HFunc} (hP : hPre f = true) {p : Nat × Nat × Nat} (hp : p ∈ pinsOf f) :
@@ -227,22 +239,24 @@ end pins
 
 /-- The entries of `L₂`, each justified by the entries after it, read as aliases: a value `y` is the operand a G2c rule gives its
     definition (`Gvn.ruleEntryOk`), or the result of an earlier statement of the same `Gvn.pureCls` instruction (`LicmHoist.entryOkBy`).
-    So an entry may rest on later ones: `v9 = extract_value v8 1` is `v5 = extract_value v4 1` through `v8 ↦ v4`. -/
-def l2Ok (f : HFunc) : List (Nat × Operand) → Bool
+    So an entry may rest on later ones: `v9 = extract_value v8 1` is `v5 = extract_value v4 1` through `v8 ↦ v4`.  `G` is what the
+    rules read of `f`, bound by the caller once per function. -/
+def l2Ok (f : HFunc) (L₂ : List (Nat × Operand)) (G : Gvn.Scope := Gvn.Scope.of f) : Bool :=
+  match L₂ with
   | [] => true
-  | p :: L => l2Ok f L && ((match p.2 with
+  | p :: L => l2Ok f L G && ((match p.2 with
       | .var r => LicmHoist.entryOkBy Gvn.pureCls f L p.1 r
-      | .imm .. => false) || Gvn.ruleEntryOk f L p.1 p.2)
+      | .imm .. => false) || Gvn.ruleEntryOk G f L p.1 p.2)
 
 /-- The pure statement `s` compares a value with itself or folds, once its instruction is read through `L₂`: to `t`. -/
 def decSelf (L₂ : List (Nat × Operand)) (s : HStmt) (t : Operand) : Bool :=
   Gvn.pureOne s.inst && Gvn.constOf s.dsts (s.inst.mapOps (aliasOp L₂)) == some t
 
 /-- The pure statement `s` at `(B, k)` and an earlier `i1` that a pin gives the value `t` at `B` have one instruction, both read through
-    `L₂`. -/
-def decPin (f : HFunc) (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand) : Bool :=
-  Gvn.pureOne s.inst && (pinsOf f).any fun p =>
-    t == .imm 1 p.2.2 && f.dom.anc p.1 B && Steps.useOk (Steps.defsOf f.skel) f.dom B k (.var p.2.1) &&
+    `L₂`.  `S` is what the decisions read of `f`, bound by the caller once per function. -/
+def decPin (f : HFunc) (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand) (S : Scope := Scope.of f) : Bool :=
+  Gvn.pureOne s.inst && S.pins.any fun p =>
+    t == .imm 1 p.2.2 && S.dom.anc p.1 B && Steps.useOk S.defs S.dom B k (.var p.2.1) &&
       f.blocks.any fun B' => B'.body.any fun sr => sr.dsts.map (·.1) == [p.2.1] && Gvn.pureOne sr.inst &&
         decide (sr.inst.mapOps (aliasOp L₂) = s.inst.mapOps (aliasOp L₂))
 
@@ -261,12 +275,12 @@ def wordRead : HInst → Bool
 /-- The comparison or `is_zero` `s` at `(B, k)` folds to `t` once read through `L₂` and with `a` read as the immediate `imm w n`, where
     an earlier `i1` that a pin gives 1 at `B` is `eq a (imm w n)` (read through `L₂`; `a` declared `iw`).  There the `eq` gave 1, so
     `a`'s value has the immediate's bits and word, which is all `s` reads of it. -/
-def decEq (f : HFunc) (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand) : Bool :=
-  wordRead s.inst && (pinsOf f).any fun p =>
-    p.2.2 == 1 && f.dom.anc p.1 B && Steps.useOk (Steps.defsOf f.skel) f.dom B k (.var p.2.1) &&
+def decEq (f : HFunc) (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand) (S : Scope := Scope.of f) : Bool :=
+  wordRead s.inst && S.pins.any fun p =>
+    p.2.2 == 1 && S.dom.anc p.1 B && Steps.useOk S.defs S.dom B k (.var p.2.1) &&
       f.blocks.any fun B' => B'.body.any fun sr => sr.dsts.map (·.1) == [p.2.1] && Gvn.pureOne sr.inst &&
         match eqImmOf (sr.inst.mapOps (aliasOp L₂)) with
-        | some (a, w, n) => decide (tysOf f a = some (.int w)) &&
+        | some (a, w, n) => decide (S.ty a = some (.int w)) &&
             Gvn.constOf s.dsts ((s.inst.mapOps (aliasOp L₂)).mapOps (aliasOp [(a, .imm w n)])) == some t
         | none => false
 
@@ -304,7 +318,7 @@ theorem def_val_at (hP : hPre f = true) {b k : Nat} {e : HEnv} {st : H.State} (h
 
 /-- A statement `s₁` a G2c rule gives the operand `t` once read through `L`, whose operands read through `L` as they are, and the
     definitions of whose operands so read hold (`DefVals`): its value at the point (`pureVal`) is `t`'s. -/
-theorem rule_val_at {L : List (Nat × Operand)} {s₁ : HStmt} {t : Operand} (hok : Gvn.ruleOk f L s₁ t = true) {e : HEnv}
+theorem rule_val_at {L : List (Nat × Operand)} {s₁ : HStmt} {t : Operand} (hok : Gvn.ruleOk (Gvn.Scope.of f) L s₁ t = true) {e : HEnv}
     {st : H.State} (hag : ∀ o ∈ s₁.inst.ops, H.evalOp e (aliasOp L o) = H.evalOp e o)
     (hD : DefVals c f (s₁.inst.mapOps (aliasOp L)) e st) (hfit : EnvFits c.structs f e) (hX : IntVars (intSrcs f) e)
     {Y : H.Val} (hY : pureVal c e st s₁.inst = some Y) : H.evalOp e t = some Y := by
@@ -314,7 +328,7 @@ theorem rule_val_at {L : List (Nat × Operand)} {s₁ : HStmt} {t : Operand} (ho
   have hm' : H.stepInst c default e st (s₁.inst.mapOps (aliasOp L)) = .ok [Y] st' := by
     rw [Cfg.stepInst_mapOps c default st (aliasOp L) s₁.inst hag]; exact hm
   have hft := fitAt_tysOf hfit
-  simp only [Gvn.ruleTargets, List.mem_cons, List.not_mem_nil, or_false] at hmem
+  simp only [Gvn.ruleTargets_of, List.mem_cons, List.not_mem_nil, or_false] at hmem
   rcases hmem with h | h | h | h | h
   · obtain ⟨x, hx, hxe⟩ := Gvn.const_val h.symm hm'
     obtain rfl := List.singleton_inj.mp hx
@@ -780,12 +794,11 @@ def pairs (os os' : List Operand) : List (Nat × Operand) :=
     | .var v => if p.1 != p.2 then some (v, p.2) else none
     | .imm .. => none
 
-/-- The entries a G2c rule gives the operands of the statement `s`. -/
-def byRule (f : HFunc) (s : HStmt) : List (Nat × Operand) :=
-  let D := Steps.defsOf f.skel
+/-- The entries a G2c rule gives the operands of the statement `s` (`G`, what the rules read of `f`). -/
+def byRule (G : Gvn.Scope) (f : HFunc) (s : HStmt) : List (Nat × Operand) :=
   s.inst.ops.filterMap fun o => match o with
     | .var y => f.blocks.findSome? fun b => b.body.zipIdx.findSome? fun q =>
-        if q.1.dsts.map (·.1) == [y] then (Gvn.ruleTarget f D [] b.id q.2 q.1).map (y, ·) else none
+        if q.1.dsts.map (·.1) == [y] then (Gvn.ruleTarget G [] b.id q.2 q.1).map (y, ·) else none
     | .imm .. => none
 
 /-- The statement that defines `v` alone. -/
@@ -795,59 +808,67 @@ def stmtOf (f : HFunc) (v : Nat) : Option HStmt :=
 /-- Entries that make `v` the result of another statement of its instruction once read through the entries found for its operands
     (`n` levels deep), each resting on the entries after it (`l2Ok`): `v9 = extract_value v8 1` gives `v9 ↦ v5` on `v8 ↦ v4` when
     `v5 = extract_value v4 1`. -/
-def repFor (f : HFunc) : Nat → Nat → List (Nat × Operand)
+def repFor (G : Gvn.Scope) (f : HFunc) : Nat → Nat → List (Nat × Operand)
   | 0, _ => []
   | n + 1, v => match stmtOf f v with
     | some sw =>
       let E := sw.inst.ops.foldr (fun o E => match o with
-        | .var y => repFor f n y ++ E
+        | .var y => repFor G f n y ++ E
         | .imm .. => E) []
       let m := sw.inst.mapOps (aliasOp E)
       let rs := f.blocks.flatMap fun b => b.body.filterMap fun sv => match sv.dsts with
         | [(r, _)] => if r != v && decide (sv.inst = m) then some r else none
         | _ => none
-      match rs.find? fun r => l2Ok f ((v, .var r) :: E) with
+      match rs.find? fun r => l2Ok f ((v, .var r) :: E) G with
       | some r => (v, .var r) :: E
       | none => E
     | none => []
 
 /-- The `repFor` entries of the operands of an instruction. -/
-def repsOf (f : HFunc) (i : HInst) : List (Nat × Operand) :=
+def repsOf (G : Gvn.Scope) (f : HFunc) (i : HInst) : List (Nat × Operand) :=
   i.ops.foldr (fun o E => match o with
-    | .var y => repFor f 3 y ++ E
+    | .var y => repFor G f 3 y ++ E
     | .imm .. => E) []
 
 /-- The aliases for the statement `s` at `(B, k)`, whichever `decSelf`, `decPin` or `decEq` accepts for `t`: the entries a rule gives its
     operands, none, those that make two of its operands one (a value compared with itself), those that make its instruction that of a
     pinned statement of its shape, and the nested entries of `repFor` for its operands and a pinned statement's (of its shape, or a
-    pinned `eq` of a variable and an immediate).  Untrusted: the check reads the result. -/
-def l2For (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) : List (Nat × Operand) :=
-  let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2Ok f [e])
-  let R := valid (byRule f s)
-  let pinned := (pinsOf f).filterMap fun p => (stmtOf f p.2.1).bind fun sr =>
+    pinned `eq` of a variable and an immediate).  `S` is what the decisions read of `f`.  Untrusted: the check reads the result. -/
+def l2For (S : Scope) (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) : List (Nat × Operand) :=
+  let G := S.toScope
+  let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2Ok f [e] G)
+  let R := valid (byRule G f s)
+  let pinned := S.pins.filterMap fun p => (stmtOf f p.2.1).bind fun sr =>
     if decide (Gvn.shape sr.inst = Gvn.shape s.inst) then some sr else none
-  let eqs := (pinsOf f).filterMap fun p => (stmtOf f p.2.1).bind fun sr => (eqImmOf sr.inst).map fun _ => sr
-  let cands := R :: [] :: valid (byRule f s ++ pairs s.inst.ops s.inst.ops.reverse) ::
-    (pinned.map fun sr => valid (byRule f s ++ pairs s.inst.ops sr.inst.ops)) ++
-    (R ++ repsOf f s.inst) :: (pinned ++ eqs).map fun sr => R ++ repsOf f s.inst ++ repsOf f sr.inst
-  (cands.find? fun L₂ => l2Ok f L₂ && (decSelf L₂ s t || decPin f L₂ B k s t || decEq f L₂ B k s t)).getD R
+  let eqs := S.pins.filterMap fun p => (stmtOf f p.2.1).bind fun sr => (eqImmOf sr.inst).map fun _ => sr
+  let cands := R :: [] :: valid (byRule G f s ++ pairs s.inst.ops s.inst.ops.reverse) ::
+    (pinned.map fun sr => valid (byRule G f s ++ pairs s.inst.ops sr.inst.ops)) ++
+    (R ++ repsOf G f s.inst) :: (pinned ++ eqs).map fun sr => R ++ repsOf G f s.inst ++ repsOf G f sr.inst
+  (cands.find? fun L₂ => l2Ok f L₂ G && (decSelf L₂ s t || decPin f L₂ B k s t S || decEq f L₂ B k s t S)).getD R
 
 /-! ## The check -/
 
-/-- Each entry of `L` is justified by the statement that defines it (`l2For` gives the aliases). -/
+/-- The entry `v ↦ t` is justified by the statement that defines `v` (`l2For` gives the aliases; `S`, `Scope.of f`). -/
+def decOk (S : Scope) (f : HFunc) (p : Nat × Operand) : Bool :=
+  f.blocks.any fun B => B.body.zipIdx.any fun q => q.1.dsts.map (·.1) == [p.1] &&
+    (let L₂ := l2For S f B.id q.2 q.1 p.2
+     l2Ok f L₂ S.toScope && (decSelf L₂ q.1 p.2 || decPin f L₂ B.id q.2 q.1 p.2 S || decEq f L₂ B.id q.2 q.1 p.2 S))
+
+/-- Each entry of `L` is justified by the statement that defines it, with what the decisions read of `f` bound once. -/
 def decChecks (f : HFunc) (L : List (Nat × Operand)) : Bool :=
-  L.all fun p => f.blocks.any fun B => B.body.zipIdx.any fun q => q.1.dsts.map (·.1) == [p.1] &&
-    (let L₂ := l2For f B.id q.2 q.1 p.2
-     l2Ok f L₂ && (decSelf L₂ q.1 p.2 || decPin f L₂ B.id q.2 q.1 p.2 || decEq f L₂ B.id q.2 q.1 p.2))
+  let S := Scope.of f
+  L.all (decOk S f)
 
 theorem decWf_of_decChecks {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} (h : decChecks f L = true) :
     DecWf f L := by
   intro v t hl
-  have h1 := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  have h1 : decOk (Scope.of f) f (v, t) = true := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  unfold decOk at h1
   obtain ⟨B, hBm, hB⟩ := List.any_eq_true.mp h1
   obtain ⟨⟨s, k⟩, hsk, hh⟩ := List.any_eq_true.mp hB
   simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at hh
-  exact ⟨l2For f B.id k s t, B.id, k, B, s, hblock?_of_mem hP hBm, List.mem_zipIdx_iff_getElem?.mp hsk, hh.1, hh.2.1, hh.2.2⟩
+  exact ⟨l2For (Scope.of f) f B.id k s t, B.id, k, B, s, hblock?_of_mem hP hBm, List.mem_zipIdx_iff_getElem?.mp hsk, hh.1, hh.2.1,
+    hh.2.2⟩
 
 /-- The check of a pair: the conditions the pass decided (`BranchPrune.decideOf`) are each justified in the input, and the output is
     the input with them replaced by their immediates, the branches on immediates made jumps, and the rest as `sccp_prune`'s. -/
@@ -919,18 +940,18 @@ theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc} (he : chec
 
 For the tests and the corpus counts; nothing is proved about it (the tests check that it agrees with the check). -/
 
-/-- Why the decided condition `c ↦ t` is not justified in `f`, as a short reason. -/
-def whyDec (f : HFunc) (c : Nat) (t : Operand) : Option String :=
-  if decChecks f [(c, t)] then none else
+/-- Why the decided condition `c ↦ t` is not justified in `f` (`S`, `Scope.of f`), as a short reason. -/
+def whyDec (S : Scope) (f : HFunc) (c : Nat) (t : Operand) : Option String :=
+  if decOk S f (c, t) then none else
   match f.blocks.findSome? fun B => (B.body.zipIdx.find? fun q => q.1.dsts.map (·.1) == [c]).map fun q => (B, q) with
   | none => some s!"v{c}, a decided condition, is the result of no statement (a phi or a parameter)"
   | some (B, s, k) =>
     if !Gvn.pureOne s.inst then
       some s!"v{c}, a decided condition, is {Gvn.instKind s.inst}, not a pure instruction of one value"
     else
-      let L₂ := l2For f B.id k s t
-      let pins := (pinsOf f).filter fun p => t == .imm 1 p.2.2
-      let here := pins.filter fun p => f.dom.anc p.1 B.id
+      let L₂ := l2For S f B.id k s t
+      let pins := S.pins.filter fun p => t == .imm 1 p.2.2
+      let here := pins.filter fun p => S.dom.anc p.1 B.id
       some s!"v{c} is decided to be {repr t}, but it is not a value compared with itself (nor a fold) even through the aliases (it reads \
         as {repr (Gvn.constOf s.dsts (s.inst.mapOps (aliasOp L₂)))}), and no `i1` of its instruction is pinned to that value where it is \
         defined, nor is it a comparison or an `is_zero` that a pinned `eq` of a variable and an immediate decides: {pins.length} pins of the function have \
@@ -943,7 +964,8 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   else match BranchPrune.decideOf f f' with
     | none => some "a condition is decided both ways"
     | some L =>
-      match L.findSome? fun p => whyDec f p.1 p.2 with
+      let S := Scope.of f
+      match L.findSome? fun p => whyDec S f p.1 p.2 with
       | some r => some r
       | none =>
         let f₁ := mapFunc L f
