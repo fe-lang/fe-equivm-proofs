@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.Rename
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Cfg.StaticRef
 
 /-!
@@ -528,13 +529,13 @@ def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
     static references and the ids of `f'` are computed once, not per block. -/
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
+  if f'.name != f.name || f'.blocks.length != f.blocks.length then false else
   let decls := f.decls
   let S := SccpLoad.refsOf structs f
-  let ids := f'.ids
-  hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
-    f'.blocks.length == f.blocks.length &&
+  let ids := f'.idSet
+  hPre f && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     (f'.blocks.zip f.blocks).all fun p =>
-      blockOk structs globals syms S decls (fun x => !ids.contains x) p.2 p.1
+      blockOk structs globals syms S decls (fun x => (ids.find? x).isNone) p.2 p.1
 
 /-- `f'` is `f` with dead statements and phis removed: no symbol is known to the check. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
@@ -671,19 +672,26 @@ theorem not_mem_of_not_contains {l : List Nat} {x : Nat} (h : (!l.contains x) = 
 theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGlobal}
     {syms : List String} {f f' : HFunc} (h : checkFuncS structs globals syms f f' = true) :
     Spec structs globals syms f f' := by
-  simp only [checkFuncS, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨hpre, -⟩, hparams⟩, -⟩, hlen⟩, hall⟩ := h
-  refine ⟨hpre, hparams, ?_⟩
-  rw [List.forall₂_iff_zip]
-  refine ⟨hlen, fun {b' b} hm => ?_⟩
-  have hb := hall (b', b) hm
-  simp only [blockOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
-  obtain ⟨⟨⟨hid, hterm⟩, hphis⟩, hbody⟩ := hb
-  refine ⟨hid, hterm, Merge.mono (fun φ hφ => ?_) (mergeOk_spec hphis),
-    Merge.mono (fun s hs => ?_) (mergeOk_spec hbody)⟩
-  · simp only [Bool.and_eq_true] at hφ
-    exact ⟨hφ.1, not_mem_of_not_contains hφ.2⟩
-  · simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at hs
-    exact ⟨hs.1, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
+  unfold checkFuncS at h
+  split at h
+  · cases h
+  · rename_i hguard
+    have hlen : f'.blocks.length = f.blocks.length := by
+      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hguard
+      exact hguard.2
+    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+    obtain ⟨⟨⟨hpre, hparams⟩, -⟩, hall⟩ := h
+    refine ⟨hpre, hparams, ?_⟩
+    rw [List.forall₂_iff_zip]
+    refine ⟨hlen, fun {b' b} hm => ?_⟩
+    have hb := hall (b', b) hm
+    simp only [blockOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
+    obtain ⟨⟨⟨hid, hterm⟩, hphis⟩, hbody⟩ := hb
+    refine ⟨hid, hterm, Merge.mono (fun φ hφ => ?_) (mergeOk_spec hphis),
+      Merge.mono (fun s hs => ?_) (mergeOk_spec hbody)⟩
+    · simp only [Bool.and_eq_true, HFunc.not_in_idSet] at hφ
+      exact ⟨hφ.1, not_mem_of_not_contains hφ.2⟩
+    · simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, HFunc.not_in_idSet] at hs
+      exact ⟨hs.1, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
 
 end Fe.Sonatina.Cfg.AdceH

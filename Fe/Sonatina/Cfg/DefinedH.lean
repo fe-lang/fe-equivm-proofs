@@ -73,7 +73,9 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.Steps
 /-- The check on a function of H: its skeleton's control flow is well formed, its dominator tree
     validates, and it is in strict SSA form over it. -/
 def hPre (f : H.HFunc) : Bool :=
-  f.skel.cfgOk && (domTree f.skel).valid f.skel && ssa f.skel (domTree f.skel)
+  let F := f.skel
+  let T := domTree F
+  F.cfgOk && T.valid F && ssa F T
 
 theorem hPre_cfgOk {f : H.HFunc} (h : hPre f = true) : f.skel.cfgOk = true := by
   simp only [hPre, Bool.and_eq_true] at h; exact h.1.1

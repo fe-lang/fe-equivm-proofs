@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.AdceVia
 import Fe.Sonatina.Cfg.InjHeap
+import Fe.Sonatina.Cfg.Scope
 
 /-!
 # Dead `alloca`s, `evm_malloc`s and `obj.alloc`s (`s3/adce2`, `s3/adcex`, E1)
@@ -82,9 +83,10 @@ def blockOk (structs : List (String × List Ty)) (fresh : Nat → Bool) (b b' : 
 
 /-- `f'` is `f` with dead allocations removed. -/
 def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
+  let ids' := f'.idSet
   f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
-    (f'.blocks.zip f.blocks).all fun p => blockOk structs (fun x => !f'.ids.contains x) p.2 p.1
+    (f'.blocks.zip f.blocks).all fun p => blockOk structs (fun x => (ids'.find? x).isNone) p.2 p.1
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
@@ -125,7 +127,7 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
   simp only [blockOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
   obtain ⟨⟨⟨hid, hphis⟩, hterm⟩, hbody⟩ := hb
   refine ⟨hid, hphis, hterm, Merge.mono (fun s hs => ?_) (mergeOk_spec hbody)⟩
-  simp only [Bool.and_eq_true, List.all_eq_true] at hs
+  simp only [Bool.and_eq_true, List.all_eq_true, HFunc.not_in_idSet] at hs
   exact ⟨hs.1, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
 
 end Fe.Sonatina.Cfg.AdceAlloc

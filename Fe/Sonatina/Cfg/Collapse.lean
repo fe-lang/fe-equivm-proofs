@@ -95,10 +95,85 @@ def termOk (g : HFunc) (b : HBlock) (t' : HTerm) : Bool :=
 def blockOk (g : HFunc) (b b' : HBlock) : Bool :=
   b'.id == b.id && decide (b'.phis = b.phis) && decide (b'.body = b.body) && termOk g b b'.term
 
+/-- `chaseEnd` backed by a precomputed block map `B`. -/
+def chaseEndM (B : Steps.NatMap HBlock) (x : Nat) : Nat → Nat → Nat → Option Nat
+  | 0, _, _ => none
+  | n + 1, last, d =>
+    if d == x then some last
+    else match B.find? d with
+      | some r =>
+        if r.phis.isEmpty && r.body.isEmpty then
+          match r.term with
+          | .base (.jump d₂) => chaseEndM B x n d d₂
+          | _ => none
+        else none
+      | none => none
+
+/-- `agreeAt` backed by a precomputed block map `B`. -/
+def agreeAtM (B : Steps.NatMap HBlock) (q last x : Nat) : Bool :=
+  match B.find? x with
+  | some bx => phisAgree q last bx.phis bx.phis
+  | none => false
+
+/-- `reaches` backed by a precomputed block map `B` and block count `n`. -/
+def reachesM (B : Steps.NatMap HBlock) (n q d x : Nat) : Bool :=
+  match chaseEndM B x n q d with
+  | some last => last == q || agreeAtM B q last x
+  | none => false
+
+/-- `termOk` backed by a precomputed block map `B` and block count `n`. -/
+def termOkM (B : Steps.NatMap HBlock) (n : Nat) (b : HBlock) (t' : HTerm) : Bool :=
+  decide (t' = b.term) ||
+    match b.term, t' with
+    | .base (.br cnd nz z), .base (.jump x) =>
+      localOp b cnd && reachesM B n b.id nz x && reachesM B n b.id z x
+    | .base (.brTable s (some d₀) cases), .base (.jump x) =>
+      localOp b s && reachesM B n b.id d₀ x && cases.all fun k => localOp b k.1 && reachesM B n b.id k.2 x
+    | _, _ => false
+
+theorem chaseEndM_eq (g : HFunc) (x : Nat) :
+    ∀ (n last d : Nat), chaseEndM (Steps.NatMap.ofListBy (·.id) g.blocks) x n last d = chaseEnd g x n last d
+  | 0, _, _ => rfl
+  | n + 1, last, d => by
+    unfold chaseEndM chaseEnd
+    split_ifs
+    · rfl
+    · rw [Steps.NatMap.find?_ofListBy]
+      show (match g.block? d with
+        | some r =>
+          if r.phis.isEmpty && r.body.isEmpty then
+            match r.term with
+            | .base (.jump d₂) => chaseEndM (Steps.NatMap.ofListBy (·.id) g.blocks) x n d d₂
+            | _ => none
+          else none
+        | none => none) = _
+      cases g.block? d with
+      | none => rfl
+      | some r =>
+        dsimp only
+        split_ifs
+        · cases r.term with
+          | base t => cases t <;> try rfl
+                      exact chaseEndM_eq g x n d _
+          | _ => rfl
+        · rfl
+
+theorem termOkM_eq (g : HFunc) (b : HBlock) (t' : HTerm) :
+    termOkM (Steps.NatMap.ofListBy (·.id) g.blocks) g.blocks.length b t' = termOk g b t' := by
+  have hre : ∀ q d x, reachesM (Steps.NatMap.ofListBy (·.id) g.blocks) g.blocks.length q d x = reaches g q d x := by
+    intro q d x
+    unfold reachesM reaches agreeAtM agreeAt
+    rw [chaseEndM_eq, Steps.NatMap.find?_ofListBy]; rfl
+  unfold termOkM termOk
+  cases b.term <;> cases t' <;> simp [hre]
+
 /-- `c` is `g` with some branches whose targets are one block made jumps to it. -/
 def checkFunc (g c : HFunc) : Bool :=
-  c.name == g.name && decide (c.params = g.params) && c.blocks.length == g.blocks.length &&
-    (c.blocks.zip g.blocks).all fun p => blockOk g p.2 p.1
+  let B := Steps.NatMap.ofListBy (·.id) g.blocks
+  let n := g.blocks.length
+  c.name == g.name && decide (c.params = g.params) && c.blocks.length == n &&
+    (c.blocks.zip g.blocks).all fun p =>
+      p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.body = p.2.body) && termOkM B n p.2 p.1.term
 
 /-- Why a branch of the block `b` is not collapsed to `jump x`: its operands, its targets, or `x`'s phis. -/
 def whyBranch (g : HFunc) (b : HBlock) (x : Nat) : String :=
@@ -147,7 +222,7 @@ theorem checkFunc_spec {g c : HFunc} (h : checkFunc g c = true) : Spec g c := by
   rw [List.forall₂_iff_zip]
   refine ⟨hlen, fun {b' b} hm => ?_⟩
   have hb := hall (b', b) hm
-  simp only [blockOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, termOkM_eq] at hb
   obtain ⟨⟨⟨hid, hphis⟩, hbody⟩, hterm⟩ := hb
   exact ⟨hid, hphis, hbody, hterm⟩
 
