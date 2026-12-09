@@ -1572,7 +1572,7 @@ def client (hP : hPre f = true) (hW : GvnWf f L Φ) :
         exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
       intSrcs_step hP hb hs hd.2.2.2.1 hst hbv,
       phiFacts_succ hP hW.2 hb hr hs hd.2.2.2.2 hV.1 hadv hbv⟩
-  stepCall hb hr hs _ hV hd hsi hbv _ hadv :=
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv _ :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
         (LicmHoist.hoistSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)

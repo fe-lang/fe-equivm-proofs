@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
 import Fe.Sonatina.Stage3.Steps.AggAlias
-import Fe.Sonatina.Stage3.Steps.AggSplit
+import Fe.Sonatina.Stage3.Steps.AggComb
 import Fe.Sonatina.Stage3.Steps.BranchPrune
 import Fe.Sonatina.Stage3.Steps.BranchPruneRange
 import Fe.Sonatina.Stage3.Steps.BrCanon
@@ -564,7 +564,8 @@ def kbAliasAs (kind : String) : SubCheck :=
         ((whyPairs (why false (RangeRecord.recordsOf F.runtime)) h.runtime r).map ("runtime", ·)))
 
 /-- A step kind checked by `AggSplit.checkUpdate` (`aggregate_combine`: an `extract_value` of an `agg.make` is the field; an aggregate
-    phi of makes is split into a phi per field). -/
+    phi of makes is split into a phi per field; a make of the fields of an aggregate is the aggregate; an extract of a constant load is
+    a load of a projection). -/
 def aggAliasAs (kind : String) : SubCheck :=
   .ofUpdate kind AggSplit.checkUpdate AggSplit.checkUpdate_sound (whyBoth AggSplit.whyBoth)
 
@@ -674,7 +675,7 @@ existing checker covers are those the census of `scripts/GroupCensus.lean` found
 |---|---|---|
 | `adce` | `AdceNorm` | the `sccp` passes |
 | `aggregate_scalarize` | `AdceNorm`, or `AggSplit` (an aggregate phi replaced by its field phis, no make left) | `aggregate_scalarize` |
-| `aggregate_combine` | `AggAlias` (an `extract_value` of an `agg.make`, or of a field that is one, is the field operand) | `aggregate_combine` |
+| `aggregate_combine` | `AggAlias` (an `extract_value` of an `agg.make`, or of a field that is one, is the field operand), `AggSplit` (an aggregate phi of makes split into field phis), `AggComb` (a make of the fields of an aggregate is the aggregate; an extract of a constant load is a load of a projection) | `aggregate_combine` |
 | `scalar_canonicalize` | `ScalarCanon` (`and (shr k x) 255`, `sar k (shl k x)`, `mul x 2^j`, shift pairs, `shr 248`, `eq x 0` rewritten in place) | the `scalar_canonicalize` passes |
 | `known_bits_simplify` | `KbAlias` (the identities `or x 0`, `xor x 0`) | the two `known_bits_simplify` |
 | `sccp_fold` | `GepFold` (a `gep` with zero indices to a `bitcast`; no other fold) | the `sccp` passes |

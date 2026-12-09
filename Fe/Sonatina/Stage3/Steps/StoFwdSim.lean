@@ -13,7 +13,7 @@ with the fact's value (a chain through a forwarded store value resolved).  A che
 results (`mapFunc L f`): a client of the aliases (`AliasGen.ClientV`).  Along a block a fact holds (`SFact.Holds`): its slot
 operand evaluates, and its value operand to the word a load of its kind reads there now.  A load makes one that holds; a store
 keeps those of the other kind and those of a slot provably another (`StoWorld.sWord_sStore`); a statement that writes no storage
-and runs no code (`quiet`) keeps the world, and the run's state only extends (`State.Ext`), so a slot's word stays (its value is
+and runs no code (`quiet`) keeps the world's accounts (a log writes only its logs), and the run's state only extends (`State.Ext`), so a slot's word stays (its value is
 valid: `EnvValid`); anything else makes none.  A claim at a block's entry is a fact at the end of each predecessor
 (`StoFwd.hintOk`), so it holds there, and after the block's phis, which do not bind its slot or value (`entry_holds`).  At a
 forwarded load the fact the scan used holds, so the load gives the fact's value; when that value is itself a forwarded load `y`,
@@ -89,10 +89,13 @@ theorem fact_carry {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {
   rw [evalOp_frame hP hb hs hbv hS.2, hw x hx]
   exact hv
 
-/-! ## A quiet statement keeps the world -/
+/-! ## A quiet statement keeps the accounts -/
 
 theorem evmH_quiet {I : ExecutionEnv} {st : H.State} {op : EvmOp} {args : List Operand} (vs : List H.Val)
-    (hq : quiet (.base (.evm op args)) = true) : KeepsWorld st.world (H.evmH I st op vs) := by
+    (hq : quiet (.base (.evm op args)) = true) : KeepsAccounts st.world.accounts (H.evmH I st op vs) := by
+  by_cases hl : ∃ n, op = .log n
+  · obtain ⟨n, rfl⟩ := hl
+    exact evmH_log vs
   by_cases hr : AdceH.evmReadOp op = true
   · by_cases har : op.arity.map (·.1) = some vs.length
     · obtain ⟨v, hv⟩ := AdceH.evmH_read (I := I) (st := st) hr har
@@ -102,15 +105,15 @@ theorem evmH_quiet {I : ExecutionEnv} {st : H.State} {op : EvmOp} {args : List O
       unfold H.evmH
       rw [ite_eq_left hne]
       exact trivial
-  · apply StoWorld.evmH_keeps
+  · refine KeepsWorld.accounts (StoWorld.evmH_keeps vs ?_)
     simp only [quiet, Bool.or_eq_true, beq_iff_eq] at hq
     cases op <;> simp_all [StoDead.memEvm]
 
-theorem quiet_world {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
-    (hq : quiet s.inst = true) (h : HStep c I e st s (.ok vals st')) : st'.world = st.world := by
+theorem quiet_accounts {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
+    (hq : quiet s.inst = true) (h : HStep c I e st s (.ok vals st')) : st'.world.accounts = st.world.accounts := by
   cases h with
   | ok hi =>
-    have hk : KeepsWorld st.world (H.stepInst c I e st s.inst) := by
+    have hk : KeepsAccounts st.world.accounts (H.stepInst c I e st s.inst) := by
       cases hs : s.inst with
       | base i =>
         cases i with
@@ -126,8 +129,8 @@ theorem quiet_world {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
               exact evmH_quiet vs hq
             · rw [ite_eq_right hsc]
               exact trivial
-        | _ => exact stepInst_keeps c I e st fun _ _ h => by cases h
-      | _ => exact stepInst_keeps c I e st fun _ _ h => by cases h
+        | _ => exact (stepInst_keeps c I e st fun _ _ h => by cases h).accounts
+      | _ => exact (stepInst_keeps c I e st fun _ _ h => by cases h).accounts
     rw [hi] at hk
     exact hk
   | alloca => rfl
@@ -209,7 +212,7 @@ theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {
     · -- anything else keeps them if quiet, and else makes none
       split
       · next hq =>
-        have hw := quiet_world hq h
+        have hw := quiet_accounts hq h
         intro φ hφ
         obtain ⟨hS, hH⟩ := hF φ hφ
         refine fact_carry hP hb hs hbv hS hH fun x hx => ?_
@@ -335,7 +338,7 @@ theorem entry_holds {f : HFunc} (hP : hPre f = true) {I : ExecutionEnv} {structs
 
 theorem svOf_spec {stores : Bool} {f : HFunc} {v : Operand} (h : svOf stores f v = true) :
     stores = true ∧ storeVal (classOf stores f) v = true := by
-  simpa [svOf] using h
+  simpa [svOf, svIn, classOf] using h
 
 theorem hintOk_int {stores : Bool} {f : HFunc} {R : Entry} (h : hintOk stores f R = true) : intOk (classOf stores f) f = true := by
   simp only [hintOk, Bool.and_eq_true] at h
@@ -388,24 +391,28 @@ theorem fwdWf_of {f' : HFunc} (hP : hPre f = true) (hL : LocatedDef f (fwdList s
   obtain ⟨b, k, blk, s, src, hb, hs, hf⟩ := fwdListB_mem hP (Steps.mem_of_lookup hl₀)
   exact ⟨b, k, blk, s, src, o₀, hb, hs, hf, hch⟩
 
-/-- The fact at each point: the class's values are integers, and the facts the scan has there hold.  At the relation of any
+/-- The fact at each point: the values in scope are bound to values of their types, the class's values are integers, and the
+    facts the scan has there hold.  At the relation of any
     `SimInv` whose invariant gives a valid environment (`hSE`) and whose states advance by `State.Ext` (`hSA`), given, when
     stores make facts, that a load of a slot reads back the word a store wrote (`hself`). -/
 def bodyClient (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.size e)
     (hSA : ∀ {st st'}, S.adv st st' → st.Ext st')
     (hself : stores = true → ∀ {e st}, S.V e st → ∀ t k w, sWord t I (sStore t I st.world.accounts k w) k = w)
     (hP : hPre f = true) (hC : intOk (classOf stores f) f = true) (hW : FwdWf stores f R L) : BodyClientV f L c I S where
-  P b k e st := IntEnv (classOf stores f) e ∧
+  P b k e st := PointInv f c.structs b k e ∧ IntEnv (classOf stores f) e ∧
     ∀ blk, f.block? b = some blk → SFactsInv f I b k e st (factsAt (svOf stores f) f.decls R blk k)
   stepOk {b k blk s e e₁ st st' vals} hb hr hs _ hV hK hst hbv _ hadv := by
-    refine ⟨intEnv_step hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hK.1 hst hbv, fun blk' hb' => ?_⟩
+    obtain ⟨hpi, hI, hF⟩ := hK
+    refine ⟨point_succ hP hb hs hpi hbv, intEnv_step hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hI
+      (stmt_uses hP hb hr hs hpi) hst hbv, fun blk' hb' => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
-    refine tr_inv hP hb hr hs (hSE hV) (hSA hadv) (hK.2 blk hb) hst hbv fun t a v hsto hsv => ?_
+    refine tr_inv hP hb hr hs (hSE hV) (hSA hadv) (hF blk hb) hst hbv fun t a v hsto hsv => ?_
     obtain ⟨hst', hv⟩ := svOf_spec hsv
-    exact store_holds hK.1 hst hbv hsto hv (hself hst' hV t)
-  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ hK hsi hbv _ _ := by
-    refine ⟨intEnv_call hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hK.1 hbv, fun blk' hb' => ?_⟩
+    exact store_holds hI hst hbv hsto hv (hself hst' hV t)
+  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ hK hsi hbv _ _ _ := by
+    refine ⟨point_succ hP hb hs hK.1 hbv,
+      intEnv_call hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hK.2.1 hbv, fun blk' hb' => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
     intro φ hφ
@@ -420,7 +427,7 @@ def bodyClient (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.bloc
       have hat := List.find?_some hfind
       simp only [SFact.at, Bool.and_eq_true, beq_iff_eq] at hat
       obtain ⟨ht, ha⟩ := hat
-      obtain ⟨⟨-, hSv⟩, x', hx', hv'⟩ := hK.2 _ hb φ (List.mem_of_find?_eq_some hfind)
+      obtain ⟨⟨-, hSv⟩, x', hx', hv'⟩ := hK.2.2 _ hb φ (List.mem_of_find?_eq_some hfind)
       rw [ha, hx] at hx'
       cases hx'
       rw [hd] at hj
@@ -452,8 +459,9 @@ def client (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.s
     (hP : hPre f = true) (hR : hintOk stores f R = true) (hW : FwdWf stores f R L) : ClientV f L c I S where
   toBodyClientV := bodyClient S hSE hSA hself hP (hintOk_int hR) hW
   Pb env st _ b := IntEnv (classOf stores f) env ∧ ∀ blk, f.block? b = some blk → ∀ φ ∈ EntryHint.get R b, φ.Holds I env st
-  zero {env env₁ st prev b blk} hb _ _ _ hpb he := by
-    refine ⟨intEnv_enter (hintOk_int hR) (List.mem_of_find?_eq_some hb) he hpb.1, fun blk' hb' φ hφ => ?_⟩
+  zero {env env₁ st prev b blk} hb hi _ _ hpb he := by
+    refine ⟨point_zero (I := I) hP hi hb (by rw [← enter_eq c I]; exact he),
+      intEnv_enter (hintOk_int hR) (List.mem_of_find?_eq_some hb) he hpb.1, fun blk' hb' φ hφ => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     have hbid : blk.id = b := by simpa using List.find?_some hb
     simp only [factsAt, List.take_zero, List.foldl_nil] at hφ
@@ -463,7 +471,7 @@ def client (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.s
     rw [hbid] at this
     exact this
   edge {b blk e st dest} hb hr _ _ hK hterm := by
-    refine ⟨hK.1, fun dblk hd φ hφ => ?_⟩
+    refine ⟨hK.2.1, fun dblk hd φ hφ => ?_⟩
     have hdid : dblk.id = dest := by simpa using List.find?_some hd
     have hbid : blk.id = b := by simpa using List.find?_some hb
     have hp : blk ∈ RangeH.predsOf f dblk.id :=
@@ -471,7 +479,7 @@ def client (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.blocks.s
     have hex := EntryHint.hintOk_pred (hintOk_claims hR) (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
       (by rw [hdid]; exact hφ)
     rw [exitOf_eq] at hex
-    exact (hK.2 blk hb φ hex).2
+    exact (hK.2.2 blk hb φ hex).2
   init {blk args env st} hhead hbv _ := by
     refine ⟨intEnv_init (hintOk_int hR) hbv, fun dblk _ φ hφ => ?_⟩
     rw [EntryHint.hintOk_entry (hintOk_claims hR) hhead] at hφ

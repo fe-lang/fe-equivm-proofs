@@ -33,7 +33,7 @@ theorem StoWorld.sWord_sStore_self (t : Bool) {I : ExecutionEnv} {σ : AccountMa
 namespace AliasGen
 
 /-- `SimInv.eqSubV` where the run's state also has the code owner's account: kept by a statement (`HStep.owner`) and a call
-    (`CallOwner`), and the state `Rel.eqSubVO` relates has it. -/
+    (`CallOwner`), and the state `Rel.eqSubVO` relates has it; a call keeps the blocks it does not reach (`FrameAt`). -/
 def SimInv.eqSubVO (c : H.Ctx) (I : ExecutionEnv) : SimInv c I where
   R := Rel.eqSubVO c I
   fund := Rel.eqSubVO_fund c I
@@ -52,6 +52,8 @@ def SimInv.eqSubVO (c : H.Ctx) (I : ExecutionEnv) : SimInv c I where
     obtain ⟨hV₁, hadv⟩ := (SimInv.eqSubV c I).call hC.1 hV ha hc hb
     exact ⟨⟨hV₁, hC.2 _ _ _ _ _ hc ho⟩, hadv⟩
   enter hV he := ⟨(SimInv.eqSubV c I).enter hV.1 he, hV.2⟩
+  CallF := FrameAt
+  callF hC hV ha hc := (SimInv.eqSubV c I).callF hC.1 hV.1 ha hc
 
 /-- The aliases substituted: the same behaviour at `Rel.eqSubVO`, for the call relations that keep pointers valid and the code
     owner's account, given a client that is given the invariant of the run (`SimInv.eqSubVO`). -/

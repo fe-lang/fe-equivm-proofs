@@ -680,7 +680,9 @@ end inv
 /-- What the simulation needs of its relation `R`: the primitives respect it (`fund`); the call relations it is stated for
     (`CallOk`); an invariant `V` of the environment and the state of the input's run, which holds of the inputs `FuncSimAt`
     relates (`init`) and is kept by a statement (`step`), a call (`call`) and entering a block (`enter`) (a goto keeps the
-    state and the environment); and how a statement or a call advances the state (`adv`).  The client is given both. -/
+    state and the environment); how a statement or a call advances the state (`adv`); and what a call of the relations of
+    `CallOk` keeps (`CallF` of its arguments, its state, its results and the state it returns in, `callF`; nothing by
+    default).  The client is given all three. -/
 structure SimInv (c : H.Ctx) (I : ExecutionEnv) where
   R : Rel (HLang c I)
   fund : R.Fund
@@ -696,6 +698,10 @@ structure SimInv (c : H.Ctx) (I : ExecutionEnv) where
     C g vs st (.ret rs st₁) → H.bindVals c.structs e ds rs = some e₁ → V e₁ st₁ ∧ adv st st₁
   enter : ∀ {e e₁ : HEnv} {st : H.State} {prev : Option Nat} {blk : HBlock}, V e st →
     H.enter c.structs e prev blk = some e₁ → V e₁ st
+  CallF : List H.Val → H.State → List H.Val → H.State → Prop := fun _ _ _ _ => True
+  callF : ∀ {C : CallRel (HLang c I)} {e : HEnv} {st st₁ : H.State} {g : String} {as : List Operand}
+    {vs rs : List H.Val}, CallOk C → V e st → as.mapM (H.evalOp e) = some vs → C g vs st (.ret rs st₁) →
+    CallF vs st rs st₁ := by intros; trivial
 
 /-- `Rel.eqSub`: any calls, no invariant. -/
 def SimInv.eqSub (c : H.Ctx) (I : ExecutionEnv) : SimInv c I where
@@ -711,7 +717,7 @@ def SimInv.eqSub (c : H.Ctx) (I : ExecutionEnv) : SimInv c I where
 
 /-- `BodyClient` (below) at the relation of `S`: the fact `P b k e st` reads the state too, and each field is given the
     invariant `S.V e st` and, where the state changes (`stepOk`, `stepCall`), the invariant after it (`S.V e₁ st'`) and how the state
-    advances (`S.adv st st'`). -/
+    advances (`S.adv st st'`), and at a call what `S` says the call keeps (`S.CallF`). -/
 structure BodyClientV (f : HFunc) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) (S : SimInv c I) where
   P : Nat → Nat → HEnv → H.State → Prop
   stepOk : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
@@ -721,7 +727,8 @@ structure BodyClientV (f : HFunc) (L : List (Nat × Operand)) (c : H.Ctx) (I : E
   stepCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {g : String}
     {as : List Operand} {vals : List H.Val}, f.block? b = some blk → (f.dom.reach.find? b).isSome = true →
     blk.body[k]? = some s → AliasPoint f L b k e → S.V e st → P b k e st → s.inst = .base (.call g as) →
-    H.bindVals c.structs e s.dsts vals = some e₁ → S.V e₁ st' → S.adv st st' → P b (k + 1) e₁ st'
+    H.bindVals c.structs e s.dsts vals = some e₁ → S.V e₁ st' → S.adv st st' →
+    (∃ vs, as.mapM (H.evalOp e) = some vs ∧ S.CallF vs st vals st') → P b (k + 1) e₁ st'
   hidStep : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
     f.block? b = some blk → (f.dom.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPoint f L b k e →
     S.V e st → P b k e st → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ →
@@ -796,7 +803,7 @@ variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {L : List (Nat × Operand)}
 def BodyClient.toVAt (S : SimInv c I) (K : BodyClient f L c I) : BodyClientV f L c I S where
   P b k e _ := K.P b k e
   stepOk hb hr hs hα _ hK h hbv _ _ := K.stepOk hb hr hs hα hK h hbv
-  stepCall hb hr hs hα _ hK hi hbv _ _ := K.stepCall hb hr hs hα hK hi hbv
+  stepCall hb hr hs hα _ hK hi hbv _ _ _ := K.stepCall hb hr hs hα hK hi hbv
   hidStep hb hr hs hα _ hK h hbv := K.hidStep hb hr hs hα hK h hbv
   hidCall hb hr hs hα _ hK hi hbv := K.hidCall hb hr hs hα hK hi hbv
 
@@ -853,7 +860,8 @@ theorem body_mapV {S : SimInv c I} {C : CallRel (HLang c I)} (hP : hPre f = true
       obtain ⟨hV₁, hadv⟩ := S.call hCk hV ha' hc hbv'
       have hα₁ := alias_succ hb hsk hα hbv' (K.hidCall hb hr hsk hα hV hK hsi hbv')
       obtain ⟨hr', hend⟩ :=
-        body_mapV hP hC K hCk hb hr rest hd' hα₁ hV₁ (K.stepCall hb hr hsk hα hV hK hsi hbv' hV₁ hadv) hrr
+        body_mapV hP hC K hCk hb hr rest hd' hα₁ hV₁
+          (K.stepCall hb hr hsk hα hV hK hsi hbv' hV₁ hadv ⟨vs, ha', S.callF hCk hV ha' hc⟩) hrr
       exact ⟨.call (hSyn_call.mpr hsi) ha' hc hbv' hr', fun e₂ st₂ h' => by rw [← hlen]; exact hend e₂ st₂ h'⟩
     · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
       have ha' : as₀.mapM (H.evalOp e) = some vs := by

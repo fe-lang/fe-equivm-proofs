@@ -1,15 +1,15 @@
 import Fe.Sonatina.Stage3.Steps.LsCover
 
 /-!
-# Overwritten `memzero`s: the proof (`load_store`, hop E1)
+# Overwritten `memzero`s and `mstore`s: the proof (`load_store`, hop E1)
 
 `covSim`: an output that `covOk` accepts refines its input, for any calls.  The output's run comes from `FuncSim.refl`, and the
-input runs each of its blocks (`execBlocks_cov`): the same statements, but for the removed `memzero`s.  The input runs a removed
-one to `ub`, or to a state that differs from the output's only in the bytes it zeroed (`Agree`, `PendP`).  The statements of
-the window after it (`step`) run in both, the same instruction from the same environment: a binary operation, a cast, an
-`mstore` and a `memzero` depend on the state only through the address words and the blocks' sizes (`winStep`), and write the same
-cells in both; a write at a known offset (`TrackInv`) takes its bytes out of the pending ones.  When none is pending, the states
-are equal (`Agree.eq`).
+input runs each of its blocks (`execBlocks_cov`): the same statements, but for the removed ones.  The input runs a removed one
+to `ub`, or to a state that differs from the output's only in the bytes it wrote (`drop_run`; `Agree`, `PendP`).  The statements
+of the window after it (`step`) run in both, the same instruction from the same environment: a binary operation, a cast, an
+`mstore` and a `memzero` depend on the state only through the address words and the blocks' sizes (`winStep`), and write the
+same cells in both; a write at a known offset (`TrackInv`) takes its bytes out of the pending ones.  When none is pending, the
+states are equal (`Agree.eq`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LsCover
@@ -571,7 +571,9 @@ theorem win_next {c : H.Ctx} {I : ExecutionEnv} {T : Track} {U : Pend} {w' : Opt
 /-! ## The removed statements -/
 
 theorem dropOf_spec {decls : List (Nat × Ty)} {s : HStmt} {a n : Nat} (h : dropOf decls s = some (a, n)) :
-    s.dsts = [] ∧ (∃ bits, s.inst = .base (.memzero (.var a) (.imm bits n))) ∧ AdceH.scalarOp decls (.var a) = true := by
+    s.dsts = [] ∧ AdceH.scalarOp decls (.var a) = true ∧
+      ((∃ bits, s.inst = .base (.memzero (.var a) (.imm bits n))) ∨
+        n = 32 ∧ ∃ v ty, s.inst = .base (.mstore (.var a) v ty) ∧ AdceH.valOp decls v = true ∧ AdceH.opTy decls v = some ty) := by
   unfold dropOf at h
   split at h
   · rename_i a' bits n' hds hi
@@ -579,7 +581,15 @@ theorem dropOf_spec {decls : List (Nat × Ty)} {s : HStmt} {a n : Nat} (h : drop
     · rename_i hsc
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      exact ⟨hds, ⟨bits, hi⟩, hsc⟩
+      exact ⟨hds, hsc, .inl ⟨bits, hi⟩⟩
+    · cases h
+  · rename_i a' v ty hds hi
+    split at h
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      exact ⟨hds, hc.1.1, .inr ⟨rfl, v, ty, hi, hc.1.2, hc.2⟩⟩
     · cases h
   · cases h
 
@@ -589,8 +599,10 @@ theorem drop_run {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : N
     (hd : dropOf f.decls s = some (a, n)) (hok : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) :
     HStep c I env σ s (.halt .ub) ∨ ∃ σs', HStep c I env σ s (.ok [] σs') ∧
       WinInv (if n = 0 then none else some ([(a, 0)], [(0, n)])) env σs' σ := by
-  obtain ⟨-, ⟨bits, hi⟩, hsc⟩ := dropOf_spec hd
-  obtain ⟨val, hval, hfit⟩ := hok (.var a) (by rw [hi]; simp [HInst.args, HInst.skel, Inst.args])
+  obtain ⟨-, hsc, hk⟩ := dropOf_spec hd
+  have ha : .var a ∈ s.inst.args := by
+    rcases hk with ⟨bits, hi⟩ | ⟨-, v, ty, hi, -⟩ <;> rw [hi] <;> simp [HInst.args, HInst.skel, Inst.args]
+  obtain ⟨val, hval, hfit⟩ := hok (.var a) ha
   have hval' : env[a]? = some val := hval
   obtain ⟨ty, hty, hv⟩ : ∃ ty, f.decls.lookup a = some ty ∧ Ty.value ty = true := by
     simp only [AdceH.scalarOp, AdceH.opTy, Option.any_eq_true] at hsc
@@ -598,17 +610,28 @@ theorem drop_run {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : N
   have hsc' : val.isScalar = true := Val.isScalar_of_fits (by
     rw [← Val.fitsIn_eq_fits_of_value (structs := c.structs) hv]
     exact hfit a ty rfl (decl_of_lookup hty))
-  have e1 : H.evalOp env (.imm bits n) = some (.int bits n) := rfl
-  have s2 : (H.Val.int bits n).isScalar = true := rfl
-  have w1 : σ.word (.int bits n) = n := rfl
-  cases hr : σ.range val n with
-  | none =>
-    exact .inl (.ub (by rw [hi]; simp [H.stepInst, hval, hsc', e1, s2, w1, hr]))
-  | some r =>
-    have hstep : H.stepInst c I env σ s.inst = .ok [] (σ.writeBytes r ⟨Array.replicate n 0⟩) := by
+  -- the cells the statement writes, where its range resolves
+  obtain ⟨cs, hcs, hrun⟩ : ∃ cs : List H.MByte, cs.length = n ∧ H.stepInst c I env σ s.inst =
+      match σ.range val n with
+      | some r => .ok [] (σ.write r cs)
+      | none => .ub := by
+    rcases hk with ⟨bits, hi⟩ | ⟨rfl, v, ty', hi, hvv, hvt⟩
+    · have e1 : H.evalOp env (.imm bits n) = some (.int bits n) := rfl
+      have s2 : (H.Val.int bits n).isScalar = true := rfl
+      have w1 : σ.word (.int bits n) = n := rfl
+      refine ⟨_, zeros_length n, ?_⟩
       rw [hi]
-      simp [H.stepInst, hval, hsc', e1, s2, w1, hr]
-    refine .inr ⟨_, .ok hstep, ?_⟩
+      cases hr : σ.range val n <;> simp [H.stepInst, hval, hsc', e1, s2, w1, hr] <;> rfl
+    · obtain ⟨y, t, hy, ht, htv, hf⟩ := AdceH.valOp_eval hvv (hok v (by rw [hi]; simp [HInst.args, HInst.skel, Inst.args]))
+      rw [hvt] at ht
+      cases ht
+      refine ⟨y.cells, H.cells_length y (Val.isScalar_of_fits hf), ?_⟩
+      rw [hi]
+      cases hr : σ.range val 32 <;> simp [H.stepInst, hval, hsc', hy, htv, hf, hr]
+  cases hr : σ.range val n with
+  | none => exact .inl (.ub (by rw [hrun, hr]))
+  | some r =>
+    refine .inr ⟨_, .ok (by rw [hrun, hr]), ?_⟩
     by_cases hn : n = 0
     · subst hn
       simp only [State.range, ite_true, Option.some.injEq] at hr
@@ -623,11 +646,11 @@ theorem drop_run {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : N
           · exact absurd h0 hn
           · exact h
         refine ⟨b, o, n, ?_, fun j hj => ?_, hlt, ?_⟩
-        · refine ((Agree.refl σ).write_left b o _).mono fun x i hp => ?_
+        · refine ((Agree.refl σ).write_left b o cs).mono fun x i hp => ?_
           rcases hp with hp | ⟨rfl, h1, h2⟩
           · exact hp.elim
           · refine ⟨rfl, h1, ⟨(0, n), List.mem_singleton_self _, Nat.zero_le _, ?_⟩⟩
-            rw [zeros_length] at h2
+            rw [hcs] at h2
             omega
         · obtain ⟨p, hp, -, h2⟩ := hj
           simp only [List.mem_singleton] at hp

@@ -9,8 +9,9 @@ of the run's environments and states, and how the state advances.  `SimInv.eqSub
 carried).  `SimInv.eqSubV` is the second: the relation `Rel.eqSubV` (`Cfg/RelValid.lean`), whose states are the run's states
 (`MemValid`) and whose environments and values are valid at the number of blocks of the state, for the call relations that keep
 pointers valid (`CallValid`).  The invariant it keeps of a run is `EnvValid` of the environment at the state's blocks and
-`MemValid` of the state (`HStep.valid`, `bindVals_valid`, `enter_valid`), the state advancing by `State.Ext` (`HStep.ext`).  A
-client (`ClientV`) is given the invariant at each point instead of proving it again.
+`MemValid` of the state (`HStep.valid`, `bindVals_valid`, `enter_valid`), the state advancing by `State.Ext` (`HStep.ext`), and
+a call keeps the blocks it does not reach (`FrameAt`, from `CallValid`).  A client (`ClientV`) is given the invariant at each
+point instead of proving it again.
 
 * `SimInv.eqSubV`: the instance.
 * `Client.toVAt` (in `AliasGen`): a state-free client (`Client`) is a `ClientV` at any `SimInv`.
@@ -25,7 +26,8 @@ open Fe.Sonatina.Stage3.Place.ImmFold
 
 /-- `Rel.eqSubV`: the calls that keep pointers valid (`CallValid`); the environment of a run is valid at the blocks of its state
     and its memory is valid, kept by a statement (`HStep.valid`), a call (`CallValid`) and entering a block (`enter_valid`); the
-    state advances by `State.Ext` (`HStep.ext`, `CallValid`). -/
+    state advances by `State.Ext` (`HStep.ext`, `CallValid`); a call keeps the blocks it does not reach (`FrameAt`,
+    `CallValid`). -/
 def SimInv.eqSubV (c : H.Ctx) (I : ExecutionEnv) : SimInv c I where
   R := Rel.eqSubV c I
   fund := Rel.eqSubV_fund c I
@@ -44,9 +46,11 @@ def SimInv.eqSubV (c : H.Ctx) (I : ExecutionEnv) : SimInv c I where
     exact ⟨⟨bindVals_valid (he.mono hext.size_le) hv hb, hm₁⟩, hext⟩
   call hC hV ha hc hb := by
     obtain ⟨he, hm⟩ := hV
-    obtain ⟨hext, hrs, hm₁⟩ := hC _ _ _ _ _ hc (mapM_evalOp_valid he ha) hm
+    obtain ⟨hext, hrs, hm₁, -⟩ := hC _ _ _ _ _ hc (mapM_evalOp_valid he ha) hm
     exact ⟨⟨bindVals_valid (he.mono hext.size_le) hrs hb, hm₁⟩, hext⟩
   enter hV he := ⟨enter_valid hV.1 he, hV.2⟩
+  CallF := FrameAt
+  callF hC hV ha hc := (hC _ _ _ _ _ hc (mapM_evalOp_valid hV.1 ha) hV.2).2.2.2
 
 section sim
 

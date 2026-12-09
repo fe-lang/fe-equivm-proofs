@@ -8,13 +8,13 @@ import Fe.Sonatina.Stage3.Steps.LsTests
 Accepted: the zero-fill of a fresh `evm_malloc` buffer that an `mstore` rewrites before the block returns the buffer; a 64-byte
 zero-fill rewritten by two `mstore`s, the second through `ptr_to_int` and `add`; a `memzero` of no bytes; a zero-fill rewritten by a
 kept `memzero` of an immediate length; a zero-fill rewritten by an `mstore` of an `i8` or an `i1` (32 bytes, as of any value
-type).
+type); an `mstore` rewritten by a later one.
 
 Rejected by `covOk`, one per condition: a load of the bytes before they are rewritten; a call; an `evm_*` instruction (a
 `keccak256` of the buffer); the block's end (an `evm_return`) before every byte is rewritten; a `jump` to a block that rewrites them;
 a part never rewritten; a rewrite by a `memzero` of a variable length; a store through a pointer of unknown offset; a second
-`memzero` removed inside the first one's window; a removed `memzero` of a variable length; a removed `mstore`.  `LoadStore.checkFunc`
-rejects each of these pairs too.
+`memzero` removed inside the first one's window; a removed `memzero` of a variable length; a removed `mstore` that nothing
+rewrites, of a value not of its type, or at an immediate address.  `LoadStore.checkFunc` rejects each of these pairs too.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LsCoverTests
@@ -76,6 +76,11 @@ def okI1 : String := zero32 ++ "        mstore v1 1.i1 i1;\n        evm_return v
 #guard cov (fn okI1) (fn (without zero32 okI1))
 #guard LsTests.accepts [] (fn okI1) (fn (without zero32 okI1))
 
+/-- A removed `mstore`, its 32 bytes rewritten by a later one before the block returns them. -/
+def okStore : String := "        mstore v1 v0 i256;\n        mstore v1 1.i256 i256;\n        evm_return v1 32.i256;\n"
+#guard cov (fn okStore) (fn (without "        mstore v1 v0 i256;\n" okStore))
+#guard LsTests.accepts [] (fn okStore) (fn (without "        mstore v1 v0 i256;\n" okStore))
+
 /-! ## Rejected, one per condition -/
 
 /-- `checkFunc` refuses the pair, and `whyFunc` gives a reason. -/
@@ -124,7 +129,11 @@ def refused (drop body : String) : Bool :=
   (fn "        mstore v1 v0 i256;\n        jump block1;\n    block1:\n        evm_return v1 32.i256;\n")
 #guard cov (fn (zero32 ++ "        memzero v9 32.i256;\n        mstore v1 v0 i256;\n        mstore v9 v0 i256;\n        evm_return v1 32.i256;\n"))
   (fn "        memzero v9 32.i256;\n        mstore v1 v0 i256;\n        mstore v9 v0 i256;\n        evm_return v1 32.i256;\n")
--- a removed `mstore`
+-- a removed `mstore` that nothing rewrites before the return
 #guard !cov (fn okRet) (fn (without "        mstore v1 v0 i256;\n" okRet))
+-- a removed `mstore` whose value is not of its type (an `i256` stored as `i8`), or whose address is an immediate
+def mst (store : String) : String := store ++ "        mstore v1 1.i256 i256;\n        evm_return v1 32.i256;\n"
+#guard refused "        mstore v1 v0 i8;\n" (mst "        mstore v1 v0 i8;\n")
+#guard refused "        mstore 64.i256 v0 i256;\n" (mst "        mstore 64.i256 v0 i256;\n")
 
 end Fe.Sonatina.Stage3.Place.LsCoverTests
