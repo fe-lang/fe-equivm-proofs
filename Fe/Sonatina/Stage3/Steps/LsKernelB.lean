@@ -10,7 +10,7 @@ root (a `gep` and two bitcasts) and block 351 the one at offset 64 (a `gep` of t
 The facts hold at the entry of blocks 349 and 351 (claimed by `availHint`, checked by `hintOk`: the one predecessor of each ends with
 them), and the three stores into the root, no longer read, go with the root (hops 3 and 4).
 `check` is `LoadStore.checkFunc` decided by the kernel, `checkUpdate` the step's check on the section, and `objRefines` what
-`checkUpdate_sound` gives from it.  `forwards` and `claims` are what hops 1 and 2 need: the two loads are forwarded, from the claims.
+`checkUpdate_sound` gives from it (under the conditions of the frame, `ObjRefinesQ`).  `forwards` and `claims` are what hops 1 and 2 need: the two loads are forwarded, from the claims.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LoadStore.Kernel.Wallet
@@ -1333,9 +1333,9 @@ def sec : HSection := ⟨⟨structs, [post], none, globals⟩, "contract_runtime
 
 theorem checkUpdate : LoadStore.checkUpdate ⟨sec, sec⟩ [pre] [pre] = true := by decide +kernel
 
-theorem objRefines :
-    ObjRefines ⟨sec.update [pre], sec.update [pre]⟩ ⟨sec, sec⟩ :=
-  LoadStore.checkUpdate_sound checkUpdate
+theorem objRefines (rc ic : ByteArray) :
+    ObjRefinesQ rc ic ⟨sec.update [pre], sec.update [pre]⟩ ⟨sec, sec⟩ :=
+  LoadStore.checkUpdate_sound rc ic checkUpdate
 
 -- the other way round is no refinement the check accepts (the output lacks a statement the input has)
 example : LoadStore.checkFunc structs globals post pre = false := by decide +kernel
