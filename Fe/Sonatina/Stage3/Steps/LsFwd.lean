@@ -30,10 +30,10 @@ open Fe.Sonatina.Stage3.Place.ImmFold
 /-- The facts the scan has at the point before statement `k` of the block: those claimed at its entry, run through the statements
     before `k`. -/
 def factsAt (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (blk : HBlock) (k : Nat) : List Fact :=
-  (blk.body.take k).foldl (tr structs f) (R.get blk.id)
+  (blk.body.take k).foldl (tr structs f) (EntryHint.get R blk.id)
 
 theorem factsAt_zero (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (blk : HBlock) :
-    factsAt R structs f blk 0 = R.get blk.id := rfl
+    factsAt R structs f blk 0 = EntryHint.get R blk.id := rfl
 
 theorem factsAt_succ {R : Entry} {structs : List (String × List Ty)} {f : HFunc} {blk : HBlock} {k : Nat} {s : HStmt}
     (hs : blk.body[k]? = some s) :
@@ -44,8 +44,8 @@ theorem factsAt_succ {R : Entry} {structs : List (String × List Ty)} {f : HFunc
 
 /-- The facts at the end of a block are those of the point after its last statement. -/
 theorem exitOf_eq (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (blk : HBlock) :
-    exitOf structs f R blk = factsAt R structs f blk blk.body.length := by
-  simp [exitOf, factsAt]
+    EntryHint.exitOf (tr structs f) R blk = factsAt R structs f blk blk.body.length := by
+  simp [EntryHint.exitOf, factsAt]
 
 theorem scanBody_mem {structs : List (String × List Ty)} {f : HFunc} {X : List (Nat × Nat)} {rm : Nat → Bool} :
     ∀ (body : List HStmt) (F : List Fact) {v : Nat} {o : Operand}, (v, o) ∈ scanBody structs f X rm F body →
@@ -75,7 +75,7 @@ theorem fwdOf_mem {structs : List (String × List Ty)} {f : HFunc} {X : List (Na
       fwdAt structs f X (factsAt R structs f blk k) s = some (v, o) ∧ rm v = true := by
   unfold fwdOf at h
   obtain ⟨blk, hbm, h⟩ := List.mem_flatMap.mp h
-  obtain ⟨k, s, hs, hf, hrm⟩ := scanBody_mem blk.body (R.get blk.id) h
+  obtain ⟨k, s, hs, hf, hrm⟩ := scanBody_mem blk.body (EntryHint.get R blk.id) h
   exact ⟨blk.id, k, blk, s, hblock?_of_mem hP hbm, hs, hf, hrm⟩
 
 theorem loadOf_spec {i : HInst} {a : Operand} {ty : Ty} (h : loadOf i = some (a, ty)) :
@@ -552,7 +552,7 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
     ClientV f L c I (SimInv.eqSubV c I) where
   toBodyClientV := bodyClient hP hW
   Pb env st prev b := RootInv f env st ∧ DefBlk (addrSpec c) f env st prev ∧ DefBlk (extractSpec c) f env st prev ∧
-    ∀ blk, f.block? b = some blk → ∀ φ ∈ R.get b, φ.Wf f c.structs ∧ φ.Holds c.structs env st
+    ∀ blk, f.block? b = some blk → ∀ φ ∈ EntryHint.get R b, φ.Wf f c.structs ∧ φ.Holds c.structs env st
   zero {env env₁ st prev b blk} hb hi _ _ hpb he :=
     ⟨point_zero (I := I) hP hi hb (by rw [← enter_eq c I]; exact he),
       DefFacts.defPoint_zero hP hb hi hpb.2.1 he, DefFacts.defPoint_zero hP hb hi hpb.2.2.1 he, rootInv_enter hP hb hpb.1 he,
@@ -562,7 +562,7 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
         rw [factsAt_zero, hbid] at hφ
         obtain ⟨hWf, hH⟩ := hpb.2.2.2 blk hb φ hφ
         obtain ⟨hS, hrn, hvn⟩ :=
-          entryOk_spec hP (hintOk_scope hR (List.mem_of_find?_eq_some hb) φ (by rw [hbid]; exact hφ))
+          entryOk_spec hP (EntryHint.hintOk_ok hR (List.mem_of_find?_eq_some hb) φ (by rw [hbid]; exact hφ))
         rw [hbid] at hS
         exact ⟨hWf, hS, holds_enter he hrn hvn hH⟩⟩
   edge {b blk e st dest} hb hr _ _ hK hterm :=
@@ -571,13 +571,14 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
       have hbid : blk.id = b := by simpa using List.find?_some hb
       have hp : blk ∈ predsOf f dblk.id :=
         List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hb, by simpa [hdid] using stepTerm_goto hterm⟩
-      have hex := hintOk_pred hR (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ (by rw [hdid]; exact hφ)
+      have hex := EntryHint.hintOk_pred hR (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
+        (by rw [hdid]; exact hφ)
       rw [exitOf_eq] at hex
       obtain ⟨hWf, -, hH⟩ := hK.2.2.2.2 blk hb φ hex
       exact ⟨hWf, hH⟩⟩
   init {blk args env st} hhead hp _ :=
     ⟨rootInv_init hP hp, (fun p hp' => by cases hp'), (fun p hp' => by cases hp'), fun dblk _ φ hφ => by
-      rw [hintOk_entry hR hhead] at hφ
+      rw [EntryHint.hintOk_entry hR hhead] at hφ
       cases hφ⟩
 
 /-- The forwardable loads the scan lists, where each is located, are its own entries. -/
