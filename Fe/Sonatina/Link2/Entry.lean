@@ -1,4 +1,4 @@
-import Fe.Sonatina.Link2.Templates
+import Fe.Sonatina.Link2.Slots
 
 /-!
 # Template A7: a body's entry (`s4/link2/POC-PLAN.md` §3.4, tip T2b)
@@ -8,39 +8,14 @@ each `param index → value v` input of the body is the U parameter the plan say
 for an erased value), and each root is a provider root held by the U parameter that carries the caller's effect
 argument of its provider, as a whole-slot place in the root's space (`entryOk`).  `enter_sound`: from arguments related
 to the U values (`ArgsRel`), `enter` makes, with no host operation and no cell, a frame at the body's entry block that
-`Inv` relates to the parameters' environment, the inputs' values defined and the parameters bound.
+`Inv` relates to the parameters' environment, under the checker's state `entryAbs` (the inputs' values defined, of
+their arguments' classes, the parameters bound, no slot state), the frame's own cells those from the call's on.
 -/
 
 namespace Fe.Link2
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
 open Fe.Sonatina.H (HEnv bindVals evalOp)
-
-/-! ## Monadic folds that do nothing but compute -/
-
-theorem list_mapM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → β} :
-    ∀ {l : List α}, (∀ x ∈ l, f x = pure (g x)) → l.mapM f = pure (l.map g)
-  | [], _ => by simp
-  | x :: l, h => by
-    rw [List.mapM_cons, h x List.mem_cons_self, list_mapM_of (fun y hy => h y (List.mem_cons_of_mem _ hy))]
-    simp
-
-theorem array_mapM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : α → m β} {g : α → β}
-    {xs : Array α} (h : ∀ x ∈ xs, f x = pure (g x)) : xs.mapM f = pure (xs.map g) := by
-  obtain ⟨l⟩ := xs
-  rw [Array.mapM_eq_mapM_toList, list_mapM_of (fun x hx => h x (by simpa using hx))]
-  simp
-
-theorem list_foldlM_of {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f : β → α → m β}
-    {g : β → α → β} {Q : β → Prop} :
-    ∀ {l : List α} {b : β}, (∀ x ∈ l, ∀ b, Q b → f b x = pure (g b x) ∧ Q (g b x)) → Q b →
-      l.foldlM f b = pure (l.foldl g b)
-  | [], _, _, _ => rfl
-  | x :: l, b, h, hq => by
-    obtain ⟨he, hq'⟩ := h x List.mem_cons_self b hq
-    rw [List.foldlM_cons, he, pure_bind,
-      list_foldlM_of (fun y hy b' hb' => h y (List.mem_cons_of_mem _ hy) b' hb') hq']
-    rfl
 
 /-! ## The check -/
 
@@ -61,13 +36,19 @@ def argHeld (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (index : Nat) (v
 def keepsArg (P : Program) (b : Body) (v : ValueId) (c : Class) : Bool :=
   c != .erased || b.values[v]?.all fun info => !capTy P info.ty
 
-/-- An input of the body: argument `index` (no session copy) taken as a value of a class, held as the plan says. -/
+/-- The class of argument `index` as the plan takes it: that of the first plan parameter that carries it, or erased if
+    none does. -/
+def inputClass (r : FnRec) (index : Nat) : Class :=
+  ((r.params.find? (·.input == .param index)).map (·.cls)).getD .erased
+
+/-- An input of the body: argument `index` (no session copy) taken as a value of its class, the plan's
+    (`inputClass`), held as the plan says. -/
 def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (input : Input) : Bool :=
   match input.input, input.target with
   | .param index _ sc, .value v =>
     !sc && decide (v < b.values.size) && decide (index < r.arity) &&
       match valClass P b v with
-      | some c => argHeld r params index v c && keepsArg P b v c
+      | some c => c == inputClass r index && argHeld r params index v c && keepsArg P b v c
       | none => false
   | _, _ => false
 
@@ -97,11 +78,16 @@ def entryOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonat
       | .param p => (params.map (·.1)).contains p
       | _ => true
 
-/-- The N values the inputs define. -/
-def inputTargets (b : Body) : List ValueId :=
-  b.inputs.toList.filterMap fun input => match input.target with
-    | .value v => some v
-    | .root _ => none
+/-- The N values the inputs define, each of its argument's class (`inputClass`). -/
+def inputVals (r : FnRec) (b : Body) : List (ValueId × Class) :=
+  b.inputs.toList.filterMap fun input => match input.input, input.target with
+    | .param index _ _, .value v => some (v, inputClass r index)
+    | _, _ => none
+
+/-- The checker's state at the body's entry: the inputs' values defined, of their arguments' classes, the U parameters
+    `params` bound, no slot state. -/
+def entryAbs (_P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
+  ⟨inputVals r b, params.map (·.1), {}⟩
 
 /-! ## The frame `enter` makes -/
 
@@ -233,22 +219,19 @@ theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat �
       split at hc
       · next c hcl =>
         simp only [Bool.and_eq_true] at hc
-        exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1, hc.2⟩
+        exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1.2, hc.2⟩
       · cases hc
 
-theorem mem_of_lookup {β : Type} {l : List (Nat × β)} {k : Nat} {x : β} (h : l.lookup k = some x) : (k, x) ∈ l := by
-  induction l with
-  | nil => simp at h
-  | cons p l ih =>
-    obtain ⟨k', x'⟩ := p
-    simp only [List.lookup_cons] at h
-    split at h
-    · next he =>
-      cases h
-      simp only [beq_iff_eq] at he
-      subst he
-      exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (ih h)
+/-- The class of an input `entryOk` accepts is its argument's (`inputClass`). -/
+theorem inputOk_class {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {index : Nat}
+    {sp : AddressSpace} {sc : Bool} {v : ValueId} (h : inputOk P b r params ⟨.param index sp sc, .value v⟩ = true) :
+    valClass P b v = some (inputClass r index) := by
+  simp only [inputOk, Bool.and_eq_true] at h
+  split at h
+  · next c hcl =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    rw [hcl, h.2.1.1]
+  · simp at h
 
 /-- The checks of `entryOk`, as propositions. -/
 structure EntryFacts (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Prop where
@@ -258,7 +241,7 @@ structure EntryFacts (P : Program) (b : Body) (r : FnRec) (params : List (Nat ×
   flags : NoFlags b
   roots : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → rootOk r params k info = true
   inputs : ∀ input ∈ b.inputs.toList, inputOk P b r params input = true
-  rootsIn : ∀ (k p : Nat), r.root k = some (.param p) → p ∈ params.map (·.1)
+  rootsIn : ∀ (k p : Nat), (k, RootSrc.param p) ∈ r.roots → p ∈ params.map (·.1)
 
 theorem entryFacts {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)}
     (h : entryOk P b r params = true) : EntryFacts P b r params := by
@@ -274,10 +257,7 @@ theorem entryFacts {P : Program} {b : Body} {r : FnRec} {params : List (Nat × F
     have := hroots k hlt
     rw [hk] at this
     exact this
-  · intro k p hk
-    have hm : (k, RootSrc.param p) ∈ r.roots := by
-      unfold FnRec.root at hk
-      exact mem_of_lookup hk
+  · intro k p hm
     have := hrin _ hm
     simpa using this
 
@@ -469,19 +449,21 @@ end Inputs
 
 /-- A7: `enter` of a body `entryOk` accepts, on arguments `ArgsRel` relates to the U values `vs`, makes, with no host
     operation and no cell, a frame at the body's entry, its first statement, that `Inv` relates to the environment the
-    U function's parameters bind to `vs`: the inputs' values defined, the parameters bound. -/
+    U function's parameters bind to `vs`, under `entryAbs`, the frame's own cells those from the call's on; `StRel`
+    kept. -/
 theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fid : FuncId} {func : Func}
     {owner : Owner} {proj dimpl : Bool} {res : TypeId} {b : Body} {r : FnRec}
     {params : List (Nat × Fe.Sonatina.Ty)} {W : W} {s : InterpState} {w : World} {args : Array Value}
     {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val} {structs : List (String × List Fe.Sonatina.Ty)}
-    {env : HEnv}
+    {env : HEnv} {hs : Fe.Sonatina.H.State}
     (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
     (hok : entryOk P b r params = true) (ha : ArgsRel W s r args effects vs)
-    (hp : bindVals structs {} params vs = some env) :
-    ∃ fr, EnterOk P host I fid args effects s w fr s w ∧ fr.block = b.entry ∧ fr.stmt = 0 ∧
-      Inv W s P b r fr env (inputTargets b) (params.map (·.1)) := by
+    (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) :
+    ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ ∧
+      fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs P b r params) ∧
+      StRel G s₀ w₀ hs := by
   have he := entryFacts hok
-  refine ⟨_, by unfold EnterOk; rw [enter_eq hf hk he ha]; rfl, ?_⟩
+  refine ⟨_, W, s, w, by unfold EnterOk; rw [enter_eq hf hk he ha]; rfl, W.le_refl, CellsKeep.refl _ s, ?_⟩
   obtain ⟨hb, hbl, hst, hw, hpe, hbr, hss, hsz⟩ := foldl_fields (args := args) b.inputs.toList (frame0 fid b effects)
   -- each argument U holds, related
   have harg : ∀ {index : Nat} {v : ValueId} {c : Class}, argHeld r params index v c = true →
@@ -508,7 +490,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   -- each root, located where U holds it
   have hroot : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → ∃ bd p ref, info.kind = .provider bd ∧
       r.root k = some (.param p) ∧ rootRefOf effects info = some ref ∧
-      RootRel W s info.space (.param p) ref env := by
+      ValRel W s (.stateRef info.space) (.ref ref) env[p]? := by
     intro k info hk
     have hro := he.roots k info hk
     unfold rootOk at hro
@@ -527,12 +509,12 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       simp only [Option.map_some, Option.some.injEq] at hpj
       subst hpj
       refine ⟨bd, p', ref, hkind, hrk, by simp only [rootRefOf, hkind]; exact href, ?_⟩
-      simp only [RootRel, bindVals_get hp he.nodup hpj' hx]
+      rw [bindVals_get hp he.nodup hpj' hx]
       exact hrel
     · cases hro
-  refine ⟨hbl, hst, ⟨⟨hw.trans rfl, hpe.trans rfl, hbr.trans rfl, hss.trans rfl, ?_, ?_⟩, hb.trans rfl, he.flags,
-    by rw [hsz]; simp [frame0], ?_, ?_, ?_, he.rootsIn, ?_, ?_⟩⟩
-  · -- the inputs' values
+  -- the inputs' values, related
+  have hvals : ∀ v x, (b.inputs.toList.foldl (stepInput args) (frame0 fid b effects)).env[v]? = some (some x) →
+      ∃ c, valClass P b v = some c ∧ ValRel W s c x ((r.val v).bind (evalOp env)) := by
     intro v x hv
     rcases foldl_env _ _ hv with ⟨index, sp, sc, hm, hx⟩ | h0
     · obtain ⟨index', sp', v', c, heq, hvlt, hilt, hcl, hh, -⟩ := inputOk_cases (he.inputs _ hm)
@@ -542,42 +524,31 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       rw [ha'] at hx
       simp only [Option.getD_some] at hx
       subst hx
-      exact ⟨c, by rw [hb]; exact hcl, harg hh a ha'⟩
+      exact ⟨c, hcl, harg hh a ha'⟩
     · simp [frame0, Array.getElem?_replicate] at h0
-  · -- the roots
-    intro k ref hk
-    have h0 := foldl_roots _ _ hk
-    simp only [frame0, Array.getElem?_map] at h0
-    cases hbk : b.roots[k]? with
-    | none => rw [hbk] at h0; cases h0
-    | some info =>
-      rw [hbk] at h0
-      simp only [Option.map_some, Option.some.injEq] at h0
-      obtain ⟨bd, p, ref', hkind, hrk, href, hrr⟩ := hroot k info hbk
-      rw [href] at h0
-      cases h0
-      exact ⟨info, .param p, by rw [hb]; exact hbk, hrk, hrr⟩
-  · -- the inputs' values are defined
-    intro v hv
-    simp only [inputTargets, List.mem_filterMap] at hv
+  refine ⟨hbl, hst, ⟨hw.trans rfl, hpe.trans rfl, hbr.trans rfl, hss.trans rfl, ?_, ?_, ?_, ?_, hb.trans rfl,
+    he.flags, by rw [hsz]; simp [frame0], Nat.le_refl _⟩, hrel⟩
+  · -- the inputs' values: defined and related, of their arguments' classes
+    intro v c hv
+    have hv := Abs.mem_of_cls hv
+    simp only [entryAbs, inputVals, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    obtain ⟨index, sp, v', c, rfl, hvlt, -, -, -, -⟩ := inputOk_cases (he.inputs _ hm)
-    simp only [Option.some.injEq] at htg
-    subst htg
-    exact foldl_env_input _ _ hm (by simp [frame0, hvlt])
-  · -- only they
-    intro v x hv
-    rcases foldl_env _ _ hv with ⟨index, sp, sc, hm, -⟩ | h0
-    · simp only [inputTargets, List.mem_filterMap]
-      exact ⟨_, hm, rfl⟩
-    · simp [frame0, Array.getElem?_replicate] at h0
+    have hok := he.inputs _ hm
+    obtain ⟨index, sp, v', c', rfl, hvlt, -, -, -, -⟩ := inputOk_cases hok
+    simp only [Option.some.injEq, Prod.mk.injEq] at htg
+    obtain ⟨rfl, rfl⟩ := htg
+    obtain ⟨y, hy⟩ := foldl_env_input (args := args) _ (frame0 fid b effects) hm (by simp [frame0, hvlt])
+    obtain ⟨c'', hc'', hr'⟩ := hvals _ _ hy
+    rw [inputOk_class hok, Option.some.injEq] at hc''
+    exact ⟨y, hy, hc'' ▸ hr'⟩
   · -- each value held in a parameter
-    intro v hv k hk
-    simp only [inputTargets, List.mem_filterMap] at hv
+    intro v c hv k hk
+    have hv := Abs.mem_of_cls hv
+    simp only [entryAbs, inputVals, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    obtain ⟨index, sp, v', c, rfl, -, -, -, hh, -⟩ := inputOk_cases (he.inputs _ hm)
-    simp only [Option.some.injEq] at htg
-    subst htg
+    obtain ⟨index, sp, v', c', rfl, -, -, -, hh, -⟩ := inputOk_cases (he.inputs _ hm)
+    simp only [Option.some.injEq, Prod.mk.injEq] at htg
+    obtain ⟨rfl, -⟩ := htg
     simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
     rcases hh with ⟨-, hvi⟩ | ⟨j, hj, hjj⟩
     · rw [valIs_eq hvi] at hk; cases hk
@@ -588,14 +559,21 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         cases hk
         exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hpj, rfl⟩
       · cases hjj
-  · -- provider roots
+  · -- the roots: provider roots, located, held by the U parameters
     intro k info hk
-    obtain ⟨bd, -, -, hkind, -⟩ := hroot k info hk
-    exact ⟨bd, hkind⟩
-  · -- located
-    intro k info hk
-    obtain ⟨bd, p, ref, hkind, -, href, -⟩ := hroot k info hk
-    refine ⟨ref, foldl_roots_keep _ _ (by simpa [frame0] using hk) hkind ?_⟩
+    obtain ⟨bd, p, ref, hkind, hrk, href, hrr⟩ := hroot k info hk
+    refine ⟨bd, p, ref, hkind, hrk, foldl_roots_keep _ _ (by simpa [frame0] using hk) hkind ?_, hrr⟩
     simp [frame0, Array.getElem?_map, hk, href]
+  · -- the U values the roots read: parameters
+    intro j hj
+    simp only [entryAbs, rootVars, List.mem_append, List.mem_filterMap] at hj
+    rcases hj with ⟨⟨k, src⟩, hm, hsrc⟩ | ⟨⟨k, o⟩, hm, -⟩
+    · cases src with
+      | param p =>
+        simp only [Option.some.injEq] at hsrc
+        subst hsrc
+        exact he.rootsIn k _ hm
+      | _ => simp at hsrc
+    · simp at hm
 
 end Fe.Link2

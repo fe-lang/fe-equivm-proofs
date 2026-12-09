@@ -11,7 +11,7 @@ import Fe.Sonatina.Stage3.Steps.KbBits
 # Identities, full and redundant masks, zero sums and differences, folds and decided comparisons that `known_bits_simplify` removes (`s3/kb1`, `s3/kb3`)
 
 `known_bits_simplify` replaces the uses of a value `v` by an equal value `x` or by a constant, and removes the definition of `v`
-(`change_to_alias`).  Five kinds of statement define such a `v`:
+(`change_to_alias`).  These kinds of statement define such a `v`:
 
 * an identity, `v = or x 0` or `v = xor x 0` (and the same with the immediate first): the value is `x`'s, a pointer included
   (`H.ptrBin` keeps the origin of `or p 0` and `xor p 0`);
@@ -39,7 +39,11 @@ import Fe.Sonatina.Stage3.Steps.KbBits
 * a decided comparison, `v = lt a b`, `v = is_zero a`, ... (`lt`, `gt`, `le`, `ge`, `eq`, `ne` and `is_zero`: the comparisons the
   claims record, `resultCond`) whose operands' intervals, from the claims at that point, decide it (`decidedBy`, `Cfg/RangeDecide.lean`,
   which the branch pruning of the ranges uses as well): the value is the constant `imm 1 (if bb then 1 else 0)` of the decision
-  `bb`, under `CalldataFits` as the masks are (`decidedBy_sound`).
+  `bb`, under `CalldataFits` as the masks are (`decidedBy_sound`);
+* a comparison decided whatever its operands hold (`cmpDecide`): `op x x` (`le`, `ge`, `sle`, `sge`, `eq` true; the others false),
+  an unsigned comparison with an immediate zero (`gt 0 b`, `lt a 0` false; `ge a 0`, `le 0 b` true), as H compares the words
+  of the operands, a pointer's included; or `eq`/`ne` of operands whose known bits along the block (`KbBits.kTake`) conflict
+  (`KB.conflict`): the value is the constant of the decision (`stepInst_cmpConst`).
 
 `checkFuncT T f₁ f₂` is, as `FoldConst`'s, two hops, with the integer claims of the transfer `T`:
 
@@ -161,12 +165,126 @@ theorem stepInst_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Stat
     exact stepInst_zero_l (Or.inr rfl) h
   · cases hid
 
+/-! ## Comparisons decided whatever their operands hold, or by the known bits -/
+
+/-- The value of `op x x`: true for the comparisons that hold of equal words. -/
+def selfCmp : CmpOp → Bool
+  | .le | .ge | .sle | .sge | .eq => true
+  | _ => false
+
+/-- An immediate zero, of any width. -/
+def zeroImm : Operand → Bool
+  | .imm _ 0 => true
+  | _ => false
+
+/-- The known bits `K` say the two operands differ: some bit is known zero in one and known one in the other. -/
+def kConflict (K : KbBits.KFacts) (a b : Operand) : Bool :=
+  match KbBits.opKB K a, KbBits.opKB K b with
+  | some ka, some kb => ka.conflict kb
+  | _, _ => false
+
+/-- The value of `cmp op a b` whenever it runs (H compares the operands' words, a pointer's included): `op a a` (`selfCmp`);
+    an unsigned comparison with an immediate zero that no word decides otherwise (`gt 0 b` and `lt a 0` are false, `ge a 0` and
+    `le 0 b` are true); `eq`/`ne` of operands whose known bits `K` conflict (false/true). -/
+def cmpDecide (K : KbBits.KFacts) (op : CmpOp) (a b : Operand) : Option Bool :=
+  if a == b then some (selfCmp op)
+  else if op == .gt && zeroImm a || op == .lt && zeroImm b then some false
+  else if op == .ge && zeroImm b || op == .le && zeroImm a then some true
+  else if (op == .eq || op == .ne) && kConflict K a b then some (op == .ne)
+  else none
+
+/-- `v = cmp op a b` that `cmpDecide` decides, with its value. -/
+def cmpConst (K : KbBits.KFacts) (s : HStmt) : Option (Nat × Bool) :=
+  match s.dsts, s.inst with
+  | [(v, _)], .base (.cmp op a b) => (cmpDecide K op a b).map (v, ·)
+  | _, _ => none
+
+theorem cmpConst_shape {K : KbBits.KFacts} {s : HStmt} {v : Nat} {bb : Bool} (h : cmpConst K s = some (v, bb)) :
+    (∃ ty, s.dsts = [(v, ty)]) ∧ ∃ op a b, s.inst = .base (.cmp op a b) ∧ cmpDecide K op a b = some bb := by
+  rcases s with ⟨ds, i⟩
+  unfold cmpConst at h
+  simp only at h
+  split at h
+  · rename_i v' ty op a b
+    obtain ⟨bb', hd, he⟩ := Option.map_eq_some_iff.mp h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨⟨ty, rfl⟩, op, a, b, rfl, hd⟩
+  · cases h
+
+theorem selfCmp_eval (op : CmpOp) (bits n : Nat) : op.eval bits n n = selfCmp op := by
+  cases op <;> simp [CmpOp.eval, selfCmp]
+
+theorem zeroImm_word {e : HEnv} {o : Operand} {z : H.Val} (h : zeroImm o = true) (hz : evalOp e o = some z) (st : H.State) :
+    st.word z = 0 := by
+  cases o with
+  | var x => simp [zeroImm] at h
+  | imm w n =>
+    cases n with
+    | zero => cases hz; rfl
+    | succ n => simp [zeroImm] at h
+
+/-- What `cmpDecide` decides is the comparison of the operands' words, where the known bits hold. -/
+theorem cmpDecide_sound {e : HEnv} {K : KbBits.KFacts} (hK : K.Holds e) {op : CmpOp} {a b : Operand} {bb : Bool}
+    (h : cmpDecide K op a b = some bb) {x y : H.Val} (hx : evalOp e a = some x) (hy : evalOp e b = some y) (st : H.State) :
+    op.eval x.bits (st.word x) (st.word y) = bb := by
+  unfold cmpDecide at h
+  split at h
+  · rename_i hab
+    cases h
+    obtain rfl := beq_iff_eq.mp hab
+    rw [hx] at hy
+    cases hy
+    exact selfCmp_eval ..
+  split at h
+  · rename_i hc
+    cases h
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
+    rcases hc with ⟨hop, hz⟩ | ⟨hop, hz⟩ <;> cases op <;> simp at hop
+    · simp [CmpOp.eval, zeroImm_word hz hx st]
+    · simp [CmpOp.eval, zeroImm_word hz hy st]
+  split at h
+  · rename_i hc
+    cases h
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
+    rcases hc with ⟨hop, hz⟩ | ⟨hop, hz⟩ <;> cases op <;> simp at hop
+    · simp [CmpOp.eval, zeroImm_word hz hy st]
+    · simp [CmpOp.eval, zeroImm_word hz hx st]
+  split at h
+  · rename_i hc
+    cases h
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+    obtain ⟨hop, hk⟩ := hc
+    unfold kConflict at hk
+    split at hk
+    · rename_i ka kb hka hkb
+      obtain ⟨n, hn, -, hsn⟩ := KbBits.opKB_sound hK hka
+      obtain ⟨m, hm, -, hsm⟩ := KbBits.opKB_sound hK hkb
+      rw [hn] at hx
+      rw [hm] at hy
+      cases hx
+      cases hy
+      have hne : n ≠ m := Steps.Schemas.conflict_ne hsn hsm hk
+      rcases hop with hop | hop <;> cases op <;> simp at hop <;> simp [CmpOp.eval, H.State.word, H.Val.word, hne]
+    · cases hk
+  · cases h
+
+/-- A comparison `cmpConst` decides gives its constant, where the known bits hold. -/
+theorem stepInst_cmpConst {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {K : KbBits.KFacts}
+    (hK : K.Holds e) {s : HStmt} {v : Nat} {bb : Bool} (h : cmpConst K s = some (v, bb)) {vals : List H.Val}
+    (hi : H.stepInst c I e st s.inst = .ok vals st') : vals = [.int 1 (if bb then 1 else 0)] := by
+  obtain ⟨-, op, a, b, hsi, hd⟩ := cmpConst_shape h
+  rw [hsi] at hi
+  obtain ⟨x, y, hx, hy, rfl⟩ := stepInst_cmp hi
+  rw [cmpDecide_sound hK hd hx hy st]
+
 /-! ## The aliases of a pair -/
 
 /-- The statements of `f₁` whose value `f₂` no longer defines, each with its alias: the operand of an identity, of a fit
-    identity or of a mask, the constant of a fold, or the constant of a comparison the claims `R` before it decide (the claims
-    are only taken for a statement `f₂` lost that is none of the others).  The claims before a statement are the fold of the
-    transfer `T` over the block so far (`factsTakeT`), run only in a block that has such a statement. -/
+    identity or of a mask, the constant of a fold, or the constant of a comparison the claims `R` before it decide, or that
+    `cmpConst` decides by the known bits along the block (the claims are only taken for a statement `f₂` lost that is none of
+    the others).  The claims before a statement are the fold of the transfer `T` over the block so far (`factsTakeT`), and the
+    known bits `kstep`'s, run only in a block that has such a statement. -/
 def directs (T : Transfer) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat × Operand) :=
   let ids : Steps.NatMap Unit := .ofList (f₂.ids.map (·, ()))
   let lost (v : Nat) : Bool := (ids.find? v).isNone
@@ -178,14 +296,17 @@ def directs (T : Transfer) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat 
     match shape s, s.dsts with
     | none, [(v, _)] => if lost v then some v else none
     | _, _ => none
-  let direct (F : RangeH.Facts) (s : HStmt) : Option (Nat × Operand) :=
+  let direct (F : RangeH.Facts) (K : KbBits.KFacts) (s : HStmt) : Option (Nat × Operand) :=
     match shape s with
     | some (v, t) => if lost v then some (v, t) else none
-    | none => (pending s).bind fun v => (decidedBy F s v).map fun bb => (v, .imm 1 (if bb then 1 else 0))
+    | none => (pending s).bind fun v =>
+      ((decidedBy F s v).map fun bb => (v, .imm 1 (if bb then 1 else 0))) <|>
+        (cmpConst K s).bind fun (v', bb) => if v' == v then some (v, .imm 1 (if bb then 1 else 0)) else none
   f₁.blocks.flatMap fun b =>
     let claims := b.body.any fun s => (pending s).isSome
-    (b.body.foldl (fun (F, acc) s => (if claims then T.step F s else F, (direct F s).toList ++ acc))
-      (factsTakeT T R b 0, [])).2.reverse
+    (b.body.foldl (fun (F, K, acc) s =>
+        (if claims then T.step F s else F, if claims then KbBits.kstep K s else K, (direct F K s).toList ++ acc))
+      (factsTakeT T R b 0, ([] : KbBits.KFacts), [])).2.2.reverse
 
 /-- Follow the aliases `D` from `t` through values, at most `n` steps: an immediate is its own. -/
 def final (D : List (Nat × Operand)) : Nat → Operand → Operand
@@ -207,8 +328,8 @@ def maskOk (T : Transfer) (f : HFunc) (R RW : Hint) (b : HBlock) (k xd m : Nat) 
 /-- `v ↦ t` is an entry of `L` the proof can use: `v` is the identity of a statement of `f` of operand `xd`, its fit identity
     (full mask, zero sum or difference), or the mask of one that is redundant there (`maskOk`), `xd` is `t` or has the
     final alias `t`, and both are in scope at that statement (`useOk` holds of an immediate); or `v` is the fold of a statement
-    of `f` to the immediate `t`; or `v` is a comparison of `f` that the claims `R` before it decide (`decidedBy`), and `t` is the
-    constant of the decision.  The kinds are tried in this order (the statement of a kind is none of the others', but a
+    of `f` to the immediate `t`; or `v` is a comparison of `f` that the claims `R` before it decide (`decidedBy`), or that
+    `cmpConst` decides by the known bits before it (`kTake`), and `t` is the constant of the decision.  The kinds are tried in this order (the statement of a kind is none of the others', but a
     comparison of two immediates is a fold and a decided comparison).  `D` and `dom` are `f`'s definitions and dominator tree, which
     `aliasWf` computes once for all the entries. -/
 def entryOk (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) (R RW : Hint) (L : List (Nat × Operand))
@@ -229,7 +350,9 @@ def entryOk (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps
             | none => p.1.dsts.map (·.1) == [v] &&
                 (match decidedBy (factsTakeT T R b p.2) p.1 v with
                   | some bb => t == .imm 1 (if bb then 1 else 0)
-                  | none => false)
+                  | none => match cmpConst (kTake b p.2) p.1 with
+                    | some (v', bb) => v' == v && t == .imm 1 (if bb then 1 else 0)
+                    | none => false)
 
 def aliasWf (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
   let D := Steps.defsOf f.skel
@@ -246,18 +369,19 @@ theorem identityOf_dsts {s : HStmt} {v x : Nat} (h : identityOf s = some (v, x))
   split at h <;> simp_all
 
 /-- The statement `s` at `(blk, k)` defines `v` as `t`: an identity of the value `t`, a fit identity of it, or a mask of it that
-    is redundant at that point (`maskOk`), or a fold to the immediate `t`, or a comparison the claims `R` at that point decide, `t`
-    the constant of the decision. -/
+    is redundant at that point (`maskOk`), or a fold to the immediate `t`, or a comparison the claims `R` at that point decide or
+    `cmpConst` decides by the known bits there, `t` the constant of the decision. -/
 def AliasAt (T : Transfer) (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) (t : Operand) : Prop :=
   (∃ xd, t = .var xd ∧ (identityOf s = some (v, xd) ∨ fitIdOf s = some (v, xd) ∨
     (∃ m, maskOf s = some (v, xd, m) ∧ maskOk T f R RW blk k xd m = true) ∨
     ∃ bi, sextOf s = some (v, bi, xd) ∧ sextOk (kTake blk k) bi xd = true)) ∨
   (∃ w n, t = .imm w n ∧ foldOf s = some (v, w, n)) ∨
-  ∃ bb, decidedBy (factsTakeT T R blk k) s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)
+  (∃ bb, decidedBy (factsTakeT T R blk k) s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)) ∨
+  ∃ bb, cmpConst (kTake blk k) s = some (v, bb) ∧ t = .imm 1 (if bb then 1 else 0)
 
 theorem AliasAt.dsts {T : Transfer} {f : HFunc} {R RW : Hint} {blk : HBlock} {k : Nat} {s : HStmt} {v : Nat} {t : Operand}
     (h : AliasAt T f R RW blk k s v t) : ∃ ty, s.dsts = [(v, ty)] := by
-  rcases h with ⟨xd, -, h | h | ⟨m, h, -⟩ | ⟨bi, h, -⟩⟩ | ⟨w, n, -, h⟩ | ⟨bb, h, -⟩
+  rcases h with ⟨xd, -, h | h | ⟨m, h, -⟩ | ⟨bi, h, -⟩⟩ | ⟨w, n, -, h⟩ | ⟨bb, h, -⟩ | ⟨bb, h, -⟩
   · have := identityOf_dsts h
     cases hd : s.dsts with
     | nil => simp [hd] at this
@@ -270,6 +394,7 @@ theorem AliasAt.dsts {T : Transfer} {f : HFunc} {R RW : Hint} {blk : HBlock} {k 
   · exact KbBits.sextOf_dsts h
   · exact foldOf_dsts h
   · exact decidedBy_dsts h
+  · exact (cmpConst_shape h).1
 
 /-- An entry `v ↦ t` of `L`: the statement of `f` that defines `v` aliases it to `t₀` (`AliasAt`, by the claims `R` of the transfer
     `T` and `RW`), which is `t` or a value with the final alias `t`, and the values among `t` and `t₀` are in scope at it. -/
@@ -321,11 +446,19 @@ theorem wf_of_aliasWf {T : Transfer} {f : HFunc} {R RW : Hint} (hP : hPre f = tr
           cases hfo : foldOf s with
           | none =>
             cases hdc : decidedBy (factsTakeT T R b k) s v with
-            | none => simp [hid, hfm, hmk, hsx, hfo, hdc] at he
+            | none =>
+              cases hcc : cmpConst (kTake b k) s with
+              | none => simp [hid, hfm, hmk, hsx, hfo, hdc, hcc] at he
+              | some p =>
+                obtain ⟨v', bb⟩ := p
+                simp only [hid, hfm, hmk, hsx, hfo, hdc, hcc, Bool.and_eq_true, beq_iff_eq] at he
+                obtain ⟨-, rfl, rfl⟩ := he
+                exact ⟨b.id, k, b, s, .imm 1 (if bb then 1 else 0), hb, hs, Or.inr (Or.inr (Or.inr ⟨bb, hcc, rfl⟩)),
+                  Or.inl rfl, (fun x hx => by cases hx), (fun xd hx => by cases hx)⟩
             | some bb =>
               simp only [hid, hfm, hmk, hsx, hfo, hdc, Bool.and_eq_true, beq_iff_eq] at he
               obtain ⟨-, rfl⟩ := he
-              exact ⟨b.id, k, b, s, .imm 1 (if bb then 1 else 0), hb, hs, Or.inr (Or.inr ⟨bb, hdc, rfl⟩), Or.inl rfl,
+              exact ⟨b.id, k, b, s, .imm 1 (if bb then 1 else 0), hb, hs, Or.inr (Or.inr (Or.inl ⟨bb, hdc, rfl⟩)), Or.inl rfl,
                 (fun x hx => by cases hx), (fun xd hx => by cases hx)⟩
           | some p =>
             obtain ⟨v', w, n⟩ := p
@@ -382,7 +515,7 @@ theorem hstep_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.Sta
   | malloc hs _ _ _ _ _ => rcases s with ⟨ds, i⟩; simp only at hs; subst hs; simp [identityOf] at hid
 
 /-- A statement that gives values and is an alias entry (an identity, a fit identity, a mask the claims or the guard say is
-    redundant, a fold, or a comparison the claims decide) gives its alias's value, where the environment fits and the calldata
+    redundant, a fold, or a comparison the claims or the known bits decide) gives its alias's value, where the environment fits and the calldata
     fits. -/
 theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.State} {blk : HBlock} {k : Nat} {s : HStmt}
     {vals : List H.Val} {v : Nat} {t : Operand} (hcf : CalldataFits I) (hF : (factsTakeT T R blk k).Holds e)
@@ -390,7 +523,7 @@ theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.S
     (h : HStep c I e st s (.ok vals st'))
     (hbv : H.bindVals c.structs e s.dsts vals = some e₁) (hid : AliasAt T f R RW blk k s v t) :
     ∃ tv, H.evalOp e t = some tv ∧ vals = [tv] := by
-  rcases hid with ⟨xd, rfl, hid | hfm | ⟨m, hm, hr⟩ | ⟨bi, hsx, hsk⟩⟩ | ⟨w, n, rfl, hf⟩ | ⟨bb, hd, rfl⟩
+  rcases hid with ⟨xd, rfl, hid | hfm | ⟨m, hm, hr⟩ | ⟨bi, hsx, hsk⟩⟩ | ⟨w, n, rfl, hf⟩ | ⟨bb, hd, rfl⟩ | ⟨bb, hc, rfl⟩
   · exact hstep_identity h hid
   · cases h with
     | ok hi =>
@@ -421,6 +554,12 @@ theorem hstep_alias {c : H.Ctx} {I : ExecutionEnv} {e e₁ : HEnv} {st st' : H.S
   · exact ⟨.int w n, rfl, (hstep_fold h hf).1⟩
   · obtain ⟨-, -, rfl⟩ := decidedBy_sound hcf hF hd h hbv
     exact ⟨.int 1 (if bb then 1 else 0), rfl, rfl⟩
+  · obtain ⟨-, op, a, b, hsi, -⟩ := cmpConst_shape hc
+    cases h with
+    | ok hi => exact ⟨_, rfl, stepInst_cmpConst hK hc hi⟩
+    | alloca hs _ _ _ => rw [hsi] at hs; cases hs
+    | objAlloc hs _ _ _ => rw [hsi] at hs; cases hs
+    | malloc hs _ _ _ _ _ => rw [hsi] at hs; cases hs
 
 /-- A statement that gives values and defines a value that has an alias is its alias statement, and gives the final alias's
     value: its alias `t₀` is the final alias, or a value in scope whose final alias it is. -/
@@ -458,7 +597,7 @@ theorem hid_call (hP : hPre f = true) (hW : WfW T f R RW L) {b k : Nat} {blk : H
   obtain ⟨ba, ka, bk, sv, t₀, hbl, hsv, hid, -⟩ := hW v t hl
   obtain ⟨ty, hty⟩ := hid.dsts
   obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hty]) hb hs hvm
-  rcases hid with ⟨xd, -, hid | hfm | ⟨m, hm, -⟩ | ⟨bi, hsx, -⟩⟩ | ⟨w, n, -, hf⟩ | ⟨bb, hd, -⟩
+  rcases hid with ⟨xd, -, hid | hfm | ⟨m, hm, -⟩ | ⟨bi, hsx, -⟩⟩ | ⟨w, n, -, hf⟩ | ⟨bb, hd, -⟩ | ⟨bb, hc, -⟩
   · rcases s with ⟨ds, i⟩
     simp only at hsi
     subst hsi
@@ -474,6 +613,9 @@ theorem hid_call (hP : hPre f = true) (hW : WfW T f R RW L) {b k : Nat} {blk : H
       (fun op a ty h => by rw [hsi] at h; cases h) (fun ws h => by rw [hsi] at h; cases h)] at hf
     cases hf
   · exact decidedBy_ne_call hd hsi
+  · obtain ⟨-, op, a, b, hsi', -⟩ := cmpConst_shape hc
+    rw [hsi] at hsi'
+    cases hsi'
 
 end inv
 
@@ -645,7 +787,7 @@ def whyFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : List
   else if !aliasWf T f₁ R RW L then
     some ("a value the output lost is not an identity, a full mask, a zero sum or difference or a redundant mask of a value " ++
       "in scope, nor a sign extension the known bits make an identity, nor a fold of immediates, " ++
-      "nor a comparison the range claims decide: " ++
+      "nor a comparison the range claims decide, nor one decided whatever its operands hold or by the known bits: " ++
       (whyEntry T f₁ R RW L).getD "")
   else AdceH.whyFunc structs globals (mapFunc L f₁) f₂
 

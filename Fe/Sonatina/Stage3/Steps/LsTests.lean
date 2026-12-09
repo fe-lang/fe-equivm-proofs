@@ -10,15 +10,18 @@ rejected by both, for the reason `whyFunc` names.
 
 Accepted: a load replaced by the value an `mstore` of the same block wrote, the store kept because the root escapes through a call;
 the same with the store and the root dead; a load replaced by an earlier load of the place; the field of a struct stored beside
-another; a dead `evm_malloc` with its `ptr_to_int` and a store through it; a function as it is.
+another, and the words of an `evm_malloc` at an `add` of an immediate to its `ptr_to_int`; a dead `evm_malloc` with its `ptr_to_int`
+and stores through it and through an `add` of an immediate; a function as it is.
 
 Tier B (`## Across blocks`): a load replaced by a value stored in an earlier block, through a diamond where both sides keep the fact,
-past a loop that writes another field, and by a phi's value; rejected: a join where one predecessor lacks the fact or the two give
+past a loop that writes another field, by a phi's value, and after a loop that stores the place by the header's load (the claims
+are found again from the predecessors' ends, not only deleted); rejected: a join where one predecessor lacks the fact or the two give
 another value, a loop that writes the place on its back edge, a call or a store through an unknown pointer in a block between, a
 claim at the entry block, a claim a predecessor does not give, and a claim that names a value not in scope or a phi of its block
 (`hintOk` on hand-written claims).
 
-Rejected: a load replaced across a store through an unknown pointer, an overlapping narrower store, a call; a load replaced by a wrong value; a load replaced by the value of a narrower store or at another type; a store removed
+Rejected: a load replaced across a store through an unknown pointer, an overlapping narrower store, an overlapping store at an `add`
+of an immediate, a store at an `add` of a variable, a call; a load replaced by a wrong value; a load replaced by the value of a narrower store or at another type; a store removed
 that a later load reads, that one path reads, whose root escapes through a call, a store or a variable index; a store left in a
 root whose other stores are removed; a removed `evm_sstore` or `evm_tstore` that no later store of its block overwrites.
 -/
@@ -395,6 +398,36 @@ def fact (root off : Nat) (val : Operand) : MemAvail.Fact := ⟨root, off, .int 
 #guard !hk (phiPre "") [(0, []), (1, []), (2, [fact 1 0 (.var 99)])]
 
 
+
+/-- A loop whose body stores the place: once the entry's claim is gone, the header's load makes the fact, and the load after the
+    loop reads it (`EntryHint.hint` finds the claims again from the predecessors' ends; deleting claims alone loses it). -/
+def regainPre : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        jump block1;
+
+    block1:
+        v2.i256 = mload v1 i256;
+        v3.i1 = lt v2 10.i256;
+        br v3 block2 block3;
+
+    block2:
+        v4.i256 = add v2 1.i256;
+        mstore v1 v4 i256;
+        jump block1;
+
+    block3:
+        v5.i256 = mload v1 i256;
+        call %g v1;
+        return v5;
+}
+"
+#guard hk regainPre (hkOf regainPre)
+#guard (hkOf regainPre).lookup 3 == some [fact 1 0 (.var 2)]
+#guard accepts [] regainPre (regainPre.replace "        v5.i256 = mload v1 i256;\n" "" |>.replace "return v5;" "return v2;")
+
 /-- A narrower store, then a wider load. -/
 def narrowPre : String := "
 func private %f(v0.i256) -> i256 {
@@ -478,6 +511,29 @@ def overPost : String := fieldPost.replace "mstore v3 v8 i256;"
 #guard accepts l2 overPre overPre
 #guard rejects "statements differ" l2 overPre overPost
 
+/-- Two words of an `evm_malloc`, the second at an `add` of an immediate to the `ptr_to_int`: a store to it does not kill the
+    first's value, with the immediate on either side; a store 16 bytes in does, and so does one at an `add` of a variable. -/
+def addPre : String := "
+func private %f(v0.i256, v8.i256, v9.i256) -> i256 {
+    block0:
+        v1.*i256 = evm_malloc 64.i256;
+        v2.i256 = ptr_to_int v1 i256;
+        v3.i256 = add v2 32.i256;
+        mstore v2 v0 i256;
+        mstore v3 v8 i256;
+        v4.i256 = mload v2 i256;
+        call %g v1;
+        return v4;
+}
+"
+def addPost : String := (addPre.replace "        v4.i256 = mload v2 i256;\n" "").replace "return v4;" "return v0;"
+
+#guard accepts [] addPre addPost
+#guard accepts [] (addPre.replace "add v2 32.i256" "add 32.i256 v2") (addPost.replace "add v2 32.i256" "add 32.i256 v2")
+#guard rejects "statements differ" [] (addPre.replace "add v2 32.i256" "add v2 16.i256")
+  (addPost.replace "add v2 32.i256" "add v2 16.i256")
+#guard rejects "statements differ" [] (addPre.replace "add v2 32.i256" "add v2 v9") (addPost.replace "add v2 32.i256" "add v2 v9")
+
 /-- An aggregate stored and loaded back; a narrower store into its first field kills the fact. -/
 def aggPre : String := "
 func private %f(v0.@layout_2) {
@@ -557,6 +613,13 @@ func private %f(v0.i256) {
 #guard rejects "stores: " [] mallocPre (mallocPre.replace "v1.*i256 = evm_malloc 32.i256;\n        v2.i256 = ptr_to_int v1 i256;\n" "")
 -- the store goes, the malloc stays: AdceNorm's, not ours (the allocation is not read)
 #guard accepts [] mallocPre (mallocPre.replace "        mstore v2 5.i256 i256;\n" "")
+-- a second store at an `add` of an immediate goes too; at an `add` of a variable the root's values reach an `add` the check does
+-- not read, so the root is not write-only, the stores stay, and the dead code check refuses to remove the root they name
+def malloc2Pre (k : String) : String := (mallocPre.replace "evm_malloc 32.i256" "evm_malloc 64.i256").replace
+  "        mstore v2 5.i256 i256;\n"
+  ("        mstore v2 5.i256 i256;\n        v3.i256 = add v2 " ++ k ++ ";\n        mstore v3 6.i256 i256;\n")
+#guard accepts [] (malloc2Pre "32.i256") mallocPost
+#guard rejects "a result of a removed statement is named in the output" [] (malloc2Pre "v0") mallocPost
 
 /-- A store the later load reads (a call between them keeps the load), removed. -/
 def readPre : String := "

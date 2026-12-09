@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.Cae
 import Fe.Sonatina.Stage3.Steps.Group
 import Fe.Sonatina.Stage3.Steps.CleanupX
+import Fe.Sonatina.Stage3.Steps.CleanupCut
 import Fe.Sonatina.Stage3.Steps.BrCanonX
 import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.Hop
@@ -42,10 +43,11 @@ leaves (`adceAs`: `AdceNorm`), else its forwarded object loads and dead stores (
 `Cfg.Hop.checkFunc`, its threaded branches decided by `HopDecide.hopKb`).  The steps of `cfg_cleanup` (the pass's and `sccp`'s),
 of `branch_canonicalize` and of `sccp_prune` have the section pipeline's checker first and an extended one as the fallback,
 entered here only (`cleanupXAs`: `CleanupX`, the trivial phis, the dead phis of forwarding blocks and the branches to one block
-with the merging, in one step; `brCanonXAs`: `BrCanonX`, a condition read off its definitions; `branchPruneXAs`:
-`BranchPruneX`, a `br_table` on an immediate and a branch on the flag of an overflow operation on constants; `sccpModPass`).  The passes with no checker
-anywhere (`promote_object_args`, `loop_unroll_small`, `code_sink`, `bit_scan`, and `merge_index_checks`,
-which the section pipeline accepts only when it changes nothing) have no entry.
+with the merging, in one step, and `CleanupCut`, the same after blocks are cut after calls that never return; `brCanonXAs`:
+`BrCanonX`, a condition read off its definitions; `branchPruneXAs`: `BranchPruneX`, a `br_table` on an immediate and a branch
+on the flag of an overflow operation on constants; `sccpModPass`).  The passes with no checker anywhere (`promote_object_args`,
+`loop_unroll_small`, `code_sink`, `bit_scan`, and `merge_index_checks`, which the section pipeline accepts only when it changes
+nothing) have no entry.
 
 `check_of_unoptimized`: a sidecar whose `ir` and `ir_unoptimized` are the same text (every `-O0` compile) is accepted with a
 record in which no pass changed anything, and no module is compared (`check_of_eq`).
@@ -66,10 +68,12 @@ structure Pass where
 /-- The record of the module optimizer: its passes, in the order the compiler ran them. -/
 abbrev Rec := List Pass
 
-/-- `cfg_cleanup` steps of the module optimizer: `Group.cleanupAs` (`Merge` or `TrivPhi`), else `CleanupX`.  The section
-    pipeline has `Group.cleanupAs` alone. -/
+/-- `cfg_cleanup` steps of the module optimizer: `Group.cleanupAs` (`Merge` or `TrivPhi`), else `CleanupX`, else `CleanupCut`
+    (blocks cut after calls that never return, then `CleanupX`).  The section pipeline has `Group.cleanupAs` alone. -/
 def cleanupXAs (kind : String) : SubCheck :=
-  .orElse kind (cleanupAs kind) (.ofUpdate kind CleanupX.checkUpdate CleanupX.checkUpdate_sound CleanupX.whyUpdate)
+  .orElse kind (cleanupAs kind)
+    (.orElse kind (.ofUpdate kind CleanupX.checkUpdate CleanupX.checkUpdate_sound CleanupX.whyUpdate)
+      (.ofUpdate kind CleanupCut.checkUpdate CleanupCut.checkUpdate_sound CleanupCut.whyUpdate))
 
 /-- `branch_canonicalize` steps of the module optimizer: `Group.brCanonAs` (`BrCanon`'s three shapes), else `BrCanonX`.  The
     section pipeline has `Group.brCanonAs` alone. -/

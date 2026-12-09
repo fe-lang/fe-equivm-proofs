@@ -33,9 +33,6 @@ open Fe.Sonatina.H (HStmt HInst HTerm HEnv HFunc HBlock HModule HSection stepIns
 
 /-! ## The checks -/
 
-/-- The plan table's record of the U function `g`. -/
-def recOf (fns : List FnRec) (g : String) : Option FnRec := fns.find? (·.symbol == g)
-
 /-- The plan table records `g` as the entry function `kind`. -/
 def synthOk (fns : List FnRec) (g : String) (kind : Synthetic) : Bool :=
   match recOf fns g with
@@ -130,13 +127,14 @@ def initPlanOk (P : Program) : Bool :=
     P.contract.init.effects.toList.all fun e => (effectSlot? P e).isSome
 
 /-- The call of the body `func`, from a block of the entry code, against its record: `call g os` with no result, the
-    record of `g` lowers `func` from no argument and `checkFn` accepts it, and `os` carries the effect arguments of
-    `effects`. -/
+    record of `g` lowers `func` from no argument and `checkFns` accepts it with the records its calls reach
+    (`closure`), and `os` carries the effect arguments of `effects`. -/
 def entryCallOk (P : Program) (M : HModule) (fns : List FnRec) (func : FuncId) (effects : Array EntryEffect)
     (g : String) (os : List Fe.Sonatina.Operand) : Bool :=
   match recOf fns g with
   | some r =>
-    decide (r.func? = some func) && r.arity == 0 && effectArgsOk P effects r.params os && checkFn P M r
+    decide (r.func? = some func) && r.arity == 0 && effectArgsOk P effects r.params os &&
+      checkFns P M (closure M fns r)
   | none => false
 
 /-- B2: the init ABI function `abi` for an init plan `initPlanOk` accepts: after `entryStart?`, a block with no phi
@@ -398,10 +396,6 @@ open Fe.Sonatina Fe.Sonatina.H
 
 variable {S : HSection} {I : ExecutionEnv}
 
-theorem recOf_symbol {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g = some r) : r.symbol = g := by
-  have := List.find?_some h
-  simpa using this
-
 theorem effectArgOk_some {P : Program} {effects : Array EntryEffect} {p : ParamRec} {o : Fe.Sonatina.Operand}
     (h : effectArgOk P effects p o = true) :
     ∃ q sp a e, p = ⟨.effect q, .stateRef sp⟩ ∧ o = .imm 256 a ∧ effects.find? (·.provider == q) = some e ∧
@@ -491,7 +485,7 @@ theorem callFunc_emptyBody {P : Program} {f : FuncId} (he : emptyBody P f = true
         refine ⟨by simp [r0, FnRec.arity, hpc], rfl, List.nodup_nil, noFlags_of hdr, ?_, ?_, ?_⟩
         · intro k info hk'; simp [hro] at hk'
         · intro input hm; simp [hin] at hm
-        · intro k p hk'; simp [r0, FnRec.root] at hk'
+        · intro k p hk'; simp [r0] at hk'
       have hA : ArgsRel ({} : W) s r0 #[] effects [] :=
         ⟨by simp [r0, FnRec.arity], rfl, by intro j p x hp; simp [r0] at hp⟩
       have hent := enter_eq (host := host) hfunc hk hE hA
@@ -572,7 +566,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
           simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcall
           obtain ⟨⟨⟨hfid, har⟩, hargs⟩, hchk⟩ := hcall
           have hsym := recOf_symbol hrec
-          have hsim := checkFn_sound hchk S rfl _ hfid regionLen creations I
+          have hsim := checkFn_sound hchk (mem_closure _ fns r) S rfl _ hfid regionLen creations I
           have hargsRel : ∀ {vs : List H.Val}, os.mapM (evalOp env') = some vs →
               ArgsRel ({} : W) s r #[] (effectArgs P P.contract.init.effects) vs := by
             intro vs hvs
@@ -587,7 +581,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
               simp only [stepTerm, List.mapM_nil, Option.pure_def, TRes.ret.injEq] at ht
               subst ht ho
               rw [← hsym] at hc
-              obtain ⟨W', v, s', w', -, hret, -, hrel'⟩ :=
+              obtain ⟨W', v, s', w', -, -, hret, -, hrel'⟩ :=
                 (hsim _ _ _ hc {} s w #[] _ [] (hargsRel hvs) hrel).1 _ _ rfl
               refine ⟨fun vals'' st'' h => ?_, fun out h => (by cases h)⟩
               cases h

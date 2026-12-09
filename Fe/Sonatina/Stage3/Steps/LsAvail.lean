@@ -9,7 +9,7 @@ import Fe.Sonatina.Stage3.Steps.GepFold
 # The availability facts of `load_store`: the addresses (`s3/loops`, tier A)
 
 The address statements (`MemAvail.addrStep`: a `gep` or `obj.proj` with immediate indices, an `obj.index` by an immediate in
-bounds, `bitcast` to a pointer, `ptr_to_int` to `i256`, `int_to_ptr` to a pointer) are a `DefFacts.DefSpec` (`addrSpec`): each gives a value that depends on its base's value alone
+bounds, `bitcast` to a pointer, `ptr_to_int` to `i256`, `int_to_ptr` to a pointer, `add` of an `i256` immediate) are a `DefFacts.DefSpec` (`addrSpec`): each gives a value that depends on its base's value alone
 (`addrVal`), so `DefPoint` carries "an address variable in scope holds what its definition computes from its base".  The roots
 (`alloca`, `evm_malloc`, `obj.alloc`) are not in the spec (their value depends on the state); `RootInv` says what a run keeps of them: a bound
 root is a pointer at offset 0 to a block whose size and cell count are equal (from the allocation, and `State.Ext.dims` after), and
@@ -69,16 +69,18 @@ def RootVar (f : HFunc) (x : Nat) : Prop := ∃ s, defStmt f x = some s ∧ isRo
 
 /-! ## The address statements as a `DefSpec` -/
 
-def _root_.Fe.Sonatina.Cfg.MemAvail.AddrStep.base : AddrStep → Nat
-  | .gep b _ _ => b
-  | .cast _ a _ => a
-
 /-- The value an address statement gives from its base's value. -/
 def addrVal : AddrStep → H.Val → Option H.Val
   | .gep _ _ d, .ptr b o => some (.ptr b ((o + d) % 2 ^ 256))
   | .gep _ _ d, .int _ n => some (.int 256 ((n + d) % 2 ^ 256))
   | .gep .., _ => none
   | .cast op _ ty, v => LsrVal.castV op ty v
+  | .add _ k, .ptr b o => some (.ptr b ((o + k) % 2 ^ 256))
+  | .add _ k, .int bits n => if bits = 256 then some (.int 256 (BinOp.add.eval 256 n k)) else none
+  | .add .., _ => none
+
+theorem add_eval_comm (bits x y : Nat) : BinOp.add.eval bits x y = BinOp.add.eval bits y x := by
+  simp [BinOp.eval, Int.add_comm]
 
 theorem castVal_addr (st : H.State) {op : CastOp} {ty : Ty}
     (h : (op = .bitcast ∧ ∃ t, ty = .ptr t) ∨ (op = .ptrToInt ∧ ty = .int 256) ∨ (op = .intToPtr ∧ ∃ t, ty = .ptr t))
@@ -87,8 +89,8 @@ theorem castVal_addr (st : H.State) {op : CastOp} {ty : Ty}
     simp [H.castVal, LsrVal.castV, Ty.value, Ty.bits, widths, H.State.word, H.Val.word, H.Val.bits]
 
 /-- What an address statement is: one result, and either a `gep`, an `obj.proj` (the `gep` with a leading `0`) or an
-    `obj.index` by an immediate below the array's length, of its base with the immediate indices `is` that add `d` bytes, or a
-    cast that keeps a pointer. -/
+    `obj.index` by an immediate below the array's length, of its base with the immediate indices `is` that add `d` bytes, a
+    cast that keeps a pointer, or an `add` of the base and the `i256` immediate `k`, in either order. -/
 theorem addrStep_spec {structs : List (String × List Ty)} {s : HStmt} {a : AddrStep}
     (h : addrStep structs s = some a) :
     (∃ y ty, s.dsts = [(y, ty)]) ∧
@@ -98,7 +100,9 @@ theorem addrStep_spec {structs : List (String × List Ty)} {s : HStmt} {a : Addr
             (∃ el len w i, τ = .array el len ∧ is = [.imm 256 0, .imm w i] ∧ i < len ∧
               s.inst = .objIndex (.array el len) (.var b) (.imm w i)))) ∨
        (∃ op x ty, s.inst = .base (.cast op (.var x) ty) ∧ a = .cast op x ty ∧
-         ((op = .bitcast ∧ ∃ t, ty = .ptr t) ∨ (op = .ptrToInt ∧ ty = .int 256) ∨ (op = .intToPtr ∧ ∃ t, ty = .ptr t)))) := by
+         ((op = .bitcast ∧ ∃ t, ty = .ptr t) ∨ (op = .ptrToInt ∧ ty = .int 256) ∨ (op = .intToPtr ∧ ∃ t, ty = .ptr t))) ∨
+       (∃ b k, a = .add b k ∧ (s.inst = .base (.bin .add (.var b) (.imm 256 k)) ∨
+         s.inst = .base (.bin .add (.imm 256 k) (.var b))))) := by
   unfold addrStep at h
   split at h
   · next ds i d τ b idxs hd hi =>
@@ -128,28 +132,36 @@ theorem addrStep_spec {structs : List (String × List Ty)} {s : HStmt} {a : Addr
   · next ds i d x t hd hi =>
     simp only [Option.some.injEq] at h
     subst h
-    exact ⟨⟨d.1, d.2, hd⟩, Or.inr ⟨.bitcast, x, .ptr t, hi, rfl, Or.inl ⟨rfl, t, rfl⟩⟩⟩
+    exact ⟨⟨d.1, d.2, hd⟩, Or.inr (Or.inl ⟨.bitcast, x, .ptr t, hi, rfl, Or.inl ⟨rfl, t, rfl⟩⟩)⟩
   · next ds i d x hd hi =>
     simp only [Option.some.injEq] at h
     subst h
-    exact ⟨⟨d.1, d.2, hd⟩, Or.inr ⟨.ptrToInt, x, .int 256, hi, rfl, Or.inr (Or.inl ⟨rfl, rfl⟩)⟩⟩
+    exact ⟨⟨d.1, d.2, hd⟩, Or.inr (Or.inl ⟨.ptrToInt, x, .int 256, hi, rfl, Or.inr (Or.inl ⟨rfl, rfl⟩)⟩)⟩
   · next ds i d x t hd hi =>
     simp only [Option.some.injEq] at h
     subst h
-    exact ⟨⟨d.1, d.2, hd⟩, Or.inr ⟨.intToPtr, x, .ptr t, hi, rfl, Or.inr (Or.inr ⟨rfl, t, rfl⟩)⟩⟩
+    exact ⟨⟨d.1, d.2, hd⟩, Or.inr (Or.inl ⟨.intToPtr, x, .ptr t, hi, rfl, Or.inr (Or.inr ⟨rfl, t, rfl⟩)⟩)⟩
+  · next ds i d b k hd hi =>
+    simp only [Option.some.injEq] at h
+    subst h
+    exact ⟨⟨d.1, d.2, hd⟩, Or.inr (Or.inr ⟨b, k, rfl, .inl hi⟩)⟩
+  · next ds i d k b hd hi =>
+    simp only [Option.some.injEq] at h
+    subst h
+    exact ⟨⟨d.1, d.2, hd⟩, Or.inr (Or.inr ⟨b, k, rfl, .inr hi⟩)⟩
   · cases h
 
 /-- An address statement's base is an operand of its instruction. -/
 theorem addrStep_base_op {structs : List (String × List Ty)} {s : HStmt} {a : AddrStep}
     (h : addrStep structs s = some a) : Operand.var a.base ∈ s.inst.ops := by
   rcases (addrStep_spec h).2 with ⟨b, τ, is, d, rfl, -, hi | ⟨idxs, -, hi⟩ | ⟨el, len, w, i, -, -, -, hi⟩⟩ |
-      ⟨op, x, ty, hi, rfl, -⟩ <;> simp [hi, HInst.ops, Inst.args, AddrStep.base]
+      ⟨op, x, ty, hi, rfl, -⟩ | ⟨b, k, rfl, hi | hi⟩ <;> simp [hi, HInst.ops, Inst.args, AddrStep.base]
 
 /-- An address statement calls nothing. -/
 theorem addrStep_not_call {structs : List (String × List Ty)} {s : HStmt} {a : AddrStep}
     (h : addrStep structs s = some a) (g : String) (as : List Operand) : s.inst ≠ .base (.call g as) := by
   rcases (addrStep_spec h).2 with ⟨b, τ, is, d, -, -, hi | ⟨idxs, -, hi⟩ | ⟨el, len, w, i, -, -, -, hi⟩⟩ |
-      ⟨op, x, ty, hi, -, -⟩ <;> rw [hi] <;> intro hc <;> cases hc
+      ⟨op, x, ty, hi, -, -⟩ | ⟨b, k, -, hi | hi⟩ <;> rw [hi] <;> intro hc <;> cases hc
 
 /-- An immediate index list's operands are immediates. -/
 theorem mapM_immVal_imm : ∀ {idxs : List Operand} {vs : List H.Val}, idxs.mapM immVal = some vs →
@@ -178,7 +190,7 @@ theorem addrStep_ops {structs : List (String × List Ty)} {s : HStmt} {a : AddrS
     (h : addrStep structs s = some a) : ∀ o ∈ s.inst.ops, o = .var a.base ∨ ∃ b k, o = .imm b k := by
   intro o ho
   rcases (addrStep_spec h).2 with ⟨b, τ, is, d, rfl, hg, hi | ⟨idxs, rfl, hi⟩ | ⟨el, len, w, i, rfl, rfl, -, hi⟩⟩ |
-      ⟨op, x, ty, hi, rfl, -⟩
+      ⟨op, x, ty, hi, rfl, -⟩ | ⟨b, k, rfl, hi | hi⟩
   · rw [hi] at ho
     simp only [HInst.ops, List.mem_cons] at ho
     rcases ho with rfl | ho
@@ -197,19 +209,30 @@ theorem addrStep_ops {structs : List (String × List Ty)} {s : HStmt} {a : AddrS
   · rw [hi] at ho
     simp only [HInst.ops, Inst.args, List.mem_singleton] at ho
     exact .inl ho
+  · rw [hi] at ho
+    simp only [HInst.ops, Inst.args, List.mem_cons, List.not_mem_nil, or_false] at ho
+    rcases ho with rfl | rfl
+    · exact .inl rfl
+    · exact .inr ⟨256, k, rfl⟩
+  · rw [hi] at ho
+    simp only [HInst.ops, Inst.args, List.mem_cons, List.not_mem_nil, or_false] at ho
+    rcases ho with rfl | rfl
+    · exact .inr ⟨256, k, rfl⟩
+    · exact .inl rfl
 
 /-- An address statement is no root statement. -/
 theorem addrStep_not_root {structs : List (String × List Ty)} {s : HStmt} {a : AddrStep}
     (h : addrStep structs s = some a) : isRoot s = false := by
   rcases (addrStep_spec h).2 with ⟨b, τ, is, d, -, -, hi | ⟨idxs, -, hi⟩ | ⟨el, len, w, i, -, -, -, hi⟩⟩ |
-      ⟨op, x, ty, hi, -, -⟩ <;> simp [isRoot, hi]
+      ⟨op, x, ty, hi, -, -⟩ | ⟨b, k, -, hi | hi⟩ <;> simp [isRoot, hi]
 
 /-- An address statement allocates nothing. -/
 theorem addrStep_not_alloc {structs : List (String × List Ty)} {s : HStmt} {a : AddrStep}
     (h : addrStep structs s = some a) :
     (∀ ty, s.inst ≠ .base (.alloca ty)) ∧ (∀ ty, s.inst ≠ .objAlloc ty) ∧ ∀ x, s.inst ≠ .base (.malloc x) := by
   rcases (addrStep_spec h).2 with ⟨b, τ, is, d, -, -, hi | ⟨idxs, -, hi⟩ | ⟨el, len, w, i, -, -, -, hi⟩⟩ |
-      ⟨op, x, ty, hi, -, -⟩ <;> refine ⟨fun _ hc => ?_, fun _ hc => ?_, fun _ hc => ?_⟩ <;> rw [hi] at hc <;> cases hc
+      ⟨op, x, ty, hi, -, -⟩ | ⟨b, k, -, hi | hi⟩ <;> refine ⟨fun _ hc => ?_, fun _ hc => ?_, fun _ hc => ?_⟩ <;> rw [hi] at hc <;>
+      cases hc
 
 /-- Immediate indices evaluate to their integers, whatever the environment. -/
 theorem mapM_imm (e : HEnv) : ∀ {idxs : List Operand} {vs : List H.Val},
@@ -263,7 +286,7 @@ theorem stepInst_addr_val {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Stat
     (∀ w, (e[a.base]?).bind (addrVal a) = some w → H.stepInst c I e st s.inst = .ok [w] st) ∧
       ((e[a.base]?).bind (addrVal a) = none → ∃ why, H.stepInst c I e st s.inst = .stuck why) := by
   rcases (addrStep_spec ha).2 with ⟨b, τ, is, d, rfl, hg, hi | ⟨idxs, rfl, hi⟩ | ⟨el, len, w₀, i, rfl, rfl, hlt, hi⟩⟩ |
-      ⟨op, x, ty, hi, rfl, hop⟩
+      ⟨op, x, ty, hi, rfl, hop⟩ | ⟨b, k, rfl, hi⟩
   · obtain ⟨vs, hmap, hall, hoff⟩ := gepImm_offset e st hg
     rw [hi]
     cases hb : e[b]? with
@@ -371,6 +394,38 @@ theorem stepInst_addr_val {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Stat
           rw [← hc] at hw
           simp [H.stepInst, H.evalOp, hx, H.Val.isScalar, hw], fun hn => by
           simp [AddrStep.base, hx, addrVal, LsrVal.castV] at hn⟩
+  · have hgen : BinOp.add.generic = false := rfl
+    cases hb : e[b]? with
+    | none =>
+      exact ⟨fun w hw => by simp [AddrStep.base, hb] at hw, fun _ => by
+        rcases hi with hi | hi <;> simp [hi, H.stepInst, H.evalOp, hb, H.Val.isScalar]⟩
+    | some v =>
+      cases v with
+      | ptr blk o =>
+        exact ⟨fun w hw => by
+          simp only [AddrStep.base, hb, Option.bind_some, addrVal, Option.some.injEq] at hw
+          subst hw
+          rcases hi with hi | hi <;>
+            simp [hi, H.stepInst, H.evalOp, hb, H.Val.isScalar, H.binVal, H.ptrBin, H.Val.bits, hgen], fun hn => by
+          simp [AddrStep.base, hb, addrVal] at hn⟩
+      | int bits n =>
+        by_cases hbits : bits = 256
+        · subst hbits
+          exact ⟨fun w hw => by
+            simp only [AddrStep.base, hb, Option.bind_some, addrVal, ite_true, Option.some.injEq] at hw
+            subst hw
+            rcases hi with hi | hi <;>
+              simp [hi, H.stepInst, H.evalOp, hb, H.Val.isScalar, H.binVal, H.Val.bits, hgen, add_eval_comm 256 k n],
+            fun hn => by simp [AddrStep.base, hb, addrVal] at hn⟩
+        · exact ⟨fun w hw => by simp [AddrStep.base, hb, addrVal, hbits] at hw, fun _ => by
+            rcases hi with hi | hi <;> simp [hi, H.stepInst, H.evalOp, hb, H.Val.isScalar, H.binVal, H.Val.bits, hgen, hbits,
+              Ne.symm hbits]⟩
+      | agg _ =>
+        exact ⟨fun w hw => by simp [AddrStep.base, hb, addrVal] at hw, fun _ => by
+          rcases hi with hi | hi <;> simp [hi, H.stepInst, H.evalOp, hb, H.Val.isScalar]⟩
+      | cref _ _ _ =>
+        exact ⟨fun w hw => by simp [AddrStep.base, hb, addrVal] at hw, fun _ => by
+          rcases hi with hi | hi <;> simp [hi, H.stepInst, H.evalOp, hb, H.Val.isScalar]⟩
 
 /-- A statement of the address analysis that gives values gives what its definition computes from its base. -/
 theorem stepInst_addr {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {a : AddrStep}
@@ -645,5 +700,18 @@ theorem norm_sound {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk
           simp only [addrSpec, ha, AddrStep.base, hb', addrVal, Option.bind_some, LsrVal.castV] at hval
           obtain rfl := Option.some.inj hval
           exact hxw
+        | add b' k =>
+          simp only [ha] at h
+          cases hn : MemAvail.norm c.structs f n (.var b') with
+          | none => simp [hn] at h
+          | some p =>
+            obtain ⟨r₀, k₀⟩ := p
+            simp only [hn, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            obtain ⟨blk', m, hrv, hr₀, hb', hdr, hdm⟩ := ih b' r₀ k₀ hn (hbase b' hop)
+            refine ⟨blk', m, hrv, hr₀, ?_, hdr, hdm⟩
+            simp only [addrSpec, ha, AddrStep.base, hb', addrVal, Option.bind_some] at hval
+            obtain rfl := Option.some.inj hval
+            rw [hxw, Nat.mod_add_mod]
 
 end Fe.Sonatina.Stage3.Place.LsAvail

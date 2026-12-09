@@ -44,7 +44,7 @@ def dropDefs (L : List (Nat × Operand)) (f : HFunc) : HFunc :=
 def deriveStep (structs : List (String × List Ty)) (f : HFunc) (D : List Nat) : List Nat :=
   f.blocks.foldl (fun D b => b.body.foldl (fun D s =>
     match s.dsts, addrStep structs s with
-    | [(y, _)], some (.gep a _ _) | [(y, _)], some (.cast _ a _) => if D.contains a && !D.contains y then y :: D else D
+    | [(y, _)], some a => if D.contains a.base && !D.contains y then y :: D else D
     | _, _ => D) D) D
 
 /-- The values derived from the root `r` by the address statements (a few rounds: the nesting of the derivations). -/
@@ -60,7 +60,7 @@ def inD (D : List Nat) : Operand → Bool
     address of an `mstore` or `obj.store`. -/
 def stmtUseOk (structs : List (String × List Ty)) (D : List Nat) (s : HStmt) : Bool :=
   match addrStep structs s with
-  | some (.gep a _ _) | some (.cast _ a _) => !D.contains a || s.dsts.all fun d => D.contains d.1
+  | some a => !D.contains a.base || s.dsts.all fun d => D.contains d.1
   | none =>
     match s.inst with
     | .base (.mstore _ v _) | .objStore _ _ v => !inD D v

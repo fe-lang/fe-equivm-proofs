@@ -1,6 +1,7 @@
 import Fe.Sonatina.Link2.Plan
 import Fe.Sonatina.Link2.Statement
 import Fe.Sem.Lemmas.Tactic
+import Fe.Sem.Theory.Codec
 
 /-!
 # Link 2's simulation relation (`s4/link2/POC-PLAN.md` §3.1, tip T2)
@@ -11,9 +12,9 @@ bodies of FeScalarStore and FeConstant, as functions) needs, and the spec-side v
 - `ValRel W s c x h`: the spec value `x` against what U holds for it (`h`, `none` when U holds nothing), under the
   class `c`.  The ghost world `W` and the cells `s` are read by the memory classes only (T5).
 - `WorldRel w st`: the spec's world against H's state, the same but for memory, which H keeps in its blocks.
-- `FrameRel W s P r fr env`: a spec frame at a statement boundary against the H environment there: no work, no call
-  pending, nothing borrowed or open; each value the frame has defined related, under its N type's class, to where the
-  plan `r` says U holds it; each root the frame has located related to where U holds it.
+- `CellsKeep n s s'`: the cells below `n` the same in `s'`, none removed; `ValRel.mono`: a related value stays related
+  in a larger ghost world and in cells that keep the old ones.  (A frame against an H environment, `Inv`, is
+  `Link2/Inv.lean`'s.)
 - `StRel W s w st`: the worlds related, and H's heap requests within the ghost world's allocations.
 
 The spec side of a simulation is a finite sequence of machine steps (`Steps`), from the frame `enter` makes: to a frame
@@ -41,6 +42,9 @@ instance : LE W := ⟨fun a b => (∀ x ∈ a.objs, x ∈ b.objs) ∧ (∀ x ∈
 
 theorem W.le_refl (a : W) : a ≤ a := ⟨fun _ h => h, fun _ h => h, rfl⟩
 
+theorem W.le_trans {a b c : W} (h₁ : a ≤ b) (h₂ : b ≤ c) : a ≤ c :=
+  ⟨fun x h => h₂.1 x (h₁.1 x h), fun x h => h₂.2.1 x (h₁.2.1 x h), h₂.2.2.trans h₁.2.2⟩
+
 /-- The heap requests the ghost world's allocations account for: each length rounded up to whole words. -/
 def W.alignedSum (a : W) : Nat := (a.heap.map fun (_, len, _) => Fe.Sonatina.H.align32 len).sum
 
@@ -50,7 +54,8 @@ mutual
 
 /-- A spec value `x` against what U holds for it, under class `c` (`h` is `none` when U holds nothing), in the cells
     `s`:
-    - an integer of `bits` bits is held as its bit pattern at `i{bits}`, a `bool` as `0` or `1` at `i1`;
+    - an integer of `bits` bits, a value of its type (it fits; no integer type of one bit), is held as its bit pattern
+      at `i{bits}`, a `bool` as `0` or `1` at `i1`;
     - an erased value is held as nothing;
     - a whole-slot place in state space `sp` (a reference to slot `a`, in no lane) is held as the word `a` at `i256`;
     - a struct or tuple is held as an aggregate of as many fields, each field related under its class;
@@ -58,7 +63,8 @@ mutual
     - a fixed string, the word of its bytes, is held as that word at `i256`;
     - a reference to a zero-sized place is held as an object reference. -/
 def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.Val → Prop
-  | .word bits signed, .int n, some (.int b x) => b = bits ∧ x = (IntTy.mk bits signed).pattern n
+  | .word bits signed, .int n, some (.int b x) =>
+    b = bits ∧ x = (IntTy.mk bits signed).pattern n ∧ bits ≠ 1 ∧ (IntTy.mk bits signed).fits n = true
   | .word bits _, .bool c, some (.int b x) => bits = 1 ∧ b = 1 ∧ x = if c then 1 else 0
   | .erased, _, none => True
   | .stateRef sp, .ref (.host sp' a lane), some (.int b a') => sp' = sp ∧ lane = none ∧ b = 256 ∧ a' = a
@@ -76,6 +82,91 @@ def FieldsRel (W : W) (s : InterpState) : Fields → List Value → List Fe.Sona
   | _, _, _ => False
 
 end
+
+/-- The cells below `n` are the same in `s'` as in `s`, and `s'` has at least as many: what a run that writes only the
+    cells from `n` on keeps (`newCell` only adds cells; nothing frees one). -/
+def CellsKeep (n : Nat) (s s' : InterpState) : Prop :=
+  s.cells.size ≤ s'.cells.size ∧ ∀ id, id < n → s'.cells[id]? = s.cells[id]?
+
+theorem CellsKeep.refl (n : Nat) (s : InterpState) : CellsKeep n s s := ⟨Nat.le_refl _, fun _ _ => rfl⟩
+
+theorem CellsKeep.trans {n : Nat} {s s₁ s₂ : InterpState} (h₁ : CellsKeep n s s₁) (h₂ : CellsKeep n s₁ s₂) :
+    CellsKeep n s s₂ :=
+  ⟨Nat.le_trans h₁.1 h₂.1, fun id h => (h₂.2 id h).trans (h₁.2 id h)⟩
+
+theorem CellsKeep.mono {n m : Nat} {s s' : InterpState} (h : CellsKeep n s s') (hm : m ≤ n) : CellsKeep m s s' :=
+  ⟨h.1, fun id hid => h.2 id (Nat.lt_of_lt_of_le hid hm)⟩
+
+/-- A related value stays related in a larger ghost world and in cells that keep the old ones. -/
+theorem ValRel.mono {G G' : W} {s s' : InterpState} (_hW : G ≤ G') (hk : CellsKeep s.cells.size s s')
+    (c : Class) : ∀ {x : Value} {h : Option Fe.Sonatina.H.Val}, ValRel G s c x h → ValRel G' s' c x h := by
+  intro x h
+  refine Class.rec
+    (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G' s' c x h)
+    (motive_2 := fun cs => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs →
+      FieldsRel G' s' cs xs hs)
+    ?word ?erased ?stateRef ?agg ?snap ?str ?zeroRef ?nil ?cons c x h
+  case agg =>
+    intro cs ih x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | agg xs => cases v with
+        | agg hs => exact ih _ _ hr
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case snap =>
+    intro c ih x h hr
+    cases x with
+    | ref r => cases r with
+      | cell id path =>
+        obtain ⟨y, v, hy, hv, hr'⟩ := hr
+        obtain ⟨hid, -⟩ := Array.getElem?_eq_some_iff.mp hy
+        exact ⟨y, v, by rw [hk.2 id hid]; exact hy, hv, ih _ _ hr'⟩
+      | _ => cases h with
+        | none => exact hr
+        | some v => cases v <;> exact hr
+    | _ => cases h with
+      | none => exact hr
+      | some v => cases v <;> exact hr
+  case nil =>
+    intro xs hs hr
+    cases xs <;> cases hs <;> exact hr
+  case cons =>
+    intro c cs ih₁ ih₂ xs hs hr
+    cases xs <;> cases hs
+    case cons.cons => exact ⟨ih₁ _ _ hr.1, ih₂ _ _ hr.2⟩
+    all_goals exact hr
+  all_goals
+    intros
+    rename_i x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | _ => cases v <;> exact hr
+
+/-- The spec value of class `.word bits sg` that U holds as the word `x` at `i{bits}`: a `bool` at one bit, else the
+    integer of the type whose bit pattern `x` is. -/
+def wordValue (bits : Nat) (sg : Bool) (x : Nat) : Value :=
+  if bits = 1 then .bool (x == 1) else .int ((IntTy.mk bits sg).ofPattern x)
+
+/-- A word U holds is the one spec value of its class with that bit pattern (`wordValue`). -/
+theorem valRel_word_eq {W : W} {s : InterpState} {bits : Nat} {sg : Bool} {y : Value} {b x : Nat} (hb : 0 < bits)
+    (h : ValRel W s (.word bits sg) y (some (.int b x))) : b = bits ∧ y = wordValue bits sg x := by
+  cases y with
+  | int n =>
+    obtain ⟨rfl, rfl, h1, hf⟩ := h
+    exact ⟨rfl, by simp [wordValue, h1, IntTy.ofPattern_pattern _ hb _ hf]⟩
+  | bool c =>
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    exact ⟨rfl, by cases c <;> simp [wordValue]⟩
+  | _ => simp [ValRel] at h
 
 /-- Two worlds agree but for memory. -/
 def WorldEq (w h : World) : Prop :=
@@ -177,20 +268,6 @@ theorem classOf_capTy {P : Program} {ty : TypeId} {c : Class} (h : classOf P ty 
 /-- The class of the value `v` of the body `b`, from its N type. -/
 def valClass (P : Program) (b : Body) (v : ValueId) : Option Class :=
   b.values[v]?.bind fun info => classOf P info.ty
-
-/-- A root's location against U: a `param k` root, of state space `sp`, is a whole-slot place there held by the U
-    parameter value `vk` as its slot word. -/
-def RootRel (W : W) (s : InterpState) (sp : AddressSpace) : RootSrc → Ref → Fe.Sonatina.H.HEnv → Prop
-  | .param k, ref, env => ValRel W s (.stateRef sp) (.ref ref) env[k]?
-  | _, _, _ => False
-
-/-- A spec frame at a statement boundary against the H environment at the start of that statement's U range. -/
-def FrameRel (W : W) (s : InterpState) (P : Program) (r : FnRec) (fr : Frame) (env : Fe.Sonatina.H.HEnv) : Prop :=
-  fr.work = [] ∧ fr.pending = none ∧ fr.borrows = #[] ∧ fr.sessions = #[] ∧
-  (∀ v x, fr.env[v]? = some (some x) →
-    ∃ c, valClass P fr.body v = some c ∧ ValRel W s c x ((r.val v).bind (Fe.Sonatina.H.evalOp env))) ∧
-  (∀ k ref, fr.roots[k]? = some (some ref) →
-    ∃ info src, fr.body.roots[k]? = some info ∧ r.root k = some src ∧ RootRel W s info.space src ref env)
 
 /-- The spec state against H's: the worlds related; H's heap requests within the ghost world's allocations.  The cell and
     memory relations are T5's. -/

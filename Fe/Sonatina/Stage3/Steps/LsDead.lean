@@ -26,7 +26,7 @@ def storeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s :
 def rootsOk (structs : List (String × List Ty)) (f : HFunc) (D : List Nat) : Bool :=
   D.all fun y => match defStmt f y with
     | some s => isRoot s || (match addrStep structs s with
-        | some (.gep a _ _) | some (.cast _ a _) => D.contains a
+        | some a => D.contains a.base
         | none => false)
     | none => false
 

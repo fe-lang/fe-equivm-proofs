@@ -537,7 +537,7 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
       obtain ⟨⟨⟨hfid, har⟩, hargs⟩, hchk⟩ := hok
       have hsym := recOf_symbol hrec
-      have hsim := checkFn_sound hchk S rfl _ hfid regionLen creations I
+      have hsim := checkFn_sound hchk (mem_closure _ fns r) S rfl _ hfid regionLen creations I
       have hrel₁ : StRel ({} : W) s₁ wW st := hrel
       have hargsRel : ∀ {vs : List H.Val}, os.mapM (evalOp env') = some vs →
           ArgsRel ({} : W) s₁ r #[] (effectArgs P arm.effects) vs := by
@@ -554,7 +554,7 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
           rw [stepTerm_return00] at ht
           cases ht
           rw [← hsym] at hc
-          obtain ⟨W', v, s', w', -, hret, -, hrel'⟩ :=
+          obtain ⟨W', v, s', w', -, -, hret, -, hrel'⟩ :=
             (hsim _ _ _ hc {} s₁ wW #[] _ [] (hargsRel hvs) hrel₁).1 _ _ rfl
           refine ⟨_, ho, _, ?_, ⟨_, rfl, .stop hrel'.1⟩⟩
           rw [exec_bind_ok (callFunc_returnsTo hret), exec_liftHost]
