@@ -54,6 +54,7 @@ def normM (structs : List (String Ã— List Ty)) (D : Steps.NatMap HStmt) : Nat â†
       else match addrStep structs s with
         | some (.gep b _ d) => (normM structs D n (.var b)).map fun (r, k) => (r, k + d)
         | some (.cast _ a _) => normM structs D n (.var a)
+        | some (.add b k) => (normM structs D n (.var b)).map fun (r, o) => (r, o + k)
         | none => none
 
 /-- `MemAvail.access` with `normM`. -/
