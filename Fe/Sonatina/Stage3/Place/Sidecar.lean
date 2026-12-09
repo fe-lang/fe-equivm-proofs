@@ -95,6 +95,43 @@ def _root_.Fe.Sonatina.Sidecar.placeCheck (s : Sidecar) (h : H.Object) (rr ri : 
   (placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri) &&
     (spillLinkSec s h.runtime "runtime" rr && spillLinkSec s h.init "init" ri && s.embedsGlobals h)
 
+/-- The link between an explicit witness spill plan `plan` for section `name` and its placement
+    record `rec` against `hs`: an empty plan needs no link; otherwise `fpClosed` and `spillPlanOk`
+    check `plan` directly without running `Sidecar.plans` (`walkBlock`) inside the kernel. -/
+def spillLinkSecWith (plan : SpillPlan) (s : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool :=
+  plan.isEmpty ||
+    (fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) &&
+      spillPlanOk plan (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec))
+
+/-- Slice 1's check with an explicit witness spill plan `plan` (skips `Sidecar.plans` in kernel). -/
+def _root_.Fe.Sonatina.Sidecar.placeCheckWith (plan : String → SpillPlan) (s : Sidecar)
+    (h : H.Object) (rr ri : Record) : Bool :=
+  (placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri) &&
+    (spillLinkSecWith (plan "runtime") s h.runtime "runtime" rr &&
+      spillLinkSecWith (plan "init") s h.init "init" ri && s.embedsGlobals h)
+
+theorem spillLinkSec_implies_with {s : Sidecar} {hs : HSection} {name : String} {rec : Record}
+    (h : spillLinkSec s hs name rec = true) : spillLinkSecWith (s.spillPlan name) s hs name rec = true := by
+  unfold spillLinkSec at h
+  unfold spillLinkSecWith
+  rcases Bool.or_eq_true_iff.mp h with hns | hok
+  · rw [spillPlan_eq_nil_of_sec hns]; rfl
+  · rw [Sidecar.plans_lookup] at hok
+    exact Bool.or_eq_true_iff.mpr (.inr hok)
+
+theorem _root_.Fe.Sonatina.Sidecar.placeCheck_implies_with {s : Sidecar} {h : H.Object}
+    {rr ri : Record} (hp : s.placeCheck h rr ri = true) :
+    s.placeCheckWith s.spillPlan h rr ri = true := by
+  simp only [Sidecar.placeCheck, Sidecar.placeCheckWith, Bool.and_eq_true] at hp ⊢
+  exact ⟨hp.1, ⟨spillLinkSec_implies_with hp.2.1.1, spillLinkSec_implies_with hp.2.1.2⟩, hp.2.2⟩
+
+/-- `placeCheckWith` has `embedsGlobals`. -/
+theorem _root_.Fe.Sonatina.Sidecar.embedsGlobals_of_placeCheckWith {plan : String → SpillPlan}
+    {s : Sidecar} {h : H.Object} {rr ri : Record} (hp : s.placeCheckWith plan h rr ri = true) :
+    s.embedsGlobals h = true := by
+  simp only [Sidecar.placeCheckWith, Bool.and_eq_true] at hp
+  exact hp.2.2
+
 /-- A sidecar whose sections have no memory spills passes `placeCheck` when both pass S14 and the
     bytes embed the globals. -/
 theorem _root_.Fe.Sonatina.Sidecar.placeCheck_intro {s : Sidecar} {h : H.Object} {rr ri : Record}
@@ -136,14 +173,14 @@ theorem placeSec_run {t : Sidecar} {hs : HSection} {name : String} {rec : Record
             Sidecar.moduleAt, hl, Option.map_some, Option.bind_some]
           rfl
 
-/-- The lowered model of a sidecar `placeCheck` accepts implements the handover object under H,
+/-- The lowered model of a sidecar `placeCheckWith` accepts implements the handover object under H,
     given S14 for one section. -/
-theorem place_sidecar_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Object} {rr ri : Record}
-    (hp : s.placeCheck h rr ri = true) :
+theorem place_sidecar_sound_with_of (hL : PlaceLowerSound) {plan : String → SpillPlan}
+    {s : Sidecar} {h : H.Object} {rr ri : Record} (hp : s.placeCheckWith plan h rr ri = true) :
     ImplementsH h (s.asLowered.model .machine) CalldataFits ∧
       ImplementsDeployH h (s.asLowered.model .machine) (s.code "init") .empty (fun _ => True)
         CalldataFits := by
-  simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp
+  simp only [Sidecar.placeCheckWith, Bool.and_eq_true] at hp
   obtain ⟨lr, er, sr, nr, hcr, hsr, hnr, hrun⟩ := placeSec_run hp.1.1
   obtain ⟨li, ei, si, ni, hci, hsi, hni, hini⟩ := placeSec_run hp.1.2
   have hfits : ∀ I : ExecutionEnv, CalldataFits I → I.calldata.size < 2 ^ 256 := fun I hI =>
@@ -159,6 +196,15 @@ theorem place_sidecar_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Objec
     · rw [← hm] at h1
       exact absurd h1 (Fe.Sonatina.Check.runSectionWith_not_ok s.asLowered "init" .machine
         (fun m => (m, .none)) I _ v w')
+
+/-- The lowered model of a sidecar `placeCheck` accepts implements the handover object under H,
+    given S14 for one section. -/
+theorem place_sidecar_sound_of (hL : PlaceLowerSound) {s : Sidecar} {h : H.Object} {rr ri : Record}
+    (hp : s.placeCheck h rr ri = true) :
+    ImplementsH h (s.asLowered.model .machine) CalldataFits ∧
+      ImplementsDeployH h (s.asLowered.model .machine) (s.code "init") .empty (fun _ => True)
+        CalldataFits :=
+  place_sidecar_sound_with_of hL (Sidecar.placeCheck_implies_with hp)
 
 /-- The lowered model of a sidecar `placeCheck` accepts implements the handover object under H
     (PLAN §0). -/
