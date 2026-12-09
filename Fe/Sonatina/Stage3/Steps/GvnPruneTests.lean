@@ -21,6 +21,10 @@ output that changes a statement; an input that is not strict SSA.
 
 GV-AGG: accepted, a condition pinned through a duplicate `extract_value` (`L₂` over `Gvn.pureCls`), a value compared with itself through
 two equal extracts; refused, an extract at another index (pinned and compared with itself), the other polarity.
+
+Both sides through `L₂`, nested entries: accepted, a pinned `i1` that reads the later of two equal extracts, a pinned `i1` of the
+condition's instruction read through a rule's entry, `sub` of two equal extracts (an entry resting on another), an extract of an extract
+against a rule; refused, the same at another index (an entry that rests on nothing does not hold).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.GvnPrune.Tests
@@ -320,5 +324,98 @@ def aggSelfOut (k : String) : String := fnA ["block0:
     v6.i256 = extract_value v9 1.i256;
     v3.i1 = lt v0 v6;
     jump block3;", b3])
+
+/-! ## Both sides read through `L₂`, and nested entries
+
+The pinned `i1` is read through `L₂` as the condition is (`decPin`): `lt v0 v6` with `v6` the later duplicate of `v5` is `lt v0 v5`.  An
+entry rests on the entries after it (`l2Ok`): `v7 = sub v6 52` is `v5 = sub v4 52` through `v6 ↦ v4`. -/
+
+/-- The pinned `lt v0 v6` reads `v6`, a later `extract_value` than the decided `lt v0 v5`'s `v5`. -/
+def twoIn (k : String) : String := fnA ["block0:
+    v5.i256 = extract_value v9 1.i256;
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v1.i1 = lt v0 v6;
+    br v1 block1 block2;", b1, "block2:
+    v3.i1 = lt v0 v5;
+    br v3 block3 block4;", b3, b4]
+def twoOut (k : String) : String := fnA ["block0:
+    v5.i256 = extract_value v9 1.i256;
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v1.i1 = lt v0 v6;
+    br v1 block1 block2;", b1, "block2:
+    v3.i1 = lt v0 v5;
+    jump block4;", b4]
+#guard blocks (twoIn "1") == some [0, 1, 2, 3, 4]
+#guard accepts (twoIn "1") (twoOut "1")
+-- another index: `v6` is another value
+#guard rejects "no `i1` of its instruction is pinned" (twoIn "0") (twoOut "0")
+
+/-- The pinned and the decided condition are one instruction `gt v0 v2`, with `v2 = sub (add v5 32) 32` a rule's `v5`: read through
+    the rule's entry `v2 ↦ v5`, both are `gt v0 v5`. -/
+def ruleBothIn : String := fnA ["block0:
+    v5.i256 = extract_value v9 0.i256;
+    v6.i256 = add v5 32.i256;
+    v2.i256 = sub v6 32.i256;
+    v1.i1 = gt v0 v2;
+    br v1 block1 block2;", b1, "block2:
+    v3.i1 = gt v0 v2;
+    br v3 block3 block4;", b3, b4]
+def ruleBothOut : String := fnA ["block0:
+    v5.i256 = extract_value v9 0.i256;
+    v6.i256 = add v5 32.i256;
+    v2.i256 = sub v6 32.i256;
+    v1.i1 = gt v0 v2;
+    br v1 block1 block2;", b1, "block2:
+    v3.i1 = gt v0 v2;
+    jump block4;", b4]
+#guard accepts ruleBothIn ruleBothOut
+
+/-- `gt v5 v7` with `v5 = sub v4 52`, `v7 = sub v6 52` and `v6` a duplicate of `v4` (at index `k`): `v7 ↦ v5` rests on `v6 ↦ v4`. -/
+def nestIn (k : String) : String := fnA ["block0:
+    v4.i256 = extract_value v9 0.i256;
+    v5.i256 = sub v4 52.i256;
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v7.i256 = sub v6 52.i256;
+    v1.i1 = gt v5 v7;
+    br v1 block1 block2;", "block1:\n    return 1.i256;", "block2:\n    return v0;"]
+def nestOut (k : String) : String := fnA ["block0:
+    v4.i256 = extract_value v9 0.i256;
+    v5.i256 = sub v4 52.i256;
+    v6.i256 = extract_value v9 " ++ k ++ ".i256;
+    v7.i256 = sub v6 52.i256;
+    v1.i1 = gt v5 v7;
+    jump block2;", "block2:\n    return v0;"]
+#guard accepts (nestIn "0") (nestOut "0")
+-- the entries do not rest on each other when `v6` is another value
+#guard rejects "not a value compared with itself" (nestIn "1") (nestOut "1")
+-- an entry that rests on nothing is no entry: `v7 ↦ v5` alone does not hold
+#guard match read (nestIn "0") with
+  | .ok f => l2Ok f [(7, .var 5), (6, .var 4)] && !l2Ok f [(7, .var 5)] && !l2Ok f [(6, .var 4), (7, .var 5)]
+  | .error _ => false
+
+/-- An `extract_value` of an `extract_value` against a rule: `gt v10 v7`, `v7 = sub (add 64 v5) 64` is `v5 = extract_value v4 1`,
+    and `v10 = extract_value v8 1` is `v5` through `v8 ↦ v4` (`v8` a duplicate of `v4`). -/
+def fnN (bs : List String) : String :=
+  "\nfunc private %f(v0.i256, v9.[[i256; 2]; 2]) -> i256 {\n" ++ "\n\n".intercalate bs ++ "\n}\n"
+def deepNestIn (k : String) : String := fnN ["block0:
+    v4.[i256; 2] = extract_value v9 0.i256;
+    v5.i256 = extract_value v4 1.i256;
+    v6.i256 = add 64.i256 v5;
+    v7.i256 = sub v6 64.i256;
+    v8.[i256; 2] = extract_value v9 " ++ k ++ ".i256;
+    v10.i256 = extract_value v8 1.i256;
+    v1.i1 = gt v10 v7;
+    br v1 block1 block2;", "block1:\n    return 1.i256;", "block2:\n    return v0;"]
+def deepNestOut (k : String) : String := fnN ["block0:
+    v4.[i256; 2] = extract_value v9 0.i256;
+    v5.i256 = extract_value v4 1.i256;
+    v6.i256 = add 64.i256 v5;
+    v7.i256 = sub v6 64.i256;
+    v8.[i256; 2] = extract_value v9 " ++ k ++ ".i256;
+    v10.i256 = extract_value v8 1.i256;
+    v1.i1 = gt v10 v7;
+    jump block2;", "block2:\n    return v0;"]
+#guard accepts (deepNestIn "0") (deepNestOut "0")
+#guard rejects "not a value compared with itself" (deepNestIn "1") (deepNestOut "1")
 
 end Fe.Sonatina.Stage3.Place.GvnPrune.Tests
