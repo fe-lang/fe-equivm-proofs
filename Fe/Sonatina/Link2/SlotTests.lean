@@ -1,0 +1,172 @@
+import Fe.Sonatina.Link2.FoldTests
+
+/-!
+# Local slots against hazards (tip T4c, slots 1)
+
+C8 (`slotOk`, `Link2/Slots.lean`) and the entry of a body whose local slots U holds in SSA values (`entryOk`,
+`Link2/Entry.lean`), on Reader's program (corpus v23-l2 `top265-O0/const_trait_provider_contract`, `RecordTests.lean`'s
+fixtures): `decode_runtime_args<Evm, Sol, Runtime>` (`decode_runtime_args__gfd19`), whose root 0 is the local slot
+`input`, a `CallData` (one `u256`), that U promotes to SSA values.  Its statement 3 is `store (root 0) ← 3`, 3 the
+decoded `CallData` U holds in `v1`; statements 6 and 11 are `define 6 = makeView (root 0)` and `define 11 = makeView
+(root 0)`, each held in `v1`.  The checker refuses the plan at its statement 0, a view of the `Evm` (C9).
+
+- Accepted: the entry; the store, from a state where 3 is defined; a view and a load of the slot after it, of the
+  slot's class (the checker state's, not the N type's); a store that drops the views (classes that read a cell) the
+  state had, every entry of a value whose latest class reads a cell.
+- Refused, each a change to one thing the check reads.  A store: a path into the slot; a root the plan does not hold in
+  SSA values, or one that is no local slot; a place that is no root; a source not yet defined, held nowhere, or of a
+  class that reads a cell (also when an earlier entry of it is of one that reads none); a U instruction carrying it.  A
+  view or a load: a slot not yet stored; a path; a root the plan does not hold in SSA values; a value held elsewhere,
+  or not of the body; a U instruction carrying it.  The entry: a local slot the plan holds nowhere, marks erased, or
+  holds in an object.
+- Block bases (`SlotAbs.le`, a base against an exit state): accepted, no slot, the same entries, fewer; refused, a slot
+  of another U operand, of another class, a root the exit state does not name.  `SlotAbs.meet` keeps the entries two
+  states have alike.
+-/
+
+namespace Fe.Link2.Reader
+
+open Fe.IR Fe.Sem Fe.Sonatina Fe.Sonatina.H
+
+/-- `decode_runtime_args<Evm, Sol, Runtime>`'s plan. -/
+def draRec : FnRec := records.«decode_runtime_args__gfd19»
+
+/-- Its body. -/
+def draBody : Body := bodyOf P (draRec.func?.getD 0)
+
+/-- Its U function's parameters. -/
+def draParams : List (Nat × Fe.Sonatina.Ty) := ((irU.module.func? draRec.symbol).map (·.params)).getD []
+
+/-- The class of a `CallData`: one `u256`. -/
+def callData : Class := .agg (.cons (.word 256 false) .nil)
+
+/-- The slot state after the store: root 0 holds `v1`, a `CallData`. -/
+def stored : SlotAbs := ⟨[(0, .var 1, callData)]⟩
+
+/-- A slot statement of `draBody`, from the state `a`, carried by the U instructions `is`. -/
+def slot (a : Abs) (st : Statement) (is : List HStmt := []) (r : FnRec := draRec) (b : Body := draBody) :
+    Option Abs :=
+  slotOk P b r a st is
+
+/-- `store (root 0) path ← v`. -/
+def storeRoot (v : ValueId) (path : Path := #[]) : Statement := ⟨v, .store ⟨.root 0, path, 15⟩ ⟨v, .move⟩⟩
+
+/-- `define v = makeView (root 0) path`. -/
+def viewRoot (v : ValueId) (path : Path := #[]) : Statement := ⟨v, .define v (.makeView ⟨.root 0, path, 15⟩ .read)⟩
+
+/-- `define v = load (root 0)`. -/
+def loadRoot (v : ValueId) : Statement := ⟨v, .define v (.load ⟨.root 0, #[], 15⟩ .copy)⟩
+
+/-- A U instruction. -/
+def anInst : HStmt := ⟨[(1, .struct "layout_1")], .base (.call "input" [])⟩
+
+/-! ## Accepted -/
+
+-- the fixture's statements are the ones named
+#guard stmtAt draBody 3 == storeRoot 3
+#guard stmtAt draBody 6 == viewRoot 6
+#guard stmtAt draBody 11 == viewRoot 11
+
+-- the entry: the local slot `input`, which the plan holds in SSA values
+#guard entryOk P draBody draRec draParams
+
+-- the store: the slot holds `v1`, a `CallData`
+#guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3) = some ⟨[(3, callData)], [1], stored⟩
+
+-- a view of the slot: a snapshot of a `CallData`, held in `v1`
+#guard slot ⟨[(3, callData)], [1], stored⟩ (viewRoot 6) = some ⟨[(6, .snap callData), (3, callData)], [1], stored⟩
+#guard slot ⟨[(6, .snap callData), (3, callData)], [1], stored⟩ (viewRoot 11) =
+  some ⟨[(11, .snap callData), (6, .snap callData), (3, callData)], [1], stored⟩
+
+-- a load of the slot into 2 (a `CallData` the plan holds in `v1`)
+#guard slot ⟨[(3, callData)], [1], stored⟩ (loadRoot 2) = some ⟨[(2, callData), (3, callData)], [1], stored⟩
+
+-- the class read is the slot state's, whatever the value's type: a view of a slot of words is a snapshot of a word
+#guard slot ⟨[(3, callData)], [1], ⟨[(0, .var 1, .word 256 false)]⟩⟩ (viewRoot 6) =
+  some ⟨[(6, .snap (.word 256 false)), (3, callData)], [1], ⟨[(0, .var 1, .word 256 false)]⟩⟩
+
+-- a store drops the views the state had (6 and 11), and replaces the slot's entry
+#guard slot ⟨[(11, .snap callData), (6, .snap callData), (3, callData)], [1], stored⟩ (storeRoot 3) =
+  some ⟨[(3, callData)], [1], stored⟩
+
+-- it drops every entry of a value whose latest is a view, so the earlier one does not come back
+#guard slot ⟨[(6, .snap callData), (6, callData), (3, callData)], [1], stored⟩ (storeRoot 3) =
+  some ⟨[(3, callData)], [1], stored⟩
+
+/-! ## A store, refused -/
+
+-- a path into the slot
+#guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3 #[.field 0]) = none
+
+-- a root the plan holds in an object, or erased
+#guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3) (r := { draRec with roots := [(0, .obj 0)] }) = none
+#guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3) (r := { draRec with roots := [(0, .erased)] }) = none
+
+-- a root that is no local slot (a parameter's place)
+#guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3)
+  (b := { draBody with roots := #[⟨.paramPlace 0, 15, .memory, false⟩] }) = none
+
+-- a place that is no root
+#guard slot ⟨[(3, callData)], [1], {}⟩ ⟨3, .store ⟨.capabilityTarget 0, #[], 15⟩ ⟨3, .move⟩⟩ = none
+
+-- a source not yet defined
+#guard slot ⟨[], [1], {}⟩ (storeRoot 3) = none
+
+-- a source held nowhere
+#guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3) (r := { draRec with values := draRec.values.filter (·.1 != 3) }) = none
+
+-- a source of a class that reads a cell (a view), also when an earlier entry of it is of a `CallData`
+#guard slot ⟨[(6, .snap callData), (3, callData)], [1], stored⟩ (storeRoot 6) = none
+#guard slot ⟨[(3, .snap callData), (3, callData)], [1], stored⟩ (storeRoot 3) = none
+
+-- a U instruction carrying it
+#guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3) [anInst] = none
+
+/-! ## A view or a load, refused -/
+
+-- a slot not yet stored
+#guard slot ⟨[(3, callData)], [1], {}⟩ (viewRoot 6) = none
+
+-- a path into the slot
+#guard slot ⟨[(3, callData)], [1], stored⟩ (viewRoot 6 #[.field 0]) = none
+
+-- a root the plan holds in an object
+#guard slot ⟨[(3, callData)], [1], stored⟩ (viewRoot 6) (r := { draRec with roots := [(0, .obj 0)] }) = none
+
+-- a value U holds elsewhere than the slot
+#guard slot ⟨[(3, callData)], [1], ⟨[(0, .var 3, callData)]⟩⟩ (viewRoot 6) = none
+
+-- a value not of the body
+#guard slot ⟨[(3, callData)], [1], stored⟩ (viewRoot 100) = none
+
+-- a U instruction carrying it
+#guard slot ⟨[(3, callData)], [1], stored⟩ (viewRoot 6) [anInst] = none
+
+/-! ## The entry, refused -/
+
+-- a local slot the plan holds nowhere, marks erased, or holds in an object
+#guard !entryOk P draBody { draRec with roots := [] } draParams
+#guard !entryOk P draBody { draRec with roots := [(0, .erased)] } draParams
+#guard !entryOk P draBody { draRec with roots := [(0, .obj 0)] } draParams
+
+/-! ## Block bases -/
+
+/-- An exit state with two slots: root 0 after the store, and a root 2 holding a byte. -/
+def exitSlots : SlotAbs := ⟨[(0, .var 1, callData), (2, .imm 8 1, .word 8 false)]⟩
+
+-- accepted: no slot, the same entries, fewer
+#guard SlotAbs.le {} exitSlots
+#guard SlotAbs.le exitSlots exitSlots
+#guard SlotAbs.le stored exitSlots
+
+-- refused: a slot of another U operand, of another class, a root the exit state does not name
+#guard !SlotAbs.le ⟨[(0, .var 2, callData)]⟩ exitSlots
+#guard !SlotAbs.le ⟨[(0, .var 1, .word 256 false)]⟩ exitSlots
+#guard !SlotAbs.le ⟨[(1, .var 1, callData)]⟩ exitSlots
+#guard !SlotAbs.le exitSlots stored
+
+-- the meet: the entries both have alike
+#guard (SlotAbs.meet exitSlots ⟨[(0, .var 1, callData), (2, .imm 8 2, .word 8 false)]⟩).slots == stored.slots
+#guard (SlotAbs.meet exitSlots exitSlots).slots == exitSlots.slots
+
+end Fe.Link2.Reader

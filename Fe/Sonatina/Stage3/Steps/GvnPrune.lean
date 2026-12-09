@@ -507,7 +507,7 @@ def client (hP : hPre f = true) (hW : DecWf f L) :
         obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
         exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
       intSrcs_step hP hb hs hd.2.2.1 hst hbv, pinInv_step hP hb hr hs hd.2.2.2 hbv⟩
-  stepCall hb hr hs _ hV hd hsi hbv _ hadv :=
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv _ :=
     ⟨EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.1 hbv,
       DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.1 hV.1 hadv) hbv fun hsupp =>
