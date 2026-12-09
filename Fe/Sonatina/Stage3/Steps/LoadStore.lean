@@ -77,7 +77,7 @@ def stage2b (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
 def stage2 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc := StoDead.dropSto (stage2b structs f f') f'
 
 /-- The values of the write-only roots of the function after hop 2c. -/
-def deadOf (structs : List (String × List Ty)) (f f' : HFunc) : List Nat := deadVals structs (stage2 structs f f')
+def deadOf (structs : List (String × List Ty)) (f f' : HFunc) : List Nat := deadVals structs (stage2 structs f f') f'
 
 /-- After hop 3. -/
 def stage3 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
@@ -121,7 +121,7 @@ def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) 
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
-  let D := deadVals structs f₂s
+  let D := deadVals structs f₂s f'
   let f₃ := dropStores D f₂s f'
   hPre f && MemFwd.hintOk f RM && locatedB f Lm && hPre f₀ && StoFwd.hintOk true f₀ RS && locatedB f₀ Ls && hPre g &&
     hintOk structs g R && locatedB g L && Cfg.AdceH.checkFunc structs globals (mapFunc L g) f₁ && LsCover.covOk f₁ f₂ &&
@@ -396,7 +396,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
-  let D := deadVals structs f₂s
+  let D := deadVals structs f₂s f'
   let f₃ := dropStores D f₂s f'
   if !hPre f then some "the input is not in strict SSA form"
   else if !MemFwd.hintOk f RM then some "the memory load facts claimed at the entry of a block are not inductive"

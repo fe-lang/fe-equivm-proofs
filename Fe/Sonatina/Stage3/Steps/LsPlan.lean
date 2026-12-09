@@ -76,11 +76,6 @@ def usesOk (structs : List (String × List Ty)) (D : List Nat) (f : HFunc) : Boo
 def roots (f : HFunc) : List Nat :=
   f.blocks.flatMap fun b => b.body.flatMap fun s => if isRoot s then s.dsts.map (·.1) else []
 
-/-- The write-only roots' derived values: the union of the closures of the roots whose own closure passes `usesOk`. -/
-def deadVals (structs : List (String × List Ty)) (f : HFunc) : List Nat :=
-  (roots f).foldl (fun D r =>
-    let Dr := derive structs f r
-    if usesOk structs Dr f then Dr ++ D else D) []
 
 /-- A store the output may lack: an `mstore` or `obj.store` at an address of `D`. -/
 def isDeadStore (D : List Nat) (s : HStmt) : Bool :=
@@ -102,5 +97,13 @@ def mergeStores (D : List Nat) : List HStmt → List HStmt → List HStmt
 def dropStores (D : List Nat) (f₂ f' : HFunc) : HFunc :=
   { f₂ with blocks := f₂.blocks.map fun b =>
     { b with body := mergeStores D b.body ((f'.blocks.find? (·.id == b.id)).map (·.body) |>.getD []) } }
+
+/-- The write-only roots' derived values: the union of the closures of the roots whose own closure passes `usesOk` and none of
+    whose stores the output `f'` keeps (`dropStores` of the closure leaves no store at it).  A root whose stores the output keeps is
+    left out, so its stores stay for the later hops to compare.  A plan: `LsDead.deadOk` checks whatever it gives. -/
+def deadVals (structs : List (String × List Ty)) (f f' : HFunc) : List Nat :=
+  (roots f).foldl (fun D r =>
+    let Dr := derive structs f r
+    if usesOk structs Dr f && (dropStores Dr f f').blocks.all (·.body.all fun s => !isDeadStore Dr s) then Dr ++ D else D) []
 
 end Fe.Sonatina.Stage3.Place.LsPlan

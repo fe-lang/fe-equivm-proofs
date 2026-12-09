@@ -11,7 +11,8 @@ rejected by both, for the reason `whyFunc` names.
 Accepted: a load replaced by the value an `mstore` of the same block wrote, the store kept because the root escapes through a call;
 the same with the store and the root dead; a load replaced by an earlier load of the place; the field of a struct stored beside
 another, and the words of an `evm_malloc` at an `add` of an immediate to its `ptr_to_int`; a dead `evm_malloc` with its `ptr_to_int`
-and stores through it and through an `add` of an immediate; a function as it is.
+and stores through it and through an `add` of an immediate; an overwritten store removed while its root keeps the last one; the
+stores of one write-only root removed while another root keeps its store (the plan takes only the first); a function as it is.
 
 Tier B (`## Across blocks`): a load replaced by a value stored in an earlier block, through a diamond where both sides keep the fact,
 past a loop that writes another field, by a phi's value, and after a loop that stores the place by the header's load (the claims
@@ -22,8 +23,8 @@ claim at the entry block, a claim a predecessor does not give, and a claim that 
 
 Rejected: a load replaced across a store through an unknown pointer, an overlapping narrower store, an overlapping store at an `add`
 of an immediate, a store at an `add` of a variable, a call; a load replaced by a wrong value; a load replaced by the value of a narrower store or at another type; a store removed
-that a later load reads, that one path reads, whose root escapes through a call, a store or a variable index; a store left in a
-root whose other stores are removed; a removed `evm_sstore` or `evm_tstore` that no later store of its block overwrites.
+that a later load reads, that one path reads, whose root escapes through a call, a store or a variable index; the last store of a
+root removed while the overwritten one stays; a store removed from a root read after it while another root keeps its store; a removed `evm_sstore` or `evm_tstore` that no later store of its block overwrites.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LsTests
@@ -609,8 +610,9 @@ func private %f(v0.i256) {
 }
 "
 #guard accepts [] mallocPre mallocPost
--- the malloc and the cast go, the store stays
-#guard rejects "stores: " [] mallocPre (mallocPre.replace "v1.*i256 = evm_malloc 32.i256;\n        v2.i256 = ptr_to_int v1 i256;\n" "")
+-- the malloc and the cast go, the store stays: the plan leaves the root out (the output keeps its store), and the store names
+-- the removed cast
+#guard rejects "a result of a removed statement is named in the output" [] mallocPre (mallocPre.replace "v1.*i256 = evm_malloc 32.i256;\n        v2.i256 = ptr_to_int v1 i256;\n" "")
 -- the store goes, the malloc stays: AdceNorm's, not ours (the allocation is not read)
 #guard accepts [] mallocPre (mallocPre.replace "        mstore v2 5.i256 i256;\n" "")
 -- a second store at an `add` of an immediate goes too; at an `add` of a variable the root's values reach an `add` the check does
@@ -668,7 +670,8 @@ func private %f(v0.i256, v5.*i256) {
 #guard rejects "statements differ" [] (escPre "call %g v1;") ((escPre "call %g v1;").replace "        mstore v1 v0 i256;\n" "")
 #guard rejects "statements differ" [] (escPre "mstore v5 v1 *i256;") ((escPre "mstore v5 v1 *i256;").replace "        mstore v1 v0 i256;\n" "")
 
-/-- Two stores into one root: removing one leaves the other, a store at a write-only root. -/
+/-- Two stores into one root: the first is overwritten (hop 2b's window) and goes; the root keeps the second, so the plan
+    leaves it out of the write-only roots (`deadVals`). -/
 def twoPre : String := "
 func private %f(v0.i256) {
     block0:
@@ -684,7 +687,7 @@ func private %f(v0.i256) {
         evm_stop;
 }
 "
-#guard rejects "stores: " [] twoPre "
+#guard accepts [] twoPre "
 func private %f(v0.i256) {
     block0:
         v1.*i256 = alloca i256;
@@ -692,6 +695,41 @@ func private %f(v0.i256) {
         evm_stop;
 }
 "
+-- the last store goes and the overwritten one stays: no window covers the removed one, and the root keeps a store
+#guard rejects "statements differ" [] twoPre "
+func private %f(v0.i256) {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        evm_stop;
+}
+"
+
+/-- Two write-only roots: the output removes the stores of one and keeps the other's, so the plan takes only the first. -/
+def plandPre (read : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        mstore v1 v0 i256;
+        v2.*i256 = alloca i256;
+        mstore v2 1.i256 i256;
+        call %g;
+        " ++ read ++ "
+}
+"
+def plandPost (read : String) : String := "
+func private %f(v0.i256) -> i256 {
+    block0:
+        v2.*i256 = alloca i256;
+        mstore v2 1.i256 i256;
+        call %g;
+        " ++ read ++ "
+}
+"
+#guard accepts [] (plandPre "return v0;") (plandPost "return v0;")
+-- the first root is read after the store the output removes (the call keeps the load): not write-only, refused
+#guard rejects "statements differ" [] (plandPre "v3.i256 = mload v1 i256;\n        return v3;")
+  ((plandPost "v3.i256 = mload v1 i256;\n        return v3;").replace "        v2.*i256" "        v1.*i256 = alloca i256;\n        v2.*i256")
 
 /-! ## Storage -/
 
