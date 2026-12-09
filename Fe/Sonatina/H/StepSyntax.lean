@@ -1,5 +1,6 @@
 import Fe.Sonatina.H.Sem
 import Fe.Sonatina.Steps.EdgeSplit
+import Fe.Sonatina.Cfg.Syntax
 
 /-!
 # Syntax utilities for steps on H
@@ -23,56 +24,11 @@ open Ethereum Fe Fe.EVM Fe.Sonatina
 
 /-! ## Replacing functions -/
 
-/-- The module with the functions `fs` in place of those of the same name. -/
-def HModule.update (M : HModule) (fs : List HFunc) : HModule :=
-  { M with funcs := M.funcs.map fun g => (fs.find? (·.name == g.name)).getD g }
-
-theorem HModule.update_func? (M : HModule) (fs : List HFunc) (name : String) :
-    (M.update fs).func? name =
-      (M.func? name).map fun g => (fs.find? (·.name == g.name)).getD g := by
-  unfold HModule.update HModule.func?
-  rw [List.find?_map]
-  congr 2
-  funext g
-  simp only [Function.comp]
-  cases h : fs.find? (·.name == g.name) with
-  | none => rfl
-  | some r =>
-    have := List.find?_some h
-    simp only [beq_iff_eq] at this
-    simp [this]
-
-@[simp] theorem HModule.update_structs (M : HModule) (fs : List HFunc) :
-    (M.update fs).structs = M.structs := rfl
-
-@[simp] theorem HModule.update_fixedLimit (M : HModule) (fs : List HFunc) :
-    (M.update fs).fixedLimit = M.fixedLimit := rfl
-
-@[simp] theorem HModule.update_globals (M : HModule) (fs : List HFunc) :
-    (M.update fs).globals = M.globals := rfl
-
-/-- The section with the functions `fs` in place of those of the same name. -/
-def HSection.update (S : HSection) (fs : List HFunc) : HSection :=
-  { S with module := S.module.update fs }
-
-@[simp] theorem HSection.update_entry (S : HSection) (fs : List HFunc) :
-    (S.update fs).entry = S.entry := rfl
-
-@[simp] theorem HSection.update_symbols (S : HSection) (fs : List HFunc) :
-    (S.update fs).symbols = S.symbols := rfl
-
 /-- Replacing functions keeps the context instructions run in. -/
 @[simp] theorem HSection.update_ctx (S : HSection) (fs : List HFunc) :
     (S.update fs).ctx = S.ctx := rfl
 
 /-! ## Relabelling targets -/
-
-/-- The terminator with each target `d` replaced by `g d`. -/
-def HTerm.relabel (g : Nat → Nat) : HTerm → HTerm
-  | .base (.jump d) => .base (.jump (g d))
-  | .base (.br c nz z) => .base (.br c (g nz) (g z))
-  | .base (.brTable s d cs) => .base (.brTable s (d.map g) (cs.map fun c => (c.1, g c.2)))
-  | t => t
 
 /-- A terminator's result with its target, if it goes on, replaced by `g` of it. -/
 def TRes.relabel (g : Nat → Nat) : TRes → TRes
@@ -80,16 +36,6 @@ def TRes.relabel (g : Nat → Nat) : TRes → TRes
   | r => r
 
 /-! ## Terminators slot by slot -/
-
-/-- `t'` is `t` slot by slot: the same kind and operands, each target of `t'` related by `P` to
-    `t`'s in the same slot.  A terminator without targets must be the same. -/
-def termRelH (P : Nat → Nat → Bool) : HTerm → HTerm → Bool
-  | .base (.jump d'), .base (.jump d) => P d' d
-  | .base (.br c' nz' z'), .base (.br c nz z) => decide (c' = c) && P nz' nz && P z' z
-  | .base (.brTable s' d' cs'), .base (.brTable s d cs) =>
-    decide (s' = s) && Steps.optRel P d' d && cs'.length == cs.length &&
-      (cs'.zip cs).all fun (c', c) => decide (c'.1 = c.1) && P c'.2 c.2
-  | t', t => t.succs.isEmpty && decide (t' = t)
 
 /-- How two terminators' results correspond: both go on, to targets related by `P`, or they are
     the same. -/

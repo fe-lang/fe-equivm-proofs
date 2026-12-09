@@ -70,41 +70,6 @@ namespace Fe.Sonatina.Cfg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.Steps
 
-/-! ## Why a function is rejected -/
-
-/-- Why `hPre` rejects `f`, if it does: a reason and where.  `cfg`, `dom`, `duplicateDef` are the
-    three checks `hPre` runs first; then, in a block the tree reaches, the first use that `ssa`
-    rejects: `undeclared` (an operand no one defines), `useBeforeDef` (a result of the use's own
-    block that comes at or after it), `notDominated` (a definition that does not dominate it), or
-    `phiOperand` (a phi's operand from a reachable predecessor `p` that is not defined at the end
-    of `p`).  `hPre f = (hWhy f).isNone` is tested (`DefinedHTests`) and counted on the corpus
-    (`scripts/DefinedCount.lean`), not proved. -/
-def hWhy (f : H.HFunc) : Option (String × String) :=
-  let F := f.skel
-  if !F.cfgOk then some ("cfg", f.name)
-  else
-    let T := domTree F
-    if !T.valid F then some ("dom", f.name)
-    else if !distinct ((defList F).map (·.1)) then some ("duplicateDef", f.name)
-    else
-      let D := defsOf F
-      let useWhy (b k : Nat) : Operand → Option String
-        | .var v => if useOk D T b k (.var v) then none else match D.find? v with
-          | none => some "undeclared"
-          | some (.stmt d _) => some (if d == b then "useBeforeDef" else "notDominated")
-          | _ => some "notDominated"
-        | _ => none
-      F.blocks.findSome? fun blk =>
-        if (T.reach.find? blk.id).isNone then none else
-          (blk.phis.findSome? fun φ => φ.incoming.findSome? fun op =>
-            if (T.reach.find? op.2).isNone || phiUseOk D T op.2 op.1 then none
-            else some ("phiOperand", s!"{f.name} block{blk.id} phi v{φ.dst} from block{op.2}"))
-          <|> (blk.body.zipIdx.findSome? fun (s, k) => s.inst.args.findSome? fun o =>
-            (useWhy blk.id k o).map fun r => (r, s!"{f.name} block{blk.id} statement {k}"))
-          <|> (blk.term.args.findSome? fun o =>
-            (useWhy blk.id blk.body.length o).map fun r =>
-              (r, s!"{f.name} block{blk.id} terminator"))
-
 /-! ## The function as machine IR's syntax -/
 
 namespace DefinedH

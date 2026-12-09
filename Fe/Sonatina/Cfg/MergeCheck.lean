@@ -1,4 +1,4 @@
-import Fe.Sonatina.Cfg.Tunnel
+import Fe.Sonatina.Cfg.TunnelCheck
 
 /-!
 # Block merging and the removal of forwarding blocks, once for both stages (`s3/merge`)
@@ -343,5 +343,8 @@ theorem MCtx.blockOk_spec [DecidableEq S] {b' : B} (h : X.blockOk Y b' = true) :
     exact ⟨b, ss, l, rfl, hc, h.1.1, h.1.2, h.2⟩
 
 end spec
+
+/-- H's merging and removal of blocks: the generic check at H's syntax. -/
+def checkMergeH (f f' : H.HFunc) : Bool := checkMerge hSyn f f'
 
 end Fe.Sonatina.Cfg

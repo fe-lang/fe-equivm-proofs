@@ -1,5 +1,4 @@
-import Fe.Sonatina.Cfg.RangeHint
-import Fe.Sonatina.Cfg.Scope
+import Fe.Sonatina.H.Layout
 
 /-!
 # Facts claimed at the entry of each block, for any family of facts
@@ -14,7 +13,7 @@ end of each reachable predecessor, `exitOf`); `hint tr ok f` finds claims by pas
 
 namespace Fe.Sonatina.Cfg.EntryHint
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
+open Fe.Sonatina Fe.Sonatina.H
 open Fe.Sonatina.Cfg.RangeH (predsOf rpo)
 
 variable {α : Type} [BEq α]

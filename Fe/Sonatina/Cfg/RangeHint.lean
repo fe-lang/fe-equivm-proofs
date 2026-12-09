@@ -497,9 +497,6 @@ theorem stepInst_fitId_env {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Sta
 
 /-! ## The check -/
 
-/-- The blocks that end in an edge to `b`. -/
-def predsOf (f : HFunc) (b : Nat) : List HBlock := f.blocks.filter fun p => b ∈ p.term.succs
-
 /-- `eraseDups` leaves each element once. -/
 theorem eraseDups_nodup : ∀ (l : List Nat), l.eraseDups.Nodup
   | [] => by simp

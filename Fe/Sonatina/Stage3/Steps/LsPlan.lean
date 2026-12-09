@@ -1,6 +1,6 @@
 import Fe.Sonatina.Cfg.MemAvailHint
-import Fe.Sonatina.Cfg.AdceNorm
-import Fe.Sonatina.Stage3.Steps.ImmFold
+import Fe.Sonatina.Cfg.AdceNormCheck
+import Fe.Sonatina.Stage3.Steps.ImmFoldCheck
 
 /-!
 # The functions between the hops of `load_store` (untrusted), and the write-only roots (`s3/loops`)
@@ -21,7 +21,7 @@ block can be observed, so the stores into it are dead.
 
 namespace Fe.Sonatina.Stage3.Place.LsPlan
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail
 open Fe.Sonatina.Stage3.Place.ImmFold
 
 /-- The loads `f'` lacks and the scan can forward from the facts `R` claimed at the entry of each block, with their values. -/

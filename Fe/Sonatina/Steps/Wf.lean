@@ -476,4 +476,13 @@ theorem ssa_block {f : Func} {T : DomTree} (hs : ssa f T = true) {b : Block} (hb
     · exact h
   · exact hbody (s, k) (List.mem_zipIdx_iff_getElem?.mpr hks) o ho
 
+/-- A phi's first operand from block `p`, the one `enter` takes. -/
+def inc (φ : Phi) (p : Nat) : Option Operand := (φ.incoming.find? (·.2 == p)).map (·.1)
+
+/-- An optional target of the output against the input's, related by `P`. -/
+def optRel (P : Nat → Nat → Bool) : Option Nat → Option Nat → Bool
+  | some t', some t => P t' t
+  | none, none => true
+  | _, _ => false
+
 end Fe.Sonatina.Steps

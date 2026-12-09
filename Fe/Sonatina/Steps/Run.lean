@@ -19,11 +19,6 @@ namespace Fe.Sonatina.Steps
 
 open Ethereum Fe Fe.EVM
 
-/-! ## Operand maps -/
-
-/-- A phi's first operand from block `p`, the one `enter` takes. -/
-def inc (φ : Phi) (p : Nat) : Option Operand := (φ.incoming.find? (·.2 == p)).map (·.1)
-
 /-! ## Entering a block as an option -/
 
 /-- `enter` as a pure computation: the phis' operands from `prev`, bound at once. -/

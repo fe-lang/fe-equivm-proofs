@@ -32,25 +32,6 @@ open Ethereum Fe Fe.EVM Fe.Sonatina
 
 /-! ## The syntax and the semantics -/
 
-/-- H's control-flow syntax. -/
-def hSyn : Syn H.HFunc H.HBlock H.HStmt H.HTerm where
-  name := H.HFunc.name
-  params := H.HFunc.params
-  blocks := H.HFunc.blocks
-  bid := H.HBlock.id
-  phis := H.HBlock.phis
-  body := H.HBlock.body
-  term := H.HBlock.term
-  dsts := H.HStmt.dsts
-  call? := fun s => match s.inst with
-    | .base (.call g as) => some (g, as)
-    | _ => none
-  succs := H.HTerm.succs
-  jumpTo := fun t k => match t with
-    | .base (.jump d) => k d
-    | _ => false
-  termRel := H.termRelH
-
 /-- A statement of H that is not a call: `stepInst`'s results, and the rules of `H.ExecBody`
     for `alloca`, `obj.alloc` and `evm_malloc`. -/
 inductive HStep (c : H.Ctx) (I : ExecutionEnv) :

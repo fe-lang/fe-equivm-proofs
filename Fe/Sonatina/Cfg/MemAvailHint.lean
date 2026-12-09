@@ -18,7 +18,7 @@ result is checked by `hintOk`.
 
 namespace Fe.Sonatina.Cfg.MemAvail
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
+open Fe.Sonatina Fe.Sonatina.H
 
 /-- A value is in scope at the entry of `blk` and is no phi of it: a parameter, or defined by a statement of a strict
     dominator. -/

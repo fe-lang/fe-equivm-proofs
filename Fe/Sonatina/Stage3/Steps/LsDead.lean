@@ -11,7 +11,7 @@ only as the base of such a statement and as the address of an `mstore` or `obj.s
 
 namespace Fe.Sonatina.Stage3.Place.LsDead
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail Fe.Sonatina.Cfg.AdceH
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail Fe.Sonatina.Cfg.AdceH
 open Fe.Sonatina.Stage3.Place.LsPlan
 
 /-- A store the input never gets stuck at: an `mstore` at a value or an aggregate type of H, or an `obj.store` at a type of H,

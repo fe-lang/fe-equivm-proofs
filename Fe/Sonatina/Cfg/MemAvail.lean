@@ -1,4 +1,4 @@
-import Fe.Sonatina.Cfg.AdceH
+import Fe.Sonatina.Cfg.AdceHCheck
 
 /-!
 # Memory facts inside a block: the checker's analysis (`s3/loops`, `load_store`, tier A; `object_load_store`, T-OLS-2)
@@ -23,7 +23,7 @@ This file is the analysis, as functions; `scanBody` is the list of forwardable l
 
 namespace Fe.Sonatina.Cfg.MemAvail
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
+open Fe.Sonatina Fe.Sonatina.H
 
 /-! ## Addresses -/
 

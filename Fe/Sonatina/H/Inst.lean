@@ -150,11 +150,6 @@ theorem evalAggArg_zero_of {c : Ctx} {env : HEnv} {ty : Ty} {v : Val}
     (hz : Val.zeroOf c.structs sizeFuel ty = some v) : evalAggArg c env (.zero ty) = some v := by
   cases ty <;> simp_all [evalAggArg, Ty.value, Ty.isObjRef]
 
-/-- The generic divisions, outside the certified subset on EVM (§3.6). -/
-def _root_.Fe.Sonatina.BinOp.generic : BinOp → Bool
-  | .udiv | .sdiv | .umod | .smod => true
-  | _ => false
-
 /-- The quotient and flag of `evm_udivo` and `evm_sdivo` at width `bits` on the words `x` and `y`, as
     Sonatina's interpreter computes them (`interpret/evm/mod.rs`, `EvmUdivo`, `EvmSdivo`): the
     quotient is the EVM's (`BinOp.eval`: zero for a zero divisor, the signed minimum divided by `-1`
@@ -212,34 +207,6 @@ def castVal (st : State) (op : CastOp) (x : Val) (ty : Ty) : Option Val :=
     | .intToPtr, .int _ v, .ptr _ | .bitcast, .int _ v, .ptr _ => some (.int 256 v)
     | _, .agg _, _ | _, .cref .., _ => none
     | op, x, _ => some (.int bits (op.eval x.bits (st.word x) bits))
-
-/-- The EVM operations that touch no memory: the machine IR's interpreter runs them
-    (`EvmOp.run`), and so does H. -/
-def _root_.Fe.Sonatina.EvmOp.memFree : EvmOp → Bool
-  | .mload | .mstore | .mstore8 | .keccak256 | .mcopy | .log _ | .calldataCopy | .codeCopy
-  | .extCodeCopy | .returnDataCopy | .create | .create2 | .call | .staticCall | .delegateCall
-  | .callCode | .msize => false
-  | _ => true
-
-/-- The numbers of operands and of results of an EVM operation, as the machine IR's interpreter
-    (`EvmOp.run`) takes them: `evm_log` with at most four topics, after its two memory
-    operands.  `none` for `evm_msize`, which is not in H. -/
-def _root_.Fe.Sonatina.EvmOp.arity : EvmOp → Option (Nat × Nat)
-  | .address | .origin | .caller | .callValue | .calldataSize | .codeSize | .gasPrice
-  | .returnDataSize | .coinbase | .timestamp | .number | .prevRandao | .gasLimit | .chainId
-  | .selfBalance | .baseFee | .blobBaseFee | .gas => some (0, 1)
-  | .balance | .calldataLoad | .extCodeSize | .extCodeHash | .blockHash | .blobHash | .codeLoad
-  | .mload | .sload | .tload => some (1, 1)
-  | .keccak256 => some (2, 1)
-  | .mstore | .sstore | .tstore | .mstore8 => some (2, 0)
-  | .calldataCopy | .codeCopy | .returnDataCopy | .mcopy => some (3, 0)
-  | .extCodeCopy => some (4, 0)
-  | .create | .addMod | .mulMod => some (3, 1)
-  | .create2 => some (4, 1)
-  | .call | .callCode => some (7, 1)
-  | .staticCall | .delegateCall => some (6, 1)
-  | .log k => if k ≤ 4 then some (k + 2, 0) else none
-  | .msize => none
 
 /-- A value of the machine IR's interpreter as one of H: an integer. -/
 def ofSonatina : Sonatina.Val → Option Val

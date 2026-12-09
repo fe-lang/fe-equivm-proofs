@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.StoWorld
 import Fe.Sonatina.Cfg.PtrValidInst
+import Fe.Sonatina.Stage3.Steps.MemLegBlock
 
 /-!
 # The integer class holds no pointer (`load_store`, facts from stores)

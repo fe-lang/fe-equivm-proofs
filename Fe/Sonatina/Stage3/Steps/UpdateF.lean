@@ -1,5 +1,4 @@
-import Fe.Sonatina.H.StepSyntax
-import Fe.Sonatina.Syntax
+import Fe.Sonatina.H.Layout
 
 /-!
 # Lookups and updates of H sections by name, for the kernel (`s3/kernel1`)

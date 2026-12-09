@@ -21,12 +21,6 @@ namespace Fe.Sonatina.Steps
 
 open Ethereum Fe Fe.EVM
 
-/-- An optional target of the output against the input's, related by `P`. -/
-def optRel (P : Nat → Nat → Bool) : Option Nat → Option Nat → Bool
-  | some t', some t => P t' t
-  | none, none => true
-  | _, _ => false
-
 /-- The output's terminator against the input's, slot by slot: the same kind and operands, each
     output target related by `P` to the input's in the same slot; a `br`, or a `br_table` with a
     default, may become a `jump` to a target every slot relates to. -/

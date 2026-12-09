@@ -48,7 +48,7 @@ output no longer defines.  `fwdList` resolves such chains (`resolve`: `v ↦ y`,
 
 namespace Fe.Sonatina.Stage3.Place.StoFwd
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- A storage load: transient (`true`) or persistent, and the slot. -/
 def loadOf : HInst → Option (Bool × Operand)

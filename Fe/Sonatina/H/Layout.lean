@@ -362,11 +362,115 @@ def constProjTy (structs : List (String × List Ty)) : Ty → List Nat → Optio
     constProjTy structs fty rest
   | _, _ :: _ => none
 
+def _root_.Fe.Sonatina.BinOp.generic : BinOp → Bool
+  | .udiv | .sdiv | .umod | .smod => true
+  | _ => false
+
+def _root_.Fe.Sonatina.EvmOp.arity : EvmOp → Option (Nat × Nat)
+  | .address | .origin | .caller | .callValue | .calldataSize | .codeSize | .gasPrice
+  | .returnDataSize | .coinbase | .timestamp | .number | .prevRandao | .gasLimit | .chainId
+  | .selfBalance | .baseFee | .blobBaseFee | .gas => some (0, 1)
+  | .balance | .calldataLoad | .extCodeSize | .extCodeHash | .blockHash | .blobHash | .codeLoad
+  | .mload | .sload | .tload => some (1, 1)
+  | .keccak256 => some (2, 1)
+  | .mstore | .sstore | .tstore | .mstore8 => some (2, 0)
+  | .calldataCopy | .codeCopy | .returnDataCopy | .mcopy => some (3, 0)
+  | .extCodeCopy => some (4, 0)
+  | .create | .addMod | .mulMod => some (3, 1)
+  | .create2 => some (4, 1)
+  | .call | .callCode => some (7, 1)
+  | .staticCall | .delegateCall => some (6, 1)
+  | .log k => if k ≤ 4 then some (k + 2, 0) else none
+  | .msize => none
+
+def HModule.update (M : HModule) (fs : List HFunc) : HModule :=
+  { M with funcs := M.funcs.map fun g => (fs.find? (·.name == g.name)).getD g }
+
+theorem HModule.update_func? (M : HModule) (fs : List HFunc) (name : String) :
+    (M.update fs).func? name =
+      (M.func? name).map fun g => (fs.find? (·.name == g.name)).getD g := by
+  unfold HModule.update HModule.func?
+  rw [List.find?_map]
+  congr 2
+  funext g
+  simp only [Function.comp]
+  cases h : fs.find? (·.name == g.name) with
+  | none => rfl
+  | some r =>
+    have := List.find?_some h
+    simp only [beq_iff_eq] at this
+    simp [this]
+
+@[simp] theorem HModule.update_structs (M : HModule) (fs : List HFunc) :
+    (M.update fs).structs = M.structs := rfl
+
+@[simp] theorem HModule.update_fixedLimit (M : HModule) (fs : List HFunc) :
+    (M.update fs).fixedLimit = M.fixedLimit := rfl
+
+@[simp] theorem HModule.update_globals (M : HModule) (fs : List HFunc) :
+    (M.update fs).globals = M.globals := rfl
+
+def HSection.update (S : HSection) (fs : List HFunc) : HSection :=
+  { S with module := S.module.update fs }
+
+@[simp] theorem HSection.update_entry (S : HSection) (fs : List HFunc) :
+    (S.update fs).entry = S.entry := rfl
+
+@[simp] theorem HSection.update_symbols (S : HSection) (fs : List HFunc) :
+    (S.update fs).symbols = S.symbols := rfl
+
+def _root_.Fe.Sonatina.EvmOp.memFree : EvmOp → Bool
+  | .mload | .mstore | .mstore8 | .keccak256 | .mcopy | .log _ | .calldataCopy | .codeCopy
+  | .extCodeCopy | .returnDataCopy | .create | .create2 | .call | .staticCall | .delegateCall
+  | .callCode | .msize => false
+  | _ => true
+
+def HTerm.relabel (g : Nat → Nat) : HTerm → HTerm
+  | .base (.jump d) => .base (.jump (g d))
+  | .base (.br c nz z) => .base (.br c (g nz) (g z))
+  | .base (.brTable s d cs) => .base (.brTable s (d.map g) (cs.map fun c => (c.1, g c.2)))
+  | t => t
+
 end Fe.Sonatina.H
+
+namespace Fe.Sonatina.Cfg
+
+open Fe.Sonatina Fe.Sonatina.Steps
+
+def hWhy (f : H.HFunc) : Option (String × String) :=
+  let F := f.skel
+  if !F.cfgOk then some ("cfg", f.name)
+  else
+    let T := domTree F
+    if !T.valid F then some ("dom", f.name)
+    else if !distinct ((defList F).map (·.1)) then some ("duplicateDef", f.name)
+    else
+      let D := defsOf F
+      let useWhy (b k : Nat) : Operand → Option String
+        | .var v => if useOk D T b k (.var v) then none else match D.find? v with
+          | none => some "undeclared"
+          | some (.stmt d _) => some (if d == b then "useBeforeDef" else "notDominated")
+          | _ => some "notDominated"
+        | _ => none
+      F.blocks.findSome? fun blk =>
+        if (T.reach.find? blk.id).isNone then none else
+          (blk.phis.findSome? fun φ => φ.incoming.findSome? fun op =>
+            if (T.reach.find? op.2).isNone || phiUseOk D T op.2 op.1 then none
+            else some ("phiOperand", s!"{f.name} block{blk.id} phi v{φ.dst} from block{op.2}"))
+          <|> (blk.body.zipIdx.findSome? fun (s, k) => s.inst.args.findSome? fun o =>
+            (useWhy blk.id k o).map fun r => (r, s!"{f.name} block{blk.id} statement {k}"))
+          <|> (blk.term.args.findSome? fun o =>
+            (useWhy blk.id blk.body.length o).map fun r =>
+              (r, s!"{f.name} block{blk.id} terminator"))
+
+end Fe.Sonatina.Cfg
 
 namespace Fe.Sonatina.Cfg.RangeH
 
 open Fe.Sonatina Fe.Sonatina.H
+
+/-- The blocks that end in an edge to `b`. -/
+def predsOf (f : HFunc) (b : Nat) : List HBlock := f.blocks.filter fun p => b ∈ p.term.succs
 
 /-- Depth first search: the finish order consed, so that it is the reverse postorder. -/
 def dfs (succ : Nat → List Nat) : Nat → List (Nat × Bool) → Steps.NatMap Unit → List Nat → List Nat

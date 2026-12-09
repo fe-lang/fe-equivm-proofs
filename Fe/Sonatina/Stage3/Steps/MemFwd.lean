@@ -26,7 +26,7 @@ claim is a fact at the end of every reachable predecessor, back edges included. 
 
 namespace Fe.Sonatina.Stage3.Place.MemFwd
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- "A load of `ty` at the address operand `addr` gives the value of `val`", the result of an earlier load. -/
 structure MFact where

@@ -1,0 +1,148 @@
+import Fe.Sonatina.Cfg.AdceAllocCheck
+import Fe.Sonatina.Cfg.CollapseCheck
+
+/-!
+# Lightweight `AdceNorm` checker definitions
+
+Pure executable definitions for `AdceNorm.checkFunc`, with no dependency on `H.Sem`, `EVMLean`,
+or `Mathlib`.
+-/
+
+namespace Fe.Sonatina.Cfg.AdceNorm
+
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
+open Fe.Sonatina.Cfg.AdceAlloc
+
+def outBlock (f' : HFunc) (id : Nat) : Option HBlock := f'.blocks.find? (·.id == id)
+
+def skip (g f' : HFunc) : Nat → Nat → Nat
+  | 0, d => d
+  | n + 1, d =>
+    match outBlock f' d, g.block? d with
+    | none, some r =>
+      if r.phis.isEmpty && r.body.isEmpty then
+        match r.term with
+        | .base (.jump d₂) => skip g f' n d₂
+        | _ => d
+      else d
+    | _, _ => d
+
+def collapseTo (g f' : HFunc) (b : HBlock) : Option Nat :=
+  let n := g.blocks.length
+  match b.term with
+  | .base (.br _ nz z) =>
+    let x := skip g f' n nz
+    if skip g f' n z == x then some x else none
+  | .base (.brTable _ (some d₀) cases) =>
+    let x := skip g f' n d₀
+    if cases.all fun k => skip g f' n k.2 == x then some x else none
+  | _ => none
+
+def collapseHint (f' : HFunc) (b : HBlock) : Bool :=
+  match outBlock f' b.id with
+  | none => true
+  | some b' => match b'.term with
+    | .base (.jump _) => true
+    | _ => false
+
+def isBranchTerm : HTerm → Bool
+  | .base (.br ..) | .base (.brTable ..) => true
+  | _ => false
+
+def collapsible (g f' : HFunc) (b : HBlock) : Option Nat :=
+  if isBranchTerm b.term && collapseHint f' b then collapseTo g f' b else none
+
+def collapseStep? (g f' : HFunc) : Option HFunc :=
+  if g.blocks.any fun b => (collapsible g f' b).isSome then
+    some { g with blocks := g.blocks.map fun b =>
+      match collapsible g f' b with
+      | some x => { b with term := .base (.jump x) }
+      | none => b }
+  else none
+
+def isAllocStmt (s : HStmt) : Bool :=
+  match s.inst with
+  | .base (.alloca _) | .base (.malloc _) | .objAlloc _ => true
+  | _ => false
+
+def classify : List HStmt → List HStmt → List (HStmt × Bool)
+  | [], _ => []
+  | s :: ss, [] => (s, !s.dsts.isEmpty && !isAllocStmt s) :: classify ss []
+  | s :: ss, t :: ts =>
+    if s.dsts == t.dsts then (s, false) :: classify ss ts
+    else (s, !s.dsts.isEmpty && !isAllocStmt s) :: classify ss (t :: ts)
+
+def candPhi (b' : Option HBlock) (φ : Phi) : Bool :=
+  match b' with
+  | none => true
+  | some o => !o.phis.any (·.dst == φ.dst)
+
+def usedIds (os : List Operand) : List Nat := os.flatMap Operand.ids
+
+def addC (cands : NatMap Unit) (K : NatMap Unit × Bool) (xs : List Nat) : NatMap Unit × Bool :=
+  xs.foldl (fun (K : NatMap Unit × Bool) x =>
+    if (cands.find? x).isSome && (K.1.find? x).isNone then (K.1.insert x (), true) else K) K
+
+def keepFix (cands : NatMap Unit) (cl : List (List Nat × List Nat)) : Nat → NatMap Unit → NatMap Unit
+  | 0, K => K
+  | n + 1, K =>
+    let r := cl.foldl (fun (K : NatMap Unit × Bool) c =>
+      if c.1.any (fun d => (K.1.find? d).isSome) then addC cands K c.2 else K) (K, false)
+    if r.2 then keepFix cands cl n r.1 else r.1
+
+def baseKeep (cands : NatMap Unit) (g f' : HFunc) : NatMap Unit :=
+  (g.blocks.foldl (fun K b =>
+    let b' := outBlock f' b.id
+    let K := addC cands K (usedIds b.term.ops)
+    b.phis.foldl (fun K φ =>
+      if candPhi b' φ then K else addC cands K (φ.incoming.flatMap (·.1.ids))) K)
+    (NatMap.empty, false)).1
+
+def size (g : HFunc) : Nat := g.blocks.foldl (fun n b => n + b.body.length + b.phis.length) 0
+
+def deadStep? (c f' : HFunc) : Option HFunc :=
+  let info := c.blocks.map fun b =>
+    let b' := outBlock f' b.id
+    (b, b', classify b.body ((b'.map (·.body)).getD []))
+  let cl := info.reverse.flatMap fun (b, b', cs) =>
+    (cs.reverse.filterMap fun (s, k) => if k then some (s.dsts.map (·.1), usedIds s.inst.ops) else none) ++
+    b.phis.filterMap fun φ =>
+      if candPhi b' φ then some ([φ.dst], φ.incoming.flatMap (·.1.ids)) else none
+  let cands : NatMap Unit := cl.foldl (fun m x => x.1.foldl (fun m d => m.insert d ()) m) .empty
+  let K := keepFix cands cl (cl.length + 1) (baseKeep cands c f')
+  let d : HFunc := { c with blocks := info.map fun (b, b', cs) =>
+    { b with
+      phis := b.phis.filter fun φ => !candPhi b' φ || (K.find? φ.dst).isSome
+      body :=
+        let ret := cs.filterMap fun (s, k) => if !k || s.dsts.any (fun d => (K.find? d.1).isSome) then some s else none
+        let o := (b'.map (·.body)).getD []
+        if ret.map (·.dsts) == o.map (·.dsts) then o else ret } }
+  if size d < size c then some d else none
+
+def plus (g f' : HFunc) : HFunc :=
+  { f' with blocks := f'.blocks.map fun b' => match g.blocks.find? (·.id == b'.id) with
+    | some b => { b' with body := b.body }
+    | none => b' }
+
+def hasDeadAlloc (g f' : HFunc) : Bool :=
+  g.blocks.any fun b => b.body.any fun s =>
+    isAllocStmt s && !((outBlock f' b.id).any fun o => o.body.any (·.dsts == s.dsts))
+
+def finish (structs : List (String × List Ty)) (f' g : HFunc) : Bool :=
+  if hasDeadAlloc g f' then AdceAlloc.checkFunc structs (plus g f') f' && checkTunnelH g (plus g f')
+  else checkTunnelH g f'
+
+def go (structs : List (String × List Ty)) (globals : List HGlobal) (f' : HFunc) : Nat → HFunc → Bool
+  | 0, _ => false
+  | n + 1, g =>
+    match collapseStep? g f' with
+    | some c => Collapse.checkFunc g c && go structs globals f' n c
+    | none =>
+      match deadStep? g f' with
+      | some d => AdceH.checkFunc structs globals g d && go structs globals f' n d
+      | none => finish structs f' g
+
+def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+  go structs globals f' (2 * f.blocks.length + 3) f
+
+end Fe.Sonatina.Cfg.AdceNorm

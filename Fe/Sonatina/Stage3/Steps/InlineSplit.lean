@@ -19,13 +19,6 @@ namespace Fe.Sonatina.Stage3.Place.Inline
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place.Early.Head Fe.Sonatina.Stage3.Place.Group
 open OptFacts (InlineSite)
 
-/-- `replay`, with the names `ensure` has accepted after the sites. -/
-def replayOk : HModule → List String → Nat → List InlineSite → Except String (HModule × List String)
-  | M, ok, _, [] => pure (M, ok)
-  | M, ok, i, s :: ss => do
-    let (M', ok') ← (site M ok s).mapError fun r => s!"site {i} ({s.caller} calls {s.callee}): {r}"
-    replayOk M' ok' (i + 1) ss
-
 theorem replay_of_replayOk : ∀ {M : HModule} {ok : List String} {i : Nat} {ss : List InlineSite} {M' : HModule}
     {ok' : List String}, replayOk M ok i ss = .ok (M', ok') → replay M ok i ss = .ok M'
   | M, ok, i, [], M', ok', h => by
