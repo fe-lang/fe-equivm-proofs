@@ -636,7 +636,7 @@ theorem stmt_uses {f : H.HFunc} (hP : hPre f = true) {b k : Nat} {blk : H.HBlock
   subst hov
   have hs' : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
   have hu := hbody k _ hs' (.var v) ho
-  have := useOk_sound (hPre_ids hP) hu
+  have := useOkE_sound_of_check (hPre_ids hP) (ssa_euler (hPre_ssa hP)) hu
   rw [show blk.skel.id = b from hid] at this
   exact hpi v this
 
@@ -654,7 +654,7 @@ theorem term_uses {f : H.HFunc} (hP : hPre f = true) {b : Nat} {blk : H.HBlock}
   refine operandOk_of_bound fun v hov => ?_
   subst hov
   have hu := hterm (.var v) ho
-  have := useOk_sound (hPre_ids hP) hu
+  have := useOkE_sound_of_check (hPre_ids hP) (ssa_euler (hPre_ssa hP)) hu
   rw [show blk.skel.id = b from hid] at this
   have hl : blk.skel.body.length = blk.body.length := by simp [H.HBlock.skel]
   rw [hl] at this
@@ -676,7 +676,7 @@ theorem phi_uses {f : H.HFunc} (hP : hPre f = true) {env : H.HEnv} {p b : Nat}
   refine operandOk_of_bound fun v hov => ?_
   have hu := hphis φ hφ op hop hpr
   rw [hov] at hu
-  rcases phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, ha, hdef⟩
+  rcases phiUseOkE_sound_of_check (hPre_ids hP) (ssa_euler (hPre_ssa hP)) hu with hv | ⟨d, ha, hdef⟩
   · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hv
     exact hpar q hq
   · exact hdefs d v ha hdef

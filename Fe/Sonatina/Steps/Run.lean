@@ -215,7 +215,7 @@ def UniqueDefs (f : Func) : Prop := ((defList f).map (·.1)).Nodup
 theorem UniqueDefs.of_ssa {f : Func} {T : DomTree} (h : ssa f T = true) : UniqueDefs f := by
   unfold ssa at h
   simp only [Bool.and_eq_true] at h
-  exact distinct_nodup h.1
+  exact distinct_nodup h.1.1
 
 theorem UniqueDefs.fn {f : Func} (h : UniqueDefs f) {v : Nat} {d₁ d₂ : Def}
     (h₁ : (v, d₁) ∈ defList f) (h₂ : (v, d₂) ∈ defList f) : d₁ = d₂ := nodup_fst_fun h h₁ h₂
@@ -512,7 +512,7 @@ theorem phiUse_anc {sig : Sigs} {syms : List String} {f : Func} (hwf : f.wf sig 
   have hmem := List.mem_of_find?_eq_some hb
   have hid : blk.id = b := by simpa using List.find?_some hb
   have huse := (ssa_block hs hmem (hid ▸ hr)).1 φ hφ _ hm hq
-  rcases phiUseOk_sound (Func.wf_ids hwf) huse with hp | ⟨d, ha, hdef⟩
+  rcases phiUseOkE_sound_of_check (Func.wf_ids hwf) (ssa_euler hs) huse with hp | ⟨d, ha, hdef⟩
   · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
     cases hu.fn (param_def hp') hBu
   · exact phi_of_definedIn hu hdef hBu ▸ ha

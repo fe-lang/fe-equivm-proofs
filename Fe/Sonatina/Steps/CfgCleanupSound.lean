@@ -223,9 +223,9 @@ theorem sigma_entry (F : CCFacts O f f') {v : Nat} {x : Operand}
 
 /-- A use the check of strict SSA accepts at a point of a block where the invariant holds reads,
     through `σ`, the same value. -/
-theorem hat_congr {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
+theorem hat_congr_dom
     (F : CCFacts O f f') {env : Env} {b k : Nat} (ht : PointTPI (CCtx.of O f f') f env b)
-    {o : Operand} (hu : useOk (defsOf f) (domTree f) b k o = true) :
+    {o : Operand} (hu : ∀ u, o = .var u → DomAt f (domTree f) b k u) :
     opVal env ((CCtx.of O f f').hat o) = opVal env o := by
   have hU := UniqueDefs.of_ssa F.ssa
   cases o with
@@ -237,7 +237,7 @@ theorem hat_congr {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
       simp only [Option.getD_some]
       obtain ⟨cb, cφ, _, _, _, hdef, _⟩ := sigma_entry F hσ
       refine (ht u x hσ cb.id hdef ?_).symm
-      rcases useOk_sound (Func.wf_ids hwf) hu with hp | ⟨blk, hb, hph | ⟨j, _, s, hs, hv⟩⟩ |
+      rcases hu u rfl with hp | ⟨blk, hb, hph | ⟨j, _, s, hs, hv⟩⟩ |
         ⟨d, _, ha, hd⟩
       · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
         cases hU.fn (param_def hp') hdef
@@ -248,6 +248,18 @@ theorem hat_congr {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
         cases hU.fn (stmt_def hmem hs hdd) hdef
       · exact phi_of_definedIn hU hd hdef ▸ ha
   | imm => rfl
+
+theorem hat_congr {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
+    (F : CCFacts O f f') {env : Env} {b k : Nat} (ht : PointTPI (CCtx.of O f f') f env b)
+    {o : Operand} (hu : useOk (defsOf f) (domTree f) b k o = true) :
+    opVal env ((CCtx.of O f f').hat o) = opVal env o :=
+  hat_congr_dom F ht fun _ h => useOk_sound (Func.wf_ids hwf) (h ▸ hu)
+
+theorem hat_congrE {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
+    (F : CCFacts O f f') {env : Env} {b k : Nat} (ht : PointTPI (CCtx.of O f f') f env b)
+    {o : Operand} (hu : useOkE (defsOf f) (domTree f) b k o = true) :
+    opVal env ((CCtx.of O f f').hat o) = opVal env o :=
+  hat_congr_dom F ht fun _ h => useOkE_sound_of_check (Func.wf_ids hwf) (ssa_euler F.ssa) (h ▸ hu)
 
 end tpi
 

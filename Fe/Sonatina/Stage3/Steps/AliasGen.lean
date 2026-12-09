@@ -285,7 +285,7 @@ theorem phi_op_domAt (hP : hPre f = true) {b : Nat} {blk : HBlock} (hb : f.block
   obtain ⟨hphis, -, -⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
   have hok := hphis φ (by simpa [H.HBlock.skel] using hφ) q (by simpa [H.HBlock.skel] using hq) hpr
   rw [hu] at hok
-  rcases Steps.phiUseOk_sound (hPre_ids hP) hok with hpar | ⟨d, hanc, hdef⟩
+  rcases Steps.phiUseOkE_sound_of_check (hPre_ids hP) (Steps.ssa_euler (hPre_ssa hP)) hok with hpar | ⟨d, hanc, hdef⟩
   · exact .inl hpar
   · exact domAt_end hpb hanc hdef
 

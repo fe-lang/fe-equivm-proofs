@@ -90,9 +90,9 @@ theorem sidePt_prev {g : Func} (hwf : g.wf sig syms = true) (hv : (domTree g).va
 
 /-- A phi's operand from a reachable predecessor dominates the end of the predecessor. -/
 theorem domAt_of_phiUse {g : Func} (hwf : g.wf sig syms = true) {T : DomTree}
-    {p : Nat} {pblk : Block} (hpb : g.block? p = some pblk) {v : Nat}
-    (h : phiUseOk (defsOf g) T p (.var v) = true) : DomAt g T p pblk.body.length v := by
-  rcases phiUseOk_sound (Func.wf_ids hwf) h with hp | ⟨d, ha, hdef⟩
+    (he : T.eulerCheck = true) {p : Nat} {pblk : Block} (hpb : g.block? p = some pblk) {v : Nat}
+    (h : phiUseOkE (defsOf g) T p (.var v) = true) : DomAt g T p pblk.body.length v := by
+  rcases phiUseOkE_sound_of_check (Func.wf_ids hwf) he h with hp | ⟨d, ha, hdef⟩
   · exact Or.inl hp
   · by_cases hdp : d = p
     · subst hdp
@@ -470,9 +470,9 @@ theorem SF.enter_approx (c : Ctx) {env' env : Env} {prev : Option Nat} {b : Nat}
           (fun cls pts hm v y hv hyw h => entryGvn_sound rfl rfl rfl rfl
             (Sf.cs_empty (by rw [hm]; exact fun h => Mode.noConfusion h)) (Sf.cert hm).1 (Sf.cert hm).2
             c SP hkb (hgq cls pts hm qblk hqb).1 (hgq cls pts hm qblk hqb).2 hv hyw h)
-          (fun v hv => domAt_of_phiUse Sf.wf hqb (hv ▸ hssa φ hφ _ hin hqr))
+          (fun v hv => domAt_of_phiUse Sf.wf (ssa_euler Sf.hs) hqb (hv ▸ hssa φ hφ _ hin hqr))
           ((opsWf_block Sf.A.opsWf' hobm).1 φ' hφ' _ hin')
-          (fun w hw => domAt_of_phiUse Sf.wf' hqb' (hw ▸ hssa' φ' hφ' _ hin' hqr'))
+          (fun w hw => domAt_of_phiUse Sf.wf' (ssa_euler Sf.hs') hqb' (hw ▸ hssa' φ' hφ' _ hin' hqr'))
           (fun v x hv hx => Sf.A.keys _ hp v (by
             simp only [lineOps]; exact List.mem_map.mpr ⟨(o, q), hin, by rw [hv]⟩) x hx)
       obtain ⟨hs₁, hd₁⟩ := enter_sub hes hds hobm hS (hU.phis hmem) he₁' he₁

@@ -193,7 +193,7 @@ theorem bc_term_approx (hwf : f.wf sig syms = true) (F : BCFacts f f') {b : Nat}
           have := (ssa_block F.ssa hmem (hid ▸ hr)).2.2 _ (by rw [ht']; exact List.mem_singleton_self _)
           rw [hid] at this
           have hU := UniqueDefs.of_ssa F.ssa
-          rcases useOk_sound (Func.wf_ids hwf) this with hp | ⟨blk', hb', hph | ⟨j', hj', s', hs', hv'⟩⟩ |
+          rcases useOkE_sound_of_check (Func.wf_ids hwf) (ssa_euler F.ssa) this with hp | ⟨blk', hb', hph | ⟨j', hj', s', hs', hv'⟩⟩ |
             ⟨d', hne', ha', hdefd⟩
           · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
             cases hU.fn (param_def hq) hdef'

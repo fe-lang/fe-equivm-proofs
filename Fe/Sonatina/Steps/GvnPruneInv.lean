@@ -466,7 +466,7 @@ theorem ginv_enterP {f : Func} {X : StepCtx} (hB : X.inB = .ofListBy (·.id) f.b
     have hin := inc_mem hinc
     have how := (Func.wf_operands hwf hmem).1 φ hφ _ hin
     have hoat : OpAt f q qblk.body.length o := fun w hw =>
-      domAt_phiUse hwf hqb (hw ▸ hssa φ hφ _ hin hqr)
+      domAt_phiUse hwf (ssa_euler hs) hqb (hw ▸ hssa φ hφ _ hin hqr)
     obtain ⟨n, hn1, _, _⟩ := G how hoat
     refine ⟨o, n, hin, hinc, how, hoat, hn1, ?_⟩
     rw [hget, ((Func.wf_words hwf).2 blk hmem).1 φ hφ, phi_val_word hwf hmem hφ hin hi.1 hov]
@@ -793,7 +793,7 @@ theorem ps_live {e : Env} {b : Nat} {blk : Block} (hb : f.block? b = some blk)
           subst hw
           have := hssa _ hcm
           rw [hid] at this
-          exact useOk_sound hn this
+          exact useOkE_sound_of_check hn (ssa_euler P.hs) this
         obtain ⟨n, hn1, _, hnt⟩ := gTermAt_ok P.hD P.hT hn hroot
           (fun v r h => ⟨(P.hok v r h).1, (P.hok v r h).2.1⟩) P.hPU hU hbroot H.gi H.pr
           H.side.words (hargs c hcm) hcat

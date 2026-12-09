@@ -292,7 +292,7 @@ theorem uses_defined (hwf : f.wf sig syms = true) (hs : ssa f T = true) {b : Nat
   · next s hks =>
     refine intVal_of_wf hpi.1 (hops s (List.mem_of_getElem? hks) op hop) fun v e => ?_
     subst e
-    have := useOk_sound hn (hbody k s hks _ hop)
+    have := useOkE_sound_of_check hn (ssa_euler hs) (hbody k s hks _ hop)
     rw [hid] at this
     exact hpi.2 v this
   · next hks =>
@@ -301,7 +301,7 @@ theorem uses_defined (hwf : f.wf sig syms = true) (hs : ssa f T = true) {b : Nat
     subst hkl
     refine intVal_of_wf hpi.1 (hterm op hop) fun v e => ?_
     subst e
-    have := useOk_sound hn (hterm' _ hop)
+    have := useOkE_sound_of_check hn (ssa_euler hs) (hterm' _ hop)
     rw [hid] at this
     exact hpi.2 v this
 
@@ -330,7 +330,7 @@ theorem phis_defined (hwf : f.wf sig syms = true) (hs : ssa f T = true) {env : E
   refine intVal_of_wf hw (hops phi hphi op hop) fun v e => ?_
   have hu := hphis phi hphi op hop hpr
   rw [e] at hu
-  rcases phiUseOk_sound (Func.wf_ids hwf) hu with hv | ⟨d, ha, hdef⟩
+  rcases phiUseOkE_sound_of_check (Func.wf_ids hwf) (ssa_euler hs) hu with hv | ⟨d, ha, hdef⟩
   · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hv
     exact hpar q hq
   · exact hdefs d v ha hdef

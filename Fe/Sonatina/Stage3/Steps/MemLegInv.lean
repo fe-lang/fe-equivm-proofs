@@ -316,7 +316,7 @@ theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
   subst hox
   have hs' : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
   have hu := hbody k _ hs' (.var x) ho
-  have := Steps.useOk_sound (hPre_ids hP) hu
+  have := Steps.useOkE_sound_of_check (hPre_ids hP) (Steps.ssa_euler (hPre_ssa hP)) hu
   rw [show blk.skel.id = b from hid] at this
   exact this
 
@@ -336,7 +336,7 @@ theorem term_ops_domAt {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
   subst hox
   rw [HTerm.ops_eq_args] at ho
   have hu := hterm (.var x) ho
-  have := Steps.useOk_sound (hPre_ids hP) hu
+  have := Steps.useOkE_sound_of_check (hPre_ids hP) (Steps.ssa_euler (hPre_ssa hP)) hu
   rw [show blk.skel.id = b from hid] at this
   have hl : blk.skel.body.length = blk.body.length := by simp [H.HBlock.skel]
   rw [hl] at this
@@ -421,7 +421,7 @@ theorem phi_ops_domAt {f : HFunc} (hP : hPre f = true) {pb b : Nat} {pblk blk : 
   have hov := Operand.eq_var_of_mem_ids hx
   have hu := hphis φ hφ q hq (by rw [hq2]; exact hpr)
   rw [hov] at hu
-  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, hanc, hdef⟩
+  rcases Steps.phiUseOkE_sound_of_check (hPre_ids hP) (Steps.ssa_euler (hPre_ssa hP)) hu with hv | ⟨d, hanc, hdef⟩
   · exact Or.inl hv
   · rw [hq2] at hanc
     exact domAt_end hpb hanc hdef
