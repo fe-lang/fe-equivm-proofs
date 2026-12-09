@@ -21,8 +21,9 @@ import Fe.Sonatina.Stage3.Steps.MemFwdSim
    or that load's result in their uses (`mapFunc Ls f`, aliases of `AliasGen` at `Rel.eqSubVO`, which keeps the code owner's
    account: `StoFwd.fwdSim`);
 1. the memory loads `f'` lacks that a fact forwards (`MemAvailHint.fwdOf`: the facts of the load's block before it, from the facts
-   claimed at the block's entry, `availHint`, which `hintOk` checks inductive over the edges) replaced by the fact's value in
-   their uses (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
+   claimed at the block's entry, `availHint`, which `hintOk` checks inductive over the edges; chains resolved, `StoFwd.resolve`: a
+   load forwarded to another forwarded load's result gets that load's value) replaced by the fact's value in their uses
+   (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
 2. the loads of hops 0m, 0 and 1 removed (`AdceH.checkFunc`, at `Rel.eqSub`);
 2b. the `memzero`s `f'` lacks that the statements after them in their block rewrite before memory can be read (the zero-fill of
    a buffer the stores after it fill), and the `memzero`s of no bytes, removed (`LsCover.covOk`, at `Rel.eqSub`: `LsCover.covSim`);
@@ -62,8 +63,9 @@ def stoOfPair (f f' : HFunc) : List (Nat × Operand) :=
 /-- After hop 0. -/
 def stage0 (f f' : HFunc) : HFunc := mapFunc (stoOfPair f f') (stage0m f f')
 
-/-- The memory loads of the function after hop 0 that `f'` lacks and the scan forwards, with the values. -/
-def fwdOfPair (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) := fwdList structs (stage0 f f') f'
+/-- The memory loads of the function after hop 0 that `f'` lacks and the scan forwards, with the values, chains resolved. -/
+def fwdOfPair (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) :=
+  StoFwd.resolve (fwdList structs (stage0 f f') f')
 
 /-- After hops 1 and 2, from the function `g` after hop 0, with the forwarded memory loads `L` and the loads `Ls` the hops
     before forward. -/
@@ -117,7 +119,7 @@ def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) 
   let RS := StoFwd.stoHint true f₀
   let Ls := StoFwd.fwdList true f₀ f' RS
   let g := mapFunc Ls f₀
-  let L := fwdListFrom structs g f' R
+  let L := StoFwd.resolve (fwdListFrom structs g f' R)
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
@@ -136,8 +138,9 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
 /-! ## Soundness of one function -/
 
 theorem fwdWf {c : H.Ctx} {g f' : HFunc} (hP : hPre g = true)
-    (hL : locatedB g (fwdList c.structs g f') = true) : FwdWf c g [] (availHint c.structs g) (fwdList c.structs g f') :=
-  fwdWf_of hP (locatedB_sound hP hL)
+    (hL : locatedB g (StoFwd.resolve (fwdList c.structs g f')) = true) :
+    FwdWf c g [] (availHint c.structs g) (StoFwd.resolve (fwdList c.structs g f')) :=
+  fwdWf_chain hP (locatedB_sound hP hL) fun _ _ hl => StoFwd.resolve_spec hl
 
 theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) :
@@ -392,7 +395,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   let Ls := StoFwd.fwdList true f₀ f' RS
   let g := mapFunc Ls f₀
   let R := availHint structs g
-  let L := fwdListFrom structs g f' R
+  let L := StoFwd.resolve (fwdListFrom structs g f' R)
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
