@@ -210,24 +210,8 @@ theorem find_zip_left {α κ : Type} [BEq κ] [LawfulBEq κ] (kf : α → κ) : 
 /-- A successor of a reachable block, other than the entry, has the block's dominator-tree ancestor as its immediate dominator. -/
 theorem valid_edge {f : Func} {T : Steps.DomTree} {e : Block} (hv : T.valid f = true) (he : f.blocks.head? = some e) {a d : Nat}
     {blk : Block} (hb : f.block? a = some blk) (hr : (T.reach.find? a).isSome = true) (hd : d ∈ blk.term.succs)
-    (hne : d ≠ e.id) : ∃ p, T.idom.find? d = some p ∧ T.Anc p a := by
-  simp only [Steps.DomTree.valid, he, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-    Option.isNone_iff_eq_none, decide_eq_true_eq] at hv
-  obtain ⟨⟨⟨⟨hre, hroot⟩, _⟩, hblocks⟩, _⟩ := hv
-  have hmem := List.mem_of_find?_eq_some hb
-  have hid : blk.id = a := by simpa using List.find?_some hb
-  rcases hblocks blk hmem with h | ⟨_, hs⟩
-  · rw [hid, hr] at h
-    cases h
-  · have := hs d (by rw [hid, Steps.succMap_find f a hb]; exact hd)
-    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at this
-    rcases this.2 with hbe | hd'
-    · exact absurd hbe hne
-    · cases hi : T.idom.find? d with
-      | none => rw [hi] at hd'; cases hd'
-      | some p =>
-        rw [hi, hid] at hd'
-        exact ⟨p, rfl, Steps.DomTree.anc_sound hd'⟩
+    (hne : d ≠ e.id) : ∃ p, T.idom.find? d = some p ∧ T.Anc p a :=
+  Steps.DomTree.valid_edge_ne hv he hr ⟨blk, hb, hd⟩ hne
 
 /-- A successor of a block is a block, and no block is the entry's. -/
 theorem succ_block {f : HFunc} (hP : hPre f = true) {a d : Nat} {blk e : HBlock} (he : f.blocks.head? = some e)
