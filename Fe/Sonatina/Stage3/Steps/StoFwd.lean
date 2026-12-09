@@ -14,8 +14,8 @@ claimed at its entry (`Entry`: none for E2 alone), and
   its value passes `sv` (`svOf`: with facts from stores, a value of the integer class, else none), makes one;
 * a load of a slot with no fact of its kind makes one, its own result (`i256`);
 * a statement that writes no storage and runs no code (`quiet`: the pure instructions, memory accesses and allocations, the EVM
-  reads) keeps them; every other statement (a call, a creation, `selfdestruct`, `gas`, a log, any instruction not listed) kills
-  every fact.
+  reads, a log, which writes only the world's logs) keeps them; every other statement (a call, a creation, `selfdestruct`, `gas`,
+  any instruction not listed) kills every fact.
 
 The claims at a block's entry are checked, not trusted (`hintOk`, by `EntryHint.hintOk`): the entry block claims none; each
 claim's slot and value are in scope at the block's entry and no phi of it (`SFact.entryOk`); and each claim is a fact at the end
@@ -72,11 +72,11 @@ def wordOp (decls : List (Nat × Ty)) : Operand → Bool
   | .var x => decls.lookup x == some (.int 256)
   | .imm w n => w == 256 && decide (n < 2 ^ 256)
 
-/-- Instructions that write no storage and run no code. -/
+/-- Instructions that write no storage and run no code: a log writes only the world's logs. -/
 def quiet : HInst → Bool
   | .base (.evm op _) =>
     AdceH.evmReadOp op || op == .mload || op == .mstore || op == .mstore8 || op == .keccak256 || op == .mcopy ||
-      op == .calldataCopy || op == .codeCopy || op == .returnDataCopy
+      op == .calldataCopy || op == .codeCopy || op == .returnDataCopy || (op matches .log _)
   | .base (.mload ..) | .base (.mstore ..) | .base (.memzero ..) | .base (.alloca _) | .base (.malloc _) => true
   | i => MemAvail.writeFree i
 

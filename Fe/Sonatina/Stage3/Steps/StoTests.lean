@@ -68,6 +68,11 @@ def l1 : String := "        v1.i256 = evm_sload 0.i256;\n"
 -- memory statements keep the facts
 #guard fwd true (s0 ++ "        mstore v9 v0 i256;\n" ++ l1 ++ use "v1" ++ ret)
   (s0 ++ "        mstore v9 v0 i256;\n" ++ use "v4" ++ ret) = [(1, .var 4)]
+-- a log keeps them (it writes only the world's logs); a message call ends them
+#guard fwd true (s0 ++ "        evm_log0 v9 32.i256;\n" ++ l1 ++ use "v1" ++ ret)
+  (s0 ++ "        evm_log0 v9 32.i256;\n" ++ use "v4" ++ ret) = [(1, .var 4)]
+#guard fwd true (s0 ++ "        v5.i256 = evm_call v0 v0 v0 v0 v0 v0 v0;\n" ++ l1 ++ use "v1" ++ ret)
+  (s0 ++ "        v5.i256 = evm_call v0 v0 v0 v0 v0 v0 v0;\n" ++ use "v4" ++ ret) = []
 
 /-! ## Forwarding across blocks -/
 

@@ -331,6 +331,35 @@ theorem evmH_keeps {I : ExecutionEnv} {st : H.State} {op : EvmOp} (vs : List H.V
     simp only [EvmOp.memFree, Bool.false_eq_true, ite_false] <;>
     repeat' first | contradiction | exact trivial | exact rfl | exact write_world .. | split
 
+/-- The result of an instruction keeps the account map `σ`. -/
+def KeepsAccounts (σ : AccountMap) : H.IRes → Prop
+  | .ok _ st => st.world.accounts = σ
+  | _ => True
+
+theorem KeepsWorld.accounts {w : World} {r : H.IRes} (h : KeepsWorld w r) : KeepsAccounts w.accounts r := by
+  cases r with
+  | ok _ st => exact congrArg World.accounts h
+  | _ => trivial
+
+/-- A log entry leaves the account map. -/
+theorem emit_accounts {ts : Array UInt256} {bs : ByteArray} {I : ExecutionEnv} {w w' : World} {a : Unit}
+    (h : (Fe.EVM.emit ts bs).exec I w = some (.ok (a, w'))) : w'.accounts = w.accounts := by
+  simp only [Fe.EVM.emit, Fe.M.exec_bind, Fe.M.exec_read] at h
+  split at h
+  · simp only [Fe.M.exec_modify, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
+    rw [← h.2]
+  · simp at h
+
+/-- A log writes only the world's logs. -/
+theorem evmH_log {I : ExecutionEnv} {st : H.State} {n : Nat} (vs : List H.Val) :
+    KeepsAccounts st.world.accounts (H.evmH I st (.log n) vs) := by
+  unfold H.evmH
+  simp only [EvmOp.memFree, Bool.false_eq_true, ite_false]
+  repeat' first | contradiction | exact trivial | split
+  all_goals
+    unfold H.liftFe
+    split <;> first | exact trivial | exact emit_accounts ‹_›
+
 /-- An instruction other than an EVM operation keeps the world. -/
 theorem stepInst_keeps (c : H.Ctx) (I : ExecutionEnv) (env : HEnv) (st : H.State) {i : HInst}
     (hne : ∀ op args, i ≠ .base (.evm op args)) : KeepsWorld st.world (H.stepInst c I env st i) := by

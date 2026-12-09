@@ -13,7 +13,7 @@ with the fact's value (a chain through a forwarded store value resolved).  A che
 results (`mapFunc L f`): a client of the aliases (`AliasGen.ClientV`).  Along a block a fact holds (`SFact.Holds`): its slot
 operand evaluates, and its value operand to the word a load of its kind reads there now.  A load makes one that holds; a store
 keeps those of the other kind and those of a slot provably another (`StoWorld.sWord_sStore`); a statement that writes no storage
-and runs no code (`quiet`) keeps the world, and the run's state only extends (`State.Ext`), so a slot's word stays (its value is
+and runs no code (`quiet`) keeps the world's accounts (a log writes only its logs), and the run's state only extends (`State.Ext`), so a slot's word stays (its value is
 valid: `EnvValid`); anything else makes none.  A claim at a block's entry is a fact at the end of each predecessor
 (`StoFwd.hintOk`), so it holds there, and after the block's phis, which do not bind its slot or value (`entry_holds`).  At a
 forwarded load the fact the scan used holds, so the load gives the fact's value; when that value is itself a forwarded load `y`,
@@ -89,10 +89,13 @@ theorem fact_carry {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock} {
   rw [evalOp_frame hP hb hs hbv hS.2, hw x hx]
   exact hv
 
-/-! ## A quiet statement keeps the world -/
+/-! ## A quiet statement keeps the accounts -/
 
 theorem evmH_quiet {I : ExecutionEnv} {st : H.State} {op : EvmOp} {args : List Operand} (vs : List H.Val)
-    (hq : quiet (.base (.evm op args)) = true) : KeepsWorld st.world (H.evmH I st op vs) := by
+    (hq : quiet (.base (.evm op args)) = true) : KeepsAccounts st.world.accounts (H.evmH I st op vs) := by
+  by_cases hl : ∃ n, op = .log n
+  · obtain ⟨n, rfl⟩ := hl
+    exact evmH_log vs
   by_cases hr : AdceH.evmReadOp op = true
   · by_cases har : op.arity.map (·.1) = some vs.length
     · obtain ⟨v, hv⟩ := AdceH.evmH_read (I := I) (st := st) hr har
@@ -102,15 +105,15 @@ theorem evmH_quiet {I : ExecutionEnv} {st : H.State} {op : EvmOp} {args : List O
       unfold H.evmH
       rw [ite_eq_left hne]
       exact trivial
-  · apply StoWorld.evmH_keeps
+  · refine KeepsWorld.accounts (StoWorld.evmH_keeps vs ?_)
     simp only [quiet, Bool.or_eq_true, beq_iff_eq] at hq
     cases op <;> simp_all [StoDead.memEvm]
 
-theorem quiet_world {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
-    (hq : quiet s.inst = true) (h : HStep c I e st s (.ok vals st')) : st'.world = st.world := by
+theorem quiet_accounts {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val}
+    (hq : quiet s.inst = true) (h : HStep c I e st s (.ok vals st')) : st'.world.accounts = st.world.accounts := by
   cases h with
   | ok hi =>
-    have hk : KeepsWorld st.world (H.stepInst c I e st s.inst) := by
+    have hk : KeepsAccounts st.world.accounts (H.stepInst c I e st s.inst) := by
       cases hs : s.inst with
       | base i =>
         cases i with
@@ -126,8 +129,8 @@ theorem quiet_world {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
               exact evmH_quiet vs hq
             · rw [ite_eq_right hsc]
               exact trivial
-        | _ => exact stepInst_keeps c I e st fun _ _ h => by cases h
-      | _ => exact stepInst_keeps c I e st fun _ _ h => by cases h
+        | _ => exact (stepInst_keeps c I e st fun _ _ h => by cases h).accounts
+      | _ => exact (stepInst_keeps c I e st fun _ _ h => by cases h).accounts
     rw [hi] at hk
     exact hk
   | alloca => rfl
@@ -209,7 +212,7 @@ theorem tr_inv {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {
     · -- anything else keeps them if quiet, and else makes none
       split
       · next hq =>
-        have hw := quiet_world hq h
+        have hw := quiet_accounts hq h
         intro φ hφ
         obtain ⟨hS, hH⟩ := hF φ hφ
         refine fact_carry hP hb hs hbv hS hH fun x hx => ?_
