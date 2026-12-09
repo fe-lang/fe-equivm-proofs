@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Place.Check
 import Fe.Sonatina.Stage3.Place.Read
+import Fe.Sonatina.H.Parse
 import Fe.Sonatina.Steps.Machine
 
 /-!

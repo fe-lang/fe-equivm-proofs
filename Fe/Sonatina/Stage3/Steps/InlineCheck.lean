@@ -369,4 +369,23 @@ def replayOk : HModule → List String → Nat → List InlineSite → Except St
     let (M', ok') ← (site M ok s).mapError fun r => s!"site {i} ({s.caller} calls {s.callee}): {r}"
     replayOk M' ok' (i + 1) ss
 
+/-- Boolean wrapper around `replayOk` so `decide +kernel` checks a site without reducing in the elaborator. -/
+def replayOkB (M : HModule) (ok : List String) (i : Nat) (ss : List InlineSite)
+    (M' : HModule) (ok' : List String) : Bool :=
+  match replayOk M ok i ss with
+  | .ok (m, o) => decide (m = M' ∧ o = ok')
+  | .error _ => false
+
+theorem replayOk_of_replayOkB {M : HModule} {ok : List String} {i : Nat} {ss : List InlineSite}
+    {M' : HModule} {ok' : List String} (h : replayOkB M ok i ss M' ok' = true) :
+    replayOk M ok i ss = .ok (M', ok') := by
+  unfold replayOkB at h
+  cases hr : replayOk M ok i ss with
+  | error e => simp [hr] at h
+  | ok p =>
+    simp only [hr, decide_eq_true_eq] at h
+    rcases p with ⟨m, o⟩
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+
 end Fe.Sonatina.Stage3.Place.Inline
