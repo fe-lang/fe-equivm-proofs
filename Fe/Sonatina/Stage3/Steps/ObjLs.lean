@@ -66,7 +66,8 @@ def accessM (structs : List (String × List Ty)) (D : Steps.NatMap HStmt) (a : O
 
 /-- `MemAvailHint.availHint` with `accessM`: the same claims under strict SSA. -/
 def availHintM (structs : List (String × List Ty)) (f : HFunc) : Entry :=
-  EntryHint.hint (trWith (accessM structs (defMap f))) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f
+  let S := DomScope.of f
+  EntryHint.hintWith (trWith (accessM structs (defMap f))) (Fact.entryOk S.defs S.dom) f S.dom.reach
 
 /-- The output's `extract_value`s whose result is no id of the input and that no load's chain placed (`skip`), each with its
     anchor: the first result of the last statement before it that defines an id of the input (`none`: the block's start). -/
@@ -195,6 +196,7 @@ def plan (structs : List (String × List Ty)) (f f' : HFunc) : Plan :=
   let B' : Steps.NatMap HBlock := Steps.NatMap.ofList (f'.blocks.map fun b => (b.id, b))
   let U := useMap f
   let R := availHintM structs f
+  let RM := Steps.NatMap.ofList R
   let accF := accessM structs D
   let top := (fidsL ++ ids'L).foldl max 0 + 1
   let P := f.blocks.foldl (fun (acc : PSt) b =>
@@ -231,7 +233,7 @@ def plan (structs : List (String × List Ty)) (f f' : HFunc) : Plan :=
             | none => q
           | none => q
         | _, _ => q
-      (F', q')) (EntryHint.get R b.id, acc)).2) ⟨top, [], [], [], .empty, .empty⟩
+      (F', q')) ((RM.find? b.id).getD [], acc)).2) ⟨top, [], [], [], .empty, .empty⟩
   let f₁ := { f with blocks := f.blocks.map fun b =>
     let fresh := (B'.find? b.id).map (fun b' => freshByAnchor fids P.placed b'.body) |>.getD []
     { b with body := mergeBody fresh P.ch b.body } }

@@ -119,45 +119,65 @@ end
 
 /-! ## Finding the claims (untrusted) -/
 
+/-- Predecessor block ids for each block, restricted to `reach`, in `f.blocks` order. -/
+private def predsMap (f : HFunc) (reach : Steps.NatMap Unit) : Steps.NatMap (List Nat) :=
+  f.blocks.foldr (fun p m =>
+    if (reach.find? p.id).isNone then m
+    else p.term.succs.foldl (fun m s =>
+      let ps := (m.find? s).getD []
+      if ps.head? == some p.id then m else m.insert s (p.id :: ps)) m) .empty
+
 /-- The claims at `blk`: the facts at the end of every predecessor in `reach` found so far (`X`; one not found yet is skipped),
     each passing `ok`; none at the entry block. -/
-def meetAt (ok : HBlock → α → Bool) (f : HFunc) (reach : Steps.NatMap Unit) (X : List (Nat × List α)) (blk : HBlock) :
-    List α :=
-  if f.blocks.head?.map (·.id) == some blk.id then []
+def meetAt (ok : HBlock → α → Bool) (headId : Option Nat) (preds : Steps.NatMap (List Nat))
+    (X : Steps.NatMap (List α)) (blk : HBlock) : List α :=
+  if headId == some blk.id then []
   else
-    match (predsOf f blk.id).filterMap fun p => if (reach.find? p.id).isSome then X.lookup p.id else none with
+    match ((preds.find? blk.id).getD []).filterMap X.find? with
     | [] => []
     | g :: gs => (g.filter (ok blk)).filter fun φ => gs.all (·.contains φ)
 
 /-- One pass over the blocks in the order: each block claims the meet of its predecessors' ends as found so far, and a block
     whose claims changed has its end found again.  Whether a claim changed. -/
-def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (reach : Steps.NatMap Unit)
-    (order : List Nat) (st : Entry α × List (Nat × List α) × Bool) : Entry α × List (Nat × List α) × Bool :=
-  order.foldl (fun (st : Entry α × List (Nat × List α) × Bool) b => match f.block? b with
+def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
+    (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat)
+    (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Bool) :
+    Steps.NatMap (List α) × Steps.NatMap (List α) × Bool :=
+  order.foldl (fun (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Bool) b => match B.find? b with
     | none => st
     | some blk =>
       let (R, X, _) := st
-      let new := meetAt ok f reach X blk
-      match R.lookup b with
+      let new := meetAt ok headId preds X blk
+      match R.find? b with
       | some old => if new.length == old.length && new.all old.contains then st else
-        let R' := (b, new) :: R.filter (·.1 != b)
-        (R', (b, exitOf tr R' blk) :: X.filter (·.1 != b), true)
+        (R.insert b new, X.insert b (blk.body.foldl tr new), true)
       | none =>
-        let R' := (b, new) :: R
-        (R', (b, exitOf tr R' blk) :: X, true)) st
+        (R.insert b new, X.insert b (blk.body.foldl tr new), true)) st
 
 /-- Passes until one changes no claim (at most `n`); `none` if none is stable by then. -/
-def fix (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (reach : Steps.NatMap Unit)
-    (order : List Nat) : Nat → Entry α × List (Nat × List α) → Option (Entry α)
+def fix (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
+    (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat) :
+    Nat → Steps.NatMap (List α) × Steps.NatMap (List α) → Option (Steps.NatMap (List α))
   | 0, _ => none
   | n + 1, (R, X) =>
-    let (R', X', ch) := pass tr ok f reach order (R, X, false)
-    if ch then fix tr ok f reach order n (R', X') else some R'
+    let (R', X', ch) := pass tr ok headId B preds order (R, X, false)
+    if ch then fix tr ok headId B preds order n (R', X') else some R'
+
+/-- Claims for the entry of each block of `f` using precomputed `reach`, none if the passes do not settle (untrusted). -/
+def hintWith (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc)
+    (reach : Steps.NatMap Unit) : Entry α :=
+  let B := RangeH.blockMap f
+  let preds := predsMap f reach
+  let order := RangeH.rpoOf f B
+  let headId := f.blocks.head?.map (·.id)
+  match fix tr ok headId B preds order (f.blocks.length + 2) (.empty, .empty) with
+  | none => []
+  | some RM => order.reverse.filterMap fun b => (RM.find? b).map (b, ·)
 
 /-- Claims for the entry of each block of `f`, none if the passes do not settle (untrusted: `hintOk` checks them).  Each pass
     recomputes every block's claims from its predecessors' ends, so a block whose end gains a fact after its own claims lost one
     (a load that makes a new fact once the old one is gone) passes it on. -/
 def hint (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) : Entry α :=
-  (fix tr ok f f.dom.reach (rpo f) (f.blocks.length + 2) ([], [])).getD []
+  hintWith tr ok f f.dom.reach
 
 end Fe.Sonatina.Cfg.EntryHint

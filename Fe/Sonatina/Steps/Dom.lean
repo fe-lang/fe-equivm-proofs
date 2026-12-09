@@ -50,8 +50,9 @@ def postAux (S : NatMap (List Nat)) : Nat → List (Nat × Bool) → NatMap Unit
     if (seen.find? b).isSome then postAux S fuel st seen acc
     else postAux S fuel ((succsOf S b).map (·, false) ++ (b, true) :: st) (seen.insert b ()) acc
 
-/-- A dominator tree: each block's immediate dominator, reachable set, block count bound, and
-    postorder numbering (`post[b] < post[idom[b]]`). -/
+/-- A dominator tree: each block's immediate dominator, reachable set, block count bound,
+    postorder numbering (`post[b] < post[idom[b]]`), and Euler-tour intervals for O(1)
+    dominance queries (`ancE`). -/
 structure DomTree where
   idom : NatMap Nat
   /-- The reachable set the tree claims. -/
@@ -60,6 +61,16 @@ structure DomTree where
   size : Nat
   /-- Postorder number of each reachable block (strictly increasing along `idom` toward entry). -/
   post : NatMap Nat := .empty
+  /-- Euler-tour entry time of each reachable block (untrusted hint checked via `atTime`). -/
+  tin : NatMap Nat := .empty
+  /-- Euler-tour exit time of each reachable block (checked on exit in `eulerOk`). -/
+  tout : NatMap Nat := .empty
+  /-- Event at each Euler-tour timestamp `t < eulerLen`: `(block, isEnter)`. -/
+  atTime : NatMap (Nat × Bool) := .empty
+  /-- Chronological Euler-tour trace `(block, isEnter)` of `idom` rooted at the entry. -/
+  euler : List (Nat × Bool) := []
+  /-- Length of `euler`. -/
+  eulerLen : Nat := 0
 
 /-- `d` is `b` or an ancestor of `b`, climbing at most `fuel` steps. -/
 def DomTree.ancAux (T : DomTree) (d : Nat) : Nat → Nat → Bool
@@ -71,12 +82,41 @@ def DomTree.ancAux (T : DomTree) (d : Nat) : Nat → Nat → Bool
 /-- `d` is an ancestor-or-self of `b`. -/
 def DomTree.anc (T : DomTree) (d b : Nat) : Bool := T.ancAux d T.size b
 
+/-- O(1) Euler-tour ancestor-or-self check, sound whenever `T.eulerOk` holds (`DomTree.ancE_sound`). -/
+def DomTree.ancE (T : DomTree) (d b : Nat) : Bool :=
+  b == d || match T.tin.find? d, T.tin.find? b, T.tout.find? d with
+    | some td, some tb, some od =>
+      decide (td ≤ tb) && decide (tb < od) && decide (od < T.eulerLen) &&
+      (T.atTime.find? td == some (d, true)) &&
+      (T.atTime.find? tb == some (b, true)) &&
+      (T.atTime.find? od == some (d, false))
+    | _, _, _ => false
+
+/-- Validate an Euler-tour trace `euler` of `T.idom` rooted at `root` in one linear pass with
+    zero map insertions. -/
+def DomTree.eulerOkAux (T : DomTree) (root : Nat) : List (Nat × Bool) → Nat → List Nat → Bool
+  | [], t, stk => stk.isEmpty && t == T.eulerLen
+  | (b, true) :: rest, t, stk =>
+    let parOk := match stk with
+      | [] => b == root && (T.idom.find? b).isNone
+      | p :: _ => T.idom.find? b == some p
+    parOk && (T.atTime.find? t == some (b, true)) && T.eulerOkAux root rest (t + 1) (b :: stk)
+  | (b, false) :: rest, t, stk =>
+    match stk with
+    | top :: restStk =>
+      (top == b) && (T.atTime.find? t == some (b, false)) &&
+      (T.tout.find? b == some t) && T.eulerOkAux root rest (t + 1) restStk
+    | [] => false
+
+def DomTree.eulerOk (T : DomTree) (root : Nat) : Bool :=
+  T.eulerOkAux root T.euler 0 []
+
 /-- Compute the tree: the iterative algorithm, `idom` of the entry removed at the end. -/
 def domTree (f : Func) : DomTree :=
   let S := succMapOnce f
   let n := f.blocks.length
   match f.blocks.head? with
-  | none => ⟨.empty, .empty, n, .empty⟩
+  | none => ⟨.empty, .empty, n, .empty, .empty, .empty, .empty, [], 0⟩
   | some e =>
     let post := (postAux S (4 * n * (n + 1) + 4) [(e.id, false)] .empty []).reverse
     -- postorder numbers, and the predecessors of each block
@@ -108,18 +148,34 @@ def domTree (f : Func) : DomTree :=
     -- the entry has no immediate dominator
     let idom := rpo.foldl (fun m b => if b = e.id then m else
       match idom.find? b with | some d => m.insert b d | none => m) .empty
-    ⟨idom, reachAux S (4 * n * (n + 1) + 4) [e.id] .empty, n, num⟩
+    let children : NatMap (List Nat) := rpo.foldl (fun m b =>
+      match idom.find? b with
+      | some p => m.insert p (b :: (m.find? p).getD [])
+      | none => m) .empty
+    let rec eulerAux : Nat → List (Nat × Bool) → Nat → NatMap Nat → NatMap Nat →
+        NatMap (Nat × Bool) → List (Nat × Bool) →
+        Nat × NatMap Nat × NatMap Nat × NatMap (Nat × Bool) × List (Nat × Bool)
+      | 0, _, t, tin, tout, atT, rev => (t, tin, tout, atT, rev.reverse)
+      | _ + 1, [], t, tin, tout, atT, rev => (t, tin, tout, atT, rev.reverse)
+      | fuel + 1, (b, true) :: st, t, tin, tout, atT, rev =>
+        eulerAux fuel st (t + 1) tin (tout.insert b t) (atT.insert t (b, false)) ((b, false) :: rev)
+      | fuel + 1, (b, false) :: st, t, tin, tout, atT, rev =>
+        let cs := ((children.find? b).getD []).map (·, false)
+        eulerAux fuel (cs ++ (b, true) :: st) (t + 1) (tin.insert b t) tout (atT.insert t (b, true))
+          ((b, true) :: rev)
+    let (elen, tin, tout, atT, euler) := eulerAux (2 * n + 4) [(e.id, false)] 0 .empty .empty .empty []
+    ⟨idom, reachAux S (4 * n * (n + 1) + 4) [e.id] .empty, n, num, tin, tout, atT, euler, elen⟩
 
-/-- The validation of a tree for `f`: checks reachability closure, edge dominance (short-circuiting
-    on entry `e.id`), and acyclicity via strictly increasing postorder numbers `T.post` (no
-    per-block root climbs and no map insertions during validation). -/
+/-- The validation of a tree for `f`: checks reachability closure, Euler-tour trace, edge
+    dominance (using O(1) `ancE`), and acyclicity via strictly increasing postorder numbers
+    `T.post` (no per-block root climbs and no map insertions during validation). -/
 def DomTree.valid (T : DomTree) (f : Func) : Bool :=
   let S := succMap f
   match f.blocks.head? with
   | none => false
   | some e =>
     let inR := fun b => (T.reach.find? b).isSome
-    inR e.id && (T.idom.find? e.id).isNone && T.size ≥ f.blocks.length &&
+    inR e.id && (T.idom.find? e.id).isNone && T.size ≥ f.blocks.length && T.eulerOk e.id &&
     match T.post.find? e.id with
     | none => false
     | some pe =>
@@ -130,7 +186,7 @@ def DomTree.valid (T : DomTree) (f : Func) : Bool :=
             | none => false
           | _, _ => false) &&
          (succsOf S blk.id).all fun b => inR b && (b == e.id || match T.idom.find? b with
-           | some d => d == e.id || T.anc d blk.id
+           | some d => d == e.id || T.ancE d blk.id
            | none => false))
 
 /-! ## D1 -/
@@ -159,6 +215,175 @@ theorem DomTree.ancAux_sound {T : DomTree} {d : Nat} :
 
 theorem DomTree.anc_sound {T : DomTree} {d b : Nat} (h : T.anc d b = true) : T.Anc d b :=
   ancAux_sound _ _ h
+
+private def StackChain (T : DomTree) : List Nat → Prop
+  | [] => True
+  | [_] => True
+  | c :: p :: rest => T.idom.find? c = some p ∧ StackChain T (p :: rest)
+
+private theorem stackChain_anc {T : DomTree} {d : Nat} :
+    ∀ {stk : List Nat} {x : Nat}, StackChain T (x :: stk) → d ∈ x :: stk → T.Anc d x
+  | [], x, _, hd => by
+    simp only [List.mem_singleton] at hd
+    rw [hd]; exact .refl
+  | y :: rest, x, ⟨hxy, hrest⟩, hd => by
+    rcases List.mem_cons.mp hd with rfl | hd'
+    · exact .refl
+    · exact .step hxy (stackChain_anc hrest hd')
+
+private theorem eulerOkAux_len {T : DomTree} {root : Nat} :
+    ∀ {l : List (Nat × Bool)} {t : Nat} {stk : List Nat},
+      T.eulerOkAux root l t stk = true → t + l.length = T.eulerLen
+  | [], t, stk, h => by
+    simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+    simpa using h.2
+  | (b, true) :: rest, t, stk, h => by
+    simp only [DomTree.eulerOkAux, Bool.and_eq_true] at h
+    have ih := eulerOkAux_len h.2
+    simp only [List.length_cons]; omega
+  | (b, false) :: rest, t, stk, h => by
+    cases stk with
+    | nil => cases h
+    | cons top restStk =>
+      simp only [DomTree.eulerOkAux, Bool.and_eq_true] at h
+      have ih := eulerOkAux_len h.2
+      simp only [List.length_cons]; omega
+
+private theorem eulerOkAux_tout {T : DomTree} {root d od : Nat} :
+    ∀ {l : List (Nat × Bool)} {t : Nat} {stk : List Nat},
+      T.eulerOkAux root l t stk = true → t ≤ od → od < t + l.length →
+      T.atTime.find? od = some (d, false) → T.tout.find? d = some od
+  | [], _, _, _, hle, hlt, _ => by simp at hlt; omega
+  | (x, true) :: rest, t, stk, h, hle, hlt, hat => by
+    simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+    by_cases heq : od = t
+    · rw [heq, h.1.2] at hat; cases hat
+    · exact eulerOkAux_tout h.2 (by omega) (by simp only [List.length_cons] at hlt; omega) hat
+  | (x, false) :: rest, t, stk, h, hle, hlt, hat => by
+    cases stk with
+    | nil => cases h
+    | cons top restStk =>
+      simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+      by_cases heq : od = t
+      · rw [heq, h.1.1.2] at hat
+        cases hat
+        exact heq ▸ h.1.2
+      · exact eulerOkAux_tout h.2 (by omega) (by simp only [List.length_cons] at hlt; omega) hat
+
+private theorem eulerOkAux_inStack {T : DomTree} {root d b tb od : Nat} :
+    ∀ {l : List (Nat × Bool)} {t : Nat} {stk : List Nat},
+      T.eulerOkAux root l t stk = true → StackChain T stk → d ∈ stk →
+      t ≤ tb → tb < od → od < t + l.length →
+      T.atTime.find? tb = some (b, true) → T.atTime.find? od = some (d, false) →
+      T.Anc d b
+  | [], _, _, _, _, _, hle, hlt1, hlt2, _, _ => by simp at hlt2; omega
+  | (x, true) :: rest, t, stk, h, hch, hdin, hle, hlt1, hlt2, htb, hod => by
+    cases stk with
+    | nil => cases hdin
+    | cons p restStk =>
+      simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+      have hch' : StackChain T (x :: p :: restStk) := ⟨h.1.1, hch⟩
+      by_cases heq : tb = t
+      · rw [heq, h.1.2] at htb
+        cases htb
+        exact .step h.1.1 (stackChain_anc hch hdin)
+      · exact eulerOkAux_inStack h.2 hch' (List.mem_cons_of_mem x hdin)
+          (by omega) hlt1 (by simp only [List.length_cons] at hlt2; omega) htb hod
+  | (x, false) :: rest, t, stk, h, hch, hdin, hle, hlt1, hlt2, htb, hod => by
+    cases stk with
+    | nil => cases h
+    | cons top restStk =>
+      simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨⟨htop, hat⟩, htout⟩, hrest⟩ := h
+      subst htop
+      by_cases heq : tb = t
+      · rw [heq, hat] at htb; cases htb
+      · have hch' : StackChain T restStk := by
+          cases restStk with
+          | nil => trivial
+          | cons _ _ => exact hch.2
+        have hne : d ≠ top := by
+          intro hdt; subst hdt
+          have htout' := eulerOkAux_tout hrest (by omega)
+            (by simp only [List.length_cons] at hlt2; omega) hod
+          rw [htout] at htout'
+          cases htout'; omega
+        have hdin' : d ∈ restStk := (List.mem_cons.mp hdin).resolve_left hne
+        exact eulerOkAux_inStack hrest hch' hdin'
+          (by omega) hlt1 (by simp only [List.length_cons] at hlt2; omega) htb hod
+
+private theorem eulerOkAux_spec {T : DomTree} {root d b td tb od : Nat} :
+    ∀ {l : List (Nat × Bool)} {t : Nat} {stk : List Nat},
+      T.eulerOkAux root l t stk = true → StackChain T stk →
+      t ≤ td → td < tb → tb < od → od < t + l.length →
+      T.atTime.find? td = some (d, true) → T.atTime.find? tb = some (b, true) →
+      T.atTime.find? od = some (d, false) → T.Anc d b
+  | [], _, _, _, _, _, _, _, hlt, _, _, _ => by simp at hlt; omega
+  | (x, true) :: rest, t, stk, h, hch, hle, hlt1, hlt2, hlt3, htd, htb, hod => by
+    have hch' : StackChain T (x :: stk) := by
+      cases stk with
+      | nil => trivial
+      | cons p restStk =>
+        simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+        exact ⟨h.1.1, hch⟩
+    simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+    by_cases heq : td = t
+    · rw [heq, h.1.2] at htd
+      cases htd
+      exact eulerOkAux_inStack h.2 hch' (List.mem_cons_self ..)
+        (by omega) hlt2 (by simp only [List.length_cons] at hlt3; omega) htb hod
+    · exact eulerOkAux_spec h.2 hch' (by omega) hlt1 hlt2
+        (by simp only [List.length_cons] at hlt3; omega) htd htb hod
+  | (x, false) :: rest, t, stk, h, hch, hle, hlt1, hlt2, hlt3, htd, htb, hod => by
+    cases stk with
+    | nil => cases h
+    | cons top restStk =>
+      simp only [DomTree.eulerOkAux, Bool.and_eq_true, beq_iff_eq] at h
+      by_cases heq : td = t
+      · rw [heq, h.1.1.2] at htd; cases htd
+      · have hch' : StackChain T restStk := by
+          cases restStk with
+          | nil => trivial
+          | cons _ _ => exact hch.2
+        exact eulerOkAux_spec h.2 hch' (by omega) hlt1 hlt2
+          (by simp only [List.length_cons] at hlt3; omega) htd htb hod
+
+theorem DomTree.ancE_sound_of_euler {T : DomTree} {root d b : Nat}
+    (he : T.eulerOk root = true) (h : T.ancE d b = true) : T.Anc d b := by
+  unfold DomTree.ancE at h
+  simp only [Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with rfl | h
+  · exact .refl
+  · cases htd : T.tin.find? d with
+    | none => rw [htd] at h; cases h
+    | some td =>
+      cases htb : T.tin.find? b with
+      | none => rw [htd, htb] at h; cases h
+      | some tb =>
+        cases hod : T.tout.find? d with
+        | none => rw [htd, htb, hod] at h; cases h
+        | some od =>
+          rw [htd, htb, hod] at h
+          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+          obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, hatd⟩, hatb⟩, haod⟩ := h
+          by_cases heq : td = tb
+          · rw [heq, hatb] at hatd; cases hatd; exact .refl
+          · have hlen := eulerOkAux_len he
+            exact eulerOkAux_spec he trivial (Nat.zero_le td) (by omega) h2 (by omega) hatd hatb haod
+
+theorem DomTree.valid_euler {T : DomTree} {f : Func} (hv : T.valid f = true) {e : Block}
+    (he : f.blocks.head? = some e) : T.eulerOk e.id = true := by
+  unfold DomTree.valid at hv
+  rw [he] at hv
+  dsimp only at hv
+  simp only [Bool.and_eq_true] at hv
+  exact hv.1.2
+
+theorem DomTree.ancE_sound {T : DomTree} {f : Func} (hv : T.valid f = true) {d b : Nat}
+    (h : T.ancE d b = true) : T.Anc d b := by
+  rcases hh : f.blocks.head? with _ | e
+  · simp [DomTree.valid, hh] at hv
+  · exact ancE_sound_of_euler (valid_euler hv hh) h
 
 /-- An edge of `f`. -/
 def Edge (f : Func) (p b : Nat) : Prop := ∃ blk, f.block? p = some blk ∧ b ∈ blk.term.succs
@@ -215,7 +440,7 @@ theorem DomTree.valid_entry_core {T : DomTree} {f : Func} (hv : T.valid f = true
   rw [he] at hv
   dsimp only at hv
   simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hv
-  exact ⟨hv.1.1.1, hv.1.1.2⟩
+  exact ⟨hv.1.1.1.1, hv.1.1.1.2⟩
 
 /-- In a valid tree the entry is an ancestor-or-self of every block of the reachable set. -/
 theorem DomTree.valid_root {T : DomTree} {f : Func} {e : Block} (hv : T.valid f = true)
@@ -332,7 +557,7 @@ theorem DomTree.valid_edge_core {T : DomTree} {f : Func} (hv : T.valid f = true)
         simp only [Bool.or_eq_true, beq_iff_eq] at hd
         rcases hd with rfl | hanc
         · exact ⟨e.id, rfl, hid ▸ valid_root hv hh hmem (hid.symm ▸ hp)⟩
-        · exact ⟨d, rfl, hid ▸ anc_sound hanc⟩
+        · exact ⟨d, rfl, hid ▸ ancE_sound hv hanc⟩
 
 theorem DomTree.valid_edge_ne {T : DomTree} {f : Func} {e : Block} (hv : T.valid f = true)
     (he : f.blocks.head? = some e) {p b : Nat} (hp : (T.reach.find? p).isSome = true)
@@ -364,7 +589,7 @@ theorem DomTree.valid_edge_ne {T : DomTree} {f : Func} {e : Block} (hv : T.valid
         simp only [Bool.or_eq_true, beq_iff_eq] at hd
         rcases hd with rfl | hanc
         · exact ⟨e.id, rfl, hid ▸ valid_root hv he hmem (hid.symm ▸ hp)⟩
-        · exact ⟨d, rfl, hid ▸ anc_sound hanc⟩
+        · exact ⟨d, rfl, hid ▸ ancE_sound hv hanc⟩
 
 /-- D1: in a tree the validation accepts, an ancestor-or-self of a block lies on every path
     from the entry to it. -/

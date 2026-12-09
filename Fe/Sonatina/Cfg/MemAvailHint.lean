@@ -23,7 +23,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 /-- A value is in scope at the entry of `blk` and is no phi of it: a parameter, or defined by a statement of a strict
     dominator. -/
 def inScopeAt (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock) (x : Nat) : Bool :=
-  Steps.useOk D T blk.id 0 (.var x) && !(blk.phis.any (·.dst == x))
+  Steps.useOkE D T blk.id 0 (.var x) && !(blk.phis.any (·.dst == x))
 
 /-- The fact's root and value are in scope at the entry of `blk`. -/
 def Fact.entryOk (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock) (φ : Fact) : Bool :=
@@ -57,7 +57,7 @@ theorem hintOk_eq (structs : List (String × List Ty)) (f : HFunc) (R : Entry) :
 /-- The checker's claims for the entry of each block of `f` (untrusted: `hintOk` checks them). -/
 def availHint (structs : List (String × List Ty)) (f : HFunc) : Entry :=
   let S := DomScope.of f
-  EntryHint.hint (trWith (accessM structs f.defMap)) (Fact.entryOk S.defs S.dom) f
+  EntryHint.hintWith (trWith (accessM structs f.defMap)) (Fact.entryOk S.defs S.dom) f S.dom.reach
 
 /-! ## The forwardable loads from the claims -/
 

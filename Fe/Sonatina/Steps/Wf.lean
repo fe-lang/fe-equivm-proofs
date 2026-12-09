@@ -268,6 +268,15 @@ def useOk (D : NatMap Def) (T : DomTree) (b k : Nat) : Operand → Bool
     | none => false
   | _ => true
 
+/-- Same as `useOk`, using O(1) Euler-tour dominance `T.ancE` (sound under `T.valid f = true`). -/
+def useOkE (D : NatMap Def) (T : DomTree) (b k : Nat) : Operand → Bool
+  | .var v => match D.find? v with
+    | some .param => true
+    | some (.phi d) => d == b || (d != b && T.ancE d b)
+    | some (.stmt d j) => (d == b && decide (j < k)) || (d != b && T.ancE d b)
+    | none => false
+  | _ => true
+
 /-- A use of the operand by a phi, from predecessor `p`: a parameter, or defined in an
     ancestor-or-self of `p`. -/
 def phiUseOk (D : NatMap Def) (T : DomTree) (p : Nat) : Operand → Bool
@@ -378,6 +387,30 @@ theorem useOk_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
       exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, hj, s, hs, hv⟩⟩)
     · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.anc_sound ha,
         ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩⟩)
+
+/-- A use `useOkE` accepts in a valid dominator tree is dominated by its definition. -/
+theorem useOkE_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
+    (hv : T.valid f = true) {b k v : Nat} (h : useOkE (defsOf f) T b k (.var v) = true) :
+    DomAt f T b k v := by
+  rcases hD : (defsOf f).find? v with _ | d <;> simp only [useOkE, hD, Bool.false_eq_true] at h
+  rcases mem_defList (defsOf_mem hD) with ⟨rfl, hp⟩ | ⟨bb, hbb, phi, hphi, rfl, rfl⟩ |
+    ⟨bb, hbb, j, s, hs, rfl, hv'⟩
+  · exact Or.inl hp
+  · have hblk := block?_of_mem hn hbb
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at h
+    rcases h with h | ⟨hne, ha⟩
+    · subst h
+      exact Or.inr (Or.inl ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩)
+    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.ancE_sound hv ha,
+        ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩⟩)
+  · have hblk := block?_of_mem hn hbb
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq,
+      decide_eq_true_eq] at h
+    rcases h with ⟨h, hj⟩ | ⟨hne, ha⟩
+    · subst h
+      exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, hj, s, hs, hv'⟩⟩)
+    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.ancE_sound hv ha,
+        ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv'⟩⟩⟩)
 
 /-- A phi's use `phiUseOk` accepts, from `p`, is a parameter or defined in an ancestor-or-self
     of `p`. -/
