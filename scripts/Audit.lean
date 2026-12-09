@@ -121,6 +121,7 @@ import Fe.Sonatina.Link2.S1FeScalarStore
 import Fe.Sonatina.Link2.S1FeConstant
 import Fe.Sonatina.Link2.CallTests
 import Fe.Sonatina.Link2.OpsTests
+import Fe.Sonatina.Link2.BlocksTests
 /-! Prints the axioms each capstone theorem depends on, in order of name, counting the
 `native_decide` evaluations instead of listing them.  The capstones are each contract's Stele certificate
 (`fe…ContractCorrect`), the refinement certificates (`fe…Refines…`), the conservation theorems
@@ -311,7 +312,10 @@ it evaluates returns the value) and `Fe.Link2.Fold.foldP_steps` (a `define` it e
 calls of bodies, `Fe.Link2.call_sound` and `Fe.Link2.callHalt_sound`, and their kernel instance
 `Fe.Link2.Reader.aps_sim`; C3's comparisons, `Fe.Link2.cmp_sound`, and the templates of one pure U instruction,
 `Fe.Link2.op1_sound`; C7's aggregates, `Fe.Link2.agg_sound`, with their kernel instance
-`Fe.Link2.Holder.newCallData_sim`, and the aggregate fold, `Fe.Link2.aggFold_sound`.  Run:
+`Fe.Link2.Holder.newCallData_sim`, and the aggregate fold, `Fe.Link2.aggFold_sound`; C11a's block graphs, an edge's
+base (`Fe.Link2.Inv.weaken`), a function with no `ret` (`Fe.Link2.noRet_sound`) and the halting builtins
+(`Fe.Link2.haltOk_sound`), with their kernel instances `Fe.Link2.Holder.dynamicPayloadSize_sim`, `indexOutOfBounds_sim`
+and `decodeError_sim`.  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -364,6 +368,9 @@ open Lean
           ``Fe.Link2.call_sound, ``Fe.Link2.callHalt_sound, ``Fe.Link2.Reader.aps_sim,
           ``Fe.Link2.cmp_sound, ``Fe.Link2.op1_sound,
           ``Fe.Link2.agg_sound, ``Fe.Link2.aggFold_sound, ``Fe.Link2.Holder.newCallData_sim,
+          ``Fe.Link2.Inv.weaken, ``Fe.Link2.noRet_sound, ``Fe.Link2.haltOk_sound,
+          ``Fe.Link2.Holder.dynamicPayloadSize_sim, ``Fe.Link2.Holder.indexOutOfBounds_sim,
+          ``Fe.Link2.Holder.decodeError_sim,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
