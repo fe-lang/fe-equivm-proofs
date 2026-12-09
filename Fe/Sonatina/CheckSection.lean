@@ -55,7 +55,7 @@ def prologue (low : Lowering) (isEntry : Bool) (events : List Event) : List Even
 theorem checkBlock_ok {code : CodeSection} {low : Lowering} {hint : FuncHint} {f : Func}
     {fr : Frame} {sp : FuncSpill} {isRoot : Bool} {entryBlock : Block} {place : Nat → Option Nat}
     {rank : Nat → Nat} {b : Block}
-    (h : checkBlock code low hint f fr sp isRoot entryBlock place rank b = .ok ()) :
+    (h : checkBlock code (codeTree code.bytecode) low hint f fr sp isRoot entryBlock place rank b = .ok ()) :
     ∃ hb pc stack events calls exit,
       hint.blocks.find? (·.block == b.id) = some hb ∧ place b.id = some pc ∧
       (Ctx.ofBlock f b code.symbols fr sp).entryStack hb = some stack ∧
@@ -131,11 +131,11 @@ theorem forM_bind_ok {α ε : Type} {g : α → Except ε Unit} {l : List α} {k
 
 /-- What a function the checker accepts is. -/
 theorem checkFunc_ok {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G : Guard}
-    {entry : String} {hint : FuncHint} (h : checkFunc code low plan G entry hint = .ok ()) :
+    {entry : String} {hint : FuncHint} (h : checkFunc code (codeTree code.bytecode) low plan G entry hint = .ok ()) :
     ∃ f entryBlock, low.machine.func? hint.name = some f ∧ f.blocks.head? = some entryBlock ∧
       (∀ x ∈ funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD [])
         (funcSpill plan G hint.name f entryBlock).live, x.1 = true) ∧
-      ∀ b ∈ f.blocks, checkBlock code low hint f (frameOf low entry f)
+      ∀ b ∈ f.blocks, checkBlock code (codeTree code.bytecode) low hint f (frameOf low entry f)
         (funcSpill plan G hint.name f entryBlock) (hint.name == entry)
         entryBlock (placeIn low hint.name) (zeroRank f (placeIn low hint.name) f.blocks.length)
           b = .ok () := by
@@ -162,7 +162,7 @@ theorem checkSection_ok {code : CodeSection} {entry : String} {plan : SpillPlan}
     (h : checkSection code entry plan = .ok ()) :
     ∃ low, code.lowering = some low ∧ code.bytecode.size < UInt256.size ∧
       low.funcs.any (·.name == entry) = true ∧
-      ∀ hint ∈ low.funcs, checkFunc code { low with machine := low.machine.instrument plan } plan
+      ∀ hint ∈ low.funcs, checkFunc code (codeTree code.bytecode) { low with machine := low.machine.instrument plan } plan
         (plan.guard (low.machine.instrument plan)) entry hint = .ok () := by
   unfold checkSection at h
   cases hlow : code.lowering with

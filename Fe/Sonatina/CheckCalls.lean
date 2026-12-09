@@ -1138,7 +1138,7 @@ theorem block_run {code : CodeSection} {low : Lowering} {hint : FuncHint} {f : F
     (hnd : nodup (f.blocks.flatMap fun b =>
         b.phis.map (·.dst) ++ b.body.flatMap (·.dsts.map (·.1))) = true)
     (hsg : sp.guard = g.at f.name)
-    (hchk : ∀ b ∈ f.blocks, checkBlock code low hint f fr sp isRoot eb
+    (hchk : ∀ b ∈ f.blocks, checkBlock code (codeTree code.bytecode) low hint f fr sp isRoot eb
         (placeIn low hint.name) (zeroRank f (placeIn low hint.name) f.blocks.length) b = .ok ())
     (hpred : ∀ x ∈ f.blocks, eb.id ∉ x.term.succs)
     (hexact : ∀ b ∈ f.blocks, fr.exact b.id = false → ∀ s ∈ b.term.succs, fr.exact s = false)
@@ -1626,14 +1626,14 @@ theorem exitOf_ret_term {c : Ctx} {vs : List Operand} {e : Exit}
 
 /-- What a function the checker accepts is, as `block_run` asks it. -/
 theorem func_facts {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G : Guard}
-    {entry : String} {hint : FuncHint} (h : checkFunc code low plan G entry hint = .ok ()) :
+    {entry : String} {hint : FuncHint} (h : checkFunc code (codeTree code.bytecode) low plan G entry hint = .ok ()) :
     ∃ f eb, low.machine.func? hint.name = some f ∧ f.blocks.head? = some eb ∧
       (f.blocks.all fun b => b.phis.all (·.ty.bits == 256) &&
         b.body.all (·.dsts.all (·.2.bits == 256))) = true ∧
       nodup (f.blocks.flatMap fun b =>
         b.phis.map (·.dst) ++ b.body.flatMap (·.dsts.map (·.1))) = true ∧
       (funcSpill plan G hint.name f eb).guard = G.at f.name ∧
-      (∀ b ∈ f.blocks, checkBlock code low hint f (frameOf low entry f)
+      (∀ b ∈ f.blocks, checkBlock code (codeTree code.bytecode) low hint f (frameOf low entry f)
         (funcSpill plan G hint.name f eb) (hint.name == entry) eb (placeIn low hint.name)
         (zeroRank f (placeIn low hint.name) f.blocks.length) b = .ok ()) ∧
       (∀ x ∈ f.blocks, eb.id ∉ x.term.succs) ∧
@@ -1703,7 +1703,7 @@ theorem func_facts {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G :
       cases sl <;> simp at he'
       subst he'
       have := List.all_eq_true.mp (List.all_eq_true.mp hslotids h hh) _ hsl
-      simpa using this
+      simp [frameOf] at this; exact of_decide_eq_true this
     · exact lt_fresh (List.mem_append_right _ (List.mem_flatMap.mpr ⟨b, hb,
         List.mem_append_left _ h1⟩))
     · exact lt_fresh (List.mem_append_right _ (List.mem_flatMap.mpr ⟨b, hb,
@@ -1723,7 +1723,8 @@ theorem func_facts {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G :
         simp only [Option.bind_some] at hv'
         split_ifs at hv'
         cases hv'
-        simpa using List.all_eq_true.mp hwords _ (mem_of_lookup hl)
+        have := List.all_eq_true.mp hwords _ (mem_of_lookup hl)
+        simp [frameOf] at this; exact of_decide_eq_true this
   · rcases hroot with h | h
     · exact absurd hr h
     · exact ⟨by simpa using h.1.1, by simpa using h.1.2, h.2⟩
@@ -1801,7 +1802,7 @@ theorem func_run {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G : G
     {entry : String} {I : ExecutionEnv} {tail : ByteArray} {ic : Fe.Sonatina.Ctx}
     (hI : I.code = code.bytecode ++ tail) (hsize : code.bytecode.size < UInt256.size)
     (hsym : ic.symbol = (code.symbols.lookup ·))
-    (hfs : ∀ hint ∈ low.funcs, checkFunc code low plan G entry hint = .ok ())
+    (hfs : ∀ hint ∈ low.funcs, checkFunc code (codeTree code.bytecode) low plan G entry hint = .ok ())
     (hK : low.machine.hasCalls = true → K = true) :
     ∀ fuel (hint : FuncHint) (f : Func) (eb b : Block) prev env w st ret B inh,
       hint ∈ low.funcs → low.machine.func? hint.name = some f → f.blocks.head? = some eb →

@@ -966,7 +966,7 @@ def frameOf (low : Lowering) (entry : String) (f : Func) : Frame :=
 
 /-- Block `b` of function `f` matches its bytes, from its offset and planned entry stack, the
     section entry's block's events led by the free pointer's store. -/
-def checkBlock (code : CodeSection) (low : Lowering) (hint : FuncHint) (f : Func) (fr : Frame)
+def checkBlock (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat)) (low : Lowering) (hint : FuncHint) (f : Func) (fr : Frame)
     (sp : FuncSpill) (isRoot : Bool) (entryBlock : Block) (place : Nat → Option Nat) (rank : Nat → Nat)
     (b : Block) : Except String Unit := do
   let c := Ctx.ofBlock f b code.symbols fr sp
@@ -992,7 +992,7 @@ def checkBlock (code : CodeSection) (low : Lowering) (hint : FuncHint) (f : Func
     | some ptr, true => { op := .MSTORE, args := [.const 0x40, .const ptr], result := none } :: events
     | _, _ => events
   let held := (sp.spillIn b.id).map fun (v, a) => ⟨a, .atom v, some v⟩
-  unless run code.bytecode (codeTree code.bytecode) c hint.blocks place
+  unless run code.bytecode tree c hint.blocks place
       b.id (2 * low.codeSize + 2)
       ⟨pc, stack, events, exit, calls, held⟩ do
     throw s!"block{b.id} at {pc} does not match its bytes"
@@ -1007,7 +1007,7 @@ def funcChecks (low : Lowering) (entry : String) (hint : FuncHint) (f : Func)
     (entryBlock : Block) (p : FuncPlan) (L : Live) : List (Bool × String) :=
   let fr := frameOf low entry f
   [(inClass hint, s!"{hint.name} is outside the class"),
-   (p.words.all (·.1 < f.fresh) && (p.isEmpty || f.liveClosed p L),
+   (p.words.all (·.1 < fr.retId) && (p.isEmpty || f.liveClosed p L),
     s!"the spill plan of {hint.name} does not fit its machine IR"),
    (f.blocks.all (fun b =>
       b.phis.all (·.ty.bits == 256) && b.body.all (·.dsts.all (·.2.bits == 256))) &&
@@ -1030,7 +1030,7 @@ def funcChecks (low : Lowering) (entry : String) (hint : FuncHint) (f : Func)
         !h.entryStack.dropLast.contains .funcReturn
       else fr.returns || !h.entryStack.contains .funcReturn,
     s!"a block of {hint.name} has the return address out of place"),
-   (hint.blocks.all (·.entryStack.all fun | .value id => id < f.fresh | _ => true),
+   (hint.blocks.all (·.entryStack.all fun | .value id => id < fr.retId | _ => true),
     s!"a block of {hint.name} is entered with a value it has not"),
    ((hint.blocks.find? (·.block == entryBlock.id)).map (·.entryStack) ==
       some (f.params.map (.value ·.1) ++ if fr.returns then [.funcReturn] else []),
@@ -1045,7 +1045,7 @@ def funcSpill (plan : SpillPlan) (G : Guard) (name : String) (f : Func) (eb : Bl
 
 /-- Function `hint` of the section is as `funcChecks` says and matches its bytes, block by
     block. -/
-def checkFunc (code : CodeSection) (low : Lowering) (plan : SpillPlan) (G : Guard)
+def checkFunc (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat)) (low : Lowering) (plan : SpillPlan) (G : Guard)
     (entry : String) (hint : FuncHint) : Except String Unit := do
   let some f := low.machine.funcN hint.name | throw s!"no machine IR of {hint.name}"
   let some entryBlock := f.blocks.head? | throw s!"{hint.name} has no entry block"
@@ -1053,7 +1053,7 @@ def checkFunc (code : CodeSection) (low : Lowering) (plan : SpillPlan) (G : Guar
   (funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD []) sp.live).forM
     fun (ok, msg) => unless ok do throw msg
   let place := placeIn low hint.name
-  f.blocks.forM (checkBlock code low hint f (frameOf low entry f) sp (hint.name == entry)
+  f.blocks.forM (checkBlock code tree low hint f (frameOf low entry f) sp (hint.name == entry)
     entryBlock place (zeroRank f place f.blocks.length))
 
 /-- Every function of the section matches its bytes, the section's entry among them: its
@@ -1065,7 +1065,8 @@ def checkSection (code : CodeSection) (entry : String) (plan : SpillPlan) :
   unless code.bytecode.size < UInt256.size do throw "the code does not fit a word"
   unless low.funcs.any (·.name == entry) do throw "no hint of the entry function"
   let low := { low with machine := low.machine.instrument plan }
-  low.funcs.forM (checkFunc code low plan (plan.guard low.machine) entry)
+  let tree := codeTree code.bytecode
+  low.funcs.forM (checkFunc code tree low plan (plan.guard low.machine) entry)
 
 /-- The entry function of each section of the sidecar's object. -/
 def entries (s : Sidecar) : List (String × String) :=

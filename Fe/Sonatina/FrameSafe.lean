@@ -172,14 +172,13 @@ where
 
 /-- The reloads the bytes make in function `hint` of the section, found by walking each block
     of its instrumented machine IR: each value and point. -/
-def walkFunc (code : CodeSection) (low : Lowering) (entry : String) (hint : FuncHint)
+def walkFunc (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat)) (low : Lowering) (entry : String) (hint : FuncHint)
     (words : List (Nat × Nat)) : List (Nat × Nat × Nat) := Id.run do
   let some f := low.machine.func? hint.name | return []
   let fi := f.instrument words
   let fr := frameOf low entry fi
   let place := placeIn low hint.name
   let live := irLiveIn fi
-  let tree := codeTree code.bytecode
   let isRoot := hint.name == entry
   let entryId := (fi.blocks.head?.map (·.id)).getD 0
   fi.blocks.flatMap fun b =>
@@ -207,12 +206,14 @@ def walkFunc (code : CodeSection) (low : Lowering) (entry : String) (hint : Func
 def CodeSection.spillPlan (code : CodeSection) (entry : String) : SpillPlan :=
   match code.lowering with
   | none => []
-  | some low => low.funcs.filterMap fun hint =>
-    if hint.spillWords.isEmpty then none else
-      let reloads := walkFunc code low entry hint hint.spillWords
-      some (hint.name, hint.spillWords.map fun (v, w) =>
-        ⟨v, w, normPoints (reloads.filterMap fun (v', b, k) =>
-          if v' == v then some (b, k) else none)⟩)
+  | some low =>
+    let tree := codeTree code.bytecode
+    low.funcs.filterMap fun hint =>
+      if hint.spillWords.isEmpty then none else
+        let reloads := walkFunc code tree low entry hint hint.spillWords
+        some (hint.name, hint.spillWords.map fun (v, w) =>
+          ⟨v, w, normPoints (reloads.filterMap fun (v', b, k) =>
+            if v' == v then some (b, k) else none)⟩)
 where
   normPoints (ps : List (Nat × Nat)) : List (Nat × Nat) := ps.eraseDups
 
