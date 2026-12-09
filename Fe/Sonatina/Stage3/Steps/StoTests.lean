@@ -173,6 +173,11 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 -- accepted: a memory statement in the window once a kept store has run in the block (the call is not static)
 #guard dead ("        evm_sstore 5.i256 v0;\n" ++ w0 ++ "        mstore v9 v0 i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
   ("        evm_sstore 5.i256 v0;\n        mstore v9 v0 i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+-- accepted: allocations in the window once a kept store has run, while the pending slots are immediates
+#guard dead ("        evm_sstore 5.i256 v0;\n" ++ w0 ++
+    "        v1.*i256 = alloca i256;\n        v2.*i8 = evm_malloc 32.i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+  ("        evm_sstore 5.i256 v0;\n        v1.*i256 = alloca i256;\n        v2.*i8 = evm_malloc 32.i256;\n" ++
+    "        evm_sstore 0.i256 1.i256;\n" ++ ret)
 
 -- refused: a load of the slot in the window
 #guard !dead (w0 ++ "        v1.i256 = evm_sload 0.i256;\n        evm_sstore 0.i256 v1;\n" ++ ret)
@@ -200,9 +205,13 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 -- refused: the removed store is the later of two equal ones (the output ends with 2 in the slot, the input with 1)
 #guard !dead ("        evm_sstore 0.i256 1.i256;\n        evm_sstore 0.i256 2.i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
   ("        evm_sstore 0.i256 1.i256;\n        evm_sstore 0.i256 2.i256;\n" ++ ret)
--- refused: an allocation in the window, even after a kept store (a slot operand at `i256` may hold a pointer)
-#guard !dead ("        evm_sstore 5.i256 v0;\n" ++ w0 ++ "        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
-  ("        evm_sstore 5.i256 v0;\n        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+-- refused: an allocation in the window before any kept store has run
+#guard !dead (w0 ++ "        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+  ("        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+-- refused: an allocation in the window while a slot operand that is a variable is pending, even after a kept store (at
+-- `i256` it may hold a pointer, whose word a new block can change)
+#guard !dead ("        evm_sstore 5.i256 v0;\n        evm_sstore v0 v0;\n        v1.*i256 = alloca i256;\n        evm_sstore v0 1.i256;\n" ++ ret)
+  ("        evm_sstore 5.i256 v0;\n        v1.*i256 = alloca i256;\n        evm_sstore v0 1.i256;\n" ++ ret)
 
 /-! ## The step's check -/
 
