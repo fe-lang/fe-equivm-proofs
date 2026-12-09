@@ -272,7 +272,7 @@ def twinClient (hP : hPre f = true) (hW : ∀ v t, L.lookup v = some t → TwinA
     DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hF hV.1 hadv) hbv fun hsupp => by
       obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
       exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩
-  stepCall hb hr hs _ hV hF hsi hbv _ hadv :=
+  stepCall hb hr hs _ hV hF hsi hbv _ hadv _ :=
     DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hF hV.1 hadv) hbv fun hsupp =>
       (pureSpec_not_call hsi hsupp).elim
   hidStep hb hr hs _ _ hF hst hbv :=
@@ -357,7 +357,7 @@ def claimsBody (hP : hPre f = true) (hH : ClaimsHid f T R RW RZ L c I) (hcf : Ca
     EnvFits.bindVals (declsNodup_of_hPre hP)
       (fun _ hd => Cfg.declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd) hF.2.2.2.1 hbv,
     guardPoint_stmt hP hb hr hs hF.2.2.2.2 hV.1 hadv hbv⟩
-  stepCall hb hr hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
+  stepCall hb hr hs _ hV hF hsi hbv _ hadv _ := ⟨fun _ hb' => (by
       obtain rfl := Option.some.inj (hb.symm.trans hb')
       obtain ⟨hFi, hFw, hFz⟩ := hF.1 _ hb
       rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, factsTakeT_succ (T := wordZT f) hs]

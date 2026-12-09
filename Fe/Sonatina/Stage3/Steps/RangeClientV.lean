@@ -115,7 +115,7 @@ def claimsBodyV (hP : hPre f = true) (hid : ClaimsHidV f R RW L c I) (hcf : Call
     DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hF.2.2 hV.1 hadv) hbv fun hsupp => by
       obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
       exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩⟩
-  stepCall hb hr hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
+  stepCall hb hr hs _ hV hF hsi hbv _ hadv _ := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
     rw [factsTake_succ hs, factsTakeW_succ hs]
     refine ⟨?_, wstep_wholds_call hV.1 hadv (hF.1 _ hb).2 hsi hbv⟩
