@@ -21,10 +21,11 @@ file adds is why the statement that defines a decided condition gives `k` (`DecW
   condition is the same instruction at the same state on the same operand values (`DefFacts`, the state `stab` of `Gvn.pureSpec`), so it
   is `v`. A pin on an `i256` (`≠ 0` read as `= 1`) is not built: `r` must be declared `i1`.
 * **a pinned equality** (`decEq`, `hid_decEq`): the condition is a comparison or an `is_zero` (`wordRead`), and an earlier `i1` that a
-  pin gives 1 is `eq a (imm w n)` (read through `L₂`, `a` declared `iw`).  Where the pin holds that `eq` gave 1 at the same state, so
-  `a` is a scalar with the immediate's bits and word, which is all a comparison or an `is_zero` reads of an operand: with `a` read as
-  the immediate, the condition folds (`Gvn.constOf`) to its value.  GVN's propagation of an `eq` edge: `eq v199 32` pinned, then
-  `is_zero v263` with `v263 ≡ v199`.  Any other instruction may read more of `a` (an `i256` may hold a pointer, which an `add` keeps).
+  pin gives 1 is `eq a (imm w n)` (read through `L₂`).  Where the pin holds that `eq` gave 1 at the same state, so `a` is a scalar
+  with the immediate's bits and word (H compares values of one width), which is all a comparison or an `is_zero` reads of an
+  operand: with `a` read as the immediate, the condition folds (`Gvn.constOf`) to its value.  GVN's propagation of an `eq` edge:
+  `eq v199 32` pinned, then `is_zero v263` with `v263 ≡ v199`.  Any other instruction may read more of `a` (an `i256` may hold a
+  pointer, which an `add` keeps).
 * **a value against itself** (`decSelf`): once the instruction is read through `L₂` it is `Gvn.constOf` (a comparison of one value with
   itself, `BranchPrune.selfOf`, or a fold of immediates).
 
@@ -275,15 +276,14 @@ def wordRead : HInst → Bool
   | _ => false
 
 /-- The comparison or `is_zero` `s` at `(B, k)` folds to `t` once read through `L₂` and with `a` read as the immediate `imm w n`, where
-    an earlier `i1` that a pin gives 1 at `B` is `eq a (imm w n)` (read through `L₂`; `a` declared `iw`).  There the `eq` gave 1, so
-    `a`'s value has the immediate's bits and word, which is all `s` reads of it. -/
+    an earlier `i1` that a pin gives 1 at `B` is `eq a (imm w n)` (read through `L₂`).  There the `eq` gave 1, so `a`'s value is a
+    scalar of the immediate's bits and word (H compares values of one width), which is all `s` reads of it. -/
 def decEq (f : HFunc) (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand) (S : Scope := Scope.of f) : Bool :=
   wordRead s.inst && S.pins.any fun p =>
     p.2.2 == 1 && S.dom.anc p.1 B && Steps.useOk S.defs S.dom B k (.var p.2.1) &&
       f.blocks.any fun B' => B'.body.any fun sr => sr.dsts.map (·.1) == [p.2.1] && Gvn.pureOne sr.inst &&
         match eqImmOf (sr.inst.mapOps (aliasOp L₂)) with
-        | some (a, w, n) => decide (S.ty a = some (.int w)) &&
-            Gvn.constOf s.dsts ((s.inst.mapOps (aliasOp L₂)).mapOps (aliasOp [(a, .imm w n)])) == some t
+        | some (a, w, n) => Gvn.constOf s.dsts ((s.inst.mapOps (aliasOp L₂)).mapOps (aliasOp [(a, .imm w n)])) == some t
         | none => false
 
 section dec
@@ -508,7 +508,8 @@ theorem stepInst_cmp_vals {e : HEnv} {st st' : H.State} {op : CmpOp} {a b : Oper
         · simp [hXs, hYs] at h
       · simp [hXs] at h
 
-/-- An `eq` of `x` and an immediate that gives 1: `x` is a scalar with the immediate's bits and word. -/
+/-- An `eq` of `x` and an immediate that gives 1: `x` is a scalar with the immediate's bits and word (H compares only operands of
+    one width, `H.stepInst`'s `cmp`, `Fe/Sonatina/H/Inst.lean:456`). -/
 theorem eq_imm_one {e : HEnv} {st st' : H.State} {x : Operand} {w n : Nat}
     (h : H.stepInst c I e st (.base (.cmp .eq x (.imm w n))) = .ok [.int 1 1] st' ∨
       H.stepInst c I e st (.base (.cmp .eq (.imm w n) x)) = .ok [.int 1 1] st') :
@@ -645,7 +646,7 @@ theorem hid_decEq (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok
   subst hv1
   split at hmatch
   · rename_i a w n heqi
-    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hmatch
+    simp only [beq_iff_eq] at hmatch
     have hpv : e[r]? = some (.int 1 1) := hpin (T, r, 1) hpm (Steps.DomTree.anc_sound hanc)
     have hdomr : DomAt f.skel f.dom b k r := Steps.useOk_sound (DefinedH.hPre_ids hP) huse
     obtain ⟨k', hk'⟩ := List.mem_iff_getElem?.mp hsrm
@@ -686,7 +687,7 @@ theorem hid_decEq (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok
       rcases wordRead_cases hcmp with ⟨op, o₁, o₂, hsi⟩ | ⟨o₁, hsi⟩ <;> rw [hsi] at hm₁ ⊢
       · exact stepInst_cmp_congr (fun o _ => hga o) hm₁
       · exact stepInst_isZero_congr (hga _) hm₁
-    exact Gvn.const_val hmatch.2 hm₂
+    exact Gvn.const_val hmatch hm₂
   · cases hmatch
 
 end dec
@@ -718,8 +719,8 @@ theorem dec_imm {L₂ : List (Nat × Operand)} {b k : Nat} {s : HStmt} {t : Oper
   · simp only [decEq, Bool.and_eq_true, List.any_eq_true] at h
     obtain ⟨-, p, -, -, B', -, sr, -, -, hmatch⟩ := h
     split at hmatch
-    · simp only [Bool.and_eq_true, beq_iff_eq] at hmatch
-      obtain ⟨q, -, hq⟩ := Option.map_eq_some_iff.mp hmatch.2
+    · simp only [beq_iff_eq] at hmatch
+      obtain ⟨q, -, hq⟩ := Option.map_eq_some_iff.mp hmatch
       exact ⟨_, _, hq.symm⟩
     · cases hmatch
 

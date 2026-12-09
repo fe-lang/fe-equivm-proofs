@@ -28,8 +28,8 @@ against a rule; refused, the same at another index (an entry that rests on nothi
 
 A pinned equality (`decEq`): accepted, `lt v0 32` under a pinned `eq v0 32` and under `eq 32 v0`, through an alias (`add v0 1` twice),
 an `is_zero v0`; refused, the wrong value (for `lt` and for `is_zero`), a pinned equality that does not dominate the condition, one
-pinned to 0, one of `v0` at another width than the immediate, a pinned `ne`, a comparison of `add v0 1` (read only in a comparison or an
-`is_zero`).
+pinned to 0, one of `v0` at another width than the immediate (no fold), a pinned `ne`, a comparison of `add v0 1` (read only in a
+comparison or an `is_zero`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.GvnPrune.Tests
@@ -266,7 +266,7 @@ def eqOut (cmp : String) : String := fn [eqB0 cmp, "block1:
     br v3 block3 block4;", b3, b4]) (fn [eqB0 "eq v0 32.i256", "block1:\n    return 7.i256;", "block2:
     v3.i1 = lt v0 32.i256;
     jump block4;", b4])
--- `v0` at another width than the immediate
+-- `v0` at another width than the immediate: `lt 32.i64 32.i256` does not fold (and that `eq` never gives 1)
 #guard rejects "no `i1` of its instruction is pinned" (eqIn "eq v0 32.i64") (eqOut "eq v0 32.i64")
 -- a pinned `ne`: `v0 ≠ 32` gives `v0` no value
 #guard rejects "no `i1` of its instruction is pinned" (eqIn "ne v0 32.i256") (eqOut "ne v0 32.i256")
