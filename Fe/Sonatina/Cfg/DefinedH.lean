@@ -218,8 +218,7 @@ theorem declTypes_keys (f : H.HFunc) :
 /-- A value is declared at one type. -/
 theorem decl_unique {f : H.HFunc} (h : ssa f.skel (domTree f.skel) = true) {v : Nat} {t₁ t₂ : Ty}
     (h₁ : f.Decl v t₁) (h₂ : f.Decl v t₂) : t₁ = t₂ :=
-  Classical.byCases (fun h0 : t₁ = t₂ => h0) fun h0 =>
-    absurd (nodup_fst_fun (by unfold H.HFunc.decls; rw [declTypes_keys]; exact UniqueDefs.of_ssa h) h₁ h₂) h0
+  nodup_fst_fun (by unfold H.HFunc.decls; rw [declTypes_keys]; exact UniqueDefs.of_ssa h) h₁ h₂
 
 /-- Every value is declared at one type, as `decl_unique` says. -/
 def DeclUnique (f : H.HFunc) : Prop := ∀ v t₁ t₂, f.Decl v t₁ → f.Decl v t₂ → t₁ = t₂

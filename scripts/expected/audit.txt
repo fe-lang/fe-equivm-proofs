@@ -112,7 +112,7 @@ Fe.Sonatina.Cfg.ConvTests.ExB.extract_across_contexts: [Classical.choice, Quot.s
 Fe.Sonatina.Cfg.ConvTests.OutParam.outParam_call: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.blockInv_of_point: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.blockInv_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Cfg.DefinedH.decl_unique: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.decl_unique: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.defined: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.domAt_edge: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.domAt_succ: [Quot.sound, propext] + 0 native_decide
