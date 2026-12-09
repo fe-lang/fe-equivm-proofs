@@ -28,6 +28,13 @@ def runsFresh : Nat → List IdRun → Bool
   | _, [] => true
   | lo, r :: rs => lo ≤ r.dst && runsFresh (r.dst + r.len) rs
 
+/-- The runs' source intervals `[r.src, r.src + r.len)` are pairwise disjoint. -/
+def runsSrcDisjoint : List IdRun → Bool
+  | [] => true
+  | r :: rs =>
+    rs.all (fun r' => r.len == 0 || r'.len == 0 || decide (r.src + r.len ≤ r'.src ∨ r'.src + r'.len ≤ r.src)) &&
+      runsSrcDisjoint rs
+
 /-- The ids the runs map, each with its target, in order. -/
 def runPairs (rs : List IdRun) : List (Nat × Nat) :=
   rs.flatMap fun r => (List.range r.len).map fun i => (r.src + i, r.dst + i)
@@ -212,6 +219,7 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
   let nb := nextBlock f
   unless runsFresh nv s.values do throw s!"the copied values are not fresh above v{nv} and increasing"
   unless runsFresh nb s.blocks do throw s!"the copied blocks are not fresh above block{nb} and increasing"
+  unless runsSrcDisjoint s.blocks do throw s!"the copied blocks overlap in {g.name}"
   let c := s.cont.getD 4294967295
   unless nb ≤ c && !inDst s.blocks c do throw s!"the continuation block{c} is not fresh"
   let σ := sigma g.params args s.values
@@ -241,18 +249,21 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
       | [] => throw "a continuation but no returning block"
       | [(_, os)] =>
         let gd := g.decls
-        let F := f.skel
         let bad := ((os.zip rs).zip s.results).findSome? fun ((o, d), r) =>
           if !argOk structs gd o d.2 then some s!"the returned {repr o} is not of the type of the result v{d.1}"
           else if r != σ o then some s!"the result v{d.1} stands for {repr r}, not {repr (σ o)}"
           else match r with
             | .var x =>
-              if nv ≤ x || Steps.useOk (Steps.defsOf F) (Steps.domTree F) b.id pre.length (.var x) then none
-              else some s!"the result v{d.1} stands for v{x}, which is not in scope at the call (S9)"
+              if nv ≤ x then none
+              else
+                let F := f.skel
+                if Steps.useOk (Steps.defsOf F) (Steps.domTree F) b.id pre.length (.var x) then none
+                else some s!"the result v{d.1} stands for v{x}, which is not in scope at the call (S9)"
             | _ => none
         if let some r := bad then throw r
         pure []
       | _ =>
+        unless decide s.returns.Nodup do throw "duplicate returning blocks"
         let ps ← mapE s.results fun r => match r with
           | .var p => if nv ≤ p && !inDst s.values p then pure p else throw s!"the result phi v{p} is not fresh"
           | _ => throw s!"the result {repr r} of several returns is not a phi"
@@ -352,7 +363,8 @@ def site (M : HModule) (ok : List String) (s : InlineSite) : Except String (HMod
   let ok ← ensure ok g
   let ok ← (ensure ok f).mapError (callerWhy f s)
   let f' ← rebuild M.structs f g s
-  return (M.updateF [f'], ok.filter (!nameEq · f.name))
+  let ok' := if s.shape != .full || s.cont.isSome then ok else ok.filter (!nameEq · f.name)
+  return (M.updateF [f'], ok')
 
 /-- The sites in order, on the running module; an error names the site's index, caller and callee. -/
 def replay : HModule → List String → Nat → List InlineSite → Except String HModule

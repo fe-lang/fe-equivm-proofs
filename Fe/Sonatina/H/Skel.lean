@@ -352,6 +352,15 @@ theorem HFunc.defMap_mem {f : HFunc} {x ba ka : Nat} {s : HStmt} (h : f.defMap.f
 def hPreWith (F : Func) (T : DomTree) : Bool :=
   F.cfgOk && T.valid F && ssa F T
 
+theorem hPreWith_cfgOk {F : Func} {T : DomTree} (h : hPreWith F T = true) : F.cfgOk = true := by
+  simp only [hPreWith, Bool.and_eq_true] at h; exact h.1.1
+
+theorem hPreWith_valid {F : Func} {T : DomTree} (h : hPreWith F T = true) : T.valid F = true := by
+  simp only [hPreWith, Bool.and_eq_true] at h; exact h.1.2
+
+theorem hPreWith_ssa {F : Func} {T : DomTree} (h : hPreWith F T = true) : ssa F T = true := by
+  simp only [hPreWith, Bool.and_eq_true] at h; exact h.2
+
 /-- Dominance scope of a function: skeleton, definitions, and dominator tree, computed once. -/
 structure DomScope where
   skel : Func
