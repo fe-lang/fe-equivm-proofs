@@ -22,8 +22,13 @@ left; the uses are replaced and the identity kept; an `or` with a nonzero immedi
 bound; a statement that is no identity (an `add`); an input that is not strict SSA; a fold replaced by another constant; a
 generic division of immediates (stuck in H, so no fold); an `and` with a mask that is not full (`0.i1`, `2 ^ 256 - 2`); the
 full mask of another width than the operand's (stuck in H, so not removable); `sub 0 v` (minus `v`) and `add v 1`; a comparison
-the claims do not decide (`gt v 0` of the size of the calldata, a comparison of a parameter), a decided one whose uses are
+the claims do not decide (`gt v 0` of the size of the calldata, `gt 1 v` of a parameter), a decided one whose uses are
 replaced by the other constant or whose definition stays.
+
+Comparisons decided whatever their operands hold (`cmpDecide`): `op x x`, the unsigned comparisons with zero, `eq`/`ne` of
+operands whose known bits along the block conflict, accepted; the other constant, `gt x 0`, `lt 0 x`, `gt 1 x`, `sgt 0 x`, two
+values with no known bits, known bits that do not conflict, a value of another block, and a decided comparison that stays,
+rejected.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.KbAlias.Tests
@@ -743,13 +748,13 @@ func private %main() -> i256 {
 -- the comparison stays and its uses are replaced
 #guard rejects "the terminator differs" [] (preDec "v9.i1 = gt 0.i256 v6;")
   ((postDec "" "0.i1").replace "br 0.i1" "v9.i1 = gt 0.i256 v6;\n        br 0.i1")
--- a parameter has no claim
+-- a parameter has no claim (`gt 0 v7` of a parameter is decided whatever `v7` holds: below)
 #guard rejects "the terminator differs" []
-  ((preDec "v9.i1 = gt 0.i256 v7;").replace "%main()" "%main(v7.i256)")
+  ((preDec "v9.i1 = gt 1.i256 v7;").replace "%main()" "%main(v7.i256)")
   ((postDec "" "0.i1").replace "%main()" "%main(v7.i256)")
 
 #guard [preDec "v9.i1 = gt 0.i256 v6;", postDec "" "0.i1", postDec "" "1.i1",
-  (preDec "v9.i1 = gt 0.i256 v7;").replace "%main()" "%main(v7.i256)"].all (parses [])
+  (preDec "v9.i1 = gt 1.i256 v7;").replace "%main()" "%main(v7.i256)"].all (parses [])
 
 /-- A decided comparison, as terms: the kernel decides the pair. -/
 def kDecPre : HFunc :=
@@ -767,5 +772,72 @@ example : checkFunc false [] [] [] kDecPre (kDecPost 0) = true := by decide +ker
 
 -- the other constant
 example : checkFunc false [] [] [] kDecPre (kDecPost 1) = false := by decide +kernel
+
+/-! ## Comparisons decided whatever the operands hold, or by the known bits (`cmpDecide`) -/
+
+/-- `preDec` with a parameter `v7`, which has no claim and no known bits. -/
+def preAny (cond : String) : String := (preDec cond).replace "%main()" "%main(v7.i256)"
+
+def postAny (kept c : String) : String := (postDec kept c).replace "%main()" "%main(v7.i256)"
+
+-- `op x x` (`copied_state_words`): `eq`, `le`, `ge`, `sle`, `sge` true, the others false
+#guard accepts [] (preAny "v9.i1 = eq v7 v7;") (postAny "" "1.i1")
+#guard accepts [] (preAny "v9.i1 = sge v7 v7;") (postAny "" "1.i1")
+#guard accepts [] (preAny "v9.i1 = gt v7 v7;") (postAny "" "0.i1")
+#guard accepts [] (preAny "v9.i1 = ne v7 v7;") (postAny "" "0.i1")
+-- an unsigned comparison with zero (`abi_decode_input_len_bound`'s `gt 0 x`)
+#guard accepts [] (preAny "v9.i1 = gt 0.i256 v7;") (postAny "" "0.i1")
+#guard accepts [] (preAny "v9.i1 = lt v7 0.i256;") (postAny "" "0.i1")
+#guard accepts [] (preAny "v9.i1 = ge v7 0.i256;") (postAny "" "1.i1")
+#guard accepts [] (preAny "v9.i1 = le 0.i256 v7;") (postAny "" "1.i1")
+-- `ne x 0` of `x = and 1 255`, whose known bits are exact (`contract_field_explicit_slot`): the fold and the comparison removed
+#guard accepts [] (preAny "v8.i256 = and 1.i256 255.i256;\n        v9.i1 = ne v8 0.i256;") (postAny "" "1.i1")
+-- known bits of a value: bit 0 of `or v7 1` is one, bit 0 of `and v7 254` is zero
+#guard accepts [] (preAny "v8.i256 = or v7 1.i256;\n        v9.i1 = eq v8 0.i256;") (postAny "v8.i256 = or v7 1.i256;" "0.i1")
+#guard accepts [] (preAny "v8.i256 = and v7 254.i256;\n        v9.i1 = ne v8 1.i256;")
+  (postAny "v8.i256 = and v7 254.i256;" "1.i1")
+
+-- the other constant
+#guard rejects "the terminator differs" [] (preAny "v9.i1 = eq v7 v7;") (postAny "" "0.i1")
+#guard rejects "the terminator differs" [] (preAny "v9.i1 = gt 0.i256 v7;") (postAny "" "1.i1")
+-- not decided: `gt x 0`, `lt 0 x`, `gt 1 x`, a signed comparison with zero, two values with no known bits
+#guard rejects "the terminator differs" [] (preAny "v9.i1 = gt v7 0.i256;") (postAny "" "0.i1")
+#guard rejects "the terminator differs" [] (preAny "v9.i1 = lt 0.i256 v7;") (postAny "" "0.i1")
+#guard rejects "the terminator differs" [] (preAny "v9.i1 = gt 1.i256 v7;") (postAny "" "0.i1")
+#guard rejects "the terminator differs" [] (preAny "v9.i1 = sgt 0.i256 v7;") (postAny "" "0.i1")
+#guard rejects "the terminator differs" [] (preAny "v8.i256 = add v7 1.i256;\n        v9.i1 = eq v8 v7;")
+  (postAny "v8.i256 = add v7 1.i256;" "0.i1")
+-- known bits that do not conflict: bit 1 of `or v7 1` is not known
+#guard rejects "the terminator differs" [] (preAny "v8.i256 = or v7 1.i256;\n        v9.i1 = eq v8 3.i256;")
+  (postAny "v8.i256 = or v7 1.i256;" "0.i1")
+-- the known bits are claimed along a block from none at its entry: a value of another block has none
+#guard rejects "the terminator differs" []
+  (preAny "v8.i256 = or v7 1.i256;\n        jump block5;\n\n    block5:\n        v9.i1 = eq v8 0.i256;")
+  (postAny "v8.i256 = or v7 1.i256;\n        jump block5;\n\n    block5:" "0.i1")
+-- the comparison stays and its uses are replaced
+#guard rejects "the terminator differs" [] (preAny "v9.i1 = eq v7 v7;")
+  ((postAny "" "1.i1").replace "br 1.i1" "v9.i1 = eq v7 v7;\n        br 1.i1")
+
+#guard [preAny "v9.i1 = eq v7 v7;", postAny "" "1.i1",
+  preAny "v8.i256 = or v7 1.i256;\n        jump block5;\n\n    block5:\n        v9.i1 = eq v8 0.i256;",
+  postAny "v8.i256 = or v7 1.i256;\n        jump block5;\n\n    block5:" "0.i1"].all (parses [])
+#guard secCheckUpdate false (secOf [postAny "" "1.i1"]) [] [funcOf (preAny "v9.i1 = eq v7 v7;")]
+#guard !secCheckUpdate false (secOf [postAny "" "0.i1"]) [] [funcOf (preAny "v9.i1 = eq v7 v7;")]
+
+/-- A comparison of a value with itself, as terms: the kernel decides the pair. -/
+def kSelfPre : HFunc :=
+  ⟨"main", [(7, .int 256)], [.int 256],
+    [⟨0, [], [⟨[(9, .int 1)], .base (.cmp .eq (.var 7) (.var 7))⟩], .base (.br (.var 9) 9 8)⟩,
+      ⟨8, [], [], .base (.ret [.imm 256 1])⟩, ⟨9, [], [], .base (.ret [.imm 256 0])⟩]⟩
+
+def kSelfPost (c : Nat) : HFunc :=
+  ⟨"main", [(7, .int 256)], [.int 256],
+    [⟨0, [], [], .base (.br (.imm 1 c) 9 8)⟩,
+      ⟨8, [], [], .base (.ret [.imm 256 1])⟩, ⟨9, [], [], .base (.ret [.imm 256 0])⟩]⟩
+
+example : checkFunc false [] [] [] kSelfPre (kSelfPost 1) = true := by decide +kernel
+
+-- the other constant
+example : checkFunc false [] [] [] kSelfPre (kSelfPost 0) = false := by decide +kernel
 
 end Fe.Sonatina.Stage3.Place.KbAlias.Tests
