@@ -46,10 +46,10 @@ def mergePhis : List Phi → List Phi → List Phi
     | p :: rest => ps.takeWhile (·.dst != q.dst) ++ p :: mergePhis rest qs
     | [] => q :: mergePhis ps qs
 
-/-- The `agg.make` statements of a block of `f₂` whose result `f₁` does not have. -/
-def newMakes (f₁ : HFunc) (b : HBlock) : List HStmt :=
+/-- The `agg.make` statements of a block of `f₂` whose result `f₁` (its ids `I₁`) does not have. -/
+def newMakes (I₁ : Steps.NatMap Unit) (b : HBlock) : List HStmt :=
   b.body.filter fun s => match s.dsts, s.inst with
-    | [(d, _)], .aggMake _ _ => !f₁.ids.contains d
+    | [(d, _)], .aggMake _ _ => (I₁.find? d).isNone
     | _, _ => false
 
 /-- The operands of an `agg.make` that are all values. -/
@@ -60,8 +60,8 @@ def makeVars (args : List AggArg) : Option (List Nat) :=
 
 /-- The new makes of a block of `f₂` that no other new make reads, with their operands: the rebuilt aggregates, in the order of
     their field phis in the block's phi list (the order of the removed phis they replace: the makes themselves may come in another). -/
-def topMakes (f₁ : HFunc) (b₂ : HBlock) : List (Nat × List Nat) :=
-  let ms := newMakes f₁ b₂
+def topMakes (I₁ : Steps.NatMap Unit) (b₂ : HBlock) : List (Nat × List Nat) :=
+  let ms := newMakes I₁ b₂
   let read := ms.flatMap fun s => match s.inst with | .aggMake _ args => args.filterMap AggArg.operand? | _ => []
   let tops := ms.filterMap fun s => match s.dsts, s.inst with
     | [(d, _)], .aggMake _ args => if read.contains (.var d) then none else (makeVars args).map fun qs => (d, qs)
@@ -93,13 +93,15 @@ def fieldOp (M : List (Nat × List AggArg)) (a : Operand) (j : Nat) : Option Ope
   | .imm .. => none
 
 /-- The split of a removed phi `φ` of block `blk` into the rebuilt make `t` over `qs`: a field `q` that is a new make of `f₂` (an
-    aggregate field of the incoming makes) gets a phi of its own, fresh, which is split in turn; the next free id is returned. -/
-def planOne (f₁ : HFunc) (b₂ : HBlock) (blk : Nat) (φ : Phi) (t : Nat) (qs : List Nat) (n : Nat) : Plan × Nat :=
-  let M := makesOf f₁
+    aggregate field of the incoming makes) gets a phi of its own, fresh, which is split in turn; the next free id is returned.  `M`
+    and `I₁` are the makes and the ids of `f₁`. -/
+def planOne (M : List (Nat × List AggArg)) (I₁ : Steps.NatMap Unit) (b₂ : HBlock) (blk : Nat) (φ : Phi) (t : Nat) (qs : List Nat)
+    (n : Nat) : Plan × Nat :=
+  let nm := newMakes I₁ b₂
   let step : (List Nat × Plan × Nat) → Nat × Nat → (List Nat × Plan × Nat) := fun (acc, pl, n) (j, q) =>
     if b₂.phis.any (·.dst == q) then (acc ++ [q], pl, n)
     else
-      match (newMakes f₁ b₂).find? (fun s => s.dsts.map (·.1) == [q]) with
+      match nm.find? (fun s => s.dsts.map (·.1) == [q]) with
       | some ⟨[(_, ty)], .aggMake _ args⟩ =>
         match makeVars args, φ.incoming.mapM (fun (a, pb) => (fieldOp M a j).map fun o => (o, pb)) with
         | some qs', some inc =>
@@ -111,10 +113,10 @@ def planOne (f₁ : HFunc) (b₂ : HBlock) (blk : Nat) (φ : Phi) (t : Nat) (qs 
 
 /-- The scalarized aggregate phis `olds` of block `blk` (`aggregate_scalarize`: no rebuilt make is left in `f₂`): each takes the next
     `k` new phis of `f₂`, `k` the number of fields of the first make that is an incoming value, as its fields, and gets a fresh make over
-    them (an addition to `f₁`, dead in the output). -/
-def planScal (f₁ : HFunc) (b₂ : HBlock) (blk : Nat) (olds : List Phi) (n : Nat) : Plan × Nat :=
-  let M := makesOf f₁
-  let news := (b₂.phis.filter fun φ => !f₁.ids.contains φ.dst).map (·.dst)
+    them (an addition to `f₁`, dead in the output).  `M` and `I₁` are the makes and the ids of `f₁`. -/
+def planScal (M : List (Nat × List AggArg)) (I₁ : Steps.NatMap Unit) (b₂ : HBlock) (blk : Nat) (olds : List Phi) (n : Nat) :
+    Plan × Nat :=
+  let news := (b₂.phis.filter fun φ => (I₁.find? φ.dst).isNone).map (·.dst)
   let step : Plan × List Nat × Nat → Phi → Plan × List Nat × Nat := fun (pl, rest, n) φ =>
     match φ.incoming.findSome? fun (a, _) => match a with
       | .var av => (M.lookup av).map List.length
@@ -132,19 +134,22 @@ def planScal (f₁ : HFunc) (b₂ : HBlock) (blk : Nat) (olds : List Phi) (n : N
 /-- The plan of a pair: in each block the removed aggregate phis of `f₁` matched, in order, with the rebuilt makes of `f₂`, or, when it
     has none, scalarized. -/
 def planOf (f₁ f₂ : HFunc) : Plan :=
+  let M := makesOf f₁
+  let I₁ := idSet f₁
+  let I₂ := idSet f₂
   let base := (f₁.ids ++ f₂.ids).foldl max 0 + 1
   (f₁.blocks.foldl (fun (acc : Plan × Nat) b =>
     match f₂.block? b.id with
     | none => acc
     | some b₂ =>
-      let olds := b.phis.filter fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty
-      let tops := topMakes f₁ b₂
+      let olds := b.phis.filter fun φ => (I₂.find? φ.dst).isNone && isAgg φ.ty
+      let tops := topMakes I₁ b₂
       if tops.isEmpty then
-        let (pl, n) := planScal f₁ b₂ b.id olds acc.2
+        let (pl, n) := planScal M I₁ b₂ b.id olds acc.2
         (acc.1.append pl, n)
       else
         (olds.zip tops).foldl (fun (acc : Plan × Nat) (φ, t) =>
-          let (pl, n) := planOne f₁ b₂ b.id φ t.1 t.2 acc.2
+          let (pl, n) := planOne M I₁ b₂ b.id φ t.1 t.2 acc.2
           (acc.1.append pl, n)) acc)
     (Plan.empty, base)).1
 
@@ -155,6 +160,7 @@ def seedsOf (f₁ f₂ : HFunc) : List Sp := (planOf f₁ f₂).seeds
     new makes (the rebuilt makes over the plan's phis) put in front of its body. -/
 def addNew (f₁ f₂ : HFunc) : HFunc :=
   let pl := planOf f₁ f₂
+  let I₁ := idSet f₁
   { f₁ with blocks := f₁.blocks.map fun b =>
       match f₂.block? b.id with
       | none => b
@@ -165,7 +171,7 @@ def addNew (f₁ f₂ : HFunc) : HFunc :=
             | none => s
           | _, _ => s
         { b with phis := mergePhis b.phis b₂.phis ++ (pl.synth.filter (·.1 == b.id)).map (·.2),
-                 body := (pl.makes.filter (·.1 == b.id)).map (·.2) ++ (newMakes f₁ b₂).map fixMake ++ b.body } }
+                 body := (pl.makes.filter (·.1 == b.id)).map (·.2) ++ (newMakes I₁ b₂).map fixMake ++ b.body } }
 
 def seedL (S : List Sp) : List (Nat × Operand) := S.map fun sd => (sd.p, Operand.var sd.p')
 
@@ -190,14 +196,14 @@ def phiFrom (φ : Phi) (b : Nat) : Option Operand := (φ.incoming.find? (·.2 ==
 def phiIn (g : HFunc) (blk q : Nat) : Option Phi := (g.block? blk).bind fun b => b.phis.find? (·.dst == q)
 
 /-- The make that the incoming value `a` of `p` is at the end of the predecessor `b`: `a` or its alias, and each field `k` of the make
-    is the operand `om` whose alias is the operand `q_k`'s phi takes from `b`. -/
-def edgeOk (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (L : List (Nat × Operand)) (sd : Sp) (a : Operand)
-    (b : Nat) : Bool :=
+    is the operand `om` whose alias is the operand `q_k`'s phi takes from `b`.  `M` is the makes of `g`. -/
+def edgeOk (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (M : List (Nat × List AggArg)) (L : List (Nat × Operand))
+    (sd : Sp) (a : Operand) (b : Nat) : Bool :=
   match g.block? b, a with
   | some pb, .var av =>
     match srcOf L av with
     | some m =>
-      match (makesOf g).lookup m with
+      match M.lookup m with
       | some args =>
         args.length == sd.qs.length && useOk D T b pb.body.length (.var m) && useOk D T b pb.body.length a &&
           (sd.qs.zip args).all fun (q, ar) => match ar, (phiIn g sd.blk q).bind (phiFrom · b) with
@@ -210,30 +216,34 @@ def edgeOk (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (L : Lis
 
 /-- One split of `g` is as the proof reads it: `p` is a phi of its block with the incoming values `edgeOk`, `p'` is a statement of
     the block `agg.make T q_0 … q_{m-1}` over `qs`, phis of the block that are not `p`. -/
-def splitOk (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (L : List (Nat × Operand)) (sd : Sp) : Bool :=
+def splitOk (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (M : List (Nat × List AggArg)) (L : List (Nat × Operand))
+    (sd : Sp) : Bool :=
   match phiIn g sd.blk sd.p, g.block? sd.blk with
   | some φ, some b =>
     sd.qs.all (fun q => (phiIn g sd.blk q).isSome && q != sd.p) &&
       b.body.any (fun s => s.dsts.map (·.1) == [sd.p'] && match s.inst with
         | .aggMake _ args => makeVars args == some sd.qs
         | _ => false) &&
-      φ.incoming.all fun (a, pb) => edgeOk g D T L sd a pb
+      φ.incoming.all fun (a, pb) => edgeOk g D T M L sd a pb
   | _, _ => false
 
 /-- The alias `p'` is in scope at every read of `p` (a statement, a terminator, a phi on an edge). -/
 def coveredOk (g : HFunc) (D : Steps.NatMap Steps.Def) (S : List Sp) : Bool :=
+  let T := g.dom
   S.all fun sd => g.blocks.all fun b =>
     (b.body.zipIdx.all fun (s, k) =>
-      !((s.inst.ops.flatMap Operand.ids).contains sd.p) || useOk D g.dom b.id k (.var sd.p')) &&
-    (!((b.term.ops.flatMap Operand.ids).contains sd.p) || useOk D g.dom b.id b.body.length (.var sd.p')) &&
+      !((s.inst.ops.flatMap Operand.ids).contains sd.p) || useOk D T b.id k (.var sd.p')) &&
+    (!((b.term.ops.flatMap Operand.ids).contains sd.p) || useOk D T b.id b.body.length (.var sd.p')) &&
     (b.phis.all fun φ => φ.incoming.all fun q => !(q.1.ids.contains sd.p) ||
       match g.block? q.2 with
-      | some pb => useOk D g.dom pb.id pb.body.length (.var sd.p')
+      | some pb => useOk D T pb.id pb.body.length (.var sd.p')
       | none => false)
 
 /-- The class A entries of `L` (all but the seeds) are as `AggAlias` reads them. -/
 def entriesOk (g : HFunc) (D : Steps.NatMap Steps.Def) (S : List Sp) (L : List (Nat × Operand)) : Bool :=
-  (L.filter fun p => !S.any (·.p == p.1)).all fun p => AggAlias.entryOk g D g.dom (makesOf g) L p.1 p.2
+  let T := g.dom
+  let M := makesOf g
+  (L.filter fun p => !S.any (·.p == p.1)).all fun p => AggAlias.entryOk g D T M L p.1 p.2
 
 /-! ## The check -/
 
@@ -242,7 +252,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f�
   let g := addNew f₁ f₂
   let L := aliases g f₂ S
   let D := Steps.defsOf g.skel
-  !S.isEmpty && decide ((S.map (·.p)).Nodup) && AddFresh.addOkB f₁ g && hPre g && S.all (splitOk g D g.dom L) && coveredOk g D S && entriesOk g D S L &&
+  !S.isEmpty && decide ((S.map (·.p)).Nodup) && AddFresh.addOkB f₁ g && hPre g && S.all (splitOk g D g.dom (makesOf g) L) && coveredOk g D S && entriesOk g D S L &&
     AdceH.checkFunc structs globals (mapFunc L g) f₂
 
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
@@ -254,7 +264,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ 
   else if !decide ((S.map (·.p)).Nodup) then some "a phi is split twice"
   else if !AddFresh.addOkB f₁ g then some "the phis and makes the output has are not fresh pure additions to the input"
   else if !hPre g then some "the input with the additions fails hPre"
-  else if !S.all (splitOk g D g.dom L) then some "an aggregate phi lost is not split into field phis over the makes of its incoming values"
+  else if !S.all (splitOk g D g.dom (makesOf g) L) then some "an aggregate phi lost is not split into field phis over the makes of its incoming values"
   else if !coveredOk g D S then some "the rebuilt make does not dominate a read of the phi it replaces"
   else if !entriesOk g D S L then some "a value the output lost is not the extract of a field of an agg.make in scope"
   else AdceH.whyFunc structs globals (mapFunc L g) f₂
@@ -303,7 +313,7 @@ theorem makeVars_eq : ∀ {args : List AggArg} {qs : List Nat}, makeVars args = 
 
 theorem edgeOk_sem {g : HFunc} {L : List (Nat × Operand)} {sd : Sp} {a : Operand} {b : Nat}
     (hP : hPre g = true)
-    (h : edgeOk g (Steps.defsOf g.skel) g.dom L sd a b = true) : EdgeSem g L sd a b := by
+    (h : edgeOk g (Steps.defsOf g.skel) g.dom (makesOf g) L sd a b = true) : EdgeSem g L sd a b := by
   unfold edgeOk at h
   cases hb : g.block? b with
   | none => rw [hb] at h; simp at h
@@ -340,7 +350,7 @@ theorem edgeOk_sem {g : HFunc} {L : List (Nat × Operand)} {sd : Sp} {a : Operan
               exact ⟨om, o, rfl, rfl, this.1.1, AggAlias.useOk_dom hP this.1.2, AggAlias.useOk_dom hP this.2⟩
 
 theorem splitOk_sem {g : HFunc} {L : List (Nat × Operand)} {sd : Sp} (hP : hPre g = true)
-    (h : splitOk g (Steps.defsOf g.skel) g.dom L sd = true) : SpS g L sd := by
+    (h : splitOk g (Steps.defsOf g.skel) g.dom (makesOf g) L sd = true) : SpS g L sd := by
   unfold splitOk at h
   cases hφ : phiIn g sd.blk sd.p with
   | none => rw [hφ] at h; simp at h
@@ -657,7 +667,7 @@ theorem lookup_LA_some {S : List Sp} {L : List (Nat × Operand)} {v : Nat} {o : 
 
 /-- The pieces of a check give `Wf`. -/
 theorem wf_of_checks {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true)
-    (hS : S.all (splitOk g (Steps.defsOf g.skel) g.dom L) = true)
+    (hS : S.all (splitOk g (Steps.defsOf g.skel) g.dom (makesOf g) L) = true)
     (he : entriesOk g (Steps.defsOf g.skel) S L = true) (hL : ∃ rest, L = seedL S ++ rest) : Wf g L S := by
   refine ⟨fun sd hsd => splitOk_sem hP (List.all_eq_true.mp hS sd hsd), fun v o hl => ?_⟩
   by_cases hv : v ∈ S.map (·.p)

@@ -296,6 +296,7 @@ Fe.Sonatina.Stage3.Place.AggAlias.checkUpdate_sound: [Classical.choice, Quot.sou
 Fe.Sonatina.Stage3.Place.AggComb.aliasSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggComb.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggComb.rwSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.AggEnum.dropSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggSplit.aliasSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggSplit.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggSplit.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

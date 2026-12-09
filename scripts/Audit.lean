@@ -800,6 +800,7 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.AggSplit.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.AggSplit.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.AggComb.rwSim,
+          ``Fe.Sonatina.Stage3.Place.AggEnum.dropSim,
           ``Fe.Sonatina.Stage3.Place.AggComb.aliasSim,
           ``Fe.Sonatina.Stage3.Place.AggComb.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.TrivPhi.checkFunc_sound,
