@@ -128,7 +128,8 @@ def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) 
   let f₃ := dropStores D f₂s f'
   hPre f && MemFwd.hintOk f RM && locatedB f Lm && hPre f₀ && StoFwd.hintOk true f₀ RS && locatedB f₀ Ls && hPre g &&
     hintOk structs g R && locatedB g L && Cfg.AdceH.checkFunc structs globals (mapFunc L g) f₁ &&
-    LsCover.covOk structs f₁ f₂ && StoDead.deadOk f₂ f₂s && deadOk structs D f₂s f₃ && Cfg.AdceNorm.checkFunc structs globals f₃ f'
+    LsCover.covOk structs f₁ f₂ && StoDead.deadOk f₂ f₂s && deadOk structs D f₂s f₃ &&
+    Cfg.AdceNorm.checkFunc structs globals f₃ f'
 
 /-- `f'` is `f` with memory loads merged with an earlier load of the same address aliased (hop 0m), forwarded storage loads
     aliased (0), forwarded memory loads aliased (1), all three removed (2), then overwritten `memzero`s (2b), then overwritten

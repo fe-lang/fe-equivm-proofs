@@ -648,7 +648,8 @@ func private %f(v0.i256) {
 #guard accepts [] mallocPre mallocPost
 -- the malloc and the cast go, the store stays: the plan leaves the root out (the output keeps its store), and the store names
 -- the removed cast
-#guard rejects "a result of a removed statement is named in the output" [] mallocPre (mallocPre.replace "v1.*i256 = evm_malloc 32.i256;\n        v2.i256 = ptr_to_int v1 i256;\n" "")
+#guard rejects "a result of a removed statement is named in the output" [] mallocPre
+  (mallocPre.replace "v1.*i256 = evm_malloc 32.i256;\n        v2.i256 = ptr_to_int v1 i256;\n" "")
 -- the store goes, the malloc stays: AdceNorm's, not ours (the allocation is not read)
 #guard accepts [] mallocPre (mallocPre.replace "        mstore v2 5.i256 i256;\n" "")
 -- a second store at an `add` of an immediate goes too; at an `add` of a variable the root's values reach an `add` the check does
@@ -765,7 +766,8 @@ func private %f(v0.i256) -> i256 {
 #guard accepts [] (plandPre "return v0;") (plandPost "return v0;")
 -- the first root is read after the store the output removes (the call keeps the load): not write-only, refused
 #guard rejects "statements differ" [] (plandPre "v3.i256 = mload v1 i256;\n        return v3;")
-  ((plandPost "v3.i256 = mload v1 i256;\n        return v3;").replace "        v2.*i256" "        v1.*i256 = alloca i256;\n        v2.*i256")
+  ((plandPost "v3.i256 = mload v1 i256;\n        return v3;").replace "        v2.*i256"
+    "        v1.*i256 = alloca i256;\n        v2.*i256")
 
 /-! ## Storage -/
 

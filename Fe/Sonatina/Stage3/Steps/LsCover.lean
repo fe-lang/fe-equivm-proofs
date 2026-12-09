@@ -26,14 +26,14 @@ statement: it writes `n` bytes, or it is `ub`; and
     two distinct roots make another block than the window's (`LsAvail.RootInv`), where the two runs agree.  A source that
     is not root-derived (a parameter, a loaded pointer) is refused.
 
-  Nothing else: no load, no call, no other `evm_*` instruction (no `evm_return`, `evm_revert`, `evm_keccak256`, `evm_log*`,
-  ...), and the window must close before the block's terminator, so no read and no exit can see the bytes before they are
-  rewritten.  An `mstore` of a value type at an operand of known offset `d` rewrites the bytes `[d, d + 32)`, a `memzero` or
-  an `evm_mcopy` of an immediate `m` bytes the bytes `[d, d + m)`; any other write (an aggregate `mstore`, a `memzero` of a
-  variable length, an address of unknown offset) rewrites nothing the check counts.  The window knows `a` (offset 0) and each result of one of its
-  statements that is `add y k` or `add k y` of a known `y` and an `i256` immediate `k` (offset of `y` plus `k`), or a cast that
-  keeps a pointer of a known `y` (`bitcast` to a pointer or to `i256`, `ptr_to_int` to `i256`, `int_to_ptr` to a pointer: the
-  offset of `y`); a statement that defines a known value makes it unknown first.  No statement is removed inside a window.
+  Nothing else: no load, no call, no other `evm_*` instruction (no `evm_return`, `evm_revert`, `evm_keccak256`, `evm_log*`, ...),
+  and the window must close before the block's terminator, so no read and no exit can see the bytes before they are rewritten.  An
+  `mstore` of a value type at an operand of known offset `d` rewrites the bytes `[d, d + 32)`, a `memzero` or an `evm_mcopy` of an
+  immediate `m` bytes the bytes `[d, d + m)`; any other write (an aggregate `mstore`, a `memzero` of a variable length, an address
+  of unknown offset) rewrites nothing the check counts.  The window knows `a` (offset 0) and each result of one of its statements
+  that is `add y k` or `add k y` of a known `y` and an `i256` immediate `k` (offset of `y` plus `k`), or a cast that keeps a
+  pointer of a known `y` (`bitcast` to a pointer or to `i256`, `ptr_to_int` to `i256`, `int_to_ptr` to a pointer: the offset of
+  `y`); a statement that defines a known value makes it unknown first.  No statement is removed inside a window.
 
 Freshness of the buffer is not needed: every byte the removed statement would zero is rewritten, in the input and the output
 alike, before the run can read or observe it.

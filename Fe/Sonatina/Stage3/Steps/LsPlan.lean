@@ -99,8 +99,8 @@ def dropStores (D : List Nat) (f₂ f' : HFunc) : HFunc :=
     { b with body := mergeStores D b.body ((f'.blocks.find? (·.id == b.id)).map (·.body) |>.getD []) } }
 
 /-- The write-only roots' derived values: the union of the closures of the roots whose own closure passes `usesOk` and none of
-    whose stores the output `f'` keeps (`dropStores` of the closure leaves no store at it).  A root whose stores the output keeps is
-    left out, so its stores stay for the later hops to compare.  A plan: `LsDead.deadOk` checks whatever it gives. -/
+    whose stores the output `f'` keeps (`dropStores` of the closure leaves no store at it).  A root whose stores the output
+    keeps is left out, so its stores stay for the later hops to compare.  A plan: `LsDead.deadOk` checks whatever it gives. -/
 def deadVals (structs : List (String × List Ty)) (f f' : HFunc) : List Nat :=
   (roots f).foldl (fun D r =>
     let Dr := derive structs f r

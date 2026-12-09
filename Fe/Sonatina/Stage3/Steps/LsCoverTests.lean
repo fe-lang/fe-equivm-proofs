@@ -155,9 +155,11 @@ def sameRoot (zero : String) : String := zero ++ "        v3.i256 = ptr_to_int v
 #guard refused zero32 (sameRoot zero32)
 -- from a parameter, or from a loaded pointer: not root-derived
 #guard refused zero32 (zero32 ++ "        evm_mcopy v1 v9 32.i256;\n        evm_return v1 32.i256;\n")
-#guard refused zero32 ("        v3.*i8 = mload v9 *i8;\n" ++ zero32 ++ "        evm_mcopy v1 v3 32.i256;\n        evm_return v1 32.i256;\n")
+#guard refused zero32
+  ("        v3.*i8 = mload v9 *i8;\n" ++ zero32 ++ "        evm_mcopy v1 v3 32.i256;\n        evm_return v1 32.i256;\n")
 -- to a destination the window does not know, or of a variable length
-#guard refused zero32 (copyPre ++ "        evm_mcopy v2 v2 32.i256;\n        mstore v1 v0 i256;\n        evm_return v1 32.i256;\n")
+#guard refused zero32
+  (copyPre ++ "        evm_mcopy v2 v2 32.i256;\n        mstore v1 v0 i256;\n        evm_return v1 32.i256;\n")
 #guard refused zero32 (copyPre ++ "        evm_mcopy v1 v2 v0;\n        mstore v1 v0 i256;\n        evm_return v1 32.i256;\n")
 -- the controls: the copies after the rewrite are accepted
 #guard cov (fn (zero32 ++ "        mstore v1 v0 i256;\n        evm_mcopy v1 v9 32.i256;\n        evm_return v1 32.i256;\n"))
