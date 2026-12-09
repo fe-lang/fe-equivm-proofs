@@ -5,12 +5,12 @@ import Fe.Sonatina.Link2.Templates
 
 `define v = call f(args)` of a body, with no effect argument, carried by one U instruction `call g ops`, where the
 record `r'` of `g` (`recOf fns`, the records the checker reads with the caller's) lowers `f`:
-- the call passes as many arguments as `f` takes, each an N value defined before it (`a.dN`);
+- the call passes as many arguments as `f` takes, each an N value defined before it (`a.cls`);
 - `r'`'s U parameters are as many as `ops`, and each carries a body argument (no effect argument): the argument the
-  parameter names, of the parameter's class, which U holds as the parameter's operand (`paramOk`); an argument U erases
-  has no parameter;
-- the result `v` is of `r'`'s return class, held as nothing if `call g ops` defines nothing, or else as its one U value,
-  bound fresh.
+  parameter names, of the parameter's class (the class the caller's state gives it), which U holds as the parameter's
+  operand (`paramOk`); an argument U erases has no parameter;
+- the result `v` is of `r'`'s return class (and its type's), held as nothing if `call g ops` defines nothing, or else as
+  its one U value, bound fresh.
 
 `callOk` checks it.  `call_sound` and `callHalt_sound` give `Sim` of the statement from what the callee's run gives
 (`CalleeRet`, `CalleeHalt`): `funcSim_all` (`Link2/FuncSim.lean`) proves those by its induction on H's derivations, the
@@ -37,13 +37,12 @@ theorem recOf_mem {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g =
 /-! ## The check -/
 
 /-- C1: the callee's U parameter `p` takes the U operand `o`: it carries a body argument of `args` (no effect argument),
-    defined, of the parameter's class, which U holds as `o`. -/
-def paramOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (args : Array Operand) (p : ParamRec)
-    (o : Fe.Sonatina.Operand) : Bool :=
+    defined, of the parameter's class in the checker's state `a`, which U holds as `o`. -/
+def paramOk (r : FnRec) (a : Abs) (args : Array Operand) (p : ParamRec) (o : Fe.Sonatina.Operand) : Bool :=
   match p.input with
   | .param i =>
     match args[i]? with
-    | some arg => decide (arg.value ∈ a.dN) && valClass P b arg.value == some p.cls && valIs r arg.value (some o)
+    | some arg => a.cls arg.value == some p.cls && valIs r arg.value (some o)
     | none => false
   | .effect _ => false
 
@@ -55,13 +54,13 @@ def callOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st
     match st.kind, recOf fns g with
     | .define v (.call _ f args effs), some r' =>
       if r'.func? = some f ∧ effs.isEmpty = true ∧ args.size = r'.arity ∧ ops.length = r'.params.length ∧
-          args.all (fun o => decide (o.value ∈ a.dN)) = true ∧
-          (r'.params.zip ops).all (fun (p, o) => paramOk P b r a args p o) = true ∧
+          args.all (fun o => (a.cls o.value).isSome) = true ∧
+          (r'.params.zip ops).all (fun (p, o) => paramOk r a args p o) = true ∧
           v < b.values.size ∧ valClass P b v = some r'.ret then
         match dsts with
-        | [] => if valIs r v none = true then some ⟨v :: a.dN, a.dU, a.slots⟩ else none
+        | [] => if valIs r v none = true then some ⟨(v, r'.ret) :: a.dN, a.dU, a.slots⟩ else none
         | [(y, _)] =>
-          if y ∉ a.dU ∧ valIs r v (some (.var y)) = true then some ⟨v :: a.dN, y :: a.dU, a.slots⟩ else none
+          if y ∉ a.dU ∧ valIs r v (some (.var y)) = true then some ⟨(v, r'.ret) :: a.dN, y :: a.dU, a.slots⟩ else none
         | _ => none
       else none
     | _, _ => none
@@ -72,11 +71,12 @@ theorem callOk_cases {P : Program} {fns : List FnRec} {b : Body} {r : FnRec} {a 
     {seg : List HStmt} (hok : callOk P fns b r a st seg = some a') :
     ∃ i g ops r' v sp f args, seg = [i] ∧ i.inst = .base (.call g ops) ∧ recOf fns g = some r' ∧
       st.kind = .define v (.call sp f args #[]) ∧ r'.func? = some f ∧ args.size = r'.arity ∧
-      ops.length = r'.params.length ∧ (∀ o ∈ args, o.value ∈ a.dN) ∧
-      (∀ p o, (p, o) ∈ r'.params.zip ops → paramOk P b r a args p o = true) ∧ v < b.values.size ∧
+      ops.length = r'.params.length ∧ (∀ o ∈ args, (a.cls o.value).isSome) ∧
+      (∀ p o, (p, o) ∈ r'.params.zip ops → paramOk r a args p o = true) ∧ v < b.values.size ∧
       valClass P b v = some r'.ret ∧
-      ((i.dsts = [] ∧ r.val v = none ∧ a' = ⟨v :: a.dN, a.dU, a.slots⟩) ∨
-        (∃ y t, i.dsts = [(y, t)] ∧ y ∉ a.dU ∧ r.val v = some (.var y) ∧ a' = ⟨v :: a.dN, y :: a.dU, a.slots⟩)) := by
+      ((i.dsts = [] ∧ r.val v = none ∧ a' = ⟨(v, r'.ret) :: a.dN, a.dU, a.slots⟩) ∨
+        (∃ y t, i.dsts = [(y, t)] ∧ y ∉ a.dU ∧ r.val v = some (.var y) ∧
+          a' = ⟨(v, r'.ret) :: a.dN, y :: a.dU, a.slots⟩)) := by
   unfold callOk at hok
   split at hok
   · next dsts g ops =>
@@ -217,14 +217,15 @@ variable {P : Program} {fns : List FnRec} {G : W} {s : InterpState} {base : Nat}
 
 /-- The arguments of an accepted call: the spec's values, and `ArgsRel` relating them to the U call's. -/
 theorem callOk_args {r' : FnRec} {args : Array Operand} (hinv : Inv G s base P b r fr env a)
-    (hsz : args.size = r'.arity) (hlen : ops.length = r'.params.length) (hall : ∀ o ∈ args, o.value ∈ a.dN)
-    (hps : ∀ p o, (p, o) ∈ r'.params.zip ops → paramOk P b r a args p o = true)
+    (hsz : args.size = r'.arity) (hlen : ops.length = r'.params.length) (hall : ∀ o ∈ args, (a.cls o.value).isSome)
+    (hps : ∀ p o, (p, o) ∈ r'.params.zip ops → paramOk r a args p o = true)
     (ha : ops.mapM (evalOp env) = some vs) :
     ∃ argv, (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv ∧
       ArgsRel G s r' argv #[] vs := by
   obtain ⟨argv, hargv, hasz, hget⟩ := array_mapM_isSome (f := fun o : Operand => Fold.valP fr o.value) (xs := args)
     (fun o ho => by
-      obtain ⟨y, c, hy, -⟩ := hinv.vals _ (hall o ho)
+      obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp (hall o ho)
+      obtain ⟨y, hy, -⟩ := hinv.vals _ _ hc
       simp [Fold.valP, hy])
   obtain ⟨hvl, hvget⟩ := list_mapM_getElem? ha
   refine ⟨argv, Fold.array_mapM_some (fun o y h => Fold.value_eq (Fold.valP_some h)) hargv,
@@ -239,11 +240,9 @@ theorem callOk_args {r' : FnRec} {args : Array Operand} (hinv : Inv G s base P b
     rw [hin]
     split at hpo
     · next arg harg =>
-      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hpo
-      obtain ⟨⟨hdn, hcl⟩, hvi⟩ := hpo
-      obtain ⟨y, c, hy, hc, hrel⟩ := hinv.vals _ hdn
-      rw [hcl] at hc
-      cases hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hpo
+      obtain ⟨hcl, hvi⟩ := hpo
+      obtain ⟨y, hy, hrel⟩ := hinv.vals _ _ hcl
       rw [valIs_eq hvi, Option.bind_some, hox] at hrel
       refine ⟨y, ?_, hrel⟩
       rw [hget k, harg]
@@ -259,7 +258,7 @@ theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
     (hc : CalleeRet P (specHost regionLen creations) I fns g vs G s w vals hs')
     (hb : bindVals S.module.structs env i.dsts vals = some env') :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.cont env' hs') := by
-  obtain ⟨i', g', ops', r', v, sp, f, args, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, hps, hv, hcl, hres⟩ :=
+  obtain ⟨i', g', ops', r', v, sp, f, args, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, hps, hv, -, hres⟩ :=
     callOk_cases hok
   cases hseg
   rw [hsi] at hinst
@@ -290,7 +289,7 @@ theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
     subst hvals
     have henv := bindVals_nil hb
     subst henv
-    refine Inv.setVal hinv' (fun _ _ => rfl) (fun _ h => h) hv hcl ?_ (fun k hk => by rw [hvn] at hk; cases hk)
+    refine Inv.setVal hinv' (fun _ _ => rfl) (fun _ h => h) hv ?_ (fun k hk => by rw [hvn] at hk; cases hk)
     rw [hvn]
     exact hx
   · rw [hd] at hb
@@ -304,7 +303,7 @@ theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
     have henv := bindVals_one hb
     subst henv
     refine Inv.setVal hinv' (fun j hj => insert_ne (fun he => hy (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h)
-      hv hcl ?_ (fun k hk => by rw [hvy] at hk; cases hk; exact List.mem_cons_self)
+      hv ?_ (fun k hk => by rw [hvy] at hk; cases hk; exact List.mem_cons_self)
     rw [hvy]
     simpa [evalOp] using hx
 

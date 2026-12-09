@@ -52,8 +52,9 @@ def arm2With (vals : List (Nat × ValSrc)) : FnRec := { records.«__Reader_recv_
 
 def word (n : Nat) : ValSrc := .imm 256 n
 
-/-- The checker's state with the N values `dN` defined, no U value bound, no slot state. -/
-def defd (dN : List ValueId) : Abs := ⟨dN, [], {}⟩
+/-- The checker's state with the N values `dN` defined, each a `u256` (as every value below is), no U value bound, no
+    slot state. -/
+def defd (dN : List ValueId) : Abs := ⟨dN.map (·, .word 256 false), [], {}⟩
 
 /-! ## Accepted -/
 

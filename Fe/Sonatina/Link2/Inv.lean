@@ -2,15 +2,15 @@ import Fe.Sonatina.Link2.Roots
 import Fe.Sonatina.Link2.FoldSound
 
 /-!
-# The invariant between statements (`s4/link2/POC-PLAN.md` §3.1, tips T2b, T4c2)
+# The invariant between statements (`s4/link2/POC-PLAN.md` §3.1, tips T2b, T4c2, T4c4)
 
 The checker reads a body's statements in order, from a state `Abs`: the N values defined, the U values bound, and the
 roots' state (`SlotAbs`, `Link2/Roots.lean`).  `Inv G s base P b r fr env a` relates the spec frame `fr` at a
 statement boundary to the H environment `env` there, under that state: the frame has no work and nothing open; each
-value of `a.dN` is defined and related, under its N type's class, to where the plan `r` holds it, in `a.dU` or as an
-immediate; its roots are related as `RootsInv` says, which reads only U values of `a.dU`.  The frame's own cells are
-those from `base` on, the cells there were when its call began.  Values outside `a.dN` are unconstrained: the checker
-reads none.
+value of `a.dN` is defined and related, under the class `a.dN` gives it (`Abs.cls`, set by the template that defines
+it, t4c4), to where the plan `r` holds it, in `a.dU` or as an immediate; its roots are related as `RootsInv` says,
+which reads only U values of `a.dU`.  The frame's own cells are those from `base` on, the cells there were when its
+call began.  Values outside `a.dN` are unconstrained: the checker reads none.
 
 What a statement's soundness gives (`Sim`): from a frame `Inv` relates to the H environment and state, the spec's
 steps to the frame after it, which `Inv` relates to the environment and state after the statement's U instructions,
@@ -78,12 +78,30 @@ theorem valEq_eq {r : FnRec} {v u : ValueId} (h : valEq r v u = true) : r.val v 
 
 /-! ## The checker's state and the invariant -/
 
-/-- The checker's state between statements: the N values defined, the U values bound, the roots' state. -/
+/-- The checker's state between statements: the N values defined, each with its class, the U values bound, the roots'
+    state. -/
 structure Abs where
-  dN : List ValueId
+  dN : List (ValueId × Class)
   dU : List Nat
   slots : SlotAbs
   deriving Repr, DecidableEq, Inhabited
+
+/-- The class of the defined N value `v` (its latest definition's). -/
+def Abs.cls (a : Abs) (v : ValueId) : Option Class := a.dN.lookup v
+
+@[simp] theorem Abs.cls_cons_self {v : ValueId} {c : Class} {dN : List (ValueId × Class)} {dU : List Nat}
+    {slots : SlotAbs} : (⟨(v, c) :: dN, dU, slots⟩ : Abs).cls v = some c := by
+  simp [Abs.cls]
+
+theorem Abs.mem_of_cls {a : Abs} {v : ValueId} {c : Class} (h : a.cls v = some c) : (v, c) ∈ a.dN := by
+  obtain ⟨l₁, l₂, he, -⟩ := List.lookup_eq_some_iff.mp h
+  rw [he]
+  exact List.mem_append_right _ List.mem_cons_self
+
+theorem Abs.cls_cons_ne {u v : ValueId} {c : Class} {dN : List (ValueId × Class)} {dU dU' : List Nat}
+    {slots slots' : SlotAbs} (h : u ≠ v) :
+    (⟨(v, c) :: dN, dU, slots⟩ : Abs).cls u = (⟨dN, dU', slots'⟩ : Abs).cls u := by
+  simp only [Abs.cls, List.lookup_cons, beq_false_of_ne h]
 
 /-- The spec frame `fr`, at a statement boundary of the body `b`, against the H environment `env`, under the checker's
     state `a`, in the cells `s`, the frame's own from `base` on (see the header). -/
@@ -93,9 +111,8 @@ structure Inv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Body) (r
   pending : fr.pending = none
   borrows : fr.borrows = #[]
   sessions : fr.sessions = #[]
-  vals : ∀ v ∈ a.dN, ∃ x c, fr.env[v]? = some (some x) ∧ valClass P b v = some c ∧
-    ValRel G s c x ((r.val v).bind (evalOp env))
-  rho : ∀ v ∈ a.dN, ∀ (k : Nat), r.val v = some (.var k) → k ∈ a.dU
+  vals : ∀ v c, a.cls v = some c → ∃ x, fr.env[v]? = some (some x) ∧ ValRel G s c x ((r.val v).bind (evalOp env))
+  rho : ∀ v c, a.cls v = some c → ∀ (k : Nat), r.val v = some (.var k) → k ∈ a.dU
   roots : RootsInv G s base P b r fr a.slots env
   varsIn : ∀ j ∈ rootVars r a.slots, j ∈ a.dU
   body : fr.body = b
@@ -114,30 +131,35 @@ theorem bind_evalOp_agree {r : FnRec} {v : ValueId} {dU : List Nat} {env env' : 
     | var k => simp [evalOp, hag k (hrho k hv)]
     | imm => rfl
 
-/-- `Inv` after `v` is defined as `x`, under an environment `env'` that agrees with `env` on `a.dU`, the U values bound
-    after it `dU'`. -/
+/-- `Inv` after `v` is defined as `x` of class `c`, under an environment `env'` that agrees with `env` on `a.dU`, the U
+    values bound after it `dU'`.  A value defined again is shadowed: `Abs.cls` reads its latest entry. -/
 theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env env' : HEnv} {a : Abs} {dU' : List Nat} {v : ValueId} {x : Value} {c : Class}
     (h : Inv G s base P b r fr env a) (hag : ∀ k ∈ a.dU, env'[k]? = env[k]?) (hsub : ∀ k ∈ a.dU, k ∈ dU')
-    (hv : v < b.values.size) (hc : valClass P b v = some c) (hx : ValRel G s c x ((r.val v).bind (evalOp env')))
+    (hv : v < b.values.size) (hx : ValRel G s c x ((r.val v).bind (evalOp env')))
     (hrho : ∀ k, r.val v = some (.var k) → k ∈ dU') :
-    Inv G s base P b r (fr.setVal v x).succ env' ⟨v :: a.dN, dU', a.slots⟩ := by
+    Inv G s base P b r (fr.setVal v x).succ env' ⟨(v, c) :: a.dN, dU', a.slots⟩ := by
   have hv' : v < fr.env.size := h.envSize ▸ hv
   refine ⟨rfl, h.pending, h.borrows, h.sessions, ?_, ?_, ((h.roots.setVal h.body).succ).agree
     (fun j hj => hag j (h.varsIn j hj)), fun j hj => hsub _ (h.varsIn j hj), h.body, h.flags, by simp [h.envSize],
     h.baseLe⟩
-  · intro u hu
+  · intro u cu hu
     simp only [succ_env]
     by_cases huv : u = v
     · subst huv
-      exact ⟨x, c, setVal_env_self hv', hc, hx⟩
-    · obtain ⟨y, c', hy, hc', hr'⟩ := h.vals u (List.mem_of_ne_of_mem huv hu)
-      refine ⟨y, c', by rw [setVal_env_ne huv]; exact hy, hc', ?_⟩
-      rwa [bind_evalOp_agree (h.rho u (List.mem_of_ne_of_mem huv hu)) hag]
-  · intro u hu k hk
-    rcases List.mem_cons.mp hu with rfl | hu
-    · exact hrho k hk
-    · exact hsub _ (h.rho u hu k hk)
+      simp only [Abs.cls_cons_self, Option.some.injEq] at hu
+      subst hu
+      exact ⟨x, setVal_env_self hv', hx⟩
+    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots)] at hu
+      obtain ⟨y, hy, hr'⟩ := h.vals u cu hu
+      refine ⟨y, by rw [setVal_env_ne huv]; exact hy, ?_⟩
+      rwa [bind_evalOp_agree (h.rho u cu hu) hag]
+  · intro u cu hu k hk
+    by_cases huv : u = v
+    · subst huv
+      exact hrho k hk
+    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots)] at hu
+      exact hsub _ (h.rho u cu hu k hk)
 
 /-- `Inv` at the next statement, nothing defined. -/
 theorem Inv.succ {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
@@ -155,7 +177,7 @@ theorem Inv.mono {G G' : W} {s s' : InterpState} {base : Nat} {P : Program} {b :
     {env : HEnv} {a : Abs} (h : Inv G s base P b r fr env a) (hW : G ≤ G') (hk : CellsKeep s.cells.size s s') :
     Inv G' s' base P b r fr env a :=
   ⟨h.work, h.pending, h.borrows, h.sessions,
-    fun v hv => (h.vals v hv).imp fun _ => Exists.imp fun _ hc => ⟨hc.1, hc.2.1, ValRel.mono hW hk _ hc.2.2⟩,
+    fun v c hv => (h.vals v c hv).imp fun _ hc => ⟨hc.1, ValRel.mono hW hk _ hc.2⟩,
     h.rho, h.roots.mono hW hk, h.varsIn, h.body, h.flags, h.envSize, Nat.le_trans h.baseLe hk.1⟩
 
 /-- The frame of `Inv` is one of the evaluator's. -/

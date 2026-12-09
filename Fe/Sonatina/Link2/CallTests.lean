@@ -35,8 +35,8 @@ def apsCall (ops : List Fe.Sonatina.Operand := [.var 0]) (dsts : List (Nat × Fe
     HStmt :=
   ⟨dsts, .base (.call "payload_size" ops)⟩
 
-/-- The checker's state at the call: the argument defined, the U parameter bound. -/
-def atCall : Abs := ⟨[0], [0], {}⟩
+/-- The checker's state at the call: the argument defined, a `u256`, the U parameter bound. -/
+def atCall : Abs := ⟨[(0, .word 256 false)], [0], {}⟩
 
 /-- The call statement with the callee records `fns`, from the state `a`, against `i`. -/
 def apsCallOk (fns : List FnRec) (a : Abs := atCall) (i : HStmt := apsCall) : Option Abs :=
@@ -53,7 +53,7 @@ theorem aps_sim : FuncSim P irU.module apsRec :=
   checkFn_sound accept_aps List.mem_cons_self
 
 /-- The call: the result defined, its U value bound. -/
-theorem accept_call : apsCallOk [psRec] = some ⟨[1, 0], [2, 0], {}⟩ := by
+theorem accept_call : apsCallOk [psRec] = some ⟨[(1, .word 256 false), (0, .word 256 false)], [2, 0], {}⟩ := by
   decide +kernel
 
 /-! ## Hazards -/
@@ -96,6 +96,11 @@ theorem reject_extraOperand : apsCallOk [psRec] (i := apsCall [.var 0, .var 0]) 
 
 /-- The argument is not defined yet: refused. -/
 theorem reject_undefined : apsCallOk [psRec] (a := ⟨[], [0], {}⟩) = none := by
+  decide +kernel
+
+/-- The checker's state gives the argument another class than the parameter's (its type's is the parameter's): the
+    stored class is the one read, refused. -/
+theorem reject_storedClass : apsCallOk [psRec] (a := ⟨[(0, .word 128 false)], [0], {}⟩) = none := by
   decide +kernel
 
 /-- The result is of another class than the callee returns: refused. -/
