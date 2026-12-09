@@ -133,6 +133,14 @@ theorem setVal_roots {fr : Frame} {v : ValueId} {x : Value} {k : RootId} {ref : 
     simp only [hz, Option.map_some, Option.some.injEq] at h
     split at h <;> (try split at h) <;> simp_all
 
+/-- A definition kept by a provider root. -/
+theorem setVal_roots_keep {fr : Frame} {v : ValueId} {x : Value} {k : RootId} {ref : Ref} {info : RootInfo}
+    {bd : ProviderBinding} (hr : fr.roots[k]? = some (some ref)) (hi : fr.body.roots[k]? = some info)
+    (hk : info.kind = .provider bd) : (fr.setVal v x).roots[k]? = some (some ref) := by
+  have hz : (fr.roots.zip fr.body.roots)[k]? = some (some ref, info) :=
+    Array.getElem?_zip_eq_some.mpr ⟨hr, hi⟩
+  simp only [Frame.setVal, Array.getElem?_map, hz, Option.map_some, hk]
+
 /-! ## Steps of one statement -/
 
 /-- What a constant evaluates from, if the compiler evaluated it. -/

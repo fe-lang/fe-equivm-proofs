@@ -63,7 +63,7 @@ theorem places_checks : [4, 7, 11].map (fun s => (records.«__Reader_recv_0_2».
     (·.map fun u => u.stop - u.start)) = [some [0], some [0], some [0]] := rfl
 
 /-- The checker, against the spec-ir's body, refuses it. -/
-theorem reject_arm2 : checkFn P irU.module records.«__Reader_recv_0_2» = false := by decide +kernel
+theorem reject_arm2 : checkFns P irU.module [records.«__Reader_recv_0_2»] = false := by decide +kernel
 
 /-! ## Gaps in dead code -/
 
@@ -76,6 +76,6 @@ theorem returnValue_live : Read.liveUBlocks ((irU.module.func? "return_value").g
 theorem returnValue_params : records.return_value.arity = 2 := rfl
 
 /-- The checker, against the spec-ir's body, refuses it. -/
-theorem reject_returnValue : checkFn P irU.module records.return_value = false := by decide +kernel
+theorem reject_returnValue : checkFns P irU.module [records.return_value] = false := by decide +kernel
 
 end Fe.Link2.Reader

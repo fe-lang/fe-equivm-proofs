@@ -53,29 +53,32 @@ def arm1Rec : FnRec := plan.«__FeScalarStore_recv_0_1»
 def initRec : FnRec := plan.«__FeScalarStore_init»
 
 /-- FeScalarStore's `get` arm, as a function: `__FeScalarStore_recv_0_0` simulates `recv0::arm0`. -/
-theorem arm0_sim : FuncSim P irU.module arm0Rec := checkFn_sound (by decide +kernel)
+theorem arm0_sim : FuncSim P irU.module arm0Rec :=
+  checkFn_sound (fs := [arm0Rec]) (by decide +kernel) (List.mem_singleton_self _)
 
 /-- FeScalarStore's `set` arm, as a function: `__FeScalarStore_recv_0_1` simulates `recv0::arm1`. -/
-theorem arm1_sim : FuncSim P irU.module arm1Rec := checkFn_sound (by decide +kernel)
+theorem arm1_sim : FuncSim P irU.module arm1Rec :=
+  checkFn_sound (fs := [arm1Rec]) (by decide +kernel) (List.mem_singleton_self _)
 
 /-- FeScalarStore's `init`, as a function: `__FeScalarStore_init` simulates `init`. -/
-theorem init_sim : FuncSim P irU.module initRec := checkFn_sound (by decide +kernel)
+theorem init_sim : FuncSim P irU.module initRec :=
+  checkFn_sound (fs := [initRec]) (by decide +kernel) (List.mem_singleton_self _)
 
 /-! ## Rejected plans -/
 
 /-- A range cut that does not follow the instructions: the `set` arm's unit statement said to start at instruction 0,
     where the store's range starts. -/
 theorem reject_cut :
-    checkFn P irU.module { arm1Rec with stmts := [(0, [⟨1, 0, 1⟩]), (1, [⟨1, 0, 1⟩])] } = false := by
+    checkFns P irU.module [{ arm1Rec with stmts := [(0, [⟨1, 0, 1⟩]), (1, [⟨1, 0, 1⟩])] }] = false := by
   decide +kernel
 
 /-- A statement no template carries: `decode_error`'s `define v0 = call revert_empty()`, its U the block's terminal
     `evm_revert 0 0` (template C2, tip T4). -/
-theorem reject_noTemplate : checkFn P irU.module plan.decode_error = false := by decide +kernel
+theorem reject_noTemplate : checkFns P irU.module [plan.decode_error] = false := by decide +kernel
 
 /-- A root held by a parameter that does not carry its provider's effect argument: the `set` arm's field said to be
     `v0`, which carries argument 0. -/
-theorem reject_root : checkFn P irU.module { arm1Rec with roots := [(0, .param 0)] } = false := by
+theorem reject_root : checkFns P irU.module [{ arm1Rec with roots := [(0, .param 0)] }] = false := by
   decide +kernel
 
 /-- The `set` arm with no prologue: its first block is the block that stores. -/
@@ -89,8 +92,8 @@ def arm1NoPrologue : HFunc where
 
 /-- A U function whose first block is not a prologue (no `jump`), the plan otherwise the `set` arm's. -/
 theorem reject_noPrologue :
-    checkFn P { irU.module with funcs := [arm1NoPrologue] }
-      { arm1Rec with blocks := [(0, [0])], stmts := [(0, [⟨0, 0, 1⟩]), (1, [⟨0, 1, 1⟩])] } = false := by
+    checkFns P { irU.module with funcs := [arm1NoPrologue] }
+      [{ arm1Rec with blocks := [(0, [0])], stmts := [(0, [⟨0, 0, 1⟩]), (1, [⟨0, 1, 1⟩])] }] = false := by
   decide +kernel
 
 end Fe.Link2.FeScalarStore
