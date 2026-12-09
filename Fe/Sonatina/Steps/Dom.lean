@@ -1,5 +1,5 @@
 import Fe.Sonatina.Steps.NatMap
-import Fe.Sonatina.Plan
+import Fe.Sonatina.Syntax
 
 /-!
 # Dominators, computed and validated (design §4.1, review H-1)
@@ -483,8 +483,8 @@ theorem DomTree.valid_root {T : DomTree} {f : Func} {e : Block} (hv : T.valid f 
     have go : ∀ gap (b : Block), b ∈ f.blocks → (T.reach.find? b.id).isSome = true →
         (∀ kb, T.post.find? b.id = some kb → pe - kb ≤ gap) → T.Anc e.id b.id := by
       intro gap
-      induction gap using Nat.strong_induction_on with
-      | h gap ih =>
+      induction gap using Nat.strongRecOn with
+      | ind gap ih =>
         intro b hm hrb hgap
         rcases step b hm hrb with hbe | ⟨d, kb, kd, hi, hkb, hdr, hds, hkd, hlt, hle⟩
         · rw [hbe]; exact .refl

@@ -1,4 +1,3 @@
-import Ethereum.UInt256
 import Lean.ToExpr
 
 /-!
@@ -15,8 +14,6 @@ struct type is the list of its fields.
 -/
 
 namespace Fe.Sonatina
-
-open Ethereum
 
 /-- A Sonatina type, as far as the interpreter needs it. -/
 inductive Ty where
@@ -155,6 +152,13 @@ inductive Term where
   | evmSelfDestruct (addr : Operand)
   | unreachable
   deriving Repr, BEq, Inhabited, Lean.ToExpr
+
+/-- The successors of a terminator. -/
+def Term.succs : Term → List Nat
+  | .jump d => [d]
+  | .br _ nz z => [nz, z]
+  | .brTable _ d cases => d.toList ++ cases.map (·.2)
+  | _ => []
 
 /-- `v<dst>.T = phi (operand block)…`. -/
 structure Phi where

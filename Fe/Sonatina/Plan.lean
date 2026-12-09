@@ -12,13 +12,6 @@ points the bytes may reload it at; `Func.instrument` adds the stores the bytes m
 
 namespace Fe.Sonatina
 
-/-- The successors of a terminator. -/
-def Term.succs : Term → List Nat
-  | .jump d => [d]
-  | .br _ nz z => [nz, z]
-  | .brTable _ d cases => d.toList ++ cases.map (·.2)
-  | _ => []
-
 /-! ## Spill plans -/
 
 /-- A spilled value of a function's plan: the value, its word, and the points the bytes may
