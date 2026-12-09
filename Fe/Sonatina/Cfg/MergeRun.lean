@@ -13,7 +13,7 @@ The input's runs that stand for one output block, for the check of `Cfg/MergeChe
   output has.  A removed block's phis are evaluated by the input (one operand per phi, at the block it
   is entered from), and the output never does; the input's environment grows by their destinations.
   The input run exists when the output's `enter` of the target succeeds: each phi of a removed block is
-  used by the next block's phis (`hopsOk`, `ch`), so the output evaluates its operand (resolved through
+  used by a phi further on the path (`hopsOk`, `ch`), so the output evaluates its operand (resolved through
   the earlier blocks, `resolveOp`) and the value fits the type that the output binds it at.
 - `arrive`: the target's `enter` in the input, from the end of the path, is the output's, with an
   environment that has all of the output's.
@@ -150,12 +150,8 @@ theorem Syn.block?_mem {f : F} {id : Nat} {b : B} (h : Y.block? f id = some b) :
 
 theorem hopsOk_tail {tin : List Phi} {rb : B} {p : Nat} {hs : List (B × Nat)}
     (h : hopsOk Y tin ((rb, p) :: hs) = true) : hopsOk Y tin hs = true := by
-  cases hs with
-  | nil => rfl
-  | cons h₂ hs =>
-    obtain ⟨rb₂, p₂⟩ := h₂
-    simp only [hopsOk, Bool.and_eq_true] at h
-    exact h.2
+  simp only [hopsOk, Bool.and_eq_true] at h
+  exact h.2
 
 theorem phisAgreeR_forall₂ {hops : List (B × Nat)} {q last : Nat} :
     ∀ {ps' ps : List Phi}, phisAgreeR Y hops q last ps' ps = true →
