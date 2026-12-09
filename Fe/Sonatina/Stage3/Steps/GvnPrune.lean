@@ -25,7 +25,8 @@ file adds is why the statement that defines a decided condition gives `k` (`DecW
 
 `L₂` are the aliases that make the two sides equal, each justified by ITSELF read through no alias (`l2Ok`): a value is the operand a G2c
 rule gives its definition (`Gvn.ruleEntryOk`: `y = sub (add x k) k` is `x`), or the result of an earlier statement of the same
-instruction of `Gvn.pureCls` (`LicmHoist.entryOkBy`: a pure instruction, an `agg.make`, an `extract_value` with an immediate index).
+instruction of `Gvn.pureCls` (`LicmHoist.entryOkBy`: a pure instruction, an `agg.make`, an `extract_value` with an immediate index,
+an address computation).
 They are applied to the condition's operands only to compare, never to `f` (`gvn_rewrite`, the next step, does that), and each holds at
 the condition's point from the definition facts there (`l2_val`: `DefPoint` of `Gvn.pureSpec`, the fit of the environment and
 `IntVars`), so no alias invariant is carried for them.  `l2For` infers them (untrusted).
