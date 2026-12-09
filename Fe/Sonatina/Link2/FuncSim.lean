@@ -108,7 +108,7 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
   (f.block? bUid).bind fun bU =>
   (body.blocks[body.entry]?).bind fun blkN =>
   (segsOf r bUid bU.body blkN.statements.toList 0).bind fun segs =>
-  (segsOk P fns body r (entryAbs body f.params) segs).bind fun a =>
+  (segsOk P fns body r (entryAbs P body r f.params) segs).bind fun a =>
   if entryOk P body r f.params = true ∧ pro.phis = [] ∧ pro.body.isEmpty = true ∧ r.prologue = [] ∧
       r.helpers = [] ∧ r.phis = [] ∧ r.blocks = [(body.entry, [bUid])] ∧ bU.phis = [] ∧
       termOk P body r a.dN blkN.terminator bU.term = true then
@@ -178,7 +178,7 @@ structure ShapeFacts (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) 
   bUPhis : sh.bU.phis = []
   blkN : sh.body.blocks[sh.body.entry]? = some sh.blkN
   segs : segsOf r sh.bUid sh.bU.body sh.blkN.statements.toList 0 = some sh.segs
-  segsOk : segsOk P fns sh.body r (entryAbs sh.body sh.f.params) sh.segs = some sh.a
+  segsOk : segsOk P fns sh.body r (entryAbs P sh.body r sh.f.params) sh.segs = some sh.a
   term : termOk P sh.body r sh.a.dN sh.blkN.terminator sh.bU.term = true
 
 theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {sh : Shape}
@@ -427,7 +427,7 @@ def BlocksMotive (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Na
   ∀ (r : FnRec) (sh : Shape) (base : Nat) (G : W) (s : InterpState) (w : World) (fr : Frame) (rest : List Frame),
     shapeOf P S.module fns r = some sh → f = sh.f → (id = sh.pro.id ∨ id = sh.bUid) →
     fr.block = sh.body.entry → fr.stmt = 0 →
-    Inv G s base P sh.body r fr env (entryAbs sh.body sh.f.params) → StRel G s w hs →
+    Inv G s base P sh.body r fr env (entryAbs P sh.body r sh.f.params) → StRel G s w hs →
     (∀ vals hs', o = .ret vals hs' → ∃ v G' s' w' fr', G ≤ G' ∧ CellsKeep base s s' ∧
         Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s' w' ∧ AtReturn fr' v ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' hs') ∧

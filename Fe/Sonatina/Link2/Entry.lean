@@ -80,7 +80,7 @@ def inputTargets (b : Body) : List ValueId :=
 
 /-- The checker's state at the body's entry: the inputs' values defined, the U parameters `params` bound, no slot
     state. -/
-def entryAbs (b : Body) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
+def entryAbs (_P : Program) (b : Body) (_r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
   ⟨inputTargets b, params.map (·.1), {}⟩
 
 /-! ## The frame `enter` makes -/
@@ -443,7 +443,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     (hok : entryOk P b r params = true) (ha : ArgsRel W s r args effects vs)
     (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) :
     ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ ∧
-      fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs b params) ∧
+      fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs P b r params) ∧
       StRel G s₀ w₀ hs := by
   have he := entryFacts hok
   refine ⟨_, W, s, w, by unfold EnterOk; rw [enter_eq hf hk he ha]; rfl, W.le_refl, CellsKeep.refl _ s, ?_⟩

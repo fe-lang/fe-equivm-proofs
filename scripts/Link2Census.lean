@@ -273,7 +273,7 @@ def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : F
       | none => some st.id
   match segsOf r bUid bU.body blkN.statements.toList 0 with
   | none => ranges blkN.statements.toList 0
-  | some segs => stmts (entryAbs body f.params) segs
+  | some segs => stmts (entryAbs P body r f.params) segs
 
 /-- `shapeOf`'s first refusal, `none` when it accepts; with `stmtOkT folds`. -/
 def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String := do
@@ -287,7 +287,7 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   let some blkN := body.blocks[body.entry]? | return "no entry block"
   let some segs := segsOf r bUid bU.body blkN.statements.toList 0 |
     return (segsWhy r bUid bU.body blkN.statements.toList 0).getD "ranges"
-  let a0 := entryAbs body f.params
+  let a0 := entryAbs P body r f.params
   if !folds && (segsOkWhy folds P fns body r a0 segs).isSome then
     return (segsOkWhy folds P fns body r a0 segs).getD "statement"
   let some d := segsOk P fns body r a0 segs |
