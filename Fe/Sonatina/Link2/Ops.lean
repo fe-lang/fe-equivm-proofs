@@ -1,17 +1,25 @@
 import Fe.Sonatina.Link2.Templates
 
 /-!
-# Templates of one pure U instruction (`s4/link2/POC-PLAN.md` §3.4; tip T4c5)
+# Templates of one pure U instruction (`s4/link2/POC-PLAN.md` §3.4; tips T4c5, T4c6)
 
 A statement `define v = e` carried by one U instruction that reads U values, changes nothing of H's state and defines
-the U value where the plan holds `v`: the spec computes `e` in one step from the frame's values (`Fold.exprP`,
-`Fold.stepTo_exprP`), and the instruction a value related to it.  The operands' classes are the checker state's
-(`Abs.cls`); the result's is its type's.
+the U value where the plan holds `v`: the spec computes `e` from the frame's values (`Fold.exprP`, `Fold.stepTo_exprP`,
+one step; or the evaluator, `Fold.foldP_steps`), and the instruction a value related to it.  The operands' classes are
+the checker state's (`Abs.cls`); the result's is its type's.
 
 - C3, comparisons: `define v = binary (comp c) x y` of two integers of one class, or of two `bool`s for `==` and `!=`,
   carried by `z = cmp cop ρ(x) ρ(y)`, `cop` the U comparison of `c` at the operands' signedness (`cmpIs`), `z` a fresh
   `i1` where the plan holds `v` (`cmpOk`).  An integer is the value of its pattern, as a signed or unsigned number by
   its class (`int_of_pattern`), so the U comparison of the patterns is N's of the integers (`cmpIs_eval`).
+- C7, aggregates: `define v = aggregateMake ty fields` of `v`'s aggregate class `cs` (its type's), carried by
+  `z = agg.make T args`, each argument the operand the plan holds its field in, the field of its class in `cs`
+  (`fieldsOk`), `z` fresh where the plan holds `v` (`aggOk`).  H's `agg.make` checks that the fields fit `T`, and
+  `bindVals` that the aggregate fits `z`'s type: a run that goes on has them.
+- The aggregate fold: `define v = e` whose value the evaluator computes (`Fold.foldP`, as for a fold carried by nothing,
+  `foldOk`, a call included) as an aggregate of `v`'s class, carried by `z = agg.make T args` of immediates, each the
+  one `heldAs` would hold its field as (`immsIs`): what the compiler emits for a folded call of a body that returns a
+  struct (`aggFoldOk`).
 
 `opOk` dispatches; `op1_sound` gives `Sim` of the instruction's run, for any host; `opOk_nil`, `op1_noCall`: no
 statement without an instruction, no call.
@@ -20,7 +28,7 @@ statement without an instruction, no call.
 namespace Fe.Link2
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
-open Fe.Sonatina.H (HStmt HInst HEnv HSection BOut stepInst bindVals evalOp IRes)
+open Fe.Sonatina.H (HStmt HInst HEnv HSection BOut stepInst bindVals evalOp evalAggArg IRes AggArg)
 
 /-! ## C3: comparisons -/
 
@@ -210,13 +218,232 @@ theorem cmp_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
   | malloc hi => simp at hi
   | exhausted hi => simp at hi
 
+/-! ## C7: aggregates -/
+
+/-- C7: the fields of an `aggregateMake` against the classes `cs` of the aggregate's fields and U's arguments: each field
+    an N value of its field's class (the checker state's), U's argument the operand the plan holds it in. -/
+def fieldsOk (r : FnRec) (a : Abs) : Fields → List Operand → List AggArg → Bool
+  | .nil, [], [] => true
+  | .cons c cs, f :: fs, .op o :: args => a.cls f.value == some c && valIs r f.value (some o) && fieldsOk r a cs fs args
+  | _, _, _ => false
+
+/-- C7: `define v = aggregateMake ty fields` carried by `z = agg.make T args`: `v` of an aggregate class `cs` (its
+    type's), each field of its class where its argument reads (`fieldsOk`), `z` fresh where the plan holds `v`. -/
+def aggOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (fields : Array Operand) :
+    List HStmt → Option Abs
+  | [⟨[(z, _)], .aggMake _ args⟩] =>
+    match valClass P b v with
+    | some (.agg cs) =>
+      if fieldsOk r a cs fields.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧
+          valIs r v (some (.var z)) = true then
+        some ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩
+      else none
+    | _ => none
+  | _ => none
+
+/-- A field U builds from the immediate `arg`, against its value `x` of class `c`: as `heldAs` holds a value of a word
+    class. -/
+def immIs : Class → Value → AggArg → Bool
+  | .word bits sg, .int n, .op (.imm bits' x) =>
+    bits' == bits && bits != 1 && (Sem.IntTy.mk bits sg).fits n && x == (Sem.IntTy.mk bits sg).pattern n
+  | .word bits _, .bool c, .op (.imm bits' x) => bits == 1 && bits' == 1 && x == if c then 1 else 0
+  | _, _, _ => false
+
+/-- `immIs` field by field. -/
+def immsIs : Fields → List Value → List AggArg → Bool
+  | .nil, [], [] => true
+  | .cons c cs, x :: xs, arg :: args => immIs c x arg && immsIs cs xs args
+  | _, _, _ => false
+
+/-- The aggregate fold: `define v = e`, whose value the evaluator computes (`Fold.foldP`, as for `foldOk`) as an
+    aggregate of `v`'s class `cs` (its type's), carried by `z = agg.make T args` of immediates, each its field's
+    (`immsIs`), `z` fresh where the plan holds `v`. -/
+def aggFoldOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (e : Expr) : List HStmt → Option Abs
+  | [⟨[(z, _)], .aggMake _ args⟩] =>
+    match valClass P b v, Fold.foldP P b (known r a.dN) e with
+    | some (.agg cs), some (.agg xs) =>
+      if immsIs cs xs.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
+        some ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- What `aggOk` accepts, as propositions. -/
+theorem aggOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {fields : Array Operand}
+    {seg : List HStmt} (hok : aggOk P b r a v fields seg = some a') :
+    ∃ z ty T args cs, seg = [⟨[(z, ty)], .aggMake T args⟩] ∧ fieldsOk r a cs fields.toList args = true ∧
+      v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧ a' = ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩ := by
+  unfold aggOk at hok
+  split at hok
+  · next z ty T args =>
+    split at hok
+    · next cs _ =>
+      split at hok
+      · next hc =>
+        obtain ⟨hf, hv, hz, hvz⟩ := hc
+        cases hok
+        exact ⟨z, ty, T, args, cs, rfl, hf, hv, hz, valIs_eq hvz, rfl⟩
+      · cases hok
+    · cases hok
+  · cases hok
+
+/-- What `aggFoldOk` accepts, as propositions. -/
+theorem aggFoldOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {e : Expr}
+    {seg : List HStmt} (hok : aggFoldOk P b r a v e seg = some a') :
+    ∃ z ty T args cs xs, seg = [⟨[(z, ty)], .aggMake T args⟩] ∧ Fold.foldP P b (known r a.dN) e = some (.agg xs) ∧
+      immsIs cs xs.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
+      a' = ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩ := by
+  unfold aggFoldOk at hok
+  split at hok
+  · next z ty T args =>
+    split at hok
+    · next cs xs _ hx =>
+      split at hok
+      · next hc =>
+        obtain ⟨hi, hv, hz, hvz⟩ := hc
+        cases hok
+        exact ⟨z, ty, T, args, cs, xs, rfl, hx, hi, hv, hz, valIs_eq hvz, rfl⟩
+      · cases hok
+    · cases hok
+  · cases hok
+
+/-- C7's fields: the frame's values, and, when U's arguments evaluate, related to them field by field. -/
+theorem fieldsOk_rel {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
+    {env : HEnv} {a : Abs} (hinv : Inv G s base P b r fr env a) (ctx : Fe.Sonatina.H.Ctx) :
+    ∀ {cs : Fields} {fs : List Operand} {args : List AggArg}, fieldsOk r a cs fs args = true →
+      ∃ xs, fs.mapM (fun f => Fold.valP fr f.value) = some xs ∧
+        ∀ hs, args.mapM (evalAggArg ctx env) = some hs → FieldsRel G s cs xs hs
+  | .nil, [], [], _ => ⟨[], rfl, fun hs h => by cases h; trivial⟩
+  | .cons c cs, f :: fs, .op o :: args, h => by
+    simp only [fieldsOk, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hc, hvi⟩, hrest⟩ := h
+    obtain ⟨x, hx, hrel⟩ := hinv.vals _ _ hc
+    rw [valIs_eq hvi, Option.bind_some] at hrel
+    obtain ⟨xs, hxs, hfs⟩ := fieldsOk_rel hinv ctx hrest
+    refine ⟨x :: xs, by rw [List.mapM_cons, hxs]; simp [Fold.valP, hx], fun hs hm => ?_⟩
+    simp only [List.mapM_cons, evalAggArg, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at hm
+    obtain ⟨y, hy, ys, hys, rfl⟩ := hm
+    rw [hy] at hrel
+    exact ⟨hrel, hfs ys hys⟩
+  | .nil, _ :: _, _, h | .nil, [], _ :: _, h => by simp [fieldsOk] at h
+  | .cons _ _, [], _, h | .cons _ _, _ :: _, [], h | .cons _ _, _ :: _, .zero _ :: _, h => by simp [fieldsOk] at h
+
+/-- The immediates of the aggregate fold evaluate, related to the fields' values. -/
+theorem immsIs_rel {G : W} {s : InterpState} {env : HEnv} (ctx : Fe.Sonatina.H.Ctx) :
+    ∀ {cs : Fields} {xs : List Value} {args : List AggArg}, immsIs cs xs args = true →
+      ∃ hs, args.mapM (evalAggArg ctx env) = some hs ∧ FieldsRel G s cs xs hs
+  | .nil, [], [], _ => ⟨[], rfl, trivial⟩
+  | .cons c cs, x :: xs, arg :: args, h => by
+    simp only [immsIs, Bool.and_eq_true] at h
+    obtain ⟨hi, hrest⟩ := h
+    obtain ⟨hs, hm, hrel⟩ := immsIs_rel (G := G) (s := s) (env := env) ctx hrest
+    have hx : ∃ y, evalAggArg ctx env arg = some y ∧ ValRel G s c x (some y) := by
+      unfold immIs at hi
+      split at hi
+      · next bits sg n bits' p =>
+        simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hi
+        obtain ⟨⟨⟨rfl, h1⟩, hf⟩, rfl⟩ := hi
+        exact ⟨_, rfl, rfl, rfl, h1, hf⟩
+      · next bits sg c' bits' p =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hi
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hi
+        exact ⟨_, rfl, rfl, rfl, rfl⟩
+      · cases hi
+    obtain ⟨y, hy, hry⟩ := hx
+    exact ⟨y :: hs, by rw [List.mapM_cons, hy, hm]; rfl, hry, hrel⟩
+  | .nil, _ :: _, _, h | .nil, [], _ :: _, h => by simp [immsIs] at h
+  | .cons _ _, [], _, h | .cons _ _, _ :: _, [], h => by simp [immsIs] at h
+
+/-- `agg.make` of arguments that evaluate: the aggregate of them, the state unchanged; no exit, no `ub`. -/
+theorem stepInst_aggMake {ctx : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {T : Fe.Sonatina.Ty} {args : List AggArg} :
+    (∀ vals st', stepInst ctx I env st (.aggMake T args) = .ok vals st' →
+      ∃ hs, args.mapM (evalAggArg ctx env) = some hs ∧ vals = [.agg hs] ∧ st' = st) ∧
+    (∀ e, stepInst ctx I env st (.aggMake T args) ≠ .exit e) ∧ stepInst ctx I env st (.aggMake T args) ≠ .ub := by
+  cases hm : args.mapM (evalAggArg ctx env) with
+  | none => simp [stepInst, hm]
+  | some hs =>
+    simp only [stepInst, hm]
+    refine ⟨fun vals st' h => ?_, fun e h => ?_, fun h => ?_⟩
+    all_goals split_ifs at h
+    all_goals (cases h; exact ⟨hs, rfl, rfl, rfl⟩)
+
+/-- A one-instruction aggregate (C7, the aggregate fold): the spec's steps to the frame with `v` defined as `x`, U's
+    `agg.make` of arguments that evaluate to values related to `x`'s fields: `Sim` of the instruction's run. -/
+theorem aggMake_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a : Abs} {v z : Nat}
+    {ty T : Fe.Sonatina.Ty} {args : List AggArg} {cs : Fields} {xs : Array Value} {rest : List Frame} {w : World}
+    {hs : Fe.Sonatina.H.State} {o : BOut} (hinv : Inv G s base P b r fr env a)
+    (hsteps : Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.agg xs)).succ :: rest⟩ s w)
+    (hrel_args : ∀ hs', args.mapM (evalAggArg S.ctx env) = some hs' → FieldsRel G s cs xs.toList hs')
+    (hv : v < b.values.size) (hz : z ∉ a.dU) (hvz : r.val v = some (.var z)) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs ⟨[(z, ty)], .aggMake T args⟩ o) :
+    Sim P host I base b r rest G s w fr ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩ 1 o := by
+  obtain ⟨hok, hnx, hnu⟩ := stepInst_aggMake (ctx := S.ctx) (I := I) (env := env) (st := hs) (T := T) (args := args)
+  cases hrun with
+  | step hi hbv =>
+    obtain ⟨hs', hm, rfl, rfl⟩ := hok _ _ hi
+    have henv := bindVals_one hbv
+    subst henv
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s, hsteps, rfl, rfl,
+      Inv.setVal hinv (fun k hk => insert_ne (fun he => hz (he ▸ hk))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
+      hrel⟩
+    · rw [hvz]
+      simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+      exact hrel_args hs' hm
+    · intro k hk
+      rw [hvz] at hk
+      cases hk
+      exact List.mem_cons_self
+  | exit hi => exact absurd hi (hnx _)
+  | ub hi => exact absurd hi hnu
+  | alloca hi => simp at hi
+  | objAlloc hi => simp at hi
+  | malloc hi => simp at hi
+  | exhausted hi => simp at hi
+
+/-- C7: `Sim` of the aggregate's run, the cells, the ghost world and the world unchanged. -/
+theorem agg_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
+    {id v : Nat} {ty : TypeId} {fields : Array Operand} {i : HStmt} {rest : List Frame} {w : World}
+    {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : aggOk P b r a v fields [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.aggregateMake ty fields)⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
+  obtain ⟨z, zty, T, args, cs, hi, hf, hv, hz, hvz, rfl⟩ := aggOk_cases hok
+  simp only [List.cons.injEq, and_true] at hi
+  subst hi
+  obtain ⟨xs, hxs, hfs⟩ := fieldsOk_rel hinv S.ctx hf
+  have hexpr : Fold.exprP P b (Fold.valP fr) (.aggregateMake ty fields) = some (.agg xs.toArray) := by
+    simp [Fold.exprP, Array.mapM_eq_mapM_toList, hxs]
+  exact aggMake_sim hinv (.single (Fold.stepTo_exprP hat hinv.body (fun _ _ h => Fold.valP_some h) hexpr
+    (hinv.envSize ▸ hv))) (fun hs' hm => by simpa using hfs hs' hm) hv hz hvz hrel hrun
+
+/-- The aggregate fold: `Sim` of the aggregate's run, the cells, the ghost world and the world unchanged. -/
+theorem aggFold_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
+    {id v : Nat} {e : Expr} {i : HStmt} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : aggFoldOk P b r a v e [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v e⟩) (hrel : StRel G s w hs) (hrun : InstRun S I env hs i o) :
+    Sim P host I base b r rest G s w fr a' 1 o := by
+  obtain ⟨z, zty, T, args, cs, xs, hi, hx, him, hv, hz, hvz, rfl⟩ := aggFoldOk_cases hok
+  simp only [List.cons.injEq, and_true] at hi
+  subst hi
+  obtain ⟨hs₀, hm₀, hrel₀⟩ := immsIs_rel (G := G) (s := s) (env := env) S.ctx him
+  exact aggMake_sim hinv
+    (Fold.foldP_steps hat hinv.frOk hinv.body (fun u y h => known_sound hinv h) hx (hinv.envSize ▸ hv))
+    (fun hs' hm => by rw [hm₀] at hm; cases hm; exact hrel₀) hv hz hvz hrel hrun
+
 /-! ## The dispatcher -/
 
-/-- The templates of one pure U instruction (C3): the statement `st` against the U instructions `seg` that carry it,
-    from the checker's state `a`: the state after it. -/
+/-- The templates of one pure U instruction (C3, C7, the aggregate fold): the statement `st` against the U
+    instructions `seg` that carry it, from the checker's state `a`: the state after it. -/
 def opOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) : Option Abs :=
   match st.kind with
   | .define v (.binary (.comp c) x y) => cmpOk P b r a v c x y seg
+  | .define v (.aggregateMake _ fields) => aggOk P b r a v fields seg
+  | .define v e => aggFoldOk P b r a v e seg
   | _ => none
 
 /-- `opOk` takes no statement that no U instruction carries. -/
@@ -237,6 +464,14 @@ theorem op1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     simp only at hk
     subst hk
     exact cmp_sound hok hinv hat hrel hrun
+  · next v ty fields hk =>
+    simp only at hk
+    subst hk
+    exact agg_sound hok hinv hat hrel hrun
+  · next v e _ _ hk =>
+    simp only at hk
+    subst hk
+    exact aggFold_sound hok hinv hat hrel hrun
   · cases hok
 
 /-- A statement `opOk` accepts is carried by no call. -/
@@ -246,6 +481,14 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
   unfold opOk at hok
   split at hok
   · obtain ⟨z, cop, ox, oy, -, -, hi, -⟩ := cmpOk_cases hok
+    simp only [List.cons.injEq, and_true] at hi
+    subst hi
+    simp
+  · obtain ⟨z, ty, T, args, -, hi, -⟩ := aggOk_cases hok
+    simp only [List.cons.injEq, and_true] at hi
+    subst hi
+    simp
+  · obtain ⟨z, ty, T, args, -, -, hi, -⟩ := aggFoldOk_cases hok
     simp only [List.cons.injEq, and_true] at hi
     subst hi
     simp
