@@ -66,6 +66,7 @@ import Fe.Sonatina.Stage3.Steps.LsKernelB
 import Fe.Sonatina.Stage3.Steps.ObjLs
 import Fe.Sonatina.Stage3.Steps.TrivPhiKernel
 import Fe.Sonatina.Stage3.Steps.CleanupX
+import Fe.Sonatina.Stage3.Steps.CleanupCut
 import Fe.Sonatina.Stage3.Steps.BrCanonX
 import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.ScalarCanonKernel
@@ -233,9 +234,11 @@ the values it binds fit their declared types (`Cfg.EnvFits.execBodyO`, `Cfg.EnvF
 `esLawsHSub`) and the step `Merge.secCheckUpdate_sound`, `Merge.checkUpdate_sound` and
 `Merge.checkUpdate_globalsRead`; the block cleanup of the module optimizer (`CleanupX`: trivial phis aliased, dead phis and
 statements removed, branches to one block collapsed, then `Merge`: `CleanupX.hopsAB_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
-`checkUpdate_sound`); `branch_canonicalize` in general (`BrCanonX`: the normal form of a condition `normCond_spec`, the replaced
-terminators `TermEq.termSim`, `TermEq.termSimV`, `BrCanonX.termOk_sound`, `checkFunc_sound`, `secCheckUpdate_sound`,
-`checkUpdate_sound`); `sccp_prune` in the module optimizer (`BranchPruneX`: a `br_table` on an immediate whose keys are
+`checkUpdate_sound`; and after blocks are cut after calls that never return, `Trim` then `CleanupX` composed at the sections,
+`CleanupCut.secCheckUpdate_sound`, `checkUpdate_sound`); `branch_canonicalize` in general (`BrCanonX`: the normal form of a
+condition `normCond_spec`, the replaced terminators `TermEq.termSim`, `TermEq.termSimV`, `BrCanonX.termOk_sound`,
+`checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`); `sccp_prune` in the module optimizer (`BranchPruneX`: a
+`br_table` on an immediate whose keys are
 immediates made the jump to the target it takes, compared by word as `H.stepTerm` does, `Cfg.BrConstX.step_brTable_imm`,
 `Cfg.BrConstX.brConstX_funcSim`; a branch on the flag of an overflow operation whose operands are constants of one width,
 `ImmFold.stepInst_ovf`, `BranchPruneX.constSimO`, `checkFunc_sound`, `secCheckUpdate_sound`, `checkUpdate_sound`); the cut
@@ -786,6 +789,8 @@ open Lean
           ``Fe.Sonatina.Stage3.Place.CleanupX.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.CleanupX.secCheckUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.CleanupX.checkUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupCut.secCheckUpdate_sound,
+          ``Fe.Sonatina.Stage3.Place.CleanupCut.checkUpdate_sound,
           ``Fe.Sonatina.Stage3.Place.TermEq.termSim,
           ``Fe.Sonatina.Stage3.Place.TermEq.termSimV,
           ``Fe.Sonatina.Stage3.Place.BrCanonX.normCond_spec,
