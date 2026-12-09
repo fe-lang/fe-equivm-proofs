@@ -8,8 +8,8 @@ memory: the zero-fill of a fresh `evm_malloc` buffer that the `mstore`s after it
 evm_return v21 32`).  It also removes a `memzero p 0`, which writes nothing, and an `mstore` that the statements after it
 overwrite.
 
-`covOk f f'` accepts `f'` when `f` is in strict SSA form (`hPre`) and `f'` is `f` with some statements removed (`go`, block by
-block: the same name, parameters, return types, block ids, phis and terminators), each `memzero (var a) (imm n)` or
+`covOk structs f f'` accepts `f'` when `f` is in strict SSA form (`hPre`) and `f'` is `f` with some statements removed (`go`,
+block by block: the same name, parameters, return types, block ids, phis and terminators), each `memzero (var a) (imm n)` or
 `mstore (var a) v ty` (`n = 32`) with `a` declared at a value type (`AdceH.scalarOp`: strict SSA binds `a` there to a value that
 fits it) and, for the `mstore`, `v` a value of the value type `ty` (`AdceH.valOp`, `AdceH.opTy`), so that the input steps at the
 statement: it writes `n` bytes, or it is `ub`; and
@@ -20,13 +20,17 @@ statement: it writes `n` bytes, or it is `ub`; and
 
   - a binary operation or a cast: it reads no memory, keeps the state, and cannot exit or be `ub` (`H.binVal`, `H.castVal`);
   - an `mstore` or a `memzero`: it writes memory, reads none, and cannot exit; it may be `ub` (out of its block), which the
-    input, at the same statement with the same address, is too.
+    input, at the same statement with the same address, is too;
+  - an `evm_mcopy d s m` of an immediate length `m` to a known `d`, from an `s` that reads back to another root than `d`
+    (`srcOk`: `MemAvail.norm` of both gives a root, and the two roots differ): it reads only the block of `s`'s root, which
+    two distinct roots make another block than the window's (`LsAvail.RootInv`), where the two runs agree.  A source that
+    is not root-derived (a parameter, a loaded pointer) is refused.
 
-  Nothing else: no load, no call, no `evm_*` instruction (no `evm_mcopy`, `evm_return`, `evm_revert`, `evm_keccak256`, `evm_log*`,
+  Nothing else: no load, no call, no other `evm_*` instruction (no `evm_return`, `evm_revert`, `evm_keccak256`, `evm_log*`,
   ...), and the window must close before the block's terminator, so no read and no exit can see the bytes before they are
-  rewritten.  An `mstore` of a value type at an operand of known offset `d` rewrites the bytes `[d, d + 32)`, a `memzero` of an
-  immediate `m` bytes the bytes `[d, d + m)`; any other write (an aggregate `mstore`, a `memzero` of a variable length, an
-  address of unknown offset) rewrites nothing the check counts.  The window knows `a` (offset 0) and each result of one of its
+  rewritten.  An `mstore` of a value type at an operand of known offset `d` rewrites the bytes `[d, d + 32)`, a `memzero` or
+  an `evm_mcopy` of an immediate `m` bytes the bytes `[d, d + m)`; any other write (an aggregate `mstore`, a `memzero` of a
+  variable length, an address of unknown offset) rewrites nothing the check counts.  The window knows `a` (offset 0) and each result of one of its
   statements that is `add y k` or `add k y` of a known `y` and an `i256` immediate `k` (offset of `y` plus `k`), or a cast that
   keeps a pointer of a known `y` (`bitcast` to a pointer or to `i256`, `ptr_to_int` to `i256`, `int_to_ptr` to a pointer: the
   offset of `y`); a statement that defines a known value makes it unknown first.  No statement is removed inside a window.
@@ -77,12 +81,22 @@ def trackStep (T : Track) (s : HStmt) : Track :=
 def written (T : Track) (s : HStmt) : Option (Nat × Nat) :=
   match s.inst with
   | .base (.mstore p _ ty) => if Ty.value ty then (offOf T p).map (·, 32) else none
-  | .base (.memzero p (.imm _ m)) => (offOf T p).map (·, m)
+  | .base (.memzero p (.imm _ m)) | .base (.evm .mcopy [p, _, .imm _ m]) => (offOf T p).map (·, m)
   | _ => none
 
-/-- The instructions a window may hold: they read no memory, call nothing and cannot exit. -/
-def winInst : HInst → Bool
+/-- The destination and the source of an `evm_mcopy` read back to two roots (`MemAvail.norm`), and the two differ. -/
+def srcOk (structs : List (String × List Ty)) (f : HFunc) : Operand → Operand → Bool
+  | .var d, .var s =>
+    match MemAvail.norm structs f MemAvail.normFuel (.var d), MemAvail.norm structs f MemAvail.normFuel (.var s) with
+    | some (rd, _), some (rs, _) => rd != rs
+    | _, _ => false
+  | _, _ => false
+
+/-- The instructions a window may hold: they call nothing, cannot exit, and read no memory but, for an `evm_mcopy` to a known
+    value, the block of another root than its destination's. -/
+def winInst (structs : List (String × List Ty)) (f : HFunc) (T : Track) : HInst → Bool
   | .base (.bin ..) | .base (.cast ..) | .base (.mstore ..) | .base (.memzero ..) => true
+  | .base (.evm .mcopy [d, s, .imm _ _]) => (offOf T d).isSome && srcOk structs f d s
   | _ => false
 
 /-- The bytes still pending after the output's statement `s`. -/
@@ -92,8 +106,9 @@ def pendAfter (T : Track) (U : Pend) (s : HStmt) : Pend :=
   | none => U
 
 /-- The window after the output's statement `s`: `none` if `s` may not be in a window, `some none` once no byte is pending. -/
-def step (T : Track) (U : Pend) (s : HStmt) : Option (Option (Track × Pend)) :=
-  if winInst s.inst then some (if (pendAfter T U s).isEmpty then none else some (trackStep T s, pendAfter T U s))
+def step (structs : List (String × List Ty)) (f : HFunc) (T : Track) (U : Pend) (s : HStmt) :
+    Option (Option (Track × Pend)) :=
+  if winInst structs f T s.inst then some (if (pendAfter T U s).isEmpty then none else some (trackStep T s, pendAfter T U s))
   else none
 
 /-- A statement the output may lack, `a` declared at a value type: `memzero (var a) (imm n)`, or `mstore (var a) v ty` of a
@@ -110,35 +125,35 @@ def dropOf (decls : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
 /-- The input's statements `inp` against the output's `out`, inside a window `w` or outside one (`none`): an input statement that
     is the output's next is kept (inside a window, `step` reads it); any other is removed, outside a window, if `dropOf` allows
     it, and then opens a window for its bytes, if it has any.  The block's end must be outside a window. -/
-def go (decls : List (Nat × Ty)) : Option (Track × Pend) → List HStmt → List HStmt → Bool
+def go (structs : List (String × List Ty)) (f : HFunc) : Option (Track × Pend) → List HStmt → List HStmt → Bool
   | w, [], out => w.isNone && out.isEmpty
   | w, s :: ss, out =>
     if out.head? = some s then
       match w with
-      | none => go decls none ss out.tail
-      | some (T, U) => match step T U s with
-        | some w' => go decls w' ss out.tail
+      | none => go structs f none ss out.tail
+      | some (T, U) => match step structs f T U s with
+        | some w' => go structs f w' ss out.tail
         | none => false
-    else w.isNone && match dropOf decls s with
-      | some (a, n) => go decls (if n = 0 then none else some ([(a, 0)], [(0, n)])) ss out
+    else w.isNone && match dropOf f.decls s with
+      | some (a, n) => go structs f (if n = 0 then none else some ([(a, 0)], [(0, n)])) ss out
       | none => false
 
 /-- `f'` is `f` with overwritten `memzero`s and `mstore`s, and `memzero`s of no bytes, removed. -/
-def covOk (f f' : HFunc) : Bool :=
+def covOk (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
   hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     f'.blocks.length == f.blocks.length &&
     (f'.blocks.zip f.blocks).all fun p =>
-      p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term) && go f.decls none p.2.body p.1.body
+      p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term) && go structs f none p.2.body p.1.body
 
 /-- Why `covOk` refuses (a diagnostic). -/
-def whyCov (f f' : HFunc) : Option String :=
+def whyCov (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
   if !hPre f then some "the input is not in strict SSA form"
   else if !(f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
       f'.blocks.length == f.blocks.length) then some "the signatures or the block counts differ"
   else (f'.blocks.zip f.blocks).findSome? fun p =>
     if !(p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term)) then
       some s!"block {p.2.id}: the ids, phis or terminators differ"
-    else if !go f.decls none p.2.body p.1.body then
+    else if !go structs f none p.2.body p.1.body then
       some s!"block {p.2.id}: a removed statement is not a memzero of no bytes, or a memzero or mstore the statements after it \
         rewrite before a read"
     else none
@@ -146,31 +161,31 @@ def whyCov (f f' : HFunc) : Option String :=
 /-! ## The function after the hop (untrusted) -/
 
 /-- The window from a removed statement's place closes over the statements `ss` after it. -/
-def closes (T : Track) (U : Pend) : List HStmt → Bool
+def closes (structs : List (String × List Ty)) (f : HFunc) (T : Track) (U : Pend) : List HStmt → Bool
   | [] => false
-  | s :: ss => match step T U s with
+  | s :: ss => match step structs f T U s with
     | some none => true
-    | some (some (T', U')) => closes T' U' ss
+    | some (some (T', U')) => closes structs f T' U' ss
     | none => false
 
 /-- The input may lack the statement `s`, followed by `ss`: a `dropOf` statement of no bytes, or whose window closes. -/
-def droppable (decls : List (Nat × Ty)) (s : HStmt) (ss : List HStmt) : Bool :=
-  match dropOf decls s with
-  | some (a, n) => n == 0 || closes [(a, 0)] [(0, n)] ss
+def droppable (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) (ss : List HStmt) : Bool :=
+  match dropOf f.decls s with
+  | some (a, n) => n == 0 || closes structs f [(a, 0)] [(0, n)] ss
   | none => false
 
 /-- The statements of `f`'s block without the droppable statements that the output's block lacks. -/
-def mergeCov (decls : List (Nat × Ty)) : List HStmt → List HStmt → List HStmt
+def mergeCov (structs : List (String × List Ty)) (f : HFunc) : List HStmt → List HStmt → List HStmt
   | [], _ => []
-  | s :: ss, [] => if droppable decls s ss then mergeCov decls ss [] else s :: mergeCov decls ss []
+  | s :: ss, [] => if droppable structs f s ss then mergeCov structs f ss [] else s :: mergeCov structs f ss []
   | s :: ss, t :: ts =>
-    if s = t then s :: mergeCov decls ss ts
-    else if droppable decls s ss then mergeCov decls ss (t :: ts)
-    else s :: mergeCov decls ss (t :: ts)
+    if s = t then s :: mergeCov structs f ss ts
+    else if droppable structs f s ss then mergeCov structs f ss (t :: ts)
+    else s :: mergeCov structs f ss (t :: ts)
 
 /-- `f` without the droppable statements that `f'` lacks. -/
-def dropCov (f f' : HFunc) : HFunc :=
+def dropCov (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
   { f with blocks := f.blocks.map fun b =>
-    { b with body := mergeCov f.decls b.body ((f'.blocks.find? (·.id == b.id)).map (·.body) |>.getD []) } }
+    { b with body := mergeCov structs f b.body ((f'.blocks.find? (·.id == b.id)).map (·.body) |>.getD []) } }
 
 end Fe.Sonatina.Stage3.Place.LsCover

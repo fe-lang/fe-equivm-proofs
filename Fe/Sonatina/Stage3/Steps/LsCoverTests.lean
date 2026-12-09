@@ -8,13 +8,15 @@ import Fe.Sonatina.Stage3.Steps.LsTests
 Accepted: the zero-fill of a fresh `evm_malloc` buffer that an `mstore` rewrites before the block returns the buffer; a 64-byte
 zero-fill rewritten by two `mstore`s, the second through `ptr_to_int` and `add`; a `memzero` of no bytes; a zero-fill rewritten by a
 kept `memzero` of an immediate length; a zero-fill rewritten by an `mstore` of an `i8` or an `i1` (32 bytes, as of any value
-type); an `mstore` rewritten by a later one.
+type); an `mstore` rewritten by a later one; a zero-fill rewritten by an `evm_mcopy` from another allocation.
 
 Rejected by `covOk`, one per condition: a load of the bytes before they are rewritten; a call; an `evm_*` instruction (a
-`keccak256` of the buffer); the block's end (an `evm_return`) before every byte is rewritten; a `jump` to a block that rewrites them;
-a part never rewritten; a rewrite by a `memzero` of a variable length; a store through a pointer of unknown offset; a second
+`keccak256` of the buffer); the block's end (an `evm_return`) before every byte is rewritten; a `jump` to a block that rewrites
+them; a part never rewritten; a rewrite by a `memzero` of a variable length; a store through a pointer of unknown offset; a second
 `memzero` removed inside the first one's window; a removed `memzero` of a variable length; a removed `mstore` that nothing
-rewrites, of a value not of its type, or at an immediate address.  `LoadStore.checkFunc` rejects each of these pairs too.
+rewrites, of a value not of its type, or at an immediate address; an `evm_mcopy` from the same root (over the pending bytes or
+beside them), from a parameter, from a loaded pointer, to a destination the window does not know, or of a variable length.
+`LoadStore.checkFunc` rejects each of these pairs too.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LsCoverTests
@@ -22,7 +24,9 @@ namespace Fe.Sonatina.Stage3.Place.LsCoverTests
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.AdceH.Tests Fe.Sonatina.Stage3.Place
 
 
-def cov (pre post : String) : Bool := LsCover.covOk (readMod [] pre).2.2 (readFn [] post).2
+def cov (pre post : String) : Bool :=
+  let (s, _, f) := readMod [] pre
+  LsCover.covOk s f (readFn [] post).2
 
 /-- The input `pre`'s body is `body`, the output the same without the line `drop`. -/
 def fn (body : String) : String := s!"
@@ -81,6 +85,12 @@ def okStore : String := "        mstore v1 v0 i256;\n        mstore v1 1.i256 i2
 #guard cov (fn okStore) (fn (without "        mstore v1 v0 i256;\n" okStore))
 #guard LsTests.accepts [] (fn okStore) (fn (without "        mstore v1 v0 i256;\n" okStore))
 
+/-- An `evm_mcopy` from another allocation rewrites the zero-fill: it reads another root's block. -/
+def copyPre : String := "        v2.*i8 = evm_malloc 32.i256;\n        mstore v2 v0 i256;\n" ++ zero32
+def okCopy : String := copyPre ++ "        evm_mcopy v1 v2 32.i256;\n        evm_return v1 32.i256;\n"
+#guard cov (fn okCopy) (fn (without zero32 okCopy))
+#guard LsTests.accepts [] (fn okCopy) (fn (without zero32 okCopy))
+
 /-! ## Rejected, one per condition -/
 
 /-- `checkFunc` refuses the pair, and `whyFunc` gives a reason. -/
@@ -135,5 +145,22 @@ def refused (drop body : String) : Bool :=
 def mst (store : String) : String := store ++ "        mstore v1 1.i256 i256;\n        evm_return v1 32.i256;\n"
 #guard refused "        mstore v1 v0 i8;\n" (mst "        mstore v1 v0 i8;\n")
 #guard refused "        mstore 64.i256 v0 i256;\n" (mst "        mstore 64.i256 v0 i256;\n")
+-- an `evm_mcopy` from the same root, over the pending bytes `[32, 64)` or beside the pending `[0, 32)`
+def sameRoot (zero : String) : String := zero ++ "        v3.i256 = ptr_to_int v1 i256;
+        v4.i256 = add v3 32.i256;
+        evm_mcopy v1 v4 32.i256;
+        mstore v4 v0 i256;
+        evm_return v1 64.i256;\n"
+#guard refused zero64 (sameRoot zero64)
+#guard refused zero32 (sameRoot zero32)
+-- from a parameter, or from a loaded pointer: not root-derived
+#guard refused zero32 (zero32 ++ "        evm_mcopy v1 v9 32.i256;\n        evm_return v1 32.i256;\n")
+#guard refused zero32 ("        v3.*i8 = mload v9 *i8;\n" ++ zero32 ++ "        evm_mcopy v1 v3 32.i256;\n        evm_return v1 32.i256;\n")
+-- to a destination the window does not know, or of a variable length
+#guard refused zero32 (copyPre ++ "        evm_mcopy v2 v2 32.i256;\n        mstore v1 v0 i256;\n        evm_return v1 32.i256;\n")
+#guard refused zero32 (copyPre ++ "        evm_mcopy v1 v2 v0;\n        mstore v1 v0 i256;\n        evm_return v1 32.i256;\n")
+-- the controls: the copies after the rewrite are accepted
+#guard cov (fn (zero32 ++ "        mstore v1 v0 i256;\n        evm_mcopy v1 v9 32.i256;\n        evm_return v1 32.i256;\n"))
+  (fn "        mstore v1 v0 i256;\n        evm_mcopy v1 v9 32.i256;\n        evm_return v1 32.i256;\n")
 
 end Fe.Sonatina.Stage3.Place.LsCoverTests
