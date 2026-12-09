@@ -52,10 +52,13 @@ def arm2With (vals : List (Nat × ValSrc)) : FnRec := { records.«__Reader_recv_
 
 def word (n : Nat) : ValSrc := .imm 256 n
 
+/-- The checker's state with the N values `dN` defined, no U value bound, no slot state. -/
+def defd (dN : List ValueId) : Abs := ⟨dN, [], {}⟩
+
 /-! ## Accepted -/
 
 /-- The plan of `Stored`'s `decode_from`, which N2 folds to a constant struct of no field, is accepted. -/
-theorem accept_decodeFrom : checkFn P irU.module records.«impl_trait_Stored__decode_from__g8f43» = true := by
+theorem accept_decodeFrom : checkFns P irU.module [records.«impl_trait_Stored__decode_from__g8f43»] = true := by
   decide +kernel
 
 /-- The evaluator runs `<usize as Bounded>::max`: `!0`, `2^256 - 1`. -/
@@ -66,41 +69,42 @@ theorem eval_usizeMax :
   decide +kernel
 
 /-- `1 + 1` held as `2`: accepted. -/
-theorem accept_add : stmtOk P arm2 (arm2With [(4, word 1), (6, word 1), (7, word 2)]) [4, 6] [] (stmtAt arm2 9) [] =
-    some ([7, 4, 6], []) := by
+theorem accept_add :
+    stmtOk P [] arm2 (arm2With [(4, word 1), (6, word 1), (7, word 2)]) (defd [4, 6]) (stmtAt arm2 9) [] =
+    some (defd [7, 4, 6]) := by
   decide +kernel
 
 /-! ## Hazards -/
 
 /-- A wrong constant: `1 + 1` held as `3`. -/
 theorem reject_wrongConst :
-    stmtOk P arm2 (arm2With [(4, word 1), (6, word 1), (7, word 3)]) [4, 6] [] (stmtAt arm2 9) [] = none := by
+    stmtOk P [] arm2 (arm2With [(4, word 1), (6, word 1), (7, word 3)]) (defd [4, 6]) (stmtAt arm2 9) [] = none := by
   decide +kernel
 
 /-- A `define` that panics: `(2^256 - 1) + 1`, checked, held as its wrapped value `0`. -/
 theorem reject_panics :
-    stmtOk P arm2 (arm2With [(4, word (2 ^ 256 - 1)), (6, word 1), (7, word 0)]) [4, 6] [] (stmtAt arm2 9) [] =
+    stmtOk P [] arm2 (arm2With [(4, word (2 ^ 256 - 1)), (6, word 1), (7, word 0)]) (defd [4, 6]) (stmtAt arm2 9) [] =
       none := by
   decide +kernel
 
 /-- A dropped access check: `checkIndex` carried by no instruction. -/
-theorem reject_droppedCheck : stmtOk P arm2 (arm2With [(3, word 0)]) [3] [] (stmtAt arm2 4) [] = none := by
+theorem reject_droppedCheck : stmtOk P [] arm2 (arm2With [(3, word 0)]) (defd [3]) (stmtAt arm2 4) [] = none := by
   decide +kernel
 
 /-- A dropped access: an array element read (`projectValue`), held as the immediate N2 folds it to. -/
 theorem reject_droppedRead :
-    stmtOk P arm2 (arm2With [(3, word 0), (4, word 1)]) [3] [] (stmtAt arm2 5) [] = none := by
+    stmtOk P [] arm2 (arm2With [(3, word 0), (4, word 1)]) (defd [3]) (stmtAt arm2 5) [] = none := by
   decide +kernel
 
 /-- A dropped call with an effect argument (`sum`'s call of `ends` on its local slot). -/
 theorem reject_droppedEffect :
-    stmtOk P sumBody { records.«__Reader_recv_0_1» with values := [(7, word 5)] } [] [] (stmtAt sumBody 8) [] =
+    stmtOk P [] sumBody { records.«__Reader_recv_0_1» with values := [(7, word 5)] } (defd []) (stmtAt sumBody 8) [] =
       none := by
   decide +kernel
 
 /-- A callee that allocates: `sum` stores its array in a local slot.  N2 folds `recv0::arm1`'s call to `5`; the
     checker refuses the plan. -/
-theorem reject_allocates : checkFn P irU.module records.«__Reader_recv_0_1» = false := by decide +kernel
+theorem reject_allocates : checkFns P irU.module [records.«__Reader_recv_0_1»] = false := by decide +kernel
 
 /-- `recv0::arm1`'s plan holds the call's value as the immediate `5`. -/
 theorem arm1_values : records.«__Reader_recv_0_1».values = [(0, word 5)] := rfl
@@ -130,26 +134,26 @@ def fiveBody : Body :=
 
 /-- Fuel exhausted: with `sum` a loop, the evaluator runs out of fuel and the checker refuses. -/
 theorem reject_fuel :
-    stmtOk (withSum loopBody) arm1 records.«__Reader_recv_0_1» [] [] (stmtAt arm1 0) [] = none := by
+    stmtOk (withSum loopBody) [] arm1 records.«__Reader_recv_0_1» (defd []) (stmtAt arm1 0) [] = none := by
   decide +kernel
 
 /-- With `sum` returning `5` and allocating nothing, the same plan is accepted. -/
 theorem accept_five :
-    stmtOk (withSum fiveBody) arm1 records.«__Reader_recv_0_1» [] [] (stmtAt arm1 0) [] = some ([0], []) := by
+    stmtOk (withSum fiveBody) [] arm1 records.«__Reader_recv_0_1» (defd []) (stmtAt arm1 0) [] = some (defd [0]) := by
   decide +kernel
 
 /-- An operand U holds in a register (as it holds a value read from a cell), not as an immediate: the evaluator does not
     know it. -/
 theorem reject_register :
-    stmtOk P arm2 (arm2With [(4, .value 3), (6, word 1), (7, word 2)]) [4, 6] [] (stmtAt arm2 9) [] = none := by
+    stmtOk P [] arm2 (arm2With [(4, .value 3), (6, word 1), (7, word 2)]) (defd [4, 6]) (stmtAt arm2 9) [] = none := by
   decide +kernel
 
 /-- Two N0 values sent to one U immediate where they differ: `7 = 1 + 1` and `10 = 7 + 1` both held as `2`; the first is
     accepted, the second refused. -/
 theorem reject_merged :
-    (stmtOk P arm2 (arm2With [(4, word 1), (6, word 1), (7, word 2), (9, word 1), (10, word 2)]) [4, 6, 9] []
-        (stmtAt arm2 9) [] = some ([7, 4, 6, 9], [])) ∧
-      stmtOk P arm2 (arm2With [(4, word 1), (6, word 1), (7, word 2), (9, word 1), (10, word 2)]) [7, 4, 6, 9] []
+    (stmtOk P [] arm2 (arm2With [(4, word 1), (6, word 1), (7, word 2), (9, word 1), (10, word 2)]) (defd [4, 6, 9])
+        (stmtAt arm2 9) [] = some (defd [7, 4, 6, 9])) ∧
+      stmtOk P [] arm2 (arm2With [(4, word 1), (6, word 1), (7, word 2), (9, word 1), (10, word 2)]) (defd [7, 4, 6, 9])
         (stmtAt arm2 13) [] = none := by
   decide +kernel
 
@@ -167,7 +171,7 @@ def arm1Renamed (corr : List (Nat × Nat)) : Option FnRec :=
 /-- The record's pair gives the plan the checker refuses (`sum` allocates); no pair, or a wrong one, no plan: N2's
     statement is left unmatched. -/
 theorem corr_sum :
-    (arm1Renamed [(0, 0)]).map (checkFn P irU.module) = some false ∧ (arm1Renamed []).isNone = true ∧
+    (arm1Renamed [(0, 0)]).map (fun r => checkFns P irU.module [r]) = some false ∧ (arm1Renamed []).isNone = true ∧
       (arm1Renamed [(0, 1)]).isNone = true := by
   decide +kernel
 
@@ -181,10 +185,11 @@ def arm1Align (paired : Bool) (x : Int) : Read.Align :=
 /-- With `sum` returning `5`, whatever the alignment, the checker decides the plan by the value U holds: paired, or
     dropped with the value `5`, accepted; dropped with a wrong value, refused. -/
 theorem corr_five :
-    checkFn (withSum fiveBody) irU.module (Read.rename P arm1 (arm1Align true 5) records.«__Reader_recv_0_1») = true ∧
-      checkFn (withSum fiveBody) irU.module (Read.rename P arm1 (arm1Align false 5) records.«__Reader_recv_0_1») =
+    checkFns (withSum fiveBody) irU.module [Read.rename P arm1 (arm1Align true 5) records.«__Reader_recv_0_1»] =
+      true ∧
+      checkFns (withSum fiveBody) irU.module [Read.rename P arm1 (arm1Align false 5) records.«__Reader_recv_0_1»] =
         true ∧
-      checkFn (withSum fiveBody) irU.module (Read.rename P arm1 (arm1Align false 6) records.«__Reader_recv_0_1») =
+      checkFns (withSum fiveBody) irU.module [Read.rename P arm1 (arm1Align false 6) records.«__Reader_recv_0_1»] =
         false := by
   decide +kernel
 
