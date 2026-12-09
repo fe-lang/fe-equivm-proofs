@@ -1,3 +1,4 @@
+import Fe.Sonatina.Link2.Call
 import Fe.Sonatina.Link2.Entry
 
 /-!
@@ -5,7 +6,9 @@ import Fe.Sonatina.Link2.Entry
 
 The per-function checker `checkFn P U fns r` (a `Bool`; `shapeOf` computes what it accepts), the records `fns` those
 of the functions `r`'s calls name, and `checkFns P U fs`, every record of `fs` accepted with `fs`.  Its soundness
-`checkFn_sound`, through `funcSim`, proved by mutual induction on H's derivations (`ExecFunc.rec`).
+`checkFn_sound`, through `funcSim`, proved by mutual induction on H's derivations (`ExecFunc.rec`): a callee's run is a
+part of its caller's, so the induction gives the callee's simulation at each call (C1), whatever calls whom among the
+records, recursion included; a run that does not end has no derivation and nothing to simulate.
 
 What `checkFn` accepts in tip T2 (slice S1's shapes; later tips add cases):
 - `r` names a U function of `U` and a body of `P` (`r.func?`), whose entry is A7's (`entryOk`);
@@ -13,7 +16,8 @@ What `checkFn` accepts in tip T2 (slice S1's shapes; later tips add cases):
   the body's entry block (`r.blocks`), which has no phi; no helper block, no U phi;
 - the plan's ranges cut that U block's instructions, in order, into one range of at most one instruction per statement
   of the entry block (`segsOf`), and each statement with its range is a template's (`stmtOk`: A1–A5 and folds,
-  `tmplOk`; the slot templates, `slotOk`), from the entry's checker state (`entryAbs`) on;
+  `tmplOk`; C1's calls of bodies, `callOk`, the callee's record in `fns`; the slot templates, `slotOk`), from the
+  entry's checker state (`entryAbs`) on;
 - the block's terminator is a `return` against U's (`termOk`, A6).
 
 `funcSim`: every H run of the function, on U values `ArgsRel` relates to a spec call's arguments, from a state `StRel`
@@ -68,13 +72,16 @@ def segsOf (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat �
     | _ => none
 
 /-- The checker's statement kinds: the statement `st` against the U instructions `seg` that carry it, from the checker's
-    state `a` before it: the state after it, if a template accepts the pair (A1–A5 and folds, then the slot
-    templates). -/
-def stmtOk (P : Program) (_fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) :
+    state `a` before it: the state after it, if a template accepts the pair (A1–A5 and folds, then C1's calls, whose
+    callees' records `fns` holds, then the slot templates). -/
+def stmtOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) :
     Option Abs :=
   match tmplOk P b r a st seg with
   | some a' => some a'
-  | none => slotOk P b r a st seg
+  | none =>
+    match callOk P fns b r a st seg with
+    | some a' => some a'
+    | none => slotOk P b r a st seg
 
 /-- The statements with their ranges, each a template's, from the checker's state `a`: the state after them. -/
 def segsOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs → List (Statement × List HStmt) → Option Abs
@@ -121,16 +128,6 @@ def checkFn (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
 
 /-- The checker over a set of records: each accepted, its callees' records in the set. -/
 def checkFns (P : Program) (U : HModule) (fs : List FnRec) : Bool := fs.all (checkFn P U fs)
-
-/-- The plan table's record of the U function `g`. -/
-def recOf (fns : List FnRec) (g : String) : Option FnRec := fns.find? (·.symbol == g)
-
-theorem recOf_symbol {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g = some r) : r.symbol = g := by
-  have := List.find?_some h
-  simpa using this
-
-theorem recOf_mem {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g = some r) : r ∈ fns :=
-  List.mem_of_find?_eq_some h
 
 /-- The U functions the function `g` of `U` calls. -/
 def callsOf (U : HModule) (g : String) : List String :=
@@ -299,7 +296,8 @@ theorem stmt0_sound {host : Fe.Host.Host Env World} {I : ExecutionEnv} (hok : st
   unfold stmtOk at hok
   split at hok
   · next a₁ ht => cases hok; exact tmpl0_sound ht hinv hat hrel
-  · exact slot0_sound hok hinv hat hrel
+  · rw [callOk_nil] at hok
+    exact slot0_sound hok hinv hat hrel
 
 /-- A statement one U instruction carries, other than a call: `Sim` of the instruction's run. -/
 theorem stmt1_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv} {S : HSection}
@@ -309,15 +307,23 @@ theorem stmt1_sound {regionLen : Nat} {creations : List (String × ByteArray)} {
   unfold stmtOk at hok
   split at hok
   · next a₁ ht => cases hok; exact tmpl1_sound ht hinv hat hrel hrun
-  · exact slot1_sound hok hinv hat hrel hrun
+  · split at hok
+    · next a₁ hc =>
+      obtain ⟨i', g, ops, -, -, -, -, -, hseg, hinst, -⟩ := callOk_cases hc
+      cases hseg
+      exact absurd hinst (hrun.noCall g ops)
+    · exact slot1_sound hok hinv hat hrel hrun
 
-/-- A statement one U instruction carries: no call. -/
-theorem stmt1_noCall {i : HStmt} (hok : stmtOk P fns b r a st [i] = some a') (g : String)
-    (ops : List Fe.Sonatina.Operand) : i.inst ≠ .base (.call g ops) := by
+/-- A statement one U instruction carries, a call: C1's. -/
+theorem stmt1_call {i : HStmt} {g : String} {ops : List Fe.Sonatina.Operand}
+    (hok : stmtOk P fns b r a st [i] = some a') (hsi : i.inst = .base (.call g ops)) :
+    callOk P fns b r a st [i] = some a' := by
   unfold stmtOk at hok
   split at hok
-  · next a₁ ht => exact tmpl1_noCall ht g ops
-  · exact slot1_noCall hok g ops
+  · next a₁ ht => exact absurd hsi (tmpl1_noCall ht g ops)
+  · split at hok
+    · next a₁ hc => cases hok; exact hc
+    · exact absurd hsi (slot1_noCall hok g ops)
 
 end Stmt
 
@@ -460,12 +466,41 @@ theorem block?_head {f : HFunc} {e : HBlock} (h : f.blocks.head? = some e) : f.b
     subst h
     simp [HFunc.block?]
 
+/-- A callee's return, by the induction's hypothesis for its run: what C1's soundness needs (`CalleeRet`). -/
+theorem calleeRet {S : HSection} {g : String} {vs vals : List Fe.Sonatina.H.Val} {hs hs' : Fe.Sonatina.H.State}
+    {G : W} {s : InterpState} {w : World} (hall : checkFns P S.module fns = true)
+    (ih : FuncMotive P S fns regionLen creations I g vs hs (.ret vals hs')) (hrel : StRel G s w hs) :
+    CalleeRet P (specHost regionLen creations) I fns g vs G s w vals hs' := by
+  intro r' hrec
+  obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp hall r' (recOf_mem hrec))
+  have F := shapeFacts hsh
+  obtain ⟨func, hfunc, hbody⟩ := F.body
+  obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
+  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv rest hargs =>
+    (ih r' sh G s w argv #[] rest hsh (recOf_symbol hrec).symm hargs hrel).1 vals hs' rfl⟩
+
+/-- A callee's halt, by the induction's hypothesis for its run (`CalleeHalt`). -/
+theorem calleeHalt {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val} {hs : Fe.Sonatina.H.State}
+    {o : Fe.Sonatina.H.Outcome} {G : W} {s : InterpState} {w : World} (hall : checkFns P S.module fns = true)
+    (ih : FuncMotive P S fns regionLen creations I g vs hs (.halt o)) (hrel : StRel G s w hs) :
+    CalleeHalt P (specHost regionLen creations) I fns g vs G s w o := by
+  intro r' hrec
+  obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp hall r' (recOf_mem hrec))
+  have F := shapeFacts hsh
+  obtain ⟨func, hfunc, hbody⟩ := F.body
+  obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
+  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv rest hargs =>
+    (ih r' sh G s w argv #[] rest hsh (recOf_symbol hrec).symm hargs hrel).2 o rfl⟩
+
 /-- **`funcSim`, by mutual induction on H's derivations**: a run of a function `checkFn` accepts, a run of its blocks
     from its prologue or its one block, and a run of that block's statements from a statement boundary, each give the
-    spec's steps (`FuncMotive`, `BlocksMotive`, `BodyMotive`). -/
+    spec's steps (`FuncMotive`, `BlocksMotive`, `BodyMotive`), every record of `fns` accepted with `fns` (`checkFns`).
+    A call's callee runs in a part of the caller's derivation, so its hypothesis is the induction's, whatever calls
+    whom among `fns`. -/
 theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val} {st : Fe.Sonatina.H.State}
-    {out : FOut} (h : ExecFunc S I g vs st out) : FuncMotive P S fns regionLen creations I g vs st out := by
+    {out : FOut} (hall : checkFns P S.module fns = true) (h : ExecFunc S I g vs st out) :
+    FuncMotive P S fns regionLen creations I g vs st out := by
   refine ExecFunc.rec
     (motive_1 := fun env stmts hs o _ => BodyMotive P fns regionLen creations I env stmts hs o)
     (motive_2 := fun f env _ id hs o _ => BlocksMotive P S fns regionLen creations I f env id hs o)
@@ -509,16 +544,16 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (InstRun.exhausted (S := S) hsi hv hsc hbud))
       (fun _ _ he => by cases he) (fun _ he => by cases he; rfl)
   case call =>
-    intro env env' i is hs hs' callee args vs vals o hsi _ _ _ _ _ ih b r blk segs a a' base G s w fr rest hst hl hok
-      hal hb hinv hrel
+    intro env env' i is hs hs' callee args vs vals o hsi ha _ hbv _ ihc ih b r blk segs a a' base G s w fr rest hst
+      hl hok hal hb hinv hrel
     exact split_sim (oi := .cont env' hs') hst hl hok hal hb hinv hrel
-      (fun h1 _ _ _ => absurd hsi (stmt1_noCall h1 callee args)) (fun _ _ he => by cases he; exact ih)
-      (fun _ he => by cases he)
+      (fun h1 hinv₁ hat hrel₁ => call_sound (stmt1_call h1 hsi) hinv₁ hat hsi ha (calleeRet hall ihc hrel₁) hbv)
+      (fun _ _ he => by cases he; exact ih) (fun _ he => by cases he)
   case callHalt =>
-    intro env i is hs callee args vs o hsi _ _ _ b r blk segs a a' base G s w fr rest hst hl hok hal hb hinv hrel
+    intro env i is hs callee args vs o hsi ha _ ihc b r blk segs a a' base G s w fr rest hst hl hok hal hb hinv hrel
     exact split_sim (is := is) (oi := .halt o) hst hl hok hal hb hinv hrel
-      (fun h1 _ _ _ => absurd hsi (stmt1_noCall h1 callee args)) (fun _ _ he => by cases he)
-      (fun _ he => by cases he; rfl)
+      (fun h1 hinv₁ hat hrel₁ => callHalt_sound (stmt1_call h1 hsi) hinv₁ hat hsi ha (calleeHalt hall ihc hrel₁))
+      (fun _ _ he => by cases he) (fun _ he => by cases he; rfl)
   case goto =>
     intro f env env₁ env₂ prev id dest hs hs₂ blk o hb he hbody ht hr _ ihr r sh base G s w fr rest hsh hf hid hentry
       hst0 hinv hrel
@@ -642,9 +677,11 @@ def FuncSim (P : Program) (U : HModule) (r : FnRec) : Prop :=
     (∀ o, out = .halt o → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
         OutMatches o e)
 
-/-- **`funcSim`**: the function a plan `checkFn` accepts simulates its body. -/
+/-- **`funcSim`**: the function a plan `checkFn` accepts simulates its body, every record of `fns` accepted with
+    `fns`. -/
 theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f : FuncId}
-    (hc : checkFn P S.module fns r = true) (hf : r.func? = some f) {regionLen : Nat}
+    (hall : checkFns P S.module fns = true) (hc : checkFn P S.module fns r = true) (hf : r.func? = some f)
+    {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv} {vs : List Fe.Sonatina.H.Val}
     {st : Fe.Sonatina.H.State} {out : FOut} (h : ExecFunc S I r.symbol vs st out) {G : W} {s : InterpState}
     {w : World} {args : Array Value} {effects : Array (Nat × Ref)} {rest : List Frame}
@@ -659,13 +696,13 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     rw [(shapeFacts hsh).fid] at hf
     exact (Option.some.inj hf).symm
   subst hfid
-  exact funcSim_all h r sh G s w args effects rest hsh rfl ha hs
+  exact funcSim_all hall h r sh G s w args effects rest hsh rfl ha hs
 
 /-- **The checker's soundness**: each plan of a set `checkFns` accepts is a simulation (`FuncSim`). -/
 theorem checkFn_sound {P : Program} {U : HModule} {fs : List FnRec} {r : FnRec} (hc : checkFns P U fs = true)
     (hr : r ∈ fs) : FuncSim P U r := by
   intro S hS f hf regionLen creations I vs st out h W s w args effects rest ha hs
   subst hS
-  exact funcSim (List.all_eq_true.mp hc r hr) hf h ha hs
+  exact funcSim hc (List.all_eq_true.mp hc r hr) hf h ha hs
 
 end Fe.Link2
