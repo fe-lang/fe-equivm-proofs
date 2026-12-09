@@ -107,6 +107,51 @@ section path
 
 variable {L : Lang Y} {C : CallRel L} {f f' : F} {X : MCtx B}
 
+/-- A variable at the end of the block `prev` the input enters a path from, consumed along the path
+    (`consumedAt`), is the operand of a phi at the end of the path, resolved through the removed blocks,
+    at its type. -/
+theorem ch_at (hB : ∀ id, X.B.find? id = Y.block? f id)
+    (hfresh : ∀ rb, Y.block? f (Y.bid rb) = some rb → removedFresh Y X f' rb = true)
+    {tin : List Phi} :
+    ∀ {q d : Nat} {hops : List (B × Nat)} {last t : Nat}, PathOK (Y := Y) X q d hops last t →
+      hopsOk Y tin hops = true → ∀ {x : Nat} {ty : Ty} {prev : B}, Y.bid prev = q →
+        consumedAt Y tin x ty prev hops = true →
+          ∃ ψ ∈ tin, (Steps.inc ψ last).bind (resolveOp Y hops) = some (.var x) ∧ ψ.ty = ty := by
+  intro q d hops last t hp
+  induction hp with
+  | nil hk =>
+    intro _ x ty prev hprev hc
+    simp only [consumedAt, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
+    obtain ⟨ψ, hψ, hinc, hty⟩ := hc
+    rw [hprev] at hinc
+    exact ⟨ψ, hψ, by rw [hinc]; rfl, hty⟩
+  | @cons q d d₂ rb hops₂ last t hh hpath ih =>
+    intro hhops x ty prev hprev hc
+    obtain ⟨hk, hfind, -, -⟩ := X.hop_spec (Y := Y) hh
+    have hblk : Y.block? f d = some rb := by rw [← hB]; exact hfind
+    have hbid : Y.bid rb = d := Syn.block?_bid hblk
+    obtain ⟨hnd, -⟩ := removedFresh_facts (hfresh rb (by rw [hbid]; exact hblk)) (by rw [hbid]; exact hk)
+    simp only [hopsOk, Bool.and_eq_true, List.all_eq_true] at hhops
+    have hres : ∀ ψ : Phi, (Steps.inc ψ last).bind (resolveOp Y ((rb, q) :: hops₂)) =
+        ((Steps.inc ψ last).bind (resolveOp Y hops₂)).bind (substPhis q (Y.phis rb)) := fun ψ => by
+      cases Steps.inc ψ last <;> rfl
+    simp only [consumedAt, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq,
+      Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hc
+    rcases hc with ⟨χ, hχ, hinc, hty⟩ | ⟨hno, hc⟩
+    · obtain ⟨ψ, hψ, heq, hty₂⟩ := ih hhops.2 hbid (hhops.1 χ hχ)
+      rw [hprev] at hinc
+      refine ⟨ψ, hψ, ?_, hty₂.trans hty⟩
+      rw [hres, heq]
+      simp [substPhis, mg_find_dst hnd hχ, hinc]
+    · obtain ⟨ψ, hψ, heq, hty⟩ := ih hhops.2 hbid hc
+      refine ⟨ψ, hψ, ?_, hty⟩
+      rw [hres, heq]
+      have hnone : (Y.phis rb).find? (·.dst == x) = none := by
+        rw [List.find?_eq_none]
+        intro φ hφ
+        simpa using hno φ hφ
+      simp [substPhis, hnone]
+
 /-- The phis of the first removed block of a path, each used by a phi at the end of the path, whose
     operand on the edge the output evaluates: the operand of the phi, at the start of the path. -/
 theorem ch (hB : ∀ id, X.B.find? id = Y.block? f id)
@@ -116,52 +161,25 @@ theorem ch (hB : ∀ id, X.B.find? id = Y.block? f id)
       hopsOk Y tin hops = true → ∀ {rb : B} {p : Nat} {rest : List (B × Nat)},
         hops = (rb, p) :: rest → ∀ φ ∈ Y.phis rb, ∃ ψ ∈ tin,
           (Steps.inc ψ last).bind (resolveOp Y hops) = Steps.inc φ p ∧ ψ.ty = φ.ty := by
-  intro q d hops last t hp
-  induction hp with
-  | nil hk =>
-    intro _ rb p rest h
-    cases h
-  | @cons q d d₂ rb₀ hops₂ last t hh hpath ih =>
-    intro hhops rb p rest heq φ hφ
+  intro q d hops last t hp hhops rb p rest heq φ hφ
+  cases hp with
+  | nil hk => cases heq
+  | @cons q d d₂ rb₀ hops₂ last t hh hpath =>
     obtain ⟨rfl, rfl, rfl⟩ : rb₀ = rb ∧ q = p ∧ hops₂ = rest := by
       simp only [List.cons.injEq, Prod.mk.injEq] at heq
       exact ⟨heq.1.1, heq.1.2, heq.2⟩
-    obtain ⟨hk, hfind, hbody, hjump⟩ := X.hop_spec (Y := Y) hh
+    obtain ⟨hk, hfind, -, -⟩ := X.hop_spec (Y := Y) hh
     have hblk : Y.block? f d = some rb₀ := by rw [← hB]; exact hfind
     have hbid : Y.bid rb₀ = d := Syn.block?_bid hblk
-    have hfr := hfresh rb₀ (by rw [hbid]; exact hblk)
-    obtain ⟨hnd, -⟩ := removedFresh_facts hfr (by rw [hbid]; exact hk)
-    have hfd : (Y.phis rb₀).find? (·.dst == φ.dst) = some φ := mg_find_dst hnd hφ
-    cases hops₂ with
-    | nil =>
-      cases hpath with
-      | nil hk₂ =>
-        simp only [hopsOk, consumed, List.all_eq_true, List.any_eq_true, Bool.and_eq_true,
-          decide_eq_true_eq] at hhops
-        obtain ⟨ψ, hψ, hinc, hty⟩ := hhops φ hφ
-        refine ⟨ψ, hψ, ?_, hty⟩
-        rw [hbid] at hinc
-        rw [hinc]
-        simp [resolveOp, substPhis, hfd]
-    | cons h₂ hs =>
-      obtain ⟨rb₂, p₂⟩ := h₂
-      cases hpath with
-      | @cons _ _ d₃ _ hops₃ _ _ hh₂ hpath₂ =>
-        simp only [hopsOk, Bool.and_eq_true] at hhops
-        have hcons := hhops.1
-        simp only [consumed, List.all_eq_true, List.any_eq_true, Bool.and_eq_true,
-          decide_eq_true_eq] at hcons
-        obtain ⟨χ, hχ, hinc, hty⟩ := hcons φ hφ
-        have hhops₂ : hopsOk Y tin ((rb₂, d) :: hs) = true := hhops.2
-        obtain ⟨ψ, hψ, heq₂, hty₂⟩ := ih hhops₂ rfl χ hχ
-        refine ⟨ψ, hψ, ?_, hty₂.trans hty⟩
-        rw [hbid] at hinc
-        have hres : (Steps.inc ψ last).bind (resolveOp Y ((rb₀, q) :: (rb₂, d) :: hs)) =
-            ((Steps.inc ψ last).bind (resolveOp Y ((rb₂, d) :: hs))).bind
-              (substPhis q (Y.phis rb₀)) := by
-          cases Steps.inc ψ last <;> rfl
-        rw [hres, heq₂, hinc]
-        simp [substPhis, hfd]
+    obtain ⟨hnd, -⟩ := removedFresh_facts (hfresh rb₀ (by rw [hbid]; exact hblk)) (by rw [hbid]; exact hk)
+    simp only [hopsOk, Bool.and_eq_true, List.all_eq_true] at hhops
+    obtain ⟨ψ, hψ, heq₂, hty⟩ := ch_at hB hfresh hpath hhops.2 hbid (hhops.1 φ hφ)
+    refine ⟨ψ, hψ, ?_, hty⟩
+    have hres : (Steps.inc ψ last).bind (resolveOp Y ((rb₀, q) :: hops₂)) =
+        ((Steps.inc ψ last).bind (resolveOp Y hops₂)).bind (substPhis q (Y.phis rb₀)) := by
+      cases Steps.inc ψ last <;> rfl
+    rw [hres, heq₂]
+    simp [substPhis, mg_find_dst hnd hφ]
 
 /-- The input's run of the removed blocks of a path, when the output evaluates, at the end of it, an
     operand for each phi of the block the path ends at: the input evaluates them at its start (`hdem`,

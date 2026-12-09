@@ -20,11 +20,12 @@ enters it from).  It ends at the first block `t` the output has, entered from `l
 accepted (`edgeOk`) if the phis of `t` agree on it (`phisAgreeR`): the output's operand from the output
 block `q` is the input's operand from `last`, with the phis of the removed blocks substituted away
 (`resolveOp`: an operand that is a phi of a removed block is its operand from the block before); and
-each phi of a removed block is the operand, at its type, of a phi of the next block on the edge
-(`hopsOk`: so the output evaluates it too).  The function must also keep the removed blocks' phi
-destinations distinct and out of the output (`removedFresh`: no parameter, phi or statement of the output
-defines them), so that the output's environment never binds what the input's run does.  A pair is
-accepted if it has the same name, parameters and entry block and every block of the output is accepted.
+each phi of a removed block is the operand, at its type, of a phi further on the path: of the next block
+on the edge, or of a later block, through removed blocks with no phi of that destination (`hopsOk`: so
+the output evaluates it too).  The function must also keep the removed blocks' phi destinations distinct
+and out of the output (`removedFresh`: no parameter, phi or statement of the output defines them), so
+that the output's environment never binds what the input's run does.  A pair is accepted if it has the
+same name, parameters and entry block and every block of the output is accepted.
 
 **What it covers.**  Everything `Tunnel` does; a block merged into its sole predecessor, in any chain,
 with the empty ones forwarded or merged; a removed block with phis (also a chain of them, several
@@ -32,9 +33,9 @@ predecessors); a block of the input that no block of the output reaches (the unr
 phi operands the output drops).  **What it rejects**: a merged block with a phi (the compiler
 substitutes a trivial one first: never at `-O0`), a `br` or `br_table` that became a `jump` (the
 collapse), a changed statement or operand, a different entry, a removed block with a statement that is
-the target of a slot of a kept block and does not follow a `jump`, a phi of a removed block that the next
-block does not use (or at another type), a removed phi destination that the output defines, and a chain
-or a path that does not end.
+the target of a slot of a kept block and does not follow a `jump`, a phi of a removed block that no later
+block of the path uses (or only at another type, or after a removed block that redefines it), a removed
+phi destination that the output defines, and a chain or a path that does not end.
 -/
 
 namespace Fe.Sonatina.Cfg
@@ -68,18 +69,21 @@ def phisAgreeR (Y : Syn F B S T) (hops : List (B × Nat)) (q last : Nat) :
       phisAgreeR Y hops q last ps' ps
   | _, _ => false
 
-/-- Each phi of the removed block `rb` is an operand, at its type, of a phi of `next` on the edge
-    from `rb`. -/
-def consumed (Y : Syn F B S T) (rb : B) (next : List Phi) : Bool :=
-  (Y.phis rb).all fun φ => next.any fun ψ =>
-    decide (Steps.inc ψ (Y.bid rb) = some (.var φ.dst)) && decide (ψ.ty = φ.ty)
+/-- The variable `x` of type `ty`, at the end of the removed block `prev`, is consumed by the rest `hs` of
+    the path: it is an operand, at its type, of a phi of the next block on the edge from `prev`; or the
+    next block is a removed one that has no phi of that destination and it is consumed after it.  `tin`
+    are the phis of the block the path ends at. -/
+def consumedAt (Y : Syn F B S T) (tin : List Phi) (x : Nat) (ty : Ty) : B → List (B × Nat) → Bool
+  | prev, [] => tin.any fun ψ => decide (Steps.inc ψ (Y.bid prev) = some (.var x)) && decide (ψ.ty = ty)
+  | prev, (rb, _) :: hs =>
+    (Y.phis rb).any (fun χ => decide (Steps.inc χ (Y.bid prev) = some (.var x)) && decide (χ.ty = ty)) ||
+      (!(Y.phis rb).any (·.dst == x) && consumedAt Y tin x ty rb hs)
 
-/-- The phis of every removed block of a path are consumed by the next block's: `tin` are the phis
-    of the block the path ends at. -/
+/-- The phis of every removed block of a path are consumed further on: `tin` are the phis of the block
+    the path ends at. -/
 def hopsOk (Y : Syn F B S T) (tin : List Phi) : List (B × Nat) → Bool
   | [] => true
-  | [(rb, _)] => consumed Y rb tin
-  | (rb, _) :: (rb₂, p₂) :: hs => consumed Y rb (Y.phis rb₂) && hopsOk Y tin ((rb₂, p₂) :: hs)
+  | (rb, _) :: hs => (Y.phis rb).all (fun φ => consumedAt Y tin φ.dst φ.ty rb hs) && hopsOk Y tin hs
 
 /-- The function `f'` defines `k`: as a parameter, a phi or a statement's destination. -/
 def defsB (Y : Syn F B S T) (f' : F) (k : Nat) : Bool :=

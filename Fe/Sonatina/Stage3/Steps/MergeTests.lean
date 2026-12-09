@@ -9,7 +9,8 @@ syntax, read by the handover reader, and on eight real pairs of corpus v18, the 
 `evm_legalize_cfg_cleanup` at `-O0`: a block that only returns merged into the entry block; a block of
 statements merged into its predecessor; one empty block forwarded; the two together; a forwarding block
 with a phi (`clamp`); a chain of three forwarding blocks with phis (`downcast_saturate`); a forwarding
-block with two phis; a `br_table` retargeted.  Each rejected mutant is rejected for the reason it
+block with two phis; a `br_table` retargeted.  A phi of a removed block may be consumed further on the path
+(`skipPre`), not through a removed block with a phi of its destination, and only at its type.  Each rejected mutant is rejected for the reason it
 should be.  The step checker `Merge.checkUpdate` on objects, and the kernel decides a pair (a block merged,
 a forwarding block with a phi removed).  The corpus counts are `scripts/MergeCount.lean`.
 -/
@@ -380,6 +381,69 @@ func private %f(v0.i256, v1.i256) -> i256 {
     (bridgePre.replace "jump block5;\n\n    block4" "return v4;\n\n    block4") bridgePost
   rejects "an output slot to a block the input lacks" "a slot leads to another block" "block1: input block5 reaches block5, output block3" ""
     bridgePost (bridgePost.replace "br v1 block5 block4" "br v1 block3 block4")
+
+/-- A phi of a removed block consumed two blocks on: `v4` of `block3` passes through `block6`, which has
+    no phi of it, to `block5`. -/
+def skipPre : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        v2.i256 = add v0 v1;
+        jump block3;
+
+    block2:
+        v3.i256 = sub v0 v1;
+        jump block3;
+
+    block3:
+        v4.i256 = phi (v2 block1) (v3 block2);
+        jump block6;
+
+    block6:
+        v6.i256 = phi (v0 block3);
+        jump block5;
+
+    block5:
+        v5.i256 = phi (v4 block6);
+        v7.i256 = phi (v6 block6);
+        v8.i256 = add v5 v7;
+        return v8;
+}
+"
+
+def skipPost : String := "
+func private %f(v0.i256, v1.i256) -> i256 {
+    block0:
+        br v0 block1 block2;
+
+    block1:
+        v2.i256 = add v0 v1;
+        jump block5;
+
+    block2:
+        v3.i256 = sub v0 v1;
+        jump block5;
+
+    block5:
+        v5.i256 = phi (v2 block1) (v3 block2);
+        v7.i256 = phi (v0 block1) (v0 block2);
+        v8.i256 = add v5 v7;
+        return v8;
+}
+"
+
+#eval show IO Unit from do
+  accepts "a phi of a removed block consumed two blocks on" "" skipPre skipPost
+  -- the block passed through redefines `v4`, and `block5` consumes `v4` at its type: `block3`'s `v4` is not what it reads
+  rejects "a phi passed through a removed block with a phi of its destination" "a phi of a removed block is not used"
+    "on the edge into block5 from block1" ""
+    (skipPre.replace "v6.i256 = phi (v0 block3);" "v4.i256 = phi (v0 block3);\n        v6.i256 = phi (v0 block3);")
+    (skipPost.replace "v5.i256 = phi (v2 block1) (v3 block2);" "v5.i256 = phi (v0 block1) (v0 block2);")
+  rejects "a phi consumed two blocks on at another type" "a phi of a removed block is not used" "on the edge into block5 from block1" ""
+    (skipPre.replace "v5.i256 = phi (v4 block6);" "v5.i1 = phi (v4 block6);")
+    (skipPost.replace "v5.i256 = phi (v2 block1) (v3 block2);" "v5.i1 = phi (v2 block1) (v3 block2);")
 
 /-! ## Cycles, unreachable blocks -/
 
