@@ -27,10 +27,16 @@ theorem natSet_find?_isSome (l : List Nat) (x : Nat) :
   | nil => rfl
   | cons a t ih =>
     simp only [List.map_cons, List.lookup, List.contains_cons]
-    by_cases h : x = a
-    · simp [h]
-    · have h1 : (x == a) = false := by simpa using h
-      simp [h1, ih]
+    cases h : (x == a) with
+    | true => rfl
+    | false =>
+      have h2 : (a == x) = false := by
+        cases h' : (a == x) with
+        | false => rfl
+        | true =>
+          have he := Nat.eq_of_beq_eq_true h'
+          subst he; exact absurd (h.symm.trans (Nat.beq_refl _)) Bool.false_ne_true
+      simp only [h2, Bool.false_or, ih]
 
 theorem natSet_find?_isNone (l : List Nat) (x : Nat) :
     ((natSet l).find? x).isNone = !l.contains x := by

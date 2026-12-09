@@ -136,9 +136,11 @@ theorem chaseEndM_eq (g : HFunc) (x : Nat) :
   | 0, _, _ => rfl
   | n + 1, last, d => by
     unfold chaseEndM chaseEnd
-    split_ifs
-    · rfl
-    · rw [Steps.NatMap.find?_ofListBy]
+    cases hdx : (d == x) with
+    | true => rfl
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [Steps.NatMap.find?_ofListBy]
       show (match g.block? d with
         | some r =>
           if r.phis.isEmpty && r.body.isEmpty then
@@ -151,12 +153,14 @@ theorem chaseEndM_eq (g : HFunc) (x : Nat) :
       | none => rfl
       | some r =>
         dsimp only
-        split_ifs
-        · cases r.term with
+        cases hr : (r.phis.isEmpty && r.body.isEmpty) with
+        | false => rfl
+        | true =>
+          simp only [↓reduceIte]
+          cases r.term with
           | base t => cases t <;> try rfl
                       exact chaseEndM_eq g x n d _
           | _ => rfl
-        · rfl
 
 theorem termOkM_eq (g : HFunc) (b : HBlock) (t' : HTerm) :
     termOkM (Steps.NatMap.ofListBy (·.id) g.blocks) g.blocks.length b t' = termOk g b t' := by
