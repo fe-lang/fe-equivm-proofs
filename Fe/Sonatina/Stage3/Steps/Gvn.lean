@@ -47,10 +47,15 @@ state).
 
 **The aggregates (GV-AGG, `s4/passes/DIAG-MODVALUE.md`).**  In the module optimizer GVN also merges `agg.make` and `extract_value` with an
 immediate index (`aggOne`): their value is a function of their operands' values and the context's struct types, read neither from the
-state nor from the execution environment (`PureSpec.lean`, `stepInst_aggOne_rebase`).  So G2 and G3 are over `pureCls` (`pureOne` and
-`aggOne`), and `pureSpec` carries their definitions too: a representative of the same instruction, read through the aliases (`repOk`),
+state nor from the execution environment (`PureSpec.lean`, `stepInst_aggOne_rebase`).  So G2 and G3 are over `pureCls` (`pureOne`,
+`aggOne` and `refOne`, below), and `pureSpec` carries their definitions too: a representative of the same instruction, read through the aliases (`repOk`),
 and a phi inserted for one (`phiOk`).  The G2c rules stay arithmetic (`pureOne`).  A stuck duplicate is no concern: the representative
 ran first on the same operand values, and hop B removes a dead one only where `AdceH`'s types make it never stuck.
+
+**The address computations (GV-REF).**  `obj.proj`, `obj.index`, `const.ref` and `const.index` (`refOne`) join `pureCls`: their value is
+a function of their operands' values, the words of the indices (and of the base, for an `obj.index` out of its array) and the context.
+The word of a valid value does not change along a run, so `pureSpec`'s definitions stay true (`stepInst_refOne_rebase`); equal operands
+give the same reference, so a merge makes no new pointer.  GVN numbers no object read (`obj.load`): the verified profile turns that off.
 
 **Stage G2c: values equal to an operand or a constant** (`ruleTargets`).  A `pureOne` statement `v = m` (its instruction read through
 `L`) is replaced by the operand `t` one of these rules gives.  An `i256` variable may hold a pointer, and `H.binVal` keeps a pointer's
@@ -1454,7 +1459,7 @@ theorem hid_call (hP : hPre f = true) (hW : GvnWf f L Φ) {b k : Nat} {blk : HBl
     simp only [targetOk, Bool.and_eq_true] at hok
     have := hok.1
     rw [hsi] at this
-    simp [pureCls, pureOne, aggOne] at this
+    simp [pureCls, pureOne, aggOne, refOne] at this
   · exact enter_not_stmt hP hE hb hs hvm
 
 /-- The definitions of G1's statements (at every state: `hoistVal` reads none), the declared types, the definitions of the
@@ -1518,8 +1523,8 @@ end sim
 
 /-- The scope of the check: each statement of `f` that `f'` lacks has one result and is of the classes `LicmHoist.classOk` names (a
     `gep` of a variable base with immediate indices, a `sym_addr`, an `is_zero` of a variable declared narrower than 256 bits) or a
-    `pureCls` instruction (`pureOne`, `agg.make`, `extract_value` with an immediate index).  A phi `f'` lacks is removed only where
-    `AdceH` finds it dead once the aliases are substituted. -/
+    `pureCls` instruction (`pureOne`, `agg.make`, `extract_value` with an immediate index, `obj.proj`, `obj.index`, `const.ref`,
+    `const.index`).  A phi `f'` lacks is removed only where `AdceH` finds it dead once the aliases are substituted. -/
 def lostOk (f f' : HFunc) : Bool :=
   let D := defMap f'
   let decls := Cfg.declsOf f
@@ -1616,6 +1621,9 @@ def instKind : HInst → String
   | .base (.extractValue ..) => "an extract_value with a variable index"
   | .aggMake .. => "an agg.make"
   | .extractConst .. => "an extract_value"
+  | .objLoad .. => "an obj.load"
+  | .constLoad .. => "a const.load"
+  | .constProj .. => "a const.proj"
   | _ => "another instruction"
 
 
@@ -1632,7 +1640,7 @@ def whyEntry (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) 
     match sw.dsts with
     | [_] =>
       if !(classOk D sw.inst || pureCls sw.inst) then
-        some s!"v{p.1}, replaced by {repr p.2}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make or an extract_value with an immediate index"
+        some s!"v{p.1}, replaced by {repr p.2}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make, an extract_value with an immediate index, an obj.proj, an obj.index, a const.ref or a const.index"
       else if !Steps.useOk (Steps.defsOf f.skel) f.dom b k p.2 then
         some s!"{repr p.2} is not in scope where v{p.1} is defined (it does not dominate it, or comes after it)"
       else match p.2 with
@@ -1646,7 +1654,7 @@ def whyPhi (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p
   match f.blocks.findSome? fun b => (b.phis.find? (·.dst == p.1)).map (b, ·) with
   | none => some s!"v{p.1}, inserted for {instKind p.2}, is no phi"
   | some (b, ψ) =>
-    if !pureCls p.2 then some s!"the phi v{p.1} is inserted for {instKind p.2}, not a pure instruction of one value, an agg.make or an extract_value with an immediate index"
+    if !pureCls p.2 then some s!"the phi v{p.1} is inserted for {instKind p.2}, not a pure instruction of one value, an agg.make, an extract_value with an immediate index, an obj.proj, an obj.index, a const.ref or a const.index"
     else if !(p.2.ops.all (Steps.useOk (Steps.defsOf f.skel) f.dom b.id 0)) then
       some s!"the phi v{p.1} is inserted for an instruction that reads a value not in scope at the entry of block{b.id}"
     else
@@ -1673,7 +1681,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
       if s.dsts.all (fun d => (D.find? d.1).isSome) then none else
       match s.dsts with
       | [(w, _)] => if classOk (Cfg.declsOf f₁) s.inst || pureCls s.inst then none else
-        some s!"v{w} is removed and is {instKind s.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make or an extract_value with an immediate index"
+        some s!"v{w} is removed and is {instKind s.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make, an extract_value with an immediate index, an obj.proj, an obj.index, a const.ref or a const.index"
       | _ => some "a removed statement has not exactly one result") <|>
     L.findSome? (whyEntry f₁ L Φ) <|> Φ.findSome? (whyPhi f₁ L Φ) <|>
     (AdceH.whyFuncS structs globals syms (mapFunc L f₁) f').map fun r =>
