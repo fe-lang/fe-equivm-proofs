@@ -530,7 +530,7 @@ def client (hP : hPre g1 = true) (hW : AliasWf g1 L) : AliasGen.ClientV g1 L c I
       DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2 hV.1 hadv) hbv fun hsupp => by
         obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
         exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩⟩
-  stepCall hb hr hs _ hV hd hsi hbv _ hadv :=
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv _ :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (hoistSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.1 hbv,

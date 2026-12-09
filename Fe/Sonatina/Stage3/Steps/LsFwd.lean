@@ -548,7 +548,7 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf c f X R L) : BodyClientV f L c I
     · obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
       rw [factsAt_succ hs]
       exact tr_inv hP hb hr hs hpf (hF blk hb) hst hbv
-  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv := by
+  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv _ := by
     obtain ⟨hpi, hdp, hdx, hri, hF⟩ := hK
     refine ⟨point_succ hP hb hs hpi hbv, ?_, ?_, ?_, fun blk' hb' => ?_⟩
     · exact DefFacts.defPoint_succ hP hb hr hs hdp hbv (fun hsupp => by
