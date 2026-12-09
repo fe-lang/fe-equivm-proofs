@@ -314,4 +314,85 @@ structure FuncHint where
   frame : FrameHint
   deriving Repr, BEq, Inhabited, Lean.ToExpr
 
+/-- The operands an instruction reads. -/
+def Inst.args : Inst → List Operand
+  | .bin _ a b | .cmp _ a b | .ovf _ a b | .sat _ a b _ | .mstore a b _ | .memzero a b
+  | .extractValue a b => [a, b]
+  | .isZero a | .not a | .neg a | .clz a | .ctz a | .cast _ a _ | .mload a _ | .malloc a
+  | .blackBox a => [a]
+  | .select a b c | .insertValue a b c => [a, b, c]
+  | .evm _ args | .keccakWords args | .call _ args => args
+  | .alloca _ | .symAddr _ | .symSize _ | .funcPtr _ => []
+
+/-- The operands a terminator reads. -/
+def Term.args : Term → List Operand
+  | .br c _ _ => [c]
+  | .brTable s _ cases => s :: cases.map (·.1)
+  | .ret vs => vs
+  | .evmReturn a l | .evmRevert a l => [a, l]
+  | .evmSelfDestruct a => [a]
+  | .jump _ | .evmStop | .evmInvalid | .unreachable => []
+
+/-- An instruction the machine IR may have: neither `evm_malloc` nor `alloca`, which read the
+    size of memory, nor an aggregate's.  Its values are integers. -/
+def Inst.machine : Inst → Bool
+  | .malloc _ | .alloca _ | .insertValue .. | .extractValue .. => false
+  | _ => true
+
+/-- Every statement of every block of the function is of the machine IR. -/
+def Func.machine (f : Func) : Bool := f.blocks.all fun b => b.body.all (·.inst.machine)
+
+def Module.machine (m : Module) : Bool := m.funcs.all Func.machine
+
+theorem Module.machine_func {m : Module} (h : m.machine = true) {name : String} {f : Func}
+    (hf : m.func? name = some f) : f.machine = true :=
+  List.all_eq_true.mp h f (List.mem_of_find?_eq_some hf)
+
+theorem Func.machine_of_mem {f : Func} (h : f.machine = true) {b : Block}
+    (hb : b ∈ f.blocks) : ∀ s ∈ b.body, s.inst.machine = true :=
+  List.all_eq_true.mp (List.all_eq_true.mp h b hb)
+
+theorem Func.machine_block {f : Func} (h : f.machine = true) {id : Nat} {b : Block}
+    (hb : f.block? id = some b) : ∀ s ∈ b.body, s.inst.machine = true :=
+  Func.machine_of_mem h (List.mem_of_find?_eq_some hb)
+
+def Inst.mapOps (g : Operand → Operand) : Inst → Inst
+  | .bin op a b => .bin op (g a) (g b)
+  | .cmp op a b => .cmp op (g a) (g b)
+  | .isZero a => .isZero (g a)
+  | .not a => .not (g a)
+  | .neg a => .neg (g a)
+  | .clz a => .clz (g a)
+  | .ctz a => .ctz (g a)
+  | .ovf op a b => .ovf op (g a) (g b)
+  | .sat op a b ty => .sat op (g a) (g b) ty
+  | .cast op a ty => .cast op (g a) ty
+  | .select c a b => .select (g c) (g a) (g b)
+  | .evm op args => .evm op (args.map g)
+  | .mload a ty => .mload (g a) ty
+  | .mstore a v ty => .mstore (g a) (g v) ty
+  | .memzero d l => .memzero (g d) (g l)
+  | .malloc s => .malloc (g s)
+  | .alloca ty => .alloca ty
+  | .symAddr s => .symAddr s
+  | .symSize s => .symSize s
+  | .funcPtr f => .funcPtr f
+  | .blackBox a => .blackBox (g a)
+  | .insertValue a i v => .insertValue (g a) (g i) (g v)
+  | .extractValue a i => .extractValue (g a) (g i)
+  | .keccakWords ws => .keccakWords (ws.map g)
+  | .call f args => .call f (args.map g)
+
+def Stmt.mapOps (g : Operand → Operand) (s : Stmt) : Stmt :=
+  ⟨s.dsts, s.inst.mapOps g⟩
+
+def Term.mapOps (g : Operand → Operand) : Term → Term
+  | .br c nz z => .br (g c) nz z
+  | .brTable s d cs => .brTable (g s) d (cs.map fun c => (g c.1, c.2))
+  | .ret vs => .ret (vs.map g)
+  | .evmReturn a l => .evmReturn (g a) (g l)
+  | .evmRevert a l => .evmRevert (g a) (g l)
+  | .evmSelfDestruct a => .evmSelfDestruct (g a)
+  | t => t
+
 end Fe.Sonatina

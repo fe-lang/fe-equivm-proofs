@@ -70,22 +70,6 @@ namespace Fe.Sonatina.Cfg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.Steps
 
-/-- The check on a function of H: its skeleton's control flow is well formed, its dominator tree
-    validates, and it is in strict SSA form over it. -/
-def hPre (f : H.HFunc) : Bool :=
-  let F := f.skel
-  let T := domTree F
-  F.cfgOk && T.valid F && ssa F T
-
-theorem hPre_cfgOk {f : H.HFunc} (h : hPre f = true) : f.skel.cfgOk = true := by
-  simp only [hPre, Bool.and_eq_true] at h; exact h.1.1
-
-theorem hPre_valid {f : H.HFunc} (h : hPre f = true) : (domTree f.skel).valid f.skel = true := by
-  simp only [hPre, Bool.and_eq_true] at h; exact h.1.2
-
-theorem hPre_ssa {f : H.HFunc} (h : hPre f = true) : ssa f.skel (domTree f.skel) = true := by
-  simp only [hPre, Bool.and_eq_true] at h; exact h.2
-
 /-! ## Why a function is rejected -/
 
 /-- Why `hPre` rejects `f`, if it does: a reason and where.  `cfg`, `dom`, `duplicateDef` are the
@@ -127,11 +111,6 @@ namespace DefinedH
 
 variable {structs : List (String × List Ty)}
 
-/-- A block as the machine IR's syntax: `HFunc.skel` maps it over the blocks. -/
-def _root_.Fe.Sonatina.H.HBlock.skel (b : H.HBlock) : Block :=
-  { id := b.id, phis := b.phis, body := b.body.map fun s => ⟨s.dsts, s.inst.skel⟩,
-    term := b.term.skel }
-
 theorem skel_blocks (f : H.HFunc) : f.skel.blocks = f.blocks.map H.HBlock.skel := rfl
 
 theorem skel_block? (f : H.HFunc) (b : Nat) :
@@ -158,15 +137,6 @@ theorem edge_skel {f : H.HFunc} {p b : Nat} :
     exact ⟨_, ⟨blk, hb, rfl⟩, by simpa [H.HBlock.skel, skel_succs] using h⟩
 
 /-! ## Declared types -/
-
-/-- The declared type of each value of `f`: parameters, phis, statement results (the table
-    `wfH` and the readers look types up in). -/
-def _root_.Fe.Sonatina.H.HFunc.decls (f : H.HFunc) : List (Nat × Ty) :=
-  H.Parse.declTypes f.params f.blocks
-
-/-- `f` declares the value `v` at type `ty`: a parameter, a phi, or a result of a statement. -/
-def _root_.Fe.Sonatina.H.HFunc.Decl (f : H.HFunc) (v : Nat) (ty : Ty) : Prop :=
-  (v, ty) ∈ f.decls
 
 /-- A type found by a lookup in the table is declared. -/
 theorem decl_of_lookup {f : H.HFunc} {v : Nat} {ty : Ty} (h : f.decls.lookup v = some ty) :
@@ -291,9 +261,6 @@ theorem bindVals_get {env env' : H.HEnv} {ds : List (Nat × Ty)} {vs : List H.Va
   · cases h
 
 /-! ## The invariant -/
-
-/-- The dominator tree of the skeleton: the one the check validates. -/
-abbrev _root_.Fe.Sonatina.H.HFunc.dom (f : H.HFunc) : DomTree := domTree f.skel
 
 /-- `env` binds `v`, to a value that fits every type `f` declares `v` at, in the module whose
     struct types are `structs` (`Val.fitsIn`: an aggregate fits its struct or array type). -/
@@ -594,16 +561,6 @@ theorem Through.reaches {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
   | next _ ih => exact (Reaches.start.step ‹_›).trans ih
 
 /-! ## Uses -/
-
-/-- The operands a terminator reads. -/
-def _root_.Fe.Sonatina.H.HTerm.args (t : H.HTerm) : List Operand := t.skel.args
-
-/-- The operands the point before statement `k` of the block uses: statement `k`'s, or the
-    terminator's for `k` the statement count. -/
-def _root_.Fe.Sonatina.H.HBlock.usesAt (blk : H.HBlock) (k : Nat) : List Operand :=
-  match blk.body[k]? with
-  | some s => s.inst.args
-  | none => blk.term.args
 
 /-- `o` evaluates in `env`, and if it is a variable, its value fits every type `f` declares it
     at. -/

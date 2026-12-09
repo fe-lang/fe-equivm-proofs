@@ -1,5 +1,4 @@
 import Fe.Sonatina.Steps.Dom
-import Fe.Sonatina.Steps.Prim
 import Fe.Sonatina.Steps.Eq
 import Fe.Sonatina.Steps.Record
 
