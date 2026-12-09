@@ -49,16 +49,23 @@ def gepImm (structs : List (String × List Ty)) (ty : Ty) (idxs : List Operand) 
   | none => none
 
 /-- How an address statement computes its result from its one base operand, a variable: a `gep` with immediate indices
-    adds `d` bytes, a cast keeps the pointer. -/
+    adds `d` bytes, a cast keeps the pointer, an `add` of an immediate adds `k` bytes. -/
 inductive AddrStep where
   | gep (b : Nat) (ty : Ty) (d : Nat)
   | cast (op : CastOp) (a : Nat) (ty : Ty)
+  | add (b : Nat) (k : Nat)
   deriving Repr, DecidableEq
+
+/-- The base of an address statement. -/
+def AddrStep.base : AddrStep → Nat
+  | .gep b _ _ => b
+  | .cast _ a _ => a
+  | .add b _ => b
 
 /-- The statements the address analysis reads through: a `gep` of a pointer with immediate indices, an `obj.proj` with
     immediate indices (the `gep` with a leading `0`), an `obj.index` of an array by an immediate below its length (out of
-    bounds it gives a word with no origin), `bitcast` to a pointer type, `ptr_to_int` to `i256` and `int_to_ptr` to a pointer
-    type, each of one variable. -/
+    bounds it gives a word with no origin), `bitcast` to a pointer type, `ptr_to_int` to `i256`, `int_to_ptr` to a pointer
+    type, and `add` of an `i256` immediate (either operand; on a pointer it keeps the origin), each of one variable. -/
 def addrStep (structs : List (String × List Ty)) (s : HStmt) : Option AddrStep :=
   match s.dsts, s.inst with
   | [_], .gep (.ptr τ) (.var b) idxs => (gepImm structs (.ptr τ) idxs).map fun d => .gep b (.ptr τ) d
@@ -70,6 +77,8 @@ def addrStep (structs : List (String × List Ty)) (s : HStmt) : Option AddrStep 
   | [_], .base (.cast .bitcast (.var a) (.ptr t)) => some (.cast .bitcast a (.ptr t))
   | [_], .base (.cast .ptrToInt (.var a) (.int 256)) => some (.cast .ptrToInt a (.int 256))
   | [_], .base (.cast .intToPtr (.var a) (.ptr t)) => some (.cast .intToPtr a (.ptr t))
+  | [_], .base (.bin .add (.var b) (.imm 256 k)) => some (.add b k)
+  | [_], .base (.bin .add (.imm 256 k) (.var b)) => some (.add b k)
   | _, _ => none
 
 /-- A root: an `alloca`, `evm_malloc` or `obj.alloc` with one result, a pointer to a new block at offset 0. -/
@@ -95,6 +104,7 @@ def norm (structs : List (String × List Ty)) (f : HFunc) : Nat → Operand → 
       else match addrStep structs s with
         | some (.gep b _ d) => (norm structs f n (.var b)).map fun (r, k) => (r, k + d)
         | some (.cast _ a _) => norm structs f n (.var a)
+        | some (.add b k) => (norm structs f n (.var b)).map fun (r, o) => (r, o + k)
         | none => none
 
 /-- A memory access of `ty` at the address `a`: the root, the offset and the byte count, when the address is read, the type
