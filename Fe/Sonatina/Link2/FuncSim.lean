@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.Call
+import Fe.Sonatina.Link2.Ops
 import Fe.Sonatina.Link2.Entry
 
 /-!
@@ -16,8 +17,8 @@ What `checkFn` accepts in tip T2 (slice S1's shapes; later tips add cases):
   the body's entry block (`r.blocks`), which has no phi; no helper block, no U phi;
 - the plan's ranges cut that U block's instructions, in order, into one range of at most one instruction per statement
   of the entry block (`segsOf`), and each statement with its range is a template's (`stmtOk`: A1–A5 and folds,
-  `tmplOk`; C1's calls of bodies, `callOk`, the callee's record in `fns`; the slot templates, `slotOk`), from the
-  entry's checker state (`entryAbs`) on;
+  `tmplOk`; C3's comparisons, `opOk`; C1's calls of bodies, `callOk`, the callee's record in `fns`; the slot templates,
+  `slotOk`), from the entry's checker state (`entryAbs`) on;
 - the block's terminator is a `return` against U's (`termOk`, A6).
 
 `funcSim`: every H run of the function, on U values `ArgsRel` relates to a spec call's arguments, from a state `StRel`
@@ -72,16 +73,19 @@ def segsOf (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat �
     | _ => none
 
 /-- The checker's statement kinds: the statement `st` against the U instructions `seg` that carry it, from the checker's
-    state `a` before it: the state after it, if a template accepts the pair (A1–A5 and folds, then C1's calls, whose
-    callees' records `fns` holds, then the slot templates). -/
+    state `a` before it: the state after it, if a template accepts the pair (A1–A5 and folds, then the templates of one
+    pure instruction, then C1's calls, whose callees' records `fns` holds, then the slot templates). -/
 def stmtOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) :
     Option Abs :=
   match tmplOk P b r a st seg with
   | some a' => some a'
   | none =>
-    match callOk P fns b r a st seg with
+    match opOk P b r a st seg with
     | some a' => some a'
-    | none => slotOk P b r a st seg
+    | none =>
+      match callOk P fns b r a st seg with
+      | some a' => some a'
+      | none => slotOk P b r a st seg
 
 /-- The statements with their ranges, each a template's, from the checker's state `a`: the state after them. -/
 def segsOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs → List (Statement × List HStmt) → Option Abs
@@ -296,7 +300,7 @@ theorem stmt0_sound {host : Fe.Host.Host Env World} {I : ExecutionEnv} (hok : st
   unfold stmtOk at hok
   split at hok
   · next a₁ ht => cases hok; exact tmpl0_sound ht hinv hat hrel
-  · rw [callOk_nil] at hok
+  · rw [opOk_nil, callOk_nil] at hok
     exact slot0_sound hok hinv hat hrel
 
 /-- A statement one U instruction carries, other than a call: `Sim` of the instruction's run. -/
@@ -308,11 +312,13 @@ theorem stmt1_sound {regionLen : Nat} {creations : List (String × ByteArray)} {
   split at hok
   · next a₁ ht => cases hok; exact tmpl1_sound ht hinv hat hrel hrun
   · split at hok
-    · next a₁ hc =>
-      obtain ⟨i', g, ops, -, -, -, -, -, hseg, hinst, -⟩ := callOk_cases hc
-      cases hseg
-      exact absurd hinst (hrun.noCall g ops)
-    · exact slot1_sound hok hinv hat hrel hrun
+    · next a₁ ho => cases hok; exact op1_sound ho hinv hat hrel hrun
+    · split at hok
+      · next a₁ hc =>
+        obtain ⟨i', g, ops, -, -, -, -, -, hseg, hinst, -⟩ := callOk_cases hc
+        cases hseg
+        exact absurd hinst (hrun.noCall g ops)
+      · exact slot1_sound hok hinv hat hrel hrun
 
 /-- A statement one U instruction carries, a call: C1's. -/
 theorem stmt1_call {i : HStmt} {g : String} {ops : List Fe.Sonatina.Operand}
@@ -322,8 +328,10 @@ theorem stmt1_call {i : HStmt} {g : String} {ops : List Fe.Sonatina.Operand}
   split at hok
   · next a₁ ht => exact absurd hsi (tmpl1_noCall ht g ops)
   · split at hok
-    · next a₁ hc => cases hok; exact hc
-    · exact absurd hsi (slot1_noCall hok g ops)
+    · next a₁ ho => exact absurd hsi (op1_noCall ho g ops)
+    · split at hok
+      · next a₁ hc => cases hok; exact hc
+      · exact absurd hsi (slot1_noCall hok g ops)
 
 end Stmt
 
