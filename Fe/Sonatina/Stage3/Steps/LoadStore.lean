@@ -21,11 +21,13 @@ import Fe.Sonatina.Stage3.Steps.MemFwdSim
    or that load's result in their uses (`mapFunc Ls f`, aliases of `AliasGen` at `Rel.eqSubVO`, which keeps the code owner's
    account: `StoFwd.fwdSim`);
 1. the memory loads `f'` lacks that a fact forwards (`MemAvailHint.fwdOf`: the facts of the load's block before it, from the facts
-   claimed at the block's entry, `availHint`, which `hintOk` checks inductive over the edges) replaced by the fact's value in
-   their uses (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
+   claimed at the block's entry, `availHint`, which `hintOk` checks inductive over the edges; chains resolved, `StoFwd.resolve`: a
+   load forwarded to another forwarded load's result gets that load's value) replaced by the fact's value in their uses
+   (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
 2. the loads of hops 0m, 0 and 1 removed (`AdceH.checkFunc`, at `Rel.eqSub`);
 2b. the `memzero`s `f'` lacks that the statements after them in their block rewrite before memory can be read (the zero-fill of
-   a buffer the stores after it fill), and the `memzero`s of no bytes, removed (`LsCover.covOk`, at `Rel.eqSub`: `LsCover.covSim`);
+   a buffer the stores after it fill), and the `memzero`s of no bytes, removed (`LsCover.covOk`, at `Rel.eqSubV`:
+   `LsCover.covSim`);
 2c. the `evm_sstore`s and `evm_tstore`s `f'` lacks that a later store of the same kind and slot overwrites in their block before
    anything may read the slot or end the run (`StoDead.deadOk`, at `Rel.eqSub`: `StoDead.deadSim`);
 3. the stores into write-only roots, that `f'` lacks, removed (`LsDead.deadOk`, at the injection with private blocks `Rel.injW`);
@@ -62,8 +64,9 @@ def stoOfPair (f f' : HFunc) : List (Nat × Operand) :=
 /-- After hop 0. -/
 def stage0 (f f' : HFunc) : HFunc := mapFunc (stoOfPair f f') (stage0m f f')
 
-/-- The memory loads of the function after hop 0 that `f'` lacks and the scan forwards, with the values. -/
-def fwdOfPair (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) := fwdList structs (stage0 f f') f'
+/-- The memory loads of the function after hop 0 that `f'` lacks and the scan forwards, with the values, chains resolved. -/
+def fwdOfPair (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) :=
+  StoFwd.resolve (fwdList structs (stage0 f f') f')
 
 /-- After hops 1 and 2, from the function `g` after hop 0, with the forwarded memory loads `L` and the loads `Ls` the hops
     before forward. -/
@@ -71,13 +74,13 @@ def stage2With (L Ls : List (Nat × Operand)) (g : HFunc) : HFunc := dropDefs (L
 
 /-- After hops 0m to 2b. -/
 def stage2b (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
-  LsCover.dropCov (stage2With (fwdOfPair structs f f') (stoOfPair f f' ++ memOfPair f f') (stage0 f f')) f'
+  LsCover.dropCov structs (stage2With (fwdOfPair structs f f') (stoOfPair f f' ++ memOfPair f f') (stage0 f f')) f'
 
 /-- After hops 0m to 2c. -/
 def stage2 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc := StoDead.dropSto (stage2b structs f f') f'
 
 /-- The values of the write-only roots of the function after hop 2c. -/
-def deadOf (structs : List (String × List Ty)) (f f' : HFunc) : List Nat := deadVals structs (stage2 structs f f')
+def deadOf (structs : List (String × List Ty)) (f f' : HFunc) : List Nat := deadVals structs (stage2 structs f f') f'
 
 /-- After hop 3. -/
 def stage3 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
@@ -117,15 +120,16 @@ def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) 
   let RS := StoFwd.stoHint true f₀
   let Ls := StoFwd.fwdList true f₀ f' RS
   let g := mapFunc Ls f₀
-  let L := fwdListFrom structs g f' R
+  let L := StoFwd.resolve (fwdListFrom structs g f' R)
   let f₁ := stage2With L (Ls ++ Lm) g
-  let f₂ := LsCover.dropCov f₁ f'
+  let f₂ := LsCover.dropCov structs f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
-  let D := deadVals structs f₂s
+  let D := deadVals structs f₂s f'
   let f₃ := dropStores D f₂s f'
   hPre f && MemFwd.hintOk f RM && locatedB f Lm && hPre f₀ && StoFwd.hintOk true f₀ RS && locatedB f₀ Ls && hPre g &&
-    hintOk structs g R && locatedB g L && Cfg.AdceH.checkFunc structs globals (mapFunc L g) f₁ && LsCover.covOk f₁ f₂ &&
-    StoDead.deadOk f₂ f₂s && deadOk structs D f₂s f₃ && Cfg.AdceNorm.checkFunc structs globals f₃ f'
+    hintOk structs g R && locatedB g L && Cfg.AdceH.checkFunc structs globals (mapFunc L g) f₁ &&
+    LsCover.covOk structs f₁ f₂ && StoDead.deadOk f₂ f₂s && deadOk structs D f₂s f₃ &&
+    Cfg.AdceNorm.checkFunc structs globals f₃ f'
 
 /-- `f'` is `f` with memory loads merged with an earlier load of the same address aliased (hop 0m), forwarded storage loads
     aliased (0), forwarded memory loads aliased (1), all three removed (2), then overwritten `memzero`s (2b), then overwritten
@@ -136,8 +140,9 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
 /-! ## Soundness of one function -/
 
 theorem fwdWf {c : H.Ctx} {g f' : HFunc} (hP : hPre g = true)
-    (hL : locatedB g (fwdList c.structs g f') = true) : FwdWf c g [] (availHint c.structs g) (fwdList c.structs g f') :=
-  fwdWf_of hP (locatedB_sound hP hL)
+    (hL : locatedB g (StoFwd.resolve (fwdList c.structs g f')) = true) :
+    FwdWf c g [] (availHint c.structs g) (StoFwd.resolve (fwdList c.structs g f')) :=
+  fwdWf_chain hP (locatedB_sound hP hL) fun _ _ hl => StoFwd.resolve_spec hl
 
 theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) :
@@ -150,7 +155,7 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
       locatedB (stage0 f f') (fwdOfPair structs f f') = true ∧
       Cfg.AdceH.checkFunc structs globals (mapFunc (fwdOfPair structs f f') (stage0 f f'))
         (stage2With (fwdOfPair structs f f') (stoOfPair f f' ++ memOfPair f f') (stage0 f f')) = true ∧
-      LsCover.covOk (stage2With (fwdOfPair structs f f') (stoOfPair f f' ++ memOfPair f f') (stage0 f f'))
+      LsCover.covOk structs (stage2With (fwdOfPair structs f f') (stoOfPair f f' ++ memOfPair f f') (stage0 f f'))
         (stage2b structs f f') = true ∧
       StoDead.deadOk (stage2b structs f f') (stage2 structs f f') = true ∧
       deadOk structs (deadOf structs f f') (stage2 structs f f') (stage3 structs f f') = true ∧
@@ -166,7 +171,7 @@ theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f'
   obtain ⟨hP, hRM, hLm, hP0, hRS, hLs, hPg, hR, hL, hA, hC, hS, -, -⟩ := checkFunc_spec h
   subst hc
   exact FuncSimVO.trans (FuncSim.ofEqSub (StoDead.deadSim hS c I)).toVO
-    (FuncSimVO.trans (FuncSim.ofEqSub (LsCover.covSim hC c I)).toVO
+    (FuncSimVO.trans (LsCover.covSim hC).toVO
       (FuncSimVO.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound hA c I rfl hg)).toVO
         (FuncSimVO.trans (fwdSim hPg hR (fwdWf hPg hL)).toVO
           (FuncSimVO.trans (StoFwd.fwdSim hP0 hRS (StoFwd.fwdWf_of hP0 (locatedB_sound hP0 hLs)))
@@ -392,11 +397,11 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   let Ls := StoFwd.fwdList true f₀ f' RS
   let g := mapFunc Ls f₀
   let R := availHint structs g
-  let L := fwdListFrom structs g f' R
+  let L := StoFwd.resolve (fwdListFrom structs g f' R)
   let f₁ := stage2With L (Ls ++ Lm) g
-  let f₂ := LsCover.dropCov f₁ f'
+  let f₂ := LsCover.dropCov structs f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
-  let D := deadVals structs f₂s
+  let D := deadVals structs f₂s f'
   let f₃ := dropStores D f₂s f'
   if !hPre f then some "the input is not in strict SSA form"
   else if !MemFwd.hintOk f RM then some "the memory load facts claimed at the entry of a block are not inductive"
@@ -409,7 +414,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   else if !locatedB g L then some "a forwarded load's value is not in scope at the load"
   else
     ((Cfg.AdceH.whyFunc structs globals (mapFunc L g) f₁).map fun w => s!"forwarded loads: {w}") <|>
-      ((LsCover.whyCov f₁ f₂).map fun w => s!"overwritten memzeros: {w}") <|>
+      ((LsCover.whyCov structs f₁ f₂).map fun w => s!"overwritten memzeros: {w}") <|>
       (if StoDead.deadOk f₂ f₂s then none
         else some "storage stores: a store the output lacks is not overwritten in its block before the slot may be read") <|>
       (if deadOk structs D f₂s f₃ then none

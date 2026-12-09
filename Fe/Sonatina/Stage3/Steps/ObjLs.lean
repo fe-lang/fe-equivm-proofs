@@ -262,7 +262,7 @@ def stage3 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
   LoadStore.stage2With (foldsOf (plan structs f f') f₂) [] f₂
 
 /-- The values of the write-only roots of the function after hop 4. -/
-def deadOf (structs : List (String × List Ty)) (f f' : HFunc) : List Nat := deadVals structs (stage3 structs f f')
+def deadOf (structs : List (String × List Ty)) (f f' : HFunc) : List Nat := deadVals structs (stage3 structs f f') f'
 
 /-- After hop 5. -/
 def stage4 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
@@ -281,7 +281,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
   let L := fwdsOf structs f' P
   let f₂ := LoadStore.stage2With L [] P.f₁
   let f₃ := LoadStore.stage2With (foldsOf P f₂) [] f₂
-  let D := deadVals structs f₃
+  let D := deadVals structs f₃ f'
   let f₄ := dropStores D f₃ f'
   hPre f && AddFresh.addOkB f P.f₁ && hPre P.f₁ && hintOk structs P.f₁ P.R && LoadStore.locatedB P.f₁ L &&
     Cfg.AdceH.checkFunc structs globals (mapFunc L P.f₁) f₂ && AggAlias.checkFunc structs globals f₂ f₃ &&
@@ -354,7 +354,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   let L := fwdsOf structs f' P
   let f₂ := LoadStore.stage2With L [] P.f₁
   let f₃ := LoadStore.stage2With (foldsOf P f₂) [] f₂
-  let D := deadVals structs f₃
+  let D := deadVals structs f₃ f'
   let f₄ := dropStores D f₃ f'
   if !hPre f then some "the input is not in strict SSA form"
   else if !AddFresh.addOkB f P.f₁ then some "extracts: the planner's input is not the input with fresh extracts added"
