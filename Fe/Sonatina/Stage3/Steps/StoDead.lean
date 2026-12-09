@@ -19,13 +19,15 @@ the same block.  `deadOk f f'` accepts `f'` when `f` is in strict SSA form (`hPr
 * **Anything else** while slots are pending depends on `pk`, whether a kept store has run earlier in the block.  A store runs
   only outside a static call (`Fe.EVM.sstore`, `tstore`), so once one has, the call is not static.  Then the statement must
   read and write no world and add no block (`memInst`: the pure instructions and the memory accesses): it does the same in
-  both runs, `ub` and exits included, and keeps the blocks' addresses, so a slot operand keeps its word.  Before that, the
+  both runs, `ub` and exits included, and keeps the blocks' addresses, so a slot operand keeps its word.  Or it may be an
+  allocation (`allocInst`: `alloca`, `evm_malloc`) while every pending slot is an immediate: it reads and writes no world, so
+  it does the same in both runs (`exhausted` included), and an immediate's word is no block's address.  Before that, the
   input may have exited `static` at the removed store, while the output goes on; so the statement must be total and keep the
   state (`pureInst`), and the output reaches the next store and exits `static` too.
 
-Nothing else: no call or creation (which may read the slot or end the run with the world), no log, no allocation (a slot
-operand at `i256` may hold a pointer, whose word a new block can change), no exit while a slot is pending.  A removed store may
-come inside another's window (a chain of overwritten stores, or two slots at once).
+Nothing else: no call or creation (which may read the slot or end the run with the world), no log, no allocation while a slot
+operand that is a variable is pending (at `i256` it may hold a pointer, whose word a new block can change), no exit while a
+slot is pending.  A removed store may come inside another's window (a chain of overwritten stores, or two slots at once).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoDead
@@ -52,6 +54,11 @@ def memInst : HInst → Bool
   | .base (.evm op _) => memEvm op
   | i => pureInst i
 
+/-- An allocation: `alloca` or `evm_malloc`.  It reads and writes no world, and adds a block. -/
+def allocInst : HInst → Bool
+  | .base (.alloca _) | .base (.malloc _) => true
+  | _ => false
+
 /-- The pending slots after the output's statement `s`, or `none` if `s` may not come while they are pending; `pk`: a kept store
     has run earlier in the block. -/
 def step (pk : Bool) (P : List (Bool × Operand)) (s : HStmt) : Option (List (Bool × Operand)) :=
@@ -60,7 +67,10 @@ def step (pk : Bool) (P : List (Bool × Operand)) (s : HStmt) : Option (List (Bo
   | none =>
     match loadOf s.inst with
     | some (t, a) => if P.all (fun p => p.1 != t || slotNe p.2 a) then some P else none
-    | none => if P.isEmpty || pureInst s.inst || pk && memInst s.inst then some P else none
+    | none =>
+      if P.isEmpty || pureInst s.inst ||
+          pk && (memInst s.inst || allocInst s.inst && P.all fun p => p.2 matches .imm ..) then some P
+      else none
 
 /-- A statement the output may lack: a store with no results, its slot a word (`StoFwd.wordOp`: declared at `i256`, or an
     `i256` immediate) and its value a scalar (`AdceH.valOp`); its kind and slot. -/
