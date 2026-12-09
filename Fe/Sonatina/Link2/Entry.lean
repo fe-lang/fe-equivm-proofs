@@ -8,8 +8,8 @@ each `param index → value v` input of the body is the U parameter the plan say
 for an erased value), and each root is a provider root held by the U parameter that carries the caller's effect
 argument of its provider, as a whole-slot place in the root's space (`entryOk`).  `enter_sound`: from arguments related
 to the U values (`ArgsRel`), `enter` makes, with no host operation and no cell, a frame at the body's entry block that
-`Inv` relates to the parameters' environment, under the checker's state `entryAbs` (the inputs' values defined, the
-parameters bound, no slot state), the frame's own cells those from the call's on.
+`Inv` relates to the parameters' environment, under the checker's state `entryAbs` (the inputs' values defined, of
+their arguments' classes, the parameters bound, no slot state), the frame's own cells those from the call's on.
 -/
 
 namespace Fe.Link2
@@ -36,13 +36,19 @@ def argHeld (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (index : Nat) (v
 def keepsArg (P : Program) (b : Body) (v : ValueId) (c : Class) : Bool :=
   c != .erased || b.values[v]?.all fun info => !capTy P info.ty
 
-/-- An input of the body: argument `index` (no session copy) taken as a value of a class, held as the plan says. -/
+/-- The class of argument `index` as the plan takes it: that of the first plan parameter that carries it, or erased if
+    none does. -/
+def inputClass (r : FnRec) (index : Nat) : Class :=
+  ((r.params.find? (·.input == .param index)).map (·.cls)).getD .erased
+
+/-- An input of the body: argument `index` (no session copy) taken as a value of its class, the plan's
+    (`inputClass`), held as the plan says. -/
 def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (input : Input) : Bool :=
   match input.input, input.target with
   | .param index _ sc, .value v =>
     !sc && decide (v < b.values.size) && decide (index < r.arity) &&
       match valClass P b v with
-      | some c => argHeld r params index v c && keepsArg P b v c
+      | some c => c == inputClass r index && argHeld r params index v c && keepsArg P b v c
       | none => false
   | _, _ => false
 
@@ -72,16 +78,16 @@ def entryOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonat
       | .param p => (params.map (·.1)).contains p
       | _ => true
 
-/-- The N values the inputs define. -/
-def inputTargets (b : Body) : List ValueId :=
-  b.inputs.toList.filterMap fun input => match input.target with
-    | .value v => some v
-    | .root _ => none
+/-- The N values the inputs define, each of its argument's class (`inputClass`). -/
+def inputVals (r : FnRec) (b : Body) : List (ValueId × Class) :=
+  b.inputs.toList.filterMap fun input => match input.input, input.target with
+    | .param index _ _, .value v => some (v, inputClass r index)
+    | _, _ => none
 
-/-- The checker's state at the body's entry: the inputs' values defined, the U parameters `params` bound, no slot
-    state. -/
-def entryAbs (_P : Program) (b : Body) (_r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
-  ⟨inputTargets b, params.map (·.1), {}⟩
+/-- The checker's state at the body's entry: the inputs' values defined, of their arguments' classes, the U parameters
+    `params` bound, no slot state. -/
+def entryAbs (_P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
+  ⟨inputVals r b, params.map (·.1), {}⟩
 
 /-! ## The frame `enter` makes -/
 
@@ -213,8 +219,19 @@ theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat �
       split at hc
       · next c hcl =>
         simp only [Bool.and_eq_true] at hc
-        exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1, hc.2⟩
+        exact ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1.2, hc.2⟩
       · cases hc
+
+/-- The class of an input `entryOk` accepts is its argument's (`inputClass`). -/
+theorem inputOk_class {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {index : Nat}
+    {sp : AddressSpace} {sc : Bool} {v : ValueId} (h : inputOk P b r params ⟨.param index sp sc, .value v⟩ = true) :
+    valClass P b v = some (inputClass r index) := by
+  simp only [inputOk, Bool.and_eq_true] at h
+  split at h
+  · next c hcl =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    rw [hcl, h.2.1.1]
+  · simp at h
 
 /-- The checks of `entryOk`, as propositions. -/
 structure EntryFacts (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Prop where
@@ -511,23 +528,27 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     · simp [frame0, Array.getElem?_replicate] at h0
   refine ⟨hbl, hst, ⟨hw.trans rfl, hpe.trans rfl, hbr.trans rfl, hss.trans rfl, ?_, ?_, ?_, ?_, hb.trans rfl,
     he.flags, by rw [hsz]; simp [frame0], Nat.le_refl _⟩, hrel⟩
-  · -- the inputs' values: defined and related
-    intro v hv
-    simp only [entryAbs, inputTargets, List.mem_filterMap] at hv
+  · -- the inputs' values: defined and related, of their arguments' classes
+    intro v c hv
+    have hv := Abs.mem_of_cls hv
+    simp only [entryAbs, inputVals, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    obtain ⟨index, sp, v', c, rfl, hvlt, -, -, -, -⟩ := inputOk_cases (he.inputs _ hm)
-    simp only [Option.some.injEq] at htg
-    subst htg
+    have hok := he.inputs _ hm
+    obtain ⟨index, sp, v', c', rfl, hvlt, -, -, -, -⟩ := inputOk_cases hok
+    simp only [Option.some.injEq, Prod.mk.injEq] at htg
+    obtain ⟨rfl, rfl⟩ := htg
     obtain ⟨y, hy⟩ := foldl_env_input (args := args) _ (frame0 fid b effects) hm (by simp [frame0, hvlt])
-    obtain ⟨c', hc', hr'⟩ := hvals _ _ hy
-    exact ⟨y, c', hy, hc', hr'⟩
+    obtain ⟨c'', hc'', hr'⟩ := hvals _ _ hy
+    rw [inputOk_class hok, Option.some.injEq] at hc''
+    exact ⟨y, hy, hc'' ▸ hr'⟩
   · -- each value held in a parameter
-    intro v hv k hk
-    simp only [entryAbs, inputTargets, List.mem_filterMap] at hv
+    intro v c hv k hk
+    have hv := Abs.mem_of_cls hv
+    simp only [entryAbs, inputVals, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    obtain ⟨index, sp, v', c, rfl, -, -, -, hh, -⟩ := inputOk_cases (he.inputs _ hm)
-    simp only [Option.some.injEq] at htg
-    subst htg
+    obtain ⟨index, sp, v', c', rfl, -, -, -, hh, -⟩ := inputOk_cases (he.inputs _ hm)
+    simp only [Option.some.injEq, Prod.mk.injEq] at htg
+    obtain ⟨rfl, -⟩ := htg
     simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
     rcases hh with ⟨-, hvi⟩ | ⟨j, hj, hjj⟩
     · rw [valIs_eq hvi] at hk; cases hk

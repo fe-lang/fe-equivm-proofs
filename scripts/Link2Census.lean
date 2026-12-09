@@ -256,9 +256,9 @@ def callOkWhy (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) 
       else if !effs.isEmpty then "effect arguments"
       else if args.size ≠ r'.arity then "arity"
       else if ops.length ≠ r'.params.length then "U arguments"
-      else if !args.all (fun o => decide (o.value ∈ a.dN)) then "argument undefined"
+      else if !args.all (fun o => (a.cls o.value).isSome) then "argument undefined"
       else if r'.params.any (fun p => p.input matches .effect _) then "callee: effect parameter"
-      else if !(r'.params.zip ops).all (fun (p, o) => paramOk P b r a args p o) then "argument not held"
+      else if !(r'.params.zip ops).all (fun (p, o) => paramOk r a args p o) then "argument not held"
       else if !(v < b.values.size) then "result"
       else if valClass P b v ≠ some r'.ret then "result class"
       else match dsts with
@@ -334,7 +334,7 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   if r.phis ≠ [] then return "phis"
   if r.blocks ≠ [(body.entry, [bUid])] then return "blocks: more than one"
   if bU.phis ≠ [] then return "block phis"
-  if termOk P body r d.dN blkN.terminator bU.term = false then return s!"terminator: {termName blkN.terminator}"
+  if termOk r d.dN blkN.terminator bU.term = false then return s!"terminator: {termName blkN.terminator}"
   none
 
 /-- `shapeOf`'s first refusal, `none` when it accepts. -/

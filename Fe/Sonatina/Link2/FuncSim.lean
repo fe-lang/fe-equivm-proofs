@@ -118,7 +118,7 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
   (segsOk P fns body r (entryAbs P body r f.params) segs).bind fun a =>
   if entryOk P body r f.params = true ∧ pro.phis = [] ∧ pro.body.isEmpty = true ∧ r.prologue = [] ∧
       r.helpers = [] ∧ r.phis = [] ∧ r.blocks = [(body.entry, [bUid])] ∧ bU.phis = [] ∧
-      termOk P body r a.dN blkN.terminator bU.term = true then
+      termOk r a.dN blkN.terminator bU.term = true then
     some ⟨f, fid, body, pro, bUid, bU, blkN, segs, a⟩
   else none
 
@@ -176,7 +176,7 @@ structure ShapeFacts (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) 
   blkN : sh.body.blocks[sh.body.entry]? = some sh.blkN
   segs : segsOf r sh.bUid sh.bU.body sh.blkN.statements.toList 0 = some sh.segs
   segsOk : segsOk P fns sh.body r (entryAbs P sh.body r sh.f.params) sh.segs = some sh.a
-  term : termOk P sh.body r sh.a.dN sh.blkN.terminator sh.bU.term = true
+  term : termOk r sh.a.dN sh.blkN.terminator sh.bU.term = true
 
 theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {sh : Shape}
     (h : shapeOf P U fns r = some sh) : ShapeFacts P U fns r sh := by
