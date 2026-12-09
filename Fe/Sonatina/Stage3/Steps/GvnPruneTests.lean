@@ -25,6 +25,11 @@ two equal extracts; refused, an extract at another index (pinned and compared wi
 Both sides through `L₂`, nested entries: accepted, a pinned `i1` that reads the later of two equal extracts, a pinned `i1` of the
 condition's instruction read through a rule's entry, `sub` of two equal extracts (an entry resting on another), an extract of an extract
 against a rule; refused, the same at another index (an entry that rests on nothing does not hold).
+
+A pinned equality (`decEq`): accepted, `lt v0 32` under a pinned `eq v0 32` and under `eq 32 v0`, through an alias (`add v0 1` twice),
+an `is_zero v0`; refused, the wrong value (for `lt` and for `is_zero`), a pinned equality that does not dominate the condition, one
+pinned to 0, one of `v0` at another width than the immediate, a pinned `ne`, a comparison of `add v0 1` (read only in a comparison or an
+`is_zero`).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.GvnPrune.Tests
@@ -222,6 +227,26 @@ def eqOut (cmp : String) : String := fn [eqB0 cmp, "block1:
     br v1 block1 block2;", "block1:
     v6.i256 = add v0 1.i256;
     v3.i1 = lt v6 32.i256;
+    jump block4;", eqB2, b4])
+-- an `is_zero` of the pinned variable: `is_zero 32` is 0
+#guard accepts (fn [eqB0 "eq v0 32.i256", "block1:
+    v3.i1 = is_zero v0;
+    br v3 block3 block4;", eqB2, b3, b4]) (fn [eqB0 "eq v0 32.i256", "block1:
+    v3.i1 = is_zero v0;
+    jump block4;", eqB2, b4])
+-- ... and not 1
+#guard rejects "no `i1` of its instruction is pinned" (fn [eqB0 "eq v0 32.i256", "block1:
+    v3.i1 = is_zero v0;
+    br v3 block3 block4;", eqB2, b3, b4]) (fn [eqB0 "eq v0 32.i256", "block1:
+    v3.i1 = is_zero v0;
+    jump block3;", eqB2, b3])
+-- the pinned variable is read as the immediate only in a comparison or an `is_zero`: `lt (add v0 1) 33` is not decided
+#guard rejects "no `i1` of its instruction is pinned" (fn [eqB0 "eq v0 32.i256", "block1:
+    v5.i256 = add v0 1.i256;
+    v3.i1 = lt v5 33.i256;
+    br v3 block3 block4;", eqB2, b3, b4]) (fn [eqB0 "eq v0 32.i256", "block1:
+    v5.i256 = add v0 1.i256;
+    v3.i1 = lt v5 33.i256;
     jump block4;", eqB2, b4])
 -- the other value: `lt 32 32` is 0, not 1
 #guard rejects "no `i1` of its instruction is pinned" (eqIn "eq v0 32.i256") (fn [eqB0 "eq v0 32.i256", "block1:

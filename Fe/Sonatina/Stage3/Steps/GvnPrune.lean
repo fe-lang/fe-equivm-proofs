@@ -20,10 +20,11 @@ file adds is why the statement that defines a decided condition gives `k` (`DecW
   outside the region by an edge is entered from a block inside it, `DomTree.anc_of_edge`), and no pin holds at the entry block.  The
   condition is the same instruction at the same state on the same operand values (`DefFacts`, the state `stab` of `Gvn.pureSpec`), so it
   is `v`. A pin on an `i256` (`≠ 0` read as `= 1`) is not built: `r` must be declared `i1`.
-* **a pinned equality** (`decEq`, `hid_decEq`): the condition is a comparison, and an earlier `i1` that a pin gives 1 is
-  `eq a (imm w n)` (read through `L₂`, `a` declared `iw`).  Where the pin holds that `eq` gave 1 at the same state, so `a` is a scalar
-  with the immediate's bits and word, which is all a comparison reads of an operand: with `a` read as the immediate, the condition
-  folds (`Gvn.constOf`) to its value.  GVN's propagation of an `eq` edge: `eq v222 32` pinned, then `lt v269 32` with `v269 ≡ v222`.
+* **a pinned equality** (`decEq`, `hid_decEq`): the condition is a comparison or an `is_zero` (`wordRead`), and an earlier `i1` that a
+  pin gives 1 is `eq a (imm w n)` (read through `L₂`, `a` declared `iw`).  Where the pin holds that `eq` gave 1 at the same state, so
+  `a` is a scalar with the immediate's bits and word, which is all a comparison or an `is_zero` reads of an operand: with `a` read as
+  the immediate, the condition folds (`Gvn.constOf`) to its value.  GVN's propagation of an `eq` edge: `eq v199 32` pinned, then
+  `is_zero v263` with `v263 ≡ v199`.  Any other instruction may read more of `a` (an `i256` may hold a pointer, which an `add` keeps).
 * **a value against itself** (`decSelf`): once the instruction is read through `L₂` it is `Gvn.constOf` (a comparison of one value with
   itself, `BranchPrune.selfOf`, or a fold of immediates).
 
@@ -251,11 +252,17 @@ def eqImmOf : HInst → Option (Nat × Nat × Nat)
   | .base (.cmp .eq (.imm w n) (.var a)) => some (a, w, n)
   | _ => none
 
-/-- The comparison `s` at `(B, k)` folds to `t` once read through `L₂` and with `a` read as the immediate `imm w n`, where an earlier
-    `i1` that a pin gives 1 at `B` is `eq a (imm w n)` (read through `L₂`; `a` declared `iw`).  There the `eq` gave 1, so `a`'s value
-    has the immediate's bits and word, which is all a comparison reads of it. -/
+/-- A comparison or an `is_zero`: an instruction that reads of each operand only whether it is a scalar, its width and its word. -/
+def wordRead : HInst → Bool
+  | .base (.cmp ..) => true
+  | .base (.isZero _) => true
+  | _ => false
+
+/-- The comparison or `is_zero` `s` at `(B, k)` folds to `t` once read through `L₂` and with `a` read as the immediate `imm w n`, where
+    an earlier `i1` that a pin gives 1 at `B` is `eq a (imm w n)` (read through `L₂`; `a` declared `iw`).  There the `eq` gave 1, so
+    `a`'s value has the immediate's bits and word, which is all `s` reads of it. -/
 def decEq (f : HFunc) (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand) : Bool :=
-  (s.inst matches .base (.cmp ..)) && (pinsOf f).any fun p =>
+  wordRead s.inst && (pinsOf f).any fun p =>
     p.2.2 == 1 && f.dom.anc p.1 B && Steps.useOk (Steps.defsOf f.skel) f.dom B k (.var p.2.1) &&
       f.blocks.any fun B' => B'.body.any fun sr => sr.dsts.map (·.1) == [p.2.1] && Gvn.pureOne sr.inst &&
         match eqImmOf (sr.inst.mapOps (aliasOp L₂)) with
@@ -439,14 +446,17 @@ theorem l2_agree (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok 
     (hsc : ∀ y, Operand.var y ∈ i.ops → DomAt f.skel f.dom b k y) : ∀ o ∈ i.ops, H.evalOp e (aliasOp L₂ o) = H.evalOp e o :=
   agree_of_vals (fun _ _ hl hy => l2_val hP hL hl hb hr hd hfit hX hy) hsc
 
-/-- A comparison, as `decEq` reads it. -/
-theorem cmp_of_matches {i : HInst} (h : (i matches .base (.cmp ..)) = true) : ∃ op a b, i = .base (.cmp op a b) := by
-  cases i
-  all_goals try simp at h
-  rename_i i
-  cases i
-  all_goals try (simp at h; done)
-  exact ⟨_, _, _, rfl⟩
+/-- What `wordRead` reads. -/
+theorem wordRead_cases {i : HInst} (h : wordRead i = true) :
+    (∃ op a b, i = .base (.cmp op a b)) ∨ ∃ a, i = .base (.isZero a) := by
+  unfold wordRead at h
+  split at h
+  · exact .inl ⟨_, _, _, rfl⟩
+  · exact .inr ⟨_, rfl⟩
+  · cases h
+
+theorem wordRead_pure {i : HInst} (h : wordRead i = true) : Gvn.pureOne i = true := by
+  rcases wordRead_cases h with ⟨op, a, b, rfl⟩ | ⟨a, rfl⟩ <;> rfl
 
 /-- What `eqImmOf` reads. -/
 theorem eqImmOf_spec {i : HInst} {a w n : Nat} (h : eqImmOf i = some (a, w, n)) :
@@ -505,6 +515,24 @@ theorem eq_imm_one {e : HEnv} {st st' : H.State} {x : Operand} {w n : Nat}
       · rfl
     simp only [CmpOp.eval, beq_iff_eq] at hc
     exact ⟨X, hX, hXs, hb.symm, hc.symm.trans hn⟩
+
+/-- An `is_zero` whose operand, read through `g`, has a value of the same word (a scalar) steps as before. -/
+theorem stepInst_isZero_congr {e : HEnv} {st st' : H.State} {a : Operand} {g : Operand → Operand} {vals : List H.Val}
+    (hg : ∀ X, H.evalOp e a = some X → X.isScalar = true →
+      ∃ X', H.evalOp e (g a) = some X' ∧ X'.isScalar = true ∧ X'.bits = X.bits ∧ st.word X' = st.word X)
+    (h : H.stepInst c I e st (.base (.isZero a)) = .ok vals st') :
+    H.stepInst c I e st (.base (.isZero (g a))) = .ok vals st' := by
+  simp only [H.stepInst] at h ⊢
+  cases ha : H.evalOp e a with
+  | none => simp [ha] at h
+  | some X =>
+    simp only [ha] at h
+    by_cases hXs : X.isScalar = true
+    · obtain ⟨X', hX', hX's, -, hXw⟩ := hg X ha hXs
+      simp only [hXs, ite_true] at h
+      simp only [hX', hX's, ite_true, hXw]
+      exact h
+    · simp [hXs] at h
 
 /-- An operand other than `var a` is itself through the one entry of `a`. -/
 theorem aliasOp_one_ne {a : Nat} {t o : Operand} (h : o ≠ .var a) : aliasOp [(a, t)] o = o := by
@@ -584,7 +612,8 @@ theorem hid_dec (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok f
 
 /-- A comparison that `decEq` decides has the value `t`: the pinned `eq a (imm w n)` gave 1 at the state the comparison runs in
     (`PinInv`, and `DefPoint` of `pureSpec` for its statement), so `a`'s value is a scalar of the immediate's bits and word
-    (`eq_imm_one`), which is all a comparison reads of it (`stepInst_cmp_congr`); read with `a` as the immediate, it folds to `t`. -/
+    (`eq_imm_one`), which is all a comparison or an `is_zero` reads of it (`stepInst_cmp_congr`, `stepInst_isZero_congr`); read with
+    `a` as the immediate, it folds to `t`. -/
 theorem hid_decEq (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok f L₂ = true) {t : Operand} {b k : Nat}
     {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
     (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val}
@@ -622,12 +651,12 @@ theorem hid_decEq (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok
       rcases eqImmOf_spec heqi with h' | h' <;> rw [h'] at hmr
       · exact .inl hmr
       · exact .inr hmr
-    obtain ⟨op, o₁, o₂, hsi⟩ := cmp_of_matches hcmp
     have hm₁ : H.stepInst c I e st (s.inst.mapOps (aliasOp L₂)) = .ok vals st' := by
       rw [Cfg.stepInst_mapOps c I st (aliasOp L₂) s.inst hag]
-      exact Gvn.stepInst_of_hstep (by rw [hsi]; rfl) hst
-    rw [hsi] at hm₁ hmatch
-    have hm₂ := stepInst_cmp_congr (g := aliasOp [(a, .imm w n)]) (fun o _ Y hY hYs => by
+      exact Gvn.stepInst_of_hstep (wordRead_pure hcmp) hst
+    have hga : ∀ o Y, H.evalOp e o = some Y → Y.isScalar = true → ∃ Y', H.evalOp e (aliasOp [(a, .imm w n)] o) = some Y' ∧
+        Y'.isScalar = true ∧ Y'.bits = Y.bits ∧ st.word Y' = st.word Y := by
+      intro o Y hY hYs
       by_cases hoa : o = .var a
       · subst hoa
         rw [hXe] at hY
@@ -636,7 +665,11 @@ theorem hid_decEq (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2Ok
         rw [hXw]
         simp [H.State.word, H.Val.word]
       · rw [aliasOp_one_ne hoa]
-        exact ⟨Y, hY, hYs, rfl, rfl⟩) hm₁
+        exact ⟨Y, hY, hYs, rfl, rfl⟩
+    have hm₂ : H.stepInst c I e st ((s.inst.mapOps (aliasOp L₂)).mapOps (aliasOp [(a, .imm w n)])) = .ok vals st' := by
+      rcases wordRead_cases hcmp with ⟨op, o₁, o₂, hsi⟩ | ⟨o₁, hsi⟩ <;> rw [hsi] at hm₁ ⊢
+      · exact stepInst_cmp_congr (fun o _ => hga o) hm₁
+      · exact stepInst_isZero_congr (hga _) hm₁
     exact Gvn.const_val hmatch.2 hm₂
   · cases hmatch
 
@@ -649,8 +682,8 @@ section sim
 variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {L : List (Nat × Operand)}
 
 /-- The entries of `L` are each justified by the statement of `f` that defines the value: with aliases `L₂` each entry of which holds
-    (`l2Ok`), it compares a value with itself or folds, repeats the instruction of an earlier pinned `i1`, or is a comparison that a
-    pinned `eq` of a variable and an immediate decides. -/
+    (`l2Ok`), it compares a value with itself or folds, repeats the instruction of an earlier pinned `i1`, or is a comparison or an
+    `is_zero` that a pinned `eq` of a variable and an immediate decides. -/
 def DecWf (f : HFunc) (L : List (Nat × Operand)) : Prop :=
   ∀ v t, L.lookup v = some t → ∃ (L₂ : List (Nat × Operand)) (b k : Nat) (blk : HBlock) (s : HStmt),
     f.block? b = some blk ∧ blk.body[k]? = some s ∧ s.dsts.map (·.1) = [v] ∧ l2Ok f L₂ = true ∧
@@ -680,9 +713,7 @@ theorem dec_pure {L₂ : List (Nat × Operand)} {b k : Nat} {s : HStmt} {t : Ope
   · simp only [decSelf, Bool.and_eq_true] at h; exact h.1
   · simp only [decPin, Bool.and_eq_true] at h; exact h.1
   · simp only [decEq, Bool.and_eq_true] at h
-    obtain ⟨op, a, b, hsi⟩ := cmp_of_matches h.1
-    rw [hsi]
-    rfl
+    exact wordRead_pure h.1
 
 theorem DecWf.locatedDef (hW : DecWf f L) : AliasGen.LocatedDef f L := fun v o hl => by
   obtain ⟨L₂, ba, ka, bk, sv, hbl, hsv, hdv, -, hdec⟩ := hW v o hl
@@ -902,7 +933,7 @@ def whyDec (f : HFunc) (c : Nat) (t : Operand) : Option String :=
       let here := pins.filter fun p => f.dom.anc p.1 B.id
       some s!"v{c} is decided to be {repr t}, but it is not a value compared with itself (nor a fold) even through the aliases (it reads \
         as {repr (Gvn.constOf s.dsts (s.inst.mapOps (aliasOp L₂)))}), and no `i1` of its instruction is pinned to that value where it is \
-        defined, nor is it a comparison that a pinned `eq` of a variable and an immediate decides: {pins.length} pins of the function have \
+        defined, nor is it a comparison or an `is_zero` that a pinned `eq` of a variable and an immediate decides: {pins.length} pins of the function have \
         that value, {here.length} of them have a target that dominates the block (a pin is the `br` edge that is the only in-edge of its \
         target, a target that is not the entry, an `i1` defined strictly above it)"
 
