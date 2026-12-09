@@ -89,6 +89,14 @@ def effectRef (P : Program) (e : EntryEffect) : Ref :=
 def effectArgs (P : Program) (effects : Array EntryEffect) : Array (Nat × Ref) :=
   effects.map fun e => (e.provider, effectRef P e)
 
+/-- The entry code's effect arguments are plain: whole slots (`effectRef`). -/
+theorem effectArgs_ok (P : Program) (effects : Array EntryEffect) : EffectsOk (effectArgs P effects) := by
+  intro q ref h
+  simp only [effectArgs, Array.mem_map, Prod.mk.injEq] at h
+  obtain ⟨e, -, -, rfl⟩ := h
+  simp only [effectRef]
+  split <;> rfl
+
 /-- The U argument `o` carries the effect argument the U parameter `p` takes: `p` carries the caller's effect of a
     provider as a whole-slot place, and `o` is the immediate slot word of the first effect of `effects` of that
     provider, a contract field `effectSlot?` places in the same space. -/
@@ -486,7 +494,9 @@ theorem callFunc_emptyBody {P : Program} {f : FuncId} (he : emptyBody P f = true
         · intro k info hk'; simp [hro] at hk'
         · intro input hm; simp [hin] at hm
         · intro k p hk'; simp [r0] at hk'
-      have hA : ArgsRel ({} : W) s r0 #[] effects [] :=
+      have hA : (#[] : Array Value).size = r0.arity ∧ ([] : List Fe.Sonatina.H.Val).length = r0.params.length ∧
+          ∀ (j : Nat) p x, r0.params[j]? = some p → ([] : List Fe.Sonatina.H.Val)[j]? = some x →
+            InputRel ({} : W) s #[] effects p x :=
         ⟨by simp [r0, FnRec.arity], rfl, by intro j p x hp; simp [r0] at hp⟩
       have hent := enter_run (host := host) (s := s) hfunc hk hE hA
       rw [hin, hro] at hent
@@ -572,7 +582,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
               ArgsRel ({} : W) s r #[] (effectArgs P P.contract.init.effects) vs := by
             intro vs hvs
             obtain ⟨hl, hin⟩ := effectArgsOk_rel (W := {}) (s := s) hargs hvs
-            exact ⟨by simp [har], hl, hin⟩
+            exact ⟨by simp [har], hl, hin, effectArgs_ok P _⟩
           rcases blocks_noPhis hbC rfl hr' with ⟨env₂, st₂, d, hbody, ht, _⟩ | ⟨env₂, st₂, vals, hbody, ht, ho⟩ |
               ⟨env₂, st₂, out, hbody, ht, _⟩ | ⟨out, hbody, ho⟩
           · simp [stepTerm] at ht

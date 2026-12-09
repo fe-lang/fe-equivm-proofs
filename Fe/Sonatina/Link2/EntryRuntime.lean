@@ -543,7 +543,7 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
           ArgsRel ({} : W) s₁ r #[] (effectArgs P arm.effects) vs := by
         intro vs hvs
         obtain ⟨hl, hin⟩ := effectArgsOk_rel (W := {}) (s := s₁) hargs hvs
-        exact ⟨by simp [har], hl, hin⟩
+        exact ⟨by simp [har], hl, hin, effectArgs_ok P _⟩
       rcases blocks_noPhis hbC rfl hr' with ⟨env₂, st₂, d, hbody, ht, _⟩ | ⟨env₂, st₂, vals, hbody, ht, _⟩ |
           ⟨env₂, st₂, out, hbody, ht, ho⟩ | ⟨out, hbody, ho⟩
       · rw [stepTerm_return00] at ht; cases ht

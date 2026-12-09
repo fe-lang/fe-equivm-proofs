@@ -21,7 +21,9 @@ The roots `RootsInv` relates:
   root's space (A7);
 - a local slot U promotes to SSA values (`ssaSlot`, C8): located at a whole cell of the frame's own, no other such slot
   at the same cell; when the slot state names a U operand and a class for it (set by the template that stores it, not
-  read from the root's type), the cell holds a value related to the operand under that class, one that reads no cell.
+  read from the root's type), the cell holds a value related to the operand under that class, one that reads no cell;
+- a root of a root provider (the `Evm` object): located at a plain reference (`plainRef`: no entry lane, no partial
+  lane), the caller's effect argument (`EffectsOk`) or a fresh cell.
 
 A view of a slot's cell, in `Inv`'s values, is related to what the cell holds when it is made: a store to a slot keeps
 only the values whose class reads no cell (`Class.cellFree`).
@@ -184,6 +186,10 @@ structure RootsInv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Bod
   /-- No two promoted slots at the same cell. -/
   distinct : ∀ k₁ k₂ id, ssaSlot b r k₁ = true → ssaSlot b r k₂ = true →
     fr.roots[k₁]? = some (some (.cell id [])) → fr.roots[k₂]? = some (some (.cell id [])) → k₁ = k₂
+  /-- A root of a root provider (the contract's `Evm` object): located at a plain reference (`plainRef`), which a
+      borrow reaches with no codec call and no lane copy. -/
+  rootProvs : ∀ k (info : RootInfo) (bd : ProviderBinding), b.roots[k]? = some info → info.kind = .provider bd →
+    bd.source = .rootProvider → ∃ ref, fr.roots[k]? = some (some ref) ∧ plainRef ref = true
 
 /-! ## The interface -/
 
@@ -207,7 +213,7 @@ theorem RootsInv.roots_setVal {v : ValueId} {y : Value} (h : RootsInv G s base P
 theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r fr x env) (hb : fr.body = b) :
     RootsInv G s base P b r (fr.setVal v y) x env := by
   obtain ⟨hp, hs⟩ := h.roots_setVal (v := v) (y := y) hb
-  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_, fun k info bd hi hk hsrc => ?_⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hp k info p hi hr ref hfr, hv⟩
   · obtain ⟨id, hfr, hrest⟩ := h.slots k hk
@@ -219,15 +225,17 @@ theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r f
     cases hr₁
     cases hr₂
     exact h.distinct k₁ k₂ id h₁ h₂ hf₁ hf₂
+  · obtain ⟨ref, hfr, hpl⟩ := h.rootProvs k info bd hi hk hsrc
+    exact ⟨ref, setVal_roots_kept hfr (hb ▸ hi) fun src => by rw [hk]; exact ⟨nofun, nofun⟩, hpl⟩
 
 /-- `RootsInv` at the next statement. -/
 theorem RootsInv.succ (h : RootsInv G s base P b r fr x env) : RootsInv G s base P b r fr.succ x env :=
-  ⟨h.params, h.slots, h.distinct⟩
+  ⟨h.params, h.slots, h.distinct, h.rootProvs⟩
 
 /-- `RootsInv` reads only the U values `rootVars` names. -/
 theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ rootVars r x, env'[j]? = env[j]?) :
     RootsInv G s base P b r fr x env' := by
-  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, h.distinct⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, h.distinct, h.rootProvs⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, by rw [hag p (param_mem_rootVars hr)]; exact hv⟩
   · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hk
@@ -241,7 +249,7 @@ theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ r
 /-- `RootsInv` in a larger ghost world and in cells that keep the old ones (after a call). -/
 theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G') (hk : CellsKeep s.cells.size s s') :
     RootsInv G' s' base P b r fr x env := by
-  refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct, h.rootProvs⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, ValRel.mono hW hk _ hv⟩
   · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hsl
