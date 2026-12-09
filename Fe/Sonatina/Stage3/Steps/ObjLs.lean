@@ -11,7 +11,8 @@ import Fe.Sonatina.Stage3.Steps.LoadStore
    `AddFresh.addOkB`, at `Rel.eqSub`);
 2. the `obj.load`s (and `mload`s) `f'` lacks that a fact forwards (`MemAvailHint.fwdOf`: the facts of the load's block before it,
    from the facts claimed at the block's entry, checked inductive over the edges by `hintOk`; an `obj.store` makes a fact, a
-   barrier kills them all: `MemAvail.tr`), each replaced in its uses by the fact's value, or by the chain of `extract_value`s along
+   barrier keeps only the facts at the private roots none of its operands is derived from: `MemAvail.tr` with `privRoots`),
+   each replaced in its uses by the fact's value, or by the chain of `extract_value`s along
    the field path of the load's place in a fact's bytes that the planner proposes (`X`), as `AliasGen` aliases at
    `Rel.eqSubV` (`LsFwd.fwdSim`);
 3. those loads removed (`AdceH.checkFunc`, at `Rel.eqSub`);
@@ -23,7 +24,7 @@ import Fe.Sonatina.Stage3.Steps.LoadStore
 The functions between the hops are built from the pair (`plan` and the stages, untrusted); nothing of the compiler's record is
 read.  Hops 1 to 4 compose at the function level (`FuncSimV.trans`), the others at the level of the sections
 (`LoadStore.secSound`).  A root is an allocation of the function: nothing is assumed of a parameter (a store through one, a call
-or a write the checker cannot read kills every fact).
+or a write the checker cannot read kills every fact but those at the private roots it names no address of).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.ObjLs
@@ -64,9 +65,17 @@ def accessM (structs : List (String × List Ty)) (D : Steps.NatMap HStmt) (a : O
   | some (r, o), some n => if 0 < n ∧ o + n < 2 ^ 256 then some (r, o, n) else none
   | _, _ => none
 
-/-- `MemAvailHint.availHint` with `accessM`: the same claims under strict SSA. -/
-def availHintM (structs : List (String × List Ty)) (f : HFunc) : Entry :=
-  EntryHint.hint (trWith (accessM structs (defMap f))) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f
+/-- `MemAvail.rootOf` with `normM`. -/
+def rootOfM (structs : List (String × List Ty)) (D : Steps.NatMap HStmt) (a : Operand) : Option Nat :=
+  (normM structs D normFuel a).map (·.1)
+
+/-- `MemAvail.privRoots` with `accessM` and `rootOfM`: the same roots under strict SSA. -/
+def privRootsM (structs : List (String × List Ty)) (D : Steps.NatMap HStmt) (f : HFunc) : Steps.NatMap Unit :=
+  privWith structs (accessM structs D) (rootOfM structs D) f
+
+/-- `MemAvailHint.availHint` with `accessM` and `rootOfM`, with the private roots `P`: the same claims under strict SSA. -/
+def availHintM (structs : List (String × List Ty)) (D : Steps.NatMap HStmt) (f : HFunc) (P : Steps.NatMap Unit) : Entry :=
+  EntryHint.hint (trWith (accessM structs D) (rootOfM structs D) (inPriv P)) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f
 
 /-- The output's `extract_value`s whose result is no id of the input and that no load's chain placed (`skip`), each with its
     anchor: the first result of the last statement before it that defines an id of the input (`none`: the block's start). -/
@@ -194,13 +203,15 @@ def plan (structs : List (String × List Ty)) (f f' : HFunc) : Plan :=
   let D' := defMap f'
   let B' : Steps.NatMap HBlock := Steps.NatMap.ofList (f'.blocks.map fun b => (b.id, b))
   let U := useMap f
-  let R := availHintM structs f
+  let Pf := privRootsM structs D f
+  let R := availHintM structs D f Pf
   let accF := accessM structs D
+  let trF := trWith accF (rootOfM structs D) (inPriv Pf)
   let top := (fidsL ++ ids'L).foldl max 0 + 1
   let P := f.blocks.foldl (fun (acc : PSt) b =>
     (b.body.foldl (fun (st : List Fact × PSt) s =>
       let (F, q) := st
-      let F' := trWith accF F s
+      let F' := trF F s
       let q' : PSt :=
         match loadOf s.inst, s.dsts with
         | some (a, ty), [(y, τ)] =>
@@ -239,10 +250,11 @@ def plan (structs : List (String × List Ty)) (f f' : HFunc) : Plan :=
 
 /-! ## The functions between the hops (untrusted) -/
 
-/-- The loads of `P.f₁` that `f'` lacks and the scan forwards (hop 2), with the values. -/
-def fwdsOf (structs : List (String × List Ty)) (f' : HFunc) (P : Plan) : List (Nat × Operand) :=
+/-- The loads of `P.f₁` that `f'` lacks and the scan forwards (hop 2) with the private roots `Pr` (`privRoots` of `P.f₁`), with
+    the values. -/
+def fwdsOf (structs : List (String × List Ty)) (f' : HFunc) (P : Plan) (Pr : Steps.NatMap Unit) : List (Nat × Operand) :=
   let ids' := natSet f'.ids
-  fwdOf structs P.f₁ P.X P.R fun y => !inSet ids' y
+  fwdOf structs P.f₁ Pr P.X P.R fun y => !inSet ids' y
 
 /-- The planner's extracts of an `agg.make` left in `f₂`, each with the make's operand (hop 4). -/
 def foldsOf (P : Plan) (f₂ : HFunc) : List (Nat × Operand) :=
@@ -254,7 +266,7 @@ def foldsOf (P : Plan) (f₂ : HFunc) : List (Nat × Operand) :=
 /-- After hops 1 to 3. -/
 def stage2 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
   let P := plan structs f f'
-  LoadStore.stage2With (fwdsOf structs f' P) [] P.f₁
+  LoadStore.stage2With (fwdsOf structs f' P (privRoots structs P.f₁)) [] P.f₁
 
 /-- After hops 1 to 4. -/
 def stage3 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
@@ -278,12 +290,13 @@ theorem stage4_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage
     folded (4), dead stores removed (5), then dead code (6); the facts claimed at the entry of each block are inductive. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   let P := plan structs f f'
-  let L := fwdsOf structs f' P
+  let Pr := privRoots structs P.f₁
+  let L := fwdsOf structs f' P Pr
   let f₂ := LoadStore.stage2With L [] P.f₁
   let f₃ := LoadStore.stage2With (foldsOf P f₂) [] f₂
   let D := deadVals structs f₃
   let f₄ := dropStores D f₃ f'
-  hPre f && AddFresh.addOkB f P.f₁ && hPre P.f₁ && hintOk structs P.f₁ P.R && LoadStore.locatedB P.f₁ L &&
+  hPre f && AddFresh.addOkB f P.f₁ && hPre P.f₁ && hintOk structs P.f₁ Pr P.R && LoadStore.locatedB P.f₁ L &&
     Cfg.AdceH.checkFunc structs globals (mapFunc L P.f₁) f₂ && AggAlias.checkFunc structs globals f₂ f₃ &&
     deadOk structs D f₃ f₄ && Cfg.AdceNorm.checkFunc structs globals f₄ f'
 
@@ -292,9 +305,11 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
 theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) :
     AddFresh.addOkB f (plan structs f f').f₁ = true ∧ hPre (plan structs f f').f₁ = true ∧
-      hintOk structs (plan structs f f').f₁ (plan structs f f').R = true ∧
-      LoadStore.locatedB (plan structs f f').f₁ (fwdsOf structs f' (plan structs f f')) = true ∧
-      Cfg.AdceH.checkFunc structs globals (mapFunc (fwdsOf structs f' (plan structs f f')) (plan structs f f').f₁)
+      hintOk structs (plan structs f f').f₁ (privRoots structs (plan structs f f').f₁) (plan structs f f').R = true ∧
+      LoadStore.locatedB (plan structs f f').f₁
+        (fwdsOf structs f' (plan structs f f') (privRoots structs (plan structs f f').f₁)) = true ∧
+      Cfg.AdceH.checkFunc structs globals
+        (mapFunc (fwdsOf structs f' (plan structs f f') (privRoots structs (plan structs f f').f₁)) (plan structs f f').f₁)
         (stage2 structs f f') = true ∧
       AggAlias.checkFunc structs globals (stage2 structs f f') (stage3 structs f f') = true ∧
       deadOk structs (deadOf structs f f') (stage3 structs f f') (stage4 structs f f') = true ∧
@@ -311,7 +326,7 @@ theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f'
   subst hc
   exact FuncSimV.trans (FuncSim.ofEqSub (AggAlias.checkFunc_sound hG c I rfl hg))
     (FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound hD c I rfl hg))
-      (FuncSimV.trans (fwdSim hP hR (fwdWf_of hP (LoadStore.locatedB_sound hP hL)))
+      (FuncSimV.trans (fwdSim hP (privRoots_ok hP) hR (fwdWf_of hP (LoadStore.locatedB_sound hP hL)))
         (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA)))))
 
 /-- Hop 5. -/
@@ -351,7 +366,8 @@ theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc} (he : chec
 /-- Why `checkFunc` fails: the first hop that is refused. -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
   let P := plan structs f f'
-  let L := fwdsOf structs f' P
+  let Pr := privRoots structs P.f₁
+  let L := fwdsOf structs f' P Pr
   let f₂ := LoadStore.stage2With L [] P.f₁
   let f₃ := LoadStore.stage2With (foldsOf P f₂) [] f₂
   let D := deadVals structs f₃
@@ -359,7 +375,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   if !hPre f then some "the input is not in strict SSA form"
   else if !AddFresh.addOkB f P.f₁ then some "extracts: the planner's input is not the input with fresh extracts added"
   else if !hPre P.f₁ then some "extracts: the input with the extracts is not in strict SSA form"
-  else if !hintOk structs P.f₁ P.R then some "forwarding: the facts claimed at the entry of a block are not inductive"
+  else if !hintOk structs P.f₁ Pr P.R then some "forwarding: the facts claimed at the entry of a block are not inductive"
   else if !LoadStore.locatedB P.f₁ L then some "forwarding: a forwarded load's value is not in scope at the load"
   else
     ((Cfg.AdceH.whyFunc structs globals (mapFunc L P.f₁) f₂).map fun w => s!"forwarded loads: {w}") <|>

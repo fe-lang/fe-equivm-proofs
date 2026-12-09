@@ -24,14 +24,17 @@ namespace Fe.Sonatina.Stage3.Place.LsPlan
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.MemAvail
 open Fe.Sonatina.Stage3.Place.ImmFold
 
-/-- The loads `f'` lacks and the scan can forward from the facts `R` claimed at the entry of each block, with their values. -/
-def fwdListFrom (structs : List (String × List Ty)) (f f' : HFunc) (R : Entry) : List (Nat × Operand) :=
+/-- The loads `f'` lacks and the scan can forward, with the private roots `P`, from the facts `R` claimed at the entry of each
+    block, with their values. -/
+def fwdListFrom (structs : List (String × List Ty)) (f f' : HFunc) (P : Steps.NatMap Unit) (R : Entry) :
+    List (Nat × Operand) :=
   let ids := f'.ids
-  fwdOf structs f [] R fun y => !ids.contains y
+  fwdOf structs f P [] R fun y => !ids.contains y
 
-/-- The loads `f'` lacks and the scan can forward from the facts the checker claims (`availHint`). -/
+/-- The loads `f'` lacks and the scan can forward from the facts the checker claims (`availHint`), with `f`'s private roots. -/
 def fwdList (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Operand) :=
-  fwdListFrom structs f f' (availHint structs f)
+  let P := privRoots structs f
+  fwdListFrom structs f f' P (availHint structs f P)
 
 /-- `f` without the statements that define a value of `L`. -/
 def dropDefs (L : List (Nat × Operand)) (f : HFunc) : HFunc :=

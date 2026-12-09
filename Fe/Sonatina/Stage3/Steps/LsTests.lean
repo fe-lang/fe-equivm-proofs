@@ -20,6 +20,11 @@ another value, a loop that writes the place on its back edge, a call or a store 
 claim at the entry block, a claim a predecessor does not give, and a claim that names a value not in scope or a phi of its block
 (`hintOk` on hand-written claims).
 
+Private roots (`## Private roots`): a load replaced across a call, a store through a parameter, and byte writers (`memzero`,
+`evm_mcopy`, `evm_code_copy`, `evm_calldata_copy`, `evm_mstore8`) into another root or a parameter, when no operand of them is
+derived from the load's root and nothing lets the root out; rejected: a byte writer into the root, the root passed to a call, the
+root's pointer held in another root's cells (the store of it lets it out), and the root an operand of a call or `evm_mcopy`.
+
 Rejected: a load replaced across a store through an unknown pointer, an overlapping narrower store, an overlapping store at an `add`
 of an immediate, a store at an `add` of a variable, a call; a load replaced by a wrong value; a load replaced by the value of a narrower store or at another type; a store removed
 that a later load reads, that one path reads, whose root escapes through a call, a store or a variable index; a store left in a
@@ -364,15 +369,79 @@ func private %f(v0.i256) -> i256 {
 #guard rejects "a call is never removed" [] (phiPre "v7.i256 = mload v1 i256;\n        call %g v7;")
   ((phiPre "v7.i256 = mload v1 i256;\n        call %g v7;").replace "v7.i256 = mload v1 i256;\n        call %g v7;" "call %g v2;")
 
+/-! ## Private roots (T-OLS-3)
+
+A root that no statement, phi or terminator lets out (`MemAvail.privRoots`: not an operand of a call, the value of a store, a
+byte count or offset, or an operand of an instruction the scan cannot read) is reached only through addresses derived from it, so
+a statement none of whose operands is derived from it keeps its facts (`MemAvail.keepPriv`).  A byte writer writes through its
+destination (and `evm_mcopy` reads through its source); neither lets the root out, but the root's facts end at one that names
+it. -/
+
+/-- A store into the root `v1`, the lines `mid`, then a load of it: `v8` is another root, `v9` a pointer parameter. -/
+def privPre (mid : String) : String := "
+func private %f(v0.i256, v9.*i256) -> i256 {
+    block0:
+        v1.*i256 = alloca i256;
+        v8.**i256 = alloca *i256;
+        mstore v1 v0 i256;
+        " ++ mid ++ "
+        v2.i256 = mload v1 i256;
+        return v2;
+}
+"
+
+/-- The load forwarded, and the store into `v1` (now a root nothing reads) removed. -/
+def privPost (mid : String) : String :=
+  ((privPre mid).replace "        v2.i256 = mload v1 i256;\n" "").replace "        mstore v1 v0 i256;\n" "" |>.replace "return v2;"
+    "return v0;"
+
+/-- The load removed, the store kept. -/
+def privDrop (mid : String) : String :=
+  (privPre mid).replace "        v2.i256 = mload v1 i256;\n" "" |>.replace "return v2;" "return v0;"
+
+-- the private roots: `v1`, and `v8` unless a line lets it out
+#guard (let (st, _, f) := readMod [] (privPre "call %g;")
+  MemAvail.inPriv (MemAvail.privRoots st f) 1 && MemAvail.inPriv (MemAvail.privRoots st f) 8)
+#guard (let (st, _, f) := readMod [] (privPre "call %g v8;")
+  MemAvail.inPriv (MemAvail.privRoots st f) 1 && !MemAvail.inPriv (MemAvail.privRoots st f) 8)
+#guard (let (st, _, f) := readMod [] (privPre "evm_mcopy v8 v9 32.i256;")
+  MemAvail.inPriv (MemAvail.privRoots st f) 1 && MemAvail.inPriv (MemAvail.privRoots st f) 8)
+
+-- kept: a call, one that lets another root out, a store through a parameter, byte writers into another root or a parameter, a
+-- copy out of another root whose cells hold a pointer the store let out
+#guard ["call %g;", "call %g v8;", "v3.i256 = call %g v9;", "mstore v9 3.i256 i256;", "memzero v8 32.i256;",
+    "evm_mcopy v8 v9 32.i256;", "evm_mcopy v9 v8 32.i256;", "evm_code_copy v8 0.i256 32.i256;",
+    "evm_calldata_copy v9 v0 32.i256;", "evm_mstore8 v9 v0;", "mstore v8 v9 *i256;\n        evm_mcopy v9 v8 32.i256;"].all
+  fun mid => accepts [] (privPre mid) (privPost mid) && accepts [] (privPre mid) (privPre mid)
+
+-- a byte writer into the root (`evm_mcopy`, `evm_code_copy`, `memzero`, `evm_mstore8`): the fact ends
+#guard ["evm_mcopy v1 v9 32.i256;", "evm_code_copy v1 0.i256 32.i256;", "memzero v1 32.i256;", "evm_mstore8 v1 v0;"].all
+  fun mid => accepts [] (privPre mid) (privPre mid) && rejects "statements differ" [] (privPre mid) (privDrop mid)
+-- a copy out of the root names it too
+#guard rejects "statements differ" [] (privPre "evm_mcopy v9 v1 32.i256;") (privDrop "evm_mcopy v9 v1 32.i256;")
+-- the root passed to a call lets it out: the call ends the fact
+#guard rejects "statements differ" [] (privPre "call %g v1;") (privDrop "call %g v1;")
+-- the root's pointer stored in another root's cells lets it out, so a copy out of those cells (which may then hold a pointer
+-- into its block) ends the fact: the copied cells never point into a private block
+#guard rejects "statements differ" [] (privPre "mstore v8 v1 *i256;\n        evm_mcopy v9 v8 32.i256;")
+  (privDrop "mstore v8 v1 *i256;\n        evm_mcopy v9 v8 32.i256;")
+#guard (let (st, _, f) := readMod [] (privPre "mstore v8 v1 *i256;\n        evm_mcopy v9 v8 32.i256;")
+  !MemAvail.inPriv (MemAvail.privRoots st f) 1 && MemAvail.inPriv (MemAvail.privRoots st f) 8)
+-- the byte count of a copy lets the root out (it is no address)
+#guard rejects "statements differ" [] (privPre "v3.i256 = ptr_to_int v1 i256;\n        evm_mcopy v9 v8 v3;")
+  (privDrop "v3.i256 = ptr_to_int v1 i256;\n        evm_mcopy v9 v8 v3;")
+#guard (let (st, _, f) := readMod [] (privPre "v3.i256 = ptr_to_int v1 i256;\n        evm_mcopy v9 v8 v3;")
+  !MemAvail.inPriv (MemAvail.privRoots st f) 1)
+
 /-! ### The claims `hintOk` checks -/
 
 def hk (s : String) (R : MemAvail.Entry) : Bool :=
   let (st, _, f) := readMod [] s
-  MemAvail.hintOk st f R
+  MemAvail.hintOk st f (MemAvail.privRoots st f) R
 
 def hkOf (s : String) : MemAvail.Entry :=
   let (st, _, f) := readMod [] s
-  MemAvail.availHint st f
+  MemAvail.availHint st f (MemAvail.privRoots st f)
 
 def fact (root off : Nat) (val : Operand) : MemAvail.Fact := ⟨root, off, .int 256, 32, val⟩
 

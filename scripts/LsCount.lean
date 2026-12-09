@@ -58,7 +58,7 @@ def analyse (path : String) (place : Nat) (sec : String) (passOk : Bool) (struct
   let d1 := Cfg.AdceH.checkFunc structs globals f₁ f₂
   let d2 := deadOk structs D f₂ f₃
   let m := Cfg.AdceNorm.checkFunc structs globals f₃ f'
-  let hint := hintOk structs f (availHint structs f)
+  let hint := hintOk structs f (privRoots structs f) (availHint structs f (privRoots structs f))
   -- the classes of change, with every removed load taken as forwarded: the stores `f'` lacks (by address), at an address
   -- of a root that is write-only once those loads are gone (`dwo`) or not (`dgen`)
   let fAll := dropDefs (lost.filterMap fun s => if lostKind s == "mload" then s.dsts.head?.map (·.1, .imm 0 0) else none) f

@@ -107,6 +107,20 @@ def norm (structs : List (String × List Ty)) (f : HFunc) : Nat → Operand → 
         | some (.add b k) => (norm structs f n (.var b)).map fun (r, o) => (r, o + k)
         | none => none
 
+/-- The parameter of `f` an operand is derived from, read back through the address statements: its block is one the caller
+    made, below the entry watermark (`LsFacts.ParInv`). -/
+def normPar (structs : List (String × List Ty)) (f : HFunc) : Nat → Operand → Option Nat
+  | 0, _ => none
+  | _ + 1, .imm _ _ => none
+  | n + 1, .var x =>
+    if f.params.any (·.1 == x) then some x
+    else match defStmt f x with
+      | none => none
+      | some s =>
+        match addrStep structs s with
+        | some a => normPar structs f n (.var a.base)
+        | none => none
+
 /-- A memory access of `ty` at the address `a`: the root, the offset and the byte count, when the address is read, the type
     has a size, and the access does not reach the end of the address space. -/
 def access (structs : List (String × List Ty)) (f : HFunc) (a : Operand) (ty : Ty) : Option (Nat × Nat × Nat) :=
@@ -152,23 +166,100 @@ def writeFree : HInst → Bool
   | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. => true
   | .objAlloc _ | .objStore .. | .objStoreV .. | .objMaterializeStack .. => false
 
-/-- The facts after a statement, with the accesses `acc` reads (`tr`: `access structs f`; the planner's is faster). -/
-def trWith (acc : Operand → Ty → Option (Nat × Nat × Nat)) (F : List Fact) (s : HStmt) : List Fact :=
+/-! ## Private roots -/
+
+/-- The root an operand is derived from: the one `norm` reads it back to.  `none` for a parameter, a load's or a call's result, a
+    phi, an immediate, and any address statement over one of them. -/
+def rootOf (structs : List (String × List Ty)) (f : HFunc) (a : Operand) : Option Nat :=
+  (norm structs f normFuel a).map (·.1)
+
+/-- A byte writer: an instruction that writes plain bytes, or (`mcopy`) cells it reads from memory, through its first operand
+    and gives no value: the operands it reaches memory through (the destination, and `mcopy`'s source), and the others. -/
+def byteWriter : HInst → Option (List Operand × List Operand)
+  | .base (.memzero d l) => some ([d], [l])
+  | .base (.evm .mstore8 [p, v]) => some ([p], [v])
+  | .base (.evm .codeCopy [d, o, l]) => some ([d], [o, l])
+  | .base (.evm .calldataCopy [d, o, l]) => some ([d], [o, l])
+  | .base (.evm .returnDataCopy [d, o, l]) => some ([d], [o, l])
+  | .base (.evm .mcopy [d, src, l]) => some ([d, src], [l])
+  | _ => none
+
+/-- The roots a statement lets out, with the accesses `acc` and the roots `rt` read: those its operands are derived from,
+    except the address of a load (`mload`, `obj.load`), the address of a store `acc` reads, the operands a byte writer reaches
+    memory through, and the base of an address statement whose result `rt` reads.  A stored value always lets its root out;
+    so does every operand of a call, of an EVM operation that is no byte writer, and of any other instruction (the default). -/
+def escWith (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (s : HStmt) : List Nat :=
+  match s.inst with
+  | .base (.mload _ _) | .objLoad _ _ => []
+  | .base (.mstore a v ty) | .objStore ty a v =>
+    (if (acc a ty).isSome then [] else [a].filterMap rt) ++ [v].filterMap rt
+  | i => match byteWriter i with
+    | some (_, os) => os.filterMap rt
+    | none => match addrStep structs s, s.dsts with
+      | some _, [(y, _)] => if (rt (.var y)).isSome then [] else i.ops.filterMap rt
+      | _, _ => i.ops.filterMap rt
+
+/-- The roots the statements, phis and terminators of `f` let out (a returned root is let out too: its block outlives the
+    function). -/
+def escList (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (f : HFunc) : List Nat :=
+  f.blocks.flatMap fun b => b.body.flatMap (escWith structs acc rt) ++
+    b.phis.flatMap (fun φ => φ.incoming.filterMap (rt ·.1)) ++ b.term.ops.filterMap rt
+
+/-- The roots of `f`: the result of each root statement. -/
+def rootList (f : HFunc) : List Nat :=
+  f.blocks.flatMap fun b => b.body.filterMap fun s => match s.dsts with
+    | [(x, _)] => if isRoot s then some x else none
+    | _ => none
+
+/-- The private roots of `f`, with `acc` and `rt`: the roots none lets out. -/
+def privWith (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (f : HFunc) : Steps.NatMap Unit :=
+  let esc : Steps.NatMap Unit := .ofList ((escList structs acc rt f).map (·, ()))
+  .ofList (((rootList f).filter fun x => (esc.find? x).isNone).map (·, ()))
+
+/-- The roots a statement lets out. -/
+def escStmt (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) : List Nat :=
+  escWith structs (access structs f) (rootOf structs f) s
+
+/-- The private roots of `f`: the roots no statement, phi or terminator lets out.  A pointer into a private root's block is
+    only ever an address `norm` reads back to it, so only the loads, stores and byte writers through such an address reach the
+    block: no call, no other store, no other copy.  The checker computes it once per function. -/
+def privRoots (structs : List (String × List Ty)) (f : HFunc) : Steps.NatMap Unit :=
+  privWith structs (access structs f) (rootOf structs f) f
+
+/-- `r` is a root of `P`. -/
+def inPriv (P : Steps.NatMap Unit) (r : Nat) : Bool := (P.find? r).isSome
+
+/-- The facts a barrier keeps: those of a private root no operand of the instruction is derived from (`rt`: the root of an
+    operand). -/
+def keepPriv (rt : Operand → Option Nat) (priv : Nat → Bool) (i : HInst) (F : List Fact) : List Fact :=
+  let named := i.ops.filterMap rt
+  F.filter fun φ => priv φ.root && !named.contains φ.root
+
+/-- The facts after a statement, with the accesses `acc` reads, the roots `rt` reads and the private roots `priv` (`tr`:
+    `access structs f`, `rootOf structs f`; the planner's are faster).  A store `acc` cannot read, and any other instruction
+    that may write memory, call or hand a reference out, keeps the facts of the private roots none of its operands is derived
+    from (`keepPriv`): nothing but an address read back to its root reaches a private block. -/
+def trWith (acc : Operand → Ty → Option (Nat × Nat × Nat)) (rt : Operand → Option Nat) (priv : Nat → Bool)
+    (F : List Fact) (s : HStmt) : List Fact :=
   match s.inst with
   | .base (.mstore a v ty) | .objStore ty a v =>
     match acc a ty with
     | some (r, o, n) => ⟨r, o, ty, n, v⟩ :: kill r o n F
-    | none => []
+    | none => keepPriv rt priv s.inst F
   | .base (.mload a ty) | .objLoad ty a =>
     match s.dsts, acc a ty with
     | [(y, τ)], some (r, o, n) =>
       if τ == ty && Ty.value ty && !(F.any (·.at r o ty)) then ⟨r, o, ty, n, .var y⟩ :: F else F
     | _, _ => F
   | .base (.alloca _) | .base (.malloc _) | .objAlloc _ => F
-  | i => if writeFree i then F else []
+  | i => if writeFree i then F else keepPriv rt priv i F
 
-/-- The facts after a statement. -/
-def tr (structs : List (String × List Ty)) (f : HFunc) : List Fact → HStmt → List Fact := trWith (access structs f)
+/-- The facts after a statement, with the private roots `P` (`privRoots structs f`, computed once per function). -/
+def tr (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) : List Fact → HStmt → List Fact :=
+  trWith (access structs f) (rootOf structs f) (inPriv P)
 
 /-! ## Fields -/
 
@@ -236,13 +327,14 @@ def fwdAt (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat
     | none => none
   | _, _ => none
 
-/-- The forwardable loads of a block's statements from the facts `F`, keeping those `rm` names (the loads the output lacks). -/
-def scanBody (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (rm : Nat → Bool) :
-    List Fact → List HStmt → List (Nat × Operand)
+/-- The forwardable loads of a block's statements from the facts `F`, keeping those `rm` names (the loads the output lacks), with
+    the private roots `P`. -/
+def scanBody (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (X : List (Nat × Nat))
+    (rm : Nat → Bool) : List Fact → List HStmt → List (Nat × Operand)
   | _, [] => []
   | F, s :: ss =>
     (match fwdAt structs f X F s with
       | some (y, v) => if rm y then [(y, v)] else []
-      | none => []) ++ scanBody structs f X rm (tr structs f F s) ss
+      | none => []) ++ scanBody structs f P X rm (tr structs f P F s) ss
 
 end Fe.Sonatina.Cfg.MemAvail

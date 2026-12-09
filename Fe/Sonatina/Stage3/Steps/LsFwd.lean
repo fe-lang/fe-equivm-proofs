@@ -10,7 +10,8 @@ import Fe.Sonatina.Cfg.AggFactsV
 the facts claimed at the block's entry, `Entry`), each with the fact's value or, for a load inside a fact's bytes, the value `x` the
 planner proposes (`X`), the chain of `extract_value`s along the field path from the fact's value.  A checker substitutes those
 values for the loads' results (`mapFunc L f`): a client of the aliases (`AliasGen.ClientV` at `SimInv.eqSubV`).  At a load
-`v ↦ o` the facts of its point hold (`LsFacts.tr_inv` along the block, from the facts claimed at its entry, which the facts at the
+`v ↦ o` the facts of its point hold (`LsFacts.tr_inv` and, across a call, `LsFacts.tr_call` along the block, with the private
+roots `P` the checker computes once (`privRoots`, `PrivOk`), from the facts claimed at its entry, which the facts at the
 end of each predecessor give: `hintOk`), so the fact the scan used holds, and the load reads what the fact says (`load_of_reads`):
 `o`'s value, or the field at the path of the fact's value (`reads_field`), which the chain `x` holds wherever it is in scope
 (`chain_val`, from the `extract_value`s' definitions, `DefPoint extractSpec`).  So the load gives `o`'s value (`hid_fwd`).
@@ -29,27 +30,30 @@ open Fe.Sonatina.Stage3.Place.ImmFold
 
 /-- The facts the scan has at the point before statement `k` of the block: those claimed at its entry, run through the statements
     before `k`. -/
-def factsAt (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (blk : HBlock) (k : Nat) : List Fact :=
-  (blk.body.take k).foldl (tr structs f) (EntryHint.get R blk.id)
+def factsAt (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (blk : HBlock) (k : Nat) :
+    List Fact :=
+  (blk.body.take k).foldl (tr structs f P) (EntryHint.get R blk.id)
 
-theorem factsAt_zero (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (blk : HBlock) :
-    factsAt R structs f blk 0 = EntryHint.get R blk.id := rfl
+theorem factsAt_zero (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (blk : HBlock) :
+    factsAt R structs f P blk 0 = EntryHint.get R blk.id := rfl
 
-theorem factsAt_succ {R : Entry} {structs : List (String × List Ty)} {f : HFunc} {blk : HBlock} {k : Nat} {s : HStmt}
-    (hs : blk.body[k]? = some s) :
-    factsAt R structs f blk (k + 1) = tr structs f (factsAt R structs f blk k) s := by
+theorem factsAt_succ {R : Entry} {structs : List (String × List Ty)} {f : HFunc} {P : Steps.NatMap Unit} {blk : HBlock}
+    {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
+    factsAt R structs f P blk (k + 1) = tr structs f P (factsAt R structs f P blk k) s := by
   unfold factsAt
   rw [List.take_add_one, List.foldl_append]
   simp [hs]
 
 /-- The facts at the end of a block are those of the point after its last statement. -/
-theorem exitOf_eq (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (blk : HBlock) :
-    EntryHint.exitOf (tr structs f) R blk = factsAt R structs f blk blk.body.length := by
+theorem exitOf_eq (R : Entry) (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (blk : HBlock) :
+    EntryHint.exitOf (tr structs f P) R blk = factsAt R structs f P blk blk.body.length := by
   simp [EntryHint.exitOf, factsAt]
 
-theorem scanBody_mem {structs : List (String × List Ty)} {f : HFunc} {X : List (Nat × Nat)} {rm : Nat → Bool} :
-    ∀ (body : List HStmt) (F : List Fact) {v : Nat} {o : Operand}, (v, o) ∈ scanBody structs f X rm F body →
-      ∃ k s, body[k]? = some s ∧ fwdAt structs f X ((body.take k).foldl (tr structs f) F) s = some (v, o) ∧ rm v = true
+theorem scanBody_mem {structs : List (String × List Ty)} {f : HFunc} {P : Steps.NatMap Unit} {X : List (Nat × Nat)}
+    {rm : Nat → Bool} :
+    ∀ (body : List HStmt) (F : List Fact) {v : Nat} {o : Operand}, (v, o) ∈ scanBody structs f P X rm F body →
+      ∃ k s, body[k]? = some s ∧ fwdAt structs f X ((body.take k).foldl (tr structs f P) F) s = some (v, o) ∧
+        rm v = true
   | [], F, v, o, h => by simp [scanBody] at h
   | s :: ss, F, v, o, h => by
     simp only [scanBody, List.mem_append] at h
@@ -69,10 +73,10 @@ theorem scanBody_mem {structs : List (String × List Ty)} {f : HFunc} {X : List 
       exact ⟨k + 1, s', by simpa using hs', by simpa [List.take_succ_cons, List.foldl_cons] using hf, hrm⟩
 
 /-- An entry of `fwdOf` is at a load of a block of `f`, with the facts of its point. -/
-theorem fwdOf_mem {structs : List (String × List Ty)} {f : HFunc} {X : List (Nat × Nat)} {R : Entry} (hP : hPre f = true)
-    {rm : Nat → Bool} {v : Nat} {o : Operand} (h : (v, o) ∈ fwdOf structs f X R rm) :
+theorem fwdOf_mem {structs : List (String × List Ty)} {f : HFunc} {P : Steps.NatMap Unit} {X : List (Nat × Nat)}
+    {R : Entry} (hP : hPre f = true) {rm : Nat → Bool} {v : Nat} {o : Operand} (h : (v, o) ∈ fwdOf structs f P X R rm) :
     ∃ b k blk s, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-      fwdAt structs f X (factsAt R structs f blk k) s = some (v, o) ∧ rm v = true := by
+      fwdAt structs f X (factsAt R structs f P blk k) s = some (v, o) ∧ rm v = true := by
   unfold fwdOf at h
   obtain ⟨blk, hbm, h⟩ := List.mem_flatMap.mp h
   obtain ⟨k, s, hs, hf, hrm⟩ := scanBody_mem blk.body (EntryHint.get R blk.id) h
@@ -431,13 +435,12 @@ theorem chain_val {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk 
 
 /-- At a load the scan forwards, from the facts of its point: the load gives the value of the fact's operand, or of the field
     chain the planner proposed. -/
-theorem hid_fwd {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {X : List (Nat × Nat)} {R : Entry} (hP : hPre f = true)
+theorem hid_fwd {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {X : List (Nat × Nat)} {F : List Fact} (hP : hPre f = true)
     {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
-    (hs : blk.body[k]? = some s) {v : Nat} {o : Operand}
-    (hfwd : fwdAt c.structs f X (factsAt R c.structs f blk k) s = some (v, o))
+    (hs : blk.body[k]? = some s) {v : Nat} {o : Operand} (hfwd : fwdAt c.structs f X F s = some (v, o))
     (ho : ∀ x, o = .var x → DomAt f.skel f.dom b k x) {e : HEnv} {st st' : H.State} {vals : List H.Val}
     (hpf : PointFacts c f b k e st) (hX : DefPoint (extractSpec c) f b k e st)
-    (hF : FactsInv f c.structs b k e st (factsAt R c.structs f blk k)) (h : HStep c I e st s (.ok vals st')) :
+    (hF : FactsInv f c.structs b k e st F) (h : HStep c I e st s (.ok vals st')) :
     ∃ w, vals = [w] ∧ H.evalOp e o = some w := by
   obtain ⟨a, ty, r, off, n, hinst, hd, hacc, hh, hcase⟩ := fwdAt_spec hfwd
   obtain ⟨xa, rfl, hn, hsz, hn0, hlt⟩ := access_spec hacc
@@ -485,58 +488,50 @@ theorem hid_fwd {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {X : List (Nat × Nat
 
 section sim
 
-variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {X : List (Nat × Nat)} {R : Entry} {L : List (Nat × Operand)}
+variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {P : Steps.NatMap Unit} {X : List (Nat × Nat)} {R : Entry}
+  {L : List (Nat × Operand)}
 
-/-- The entries of `L` are the scan's, with the field values `X` proposes, and each is located at its load's definition, with
-    its value in scope there. -/
-def FwdWf (c : H.Ctx) (f : HFunc) (X : List (Nat × Nat)) (R : Entry) (L : List (Nat × Operand)) : Prop :=
+/-- The entries of `L` are the scan's, with the private roots `P` and the field values `X` proposes, and each is located at
+    its load's definition, with its value in scope there. -/
+def FwdWf (c : H.Ctx) (f : HFunc) (P : Steps.NatMap Unit) (X : List (Nat × Nat)) (R : Entry) (L : List (Nat × Operand)) :
+    Prop :=
   LocatedDef f L ∧ ∀ v o, L.lookup v = some o → ∃ b k blk s, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-    fwdAt c.structs f X (factsAt R c.structs f blk k) s = some (v, o)
+    fwdAt c.structs f X (factsAt R c.structs f P blk k) s = some (v, o)
 
 /-- What the client carries at the point before statement `k` of block `b`. -/
-def PointP (c : H.Ctx) (f : HFunc) (R : Entry) (b k : Nat) (e : HEnv) (st : H.State) : Prop :=
-  PointInv f c.structs b k e ∧ DefPoint (addrSpec c) f b k e st ∧ DefPoint (extractSpec c) f b k e st ∧ RootInv f e st ∧
-    ∀ blk, f.block? b = some blk → FactsInv f c.structs b k e st (factsAt R c.structs f blk k)
+def PointP (c : H.Ctx) (f : HFunc) (P : Steps.NatMap Unit) (R : Entry) (b k : Nat) (e : HEnv) (st : H.State) : Prop :=
+  FrameP c f P b k e st ∧ DefPoint (extractSpec c) f b k e st ∧
+    ∀ blk, f.block? b = some blk → FactsInv f c.structs b k e st (factsAt R c.structs f P blk k)
 
-def bodyClient (hP : hPre f = true) (hW : FwdWf c f X R L) : BodyClientV f L c I (SimInv.eqSubV c I) where
-  P b k e st := PointP c f R b k e st
+def bodyClient (hP : hPre f = true) (hok : PrivOk c.structs f P) (hW : FwdWf c f P X R L) :
+    BodyClientV f L c I (SimInv.eqSubV c I) where
+  P b k e st := PointP c f P R b k e st
   stepOk {b k blk s e e₁ st st' vals} hb hr hs _ hV hK hst hbv _ hadv := by
-    obtain ⟨hpi, hdp, hdx, hri, hF⟩ := hK
-    have hpf : PointFacts c f b k e st := ⟨hpi, hdp, hri, hV.1, hV.2⟩
-    refine ⟨point_succ hP hb hs hpi hbv, ?_, ?_, ?_, fun blk' hb' => ?_⟩
-    · have h1 := DefFacts.defPoint_succ (st := st) hP hb hr hs hdp hbv (fun hsupp => (addrSpec c).run hsupp trivial hst)
-      exact h1
-    · have h1 := DefFacts.defPoint_succ (st := st) hP hb hr hs hdx hbv (fun hsupp => (extractSpec c).run hsupp trivial hst)
-      exact h1
-    · by_cases hroot : isRoot s = true
-      · exact rootInv_root hroot hri hV.1 hadv hst hbv
-      · exact rootInv_nonroot hP hb hs (by simpa using hroot) hri hadv hbv
+    obtain ⟨hfp, hdx, hF⟩ := hK
+    refine ⟨hfp.step hP hok hb hr hs hV hst hbv hadv, ?_, fun blk' hb' => ?_⟩
+    · exact DefFacts.defPoint_succ (st := st) hP hb hr hs hdx hbv (fun hsupp => (extractSpec c).run hsupp trivial hst)
     · obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
       rw [factsAt_succ hs]
-      exact tr_inv hP hb hr hs hpf (hF blk hb) hst hbv
-  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv _ := by
-    obtain ⟨hpi, hdp, hdx, hri, hF⟩ := hK
-    refine ⟨point_succ hP hb hs hpi hbv, ?_, ?_, ?_, fun blk' hb' => ?_⟩
-    · exact DefFacts.defPoint_succ hP hb hr hs hdp hbv (fun hsupp => by
-        simp [addrSpec, addrStep, hsi] at hsupp)
+      exact tr_inv hP hok hb hr hs (hfp.pf hV) hfp.priv hadv (hF blk hb) hst hbv
+  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv hcf := by
+    obtain ⟨hfp, hdx, hF⟩ := hK
+    refine ⟨hfp.call hP hok hb hr hs hV hsi hbv hadv hcf, ?_, fun blk' hb' => ?_⟩
     · exact DefFacts.defPoint_succ hP hb hr hs hdx hbv (fun hsupp => by
         obtain ⟨t, ty, w, j, -, hi⟩ := extractSupp_inv hsupp
         rw [hi] at hsi
         cases hsi)
-    · exact rootInv_nonroot hP hb hs (by simp [isRoot, hsi]) hri hadv hbv
     · obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
       rw [factsAt_succ hs]
-      intro φ hφ
-      simp [tr, trWith, hsi, writeFree] at hφ
+      exact tr_call hP hok hb hs hsi (hfp.pf hV) hfp.priv hadv (hF blk hb) hbv hcf
   hidStep {b k blk s e e₁ st st' vals} hb hr hs _ hV hK hst hbv :=
     completes_of_idx hP hW.1.mix hb hr hs hbv fun v o hl j hj => by
-      obtain ⟨hpi, hdp, hdx, hri, hF⟩ := hK
+      obtain ⟨hfp, hdx, hF⟩ := hK
       obtain ⟨b₀, k₀, blk₀, s₀, hb₀, hs₀, hfwd⟩ := hW.2 v o hl
       obtain ⟨a, ty, r, off, n, hinst, hd, -⟩ := fwdAt_spec hfwd
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb hs (mem_of_idx hj) hb₀ hs₀ (by simp [hd])
       obtain ⟨ba, ka, blka, sa, hba, hsa, hva, hoa⟩ := hW.1 v o hl
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb hs (mem_of_idx hj) hba hsa hva
-      obtain ⟨w, hvals, hw⟩ := hid_fwd hP hb hr hs hfwd hoa ⟨hpi, hdp, hri, hV.1, hV.2⟩ hdx (hF _ hb) hst
+      obtain ⟨w, hvals, hw⟩ := hid_fwd hP hb hr hs hfwd hoa (hfp.pf hV) hdx (hF _ hb) hst
       rw [hd] at hj
       cases j with
       | zero => exact ⟨w, by simp [hvals], hw⟩
@@ -548,25 +543,23 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf c f X R L) : BodyClientV f L c I
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb hs (mem_of_idx hj) hb₀ hs₀ (by simp [hd])
       rcases hinst with h | h <;> rw [h] at hsi <;> cases hsi
 
-def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c f X R L) :
-    ClientV f L c I (SimInv.eqSubV c I) where
-  toBodyClientV := bodyClient hP hW
-  Pb env st prev b := RootInv f env st ∧ DefBlk (addrSpec c) f env st prev ∧ DefBlk (extractSpec c) f env st prev ∧
+def client (hP : hPre f = true) (hok : PrivOk c.structs f P) (hR : hintOk c.structs f P R = true)
+    (hW : FwdWf c f P X R L) : ClientV f L c I (SimInv.eqSubV c I) where
+  toBodyClientV := bodyClient hP hok hW
+  Pb env st prev b := FrameB c f P env st prev ∧ DefBlk (extractSpec c) f env st prev ∧
     ∀ blk, f.block? b = some blk → ∀ φ ∈ EntryHint.get R b, φ.Wf f c.structs ∧ φ.Holds c.structs env st
   zero {env env₁ st prev b blk} hb hi _ _ hpb he :=
-    ⟨point_zero (I := I) hP hi hb (by rw [← enter_eq c I]; exact he),
-      DefFacts.defPoint_zero hP hb hi hpb.2.1 he, DefFacts.defPoint_zero hP hb hi hpb.2.2.1 he, rootInv_enter hP hb hpb.1 he,
-      fun blk' hb' φ hφ => by
+    ⟨hpb.1.zero hP hok hb hi he, DefFacts.defPoint_zero hP hb hi hpb.2.1 he, fun blk' hb' φ hφ => by
         obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
         have hbid : blk.id = b := by simpa using List.find?_some hb
         rw [factsAt_zero, hbid] at hφ
-        obtain ⟨hWf, hH⟩ := hpb.2.2.2 blk hb φ hφ
+        obtain ⟨hWf, hH⟩ := hpb.2.2 blk hb φ hφ
         obtain ⟨hS, hrn, hvn⟩ :=
           entryOk_spec hP (EntryHint.hintOk_ok hR (List.mem_of_find?_eq_some hb) φ (by rw [hbid]; exact hφ))
         rw [hbid] at hS
         exact ⟨hWf, hS, holds_enter he hrn hvn hH⟩⟩
   edge {b blk e st dest} hb hr _ _ hK hterm :=
-    ⟨hK.2.2.2.1, DefFacts.defPoint_edge hb hK.2.1, DefFacts.defPoint_edge hb hK.2.2.1, fun dblk hd φ hφ => by
+    ⟨FrameB.edge hb hK.1, DefFacts.defPoint_edge hb hK.2.1, fun dblk hd φ hφ => by
       have hdid : dblk.id = dest := by simpa using List.find?_some hd
       have hbid : blk.id = b := by simpa using List.find?_some hb
       have hp : blk ∈ predsOf f dblk.id :=
@@ -574,24 +567,24 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
       have hex := EntryHint.hintOk_pred hR (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
         (by rw [hdid]; exact hφ)
       rw [exitOf_eq] at hex
-      obtain ⟨hWf, -, hH⟩ := hK.2.2.2.2 blk hb φ hex
+      obtain ⟨hWf, -, hH⟩ := hK.2.2 blk hb φ hex
       exact ⟨hWf, hH⟩⟩
   init {blk args env st} hhead hp _ :=
-    ⟨rootInv_init hP hp, (fun p hp' => by cases hp'), (fun p hp' => by cases hp'), fun dblk _ φ hφ => by
+    ⟨FrameB.init hP hok hp, (fun p hp' => by cases hp'), fun dblk _ φ hφ => by
       rw [EntryHint.hintOk_entry hR hhead] at hφ
       cases hφ⟩
 
 /-- The forwardable loads the scan lists, where each is located, are its own entries. -/
-theorem fwdWf_of {rm : Nat → Bool} (hP : hPre f = true) (hloc : LocatedDef f (fwdOf c.structs f X R rm)) :
-    FwdWf c f X R (fwdOf c.structs f X R rm) :=
+theorem fwdWf_of {rm : Nat → Bool} (hP : hPre f = true) (hloc : LocatedDef f (fwdOf c.structs f P X R rm)) :
+    FwdWf c f P X R (fwdOf c.structs f P X R rm) :=
   ⟨hloc, fun v o hl => by
     obtain ⟨b, k, blk, s, hb, hs, hf, -⟩ := fwdOf_mem hP (Steps.mem_of_lookup hl)
     exact ⟨b, k, blk, s, hb, hs, hf⟩⟩
 
 /-- The aliases `L` of forwarded loads are a refinement at the relation that carries pointer validity. -/
-theorem fwdSim (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c f X R L) :
-    FuncSimV c I (mapFunc L f) f :=
-  aliasSimV_gen hP hW.1.located (hW.1.covered hP) (client hP hR hW)
+theorem fwdSim (hP : hPre f = true) (hok : PrivOk c.structs f P) (hR : hintOk c.structs f P R = true)
+    (hW : FwdWf c f P X R L) : FuncSimV c I (mapFunc L f) f :=
+  aliasSimV_gen hP hW.1.located (hW.1.covered hP) (client hP hok hR hW)
 
 end sim
 
