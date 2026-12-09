@@ -331,6 +331,35 @@ theorem evmH_keeps {I : ExecutionEnv} {st : H.State} {op : EvmOp} (vs : List H.V
     simp only [EvmOp.memFree, Bool.false_eq_true, ite_false] <;>
     repeat' first | contradiction | exact trivial | exact rfl | exact write_world .. | split
 
+/-- The result of an instruction keeps the account map `σ`. -/
+def KeepsAccounts (σ : AccountMap) : H.IRes → Prop
+  | .ok _ st => st.world.accounts = σ
+  | _ => True
+
+theorem KeepsWorld.accounts {w : World} {r : H.IRes} (h : KeepsWorld w r) : KeepsAccounts w.accounts r := by
+  cases r with
+  | ok _ st => exact congrArg World.accounts h
+  | _ => trivial
+
+/-- A log entry leaves the account map. -/
+theorem emit_accounts {ts : Array UInt256} {bs : ByteArray} {I : ExecutionEnv} {w w' : World} {a : Unit}
+    (h : (Fe.EVM.emit ts bs).exec I w = some (.ok (a, w'))) : w'.accounts = w.accounts := by
+  simp only [Fe.EVM.emit, Fe.M.exec_bind, Fe.M.exec_read] at h
+  split at h
+  · simp only [Fe.M.exec_modify, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
+    rw [← h.2]
+  · simp at h
+
+/-- A log writes only the world's logs. -/
+theorem evmH_log {I : ExecutionEnv} {st : H.State} {n : Nat} (vs : List H.Val) :
+    KeepsAccounts st.world.accounts (H.evmH I st (.log n) vs) := by
+  unfold H.evmH
+  simp only [EvmOp.memFree, Bool.false_eq_true, ite_false]
+  repeat' first | contradiction | exact trivial | split
+  all_goals
+    unfold H.liftFe
+    split <;> first | exact trivial | exact emit_accounts ‹_›
+
 /-- An instruction other than an EVM operation keeps the world. -/
 theorem stepInst_keeps (c : H.Ctx) (I : ExecutionEnv) (env : HEnv) (st : H.State) {i : HInst}
     (hne : ∀ op args, i ≠ .base (.evm op args)) : KeepsWorld st.world (H.stepInst c I env st i) := by
@@ -525,6 +554,39 @@ theorem hstep_mem_ok {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {σ σ' : H.Sta
     exact ⟨(congrArg H.State.world h1.2 :), h2⟩
   · cases he
   · cases he
+
+/-- `H.stepInst` leaves an allocation to `HStep`: it is stuck there. -/
+theorem stepInst_alloc {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {σ : H.State} {i : HInst}
+    (ha : StoDead.allocInst i = true) : ∃ m, H.stepInst c I env σ i = .stuck m := by
+  cases i with
+  | base i =>
+    cases i <;> simp only [StoDead.allocInst] at ha
+    all_goals first
+      | exact absurd ha Bool.false_ne_true
+      | exact ⟨"an allocation or call outside the relation", by unfold H.stepInst; rfl⟩
+  | _ => simp [StoDead.allocInst] at ha
+
+/-- An allocation steps on a state with another world as on the state: it reads no world. -/
+theorem hstep_alloc_ww {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {σ : H.State} {s : HStmt}
+    {R : SRes H.Val H.State H.Outcome} (ha : StoDead.allocInst s.inst = true) (h : HStep c I env σ s R) (w : World) :
+    HStep c I env { σ with world := w } s (wR w R) := by
+  cases h with
+  | ok h => obtain ⟨m, hm⟩ := stepInst_alloc (c := c) (I := I) (env := env) (σ := σ) ha; rw [hm] at h; cases h
+  | exit h => obtain ⟨m, hm⟩ := stepInst_alloc (c := c) (I := I) (env := env) (σ := σ) ha; rw [hm] at h; cases h
+  | ub h => obtain ⟨m, hm⟩ := stepInst_alloc (c := c) (I := I) (env := env) (σ := σ) ha; rw [hm] at h; cases h
+  | alloca hs hn hadr hf => exact .alloca hs hn hadr hf
+  | objAlloc hs => rw [hs] at ha; cases ha
+  | malloc hs hv hsc hbud hadr hf => exact .malloc hs hv hsc hbud hadr hf
+  | exhausted hs hv hsc hbud => exact .exhausted hs hv hsc hbud
+
+/-- An allocation keeps the world. -/
+theorem hstep_alloc_world {c : H.Ctx} {I : ExecutionEnv} {env : HEnv} {σ σ' : H.State} {s : HStmt} {vs : List H.Val}
+    (ha : StoDead.allocInst s.inst = true) (h : HStep c I env σ s (.ok vs σ')) : σ'.world = σ.world := by
+  cases h with
+  | ok h => obtain ⟨m, hm⟩ := stepInst_alloc (c := c) (I := I) (env := env) (σ := σ) ha; rw [hm] at h; cases h
+  | alloca => rfl
+  | objAlloc hs => rw [hs] at ha; cases ha
+  | malloc => rfl
 
 theorem uword_congr {σ σ' : H.State} (h : σ'.addrOf = σ.addrOf) : σ'.uword = σ.uword := by
   funext v

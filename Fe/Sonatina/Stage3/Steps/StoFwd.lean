@@ -14,8 +14,8 @@ claimed at its entry (`Entry`: none for E2 alone), and
   its value passes `sv` (`svOf`: with facts from stores, a value of the integer class, else none), makes one;
 * a load of a slot with no fact of its kind makes one, its own result (`i256`);
 * a statement that writes no storage and runs no code (`quiet`: the pure instructions, memory accesses and allocations, the EVM
-  reads) keeps them; every other statement (a call, a creation, `selfdestruct`, `gas`, a log, any instruction not listed) kills
-  every fact.
+  reads, a log, which writes only the world's logs) keeps them; every other statement (a call, a creation, `selfdestruct`, `gas`,
+  any instruction not listed) kills every fact.
 
 The claims at a block's entry are checked, not trusted (`hintOk`, by `EntryHint.hintOk`): the entry block claims none; each
 claim's slot and value are in scope at the block's entry and no phi of it (`SFact.entryOk`); and each claim is a fact at the end
@@ -34,7 +34,8 @@ pointer, a memory load of a pointer's bytes keep it one), which the store writes
 integer.  So a store makes a fact only of a value of the **integer class**: an `i256` immediate, or a variable of `classOf`, each
 the one result, at `i256`, of a statement whose rule gives no pointer (`intInst`: arithmetic and comparisons, a `select` or a
 pointer-keeping `add`/`sub`/`and`/`or`/`xor` or cast of class operands, `zext`/`sext`/`trunc`, the EVM reads and storage loads,
-hashes, ...), never a parameter, a phi, a call's result or a memory load.  `intClass` finds the class (untrusted); `intOk`
+hashes, ...), or a cast of a variable declared at a narrower integer type (`narrowCast`: strict SSA typing makes its value an
+integer), never a parameter, a phi, a call's result or a memory load.  `intClass` finds the class (untrusted); `intOk`
 checks it, as part of `hintOk`.
 
 A store's value may itself be a forwarded load (`sstore b y` after `y = sload a` forwarded to `o`): its fact names `y`, which the
@@ -71,11 +72,11 @@ def wordOp (decls : List (Nat × Ty)) : Operand → Bool
   | .var x => decls.lookup x == some (.int 256)
   | .imm w n => w == 256 && decide (n < 2 ^ 256)
 
-/-- Instructions that write no storage and run no code. -/
+/-- Instructions that write no storage and run no code: a log writes only the world's logs. -/
 def quiet : HInst → Bool
   | .base (.evm op _) =>
     AdceH.evmReadOp op || op == .mload || op == .mstore || op == .mstore8 || op == .keccak256 || op == .mcopy ||
-      op == .calldataCopy || op == .codeCopy || op == .returnDataCopy
+      op == .calldataCopy || op == .codeCopy || op == .returnDataCopy || (op matches .log _)
   | .base (.mload ..) | .base (.mstore ..) | .base (.memzero ..) | .base (.alloca _) | .base (.malloc _) => true
   | i => MemAvail.writeFree i
 
@@ -153,19 +154,30 @@ def intInst (C : Nat → Bool) : HInst → Bool
   | .gep _ b _ | .objProj _ b _ | .objIndex _ b _ | .enumProj _ b .. | .enumAssertVariantRef _ b _ => intOp C b
   | _ => false
 
+/-- A cast of a variable declared at an integer type other than `i256`: the variable's value fits its type, and `Val.fitsIn`
+    admits a pointer only at `i256`, so the value is an integer, which no cast makes a pointer of. -/
+def narrowCast (decls : List (Nat × Ty)) : HInst → Bool
+  | .base (.cast _ (.var a) _) => match decls.lookup a with
+    | some (.int w) => w != 256
+    | _ => false
+  | _ => false
+
 /-- The class `C` is closed: no parameter or phi of `f` is in it, and a statement with a result in it has that one result, at
-    `i256`, and an instruction of `intInst C`. -/
+    `i256`, and an instruction of `intInst C` or a `narrowCast`. -/
 def intOk (C : Nat → Bool) (f : HFunc) : Bool :=
   f.params.all (fun p => !C p.1) && f.blocks.all fun b => b.phis.all (fun φ => !C φ.dst) &&
     b.body.all fun s => s.dsts.all (fun d => !C d.1) ||
-      (s.dsts.length == 1 && s.dsts.all (·.2 == .int 256) && intInst C s.inst)
+      (s.dsts.length == 1 && s.dsts.all (·.2 == .int 256) && (intInst C s.inst || narrowCast f.decls s.inst))
 
-/-- One pass over the statements: those whose one `i256` result `intInst` of the class so far admits join it; with whether one
-    did.  A `Steps.NatMap`, which the kernel reduces (the checks run there, `decide +kernel`). -/
+/-- One pass over the statements: those whose one `i256` result `intInst` of the class so far, or `narrowCast`, admits join it;
+    with whether one did.  A `Steps.NatMap`, which the kernel reduces (the checks run there, `decide +kernel`). -/
 def classStep (f : HFunc) (C : Steps.NatMap Unit) : Steps.NatMap Unit × Bool :=
   f.blocks.foldl (fun acc b => b.body.foldl (fun acc s => match s.dsts with
     | [(x, .int 256)] =>
-      if (acc.1.find? x).isNone && intInst (fun y => (acc.1.find? y).isSome) s.inst then (acc.1.insert x (), true) else acc
+      if (acc.1.find? x).isNone &&
+          (intInst (fun y => (acc.1.find? y).isSome) s.inst || narrowCast f.decls s.inst) then
+        (acc.1.insert x (), true)
+      else acc
     | _ => acc) acc) (C, false)
 
 /-- Passes until the class stops growing (at most `n`). -/
@@ -184,14 +196,23 @@ def storeVal (C : Nat → Bool) : Operand → Bool
   | .var x => C x
   | .imm w n => w == 256 && decide (n < 2 ^ 256)
 
-/-- The class of the values stores make facts of: `intClass` with facts from stores, else none. -/
-def classOf (stores : Bool) (f : HFunc) : Nat → Bool :=
-  if stores then fun x => ((intClass f).find? x).isSome else fun _ => false
+/-- The class of the values stores make facts of, from the integer class `K` of the function: `K` with facts from stores,
+    else none. -/
+def classIn (stores : Bool) (K : Steps.NatMap Unit) : Nat → Bool :=
+  if stores then fun x => (K.find? x).isSome else fun _ => false
 
-/-- The values a store makes a fact of: with facts from stores, those of `classOf` (`storeVal`), else none. -/
-def svOf (stores : Bool) (f : HFunc) : Operand → Bool :=
-  let C := classOf stores f
+/-- The values a store makes a fact of, from the integer class `K`: with facts from stores, those of `classIn` (`storeVal`),
+    else none. -/
+def svIn (stores : Bool) (K : Steps.NatMap Unit) : Operand → Bool :=
+  let C := classIn stores K
   fun v => stores && storeVal C v
+
+/-- `classIn` of the function's integer class.  The checks compute `intClass f` once and pass it to `classIn` and `svIn`: a
+    closure built from `intClass f` would compute the class again at each query. -/
+def classOf (stores : Bool) (f : HFunc) : Nat → Bool := classIn stores (intClass f)
+
+/-- `svIn` of the function's integer class. -/
+def svOf (stores : Bool) (f : HFunc) : Operand → Bool := svIn stores (intClass f)
 
 /-! ## The facts at the entry of a block -/
 
@@ -210,17 +231,20 @@ abbrev Entry := EntryHint.Entry SFact
 /-- The class of stored values is closed (`intOk`), and the claims are inductive (`EntryHint.hintOk`): none at the entry block,
     each in scope at its block, and each a fact at the end of every reachable predecessor, back edges included. -/
 def hintOk (stores : Bool) (f : HFunc) (R : Entry) : Bool :=
-  intOk (classOf stores f) f && EntryHint.hintOk (tr (svOf stores f) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R
+  let K := intClass f
+  intOk (classIn stores K) f && EntryHint.hintOk (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R
 
 /-- The checker's claims (untrusted: `hintOk` checks them). -/
 def stoHint (stores : Bool) (f : HFunc) : Entry :=
-  EntryHint.hint (tr (svOf stores f) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f
+  let K := intClass f
+  EntryHint.hint (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f
 
 /-- The forwardable loads of `f` that `f'` lacks, each block from the facts `R` claims at its entry, with whether a store made
     the fact. -/
 def fwdListB (stores : Bool) (f f' : HFunc) (R : Entry) : List (Nat × Operand × Bool) :=
   let ids := f'.ids
-  let sv := svOf stores f
+  let K := intClass f
+  let sv := svIn stores K
   f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !ids.contains y) (EntryHint.get R b.id) b.body
 
 /-- The value an operand resolves to through the aliases `L`, following at most `n` of them. -/
