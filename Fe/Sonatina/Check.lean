@@ -885,6 +885,36 @@ def defined (f : Func) (hints : List BlockHint) (sp : FuncSpill) (b : Block)
       (sp.spillIn succ).all fun va => sb.phis.any (·.dst == va.1) || defs.contains va.1
     | none => false
 
+/-- `definedAfter` tracking defined ids in a `NatMap Unit`. -/
+def readsM (defs : Steps.NatMap Unit) (ops : List Operand) : Bool :=
+  ops.all fun o => o.var?.all fun id => (defs.find? id).isSome
+
+def definedAfterM (defs : Steps.NatMap Unit) : List Stmt → Option (Steps.NatMap Unit)
+  | [] => some defs
+  | s :: rest =>
+    if readsM defs s.inst.operands && s.dsts.all fun d => (defs.find? d.1).isNone then
+      definedAfterM (s.dsts.foldl (fun m d => m.insert d.1 ()) defs) rest
+    else none
+
+/-- `defined` backed by a `NatMap Unit` set of defined ids. -/
+def definedM (f : Func) (hints : List BlockHint) (sp : FuncSpill) (b : Block)
+    (entry : List Nat) : Bool :=
+  let init := (entry ++ b.phis.map (·.dst) ++ (sp.spillIn b.id).map (·.1)).foldl (fun m x => m.insert x ()) .empty
+  match definedAfterM init b.body with
+  | none => false
+  | some defs =>
+    readsM defs b.term.operands &&
+    b.term.succs.all fun succ => match f.block? succ with
+    | some sb =>
+      sb.phis.all (fun phi => match phi.incoming.find? (·.2 == b.id) with
+      | none => false
+      | some (o, _) => readsM defs [o]) &&
+      (hints.find? (·.block == succ)).all (fun h => h.entryStack.all fun
+        | .value id => (defs.find? id).isSome || sb.phis.any (·.dst == id)
+        | _ => true) &&
+      (sp.spillIn succ).all fun va => sb.phis.any (·.dst == va.1) || (defs.find? va.1).isSome
+    | none => false
+
 /-- The successor a terminator goes to whatever the values, if any. -/
 def _root_.Fe.Sonatina.Term.only : Term → Option Nat
   | .jump d | .brTable _ (some d) [] => some d
@@ -950,6 +980,24 @@ def _root_.Fe.Sonatina.Func.fresh (f : Func) : Nat := f.defs.foldl max 0 + 1
 def placeIn (low : Lowering) (func : String) (b : Nat) : Option Nat :=
   Hints.place low 16 (.block func b)
 
+/-- Precomputed block-offset map for function `func`. -/
+def placeMapOf (low : Lowering) (func : String) : Steps.NatMap Nat :=
+  match low.funcs.find? (nameEq ·.name func) with
+  | none => .empty
+  | some fh => Steps.NatMap.ofList (fh.blocks.filterMap fun hb => (placeIn low func hb.block).map (hb.block, ·))
+
+/-- Cached `callees` lookup table for a section (`returns` computed once per function). -/
+def retTable (low : Lowering) : List (String × Bool) :=
+  low.machine.funcs.map fun f => (f.name, returns f)
+
+def calleesWith (rets : List (String × Bool)) (low : Lowering) (entry : String) (g : String) : Option Callee := do
+  if g == entry then none
+  let _ ← low.funcs.find? (nameEq ·.name g)
+  let f ← low.machine.funcN g
+  let eb ← f.blocks.head?
+  let r := ((rets.find? (fun p => nameEq p.1 g)).map (·.2)).getD (returns f)
+  return ⟨← placeIn low g eb.id, f.params.length, f.rets.length, r⟩
+
 /-- The functions of the section that blocks may call: every one but the section's entry. -/
 def callees (low : Lowering) (entry : String) (g : String) : Option Callee := do
   if g == entry then none
@@ -958,11 +1006,15 @@ def callees (low : Lowering) (entry : String) (g : String) : Option Callee := do
   let eb ← f.blocks.head?
   return ⟨← placeIn low g eb.id, f.params.length, f.rets.length, returns f⟩
 
-/-- The frame of function `f` of the section. -/
-def frameOf (low : Lowering) (entry : String) (f : Func) : Frame :=
+/-- The frame of function `f` of the section, using a precomputed callee lookup. -/
+def frameOfWith (cal : String → Option Callee) (f : Func) : Frame :=
   let R := returningSet f
   let rets := (f.blocks.head?.map fun b => (R.find? b.id).isSome).getD false
-  ⟨f.fresh, rets, fun b => rets && (R.find? b).isSome, callees low entry⟩
+  ⟨f.fresh, rets, fun b => rets && (R.find? b).isSome, cal⟩
+
+/-- The frame of function `f` of the section. -/
+def frameOf (low : Lowering) (entry : String) (f : Func) : Frame :=
+  frameOfWith (callees low entry) f
 
 /-- Block `b` of function `f` matches its bytes, from its offset and planned entry stack, the
     section entry's block's events led by the free pointer's store. -/
@@ -982,7 +1034,7 @@ def checkBlock (code : CodeSection) (tree : PcTree (Operation × Option Nat × N
   if isRoot && b.id == entryBlock.id then
     unless stack.isEmpty do throw "the entry block's entry stack is not empty"
   let entryValues := h.entryStack.filterMap fun | .value id => some id | _ => none
-  unless defined f hint.blocks sp b entryValues do
+  unless definedM f hint.blocks sp b entryValues do
     throw s!"block{b.id} reads a value not defined before"
   -- A successor whose code starts where `b`'s does may be reached in no step: it is lower.
   unless b.term.only.all fun s => place s != some pc || rank s < rank b.id do
@@ -1046,14 +1098,15 @@ def funcSpill (plan : SpillPlan) (G : Guard) (name : String) (f : Func) (eb : Bl
 /-- Function `hint` of the section is as `funcChecks` says and matches its bytes, block by
     block. -/
 def checkFunc (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat)) (low : Lowering) (plan : SpillPlan) (G : Guard)
-    (entry : String) (hint : FuncHint) : Except String Unit := do
+    (entry : String) (hint : FuncHint) (rets : List (String × Bool) := retTable low) : Except String Unit := do
   let some f := low.machine.funcN hint.name | throw s!"no machine IR of {hint.name}"
   let some entryBlock := f.blocks.head? | throw s!"{hint.name} has no entry block"
   let sp := funcSpill plan G hint.name f entryBlock
   (funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD []) sp.live).forM
     fun (ok, msg) => unless ok do throw msg
-  let place := placeIn low hint.name
-  f.blocks.forM (checkBlock code tree low hint f (frameOf low entry f) sp (hint.name == entry)
+  let pm := placeMapOf low hint.name
+  let place := fun b => pm.find? b
+  f.blocks.forM (checkBlock code tree low hint f (frameOfWith (calleesWith rets low entry) f) sp (hint.name == entry)
     entryBlock place (zeroRank f place f.blocks.length))
 
 /-- Every function of the section matches its bytes, the section's entry among them: its
@@ -1066,7 +1119,8 @@ def checkSection (code : CodeSection) (entry : String) (plan : SpillPlan) :
   unless low.funcs.any (·.name == entry) do throw "no hint of the entry function"
   let low := { low with machine := low.machine.instrument plan }
   let tree := codeTree code.bytecode
-  low.funcs.forM (checkFunc code tree low plan (plan.guard low.machine) entry)
+  let rets := retTable low
+  low.funcs.forM fun h => checkFunc code tree low plan (plan.guard low.machine) entry h rets
 
 /-- The entry function of each section of the sidecar's object. -/
 def entries (s : Sidecar) : List (String × String) :=

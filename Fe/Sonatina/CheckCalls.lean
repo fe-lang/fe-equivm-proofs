@@ -1673,7 +1673,7 @@ theorem func_facts {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G :
     fun b hb hx s hs => ?_, fun b hb vs ht => ?_, fun b hx => ?_, fun b hb vs ht => ?_,
     fun b hb h hh id hid => ?_, hpb, (nodup_iff _).mp hnd |>.of_append_left |> fun h => by
       simpa using h, fun hr => ?_, by simpa using hentry, by simpa using hephi⟩
-  · simp only [frameOf, Bool.and_eq_false_iff] at hx ⊢
+  · simp only [frameOf, frameOfWith, Bool.and_eq_false_iff] at hx ⊢
     rcases hx with hx | hx
     · exact .inl hx
     · right
@@ -1686,13 +1686,13 @@ theorem func_facts {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G :
     have hr := exitOf_ret_term hex
     simp only [Ctx.ofBlock] at hr
     have := List.all_eq_true.mp hclosed b hb
-    simp only [frameOf, Bool.and_eq_true] at hr ⊢
+    simp only [frameOf, frameOfWith, Bool.and_eq_true] at hr ⊢
     refine ⟨hr, ?_⟩
     simp only [ht, Bool.or_eq_true] at this
     rcases this with h | h
     · exact h
     · simp at h
-  · simp only [frameOf, Bool.and_eq_true] at hx ⊢
+  · simp only [frameOf, frameOfWith, Bool.and_eq_true] at hx ⊢
     exact hx.1
   · have := List.all_eq_true.mp hretn b hb
     rw [ht] at this
@@ -1877,7 +1877,7 @@ theorem func_run {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G : G
       | some hbE => rw [hfe] at hent; exact ⟨hbE, rfl, Option.some.inj hent⟩
     have hbid : hbE.block = eb'.id := by simpa using List.find?_some hfind
     have hexE : (frameOf low entry f').exact eb'.id = returns f' := by
-      simp only [frameOf, returns, he', Option.map_some, Option.getD_some, Bool.and_self]
+      simp only [frameOf, frameOfWith, returns, he', Option.map_some, Option.getD_some, Bool.and_self]
     -- The callee's words on its entry stack.
     have hvals : List.Forall₂ (SlotWord env0 ret') (f'.params.map (.value ·.1)) ws :=
       forall₂_slots hfa

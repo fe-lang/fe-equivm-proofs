@@ -149,26 +149,40 @@ def walkBlock (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)
       else acc
 
 /-- Values a block reads before it defines them, and those it defines, its phis among them. -/
-def blockUses (b : Block) : List Nat × List Nat :=
-  let (u, d) := b.body.foldl (init := (([] : List Nat), b.phis.map (·.dst))) fun (u, d) s =>
-    (u ++ (s.inst.operands.filterMap Operand.var?).filter (!d.contains ·), d ++ s.dsts.map (·.1))
-  (u ++ (b.term.operands.filterMap Operand.var?).filter (!d.contains ·), d)
+def blockUses (b : Block) : List Nat × Steps.NatMap Unit :=
+  let initD := b.phis.foldl (fun m φ => m.insert φ.dst ()) .empty
+  let (u, d) := b.body.foldl (init := (([] : List Nat), initD)) fun (u, d) s =>
+    let u' := s.inst.operands.foldl (fun acc o => match o.var? with
+      | some v => if (d.find? v).isNone then v :: acc else acc
+      | none => acc) u
+    let d' := s.dsts.foldl (fun m x => m.insert x.1 ()) d
+    (u', d')
+  let u' := b.term.operands.foldl (fun acc o => match o.var? with
+    | some v => if (d.find? v).isNone then v :: acc else acc
+    | none => acc) u
+  (u', d)
 
 /-- The values live at the entry of each block of the machine IR, by rounds. -/
 def irLiveIn (f : Func) : List (Nat × List Nat) :=
-  let step := fun (L : List (Nat × List Nat)) => f.blocks.map fun b =>
-    let (uses, defs) := blockUses b
-    let out := b.term.succs.flatMap fun s => match f.block? s with
-      | some sb => ((L.lookup s).getD []).filter (fun v => !(sb.phis.any (·.dst == v))) ++
-          sb.phis.filterMap fun phi => (phi.incoming.find? (·.2 == b.id)).bind (·.1.var?)
-      | none => []
-    (b.id, normSet (uses ++ out.filter (!defs.contains ·)))
-  go step (f.blocks.length + 1) (f.blocks.map (·.id, []))
+  let bmap : Steps.NatMap Block := .ofList (f.blocks.map fun b => (b.id, b))
+  let info := f.blocks.map fun b => (b, blockUses b)
+  let keys := f.blocks.map (·.id)
+  let step := fun (L : Steps.NatMap (List Nat)) =>
+    info.foldl (fun (acc : Steps.NatMap (List Nat) × Bool) (b, (uses, defs)) =>
+      let out := b.term.succs.flatMap fun s => match bmap.find? s with
+        | some sb => ((L.find? s).getD []).filter (fun v => !(sb.phis.any (·.dst == v))) ++
+            sb.phis.filterMap fun phi => (phi.incoming.find? (·.2 == b.id)).bind (·.1.var?)
+        | none => []
+      let nxt := normSet (uses ++ out.filter fun v => (defs.find? v).isNone)
+      let chg := acc.2 || (nxt != (L.find? b.id).getD [])
+      (acc.1.insert b.id nxt, chg)) (.empty, false)
+  let finalM := go step (f.blocks.length + 1) .empty
+  keys.map fun k => (k, (finalM.find? k).getD [])
 where
-  go (step : List (Nat × List Nat) → List (Nat × List Nat)) :
-      Nat → List (Nat × List Nat) → List (Nat × List Nat)
+  go (step : Steps.NatMap (List Nat) → Steps.NatMap (List Nat) × Bool) :
+      Nat → Steps.NatMap (List Nat) → Steps.NatMap (List Nat)
     | 0, L => L
-    | n + 1, L => let L' := step L; if L' == L then L else go step n L'
+    | n + 1, L => let (L', chg) := step L; if !chg then L else go step n L'
 
 /-- The reloads the bytes make in function `hint` of the section, found by walking each block
     of its instrumented machine IR: each value and point. -/
@@ -177,7 +191,8 @@ def walkFunc (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat
   let some f := low.machine.func? hint.name | return []
   let fi := f.instrument words
   let fr := frameOf low entry fi
-  let place := placeIn low hint.name
+  let pm := placeMapOf low hint.name
+  let place := fun b => pm.find? b
   let live := irLiveIn fi
   let isRoot := hint.name == entry
   let entryId := (fi.blocks.head?.map (·.id)).getD 0

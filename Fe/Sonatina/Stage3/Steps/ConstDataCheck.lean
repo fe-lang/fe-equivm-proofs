@@ -363,9 +363,12 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     rw [List.nil_append, hident] at h1
     refine h1.nodup_iff.mpr ?_
     simpa [skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using hPre_ids hPf
+  have hwalk0 : walkBlocks (fxOf cx f) (fun b => (Steps.domTree f.skel).idom.find? b) { org := org0Of f } []
+      (byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks)) = .ok (st, E') := by
+    rwa [← walkBlocksM_eq (fxOf cx f)]
   obtain ⟨hgS, hext0, hES, -, -, hpairs⟩ := walkBlocks_spec (idom := fun b => (Steps.domTree f.skel).idom.find? b) (fx := fxOf cx f)
     (fun x => HFunc.not_in_idSet f x) _ _ _ []
-    _ hw (good_init hcd') (fun k l hk => by simp [List.lookup] at hk) hdst
+    _ hwalk0 (good_init hcd') (fun k l hk => by simp [List.lookup] at hk) hdst
     (fun pr hpr φ hφ => by
       have hpr' : pr ∈ f.blocks.zip f'.blocks := by
         rcases (byDepth_mem _ _ _ pr).mp hpr with h0 | h0

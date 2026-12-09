@@ -429,6 +429,90 @@ def usesOf (f : HFunc) (x : Nat) : Nat :=
       (b.body.map fun s => (s.inst.ops.filter (· == .var x)).length).sum +
       (b.term.ops.filter (· == .var x)).length) 0
 
+/-- Single-pass use-count map for all variables in `f`. -/
+def addUseOp (m : Steps.NatMap Nat) : Operand → Steps.NatMap Nat
+  | .var x => m.insert x ((m.find? x).getD 0 + 1)
+  | .imm .. => m
+
+def usesMap (f : HFunc) : Steps.NatMap Nat :=
+  f.blocks.foldl (fun m b =>
+    let m := b.phis.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m
+    let m := b.body.foldl (fun m s => s.inst.ops.foldl addUseOp m) m
+    b.term.ops.foldl addUseOp m) .empty
+
+private theorem foldl_addUseOp (l : List Operand) (m : Steps.NatMap Nat) (x : Nat) :
+    ((l.foldl addUseOp m).find? x).getD 0 = (m.find? x).getD 0 + (l.filter (· == .var x)).length := by
+  induction l generalizing m with
+  | nil => simp
+  | cons o rest ih =>
+    simp only [List.foldl_cons, List.filter_cons]
+    cases o with
+    | imm w n => simp [addUseOp, ih]
+    | var y =>
+      rw [ih]
+      simp only [addUseOp, Steps.NatMap.find?_insert]
+      by_cases h : x = y
+      · subst h; simp; omega
+      · have h1 : (x == y) = false := beq_false_of_ne h
+        have h2 : (y == x) = false := beq_false_of_ne (Ne.symm h)
+        simp [h1, h2]
+
+private theorem foldl_addUseOp_inc (l : List (Operand × Nat)) (m : Steps.NatMap Nat) (x : Nat) :
+    ((l.foldl (fun m q => addUseOp m q.1) m).find? x).getD 0 =
+      (m.find? x).getD 0 + (l.filter fun q => q.1 == .var x).length := by
+  induction l generalizing m with
+  | nil => simp
+  | cons q rest ih =>
+    simp only [List.foldl_cons, List.filter_cons]
+    cases hq : q.1 with
+    | imm w n => simp [addUseOp, ih]
+    | var y =>
+      rw [ih]
+      simp only [addUseOp, Steps.NatMap.find?_insert]
+      by_cases h : x = y
+      · subst h; simp; omega
+      · have h1 : (x == y) = false := beq_false_of_ne h
+        have h2 : (y == x) = false := beq_false_of_ne (Ne.symm h)
+        simp [h1, h2]
+
+private theorem foldl_phis_uses (ps : List Phi) (m : Steps.NatMap Nat) (x : Nat) :
+    ((ps.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m).find? x).getD 0 =
+      (m.find? x).getD 0 + (ps.map fun φ => (φ.incoming.filter fun q => q.1 == .var x).length).sum := by
+  induction ps generalizing m with
+  | nil => simp
+  | cons φ rest ih =>
+    simp only [List.foldl_cons, List.map_cons, List.sum_cons]
+    rw [ih, foldl_addUseOp_inc]; omega
+
+private theorem foldl_body_uses (bs : List HStmt) (m : Steps.NatMap Nat) (x : Nat) :
+    ((bs.foldl (fun m s => s.inst.ops.foldl addUseOp m) m).find? x).getD 0 =
+      (m.find? x).getD 0 + (bs.map fun s => (s.inst.ops.filter (· == .var x)).length).sum := by
+  induction bs generalizing m with
+  | nil => simp
+  | cons s rest ih =>
+    simp only [List.foldl_cons, List.map_cons, List.sum_cons]
+    rw [ih, foldl_addUseOp]; omega
+
+theorem usesMap_getD (f : HFunc) (x : Nat) : ((usesMap f).find? x).getD 0 = usesOf f x := by
+  unfold usesMap usesOf
+  suffices h : ∀ (bs : List HBlock) (m : Steps.NatMap Nat),
+      ((bs.foldl (fun m b =>
+        let m := b.phis.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m
+        let m := b.body.foldl (fun m s => s.inst.ops.foldl addUseOp m) m
+        b.term.ops.foldl addUseOp m) m).find? x).getD 0 =
+      bs.foldl (fun n b =>
+        n + (b.phis.map fun φ => (φ.incoming.filter fun q => q.1 == .var x).length).sum +
+          (b.body.map fun s => (s.inst.ops.filter (· == .var x)).length).sum +
+          (b.term.ops.filter (· == .var x)).length) ((m.find? x).getD 0) by
+    simpa [Steps.NatMap.find?_empty] using h f.blocks .empty
+  intro bs
+  induction bs with
+  | nil => intro m; rfl
+  | cons b rest ih =>
+    intro m
+    simp only [List.foldl_cons]
+    rw [ih, foldl_addUseOp, foldl_body_uses, foldl_phis_uses]
+
 /-- The window of a scalar `const.load` (`S3`): `alloca i256; evm_code_copy p a 32; mload p iN`, `a` the address of the reference. -/
 def stepLoadScalar (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
     Except String (St × List HStmt) := do
@@ -990,6 +1074,53 @@ def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBl
         if bo.isEmpty then walkBlocks fx idom st1 ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) rest
         else throw s!"block{b.id}: the output has statements no window explains"
 
+/-- `fzOf` using precomputed `f.ids` and a `NatMap` set for `blockDefs`. -/
+def fzOfWith (refParams fids : List Nat) (b : HBlock) : List Nat :=
+  let defs := natSet (blockDefs b)
+  refParams ++ fids.filter fun y => (defs.find? y).isNone
+
+theorem fzOfWith_eq (fx : Fx) (b : HBlock) : fzOfWith fx.refParams fx.f.ids b = fzOf fx b := by
+  simp only [fzOfWith, fzOf, natSet_find?_isNone]
+
+/-- `startOf` given precomputed `fz` for `b`. -/
+def startOfWith (st : St) (idom : Nat → Option Nat) (E : Ends) (b : HBlock) (fz : List Nat) :
+    Except String (List (Nat × Lin) × List Nat) :=
+  match idom b.id with
+  | none => pure ([], [])
+  | some p =>
+    match E.lookup p with
+    | some e => pure (stableLin fz e.lin, e.loc.filter (locKeyOk fz st))
+    | none => throw s!"block{b.id}: walked before its dominator"
+
+/-- `walkBlocks` computing `fzOf` once per block from precomputed `fids`. -/
+def walkBlocksM (fx : Fx) (fids : List Nat) (idom : Nat → Option Nat) : St → Ends → List (HBlock × HBlock) → Except String (St × Ends)
+  | st, E, [] => pure (st, E)
+  | st, E, (b, b') :: rest =>
+    let fz := fzOfWith fx.refParams fids b
+    match startOfWith st idom E b fz with
+    | .error e => .error e
+    | .ok (l₀, loc₀) =>
+      match walkBody fx { st with lin := l₀, loc := loc₀, fz := b.phis.map (·.dst) ++ fz, ints := [] } b.body b'.body with
+      | .error e => .error e
+      | .ok (st1, bo) =>
+        if bo.isEmpty then walkBlocksM fx fids idom st1 ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) rest
+        else throw s!"block{b.id}: the output has statements no window explains"
+
+theorem walkBlocksM_eq (fx : Fx) (idom : Nat → Option Nat) :
+    ∀ st E bs, walkBlocksM fx fx.f.ids idom st E bs = walkBlocks fx idom st E bs
+  | _, _, [] => rfl
+  | st, E, (b, b') :: rest => by
+    simp only [walkBlocksM, walkBlocks, fzOfWith_eq, startOfWith, startOf, fzStart]
+    cases startOf fx st idom E b with
+    | error _ => rfl
+    | ok p =>
+      cases walkBody fx { st with lin := p.1, loc := p.2, fz := fzStart fx b, ints := [] } b.body b'.body with
+      | error _ => rfl
+      | ok q =>
+        by_cases h : q.2.isEmpty
+        · simp [h, walkBlocksM_eq]
+        · simp [h]
+
 /-- The block that ended with `eb` hands the block that started with `ed` every form and reference it starts with. -/
 def edgeOk (eb ed : End) : Bool :=
   ed.linIn.all (fun (k, l) => decide (eb.lin.lookup k = some l)) && ed.locIn.all eb.loc.contains
@@ -1082,10 +1213,11 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
   else if !f.params.all (refParamOk cx) then throw "a parameter that is a reference to a type that is no constant data"
   else if !((f.blocks.zip f'.blocks).all fun (b, b') => b.id == b'.id) then throw "block ids differ"
   else
-    let fx := fxOf cx f
+    let fids := f.ids
+    let fx := { cx, f, fresh := fun x => (natSet fids |>.find? x).isNone, decls := f.decls, refParams := (org0Of f).map (·.1) : Fx }
     let T := Steps.domTree f.skel
     let pairs := f.blocks.zip f'.blocks
-    match walkBlocks fx (fun b => T.idom.find? b) { org := org0Of f } []
+    match walkBlocksM fx fids (fun b => T.idom.find? b) { org := org0Of f } []
         (byDepth (domDepth T) [] pairs) with
     | .error e => .error e
     | .ok (st, E) =>
@@ -1102,7 +1234,8 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
           match (st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn)).find? (fun y => !dynIndexOk fx st y.1) with
           | some y => throw s!"v{y.1}, an index of a reference, is a value the pass removes"
           | none =>
-            match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
+            let um := usesMap f'
+            match st.scratch.find? (fun (x, n) => (um.find? x).getD 0 != n) with
             | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
             | none => pure ()
 
