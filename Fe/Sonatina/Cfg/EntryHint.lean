@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.RangeHint
+import Fe.Sonatina.Cfg.Scope
 
 /-!
 # Facts claimed at the entry of each block, for any family of facts
@@ -33,6 +34,59 @@ def hintOk (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f
   f.blocks.all fun blk =>
     ((f.blocks.head?.map (·.id)) != some blk.id || (get R blk.id).isEmpty) && (get R blk.id).all (ok blk) &&
     (predsOf f blk.id).all fun p => (reach.find? p.id).isNone || (get R blk.id).all (exitOf tr R p).contains
+
+/-- Forward-pass `hintOk` with precomputed reachability `reach` and `NatMap`-indexed claims:
+    computes `exitOf` once per reachable block and checks its successors, avoiding `f.dom`
+    recomputation and quadratic `predsOf` scans. -/
+def hintOkM (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc)
+    (reach : Steps.NatMap Unit) (R : Entry α) : Bool :=
+  let RM := Steps.NatMap.ofList R
+  let getM (b : Nat) : List α := (RM.find? b).getD []
+  let headId := f.blocks.head?.map (·.id)
+  let bset := natSet (f.blocks.map (·.id))
+  f.blocks.all (fun blk =>
+    (headId != some blk.id || (getM blk.id).isEmpty) && (getM blk.id).all (ok blk)) &&
+  f.blocks.all (fun p =>
+    (reach.find? p.id).isNone ||
+    let ex := p.body.foldl tr (getM p.id)
+    p.term.succs.all fun s => !inSet bset s || (getM s).all ex.contains)
+
+theorem hintOkM_eq (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (R : Entry α) :
+    hintOkM tr ok f f.dom.reach R = hintOk tr ok f R := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [hintOkM, hintOk, exitOf, get, Steps.NatMap.find?_ofList, natSet_find?_isSome,
+    Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+    RangeH.predsOf, List.mem_filter, List.contains_iff_mem, decide_eq_true_eq]
+  constructor
+  · rintro ⟨h1, h2⟩ blk hbm
+    have hb1 := h1 blk hbm
+    refine ⟨hb1, fun p ⟨hpm, hps⟩ => ?_⟩
+    rcases h2 p hpm with hnone | hsuccs
+    · exact Or.inl hnone
+    · right
+      rcases hsuccs blk.id hps with hnotin | hfacts
+      · exfalso
+        have hmem : blk.id ∈ f.blocks.map (·.id) := List.mem_map_of_mem hbm
+        have hc : (f.blocks.map (·.id)).contains blk.id = true := List.contains_iff_mem.mpr hmem
+        rw [hc] at hnotin; cases hnotin
+      · exact hfacts
+  · intro hall
+    refine ⟨fun blk hbm => (hall blk hbm).1, fun p hpm => ?_⟩
+    by_cases hnone : (f.dom.reach.find? p.id).isNone = true
+    · exact Or.inl hnone
+    · right
+      intro s hs
+      by_cases hmem : s ∈ f.blocks.map (·.id)
+      · right
+        obtain ⟨blk, hbm, hbid⟩ := List.mem_map.mp hmem
+        rw [← hbid] at hs ⊢
+        rcases (hall blk hbm).2 p ⟨hpm, hs⟩ with hn | hf
+        · exact absurd hn hnone
+        · exact hf
+      · left
+        cases hc : (f.blocks.map (·.id)).contains s with
+        | false => rfl
+        | true => exact absurd (List.contains_iff_mem.mp hc) hmem
 
 section
 

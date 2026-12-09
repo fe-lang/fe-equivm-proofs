@@ -37,7 +37,7 @@ abbrev Entry := EntryHint.Entry Fact
 /-- The claims are inductive (`EntryHint.hintOk`) using precomputed scope and `defMap`. -/
 def hintOkM (structs : List (String × List Ty)) (f : HFunc) (dm : Steps.NatMap (Nat × Nat × HStmt))
     (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
-  EntryHint.hintOk (trWith (accessM structs dm)) (Fact.entryOk D T) f R
+  EntryHint.hintOkM (trWith (accessM structs dm)) (Fact.entryOk D T) f T.reach R
 
 /-- The claims are inductive (`EntryHint.hintOk`): none at the entry block, each in scope at its block, and each a fact at the
     end of every reachable predecessor, back edges included. -/
@@ -48,7 +48,7 @@ def hintOk (structs : List (String × List Ty)) (f : HFunc) (R : Entry) : Bool :
 theorem hintOkM_eq (structs : List (String × List Ty)) (f : HFunc) (R : Entry) :
     hintOkM structs f f.defMap (Steps.defsOf f.skel) f.dom R =
       EntryHint.hintOk (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R := by
-  simp only [hintOkM, trWith_accessM_eq]
+  simp only [hintOkM, trWith_accessM_eq, EntryHint.hintOkM_eq]
 
 theorem hintOk_eq (structs : List (String × List Ty)) (f : HFunc) (R : Entry) :
     hintOk structs f R = EntryHint.hintOk (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R :=
