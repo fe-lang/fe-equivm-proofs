@@ -63,8 +63,9 @@ def projInst : HInst → Bool
 
 /-- The projections `f₂` adds: `p ↦ (p = const.proj …)` and `p ↦ (p = const.index …)`, `p` not in `f₁`. -/
 def projsOf (f₁ f₂ : HFunc) : List (Nat × HStmt) :=
+  let I₁ := idSet f₁
   f₂.blocks.flatMap fun b => b.body.filterMap fun s => match s.dsts with
-    | [(p, _)] => if projInst s.inst && !f₁.ids.contains p then some (p, s) else none
+    | [(p, _)] => if projInst s.inst && (I₁.find? p).isNone then some (p, s) else none
     | _ => none
 
 /-- A statement, after the projection of `P` it loads when `cRw` rewrites it. -/
@@ -111,8 +112,9 @@ def rwOk (DS : List (Nat × HStmt)) (D : Steps.NatMap Steps.Def) (Tr : Steps.Dom
 def rwsOk (Ld : List (Nat × HInst)) (g g' : HFunc) : Bool :=
   let DS := stmtsOf g'
   let D := Steps.defsOf g'.skel
+  let T := g'.dom
   g.blocks.all fun b => b.body.zipIdx.all fun (s, k) => match cRw Ld s with
-    | some s' => rwOk DS D g'.dom b.id k s s'
+    | some s' => rwOk DS D T b.id k s s'
     | none => true
 
 /-! ## AC-ETA: the makes of the fields of an aggregate -/
@@ -132,7 +134,9 @@ def etaOf (X : List (Nat × Nat × Nat)) (L : List (Nat × Operand)) (args : Lis
   | _ => none
 
 /-- The makes of `g` whose result `f₂` no longer has. -/
-def lostMakes (g f₂ : HFunc) : List (Nat × List AggArg) := (makesOf g).filter fun m => !f₂.ids.contains m.1
+def lostMakes (g f₂ : HFunc) : List (Nat × List AggArg) :=
+  let I₂ := idSet f₂
+  (makesOf g).filter fun m => (I₂.find? m.1).isNone
 
 /-- Rounds of the seeds, `resolve` (class A) and `etaOf` until the aliases stop changing. -/
 def inferAux (M : List (Nat × List AggArg)) (X : List (Nat × Nat × Nat)) (ls : List (Nat × Nat × Nat))
@@ -151,12 +155,12 @@ def aliases (g f₂ : HFunc) (S : List Sp) : List (Nat × Operand) :=
 /-- `v ↦ .var a` is an η entry the proof can use: `v = agg.make T args` is a statement of `g` at `(b, k)`, `T` a struct or an array
     type; the make has a field (its extract says `a` holds an aggregate); `a` is declared at `T` (so it holds as many fields as the
     make has) and is in scope at the make; each field `i` is `x_i = extract_value u_i i` (`X`), `u_i` the aggregate `a` or with the
-    alias `.var a`, in scope at the make. -/
-def etaOk (g : HFunc) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree) (X : List (Nat × Nat × Nat))
+    alias `.var a`, in scope at the make.  `Dc` is the declarations of `g`. -/
+def etaOk (g : HFunc) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree) (Dc : List (Nat × Ty)) (X : List (Nat × Nat × Nat))
     (L : List (Nat × Operand)) (v : Nat) (o : Operand) : Bool :=
   g.blocks.any fun b => b.body.zipIdx.any fun (s, k) => match s.dsts, s.inst, o with
     | [(v', _)], .aggMake ty args, .var a =>
-      v' == v && isAgg ty && !args.isEmpty && decide ((Cfg.declsOf g).lookup a = some ty) && useOk D Tr b.id k (.var a) &&
+      v' == v && isAgg ty && !args.isEmpty && decide (Dc.lookup a = some ty) && useOk D Tr b.id k (.var a) &&
         args.zipIdx.all fun (ag, i) => match ag with
           | .op (.var x) => (X.lookup x).any fun t => t.2 == i && srcOf L t.1 == some a && useOk D Tr b.id k (.var t.1)
           | _ => false
@@ -164,10 +168,12 @@ def etaOk (g : HFunc) (D : Steps.NatMap Steps.Def) (Tr : Steps.DomTree) (X : Lis
 
 /-- The entries of `L` other than the seeds are class A's (`AggAlias.entryOk`) or η's (`etaOk`). -/
 def entriesOk (g : HFunc) (D : Steps.NatMap Steps.Def) (S : List Sp) (L : List (Nat × Operand)) : Bool :=
+  let T := g.dom
+  let Dc := Cfg.declsOf g
   let M := makesOf g
   let X := extractsOf g
   (L.filter fun p => !S.any (·.p == p.1)).all fun p =>
-    AggAlias.entryOk g D g.dom M L p.1 p.2 || etaOk g D g.dom X L p.1 p.2
+    AggAlias.entryOk g D T M L p.1 p.2 || etaOk g D T Dc X L p.1 p.2
 
 /-! ## The check -/
 
@@ -182,7 +188,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f�
   let L := aliases g' f₂ S
   let D := Steps.defsOf g'.skel
   decide ((S.map (·.p)).Nodup) && AddFresh.addOkWithB combInst f₁ g && hPre g' && rwsOk Ld g g' &&
-    S.all (AggSplit.splitOk g' D g'.dom L) && AggSplit.coveredOk g' D S && entriesOk g' D S L &&
+    S.all (AggSplit.splitOk g' D g'.dom (makesOf g') L) && AggSplit.coveredOk g' D S && entriesOk g' D S L &&
     AdceH.checkFunc structs globals (mapFunc L g') f₂
 
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
@@ -198,7 +204,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ 
   else if !hPre g' then some "the input with the additions and the loads of projections fails hPre"
   else if !rwsOk Ld g g' then
     some "an extract the output loads is not the field of a constant load whose projection at its index the output loads"
-  else if !S.all (AggSplit.splitOk g' D g'.dom L) then
+  else if !S.all (AggSplit.splitOk g' D g'.dom (makesOf g') L) then
     some "an aggregate phi lost is not split into field phis over the makes of its incoming values"
   else if !AggSplit.coveredOk g' D S then some "the rebuilt make does not dominate a read of the phi it replaces"
   else if !entriesOk g' D S L then
@@ -893,7 +899,7 @@ def EtaEntry (g : HFunc) (L : List (Nat × Operand)) (v : Nat) (o : Operand) : P
       blkx.body[kx]? = some sx ∧ extractOf sx = some (x, u, i) ∧ srcOf L u = some a ∧ DomAt g.skel g.dom b k u
 
 theorem etaEntry_of_etaOk {g : HFunc} (hP : hPre g = true) {L : List (Nat × Operand)} {v : Nat} {o : Operand}
-    (h : etaOk g (Steps.defsOf g.skel) g.dom (extractsOf g) L v o = true) : EtaEntry g L v o := by
+    (h : etaOk g (Steps.defsOf g.skel) g.dom (Cfg.declsOf g) (extractsOf g) L v o = true) : EtaEntry g L v o := by
   obtain ⟨blk, hblk, hk⟩ := List.any_eq_true.mp h
   obtain ⟨⟨s, k⟩, hsk, hm⟩ := List.any_eq_true.mp hk
   have hs : blk.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
@@ -1057,7 +1063,7 @@ theorem aliases_seeds (g f₂ : HFunc) (S : List Sp) : ∃ rest, aliases g f₂ 
 
 /-- The pieces of a check give `Wf`. -/
 theorem wf_of_checks {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true)
-    (hS : S.all (AggSplit.splitOk g (Steps.defsOf g.skel) g.dom L) = true)
+    (hS : S.all (AggSplit.splitOk g (Steps.defsOf g.skel) g.dom (makesOf g) L) = true)
     (he : entriesOk g (Steps.defsOf g.skel) S L = true) (hL : ∃ rest, L = seedL S ++ rest) : Wf g L S := by
   refine ⟨fun sd hsd => AggSplit.splitOk_sem hP (List.all_eq_true.mp hS sd hsd), fun v o hl => ?_⟩
   by_cases hv : v ∈ S.map (·.p)
@@ -1271,8 +1277,9 @@ def whyBoth (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ 
   let w₁ := match AggAlias.whyFunc structs globals f₁ f₂ with
     | none => none
     | some w =>
+      let I₂ := idSet f₂
       if !(seedsOf f₁ f₂).isEmpty then whyFunc structs globals f₁ f₂
-      else if f₁.blocks.any fun b => b.phis.any fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty then
+      else if f₁.blocks.any fun b => b.phis.any fun φ => (I₂.find? φ.dst).isNone && isAgg φ.ty then
         some s!"{w}; an aggregate phi is lost, and the output has no make over field phis and not as many new phis as the fields of its incoming makes (the \
           pass's own output is not read when the next pass is unread, as with `zero.@layout_1` as a phi operand: H has no such operand)"
       else some w

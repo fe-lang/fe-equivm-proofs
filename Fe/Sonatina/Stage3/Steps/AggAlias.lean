@@ -51,8 +51,9 @@ def makesOf (f : HFunc) : List (Nat × List AggArg) :=
 
 /-- The extracts of `f₁` whose value `f₂` no longer defines: `(v, u, j)` for `v = extract_value u j`. -/
 def lost (f₁ f₂ : HFunc) : List (Nat × Nat × Nat) :=
+  let I₂ := idSet f₂
   f₁.blocks.flatMap fun b => b.body.filterMap fun s => match extractOf s with
-    | some (v, u, j) => if f₂.ids.contains v then none else some (v, u, j)
+    | some (v, u, j) => if (I₂.find? v).isSome then none else some (v, u, j)
     | none => none
 
 /-- The make an extract of `u` reads: `u` itself, or the value `u` has the alias of. -/
@@ -99,8 +100,9 @@ def entryOk (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (M : Li
 
 def aliasWf (f : HFunc) (L : List (Nat × Operand)) : Bool :=
   let D := Steps.defsOf f.skel
+  let T := f.dom
   let M := makesOf f
-  L.all fun p => entryOk f D f.dom M L p.1 p.2
+  L.all fun p => entryOk f D T M L p.1 p.2
 
 /-! ## The check -/
 
