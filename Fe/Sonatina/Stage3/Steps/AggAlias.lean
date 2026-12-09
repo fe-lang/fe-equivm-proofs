@@ -104,13 +104,77 @@ def aliasWf (f : HFunc) (L : List (Nat × Operand)) : Bool :=
   let M := makesOf f
   L.all fun p => entryOk f D T M L p.1 p.2
 
+private def srcOfM (LM : Steps.NatMap Operand) (u : Nat) : Option Nat :=
+  match LM.find? u with | some (.var a) => some a | some (.imm ..) => none | none => some u
+
+private def fieldOfM (MM : Steps.NatMap (List AggArg)) (a j : Nat) : Option Operand :=
+  match MM.find? a with | some args => (match args[j]? with | some (.op o) => some o | _ => none) | none => none
+
+private def aliasOpM (LM : Steps.NatMap Operand) : Operand → Operand
+  | .var x => (LM.find? x).getD (.var x)
+  | .imm w n => .imm w n
+
+private theorem srcOfM_eq (L : List (Nat × Operand)) (u : Nat) :
+    srcOfM (Steps.NatMap.ofList L) u = srcOf L u := by
+  simp only [srcOfM, srcOf, Steps.NatMap.find?_ofList]
+  cases L.lookup u with
+  | none => rfl
+  | some o => cases o <;> rfl
+
+private theorem fieldOfM_eq (M : List (Nat × List AggArg)) (a j : Nat) :
+    fieldOfM (Steps.NatMap.ofList M) a j = fieldOf M a j := by
+  simp only [fieldOfM, fieldOf, Steps.NatMap.find?_ofList]
+
+private theorem aliasOpM_eq (L : List (Nat × Operand)) (o : Operand) :
+    aliasOpM (Steps.NatMap.ofList L) o = aliasOp L o := by
+  cases o <;> simp [aliasOpM, aliasOp, Steps.NatMap.find?_ofList]
+
+def aliasWfWith (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (L : List (Nat × Operand)) : Bool :=
+  let dm := f.defMap
+  let MM := Steps.NatMap.ofList (makesOf f)
+  let LM := Steps.NatMap.ofList L
+  L.all fun p =>
+    match dm.find? p.1 with
+    | some (bid, idx, s) => match extractOf s with
+      | some (v', u, j) => v' == p.1 &&
+        (srcOfM LM u).any fun a => (fieldOfM MM a j).any fun om =>
+          aliasOpM LM om == p.2 && useOk D T bid idx (.var a) && useOk D T bid idx om && useOk D T bid idx p.2
+      | none => false
+    | none => false
+
+theorem aliasWfWith_sound {f : HFunc} {L : List (Nat × Operand)}
+    (h : aliasWfWith f (Steps.defsOf f.skel) f.dom L = true) :
+    aliasWf f L = true := by
+  simp only [aliasWfWith, aliasWf, List.all_eq_true] at h ⊢
+  intro p hp
+  have hp' := h p hp
+  cases hdm : f.defMap.find? p.1 with
+  | none => rw [hdm] at hp'; cases hp'
+  | some q =>
+    obtain ⟨bid, idx, s⟩ := q
+    rw [hdm] at hp'
+    dsimp only at hp'
+    obtain ⟨blk, hbm, hbid, hget, _⟩ := HFunc.defMap_mem hdm
+    subst hbid
+    unfold entryOk
+    refine List.any_eq_true.mpr ⟨blk, hbm, List.any_eq_true.mpr ⟨(s, idx), List.mem_zipIdx_iff_getElem?.mpr hget, ?_⟩⟩
+    cases hex : extractOf s with
+    | none => rw [hex] at hp'; cases hp'
+    | some t =>
+      obtain ⟨v', u, j⟩ := t
+      rw [hex] at hp'
+      simpa only [srcOfM_eq, fieldOfM_eq, aliasOpM_eq] using hp'
+
 /-! ## The check -/
 
 /-- `f₂` is `f₁` with the extracts it lost substituted by their field operands (hop A) and the dead statements removed
     (hop B). -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
   let L := aliases f₁ f₂
-  hPre f₁ && aliasWf f₁ L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
+  if L.isEmpty then AdceH.checkFunc structs globals f₁ f₂
+  else
+    let S := DomScope.of f₁
+    hPreWith S.skel S.dom && aliasWfWith f₁ S.defs S.dom L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
 
 /-- Why a pair is refused (a diagnostic). -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
@@ -440,9 +504,14 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     (h : checkFunc structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
-  simp only [checkFunc, Bool.and_eq_true] at h
-  obtain ⟨⟨hP, hW⟩, hA⟩ := h
-  exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg) (aliasSim hP (wf_of_aliasWf hP hW) c I)
+  unfold checkFunc at h
+  dsimp only at h
+  split at h
+  · exact AdceH.checkFunc_sound h c I hc hg
+  · simp only [DomScope.of, Bool.and_eq_true] at h
+    obtain ⟨⟨hP, hW⟩, hA⟩ := h
+    exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg)
+      (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
 
 /-! ## As a step -/
 

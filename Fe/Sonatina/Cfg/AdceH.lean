@@ -525,13 +525,30 @@ def blockOk (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
     mergeOk (fun s => (rmInstS structs globals syms decls s || constLoadOk structs globals S s) && s.dsts.all fun d => fresh d.1)
       b.body b'.body
 
+private theorem constLoadOk_nil (structs : List (String × List Ty)) (globals : List HGlobal) (s : HStmt) :
+    constLoadOk structs globals [] s = false := by
+  rcases s with ⟨ds, i⟩
+  cases ds with
+  | nil => rfl
+  | cons d rest =>
+    cases rest with
+    | cons _ _ => rfl
+    | nil =>
+      cases i with
+      | constLoad ty a =>
+        cases a with
+        | imm _ _ => rfl
+        | var _ => simp only [constLoadOk, List.find?_nil, Bool.and_false]
+      | _ => rfl
+
 /-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`.  The declarations of `f`, its
     static references and the ids of `f'` are computed once, not per block. -/
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length then false else
   let decls := f.decls
-  let S := SccpLoad.refsOf structs f
+  let hasCL := f.blocks.any fun b => b.body.any fun s => match s.inst with | .constLoad _ _ => true | _ => false
+  let S := if hasCL then SccpLoad.refsOf structs f else []
   let ids := f'.idSet
   hPre f && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
     (f'.blocks.zip f.blocks).all fun p =>
@@ -692,6 +709,14 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
     · simp only [Bool.and_eq_true, HFunc.not_in_idSet] at hφ
       exact ⟨hφ.1, not_mem_of_not_contains hφ.2⟩
     · simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, HFunc.not_in_idSet] at hs
-      exact ⟨hs.1, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
+      refine ⟨?_, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
+      rcases hs.1 with hrm | hcl
+      · exact Or.inl hrm
+      · cases hhas : (f.blocks.any fun b => b.body.any fun s => match s.inst with | .constLoad _ _ => true | _ => false) with
+        | true =>
+          simp only [hhas, ↓reduceIte] at hcl
+          exact Or.inr hcl
+        | false =>
+          simp only [hhas, Bool.false_eq_true, ↓reduceIte, constLoadOk_nil] at hcl
 
 end Fe.Sonatina.Cfg.AdceH
