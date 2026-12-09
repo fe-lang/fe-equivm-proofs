@@ -1,7 +1,7 @@
-import Fe.Sonatina.Link2.SpecSteps
+import Fe.Sonatina.Link2.SlotSteps
 
 /-!
-# The roots of a frame against U: the slot templates' part of the invariant (tip T4c2)
+# The roots of a frame against U: the slot templates' part of the invariant (tip T4c2; C8, tip T4c)
 
 The invariant `Inv` (`Link2/Inv.lean`) relates a spec frame to the H environment between statements.  Its part for the
 frame's roots is this file's, owned by the slot templates (`s4/link2/POC-PLAN.md` §3.4: C6, C8, C9, and the entry's
@@ -12,23 +12,30 @@ local slots and root inputs):
 - `RootsInv G s base P b r fr x env`: the roots of the frame `fr` of the body `b` against the H environment `env`,
   under the slot state `x`, in the cells `s`, the frame's own cells those from `base` on.
 
-`Inv`, the templates of `Link2/Templates.lean` and `funcSim` use them only through the lemmas of the last section (the
-interface the slot templates keep whatever they add): `RootsInv.setVal`, `RootsInv.succ`, `RootsInv.agree`,
-`RootsInv.mono`, `RootsInv.param`.
+`Inv`, the templates of `Link2/Templates.lean` and `funcSim` use them only through the lemmas of the section
+"The interface" (the interface the slot templates keep whatever they add): `RootsInv.setVal`, `RootsInv.succ`,
+`RootsInv.agree`, `RootsInv.mono`, `RootsInv.param`.
 
-Today: every root is a provider's, of a `uses` parameter or a contract field, located, and held by a U parameter as a
-whole-slot place (A7); no slot state.
+The roots `RootsInv` relates:
+- a root the plan holds in a U parameter: a provider's, located, the parameter holding it as a whole-slot place in the
+  root's space (A7);
+- a local slot U promotes to SSA values (`ssaSlot`, C8): located at a whole cell of the frame's own, no other such slot
+  at the same cell; when the slot state names a U operand and a class for it (set by the template that stores it, not
+  read from the root's type), the cell holds a value related to the operand under that class, one that reads no cell.
+
+A view of a slot's cell, in `Inv`'s values, is related to what the cell holds when it is made: a store to a slot keeps
+only the values whose class reads no cell (`Class.cellFree`).
 -/
 
 namespace Fe.Link2
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
-open Fe.Sonatina.H (HEnv)
+open Fe.Sonatina.H (HEnv evalOp)
 
 /-- The checker's state for the roots of a body between its statements: per promoted slot root, the U operand that
-    holds its value there (C8; none today). -/
+    holds its value there and the class it is related in (C8); the first entry of a root is its own. -/
 structure SlotAbs where
-  slots : List (RootId × Fe.Sonatina.Operand) := []
+  slots : List (RootId × Fe.Sonatina.Operand × Class) := []
   deriving Repr, DecidableEq, Inhabited
 
 /-- The U values the roots' relation reads: the U parameters the plan holds roots in, the promoted slots' operands. -/
@@ -36,7 +43,7 @@ def rootVars (r : FnRec) (x : SlotAbs) : List Nat :=
   r.roots.filterMap (fun (_, src) => match src with
     | .param p => some p
     | _ => none) ++
-  x.slots.filterMap fun (_, o) => match o with
+  x.slots.filterMap fun (_, o, _) => match o with
     | .var j => some j
     | .imm .. => none
 
@@ -59,14 +66,124 @@ theorem param_mem_rootVars {r : FnRec} {x : SlotAbs} {k p : Nat} (h : r.root k =
     p ∈ rootVars r x :=
   List.mem_append_left _ (List.mem_filterMap.mpr ⟨(k, .param p), mem_of_lookup h, rfl⟩)
 
+/-- A promoted slot's U value is one `rootVars` reads. -/
+theorem slot_mem_rootVars {r : FnRec} {x : SlotAbs} {k j : Nat} {c : Class}
+    (h : x.slots.lookup k = some (.var j, c)) : j ∈ rootVars r x :=
+  List.mem_append_right _ (List.mem_filterMap.mpr ⟨(k, .var j, c), mem_of_lookup h, rfl⟩)
+
+/-! ## Classes that read no cell -/
+
+mutual
+
+/-- A class whose relation reads no cell: no view of a cell anywhere in it. -/
+def Class.cellFree : Class → Bool
+  | .snap _ => false
+  | .agg cs => Fields.cellFree cs
+  | _ => true
+
+/-- Fields none of whose classes reads a cell. -/
+def Fields.cellFree : Fields → Bool
+  | .nil => true
+  | .cons c cs => c.cellFree && Fields.cellFree cs
+
+end
+
+/-- A value related under a class that reads no cell stays related in any cells. -/
+theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
+    c.cellFree = true → ∀ {x : Value} {h : Option Fe.Sonatina.H.Val}, ValRel G s c x h → ValRel G s' c x h := by
+  refine Class.rec
+    (motive_1 := fun c => c.cellFree = true → ∀ {x : Value} {h : Option Fe.Sonatina.H.Val},
+      ValRel G s c x h → ValRel G s' c x h)
+    (motive_2 := fun cs => Fields.cellFree cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
+      FieldsRel G s cs xs hs → FieldsRel G s' cs xs hs)
+    ?word ?erased ?stateRef ?agg ?snap ?str ?zeroRef ?nil ?cons c
+  case agg =>
+    intro cs ih hc x h hr
+    simp only [Class.cellFree] at hc
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | agg xs => cases v with
+        | agg hs => exact ih hc _ _ hr
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case snap =>
+    intro c _ hc
+    simp [Class.cellFree] at hc
+  case nil =>
+    intro _ xs hs hr
+    cases xs <;> cases hs <;> exact hr
+  case cons =>
+    intro c cs ih₁ ih₂ hc xs hs hr
+    simp only [Fields.cellFree, Bool.and_eq_true] at hc
+    cases xs <;> cases hs
+    case cons.cons => exact ⟨ih₁ hc.1 hr.1, ih₂ hc.2 _ _ hr.2⟩
+    all_goals exact hr
+  all_goals
+    intros
+    rename_i x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | _ => cases v <;> exact hr
+
+/-! ## Promoted slots -/
+
+/-- The root `k` is a local slot U promotes to SSA values (C8). -/
+def ssaSlot (b : Body) (r : FnRec) (k : RootId) : Bool :=
+  r.root k == some .ssa && match (b.roots[k]?).map (·.kind) with
+    | some (RootKind.localSlot _) => true
+    | _ => false
+
+/-- A root that is no temporary and no capability's representation: a definition keeps its location. -/
+theorem setVal_roots_kept {fr : Frame} {v : ValueId} {y : Value} {k : RootId} {ref : Option Ref} {info : RootInfo}
+    (hr : fr.roots[k]? = some ref) (hi : fr.body.roots[k]? = some info)
+    (hk : ∀ src, info.kind ≠ .temporary src ∧ info.kind ≠ .capabilityRepresentation src) :
+    (fr.setVal v y).roots[k]? = some ref := by
+  have hz : (fr.roots.zip fr.body.roots)[k]? = some (ref, info) := Array.getElem?_zip_eq_some.mpr ⟨hr, hi⟩
+  simp only [Frame.setVal, Array.getElem?_map, hz, Option.map_some]
+  split
+  · next src he => exact absurd he (hk src).1
+  · next src he => exact absurd he (hk src).2
+  · rfl
+
+theorem ssaSlot_kind {b : Body} {r : FnRec} {k : RootId} (h : ssaSlot b r k = true) :
+    r.root k = some .ssa ∧ ∃ info name, b.roots[k]? = some info ∧ info.kind = .localSlot name := by
+  simp only [ssaSlot, Bool.and_eq_true, beq_iff_eq] at h
+  refine ⟨h.1, ?_⟩
+  cases hk : b.roots[k]? with
+  | none => simp [hk] at h
+  | some info =>
+    simp only [hk, Option.map_some] at h
+    obtain ⟨-, h⟩ := h
+    split at h
+    · next name he => exact ⟨info, name, rfl, by simpa using he⟩
+    · cases h
+
+/-! ## The relation -/
+
 /-- The roots of the frame `fr` of the body `b` against the H environment `env`, under the slot state `x`, in the cells
-    `s`, the frame's own from `base` on: today every root a provider's, located, held by the U parameter the plan names
-    as a whole-slot place in its root's space. -/
-def RootsInv (G : W) (s : InterpState) (_base : Nat) (_P : Program) (b : Body) (r : FnRec) (fr : Frame)
-    (_x : SlotAbs) (env : HEnv) : Prop :=
-  ∀ k info, b.roots[k]? = some info →
-    ∃ bd p ref, info.kind = .provider bd ∧ r.root k = some (.param p) ∧ fr.roots[k]? = some (some ref) ∧
-      ValRel G s (.stateRef info.space) (.ref ref) env[p]?
+    `s`, the frame's own from `base` on (see the header). -/
+structure RootsInv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Body) (r : FnRec) (fr : Frame)
+    (x : SlotAbs) (env : HEnv) : Prop where
+  /-- A root the plan holds in a U parameter: a provider's, located, the parameter holding it as a whole-slot place in
+      the root's space. -/
+  params : ∀ k info p, b.roots[k]? = some info → r.root k = some (.param p) → ∃ bd ref, info.kind = .provider bd ∧
+    fr.roots[k]? = some (some ref) ∧ ValRel G s (.stateRef info.space) (.ref ref) env[p]?
+  /-- A promoted slot: at a whole cell of the frame's own, which holds a value related to the slot's U operand under
+      the slot's class, one that reads no cell. -/
+  slots : ∀ k, ssaSlot b r k = true → ∃ id, fr.roots[k]? = some (some (.cell id [])) ∧ base ≤ id ∧
+    id < s.cells.size ∧ ∀ o c, x.slots.lookup k = some (o, c) → c.cellFree = true ∧
+      ∃ y, s.cells[id]? = some (some y) ∧ ValRel G s c y (evalOp env o)
+  /-- No two promoted slots at the same cell. -/
+  distinct : ∀ k₁ k₂ id, ssaSlot b r k₁ = true → ssaSlot b r k₂ = true →
+    fr.roots[k₁]? = some (some (.cell id [])) → fr.roots[k₂]? = some (some (.cell id [])) → k₁ = k₂
 
 /-! ## The interface -/
 
@@ -75,38 +192,69 @@ section Interface
 variable {G G' : W} {s s' : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
   {x : SlotAbs} {env env' : HEnv}
 
+/-- The roots `RootsInv` relates keep their location through a definition. -/
+theorem RootsInv.roots_setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r fr x env) (hb : fr.body = b) :
+    (∀ k info p, b.roots[k]? = some info → r.root k = some (.param p) → ∀ ref, fr.roots[k]? = some (some ref) →
+      (fr.setVal v y).roots[k]? = some (some ref)) ∧
+    (∀ k, ssaSlot b r k = true → ∀ ref, fr.roots[k]? = some ref → (fr.setVal v y).roots[k]? = some ref) := by
+  refine ⟨fun k info p hi hr ref href => ?_, fun k hk ref href => ?_⟩
+  · obtain ⟨bd, -, hkind, -, -⟩ := h.params k info p hi hr
+    exact setVal_roots_kept href (hb ▸ hi) fun src => by rw [hkind]; exact ⟨nofun, nofun⟩
+  · obtain ⟨-, info, name, hi, hkind⟩ := ssaSlot_kind hk
+    exact setVal_roots_kept href (hb ▸ hi) fun src => by rw [hkind]; exact ⟨nofun, nofun⟩
+
 /-- `RootsInv` after a definition. -/
 theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r fr x env) (hb : fr.body = b) :
     RootsInv G s base P b r (fr.setVal v y) x env := by
-  intro k info hk
-  obtain ⟨bd, p, ref, hkind, hr, hfr, hv⟩ := h k info hk
-  exact ⟨bd, p, ref, hkind, hr, setVal_roots_keep hfr (hb ▸ hk) hkind, hv⟩
+  obtain ⟨hp, hs⟩ := h.roots_setVal (v := v) (y := y) hb
+  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_⟩
+  · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
+    exact ⟨bd, ref, hkind, hp k info p hi hr ref hfr, hv⟩
+  · obtain ⟨id, hfr, hrest⟩ := h.slots k hk
+    exact ⟨id, hs k hk _ hfr, hrest⟩
+  · obtain ⟨id₁, hf₁, -⟩ := h.slots k₁ h₁
+    obtain ⟨id₂, hf₂, -⟩ := h.slots k₂ h₂
+    rw [hs k₁ h₁ _ hf₁] at hr₁
+    rw [hs k₂ h₂ _ hf₂] at hr₂
+    cases hr₁
+    cases hr₂
+    exact h.distinct k₁ k₂ id h₁ h₂ hf₁ hf₂
 
 /-- `RootsInv` at the next statement. -/
-theorem RootsInv.succ (h : RootsInv G s base P b r fr x env) : RootsInv G s base P b r fr.succ x env := h
+theorem RootsInv.succ (h : RootsInv G s base P b r fr x env) : RootsInv G s base P b r fr.succ x env :=
+  ⟨h.params, h.slots, h.distinct⟩
 
 /-- `RootsInv` reads only the U values `rootVars` names. -/
 theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ rootVars r x, env'[j]? = env[j]?) :
     RootsInv G s base P b r fr x env' := by
-  intro k info hk
-  obtain ⟨bd, p, ref, hkind, hr, hfr, hv⟩ := h k info hk
-  exact ⟨bd, p, ref, hkind, hr, hfr, by rw [hag p (param_mem_rootVars hr)]; exact hv⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, h.distinct⟩
+  · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
+    exact ⟨bd, ref, hkind, hfr, by rw [hag p (param_mem_rootVars hr)]; exact hv⟩
+  · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hk
+    refine ⟨id, hfr, hb, hid, fun o c ho => ?_⟩
+    obtain ⟨hc, y, hy, hr⟩ := hv o c ho
+    refine ⟨hc, y, hy, ?_⟩
+    cases o with
+    | var j => simpa [evalOp, hag j (slot_mem_rootVars ho)] using hr
+    | imm => exact hr
 
 /-- `RootsInv` in a larger ghost world and in cells that keep the old ones (after a call). -/
 theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G') (hk : CellsKeep s.cells.size s s') :
     RootsInv G' s' base P b r fr x env := by
-  intro k info hki
-  obtain ⟨bd, p, ref, hkind, hr, hfr, hv⟩ := h k info hki
-  exact ⟨bd, p, ref, hkind, hr, hfr, ValRel.mono hW hk _ hv⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct⟩
+  · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
+    exact ⟨bd, ref, hkind, hfr, ValRel.mono hW hk _ hv⟩
+  · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hsl
+    refine ⟨id, hfr, hb, Nat.lt_of_lt_of_le hid hk.1, fun o c ho => ?_⟩
+    obtain ⟨hc, y, hy, hr⟩ := hv o c ho
+    exact ⟨hc, y, by rw [hk.2 id hid]; exact hy, ValRel.mono hW hk _ hr⟩
 
 /-- A root the plan holds in a U parameter: located, where the parameter holds it as a whole-slot place in the root's
     space. -/
 theorem RootsInv.param {k p : Nat} {info : RootInfo} (h : RootsInv G s base P b r fr x env)
     (hk : b.roots[k]? = some info) (hr : r.root k = some (.param p)) :
     ∃ ref, fr.roots[k]? = some (some ref) ∧ ValRel G s (.stateRef info.space) (.ref ref) env[p]? := by
-  obtain ⟨bd, p', ref, -, hr', hfr, hv⟩ := h k info hk
-  rw [hr] at hr'
-  cases hr'
+  obtain ⟨bd, ref, -, hfr, hv⟩ := h.params k info p hk hr
   exact ⟨ref, hfr, hv⟩
 
 end Interface
