@@ -37,13 +37,14 @@ structure Sp where
   qs : List Nat
   deriving Repr, BEq
 
-/-- The phis of `f₁` and of `f₂`: `f₂`'s order, with the phis `f₂` no longer has put back before the next one it keeps. -/
+/-- The phis of `f₁` and of `f₂`: `f₂`'s order, with the phis `f₂` no longer has put back before the next one it keeps, and `f₁`'s
+    phi where both have one of the name (`f₂`'s may read an alias). -/
 def mergePhis : List Phi → List Phi → List Phi
   | ps, [] => ps
   | ps, q :: qs =>
-    if ps.any (·.dst == q.dst) then
-      (ps.takeWhile (·.dst != q.dst)) ++ q :: mergePhis (ps.dropWhile (·.dst != q.dst)).tail qs
-    else q :: mergePhis ps qs
+    match ps.dropWhile (·.dst != q.dst) with
+    | p :: rest => ps.takeWhile (·.dst != q.dst) ++ p :: mergePhis rest qs
+    | [] => q :: mergePhis ps qs
 
 /-- The `agg.make` statements of a block of `f₂` whose result `f₁` does not have. -/
 def newMakes (f₁ : HFunc) (b : HBlock) : List HStmt :=
@@ -613,10 +614,13 @@ theorem lookup_append_of_seed {S : List Sp} {rest : List (Nat × Operand)} {v : 
 /-- The entries of `L` that are not seeds. -/
 def LA (S : List Sp) (L : List (Nat × Operand)) : List (Nat × Operand) := L.filter fun p => !S.any (·.p == p.1)
 
-/-- The entries of `L`: the seeds `p ↦ p'` of well formed splits, and the others as `AggAlias` reads them. -/
-def Wf (g : HFunc) (L : List (Nat × Operand)) (S : List Sp) : Prop :=
+/-- The entries of `L`: the seeds `p ↦ p'` of well formed splits, and the others entries `E v o`. -/
+def WfE (E : Nat → Operand → Prop) (g : HFunc) (L : List (Nat × Operand)) (S : List Sp) : Prop :=
   (∀ sd ∈ S, SpS g L sd) ∧
-    ∀ v o, L.lookup v = some o → (∃ sd ∈ S, sd.p = v ∧ o = .var sd.p') ∨ (v ∉ S.map (·.p) ∧ AggAlias.Entry g L v o)
+    ∀ v o, L.lookup v = some o → (∃ sd ∈ S, sd.p = v ∧ o = .var sd.p') ∨ (v ∉ S.map (·.p) ∧ E v o)
+
+/-- The entries of `L`: the seeds `p ↦ p'` of well formed splits, and the others as `AggAlias` reads them. -/
+def Wf (g : HFunc) (L : List (Nat × Operand)) (S : List Sp) : Prop := WfE (AggAlias.Entry g L) g L S
 
 theorem lookup_filter {q : Nat × Operand → Bool} {v : Nat} :
     ∀ {L : List (Nat × Operand)}, (∀ p ∈ L, p.1 = v → q p = true) → (L.filter q).lookup v = L.lookup v
@@ -674,9 +678,9 @@ theorem entry_defLocated {g : HFunc} {L : List (Nat × Operand)} {v : Nat} {o : 
   obtain ⟨b, k, blk, s, u, j, a, om, ba, ka, blkm, T, ty, args, hb, hs, hx, -, -, -, -, -, -, -, hdo⟩ := hE
   exact ⟨b, k, blk, s, hb, hs, by simp [AggAlias.extractOf_dsts hx], hdo⟩
 
-/-- The entries of `L` are located: the seeds at the make that defines `p'`, the others at their extract. -/
-theorem Wf.located {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true) (hW : Wf g L S) :
-    Located g L := by
+/-- The entries of `L` are located: the seeds at the make that defines `p'`, the others at their definitions. -/
+theorem WfE.located {E : Nat → Operand → Prop} {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true)
+    (hW : WfE E g L S) (hD : ∀ v o, E v o → AliasGen.DefLocated g v o) : Located g L := by
   intro v o hl
   rcases hW.2 v o hl with ⟨sd, hsd, rfl, rfl⟩ | ⟨-, hE⟩
   · obtain ⟨blkB, φp, kb, ty, T, hbB, hφ, hqs, hmk, -⟩ := hW.1 sd hsd
@@ -688,22 +692,22 @@ theorem Wf.located {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : h
       .inr ((domAt_phi (uniqueDefs_of hP) hPA).mpr .refl), fun x hx => .inl ?_⟩
     cases hx
     simp
-  · obtain ⟨b, k, blk, s, u, j, a, om, ba, ka, blkm, T, ty, args, hb, hs, hx, -, -, -, -, -, -, -, hdo⟩ := hE
-    exact .inl ⟨b, k, blk, s, hb, hs, .inl (by simp [AggAlias.extractOf_dsts hx]),
-      .inl (by simp [AggAlias.extractOf_dsts hx]), fun x hx' => .inr (hdo x hx')⟩
+  · obtain ⟨b, k, blk, s, hb, hs, hv, hdo⟩ := hD v o hE
+    exact .inl ⟨b, k, blk, s, hb, hs, .inl hv, .inl hv, fun x hx' => .inr (hdo x hx')⟩
 
 /-- The non-seed entries are located at their definitions. -/
-theorem Wf.locatedDef_LA {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hW : Wf g L S) :
-    AliasGen.LocatedDef g (LA S L) := by
+theorem WfE.locatedDef_LA {E : Nat → Operand → Prop} {g : HFunc} {L : List (Nat × Operand)} {S : List Sp}
+    (hW : WfE E g L S) (hD : ∀ v o, E v o → AliasGen.DefLocated g v o) : AliasGen.LocatedDef g (LA S L) := by
   intro v o hl
   obtain ⟨hvn, hlL⟩ := lookup_LA_some hl
   rcases hW.2 v o hlL with ⟨sd, hsd, rfl, -⟩ | ⟨-, hE⟩
   · exact absurd (List.mem_map_of_mem hsd) hvn
-  · exact entry_defLocated hE
+  · exact hD v o hE
 
 /-- The alias is in scope at each read of a value: the seeds by the check, the others as `LocatedDef` gives. -/
-theorem Wf.covered {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true) (hW : Wf g L S)
-    (hC : coveredOk g (Steps.defsOf g.skel) S = true) : AliasGen.Covered g L := by
+theorem WfE.covered {E : Nat → Operand → Prop} {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true)
+    (hW : WfE E g L S) (hD : ∀ v o, E v o → AliasGen.DefLocated g v o) (hC : coveredOk g (Steps.defsOf g.skel) S = true) :
+    AliasGen.Covered g L := by
   intro v x hl b blk hb hr
   rcases hW.2 v (.var x) hl with ⟨sd, hsd, rfl, hx⟩ | ⟨hvn, hE⟩
   · cases hx
@@ -733,7 +737,7 @@ theorem Wf.covered {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : h
       rw [← hpid]
       exact AggAlias.useOk_dom hP h2 _ rfl
   · have hLA := AliasGen.covered_of (L := LA S L) hP fun v' x' hl' b' k' blk' hb' hr' hv =>
-      hW.locatedDef_LA.target hP hl' hb' hr' hv x' rfl
+      (hW.locatedDef_LA hD).target hP hl' hb' hr' hv x' rfl
     have := hLA v x (by rw [lookup_LA hvn]; exact hl) b blk hb hr
     exact this
 
@@ -824,7 +828,8 @@ theorem SpS.phiAt {sd : Sp} (hS : SpS g L sd) : PhiAt g.skel sd.blk sd.p := by
   exact phiAt_of_phiIn hφ
 
 /-- The make `p'` completes the seed `p ↦ p'`: `p'` is bound to the aggregate `p` holds. -/
-theorem hid_seed {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S) {sd : Sp} (hsd : sd ∈ S)
+theorem hid_seed {E : Nat → Operand → Prop} {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : WfE E g L S) {sd : Sp}
+    (hsd : sd ∈ S)
     {b k : Nat} {blk : HBlock} {s : HStmt} (hb : g.block? b = some blk) (hs : blk.body[k]? = some s)
     {e e₁ : HEnv} {st st₁ : H.State} {vals : List H.Val} (hsp : SplitPt g S b k e)
     (hst : HStep c I e st s (.ok vals st₁)) (hbv : H.bindVals c.structs e s.dsts vals = some e₁)
@@ -843,6 +848,31 @@ theorem hid_seed {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g 
     | succ j => simp at hj
   exact ⟨.agg fs, rfl, hfs1⟩
 
+/-- What a statement that gives values completes: the seed its make defines, and the entries `E` it defines, from what it gives
+    them (`hid`). -/
+theorem completes_mixE {E : Nat → Operand → Prop} {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : WfE E g L S)
+    (hD : ∀ v o, E v o → AliasGen.DefLocated g v o) {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e e₁ : HEnv} {st st₁ : H.State} {vals : List H.Val} (hsp : SplitPt g S b k e) (hst : HStep c I e st s (.ok vals st₁))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁)
+    (hid : ∀ v o, L.lookup v = some o → E v o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w) : AliasGen.Completes g L b k s e₁ := by
+  have hcomp : AliasGen.Completes g (LA S L) b k s e₁ :=
+    AliasGen.completes_of_idx hP (hW.locatedDef_LA hD).mix hb hr hs hbv fun v o hl j hj => by
+      obtain ⟨hvn, hlL⟩ := lookup_LA_some hl
+      rcases hW.2 v o hlL with ⟨sd, hsd, rfl, -⟩ | ⟨-, hE⟩
+      · exact absurd (List.mem_map_of_mem hsd) hvn
+      · exact hid v o hlL hE j hj
+  intro v o hl hdv hv hx
+  rcases hW.2 v o hl with ⟨sd, hsd, rfl, rfl⟩ | ⟨hvn, -⟩
+  · have hp' : sd.p' ∈ s.dsts.map (·.1) := by
+      rcases hdv with h | ⟨x, hx', hxs⟩
+      · exact absurd h (phi_not_dst hP hb hs (hW.1 sd hsd).phiAt)
+      · cases hx'
+        exact hxs
+    exact hid_seed hP hW hsd hb hs hsp hst hbv hp'
+  · exact hcomp v o (by rw [lookup_LA hvn]; exact hl) hdv hv hx
+
 /-- What a statement that gives values completes: the seed its make defines, the extracts it defines. -/
 theorem completes_mix {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S) {b k : Nat} {blk : HBlock}
     {s : HStmt} (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
@@ -854,32 +884,22 @@ theorem completes_mix {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : 
     rcases hW.2 v o hl with ⟨sd, hsd, rfl, rfl⟩ | ⟨-, hE⟩
     · exact absurd hv (phi_not_dst hP hb hs (hW.1 sd hsd).phiAt)
     · exact hE
-  have hcomp : AliasGen.Completes g (LA S L) b k s e₁ :=
-    AliasGen.completes_of_idx hP hW.locatedDef_LA.mix hb hr hs hbv fun v o hl j hj =>
-      AggAlias.hid_extract hP hEx hb hr hs hα hd hst v o (lookup_LA_some hl).2 j hj
-  intro v o hl hdv hv hx
-  rcases hW.2 v o hl with ⟨sd, hsd, rfl, rfl⟩ | ⟨hvn, -⟩
-  · have hp' : sd.p' ∈ s.dsts.map (·.1) := by
-      rcases hdv with h | ⟨x, hx', hxs⟩
-      · exact absurd h (phi_not_dst hP hb hs (hW.1 sd hsd).phiAt)
-      · cases hx'
-        exact hxs
-    exact hid_seed hP hW hsd hb hs hsp hst hbv hp'
-  · exact hcomp v o (by rw [lookup_LA hvn]; exact hl) hdv hv hx
+  exact completes_mixE hP hW (fun _ _ => entry_defLocated) hb hr hs hsp hst hbv fun v o hl _ j hj =>
+    AggAlias.hid_extract hP hEx hb hr hs hα hd hst v o hl j hj
 
-/-- The same for a call: it defines no seed's make and no extract. -/
-theorem completes_call {c : H.Ctx} (hP : hPre g = true) (hW : Wf g L S) {b k : Nat} {blk : HBlock} {s : HStmt}
+/-- The same for a call: it defines no seed's make, and no entry `E` (`hnd`). -/
+theorem completes_callE {E : Nat → Operand → Prop} {c : H.Ctx} (hP : hPre g = true) (hW : WfE E g L S)
+    (hD : ∀ v o, E v o → AliasGen.DefLocated g v o) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
     {e₁ e : HEnv} {vals : List H.Val} {f : String} {as : List Operand} (hsi : s.inst = .base (.call f as))
-    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) : AliasGen.Completes g L b k s e₁ := by
-  have hEx : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → AggAlias.Entry g L v o := by
-    intro v o hl hv
-    rcases hW.2 v o hl with ⟨sd, hsd, rfl, rfl⟩ | ⟨-, hE⟩
-    · exact absurd hv (phi_not_dst hP hb hs (hW.1 sd hsd).phiAt)
-    · exact hE
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁)
+    (hnd : ∀ v o, L.lookup v = some o → E v o → v ∉ s.dsts.map (·.1)) : AliasGen.Completes g L b k s e₁ := by
   have hcomp : AliasGen.Completes g (LA S L) b k s e₁ :=
-    AliasGen.completes_of_idx hP hW.locatedDef_LA.mix hb hr hs hbv fun v o hl j hj =>
-      (AggAlias.hid_call hP hEx hb hs hsi (lookup_LA_some hl).2 (AliasGen.mem_of_idx hj)).elim
+    AliasGen.completes_of_idx hP (hW.locatedDef_LA hD).mix hb hr hs hbv fun v o hl j hj => by
+      obtain ⟨hvn, hlL⟩ := lookup_LA_some hl
+      rcases hW.2 v o hlL with ⟨sd, hsd, rfl, -⟩ | ⟨-, hE⟩
+      · exact absurd (List.mem_map_of_mem hsd) hvn
+      · exact (hnd v o hlL hE (AliasGen.mem_of_idx hj)).elim
   intro v o hl hdv hv hx
   rcases hW.2 v o hl with ⟨sd, hsd, rfl, rfl⟩ | ⟨hvn, -⟩
   · obtain ⟨blkB, φp, kb, ty, T, hbB, hφ, hqs, hmk, -⟩ := hW.1 sd hsd
@@ -892,6 +912,19 @@ theorem completes_call {c : H.Ctx} (hP : hPre g = true) (hW : Wf g L S) {b k : N
     cases hsi
   · exact hcomp v o (by rw [lookup_LA hvn]; exact hl) hdv hv hx
 
+/-- The same for a call: it defines no seed's make and no extract. -/
+theorem completes_call {c : H.Ctx} (hP : hPre g = true) (hW : Wf g L S) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : g.block? b = some blk) (hr : (g.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e₁ e : HEnv} {vals : List H.Val} {f : String} {as : List Operand} (hsi : s.inst = .base (.call f as))
+    (hbv : H.bindVals c.structs e s.dsts vals = some e₁) : AliasGen.Completes g L b k s e₁ := by
+  have hEx : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → AggAlias.Entry g L v o := by
+    intro v o hl hv
+    rcases hW.2 v o hl with ⟨sd, hsd, rfl, rfl⟩ | ⟨-, hE⟩
+    · exact absurd hv (phi_not_dst hP hb hs (hW.1 sd hsd).phiAt)
+    · exact hE
+  exact completes_callE hP hW (fun _ _ => entry_defLocated) hb hr hs hsi hbv fun v o hl _ hv =>
+    AggAlias.hid_call hP hEx hb hs hsi hl hv
+
 end client
 
 /-- On entering a block from `prev`: the split fact of each split whose phi is defined in an ancestor of `prev`. -/
@@ -903,7 +936,8 @@ def EdgeBlk (g : HFunc) (S : List Sp) (e : HEnv) (prev : Option Nat) (b : Nat) :
   ∀ p0, prev = some p0 → ∀ sd ∈ S, sd.blk = b → EdgeFact g sd p0 e
 
 /-- Entering a block gives the split fact of each split whose phi is in scope there. -/
-theorem splitPt_zero {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true) (hW : Wf g L S)
+theorem splitPt_zero {E : Nat → Operand → Prop} {g : HFunc} {L : List (Nat × Operand)} {S : List Sp} (hP : hPre g = true)
+    (hW : WfE E g L S)
     {structs : List (String × List Ty)} {env env₁ : HEnv} {prev : Option Nat} {b : Nat} {blk : HBlock}
     (hb : g.block? b = some blk) (hi : BlockInv g structs env prev b) (hsb : SplitBlk g S env prev)
     (heb : EdgeBlk g S env prev b) (he : H.enter structs env prev blk = some env₁) : SplitPt g S b 0 env₁ := by
@@ -982,7 +1016,8 @@ def client {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S) :
 theorem aliasSim {c : H.Ctx} {I : ExecutionEnv} (hP : hPre g = true) (hW : Wf g L S)
     (hC : coveredOk g (Steps.defsOf g.skel) S = true) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L g) g :=
-  AliasGen.aliasSim_gen hP (hW.located hP) (hW.covered hP hC) (client hP hW)
+  AliasGen.aliasSim_gen hP (WfE.located hP hW fun _ _ => entry_defLocated) (WfE.covered hP hW (fun _ _ => entry_defLocated) hC)
+    (client hP hW)
 
 end client2
 
@@ -999,81 +1034,5 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     (AdceH.checkFunc_sound hA c I hc hg)
     (FuncSim.trans_eqWith (E₃ := Rel.subEnv (HLang c I)) (aliasSim hP hW hC)
       (AddFresh.addFresh_sim (AddFresh.addOkB_sound hadd)))
-
-/-! ## As a step -/
-
-/-- A pair is accepted by class A alone (`AggAlias`) or with phi splits. -/
-def checkBoth (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
-  AggAlias.checkFunc structs globals f₁ f₂ || checkFunc structs globals f₁ f₂
-
-theorem checkBoth_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f₂ : HFunc}
-    (h : checkBoth structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
-    (hc : c.structs = structs) (hg : c.globals = globals) :
-    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
-  simp only [checkBoth, Bool.or_eq_true] at h
-  rcases h with h | h
-  · exact AggAlias.checkFunc_sound h c I hc hg
-  · exact checkFunc_sound h c I hc hg
-
-/-- Why a pair is refused: `AggAlias`'s reason when no phi is split, the split check's otherwise; an aggregate phi that is lost with
-    no make rebuilt over its fields is said so (the output read is the object after the next pass when that is unread, and the text of
-    a pass that has `zero.@layout_1` as a phi operand is unread: H has no such operand). -/
-def whyBoth (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
-  match AggAlias.whyFunc structs globals f₁ f₂ with
-  | none => none
-  | some w =>
-    if !(seedsOf f₁ f₂).isEmpty then whyFunc structs globals f₁ f₂
-    else if f₁.blocks.any fun b => b.phis.any fun φ => !f₂.ids.contains φ.dst && isAgg φ.ty then
-      some s!"{w}; an aggregate phi is lost, and the output has no make over field phis and not as many new phis as the fields of its incoming makes (the \
-        pass's own output is not read when the next pass is unread, as with `zero.@layout_1` as a phi operand: H has no such operand)"
-    else some w
-
-/-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its aliases substituted (and phis split). -/
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
-  pre.all fun f => match S'.module.func? f.name with
-    | none => false
-    | some f' => decide (f' = f) || checkBoth S'.module.structs S'.module.globals f f'
-
-def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
-  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
-
-theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
-    (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
-  refine secRefinesH_of_funcSim (R := fun I => Rel.eqSub (HLang (S'.update pre).ctx I))
-    (fun _ _ => ()) (fun _ _ => rfl)
-    (fun I out out₀ hh => by
-      have : out = out₀ := hh
-      subst this
-      exact H.OutRefines.refl _) rfl rfl rfl rfl fun g f' hg => ?_
-  have hname : f'.name = g := by
-    have := List.find?_some hg
-    simpa using this
-  have hup : (S'.update pre).module.func? g =
-      some ((pre.find? (·.name == g)).getD f') := by
-    simp only [HSection.update, HModule.update_func?, hg, Option.map_some, hname]
-  cases hf : pre.find? (·.name == g) with
-  | none =>
-    rw [hf] at hup
-    exact ⟨f', hup, fun I => FuncSim.refl (fundH (S'.update pre).ctx I) f' _⟩
-  | some f =>
-    rw [hf] at hup
-    refine ⟨f, hup, fun I => ?_⟩
-    have hmem := List.mem_of_find?_eq_some hf
-    have hfn : f.name = g := by simpa using List.find?_some hf
-    have hok := List.all_eq_true.mp h f hmem
-    simp only [hfn, hg] at hok
-    rcases Bool.or_eq_true_iff.1 hok with hd | hc
-    · have := of_decide_eq_true hd
-      subst this
-      exact FuncSim.refl (fundH (S'.update pre).ctx I) f' _
-    · exact checkBoth_sound hc (S'.update pre).ctx I rfl rfl _
-
-/-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
-    accepts them. -/
-theorem checkUpdate_sound {h' : H.Object} {init runtime : List HFunc}
-    (he : checkUpdate h' init runtime = true) :
-    ObjRefines ⟨h'.init.update init, h'.runtime.update runtime⟩ h' := by
-  simp only [checkUpdate, Bool.and_eq_true] at he
-  exact ObjRefines.of_secs (secCheckUpdate_sound he.1) (secCheckUpdate_sound he.2)
 
 end Fe.Sonatina.Stage3.Place.AggSplit
