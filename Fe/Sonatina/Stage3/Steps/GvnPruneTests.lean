@@ -192,6 +192,60 @@ def wideOut : String := fn ["block0:
     v3.i1 = is_zero 1.i256;
     jump block4;", b4])
 
+/-! ## A pinned equality: `v1 = eq v0 32` pinned to 1 at `block1`, where `lt v0 32` reads as `lt 32 32` -/
+
+def eqB0 (cmp : String) : String := "block0:
+    v1.i1 = " ++ cmp ++ ";
+    br v1 block1 block2;"
+def eqB2 : String := "block2:\n    return 7.i256;"
+/-- The comparison in `block1`, the region of `v1 = 1`. -/
+def eqIn (cmp : String) : String := fn [eqB0 cmp, "block1:
+    v3.i1 = lt v0 32.i256;
+    br v3 block3 block4;", eqB2, b3, b4]
+def eqOut (cmp : String) : String := fn [eqB0 cmp, "block1:
+    v3.i1 = lt v0 32.i256;
+    jump block4;", eqB2, b4]
+
+#guard accepts (eqIn "eq v0 32.i256") (eqOut "eq v0 32.i256")
+-- the immediate first
+#guard accepts (eqIn "eq 32.i256 v0") (eqOut "eq 32.i256 v0")
+-- through an alias: `v6 = add v0 1` is `v2`, and the pinned `eq` is of `v2`
+#guard accepts (fn ["block0:
+    v2.i256 = add v0 1.i256;
+    v1.i1 = eq v2 32.i256;
+    br v1 block1 block2;", "block1:
+    v6.i256 = add v0 1.i256;
+    v3.i1 = lt v6 32.i256;
+    br v3 block3 block4;", eqB2, b3, b4]) (fn ["block0:
+    v2.i256 = add v0 1.i256;
+    v1.i1 = eq v2 32.i256;
+    br v1 block1 block2;", "block1:
+    v6.i256 = add v0 1.i256;
+    v3.i1 = lt v6 32.i256;
+    jump block4;", eqB2, b4])
+-- the other value: `lt 32 32` is 0, not 1
+#guard rejects "no `i1` of its instruction is pinned" (eqIn "eq v0 32.i256") (fn [eqB0 "eq v0 32.i256", "block1:
+    v3.i1 = lt v0 32.i256;
+    jump block3;", eqB2, b3])
+-- the pinned equality does not dominate the comparison: `block5` is reached from `block1` and from `block2`
+#guard rejects "no `i1` of its instruction is pinned" (fn [eqB0 "eq v0 32.i256", "block1:\n    jump block5;", "block2:\n    jump block5;",
+    "block5:
+    v3.i1 = lt v0 32.i256;
+    br v3 block3 block4;", b3, b4]) (fn [eqB0 "eq v0 32.i256", "block1:\n    jump block5;", "block2:\n    jump block5;",
+    "block5:
+    v3.i1 = lt v0 32.i256;
+    jump block4;", b4])
+-- the equality pinned to 0: in `block2`, `v0 ≠ 32`
+#guard rejects "no `i1` of its instruction is pinned" (fn [eqB0 "eq v0 32.i256", "block1:\n    return 7.i256;", "block2:
+    v3.i1 = lt v0 32.i256;
+    br v3 block3 block4;", b3, b4]) (fn [eqB0 "eq v0 32.i256", "block1:\n    return 7.i256;", "block2:
+    v3.i1 = lt v0 32.i256;
+    jump block4;", b4])
+-- `v0` at another width than the immediate
+#guard rejects "no `i1` of its instruction is pinned" (eqIn "eq v0 32.i64") (eqOut "eq v0 32.i64")
+-- a pinned `ne`: `v0 ≠ 32` gives `v0` no value
+#guard rejects "no `i1` of its instruction is pinned" (eqIn "ne v0 32.i256") (eqOut "ne v0 32.i256")
+
 /-! ## A value against itself, once a cancellation is read -/
 
 /-- `v2 = sub (add v0 32) 32` is `v0`: `gt v0 v2` is false. -/
