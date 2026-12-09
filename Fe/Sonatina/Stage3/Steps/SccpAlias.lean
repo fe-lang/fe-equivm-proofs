@@ -495,9 +495,9 @@ theorem ruleXCB_sound {f : HFunc} {C : Nat → Bool} {L : List (Nat × Operand)}
     (h : ruleXCB f.tyMap.find? (Steps.NatMap.ofList (zextsOf f)).find? (Steps.NatMap.ofList (sextsOf f)).find? C L s v o = true) :
     RuleXC f C L s v o := by
   have htys : f.tyMap.find? = tysOf f := funext fun x => HFunc.tyMap_find?_declsOf f x
-  have hz : (Steps.NatMap.ofList (zextsOf f)).find? = (zextsOf f).lookup :=
+  have hz : (Steps.NatMap.ofList (zextsOf f)).find? = fun u => (zextsOf f).lookup u :=
     funext fun u => Steps.NatMap.find?_ofList (zextsOf f) u
-  have hs : (Steps.NatMap.ofList (sextsOf f)).find? = (sextsOf f).lookup :=
+  have hs : (Steps.NatMap.ofList (sextsOf f)).find? = fun u => (sextsOf f).lookup u :=
     funext fun u => Steps.NatMap.find?_ofList (sextsOf f) u
   rw [htys, hz, hs] at h
   simp only [ruleXCB, Bool.or_eq_true, decide_eq_true_eq] at h
