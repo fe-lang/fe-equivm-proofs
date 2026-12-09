@@ -134,6 +134,7 @@ theorem enter_D {D : List Nat} {w : InjW} {e' e : HEnv} (hD : DRel D w e' e) {st
 def addrOff : AddrStep → Nat → Nat
   | .gep _ _ d, o => (o + d) % 2 ^ 256
   | .cast .., o => o
+  | .add _ k, o => (o + k) % 2 ^ 256
 
 theorem addrVal_ptr (a : AddrStep) (b o : Nat) : addrVal a (.ptr b o) = some (.ptr b (addrOff a o)) := by
   cases a <;> simp [addrVal, addrOff, LsrVal.castV]
