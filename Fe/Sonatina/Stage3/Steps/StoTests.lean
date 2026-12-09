@@ -121,12 +121,22 @@ def stl (pre x : String) : List (Nat × Operand) :=
 #guard stl "        v4.i256 = evm_sload 3.i256;\n" "v4" = [(1, .var 4)]
 #guard stl "        v4.i8 = trunc v0 i8;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
 #guard stl "        v4.i1 = lt v0 2.i256;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
+-- and of a parameter, through an immediate that keeps no pointer (`ptrKeepAt`): an `and` with a mask other than all ones, an `or`
+-- or `xor` with an immediate other than `0`; an `or` of class values
+#guard stl "        v4.i256 = and v0 255.i256;\n" "v4" = [(1, .var 4)]
+#guard stl "        v4.i256 = or 1.i256 v0;\n" "v4" = [(1, .var 4)]
+#guard stl "        v4.i256 = xor v0 7.i256;\n" "v4" = [(1, .var 4)]
+#guard stl "        v4.i256 = evm_sload 3.i256;\n        v5.i256 = and v0 255.i256;\n        v6.i256 = or v4 v5;\n" "v6" =
+  [(1, .var 6)]
 -- not: a parameter (it may be a pointer), an `add` of one, a memory load at `i256` (its cells may hold a pointer), a
--- `ptr_to_int`, a call's result
+-- `ptr_to_int`, a call's result, an `and` of one with all ones, an `or` of one with `0` or with a class value
 #guard stl "" "v0" = []
 #guard stl "        v4.i256 = add v0 1.i256;\n" "v4" = []
 #guard stl "        v4.i256 = mload v9 i256;\n" "v4" = []
 #guard stl "        v4.i256 = ptr_to_int v9 i256;\n" "v4" = []
+#guard stl "        v4.i256 = and v0 -1.i256;\n" "v4" = []
+#guard stl "        v4.i256 = or v0 0.i256;\n" "v4" = []
+#guard stl "        v4.i256 = evm_sload 3.i256;\n        v6.i256 = or v4 v0;\n" "v6" = []
 #guard stl "        v4.i256 = call %g v0;\n" "v4" = []
 -- the class's check: a parameter, a phi, a statement result outside `intInst` or at another type are refused
 #guard StoFwd.intOk (· == 4) (pre ("        v4.i256 = mul v0 2.i256;\n" ++ ret))
@@ -204,6 +214,19 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 #guard !ls (w0 ++ l1 ++ use "v1" ++ ret) (w0 ++ use "v0" ++ ret)
 #guard !ls ("        v4.i256 = ptr_to_int v9 i256;\n        evm_sstore 0.i256 v4;\n" ++ l1 ++ use "v1" ++ ret)
   ("        v4.i256 = ptr_to_int v9 i256;\n        evm_sstore 0.i256 v4;\n" ++ use "v4" ++ ret)
+/-- `v5 = rhs` of `v4`, the pointer parameter `v9` as an `i256`, stored at slot 0; then (the input) a load of slot 0 used, or (the
+    output, `out`) `v5` used. -/
+def ptrSt (rhs : String) (out : Bool) : String :=
+  s!"        v4.i256 = ptr_to_int v9 i256;\n        v5.i256 = {rhs};\n        evm_sstore 0.i256 v5;\n" ++
+    (if out then use "v5" else l1 ++ use "v1") ++ ret
+-- of the pointer parameter, through an immediate that keeps no pointer (`StoFwd.ptrKeepAt`): accepted; through one that keeps it
+-- (`and` with all ones, `or` and `xor` with `0`): refused
+#guard ls (ptrSt "and v4 255.i256" false) (ptrSt "and v4 255.i256" true)
+#guard ls (ptrSt "or v4 1.i256" false) (ptrSt "or v4 1.i256" true)
+#guard ls (ptrSt "xor 7.i256 v4" false) (ptrSt "xor 7.i256 v4" true)
+#guard !ls (ptrSt "and v4 -1.i256" false) (ptrSt "and v4 -1.i256" true)
+#guard !ls (ptrSt "or v4 0.i256" false) (ptrSt "or v4 0.i256" true)
+#guard !ls (ptrSt "xor 0.i256 v4" false) (ptrSt "xor 0.i256 v4" true)
 -- refused: a storage load forwarded from a store across a call (the callee may store the slot)
 #guard !ls (s0 ++ "        call %g v0;\n" ++ l1 ++ use "v1" ++ ret) (s0 ++ "        call %g v0;\n" ++ use "v4" ++ ret)
 -- across blocks: accepted from a load and from a store; refused across a loop whose body stores the slot

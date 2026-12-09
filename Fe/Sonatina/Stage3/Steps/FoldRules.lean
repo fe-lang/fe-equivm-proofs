@@ -193,17 +193,59 @@ def identityBin (tys : Nat → Option Ty) (op : BinOp) (a b : Operand) : Option 
   | .evmUdiv, .var x, .imm n 1 => if tys x = some (.int n) ∧ n ≠ 256 then some (.var x) else none
   | _, _, _ => none
 
+/-- The two's complement integer of a value of `n` bits, wrapped to `n` bits, is the value. -/
+theorem wrap_signed {n k : Nat} (hk : k < 2 ^ n) : wrap n (signed n k) = k := by
+  unfold signed
+  split
+  · exact wrap_of_lt hk
+  · unfold wrap
+    have h : ((k : Int) - 2 ^ n) % (2 ^ n : Int) = (k : Int) % (2 ^ n : Int) := Int.sub_emod_right _ _
+    rw [h, Int.emod_eq_of_lt (by omega) (by exact_mod_cast hk)]
+    rfl
+
+/-- `mul k 1`, `mul 1 k`, `shl 0 k`, `shr 0 k`, `sar 0 k` and `evm_udiv k 1` of an integer `k` of `n` bits below `2 ^ n`: `k`, at
+    every width (a pointer is the case `identityBin` leaves out at 256 bits). -/
+theorem binVal_ident_int {st : H.State} {n k : Nat} (hk : k < 2 ^ n) :
+    H.binVal st .mul (.int n k) (.int n 1) = some (.int n k) ∧ H.binVal st .mul (.int n 1) (.int n k) = some (.int n k) ∧
+      H.binVal st .shl (.int n 0) (.int n k) = some (.int n k) ∧ H.binVal st .shr (.int n 0) (.int n k) = some (.int n k) ∧
+      H.binVal st .sar (.int n 0) (.int n k) = some (.int n k) ∧
+      H.binVal st .evmUdiv (.int n k) (.int n 1) = some (.int n k) := by
+  have hmul1 : (BinOp.mul).eval n k 1 = k := by
+    simp only [BinOp.eval, Nat.cast_one, mul_one]
+    exact wrap_of_lt hk
+  have hmul2 : (BinOp.mul).eval n 1 k = k := by
+    simp only [BinOp.eval, Nat.cast_one, one_mul]
+    exact wrap_of_lt hk
+  have hz : n = 0 → k = 0 := fun hn0 => by subst hn0; simp only [Nat.pow_zero] at hk; omega
+  have hshl : (BinOp.shl).eval n 0 k = k := by
+    by_cases hn0 : n = 0
+    · obtain rfl := hz hn0
+      subst hn0
+      simp [BinOp.eval]
+    · simp only [BinOp.eval, show ¬ (0 ≥ n) by omega, ↓reduceIte, Nat.shiftLeft_zero]
+      exact wrap_of_lt hk
+  have hshr : (BinOp.shr).eval n 0 k = k := by
+    by_cases hn0 : n = 0
+    · obtain rfl := hz hn0
+      subst hn0
+      simp [BinOp.eval]
+    · simp only [BinOp.eval, show ¬ (0 ≥ n) by omega, ↓reduceIte, Nat.shiftRight_zero]
+  have hsar : (BinOp.sar).eval n 0 k = k := by
+    by_cases hn0 : n = 0
+    · obtain rfl := hz hn0
+      subst hn0
+      simp [BinOp.eval, signed]
+    · simp only [BinOp.eval, show ¬ (0 ≥ n) by omega, ↓reduceIte, pow_zero, Int.ediv_one]
+      exact wrap_signed hk
+  have hdiv : (BinOp.evmUdiv).eval n k 1 = k := by simp [BinOp.eval]
+  exact ⟨by rw [binVal_int (by rfl), hmul1], by rw [binVal_int (by rfl), hmul2], by rw [binVal_int (by rfl), hshl],
+    by rw [binVal_int (by rfl), hshr], by rw [binVal_int (by rfl), hsar], by rw [binVal_int (by rfl), hdiv]⟩
+
 theorem binVal_mul_one {st : H.State} {structs : List (String × List Ty)} {n : Nat} {x : H.Val}
     (hx : x.fitsIn structs (.int n) = true) (hn : n ≠ 256) :
     H.binVal st .mul x (.int n 1) = some x ∧ H.binVal st .mul (.int n 1) x = some x := by
   obtain ⟨k, rfl, hk⟩ := fit_int hx hn
-  have h1 : (BinOp.mul).eval n k 1 = k := by
-    simp only [BinOp.eval, Nat.cast_one, mul_one]
-    exact wrap_of_lt hk
-  have h2 : (BinOp.mul).eval n 1 k = k := by
-    simp only [BinOp.eval, Nat.cast_one, one_mul]
-    exact wrap_of_lt hk
-  exact ⟨by rw [binVal_int (by rfl), h1], by rw [binVal_int (by rfl), h2]⟩
+  exact ⟨(binVal_ident_int hk).1, (binVal_ident_int hk).2.1⟩
 
 theorem binVal_mul_zero {st : H.State} {structs : List (String × List Ty)} {n : Nat} {x : H.Val}
     (hx : x.fitsIn structs (.int n) = true) :
@@ -250,16 +292,7 @@ theorem binVal_add_zero {st : H.State} {structs : List (String × List Ty)} {n :
 theorem binVal_shl_zero {st : H.State} {structs : List (String × List Ty)} {n : Nat} {x : H.Val}
     (hx : x.fitsIn structs (.int n) = true) (hn : n ≠ 256) : H.binVal st .shl (.int n 0) x = some x := by
   obtain ⟨k, rfl, hk⟩ := fit_int hx hn
-  have h : (BinOp.shl).eval n 0 k = k := by
-    by_cases hn0 : n = 0
-    · subst hn0
-      simp only [Nat.pow_zero] at hk
-      have : k = 0 := by omega
-      subst this
-      simp [BinOp.eval]
-    · simp only [BinOp.eval, show ¬ (0 ≥ n) by omega, ↓reduceIte, Nat.shiftLeft_zero]
-      exact wrap_of_lt hk
-  rw [binVal_int (by rfl), h]
+  exact (binVal_ident_int hk).2.2.1
 
 theorem binVal_sub_zero {st : H.State} {structs : List (String × List Ty)} {n : Nat} {x : H.Val}
     (hx : x.fitsIn structs (.int n) = true) : H.binVal st .sub x (.int n 0) = some x := by
@@ -315,41 +348,13 @@ theorem binVal_bitwise {st : H.State} {structs : List (String × List Ty)} {n m 
       · simp only [BinOp.eval]; rw [Nat.land_comm, Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt hk]
     exact ⟨by rw [binVal_int hg, h1], by rw [binVal_int hg, h2]⟩
 
-/-- The two's complement integer of a value of `n` bits, wrapped to `n` bits, is the value. -/
-theorem wrap_signed {n k : Nat} (hk : k < 2 ^ n) : wrap n (signed n k) = k := by
-  unfold signed
-  split
-  · exact wrap_of_lt hk
-  · unfold wrap
-    have h : ((k : Int) - 2 ^ n) % (2 ^ n : Int) = (k : Int) % (2 ^ n : Int) := Int.sub_emod_right _ _
-    rw [h, Int.emod_eq_of_lt (by omega) (by exact_mod_cast hk)]
-    rfl
-
 /-- `shr 0 x`, `sar 0 x` and `evm_udiv x 1` below 256 bits: the value. -/
 theorem binVal_shift_div {st : H.State} {structs : List (String × List Ty)} {n : Nat} {x : H.Val}
     (hx : x.fitsIn structs (.int n) = true) (hn : n ≠ 256) :
     H.binVal st .shr (.int n 0) x = some x ∧ H.binVal st .sar (.int n 0) x = some x ∧
       H.binVal st .evmUdiv x (.int n 1) = some x := by
   obtain ⟨k, rfl, hk⟩ := fit_int hx hn
-  have hshr : (BinOp.shr).eval n 0 k = k := by
-    by_cases hn0 : n = 0
-    · subst hn0
-      simp only [Nat.pow_zero] at hk
-      have : k = 0 := by omega
-      subst this
-      simp [BinOp.eval]
-    · simp only [BinOp.eval, show ¬ (0 ≥ n) by omega, ↓reduceIte, Nat.shiftRight_zero]
-  have hsar : (BinOp.sar).eval n 0 k = k := by
-    by_cases hn0 : n = 0
-    · subst hn0
-      simp only [Nat.pow_zero] at hk
-      have : k = 0 := by omega
-      subst this
-      simp [BinOp.eval, signed]
-    · simp only [BinOp.eval, show ¬ (0 ≥ n) by omega, ↓reduceIte, pow_zero, Int.ediv_one]
-      exact wrap_signed hk
-  have hdiv : (BinOp.evmUdiv).eval n k 1 = k := by simp [BinOp.eval]
-  exact ⟨by rw [binVal_int (by rfl), hshr], by rw [binVal_int (by rfl), hsar], by rw [binVal_int (by rfl), hdiv]⟩
+  exact (binVal_ident_int hk).2.2.2
 
 /-- What `identityBin` says: when the operands `a` and `b` evaluate to `X` and `Y`, each variable operand to a value that fits its
     declared type, and `binVal` of them is `v`, the operand it gives evaluates to `v`. -/

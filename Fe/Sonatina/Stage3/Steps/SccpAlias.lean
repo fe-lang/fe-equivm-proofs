@@ -5,6 +5,7 @@ import Fe.Sonatina.Stage3.Steps.FoldRules
 import Fe.Sonatina.Stage3.Steps.GepFold
 import Fe.Sonatina.Stage3.Steps.OvfFold
 import Fe.Sonatina.Stage3.Steps.SccpLoad
+import Fe.Sonatina.Stage3.Steps.StoInt
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Compose
 import Fe.Sonatina.Cfg.EnvFacts
@@ -34,6 +35,9 @@ is a `bitcast` of its base (`GepFold`).  The check of a pair `f`, `f₂` is four
     `M`, is `u`;
   - **an overflow operation on immediates** (`ovfR`, `ImmFold.ovfOf`): both its results are constants, the value and the flag, as
     `H.stepInst` computes them;
+  - **an identity at `i256` of an integer** (`intIdR`, `identityInt`): `mul x 1`, `mul 1 x`, `shl 0 x`, `shr 0 x`, `sar 0 x` and
+    `evm_udiv x 1` at 256 bits are `x` when `x` is of the integer class (`intCls`: `StoFwd.intClass`, closed by `StoFwd.intOk`), whose
+    values are no pointers;
   - **the field of a make** (`AggAlias.Entry`, as `aggregate_combine`'s): `extract_value u j` of `u` the make `a = agg.make T args`
     (or a value aliased to it) is the operand `args[j]`, read through the aliases, with `a` and the field in scope;
   - **a phi of one operand** (`AliasGen.AtEnter`): a phi whose operands from the real predecessors are, through the aliases, one
@@ -43,10 +47,11 @@ is a `bitcast` of its base (`GepFold`).  The check of a pair `f`, `f₂` is four
   statements, so that a statement comes after the definitions of the values it reads; the first rule that applies gives the entry.
   Each entry is located at the statement that defines it, its alias, if a value, in scope there, or at the entry of the block of its
   phi (`WfAX`).  The client (`clientX`) carries what the rules read: the definitions of the `zext`s, the `sext`s and the makes
-  (`DefFacts.DefPoint` of `zextSpec`, `sextSpec`, `AggAlias.makeSpec`) and that each bound value fits its declared type (`EnvFits`;
-  `DeclsNodup` from strict SSA, `declsNodup_of_hPre`); from them each rule's obligation holds at its statement
-  (`FoldRules.hid_identity_obl`, `hid_truncZext_obl`, `hid_truncSext_obl`; `hstep_foldA` for a fold; `obl_not`, `obl_mask`,
-  `obl_ovf`, `AggAlias.hid_extract`), and a phi's entry owes nothing (`AliasGen.completes_entry`);
+  (`DefFacts.DefPoint` of `zextSpec`, `sextSpec`, `AggAlias.makeSpec`), that each bound value fits its declared type (`EnvFits`;
+  `DeclsNodup` from strict SSA, `declsNodup_of_hPre`) and that the values of the integer class are integers (`StoFwd.IntEnv`); from
+  them each rule's obligation holds at its statement (`FoldRules.hid_identity_obl`, `hid_truncZext_obl`, `hid_truncSext_obl`;
+  `hstep_foldA` for a fold; `obl_not`, `obl_mask`, `obl_ovf`, `obl_int`, `AggAlias.hid_extract`), and a phi's entry owes nothing
+  (`AliasGen.completes_entry`);
 * **hop B** (`AdceH`): the statements and phis whose results the output does not name are removed (`dropLost`): the aliased ones,
   and the ones that were dead already or became dead (`AdceH` checks that each is removable and named nowhere in what is left);
 * **hop C** (`GepFold`): the `gep`s with zero indices that `f₂` has as `bitcast`s.
@@ -155,6 +160,33 @@ def ovfR (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Bool 
 def extractR (M : List (Nat × List AggArg)) (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
   (AggAlias.extractOf s).bind (AggAlias.resolve M L)
 
+/-- The identities `FoldRules.identityBin` leaves out at 256 bits, of a variable of the class `C`, which holds no pointer
+    (`StoFwd.IntEnv`): `mul x 1`, `mul 1 x`, `shl 0 x`, `shr 0 x`, `sar 0 x` and `evm_udiv x 1` are `x`. -/
+def identityInt (C : Nat → Bool) (op : BinOp) (a b : Operand) : Option Operand :=
+  match op, a, b with
+  | .mul, .var x, .imm 256 1 | .mul, .imm 256 1, .var x | .shl, .imm 256 0, .var x | .shr, .imm 256 0, .var x
+  | .sar, .imm 256 0, .var x | .evmUdiv, .var x, .imm 256 1 => if C x then some (.var x) else none
+  | _, _, _ => none
+
+/-- `v = op a b` is the operand `identityInt` gives for `a` and `b` read through `L`. -/
+def intIdR (C : Nat → Bool) (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
+  match s.dsts, s.inst with
+  | [(v, _)], .base (.bin op a b) => (identityInt C op (aliasOp L a) (aliasOp L b)).map (v, ·)
+  | _, _ => none
+
+/-- The integer class of `f` (`StoFwd.intClass`) where it is closed (`StoFwd.intOk`), else no variable. -/
+def intCls (f : HFunc) : Nat → Bool :=
+  let M := StoFwd.intClass f
+  let C : Nat → Bool := fun x => (M.find? x).isSome
+  if StoFwd.intOk C f then C else fun _ => false
+
+theorem intOk_intCls (f : HFunc) : StoFwd.intOk (intCls f) f = true := by
+  unfold intCls
+  dsimp only
+  split
+  · assumption
+  · exact StoFwd.intOk_none f
+
 /-- `v ↦ o` is what the statement `s` of `f` gives by one of the rules, its operands read through `L`. -/
 def AliasRule (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Prop :=
   foldR L s = some (v, o) ∨ identR (tysOf f) L s = some (v, o) ∨
@@ -254,6 +286,20 @@ theorem maskR_eq {tys : Nat → Option Ty} {zdefs : Nat → Option (Nat × Nat)}
     · cases h
   · cases h
 
+theorem intIdR_eq {C : Nat → Bool} {L : List (Nat × Operand)} {s : HStmt} {v : Nat} {o : Operand}
+    (h : intIdR C L s = some (v, o)) :
+    ∃ t op a b, s = ⟨[(v, t)], .base (.bin op a b)⟩ ∧ identityInt C op (aliasOp L a) (aliasOp L b) = some o := by
+  rcases s with ⟨ds, i⟩
+  unfold intIdR at h
+  split at h
+  · next v' t op a b hd hi =>
+    obtain ⟨o', ho, he⟩ := Option.map_eq_some_iff.mp h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    simp only at hd hi
+    exact ⟨t, op, a, b, by rw [hd, hi], ho⟩
+  · cases h
+
 theorem ovfR_eq {L : List (Nat × Operand)} {s : HStmt} {v : Nat} {o : Operand} (h : ovfR L s v o = true) :
     ∃ v₁ w₁ n₁ v₂ w₂ n₂, ovfOf (s.mapOps (aliasOp L)) = some ((v₁, w₁, n₁), (v₂, w₂, n₂)) ∧
       ((v = v₁ ∧ o = .imm w₁ n₁) ∨ (v = v₂ ∧ o = .imm w₂ n₂)) := by
@@ -299,18 +345,22 @@ theorem AliasRule.not_call {g : String} {as : List Operand} (hsi : s.inst = .bas
     rw [hse] at hsi
     cases hsi
 
-/-- `v ↦ o` is what the statement `s` gives by a rule of the check: one of `AliasRule`'s, `not` of an immediate, a mask over a known
-    width, or a constant of an overflow operation. -/
-def RuleX (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Prop :=
+/-- `v ↦ o` is what the statement `s` gives by a rule of the check, the integer class `C`: one of `AliasRule`'s, `not` of an
+    immediate, a mask over a known width, a constant of an overflow operation, or an identity at 256 bits of a variable of `C`. -/
+def RuleXC (f : HFunc) (C : Nat → Bool) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Prop :=
   AliasRule f L s v o ∨ notR L s = some (v, o) ∨ maskR (tysOf f) (fun u => (zextsOf f).lookup u) L s = some (v, o) ∨
-    ovfR L s v o = true
+    ovfR L s v o = true ∨ intIdR C L s = some (v, o)
 
-instance (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Decidable (RuleX f L s v o) := by
-  unfold RuleX; infer_instance
+instance (f : HFunc) (C : Nat → Bool) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) :
+    Decidable (RuleXC f C L s v o) := by
+  unfold RuleXC; infer_instance
+
+/-- `RuleXC` at the integer class of `f` (`intCls`). -/
+def RuleX (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Prop := RuleXC f (intCls f) L s v o
 
 /-- A statement a rule gives `v ↦ o` defines `v`. -/
 theorem RuleX.mem (h : RuleX f L s v o) : v ∈ s.dsts.map (·.1) := by
-  rcases h with h | h | h | h
+  rcases h with h | h | h | h | h
   · obtain ⟨ty, hty⟩ := h.dsts
     simp [hty]
   · obtain ⟨t, a, w, n, rfl, -⟩ := notR_eq h
@@ -321,10 +371,12 @@ theorem RuleX.mem (h : RuleX f L s v o) : v ∈ s.dsts.map (·.1) := by
     obtain ⟨t₁, t₂, hd⟩ := ovfOf_dsts hf
     have hd' : s.dsts = [(v₁, t₁), (v₂, t₂)] := hd
     rcases hv with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp [hd']
+  · obtain ⟨t, op, a, b, rfl, -⟩ := intIdR_eq h
+    simp
 
 /-- No rule gives an entry at a call. -/
 theorem RuleX.not_call {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as)) : ¬ RuleX f L s v o := by
-  rintro (h | h | h | h)
+  rintro (h | h | h | h | h)
   · exact AliasRule.not_call hsi h
   · obtain ⟨t, a, w, n, hse, -⟩ := notR_eq h
     rw [hse] at hsi
@@ -335,6 +387,9 @@ theorem RuleX.not_call {g : String} {as : List Operand} (hsi : s.inst = .base (.
   · obtain ⟨v₁, w₁, n₁, v₂, w₂, n₂, hf, -⟩ := ovfR_eq h
     rw [ovfOf_mapOps_eq_none (fun _ _ _ h => by rw [hsi] at h; cases h)] at hf
     cases hf
+  · obtain ⟨t, op, a, b, hse, -⟩ := intIdR_eq h
+    rw [hse] at hsi
+    cases hsi
 
 end rule
 
@@ -351,11 +406,11 @@ def orderOf (f : HFunc) : List HBlock :=
     rpo.filterMap f.block? ++ f.blocks.filter fun b => !rpo.contains b.id
 
 /-- The alias the statement `s` of one result gives by the first rule that applies: a fold, an identity, `trunc (zext y)`,
-    `trunc (sext y)`, `not` of an immediate, a mask over a known width. -/
-def ruleOf (tys : Nat → Option Ty) (zdefs sdefs : Nat → Option (Nat × Nat)) (L : List (Nat × Operand)) (s : HStmt) :
-    Option (Nat × Operand) :=
-  (foldR L s).or <| (identR tys L s).or <| (truncR tys zdefs L s).or <| (sextR tys sdefs L s).or <| (notR L s).or
-    (maskR tys zdefs L s)
+    `trunc (sext y)`, `not` of an immediate, a mask over a known width, an identity at 256 bits of a variable of the class `C`. -/
+def ruleOf (tys : Nat → Option Ty) (zdefs sdefs : Nat → Option (Nat × Nat)) (C : Nat → Bool) (L : List (Nat × Operand))
+    (s : HStmt) : Option (Nat × Operand) :=
+  (foldR L s).or <| (identR tys L s).or <| (truncR tys zdefs L s).or <| (sextR tys sdefs L s).or <| (notR L s).or <|
+    (maskR tys zdefs L s).or (intIdR C L s)
 
 /-- The operand a phi of `b` takes from its first real predecessor (a block whose terminator lists `b`), read through `L`: the
     alias a phi of one operand has. -/
@@ -371,6 +426,7 @@ def aliasesOf (f f₂ : HFunc) : List (Nat × Operand) :=
   let Z := zextsOf f
   let S := sextsOf f
   let M := AggAlias.makesOf f
+  let C := intCls f
   (orderOf f).foldl (fun L b =>
     let L := b.phis.foldl (fun L φ =>
       if f₂.ids.contains φ.dst then L else
@@ -381,7 +437,7 @@ def aliasesOf (f f₂ : HFunc) : List (Nat × Operand) :=
       match s.dsts with
       | [(v, _)] =>
         if f₂.ids.contains v then L else
-        match (ruleOf (fun x => D.lookup x) (fun u => Z.lookup u) (fun u => S.lookup u) L s).or (extractR M L s) with
+        match (ruleOf (fun x => D.lookup x) (fun u => Z.lookup u) (fun u => S.lookup u) C L s).or (extractR M L s) with
         | some p => L ++ [p]
         | none => L
       | [(v, _), (o, _)] =>
@@ -405,8 +461,9 @@ def WfAX (f : HFunc) (L : List (Nat × Operand)) : Prop :=
     `AggAlias.entryOk`; or `AliasGen.atEnterB`. -/
 def wfAXB (f : HFunc) (L : List (Nat × Operand)) : Bool :=
   let D := Steps.defsOf f.skel
+  let C := intCls f
   L.all fun p => (f.blocks.any fun b => b.body.zipIdx.any fun q =>
-      q.1.dsts.any (·.1 == p.1) && decide (RuleX f L q.1 p.1 p.2) && useOk D f.dom b.id q.2 p.2) ||
+      q.1.dsts.any (·.1 == p.1) && decide (RuleXC f C L q.1 p.1 p.2) && useOk D f.dom b.id q.2 p.2) ||
     AggAlias.entryOk f D f.dom (AggAlias.makesOf f) L p.1 p.2 || AliasGen.atEnterB f L p.1 p.2
 
 theorem wfAX_of_wfAXB {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} (h : wfAXB f L = true) : WfAX f L := by
@@ -769,17 +826,68 @@ theorem obl_ovf (hP : hPre f = true) {b k : Nat} {blk : HBlock} {s : HStmt} (hb 
       simp at hnd
     | j + 2, hj => simp at hj
 
+/-- What `identityInt` says: when `a` and `b` evaluate to `X` and `Y`, the variable of the class to an integer below `2 ^ 256`
+    (`StoFwd.IntEnv`), and `binVal` of them is `v`, the operand it gives evaluates to `v`. -/
+theorem identityInt_val {C : Nat → Bool} {e : HEnv} (hI : StoFwd.IntEnv C e) {st : H.State} {op : BinOp} {a b o : Operand}
+    {X Y v : H.Val} (hrec : identityInt C op a b = some o) (hX : H.evalOp e a = some X) (hY : H.evalOp e b = some Y)
+    (hv : H.binVal st op X Y = some v) : H.evalOp e o = some v := by
+  unfold identityInt at hrec
+  split at hrec <;> (try split at hrec) <;> (try cases hrec)
+  all_goals simp only [H.evalOp, Option.some.injEq] at hX hY ⊢
+  · next x₀ hc =>
+    subst hY
+    obtain ⟨k, rfl, hk⟩ := hI x₀ hc X hX
+    rw [(FoldRules.binVal_ident_int hk).1] at hv; cases hv; exact hX
+  · next x₀ hc =>
+    subst hX
+    obtain ⟨k, rfl, hk⟩ := hI x₀ hc Y hY
+    rw [(FoldRules.binVal_ident_int hk).2.1] at hv; cases hv; exact hY
+  · next x₀ hc =>
+    subst hX
+    obtain ⟨k, rfl, hk⟩ := hI x₀ hc Y hY
+    rw [(FoldRules.binVal_ident_int hk).2.2.1] at hv; cases hv; exact hY
+  · next x₀ hc =>
+    subst hX
+    obtain ⟨k, rfl, hk⟩ := hI x₀ hc Y hY
+    rw [(FoldRules.binVal_ident_int hk).2.2.2.1] at hv; cases hv; exact hY
+  · next x₀ hc =>
+    subst hX
+    obtain ⟨k, rfl, hk⟩ := hI x₀ hc Y hY
+    rw [(FoldRules.binVal_ident_int hk).2.2.2.2.1] at hv; cases hv; exact hY
+  · next x₀ hc =>
+    subst hY
+    obtain ⟨k, rfl, hk⟩ := hI x₀ hc X hX
+    rw [(FoldRules.binVal_ident_int hk).2.2.2.2.2] at hv; cases hv; exact hX
+
+/-- The obligation of an identity at 256 bits of an integer (`identityInt_val`). -/
+theorem obl_int {C : Nat → Bool} {e : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val} {v : Nat} {o : Operand}
+    (hI : StoFwd.IntEnv C e) (hag : ∀ a ∈ s.inst.ops, H.evalOp e (aliasOp L a) = H.evalOp e a)
+    (hst : HStep c I e st s (.ok vals st')) (h : intIdR C L s = some (v, o)) : FoldRules.Obl s.dsts v vals e o := by
+  obtain ⟨t, op, a, b, rfl, hrec⟩ := intIdR_eq h
+  refine FoldRules.obl_single rfl ?_
+  cases hst with
+  | ok hi =>
+    obtain ⟨X, Y, r, hX, -, hY, -, hr, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hi
+    refine ⟨r, rfl, identityInt_val hI hrec ?_ ?_ hr⟩
+    · rw [hag a (by simp [HInst.ops, Inst.args]), hX]
+    · rw [hag b (by simp [HInst.ops, Inst.args]), hY]
+  | alloca hs' => cases hs'
+  | objAlloc hs' => cases hs'
+  | malloc hs' => cases hs'
+
 /-- The obligation of an entry a rule of `RuleX` gives at the statement `s`. -/
 theorem obl_of_ruleX (hP : hPre f = true) (hC : AliasGen.Covered f L) {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
     {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e) (hd : DefPoint (zextSpec c f) f b k e st)
-    (hds : DefPoint (sextSpec c f) f b k e st) (hfit : EnvFits c.structs f e) (hst : HStep c I e st s (.ok vals st'))
-    {v : Nat} {o : Operand} (hrule : RuleX f L s v o) : FoldRules.Obl s.dsts v vals e o := by
-  rcases hrule with h | h | h | h
+    (hds : DefPoint (sextSpec c f) f b k e st) (hfit : EnvFits c.structs f e) (hI : StoFwd.IntEnv (intCls f) e)
+    (hst : HStep c I e st s (.ok vals st')) {v : Nat} {o : Operand} (hrule : RuleX f L s v o) :
+    FoldRules.Obl s.dsts v vals e o := by
+  rcases hrule with h | h | h | h | h
   · exact obl_of_rule hP hC hb hr hs hα hd hds hfit hst h
   · exact obl_not (AliasGen.stmt_agree hP hC hb hr hs hα) hst h
   · exact obl_mask hP hC hb hr hs hα hd hfit hst h
   · exact obl_ovf hP hb hs (AliasGen.stmt_agree hP hC hb hr hs hα) hst h
+  · exact obl_int hI (AliasGen.stmt_agree hP hC hb hr hs hα) hst h
 
 /-- A statement that gives values completes the entries it defines: a rule's (`obl_of_ruleX`), or the field of a make
     (`AggAlias.hid_extract`); no phi's entry is a statement's result. -/
@@ -787,13 +895,13 @@ theorem hidX (hP : hPre f = true) (hW : WfAX f L) {b k : Nat} {blk : HBlock} {s 
     (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
     {st st' : H.State} {vals : List H.Val} (hα : AliasPoint f L b k e) (hd : DefPoint (zextSpec c f) f b k e st)
     (hds : DefPoint (sextSpec c f) f b k e st) (hdm : DefPoint (AggAlias.makeSpec c) f b k e st)
-    (hfit : EnvFits c.structs f e) (hst : HStep c I e st s (.ok vals st')) :
+    (hfit : EnvFits c.structs f e) (hI : StoFwd.IntEnv (intCls f) e) (hst : HStep c I e st s (.ok vals st')) :
     ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
       ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
   intro v o hl j hj
   rcases hW v o hl with ⟨ba, ka, bk, sv, hbl, hsv, hrule, -⟩ | hE | ⟨ba, bl, φ, hbl, hφ, rfl, -⟩
   · obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv hrule.mem hb hs (mem_of_idx hj)
-    exact obl_of_ruleX hP (hW.locatedMix.covered hP) hb hr hs hα hd hds hfit hst hrule j hj
+    exact obl_of_ruleX hP (hW.locatedMix.covered hP) hb hr hs hα hd hds hfit hI hst hrule j hj
   · have hE' := hE
     obtain ⟨b₀, k₀, blk₀, s₀, u, j₀, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, -⟩ := hE'
     have hds₀ := AggAlias.extractOf_dsts hx
@@ -838,42 +946,45 @@ theorem makeSpec_not_call {s : HStmt} {g : String} {as : List Operand} (hsi : s.
   obtain ⟨_, _, _, _, rfl⟩ := AggAlias.makeSupp_inv h
   cases hsi
 
-/-- The definitions of the `zext`s, the `sext`s and the makes and the declared types along a run: the client of the aliases of
-    `WfAX`.  None of the three specs reads the state, so the definition facts hold at every state. -/
+/-- The definitions of the `zext`s, the `sext`s and the makes, the declared types and the integers of the class along a run: the
+    client of the aliases of `WfAX`.  None of the three specs reads the state, so the definition facts hold at every state. -/
 def clientX (hP : hPre f = true) (hW : WfAX f L) : AliasGen.Client f L c I where
   P b k e := (∀ st, DefPoint (zextSpec c f) f b k e st) ∧ (∀ st, DefPoint (sextSpec c f) f b k e st) ∧
-    (∀ st, DefPoint (AggAlias.makeSpec c) f b k e st) ∧ EnvFits c.structs f e
+    (∀ st, DefPoint (AggAlias.makeSpec c) f b k e st) ∧ EnvFits c.structs f e ∧ StoFwd.IntEnv (intCls f) e
   stepOk hb hr hs _ hd hst hbv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
-      let ⟨w, hw, hv⟩ := (zextSpec c f).run hsupp hd.2.2.2 hst; ⟨w, hw, hv⟩,
+      let ⟨w, hw, hv⟩ := (zextSpec c f).run hsupp hd.2.2.2.1 hst; ⟨w, hw, hv⟩,
       fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.1 _) hbv fun hsupp =>
-      let ⟨w, hw, hv⟩ := (sextSpec c f).run hsupp hd.2.2.2 hst; ⟨w, hw, hv⟩,
+      let ⟨w, hw, hv⟩ := (sextSpec c f).run hsupp hd.2.2.2.1 hst; ⟨w, hw, hv⟩,
       fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.2.1 _) hbv fun hsupp =>
       let ⟨w, hw, hv⟩ := (AggAlias.makeSpec c).run hsupp trivial hst; ⟨w, hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
-        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2 hbv⟩
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2.1 hbv,
+      StoFwd.intEnv_step (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd.2.2.2.2 hst hbv⟩
   stepCall hb hr hs _ hd hsi hbv :=
     ⟨fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (zextSpec_not_call hsi hsupp).elim,
       fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.1 _) hbv fun hsupp => (sextSpec_not_call hsi hsupp).elim,
       fun _ => DefFacts.defPoint_succ hP hb hr hs (hd.2.2.1 _) hbv fun hsupp => (makeSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
-        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2 hbv⟩
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2.1 hbv,
+      StoFwd.intEnv_call (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hd.2.2.2.2 hbv⟩
   hidStep hb hr hs hα hd hst hbv :=
     completes_of_idx hP hW.locatedMix hb hr hs hbv
-      (hidX hP hW hb hr hs hα (hd.1 _) (hd.2.1 _) (hd.2.2.1 _) hd.2.2.2 hst)
+      (hidX hP hW hb hr hs hα (hd.1 _) (hd.2.1 _) (hd.2.2.1 _) hd.2.2.2.1 hd.2.2.2.2 hst)
   hidCall hb hr hs _ _ hsi hbv := completes_of_idx hP hW.locatedMix hb hr hs hbv
     fun _ _ hl _ hj => (hid_callX hP hW hb hs hsi hl (mem_of_idx hj)).elim
   Pb e prev _ := (∀ st, DefBlk (zextSpec c f) f e st prev) ∧ (∀ st, DefBlk (sextSpec c f) f e st prev) ∧
-    (∀ st, DefBlk (AggAlias.makeSpec c) f e st prev) ∧ EnvFits c.structs f e
+    (∀ st, DefBlk (AggAlias.makeSpec c) f e st prev) ∧ EnvFits c.structs f e ∧ StoFwd.IntEnv (intCls f) e
   zero hb hi _ hpb he :=
     ⟨fun _ => DefFacts.defPoint_zero hP hb hi (hpb.1 _) he,
       fun _ => DefFacts.defPoint_zero hP hb hi (hpb.2.1 _) he,
       fun _ => DefFacts.defPoint_zero hP hb hi (hpb.2.2.1 _) he,
-      EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2.2.2 (by rw [← enter_eq c I]; exact he)⟩
+      EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.2.2.2.1 (by rw [← enter_eq c I]; exact he),
+      StoFwd.intEnv_enter (intOk_intCls f) (List.mem_of_find?_eq_some hb) he hpb.2.2.2.2⟩
   edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPoint_edge hb (hd.1 _), fun _ => DefFacts.defPoint_edge hb (hd.2.1 _),
     fun _ => DefFacts.defPoint_edge hb (hd.2.2.1 _), hd.2.2.2⟩
   init _ hbv := ⟨(fun _ _ hp => by cases hp), (fun _ _ hp => by cases hp), (fun _ _ hp => by cases hp),
-    EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv⟩
+    EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv, StoFwd.intEnv_init (intOk_intCls f) hbv⟩
 
 /-- Hop A of `WfAX`: the values a rule, a make or a phi of one operand aliases are replaced by their aliases. -/
 theorem foldSimX (hP : hPre f = true) (hW : WfAX f L) (I : ExecutionEnv) :

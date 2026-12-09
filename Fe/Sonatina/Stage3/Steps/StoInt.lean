@@ -88,6 +88,53 @@ theorem binVal_int {st : H.State} {op : BinOp} {x y v : H.Val}
     · cases h; rfl
     · cases h
 
+/-- `ptrBin` keeps no pointer through `and` with `k` other than all ones, nor through `or` and `xor` with `k` other than `0`. -/
+theorem ptrBin_none_at {op : BinOp} {k : Nat}
+    (h : (op = .and ∧ (k == 2 ^ 256 - 1) = false) ∨ ((op = .or ∨ op = .xor) ∧ (k == 0) = false)) (b o : Nat) (p : Bool) :
+    H.ptrBin op b o k p = none := by
+  rcases h with ⟨rfl, hk⟩ | ⟨rfl | rfl, hk⟩ <;> simp only [H.ptrBin] <;> split <;> first | rfl | (subst_vars; simp at hk)
+
+/-- `binVal` with an integer of word `k` as one operand, through which `ptrBin` keeps no pointer: no pointer. -/
+theorem binVal_int_imm {st : H.State} {op : BinOp} {x y v : H.Val} {k : Nat} (hp : ∀ b o p, H.ptrBin op b o k p = none)
+    (hxy : (∃ n, y = .int n k) ∨ ∃ n, x = .int n k) (h : H.binVal st op x y = some v) : v.isPtr = false := by
+  unfold H.binVal at h
+  split at h
+  · cases h
+  · split at h
+    · cases h; rfl
+    · rcases hxy with ⟨n, hy⟩ | ⟨n, hx⟩
+      · cases hy
+        rw [hp] at h
+        cases h
+        rfl
+      · cases hx
+    · rcases hxy with ⟨n, hy⟩ | ⟨n, hx⟩
+      · cases hy
+      · cases hx
+        rw [hp] at h
+        cases h
+        rfl
+    · cases h; rfl
+    · cases h
+
+/-- `binVal` of the operands `a` and `b` of an operation that keeps no pointer through them (`ptrKeepAt`): no pointer. -/
+theorem binVal_int_at {st : H.State} {e : HEnv} {op : BinOp} {a b : Operand} {x y v : H.Val}
+    (hk : ptrKeepAt op a b = false) (ha : H.evalOp e a = some x) (hb : H.evalOp e b = some y)
+    (h : H.binVal st op x y = some v) : v.isPtr = false := by
+  unfold ptrKeepAt at hk
+  split at hk
+  all_goals first
+    | exact binVal_int (.inl hk) h
+    | (simp only [H.evalOp, Option.some.injEq] at ha hb
+       subst_vars
+       first
+         | exact binVal_int_imm (ptrBin_none_at (.inl ⟨rfl, hk⟩)) (.inl ⟨_, rfl⟩) h
+         | exact binVal_int_imm (ptrBin_none_at (.inl ⟨rfl, hk⟩)) (.inr ⟨_, rfl⟩) h
+         | exact binVal_int_imm (ptrBin_none_at (.inr ⟨.inl rfl, hk⟩)) (.inl ⟨_, rfl⟩) h
+         | exact binVal_int_imm (ptrBin_none_at (.inr ⟨.inl rfl, hk⟩)) (.inr ⟨_, rfl⟩) h
+         | exact binVal_int_imm (ptrBin_none_at (.inr ⟨.inr rfl, hk⟩)) (.inl ⟨_, rfl⟩) h
+         | exact binVal_int_imm (ptrBin_none_at (.inr ⟨.inr rfl, hk⟩)) (.inr ⟨_, rfl⟩) h)
+
 theorem castVal_int {st : H.State} {op : CastOp} {x v : H.Val} {ty : Ty}
     (hx : castKeep op = false ∨ x.isPtr = false) (h : H.castVal st op x ty = some v) : v.isPtr = false := by
   unfold H.castVal at h
@@ -151,7 +198,8 @@ theorem stepInst_int_bin (hI : IntEnv C e) {op : BinOp} {a b : Operand} (h : int
   repeat' split
   all_goals first
     | int_close
-    | exact IntRes.one (binVal_int (h.imp id fun h => ⟨intOp_spec hI h.1 ‹H.evalOp e a = some _›,
+    | exact IntRes.one (h.elim (fun hk => binVal_int_at hk ‹H.evalOp e a = some _› ‹H.evalOp e b = some _›
+        ‹H.binVal _ _ _ _ = some _›) fun h => binVal_int (.inr ⟨intOp_spec hI h.1 ‹H.evalOp e a = some _›,
         intOp_spec hI h.2 ‹H.evalOp e b = some _›⟩) ‹H.binVal _ _ _ _ = some _›) _
 
 theorem stepInst_int_cast (hI : IntEnv C e) {op : CastOp} {a : Operand} {ty : Ty}
