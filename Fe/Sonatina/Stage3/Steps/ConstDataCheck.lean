@@ -35,8 +35,8 @@ theorem good_init {cx : Cx} {f : HFunc}
     have : x ∈ f.ids := by
       simp only [H.HFunc.ids, List.mem_append]
       exact Or.inl (List.mem_map.mpr ⟨(x, Ty.constRef t), ht, rfl⟩)
-    show (!f.ids.contains x) = false
-    simp [this]
+    show ((f.idSet.find? x).isNone) = false
+    rw [HFunc.not_in_idSet]; simp [this]
   have hrefs : ∀ x, (∃ t, (x, Ty.constRef t) ∈ f.params) → x ∈ (fxOf cx f).refParams := fun x hx =>
     mem_refParams.mpr hx
   refine ⟨?_, fun k hk => by simp at hk, List.nodup_nil, fun q hq => by simp at hq⟩
@@ -352,8 +352,8 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     have hb : pr.1 ∈ f.blocks := (List.of_mem_zip hpr').1
     refine ⟨?_, pr.1, hb, s, hs, d, hd, rfl⟩
     have : d.1 ∈ f.ids := (HFunc.blockIn hb).dsts s hs d hd
-    show (!f.ids.contains d.1) = false
-    simp [this]
+    show ((f.idSet.find? d.1).isNone) = false
+    rw [HFunc.not_in_idSet]; simp [this]
   have hPf : hPre f = true := by simpa using hP
   have hident : (f.blocks.zip f'.blocks).map (·.1.id) = f.blocks.map (·.id) := by
     rw [show (f.blocks.zip f'.blocks).map (·.1.id) = ((f.blocks.zip f'.blocks).map Prod.fst).map (·.id) from by
@@ -364,7 +364,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     refine h1.nodup_iff.mpr ?_
     simpa [skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using hPre_ids hPf
   obtain ⟨hgS, hext0, hES, -, -, hpairs⟩ := walkBlocks_spec (idom := fun b => (Steps.domTree f.skel).idom.find? b) (fx := fxOf cx f)
-    (fun x => rfl) _ _ _ []
+    (fun x => HFunc.not_in_idSet f x) _ _ _ []
     _ hw (good_init hcd') (fun k l hk => by simp [List.lookup] at hk) hdst
     (fun pr hpr φ hφ => by
       have hpr' : pr ∈ f.blocks.zip f'.blocks := by
@@ -373,8 +373,8 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
         · exact h0
       have hb : pr.1 ∈ f.blocks := (List.of_mem_zip hpr').1
       have : φ.dst ∈ f.ids := (HFunc.blockIn hb).phiDst φ hφ
-      show (!f.ids.contains φ.dst) = false
-      simp [this])
+      show ((f.idSet.find? φ.dst).isNone) = false
+      rw [HFunc.not_in_idSet]; simp [this])
     hnd (fun _ _ => rfl)
   have : Nonempty St := ⟨{}⟩
   choose! sIn sOut hgin hgout hxin hxout hwalk hEout hnone hstab hfzIn hintsIn hlocFz using hpairs
@@ -403,7 +403,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
       · exact List.mem_append_left _ (List.mem_append_left _ (mem_keys_of_lookup (Option.isSome_iff_exists.mp hx).choose_spec))
       · exact List.mem_append_left _ (List.mem_append_right _ (mem_keys_of_lookup (Option.isSome_iff_exists.mp hx).choose_spec))
       · exact List.mem_append_right _ (mem_keys_of_lookup (Option.isSome_iff_exists.mp hx).choose_spec)
-    simpa using hnone' x hmem
+    simpa [in_outputBindsSet] using hnone' x hmem
   have hdyn : FinalDyn (fxOf cx f) st := by
     have hall := List.find?_eq_none.mp hdi
     have key : ∀ y ∈ st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn), ¬ st.erased y.1 ∧ y.1 ∉ (fxOf cx f).refParams := by
@@ -420,8 +420,8 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     exact ⟨fun x o ho y hy => key y (List.mem_append_left _ (List.mem_flatMap.mpr ⟨(x, o), mem_of_lookup ho, hy⟩)),
       fun x ty o ho y hy => key y (List.mem_append_right _ (List.mem_flatMap.mpr ⟨(x, (ty, o)), mem_of_lookup ho, hy⟩))⟩
   have hfr : ∀ x, x ∈ f.ids → (fxOf cx f).fresh x = false := fun x hx => by
-    show (!f.ids.contains x) = false
-    simp [hx]
+    show ((f.idSet.find? x).isNone) = false
+    rw [HFunc.not_in_idSet]; simp [hx]
   have hrpDef : ∀ blk ∈ f.blocks, ∀ p ∈ (fxOf cx f).refParams, p ∉ blockDefs blk := by
     intro blk hb p hp hdef
     obtain ⟨t, ht⟩ := mem_refParams.mp hp
@@ -534,7 +534,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
   refine ⟨by simpa using hname, st, ?_⟩
   exact
     { fx_f := rfl
-      fresh := fun x => rfl
+      fresh := fun x => HFunc.not_in_idSet f x
       refs := rfl
       hP := hPf
       params := by simpa using hparams

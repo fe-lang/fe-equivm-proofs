@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.MiniAdce
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.CodeLoad
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Stage3.Steps.UpdateF
@@ -87,7 +88,9 @@ def blocksOk (ids ids' : List Nat) (decls : List (Nat × Ty)) : List HBlock → 
   | _, _ => false
 
 /-- No value is declared at two types. -/
-def declUniqueB (f : HFunc) : Bool := f.decls.all fun p => f.decls.lookup p.1 == some p.2
+def declUniqueB (f : HFunc) : Bool :=
+  let T := f.tyMap
+  f.decls.all fun p => T.find? p.1 == some p.2
 
 def checkFunc (f f' : HFunc) : Bool :=
   f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
@@ -215,7 +218,7 @@ theorem declUnique_of {f : HFunc} (h : declUniqueB f = true) : DeclUnique f := b
   unfold declUniqueB at h
   have a₁ := List.all_eq_true.mp h (v, t₁) h₁
   have a₂ := List.all_eq_true.mp h (v, t₂) h₂
-  simp only [beq_iff_eq] at a₁ a₂
+  simp only [HFunc.tyMap_find?, beq_iff_eq] at a₁ a₂
   rw [a₁] at a₂
   exact Option.some.inj a₂
 

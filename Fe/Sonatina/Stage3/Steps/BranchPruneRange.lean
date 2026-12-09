@@ -207,29 +207,28 @@ end sim
     not trust; it seeds the integer claims and the claims about the words.  The conditions are decided by the integer claims of the
     `.int` transfer (`wfRB`), or else by those of `Cae.zextT` (`wfZB`, with the claims of CAE). -/
 def checkFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f f' : HFunc) : Bool :=
-  let pre := hintPre f
-  let R := deriveHintT .int f pre record
-  let RW := wordHint f pre record
-  let RI := deriveHintT (Cae.zextT f) f pre record
-  hPre f &&
-    match decideOf f f' with
-    | none => false
-    | some L =>
-      (hintOk f R && wfRB f R RW L || hintOkT (Cae.zextT f) f RI && wfZB f RI RW (Cae.zHint f pre) L) &&
-        tailOk structs globals (mapFunc L f) f'
+  match decideOf f f' with
+  | none => false
+  | some L =>
+    hPre f &&
+      let pre := hintPre f
+      let R := deriveHintT .int f pre record
+      let RW := wordHint f pre record
+      (hintOk f R && wfRB f R RW L ||
+        (let RI := deriveHintT (Cae.zextT f) f pre record
+         hintOkT (Cae.zextT f) f RI && wfZB f RI RW (Cae.zHint f pre) L)) &&
+      tailOk structs globals (mapFunc L f) f'
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f f' : HFunc}
     (h : checkFuncR structs globals record f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
   unfold checkFuncR at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨hP, h⟩ := h
   rcases hd : decideOf f f' with _ | L
   · rw [hd] at h; cases h
   rw [hd] at h
   simp only [Bool.and_eq_true, Bool.or_eq_true] at h
-  obtain ⟨hw, ht⟩ := h
+  obtain ⟨hP, hw, ht⟩ := h
   refine FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg)) ?_
   rcases hw with ⟨hok, hw⟩ | ⟨hok, hw⟩
   · exact rangeSim hP (wfR_of_wfRB hP hw) hok (wordHint_ok hok) c I hcf

@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.DemandRel
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Cfg.RelValid
@@ -108,6 +109,47 @@ def Shape.reads (s : HStmt) (d : Nat) : Shape → List Nat
 /-- The bits statement `s` reads of its operands when `d` is demanded of its result. -/
 def readBits (f : HFunc) (s : HStmt) (d : Nat) : List Nat := (shapeOf f s d).reads s d
 
+/-- The declared width of a value from a precomputed type map `T`. -/
+def widthOfM (T : Steps.NatMap Ty) (y : Nat) : Nat := ((T.find? y).map Ty.bits).getD 0
+
+/-- A 256-bit operand in range, using a precomputed type map `T`. -/
+def op256M (T : Steps.NatMap Ty) : Operand → Bool
+  | .var y => widthOfM T y == 256
+  | .imm w n => w == 256 && decide (n < W)
+
+theorem op256M_eq (f : HFunc) (o : Operand) : op256M f.tyMap o = op256 f o := by
+  cases o <;> simp [op256M, op256, widthOfM, widthOf, HFunc.tyMap_find?]
+
+/-- `shapeOf` using a precomputed type map `T`. -/
+def shapeOfM (T : Steps.NatMap Ty) (s : HStmt) (d : Nat) : Shape :=
+  match s.dsts, s.inst with
+  | [_], .base (.bin op a b) =>
+    match binOp2? op with
+    | some o => if op256M T a && op256M T b then .bin op o a b else .full
+    | none => .full
+  | [_], .base (.cmp cop a b) => if d &&& MW == 0 then .cmpZ cop a b else .full
+  | [_], .base (.isZero a) => if d &&& MW == 0 then .isZeroZ a else .full
+  | [_], .base (.not a) => if op256M T a then .not a else .full
+  | [_], .base (.cast .trunc a ty) => if Ty.value ty then .cast .trunc a ty else .full
+  | [_], .base (.cast .zext a ty) => if Ty.value ty then .cast .zext a ty else .full
+  | [], .base (.evm .mstore8 [p, v]) => .mstore8 p v
+  | _, _ => .full
+
+/-- `readBits` using a precomputed type map `T`. -/
+def readBitsM (T : Steps.NatMap Ty) (s : HStmt) (d : Nat) : List Nat := (shapeOfM T s d).reads s d
+
+theorem readBitsM_eq (f : HFunc) (s : HStmt) (d : Nat) : readBitsM f.tyMap s d = readBits f s d := by
+  have hsh : shapeOfM f.tyMap s d = shapeOf f s d := by
+    unfold shapeOfM shapeOf
+    rcases s with ⟨ds, i⟩
+    cases ds with
+    | nil => cases i <;> simp [op256M_eq]
+    | cons _ tl =>
+      cases tl with
+      | nil => cases i <;> simp [op256M_eq]
+      | cons _ _ => rfl
+  simp [readBitsM, readBits, hsh]
+
 /-- The demand of the result of a statement with one result (`0` for any other: what it reads does not depend on it). -/
 def resDemand (D : Nat → Nat) (s : HStmt) : Nat :=
   match s.dsts with
@@ -119,45 +161,48 @@ def resDemand (D : Nat → Nat) (s : HStmt) : Nat :=
 /-- `a ⊆ b` as masks. -/
 def subB (a b : Nat) : Bool := a &&& b == a
 
-/-- The demand of a value in a table (`0` if it has none). -/
-def getD (Dl : List (Nat × Nat)) (y : Nat) : Nat := (Dl.lookup y).getD 0
+/-- The demand of a value in a map (`0` if it has none). -/
+def getD (Dm : Steps.NatMap Nat) (y : Nat) : Nat := (Dm.find? y).getD 0
 
-/-- The table with the demand of `y` grown by `r`. -/
-def grow (Dl : List (Nat × Nat)) (y r : Nat) : List (Nat × Nat) :=
-  let old := getD Dl y
-  if old ||| r == old then Dl else (y, old ||| r) :: Dl.filter (·.1 != y)
+/-- The map with the demand of `y` grown by `r`, plus whether it changed. -/
+def grow (st : Steps.NatMap Nat × Bool) (y r : Nat) : Steps.NatMap Nat × Bool :=
+  let old := getD st.1 y
+  let nw := old ||| r
+  if nw == old then st else (st.1.insert y nw, true)
 
 /-- One backward round over the function: every use grows its operand's demand by what it reads. -/
-def round (f : HFunc) (Dl : List (Nat × Nat)) : List (Nat × Nat) :=
-  f.blocks.reverse.foldl (fun Dl b =>
-    let Dl := b.term.ops.foldl (fun Dl o => match o with
-      | .var y => grow Dl y MW
-      | .imm .. => Dl) Dl
-    let Dl := b.body.reverse.foldl (fun Dl s =>
-      ((readBits f s (resDemand (getD Dl) s)).zip s.inst.ops).foldl (fun Dl (r, o) => match o with
-        | .var y => grow Dl y r
-        | .imm .. => Dl) Dl) Dl
-    b.phis.foldl (fun Dl φ => φ.incoming.foldl (fun Dl (o, _) => match o with
-      | .var y => grow Dl y (getD Dl φ.dst)
-      | .imm .. => Dl) Dl) Dl) Dl
+def round (T : Steps.NatMap Ty) (f : HFunc) (Dm : Steps.NatMap Nat) : Steps.NatMap Nat × Bool :=
+  f.blocks.reverse.foldl (fun st b =>
+    let st := b.term.ops.foldl (fun st o => match o with
+      | .var y => grow st y MW
+      | .imm .. => st) st
+    let st := b.body.reverse.foldl (fun st s =>
+      ((readBitsM T s (resDemand (getD st.1) s)).zip s.inst.ops).foldl (fun st (r, o) => match o with
+        | .var y => grow st y r
+        | .imm .. => st) st) st
+    b.phis.foldl (fun st φ => φ.incoming.foldl (fun st (o, _) => match o with
+      | .var y => grow st y (getD st.1 φ.dst)
+      | .imm .. => st) st) st) (Dm, false)
 
 /-- The least demand, by rounds to a fixpoint (at most `n`); not trusted: `usesOk` checks it. -/
-def deriveLoop (f : HFunc) : Nat → List (Nat × Nat) → List (Nat × Nat)
-  | 0, Dl => Dl
-  | n + 1, Dl =>
-    let Dl' := round f Dl
-    if Dl' == Dl then Dl else deriveLoop f n Dl'
+def deriveLoop (T : Steps.NatMap Ty) (f : HFunc) : Nat → Steps.NatMap Nat → Steps.NatMap Nat
+  | 0, Dm => Dm
+  | n + 1, Dm =>
+    match round T f Dm with
+    | (Dm', true) => deriveLoop T f n Dm'
+    | (Dm', false) => Dm'
 
-def deriveDemand (f : HFunc) : List (Nat × Nat) := deriveLoop f 256 []
+def deriveDemand (f : HFunc) : Steps.NatMap Nat := deriveLoop f.tyMap f 256 .empty
 
 /-- Each use reads within the demand of its operand: a statement's (`readBits` at the demand of its result), a phi's (the phi's
     demand), a terminator's (every bit). -/
 def usesOk (f : HFunc) (D : Nat → Nat) : Bool :=
+  let T := f.tyMap
   f.blocks.all fun b =>
     (b.phis.all fun φ => φ.incoming.all fun (o, _) => match o with
       | .var y => subB (D φ.dst) (D y)
       | .imm .. => true) &&
-    (b.body.all fun s => ((readBits f s (resDemand D s)).zip s.inst.ops).all fun (r, o) => match o with
+    (b.body.all fun s => ((readBitsM T s (resDemand D s)).zip s.inst.ops).all fun (r, o) => match o with
       | .var y => subB r (D y)
       | .imm .. => true) &&
     (b.term.ops.all fun o => match o with
@@ -186,19 +231,20 @@ def reachB (f : HFunc) (D : Nat → Nat) : Nat → Nat → Nat → Bool
     | none => false
 
 /-- The check of the demand and of the removed masks `L`. -/
-def demandOk (f : HFunc) (Dl : List (Nat × Nat)) (L : List (Nat × Operand)) : Bool :=
-  usesOk f (getD Dl) && L.all fun (v, t) => match t with
-    | .var t => reachB f (getD Dl) L.length v t
+def demandOk (f : HFunc) (Dm : Steps.NatMap Nat) (L : List (Nat × Operand)) : Bool :=
+  usesOk f (getD Dm) && L.all fun (v, t) => match t with
+    | .var t => reachB f (getD Dm) L.length v t
     | .imm .. => false
 
 /-- The masks of `f₁` that `f₂` no longer defines, each to the end of its chain of such masks (not trusted). -/
 def demandAliases (f₁ f₂ : HFunc) : List (Nat × Operand) :=
-  let ids₂ := f₂.ids
+  let ids₂ := f₂.idSet
   let D : List (Nat × Nat) := f₁.blocks.flatMap fun b => b.body.filterMap fun s =>
-    (maskDef? s).bind fun (v, x, _) => if ids₂.contains v then none else some (v, x)
+    (maskDef? s).bind fun (v, x, _) => if inSet ids₂ v then none else some (v, x)
+  let Dm := Steps.NatMap.ofList D
   let rec final : Nat → Nat → Nat
     | 0, x => x
-    | n + 1, x => match D.lookup x with
+    | n + 1, x => match Dm.find? x with
       | some y => final n y
       | none => x
   D.map fun (v, x) => (v, .var (final D.length x))
@@ -262,6 +308,7 @@ structure UsesWf (f : HFunc) (D : Nat → Nat) : Prop where
 
 theorem usesOk_sound {f : HFunc} {D : Nat → Nat} (h : usesOk f D = true) : UsesWf f D := by
   unfold usesOk at h
+  simp only [readBitsM_eq] at h
   rw [List.all_eq_true] at h
   refine ⟨fun b hb s hs i y hi => ?_, fun b hb φ hφ q hq y hy => ?_, fun b hb y hy => ?_⟩
   · have h1 := h b hb
@@ -1261,8 +1308,8 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f�
 
 
 /-- What the check of the demand and of the removed masks gives. -/
-theorem demandOk_sound {f : HFunc} {Dl : List (Nat × Nat)} {L : List (Nat × Operand)} (h : demandOk f Dl L = true) :
-    UsesWf f (getD Dl) ∧ EntriesOk f (getD Dl) L := by
+theorem demandOk_sound {f : HFunc} {Dm : Steps.NatMap Nat} {L : List (Nat × Operand)} (h : demandOk f Dm L = true) :
+    UsesWf f (getD Dm) ∧ EntriesOk f (getD Dm) L := by
   unfold demandOk at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   refine ⟨usesOk_sound h.1, fun v t hl => ?_⟩

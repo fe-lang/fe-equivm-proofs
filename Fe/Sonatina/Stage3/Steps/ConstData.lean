@@ -1,3 +1,4 @@
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.EarlyHead
 import Fe.Sonatina.Stage3.Steps.UpdateF
 import Fe.Sonatina.Stage3.Place.Globals
@@ -1034,6 +1035,17 @@ def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
 def outputBinds (f' : HFunc) (x : Nat) : Bool :=
   f'.blocks.any fun b => b.phis.any (·.dst == x) || b.body.any fun s => s.dsts.any (·.1 == x)
 
+/-- The output defines the id with a phi or a statement, as a `NatMap` set. -/
+def outputBindsSet (f' : HFunc) : Steps.NatMap Unit :=
+  natSet (f'.blocks.flatMap fun b => b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1))
+
+theorem in_outputBindsSet (f' : HFunc) (x : Nat) :
+    inSet (outputBindsSet f') x = outputBinds f' x := by
+  rw [outputBindsSet, natSet_find?_isSome]
+  apply Bool.eq_iff_iff.mpr
+  simp only [outputBinds, List.contains_iff_mem, List.mem_flatMap, List.mem_append, List.mem_map,
+    List.any_eq_true, Bool.or_eq_true, beq_iff_eq]
+
 /-- The reference parameters of a function, with their origins. -/
 def org0Of (f : HFunc) : List (Nat × COrigin) :=
   f.params.filterMap fun (p, T) =>
@@ -1043,7 +1055,8 @@ def org0Of (f : HFunc) : List (Nat × COrigin) :=
 
 /-- What the walk of a function reads: an id is the output's own when the input does not have it. -/
 def fxOf (cx : Cx) (f : HFunc) : Fx :=
-  { cx, f, fresh := fun x => !f.ids.contains x, decls := f.decls, refParams := (org0Of f).map (·.1) }
+  let ids := f.idSet
+  { cx, f, fresh := fun x => (ids.find? x).isNone, decls := f.decls, refParams := (org0Of f).map (·.1) }
 
 /-- A reference parameter points at constant data. -/
 def refParamOk (cx : Cx) (p : Nat × Ty) : Bool :=
@@ -1070,18 +1083,20 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
   else if !((f.blocks.zip f'.blocks).all fun (b, b') => b.id == b'.id) then throw "block ids differ"
   else
     let fx := fxOf cx f
+    let T := Steps.domTree f.skel
     let pairs := f.blocks.zip f'.blocks
-    match walkBlocks fx (fun b => (Steps.domTree f.skel).idom.find? b) { org := org0Of f } []
-        (byDepth (domDepth (Steps.domTree f.skel)) [] pairs) with
+    match walkBlocks fx (fun b => T.idom.find? b) { org := org0Of f } []
+        (byDepth (domDepth T) [] pairs) with
     | .error e => .error e
     | .ok (st, E) =>
-      match checkEdges (fun b => ((Steps.domTree f.skel).reach.find? b).isSome) E pairs with
+      match checkEdges (fun b => (T.reach.find? b).isSome) E pairs with
       | .error e => .error e
       | .ok () =>
       match checkEnds st pairs with
       | .error e => .error e
       | .ok () =>
-        match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (outputBinds f') with
+        let outBinds := outputBindsSet f'
+        match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (inSet outBinds) with
         | some x => throw s!"v{x}, a value the pass removes, is defined by the output"
         | none =>
           match (st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn)).find? (fun y => !dynIndexOk fx st y.1) with

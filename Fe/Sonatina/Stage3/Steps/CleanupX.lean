@@ -53,15 +53,15 @@ def dropDead (g f' : HFunc) : HFunc :=
       phis := b.phis.filter fun φ => !gone φ.dst
       body := b.body.filter fun s => !(s.dsts.any fun d => gone d.1) } }
 
-/-- From the target `d`, the end of the chain of empty blocks of `g` (no phi, no statement, a `jump`). -/
-def chainEnd (g : HFunc) : Nat → Nat → Nat
+/-- From the target `d`, the end of the chain of empty blocks of `g` (no phi, no statement, a `jump`), via block map `B`. -/
+def chainEnd (B : Steps.NatMap HBlock) : Nat → Nat → Nat
   | 0, d => d
   | n + 1, d =>
-    match g.block? d with
+    match B.find? d with
     | some r =>
       if r.phis.isEmpty && r.body.isEmpty then
         match r.term with
-        | .base (.jump d₂) => chainEnd g n d₂
+        | .base (.jump d₂) => chainEnd B n d₂
         | _ => d
       else d
     | none => d
@@ -73,13 +73,13 @@ def jumpPreds (g : HFunc) : Steps.NatMap Nat :=
     | _ => m) .empty
 
 /-- The block of `f'` that the block `b` of `g` ends up in: `b`, or, if `f'` lacks it, the block of `f'` the block jumping to it
-    ends up in (`Merge` merges a block into the predecessor that jumps to it). -/
-def imageIn (P : Steps.NatMap Nat) (f' : HFunc) : Nat → Nat → Option HBlock
+    ends up in (`Merge` merges a block into the predecessor that jumps to it), via block map `B'`. -/
+def imageIn (P : Steps.NatMap Nat) (B' : Steps.NatMap HBlock) : Nat → Nat → Option HBlock
   | 0, _ => none
   | n + 1, b =>
-    match f'.block? b with
+    match B'.find? b with
     | some b' => some b'
-    | none => (P.find? b).bind (imageIn P f' n)
+    | none => (P.find? b).bind (imageIn P B' n)
 
 /-- `t'` is the branch `t` kept: a `br` on the same condition, or a `br_table` on the same scrutinee with the same case values. -/
 def keepsBranch (t t' : HTerm) : Bool :=
@@ -90,19 +90,21 @@ def keepsBranch (t t' : HTerm) : Bool :=
 
 /-- The block a branch of `b` collapses to: the end of its first target's chain, if `Collapse` accepts the collapse to it and the
     block of `f'` that `b` ends up in does not keep the branch. -/
-def collapseTarget (g f' : HFunc) (P : Steps.NatMap Nat) (b : HBlock) : Option Nat :=
-  let n := g.blocks.length
-  if (imageIn P f' n b.id).any (fun b' => keepsBranch b.term b'.term) then none else
+def collapseTarget (B B' : Steps.NatMap HBlock) (n : Nat) (P : Steps.NatMap Nat) (b : HBlock) : Option Nat :=
+  if (imageIn P B' n b.id).any (fun b' => keepsBranch b.term b'.term) then none else
   let x? : Option Nat := match b.term with
-    | .base (.br _ nz _) => some (chainEnd g n nz)
-    | .base (.brTable _ (some d₀) _) => some (chainEnd g n d₀)
+    | .base (.br _ nz _) => some (chainEnd B n nz)
+    | .base (.brTable _ (some d₀) _) => some (chainEnd B n d₀)
     | _ => none
-  x?.bind fun x => if Collapse.termOk g b (.base (.jump x)) then some x else none
+  x?.bind fun x => if Collapse.termOkM B n b (.base (.jump x)) then some x else none
 
 /-- `g` with the branches `collapseTarget` finds made jumps; `none` if it finds none (hop C is then skipped). -/
 def collapseAll? (g f' : HFunc) : Option HFunc :=
   let P := jumpPreds g
-  let ts := g.blocks.map (collapseTarget g f' P)
+  let B := Steps.NatMap.ofListBy (·.id) g.blocks
+  let B' := Steps.NatMap.ofListBy (·.id) f'.blocks
+  let n := g.blocks.length
+  let ts := g.blocks.map (collapseTarget B B' n P)
   if ts.all Option.isNone then none
   else some { g with blocks := (g.blocks.zip ts).map fun (b, t) =>
     match t with

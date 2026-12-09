@@ -94,9 +94,11 @@ theorem stage3_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage
 
 /-- Each entry of `L` is the result of a statement of `f`, and its value, if it is one, is in scope there. -/
 def locatedB (f : HFunc) (L : List (Nat × Operand)) : Bool :=
-  let D := Steps.defsOf f.skel
+  let F := f.skel
+  let D := Steps.defsOf F
+  let T := Steps.domTree F
   L.all fun p => f.blocks.any fun b => b.body.zipIdx.any fun q =>
-    q.1.dsts.any (·.1 == p.1) && Steps.useOk D f.dom b.id q.2 p.2
+    q.1.dsts.any (·.1 == p.1) && Steps.useOk D T b.id q.2 p.2
 
 theorem locatedB_sound {f : HFunc} {L : List (Nat × Operand)} (hP : hPre f = true) (h : locatedB f L = true) :
     AliasGen.LocatedDef f L := fun v o hl => by

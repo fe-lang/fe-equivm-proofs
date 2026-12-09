@@ -1248,8 +1248,9 @@ def foldFunc (structs : List (String × List Ty)) (f f₂ : HFunc) : HFunc :=
   if !hasPow2Mul f then f₂
   else
     let base := f₂.ids.foldl max 0 + 1
+    let D := f.decls
     { f₂ with blocks := (f.blocks.zip f₂.blocks).map fun (b, b₂) =>
-        let r := foldBody structs f.decls base [] b.body b₂.body
+        let r := foldBody structs D base [] b.body b₂.body
         { b₂ with body := r.1, term := foldTerm r.2 b.term b₂.term } }
 
 /-- Why the pair `(f, f')` is rejected with the renaming `m`, if it is, apart from the types it declares
@@ -1302,7 +1303,8 @@ def inferBody (structs : List (String × List Ty)) (D : List (Nat × Ty)) :
 
 /-- The renaming of a pair, read off the output.  A guess. -/
 def infer (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Nat) :=
-  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs f.decls [] b.body b'.body
+  let D := f.decls
+  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs D [] b.body b'.body
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (M : HModule) (f f' : HFunc) : Option String := whyWith M f f' (infer M.structs f f')

@@ -1,3 +1,4 @@
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Compose
@@ -39,15 +40,15 @@ end sim
 /-! ## The check -/
 
 /-- `v ↦ o` is located at the entry of a block as `AtEntry` asks, as a check. -/
-def atEntryB (f : HFunc) (v : Nat) (o : Operand) : Bool :=
+def atEntryB (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (v : Nat) (o : Operand) : Bool :=
   f.blocks.any fun b => b.phis.any fun φ => φ.dst == v &&
     φ.incoming.all (fun q => !(f.blocks.any fun pb => pb.id == q.2 && pb.term.succs.contains b.id) || q.1 == o) &&
     match o with
     | .imm _ _ => true
-    | .var x => !(b.phis.any (·.dst == x)) && useOk (Steps.defsOf f.skel) f.dom b.id 0 (.var x)
+    | .var x => !(b.phis.any (·.dst == x)) && useOk D T b.id 0 (.var x)
 
-theorem atEntry_of_B {f : HFunc} (hP : hPre f = true) {v : Nat} {o : Operand} (h : atEntryB f v o = true) :
-    ∃ ba, AtEntry f ba v o := by
+theorem atEntry_of_B {f : HFunc} (hP : hPre f = true) {v : Nat} {o : Operand}
+    (h : atEntryB f (Steps.defsOf f.skel) f.dom v o = true) : ∃ ba, AtEntry f ba v o := by
   unfold atEntryB at h
   obtain ⟨b, hbm, h⟩ := List.any_eq_true.mp h
   obtain ⟨φ, hφ, h⟩ := List.any_eq_true.mp h
@@ -69,33 +70,38 @@ theorem atEntry_of_B {f : HFunc} (hP : hPre f = true) {v : Nat} {o : Operand} (h
 
 /-- The phis of `f` that `f'` lacks. -/
 def droppedPhis (f f' : HFunc) : List Nat :=
-  f.blocks.flatMap fun b => b.phis.filterMap fun φ => if f'.ids.contains φ.dst then none else some φ.dst
+  let ids' := f'.idSet
+  f.blocks.flatMap fun b => b.phis.filterMap fun φ => if inSet ids' φ.dst then none else some φ.dst
 
 /-- A round: each phi `f'` lacks all of whose entries are one operand that is no phi the round folds, aliased to it. -/
 def entriesOf (f f' : HFunc) : List (Nat × Operand) :=
-  let dropped := droppedPhis f f'
+  let ids' := f'.idSet
+  let dropped := natSet (droppedPhis f f')
   f.blocks.flatMap fun b => b.phis.filterMap fun φ =>
-    if f'.ids.contains φ.dst then none else
+    if inSet ids' φ.dst then none else
     match φ.incoming with
     | [] => none
     | q :: qs =>
-      if qs.all (·.1 == q.1) && (match q.1 with | .var x => !dropped.contains x | .imm _ _ => true) then
+      if qs.all (·.1 == q.1) && (match q.1 with | .var x => !inSet dropped x | .imm _ _ => true) then
         some (φ.dst, q.1)
       else none
 
 /-- The function after a round: the uses of the aliased phis replaced, and the phis removed. -/
 def nextOf (f : HFunc) (L : List (Nat × Operand)) : HFunc :=
   let g := mapFunc L f
-  { g with blocks := g.blocks.map fun b => { b with phis := b.phis.filter fun φ => !(L.map (·.1)).contains φ.dst } }
+  let lset := natSet (L.map (·.1))
+  { g with blocks := g.blocks.map fun b => { b with phis := b.phis.filter fun φ => !inSet lset φ.dst } }
 
 /-- A round as a check: the entries are located at block entries, and the phis are the dead code of the substituted function. -/
 def roundB (structs : List (String × List Ty)) (globals : List HGlobal) (f : HFunc) (L : List (Nat × Operand)) : Bool :=
-  hPre f && L.all (fun p => atEntryB f p.1 p.2) && AdceH.checkFunc structs globals (mapFunc L f) (nextOf f L)
+  let S := DomScope.of f
+  hPreWith S.skel S.dom && L.all (fun p => atEntryB f S.defs S.dom p.1 p.2) &&
+    AdceH.checkFunc structs globals (mapFunc L f) (nextOf f L)
 
 theorem roundSim {structs : List (String × List Ty)} {globals : List HGlobal} {f : HFunc} {L : List (Nat × Operand)}
     (h : roundB structs globals f L = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (nextOf f L) f := by
-  simp only [roundB, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [roundB, DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨hP, hL⟩, hA⟩ := h
   refine FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
     (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg) (entrySim hP (fun v o hl => ?_) c I)

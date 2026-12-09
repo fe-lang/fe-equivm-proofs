@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Compose
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Stage3.Steps.PairStep
 
@@ -29,24 +30,38 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- The phis of `f` that `f'` lacks. -/
 def lostPhis (f f' : HFunc) : List Phi :=
-  let ids := f'.ids
-  f.blocks.flatMap fun b => b.phis.filter fun φ => !ids.contains φ.dst
+  let ids := f'.idSet
+  f.blocks.flatMap fun b => b.phis.filter fun φ => !inSet ids φ.dst
+
+/-- Resolve an operand through an alias map `M`. -/
+def aliasOpM (M : Steps.NatMap Operand) : Operand → Operand
+  | .var x => (M.find? x).getD (.var x)
+  | o => o
 
 /-- The entries `(v, o)` of the lost phis whose operands, read through the entries `L` and apart from the phi itself, are one operand
     `o` (untrusted). -/
 def inferStep (lost : List Phi) (L : List (Nat × Operand)) : List (Nat × Operand) :=
+  let M := Steps.NatMap.ofList L
   lost.filterMap fun φ =>
-    match (φ.incoming.map fun q => ImmFold.aliasOp L q.1).filter (· != .var φ.dst) with
+    match (φ.incoming.map fun q => aliasOpM M q.1).filter (· != .var φ.dst) with
     | o :: rest => if rest.all (· == o) then some (φ.dst, o) else none
     | [] => none
+
+/-- Fixpoint rounds of `inferStep`, stopping as soon as the list stabilizes. -/
+def inferLoop (lost : List Phi) : Nat → List (Nat × Operand) → List (Nat × Operand)
+  | 0, L => L
+  | n + 1, L =>
+    let L' := inferStep lost L
+    if L' == L then L else inferLoop lost n L'
 
 /-- The entries, from rounds of `inferStep` (a phi that takes another's alias has it once that is known). -/
 def infer (f f' : HFunc) : List (Nat × Operand) :=
   let lost := lostPhis f f'
-  (List.range (lost.length + 1)).foldl (fun L _ => inferStep lost L) []
+  inferLoop lost (lost.length + 1) []
 
 /-- `f'` is `f` with the trivial phis aliased to their operands, located at their blocks' entries, and removed. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
+  if f'.name != f.name || f'.blocks.length != f.blocks.length then false else
   let L := infer f f'
   hPre f && L.all (fun p => AliasGen.atEnterB f L p.1 p.2) && AdceH.checkFunc structs globals (ImmFold.mapFunc L f) f'
 
@@ -54,11 +69,14 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
-  simp only [checkFunc, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨hP, hL⟩, hA⟩ := h
-  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
-    (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg)
-    (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_B hP (hL (v, o) (Steps.mem_of_lookup hl)))
+  unfold checkFunc at h
+  split at h
+  · cases h
+  · simp only [Bool.and_eq_true, List.all_eq_true] at h
+    obtain ⟨⟨hP, hL⟩, hA⟩ := h
+    exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
+      (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg)
+      (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_B hP (hL (v, o) (Steps.mem_of_lookup hl)))
 
 /-- Why a pair is refused (a diagnostic). -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
