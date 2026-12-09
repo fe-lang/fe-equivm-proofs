@@ -6,9 +6,9 @@ import Fe.Sonatina.Cfg.AdceHTests
 
 `StoFwd.fwdList` on hand-written pairs, with facts from stores and loads (`true`) or from loads only (`false`), in a block
 (no claims) and across blocks (the claims of `StoFwd.stoHint`, and `StoFwd.hintOk` on hand-written claims); the integer class of
-the values a store makes a fact of (`StoFwd.intOk`) and the chains through forwarded store values (`StoFwd.resolve`); `StoDead.deadOk` on
-hand-written pairs, one refused pair per condition and the accepted shapes; `LoadStore.checkFunc` with both, which forwards from
-stores and loads.
+the values a store makes a fact of (`StoFwd.intOk`, with `StoFwd.narrowCast`) and the chains through forwarded store values
+(`StoFwd.resolve`); `StoDead.deadOk` on hand-written pairs, one refused pair per condition and the accepted shapes;
+`LoadStore.checkFunc` with both, which forwards from stores and loads.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.StoTests
@@ -68,6 +68,11 @@ def l1 : String := "        v1.i256 = evm_sload 0.i256;\n"
 -- memory statements keep the facts
 #guard fwd true (s0 ++ "        mstore v9 v0 i256;\n" ++ l1 ++ use "v1" ++ ret)
   (s0 ++ "        mstore v9 v0 i256;\n" ++ use "v4" ++ ret) = [(1, .var 4)]
+-- a log keeps them (it writes only the world's logs); a message call ends them
+#guard fwd true (s0 ++ "        evm_log0 v9 32.i256;\n" ++ l1 ++ use "v1" ++ ret)
+  (s0 ++ "        evm_log0 v9 32.i256;\n" ++ use "v4" ++ ret) = [(1, .var 4)]
+#guard fwd true (s0 ++ "        v5.i256 = evm_call v0 v0 v0 v0 v0 v0 v0;\n" ++ l1 ++ use "v1" ++ ret)
+  (s0 ++ "        v5.i256 = evm_call v0 v0 v0 v0 v0 v0 v0;\n" ++ use "v4" ++ ret) = []
 
 /-! ## Forwarding across blocks -/
 
@@ -121,6 +126,8 @@ def stl (pre x : String) : List (Nat × Operand) :=
 #guard stl "        v4.i256 = evm_sload 3.i256;\n" "v4" = [(1, .var 4)]
 #guard stl "        v4.i8 = trunc v0 i8;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
 #guard stl "        v4.i1 = lt v0 2.i256;\n        v5.i256 = zext v4 i256;\n" "v5" = [(1, .var 5)]
+-- and a cast of a variable declared at a narrower integer type (`StoFwd.narrowCast`): a `bitcast` of an `i1`
+#guard stl "        v4.i1 = lt v0 2.i256;\n        v5.i256 = bitcast v4 i256;\n" "v5" = [(1, .var 5)]
 -- not: a parameter (it may be a pointer), an `add` of one, a memory load at `i256` (its cells may hold a pointer), a
 -- `ptr_to_int`, a call's result
 #guard stl "" "v0" = []
@@ -128,12 +135,16 @@ def stl (pre x : String) : List (Nat × Operand) :=
 #guard stl "        v4.i256 = mload v9 i256;\n" "v4" = []
 #guard stl "        v4.i256 = ptr_to_int v9 i256;\n" "v4" = []
 #guard stl "        v4.i256 = call %g v0;\n" "v4" = []
+-- not: a `bitcast` of a variable declared at `i256`
+#guard stl "        v4.i256 = bitcast v0 i256;\n" "v4" = []
 -- the class's check: a parameter, a phi, a statement result outside `intInst` or at another type are refused
 #guard StoFwd.intOk (· == 4) (pre ("        v4.i256 = mul v0 2.i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 0) (pre ret)
 #guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = add v0 1.i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = mload v9 i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 4) (pre ("        v4.i1 = lt v0 2.i256;\n" ++ ret))
+#guard StoFwd.intOk (· == 5) (pre ("        v4.i1 = lt v0 2.i256;\n        v5.i256 = bitcast v4 i256;\n" ++ ret))
+#guard !StoFwd.intOk (· == 4) (pre ("        v4.i256 = bitcast v0 i256;\n" ++ ret))
 #guard !StoFwd.intOk (· == 5) (pre (j1 ++ "        v5.i256 = phi (1.i256 block0) (v5 block1);\n        br v0 block1 block2;\n    block2:\n" ++ ret))
 #guard StoFwd.intOk (StoFwd.classOf true (pre (s0 ++ ret))) (pre (s0 ++ ret))
 -- a chain: `v2` forwarded to the stored `5`, stored at slot 1 and loaded back as `v1`, which resolves to `5`
@@ -162,6 +173,11 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 -- accepted: a memory statement in the window once a kept store has run in the block (the call is not static)
 #guard dead ("        evm_sstore 5.i256 v0;\n" ++ w0 ++ "        mstore v9 v0 i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
   ("        evm_sstore 5.i256 v0;\n        mstore v9 v0 i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+-- accepted: allocations in the window once a kept store has run, while the pending slots are immediates
+#guard dead ("        evm_sstore 5.i256 v0;\n" ++ w0 ++
+    "        v1.*i256 = alloca i256;\n        v2.*i8 = evm_malloc 32.i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+  ("        evm_sstore 5.i256 v0;\n        v1.*i256 = alloca i256;\n        v2.*i8 = evm_malloc 32.i256;\n" ++
+    "        evm_sstore 0.i256 1.i256;\n" ++ ret)
 
 -- refused: a load of the slot in the window
 #guard !dead (w0 ++ "        v1.i256 = evm_sload 0.i256;\n        evm_sstore 0.i256 v1;\n" ++ ret)
@@ -189,9 +205,13 @@ def w0 : String := "        evm_sstore 0.i256 v0;\n"
 -- refused: the removed store is the later of two equal ones (the output ends with 2 in the slot, the input with 1)
 #guard !dead ("        evm_sstore 0.i256 1.i256;\n        evm_sstore 0.i256 2.i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
   ("        evm_sstore 0.i256 1.i256;\n        evm_sstore 0.i256 2.i256;\n" ++ ret)
--- refused: an allocation in the window, even after a kept store (a slot operand at `i256` may hold a pointer)
-#guard !dead ("        evm_sstore 5.i256 v0;\n" ++ w0 ++ "        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
-  ("        evm_sstore 5.i256 v0;\n        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+-- refused: an allocation in the window before any kept store has run
+#guard !dead (w0 ++ "        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+  ("        v1.*i256 = alloca i256;\n        evm_sstore 0.i256 1.i256;\n" ++ ret)
+-- refused: an allocation in the window while a slot operand that is a variable is pending, even after a kept store (at
+-- `i256` it may hold a pointer, whose word a new block can change)
+#guard !dead ("        evm_sstore 5.i256 v0;\n        evm_sstore v0 v0;\n        v1.*i256 = alloca i256;\n        evm_sstore v0 1.i256;\n" ++ ret)
+  ("        evm_sstore 5.i256 v0;\n        v1.*i256 = alloca i256;\n        evm_sstore v0 1.i256;\n" ++ ret)
 
 /-! ## The step's check -/
 

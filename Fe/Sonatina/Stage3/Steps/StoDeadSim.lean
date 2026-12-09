@@ -13,7 +13,8 @@ states differ only in the owner's storage words at the pending slots (`Win`, `St
 (`StoDead.step`) is a store, which writes both alike (`AccAg.store_both`); a load of the other kind or of a slot provably another,
 which reads the same word (`AccAg.load`); or an instruction that neither reads nor writes the world nor adds a block
 (`StoDead.memInst`): it runs on the input's state as on the output's (`StoWorld.hstep_ww`), and keeps the address words, so the
-pending slots' words stay where they were.  When none is pending the states are equal (`Win.nil`).
+pending slots' words stay where they were; or an allocation while every pending slot is an immediate: it runs alike
+(`StoWorld.hstep_alloc_ww`), and an immediate's word is its number, whatever the blocks.  When none is pending the states are equal (`Win.nil`).
 
 Under a static call the input exits `static` at the removed store.  No kept store has run in the block (it would have exited
 `static` first), so the statements after it, up to a kept store, are loads and pure instructions, which do not halt; the output
@@ -94,7 +95,9 @@ theorem step_cases {pk : Bool} {P P' : List (Bool × Operand)} {s : HStmt} (h : 
     (∃ t a v, storeOf s.inst = some (t, a, v) ∧ P' = P.filter fun p => !(p.1 == t && p.2 == a)) ∨
     (storeOf s.inst = none ∧ ∃ t a, loadOf s.inst = some (t, a) ∧ (∀ p ∈ P, p.1 = t → slotNe p.2 a = true) ∧ P' = P) ∨
     (storeOf s.inst = none ∧ loadOf s.inst = none ∧
-      (P = [] ∨ pureInst s.inst = true ∨ (pk = true ∧ memInst s.inst = true)) ∧ P' = P) := by
+      (P = [] ∨ pureInst s.inst = true ∨
+        (pk = true ∧ (memInst s.inst = true ∨ allocInst s.inst = true ∧ ∀ p ∈ P, ∃ w n, p.2 = .imm w n))) ∧
+      P' = P) := by
   unfold step at h
   split at h
   · next t a v hsto => exact .inl ⟨t, a, v, hsto, (Option.some.inj h).symm⟩
@@ -111,7 +114,16 @@ theorem step_cases {pk : Bool} {P P' : List (Bool × Operand)} {s : HStmt} (h : 
       split at h
       · next hc =>
         refine .inr (.inr ⟨hsto, hlo, ?_, (Option.some.inj h).symm⟩)
-        simpa [Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, or_assoc] using hc
+        simp only [Bool.or_eq_true, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at hc
+        rcases hc with (h0 | h0) | ⟨h0, h1 | ⟨h1, h2⟩⟩
+        · exact .inl h0
+        · exact .inr (.inl h0)
+        · exact .inr (.inr ⟨h0, .inl h1⟩)
+        · refine .inr (.inr ⟨h0, .inr ⟨h1, fun ⟨t, a⟩ hp => ?_⟩⟩)
+          have := h2 _ hp
+          cases a with
+          | imm w n => exact ⟨w, n, rfl⟩
+          | var x => simp at this
       · cases h
 
 section body
@@ -387,14 +399,35 @@ theorem body_dead {f : HFunc} (hP : hPre f = true) {b : Nat} {bb : HBlock} (hbb 
               exact .call hcs ha hc hbv (body_dead hP hbb hr ss _ _ ts hg hk' (point_succ hP hbb hs hpi hbv)
                 (Win.refl _ hpk) hrest)
             | callHalt hcs ha hc => exact .callHalt hcs ha hc
-          · have hmem : memInst s.inst = true := by
+          · have hmem : memInst s.inst = true ∨ allocInst s.inst = true ∧ ∀ p ∈ P, ∃ w n, p.2 = .imm w n := by
               rcases hc with h0 | h0 | ⟨-, h0⟩
               · exact absurd h0 hPe
-              · exact pure_mem h0
+              · exact .inl (pure_mem h0)
               · exact h0
             have hnc : ∀ {g as}, hSyn.call? s = some (g, as) → False := fun hcs => by
               rw [hSyn_call.mp hcs] at hmem
-              simp [memInst, pureInst] at hmem
+              simp [memInst, pureInst, allocInst] at hmem
+            rcases hmem with hmem | ⟨hal, himm⟩
+            swap
+            · -- an allocation: the pending slots are immediates, whose words no block changes
+              cases h with
+              | @step _ env' _ _ _ σo' vals _ h' hbv hrest =>
+                have h1 := hstep_alloc_ww hal h' { σo.world with accounts := acc }
+                have hwo := hstep_alloc_world hal h'
+                have hW' : Win f I b (k + 1) pk P env' { σo' with world := { σo.world with accounts := acc } } σo' := by
+                  refine ⟨hpk, hpe, fun p hp z hz => domAt_le (hsc p hp z hz), acc, by rw [hwo], ?_⟩
+                  rw [hwo]
+                  exact hA.mono fun t' k' ⟨a', ha', x', hx', hk⟩ => by
+                    obtain ⟨w, n, hw⟩ := himm (t', a') ha'
+                    simp only at hw
+                    subst hw
+                    simp only [H.evalOp, Option.some.injEq] at hx'
+                    subst hx'
+                    exact ⟨_, ha', _, rfl, hk⟩
+                exact .step h1 hbv (body_dead hP hbb hr ss _ _ ts hg hk' (point_succ hP hbb hs hpi hbv) hW' hrest)
+              | halt h' => exact .halt (hstep_alloc_ww hal h' { σo.world with accounts := acc })
+              | call hcs => exact (hnc hcs).elim
+              | callHalt hcs => exact (hnc hcs).elim
             cases h with
             | @step _ env' _ _ _ σo' vals _ h' hbv hrest =>
               have h1 := hstep_ww hmem h' { σo.world with accounts := acc }

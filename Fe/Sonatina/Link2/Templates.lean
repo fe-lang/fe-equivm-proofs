@@ -731,18 +731,4 @@ theorem term_sound {P : Program} {I : ExecutionEnv} {W : W} {s : InterpState} {b
     · cases h
   · cases htok
 
-/-- A6: a U `return` neither jumps nor halts. -/
-theorem term_ret_only {I : ExecutionEnv} {r : FnRec} {dN : List (ValueId × Class)} {t : Terminator} {ht : HTerm}
-    {env : HEnv} {hs : Fe.Sonatina.H.State} (htok : termOk r dN t ht = true) :
-    (∀ d, stepTerm I env hs ht ≠ .goto d) ∧ (∀ o, stepTerm I env hs ht ≠ .halt o) := by
-  unfold termOk at htok
-  split at htok
-  · next ops =>
-    simp only [stepTerm]
-    constructor <;> intro _ <;> split <;> simp
-  · next op ops =>
-    simp only [stepTerm]
-    constructor <;> intro _ <;> split <;> simp
-  · cases htok
-
 end Fe.Link2

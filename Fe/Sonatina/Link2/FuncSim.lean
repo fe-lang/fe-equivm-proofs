@@ -1,9 +1,10 @@
 import Fe.Sonatina.Link2.Call
 import Fe.Sonatina.Link2.Ops
 import Fe.Sonatina.Link2.Entry
+import Fe.Sonatina.Link2.Blocks
 
 /-!
-# `funcSim`: one U function simulates one normalized body (`s4/link2/POC-PLAN.md` §3.1, tip T2c)
+# `funcSim`: one U function simulates one normalized body (`s4/link2/POC-PLAN.md` §3.1, tips T2c, T4c7)
 
 The per-function checker `checkFn P U fns r` (a `Bool`; `shapeOf` computes what it accepts), the records `fns` those
 of the functions `r`'s calls name, and `checkFns P U fs`, every record of `fs` accepted with `fs`.  Its soundness
@@ -11,15 +12,19 @@ of the functions `r`'s calls name, and `checkFns P U fs`, every record of `fs` a
 part of its caller's, so the induction gives the callee's simulation at each call (C1), whatever calls whom among the
 records, recursion included; a run that does not end has no derivation and nothing to simulate.
 
-What `checkFn` accepts in tip T2 (slice S1's shapes; later tips add cases):
+What `checkFn` accepts (slice S1's shapes, then tips T4c's; later tips add cases):
 - `r` names a U function of `U` and a body of `P` (`r.func?`), whose entry is A7's (`entryOk`);
-- U's first block is the prologue: no phi, no instruction (no slot object yet), a `jump` to the one U block that carries
-  the body's entry block (`r.blocks`), which has no phi; no helper block, no U phi;
-- the plan's ranges cut that U block's instructions, in order, into one range of at most one instruction per statement
-  of the entry block (`segsOf`), and each statement with its range is a template's (`stmtOk`: A1–A5 and folds,
-  `tmplOk`; C3's comparisons, `opOk`; C1's calls of bodies, `callOk`, the callee's record in `fns`; the slot templates,
-  `slotOk`), from the entry's checker state (`entryAbs`) on;
-- the block's terminator is a `return` against U's (`termOk`, A6).
+- U's first block is the prologue: no phi, no instruction (no slot object yet), a `jump` to the U block that carries
+  the body's entry block; no helper block, no U phi, no edge or side block in the plan;
+- the N blocks the checker reads from the entry (`blocksOf`, C11a, `Link2/Blocks.lean`), each carried by one U block
+  (`r.blocks`) with no phi, of no parameter, whose terminator emits no instruction (`r.terms`): the plan's ranges cut
+  the U block's instructions, in order, into one range of at most one instruction per statement it carries
+  (`segsOf`, `carried`), and each statement with its range is a template's (`stmtOk`: A1–A5 and folds, `tmplOk`; C3's
+  comparisons and C7's aggregates, `opOk`; C1's calls of bodies, `callOk`, the callee's record in `fns`; the slot
+  templates, `slotOk`), from the block's base (`mkBlock`);
+- the entry block's base is weaker than the entry's checker state (`entryAbs`), and each block's terminator is checked
+  against its U block's, every edge with it (`blkTermOk`, `edgeOk`).  The bases are the finder's (`blocksOf`), which
+  nothing trusts.
 
 `funcSim`: every H run of the function, on U values `ArgsRel` relates to a spec call's arguments, from a state `StRel`
 relates to the spec's, is matched by the spec: a return by the call's return (`ReturnsTo`) of a related value with
@@ -95,17 +100,117 @@ def segsOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs → Lis
     | some a' => segsOk P fns b r a' rest
     | none => none
 
+/-! ## Blocks -/
+
+/-- The checker's reading of the N block `n` from the state `base`: the one U block that carries it (`r.blocks`), which
+    has no phi, the N block of no parameter, no instruction of its terminator in the plan (`r.terms`), its statements
+    with their ranges (`segsOf`, `carried`), each a template's from `base` on (`segsOk`), the state after them. -/
+def mkBlock (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (n : BlockId) (base : Abs) :
+    Option BlockSh :=
+  match r.blocks.lookup n with
+  | some [u] =>
+    (f.block? u).bind fun bU =>
+    (body.blocks[n]?).bind fun blkN =>
+    if bU.phis.isEmpty = true ∧ blkN.params.isEmpty = true ∧ (r.terms.lookup n).all List.isEmpty = true then
+      (segsOf r u bU.body (carried blkN bU.term) 0).bind fun segs =>
+      (segsOk P fns body r base segs).map fun exit => ⟨n, u, blkN, bU, base, segs, exit⟩
+    else none
+  | _ => none
+
+/-- What `mkBlock` checks of a block, as propositions. -/
+structure BlockFacts (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (bs : BlockSh) :
+    Prop where
+  bU : f.block? bs.u = some bs.bU
+  blkN : body.blocks[bs.n]? = some bs.blkN
+  phis : bs.bU.phis = []
+  params : bs.blkN.params = #[]
+  segs : segsOf r bs.u bs.bU.body (carried bs.blkN bs.bU.term) 0 = some bs.segs
+  segsOk : segsOk P fns body r bs.base bs.segs = some bs.exit
+
+theorem mkBlock_facts {P : Program} {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {n : BlockId}
+    {base : Abs} {bs : BlockSh} (h : mkBlock P f fns body r n base = some bs) : BlockFacts P f fns body r bs := by
+  unfold mkBlock at h
+  split at h
+  · next u hl =>
+    simp only [Option.bind_eq_some_iff] at h
+    obtain ⟨bU, hbU, blkN, hblkN, h⟩ := h
+    split at h
+    · next hc =>
+      simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+      obtain ⟨segs, hsegs, exit, hexit, rfl⟩ := h
+      obtain ⟨hp, hq, -⟩ := hc
+      exact ⟨hbU, hblkN, List.isEmpty_iff.mp hp, Array.isEmpty_iff.mp hq, hsegs, hexit⟩
+    · cases h
+  · cases h
+
+/-! ## The finder (untrusted) -/
+
+/-- The N blocks the checker reads, depth first from `n` (at most `fuel` deep) after those of `acc` (the blocks seen,
+    the blocks finished): each before the blocks it leads to, but along a back edge (reverse postorder). -/
+def order (next : BlockId → List BlockId) : Nat → BlockId → List BlockId × List BlockId → List BlockId × List BlockId
+  | 0, _, acc => acc
+  | fuel + 1, n, (seen, post) =>
+    if seen.contains n then (seen, post)
+    else
+      let acc := (next n).foldl (fun acc m => order next fuel m acc) (n :: seen, post)
+      (acc.1, n :: acc.2)
+
+/-- The blocks the N block `n` leads to, by its terminator against its U block's. -/
+def nextOf (f : HFunc) (body : Body) (r : FnRec) (n : BlockId) : List BlockId :=
+  match r.blocks.lookup n, body.blocks[n]? with
+  | some [u], some blkN => ((f.block? u).map fun bU => termSuccs blkN.terminator bU.term).getD []
+  | _, _ => []
+
+/-- The meet of two checker states: the values both define with the same class, the U values both bind. -/
+def Abs.meet (a a' : Abs) : Abs :=
+  ⟨a.dN.filter fun p => a.cls p.1 == some p.2 && a'.cls p.1 == some p.2, a.dU.filter a'.dU.contains, a.slots⟩
+
+/-- The base of the N block `n`: the meet of `init` and the exits of the blocks of `blks` that lead to it. -/
+def baseOf (blks : List BlockSh) (n : BlockId) (init : Option Abs) : Abs :=
+  ((blks.filter fun bs => (termSuccs bs.blkN.terminator bs.bU.term).contains n).foldl
+    (fun acc bs => some ((acc.map (·.meet bs.exit)).getD bs.exit)) init).getD default
+
+/-- The blocks the checker reads from the entry, each from its base, `a0` the entry's state: the finder's, which nothing
+    trusts (`edgeOk` checks every edge). -/
+def blocksOf (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
+    Option (List BlockSh) :=
+  (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2.foldlM
+    (fun blks n => (mkBlock P f fns body r n (baseOf blks n (if n = body.entry then some a0 else none))).map
+      (blks ++ [·])) []
+
+theorem blocksOf_facts {P : Program} {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs}
+    {blks : List BlockSh} (h : blocksOf P f fns body r a0 = some blks) : ∀ bs ∈ blks, BlockFacts P f fns body r bs := by
+  unfold blocksOf at h
+  generalize (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2 = ns at h
+  suffices H : ∀ (ns : List BlockId) (acc : List BlockSh), (∀ bs ∈ acc, BlockFacts P f fns body r bs) →
+      ns.foldlM (fun blks n => (mkBlock P f fns body r n (baseOf blks n (if n = body.entry then some a0 else none))).map
+        (blks ++ [·])) acc = some blks → ∀ bs ∈ blks, BlockFacts P f fns body r bs from
+    H ns [] (fun _ h => absurd h List.not_mem_nil) h
+  intro ns
+  induction ns with
+  | nil =>
+    intro acc hacc h
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq] at h
+    exact h ▸ hacc
+  | cons n ns ih =>
+    intro acc hacc h
+    simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨acc', ⟨bs, hbs, rfl⟩, h⟩ := h
+    refine ih _ (fun bs' hm => ?_) h
+    rcases List.mem_append.mp hm with hm | hm
+    · exact hacc bs' hm
+    · rw [List.mem_singleton.mp hm]
+      exact mkBlock_facts hbs
+
+/-! ## The function -/
+
 /-- What the checker reads off a function it accepts. -/
 structure Shape where
   f : HFunc
   fid : FuncId
   body : Body
   pro : HBlock
-  bUid : Nat
-  bU : HBlock
-  blkN : Block
-  segs : List (Statement × List HStmt)
-  a : Abs
+  blks : List BlockSh
 
 /-- The checker's reading of the plan `r` of a U function of `U` against the program `P`, the records of its callees in
     `fns` (see the header). -/
@@ -115,15 +220,13 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
   (P.funcs[fid]?).bind fun func =>
   func.body?.bind fun body =>
   f.blocks.head?.bind fun pro =>
-  (jump? pro.term).bind fun bUid =>
-  (f.block? bUid).bind fun bU =>
-  (body.blocks[body.entry]?).bind fun blkN =>
-  (segsOf r bUid bU.body blkN.statements.toList 0).bind fun segs =>
-  (segsOk P fns body r (entryAbs P body r f.params) segs).bind fun a =>
+  (jump? pro.term).bind fun u0 =>
+  (blocksOf P f fns body r (entryAbs P body r f.params)).bind fun blks =>
+  (blks.find? (·.n == body.entry)).bind fun b0 =>
   if entryOk P body r f.params = true ∧ pro.phis = [] ∧ pro.body.isEmpty = true ∧ r.prologue = [] ∧
-      r.helpers = [] ∧ r.phis = [] ∧ r.blocks = [(body.entry, [bUid])] ∧ bU.phis = [] ∧
-      termOk r a.dN blkN.terminator bU.term = true then
-    some ⟨f, fid, body, pro, bUid, bU, blkN, segs, a⟩
+      r.helpers = [] ∧ r.phis = [] ∧ r.edges = [] ∧ r.sides = [] ∧ b0.u = u0 ∧
+      Abs.le r (headAbs b0) (entryAbs P body r f.params) = true ∧ blks.all (blkTermOk P U r blks) = true then
+    some ⟨f, fid, body, pro, blks⟩
   else none
 
 /-- The per-function checker: the plan `r` of a U function of `U` against the program `P`, the records of its callees
@@ -174,25 +277,23 @@ structure ShapeFacts (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) 
   pro : sh.f.blocks.head? = some sh.pro
   proPhis : sh.pro.phis = []
   proBody : sh.pro.body = []
-  proTerm : sh.pro.term = .base (.jump sh.bUid)
-  bU : sh.f.block? sh.bUid = some sh.bU
-  bUPhis : sh.bU.phis = []
-  blkN : sh.body.blocks[sh.body.entry]? = some sh.blkN
-  segs : segsOf r sh.bUid sh.bU.body sh.blkN.statements.toList 0 = some sh.segs
-  segsOk : segsOk P fns sh.body r (entryAbs P sh.body r sh.f.params) sh.segs = some sh.a
-  term : termOk r sh.a.dN sh.blkN.terminator sh.bU.term = true
+  b0 : ∃ b0 ∈ sh.blks, b0.n = sh.body.entry ∧ sh.pro.term = .base (.jump b0.u) ∧
+    Abs.le r (headAbs b0) (entryAbs P sh.body r sh.f.params) = true
+  blks : ∀ bs ∈ sh.blks, BlockFacts P sh.f fns sh.body r bs
+  terms : ∀ bs ∈ sh.blks, blkTermOk P U r sh.blks bs = true
 
 theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {sh : Shape}
     (h : shapeOf P U fns r = some sh) : ShapeFacts P U fns r sh := by
   simp only [shapeOf, Option.bind_eq_some_iff] at h
-  obtain ⟨f, hf, fid, hfid, func, hfunc, body, hbody, pro, hpro, bUid, hj, bU, hbU, blkN, hblkN, segs, hsegs,
-    a, hd, h⟩ := h
+  obtain ⟨f, hf, fid, hfid, func, hfunc, body, hbody, pro, hpro, u0, hj, blks, hblks, b0, hb0, h⟩ := h
   split at h
   · next hc =>
     cases h
-    obtain ⟨he, hpp, hpb, -, -, -, -, hbp, ht⟩ := hc
-    exact ⟨hf, hfid, ⟨func, hfunc, hbody⟩, he, hpro, hpp, by simpa using hpb, jump?_some hj, hbU, hbp, hblkN,
-      hsegs, hd, ht⟩
+    obtain ⟨he, hpp, hpb, -, -, -, -, -, hu, hle, ht⟩ := hc
+    have hn : b0.n = body.entry := by simpa using List.find?_some hb0
+    exact ⟨hf, hfid, ⟨func, hfunc, hbody⟩, he, hpro, hpp, by simpa using hpb,
+      ⟨b0, List.mem_of_find?_eq_some hb0, hn, by rw [jump?_some hj, hu], hle⟩, blocksOf_facts hblks,
+      List.all_eq_true.mp ht⟩
   · cases h
 
 /-! ## Facts of the checker's pieces -/
@@ -434,14 +535,42 @@ theorem split_sim {base : Nat} {b : Body} {r : FnRec} {blk : Block} {env : HEnv}
     rw [h3 out rfl]
     exact Sim.halt (n := 1) hsim
 
-/-- What a run of an accepted function from its prologue or its block gives the spec: the motive of `ExecBlocks`. -/
+/-- The frame of `Inv` past the statements of the block `bs` reads, all of them carried: at its terminator. -/
+theorem atTerm_of {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a : Abs}
+    {bs : BlockSh} (hinv : Inv G s base P b r fr env a) (hbl : b.blocks[fr.block]? = some bs.blkN)
+    (hseg : bs.segs.map (·.1) = bs.blkN.statements.toList) (hst : fr.stmt = bs.segs.length) : AtTerm fr bs.blkN :=
+  ⟨hinv.body ▸ hinv.flags, hinv.body ▸ hbl, by rw [hst, ← List.length_map (f := (·.1)), hseg]; simp, hinv.work⟩
+
+/-- The run of a block's U instructions from the start of the N block it carries: `Sim` of its statements. -/
+theorem block_sim {f : HFunc} {b : Body} {r : FnRec} {bs : BlockSh} {env : HEnv} {hs : Fe.Sonatina.H.State} {o : BOut}
+    {base : Nat} {G : W} {s : InterpState} {w : World} {fr : Frame} {rest : List Frame}
+    (B : BlockFacts P f fns b r bs) (ihb : BodyMotive P fns regionLen creations I env bs.bU.body hs o)
+    (hblk : fr.block = bs.n) (hst0 : fr.stmt = 0) (hinv : Inv G s base P b r fr env (headAbs bs))
+    (hrel : StRel G s w hs) :
+    Sim P (specHost regionLen creations) I base b r rest G s w fr bs.exit bs.segs.length o := by
+  obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec B.segs
+  have hal : Aligned bs.blkN fr bs.segs := by
+    intro j st hj
+    rw [hst0, Nat.zero_add]
+    rw [hmap] at hj
+    exact carried_get hj
+  exact ihb b r bs.blkN bs.segs (headAbs bs) bs.exit base G s w fr rest (by simpa using hflat) hlen B.segsOk hal
+    (by rw [hblk]; exact B.blkN) hinv hrel
+
+/-- What a run of an accepted function from its prologue or from one of its blocks gives the spec: the motive of
+    `ExecBlocks`.  For the prologue, the frame at the start of the body's entry block, `Inv` relating it to the
+    environment under the entry's state; for a block, the frame at the start of the N block `bs` reads, `Inv` relating
+    it, under `bs`'s state at its start, to every environment that entering its U block from `prev` makes. -/
 def BlocksMotive (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
-    (creations : List (String × ByteArray)) (I : ExecutionEnv) (f : HFunc) (env : HEnv) (id : Nat)
+    (creations : List (String × ByteArray)) (I : ExecutionEnv) (f : HFunc) (env : HEnv) (prev : Option Nat) (id : Nat)
     (hs : Fe.Sonatina.H.State) (o : FOut) : Prop :=
   ∀ (r : FnRec) (sh : Shape) (base : Nat) (G : W) (s : InterpState) (w : World) (fr : Frame) (rest : List Frame),
-    shapeOf P S.module fns r = some sh → f = sh.f → (id = sh.pro.id ∨ id = sh.bUid) →
-    fr.block = sh.body.entry → fr.stmt = 0 →
-    Inv G s base P sh.body r fr env (entryAbs P sh.body r sh.f.params) → StRel G s w hs →
+    shapeOf P S.module fns r = some sh → f = sh.f → fr.stmt = 0 →
+    ((id = sh.pro.id ∧ fr.block = sh.body.entry ∧ Inv G s base P sh.body r fr env (entryAbs P sh.body r sh.f.params)) ∨
+      ∃ bs ∈ sh.blks, id = bs.u ∧ fr.block = bs.n ∧
+        ∀ env₁, Fe.Sonatina.H.enter S.module.structs env prev bs.bU = some env₁ →
+          Inv G s base P sh.body r fr env₁ (headAbs bs)) →
+    StRel G s w hs →
     (∀ vals hs', o = .ret vals hs' → ∃ v G' s' w' fr', G ≤ G' ∧ CellsKeep base s s' ∧
         Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s' w' ∧ AtReturn fr' v ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' hs') ∧
@@ -511,7 +640,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
     FuncMotive P S fns regionLen creations I g vs st out := by
   refine ExecFunc.rec
     (motive_1 := fun env stmts hs o _ => BodyMotive P fns regionLen creations I env stmts hs o)
-    (motive_2 := fun f env _ id hs o _ => BlocksMotive P S fns regionLen creations I f env id hs o)
+    (motive_2 := fun f env prev id hs o _ => BlocksMotive P S fns regionLen creations I f env prev id hs o)
     (motive_3 := fun g vs hs o _ => FuncMotive P S fns regionLen creations I g vs hs o)
     ?nil ?step ?exit ?ub ?alloca ?objAlloc ?malloc ?exhausted ?call ?callHalt ?goto ?ret ?halt ?bodyHalt ?mk h
   case nil =>
@@ -563,90 +692,110 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       (fun h1 hinv₁ hat hrel₁ => callHalt_sound (stmt1_call h1 hsi) hinv₁ hat hsi ha (calleeHalt hall ihc hrel₁))
       (fun _ _ he => by cases he) (fun _ he => by cases he; rfl)
   case goto =>
-    intro f env env₁ env₂ prev id dest hs hs₂ blk o hb he hbody ht hr _ ihr r sh base G s w fr rest hsh hf hid hentry
-      hst0 hinv hrel
+    intro f env env₁ env₂ prev id dest hs hs₂ blk o hb he hbody ht hr ihb ihr r sh base G s w fr rest hsh hf hst0 hpre
+      hrel
     have F := shapeFacts hsh
     subst hf
-    rcases hid with rfl | rfl
+    rcases hpre with ⟨rfl, hentry, hinv⟩ | ⟨bs, hbs, rfl, hblk, hinv⟩
     · rw [block?_head F.pro] at hb
       cases hb
       rw [enter_noPhis F.proPhis] at he
       cases he
       rw [F.proBody] at hbody
       cases hbody
-      rw [F.proTerm] at ht
+      obtain ⟨b0, hb0, hn0, hterm, hle⟩ := F.b0
+      rw [hterm] at ht
       simp only [stepTerm, TRes.goto.injEq] at ht
       subst ht
-      exact ihr r sh base G s w fr rest hsh rfl (.inr rfl) hentry hst0 hinv hrel
-    · rw [F.bU] at hb
+      exact ihr r sh base G s w fr rest hsh rfl hst0
+        (.inr ⟨b0, hb0, rfl, hentry.trans hn0.symm, fun env₁ he₁ => by
+          rw [enter_noPhis (F.blks b0 hb0).phis] at he₁
+          cases he₁
+          exact hinv.weaken hle⟩) hrel
+    · have B := F.blks bs hbs
+      rw [B.bU] at hb
       cases hb
-      exact absurd ht ((term_ret_only F.term).1 dest)
+      obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst', hinv', hrel'⟩ :=
+        block_sim (rest := rest) B ihb hblk hst0 (hinv env₁ he) hrel
+      obtain ⟨h1, h2⟩ := stepTerm_goto ht
+      obtain ⟨hmap, -, -⟩ := segsOf_spec B.segs
+      have hat : AtTerm fr' bs.blkN := atTerm_of hinv' (by rw [hb', hblk]; exact B.blkN)
+        (by rw [hmap, carried_eq h1 h2]) (by rw [hst', hst0, Nat.zero_add])
+      obtain ⟨bt, hbt, hd, hstep, hinvT⟩ := term_goto (host := specHost regionLen creations) (rest := rest) (w := w')
+        (F.terms bs hbs) (fun bt hbt => ⟨(F.blks bt hbt).blkN, (F.blks bt hbt).params⟩) hat hinv' ht
+      subst hd
+      obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' (fr'.jumpTo bt.n) rest hsh rfl rfl
+        (.inr ⟨bt, hbt, rfl, rfl, fun env₁' he' => by
+          rw [enter_noPhis (F.blks bt hbt).phis] at he'
+          cases he'
+          exact hinvT⟩) hrel'
+      refine ⟨fun vals hs' heq => ?_, fun out heq => ?_⟩
+      · obtain ⟨v, G'', s'', w'', fr'', hG', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs' heq
+        exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk', hsteps.trans (.step hstep hsteps'), hatr, hv,
+          hrel''⟩
+      · obtain ⟨e, ⟨m, s'', w'', hst'', hx⟩, hm⟩ := hhalt out heq
+        exact ⟨e, ⟨m, s'', w'', hsteps.trans (.step hstep hst''), hx⟩, hm⟩
   case ret =>
-    intro f env env₁ env₂ prev id hs hs₂ blk vals hb he hbody ht ihb r sh base G s w fr rest hsh hf hid hentry hst0
-      hinv hrel
+    intro f env env₁ env₂ prev id hs hs₂ blk vals hb he hbody ht ihb r sh base G s w fr rest hsh hf hst0 hpre hrel
     have F := shapeFacts hsh
     subst hf
     refine ⟨fun vals' hs' heq => ?_, fun out heq => (by cases heq)⟩
     cases heq
-    rcases hid with rfl | rfl
+    rcases hpre with ⟨rfl, -, -⟩ | ⟨bs, hbs, rfl, hblk, hinv⟩
     · rw [block?_head F.pro] at hb
       cases hb
-      rw [F.proTerm] at ht
+      obtain ⟨b0, -, -, hterm, -⟩ := F.b0
+      rw [hterm] at ht
       simp [stepTerm] at ht
-    · rw [F.bU] at hb
+    · have B := F.blks bs hbs
+      rw [B.bU] at hb
       cases hb
-      rw [enter_noPhis F.bUPhis] at he
-      cases he
-      obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec F.segs
-      have hal : Aligned sh.blkN fr sh.segs := by
-        intro j st hj
-        rw [hst0, Nat.zero_add]
-        rw [hmap] at hj
-        simpa using hj
-      have hbl : sh.body.blocks[fr.block]? = some sh.blkN := by rw [hentry]; exact F.blkN
-      obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst', hinv', hrel'⟩ := ihb sh.body r sh.blkN sh.segs _ _ base G s w
-        fr rest (by simpa using hflat) hlen F.segsOk hal hbl hinv hrel
-      have hend : sh.blkN.statements[fr'.stmt]? = none := by
-        rw [hst', hst0, Nat.zero_add, ← List.length_map (f := (·.1)), hmap]
-        simp
-      obtain ⟨v, hret, hv⟩ := term_sound F.term hinv' (by rw [hb']; exact hbl) hend ht
+      obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst', hinv', hrel'⟩ :=
+        block_sim (rest := rest) B ihb hblk hst0 (hinv env₁ he) hrel
+      obtain ⟨ops, hU⟩ := stepTerm_ret ht
+      obtain ⟨hmap, -, -⟩ := segsOf_spec B.segs
+      have hat : AtTerm fr' bs.blkN := atTerm_of hinv' (by rw [hb', hblk]; exact B.blkN)
+        (by rw [hmap, carried_eq (by rw [hU]; intro _ _ h; cases h) (by rw [hU]; intro _ _ h; cases h)])
+        (by rw [hst', hst0, Nat.zero_add])
+      obtain ⟨v, hret, hv⟩ := term_sound (term_ret (F.terms bs hbs) ht) hinv' (by rw [hb', hblk]; exact B.blkN)
+        hat.stmt ht
       exact ⟨v, G', s', w', fr', hG, hk, hsteps, hret, hv, hrel'⟩
   case halt =>
-    intro f env env₁ env₂ prev id hs hs₂ blk o hb he hbody ht ihb r sh base G s w fr rest hsh hf hid hentry hst0 hinv
-      hrel
-    have F := shapeFacts hsh
-    subst hf
-    rcases hid with rfl | rfl
-    · rw [block?_head F.pro] at hb
-      cases hb
-      rw [F.proTerm] at ht
-      simp [stepTerm] at ht
-    · rw [F.bU] at hb
-      cases hb
-      exact absurd ht ((term_ret_only F.term).2 o)
-  case bodyHalt =>
-    intro f env env₁ prev id hs blk o hb he hbody ihb r sh base G s w fr rest hsh hf hid hentry hst0 hinv hrel
+    intro f env env₁ env₂ prev id hs hs₂ blk o hb he hbody ht ihb r sh base G s w fr rest hsh hf hst0 hpre hrel
     have F := shapeFacts hsh
     subst hf
     refine ⟨fun vals hs' heq => (by cases heq), fun out heq => ?_⟩
     cases heq
-    rcases hid with rfl | rfl
+    rcases hpre with ⟨rfl, -, -⟩ | ⟨bs, hbs, rfl, hblk, hinv⟩
+    · rw [block?_head F.pro] at hb
+      cases hb
+      obtain ⟨b0, -, -, hterm, -⟩ := F.b0
+      rw [hterm] at ht
+      simp [stepTerm] at ht
+    · have B := F.blks bs hbs
+      rw [B.bU] at hb
+      cases hb
+      obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst', hinv', hrel'⟩ :=
+        block_sim (rest := rest) B ihb hblk hst0 (hinv env₁ he) hrel
+      obtain ⟨hmap, -, -⟩ := segsOf_spec B.segs
+      obtain ⟨e, hx, hm⟩ := term_halt (host := specHost regionLen creations) (rest := rest) (w := w') (F.terms bs hbs)
+        hbody ht hinv' (by rw [hb', hblk]; exact B.blkN) hmap (by rw [hst', hst0, Nat.zero_add])
+      exact ⟨e, ⟨_, s', w', hsteps, hx⟩, hm⟩
+  case bodyHalt =>
+    intro f env env₁ prev id hs blk o hb he hbody ihb r sh base G s w fr rest hsh hf hst0 hpre hrel
+    have F := shapeFacts hsh
+    subst hf
+    refine ⟨fun vals hs' heq => (by cases heq), fun out heq => ?_⟩
+    cases heq
+    rcases hpre with ⟨rfl, -, -⟩ | ⟨bs, hbs, rfl, hblk, hinv⟩
     · rw [block?_head F.pro] at hb
       cases hb
       rw [F.proBody] at hbody
       cases hbody
-    · rw [F.bU] at hb
+    · have B := F.blks bs hbs
+      rw [B.bU] at hb
       cases hb
-      rw [enter_noPhis F.bUPhis] at he
-      cases he
-      obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec F.segs
-      have hal : Aligned sh.blkN fr sh.segs := by
-        intro j st hj
-        rw [hst0, Nat.zero_add]
-        rw [hmap] at hj
-        simpa using hj
-      have hbl : sh.body.blocks[fr.block]? = some sh.blkN := by rw [hentry]; exact F.blkN
-      exact ihb sh.body r sh.blkN sh.segs _ _ base G s w fr rest (by simpa using hflat) hlen F.segsOk hal hbl hinv hrel
+      exact block_sim B ihb hblk hst0 (hinv env₁ he) hrel
   case mk =>
     intro name vs hs f e env o hf he hp hr ihr r sh G s w args effects rest hsh hg ha hrel
     have F := shapeFacts hsh
@@ -659,7 +808,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
     obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
     obtain ⟨fr₀, G₀, s₀, w₀, hent, hG₀, hk₀, hblk, hst0, hinv, hrel₀⟩ :=
       enter_sound (host := specHost regionLen creations) (I := I) hfunc hk F.entry ha hp hrel
-    obtain ⟨hret, hhalt⟩ := ihr r sh s.cells.size G₀ s₀ w₀ fr₀ rest hsh rfl (.inl rfl) hblk hst0 hinv hrel₀
+    obtain ⟨hret, hhalt⟩ := ihr r sh s.cells.size G₀ s₀ w₀ fr₀ rest hsh rfl hst0 (.inl ⟨rfl, hblk, hinv⟩) hrel₀
     refine ⟨fun vals hs' heq => ?_, fun out heq => ?_⟩
     · obtain ⟨v, G', s', w', fr', hG, hk', hsteps, hatr, hv, hrel'⟩ := hret vals hs' heq
       exact ⟨G', v, s', w', W.le_trans hG₀ hG, hk₀.trans hk', ⟨fr₀, s₀, w₀, fr', hent, hsteps, hatr⟩, hv, hrel'⟩
