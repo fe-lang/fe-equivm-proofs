@@ -175,32 +175,61 @@ def FlagAt (f : HFunc) (T : Transfer) (R RW RZ : Hint) (o : Nat) (t : Operand) :
   ∃ b k blk s p, f.block? b = some blk ∧ blk.body[k]? = some s ∧ (∃ v ty, s.dsts = [(v, ty), (o, .int 1)]) ∧
     plainOf s.inst = some p ∧ flagFalse f T R RW (wordZT f) RZ blk k s = true ∧ t = .imm 1 0
 
-/-- `FlagAt` of each entry, as a check (`flagFalse` is computed at the statement that defines the flag only). -/
-def flagsB (f : HFunc) (T : Transfer) (R RW RZ : Hint) (L : List (Nat × Operand)) : Bool :=
-  L.all fun q => q.2 == .imm 1 0 && f.blocks.any fun b => b.body.zipIdx.any fun r =>
-    (match r.1.dsts with
-      | [_, (o, .int 1)] => o == q.1
-      | _ => false) && (plainOf r.1.inst).isSome && flagFalse f T R RW (wordZT f) RZ b r.2 r.1
+/-- `FlagAt` of each entry, using precomputed maps (`flagFalseM`). -/
+def flagsBM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (T : Transfer) (R RW : Hint)
+    (TZ : Transfer) (RZ : Hint) (L : List (Nat × Operand)) : Bool :=
+  L.all fun q => q.2 == .imm 1 0 && match dm.find? q.1 with
+    | some (bId, k, s) => match bm.find? bId with
+      | some blk =>
+        (match s.dsts with
+          | [_, (o, .int 1)] => o == q.1
+          | _ => false) && (plainOf s.inst).isSome && flagFalseM f bm D TD tys dm T R RW TZ RZ blk k s
+      | none => false
+    | none => false
 
-theorem flagsB_sound {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
-    (h : flagsB f T R RW RZ L = true) : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t := by
+theorem flagsBM_sound {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
+    (h : flagsBM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap T R RW (wordZT f) RZ L = true) :
+    ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t := by
   intro o t hl
   have hm := Steps.mem_of_lookup hl
   have h1 := List.all_eq_true.mp h (o, t) hm
   simp only [Bool.and_eq_true, beq_iff_eq] at h1
-  obtain ⟨rfl, hb⟩ := h1
-  obtain ⟨b, hbm, hb⟩ := List.any_eq_true.mp hb
-  obtain ⟨⟨s, k⟩, hsk, hk⟩ := List.any_eq_true.mp hb
-  simp only [Bool.and_eq_true] at hk
-  obtain ⟨⟨hd, hp⟩, hf⟩ := hk
-  obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp hp
-  refine ⟨b.id, k, b, s, p, hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, ?_, hp, hf, rfl⟩
-  split at hd
-  · rename_i d o' hsd
-    simp only [beq_iff_eq] at hd
-    subst hd
-    exact ⟨d.1, d.2, hsd⟩
-  · cases hd
+  obtain ⟨rfl, hd⟩ := h1
+  cases hdm : f.defMap.find? o with
+  | none => simp [hdm] at hd
+  | some p =>
+    obtain ⟨bId, k, s⟩ := p
+    simp only [hdm] at hd
+    cases hbm : f.blockMap.find? bId with
+    | none => simp [hbm] at hd
+    | some blk =>
+      simp only [hbm, Bool.and_eq_true] at hd
+      obtain ⟨⟨hdst, hp⟩, hf⟩ := hd
+      obtain ⟨p', hp'⟩ := Option.isSome_iff_exists.mp hp
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+      have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs'
+      rw [flagFalseM_eq] at hf
+      refine ⟨bId, k, blk, s, p', hfb, hs', ?_, hp', hf, rfl⟩
+      split at hdst
+      · rename_i d o' hsd
+        simp only [beq_iff_eq] at hdst
+        subst hdst
+        exact ⟨d.1, d.2, hsd⟩
+      · cases hdst
+
+/-- `FlagAt` of each entry, as a check (`flagFalse` is computed at the statement that defines the flag only). -/
+def flagsB (f : HFunc) (T : Transfer) (R RW RZ : Hint) (L : List (Nat × Operand)) : Bool :=
+  let S := DomScope.of f
+  let tys := f.tyMap
+  flagsBM f f.blockMap S.defs S.dom tys f.defMap T R RW ⟨wzStep tys, wentry⟩ RZ L
+
+theorem flagsB_sound {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
+    (h : flagsB f T R RW RZ L = true) : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t :=
+  flagsBM_sound hP h
 
 theorem FlagAt.locatedDef {f : HFunc} {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
     (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t) : LocatedDef f L := fun o t hl => by
@@ -447,21 +476,46 @@ def claimsOf (P : Plan) : Claims :=
     values renamed to them, the flags made `0.i1`, the checked statements removed. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   let P := plan f f'
-  let C := claimsOf P
-  AddFresh.addOkWithB AddFresh.arithInst f P.mid && hPre P.mid && twinsB P.mid P.vals && hPre C.f₂ &&
-    hintOkT (zextT C.f₂) C.f₂ C.R && flagsB C.f₂ (zextT C.f₂) C.R C.RW C.RZ P.flags &&
-    AdceH.checkFunc structs globals (mapFunc P.flags C.f₂) f'
+  let f₂ := mapFunc P.vals P.mid
+  AddFresh.addOkWithB AddFresh.arithInst f P.mid && hPre P.mid && twinsB P.mid P.vals &&
+    AdceH.checkFunc structs globals (mapFunc P.flags f₂) f' &&
+    let S₂ := DomScope.of f₂
+    hPreWith S₂.skel S₂.dom &&
+      if P.flags.isEmpty then hintOkT (zextT f₂) f₂ []
+      else
+        let bm := f₂.blockMap
+        let tys := f₂.tyMap
+        let dm := f₂.defMap
+        let T : Transfer := ⟨zextStep tys, fun _ => []⟩
+        let TZ : Transfer := ⟨wzStep tys, wentry⟩
+        let pre := hintPre f₂
+        let R := deriveHintT T f₂ pre []
+        let RW := wordHint f₂ pre []
+        let RZ := zHint f₂ pre
+        hintOkT T f₂ R && flagsBM f₂ bm S₂.defs S₂.dom tys dm T R RW TZ RZ P.flags
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
-  simp only [checkFunc, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨hadd, hP₁⟩, htw⟩, hP₂⟩, hok⟩, hfl⟩, hA⟩ := h
-  have hokW := wordHint_ok (record := []) (pre := hintPre (claimsOf (plan f f')).f₂) hok
-  have hokZ := zHint_ok (pre := hintPre (claimsOf (plan f f')).f₂) hok
+  unfold checkFunc at h
+  generalize plan f f' = P at h
+  simp only [DomScope.of, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨hadd, hP₁⟩, htw⟩, hA⟩, hP₂, hfl⟩ := h
+  have hP₂' : hPre (mapFunc P.vals P.mid) = true := hP₂
+  have hsim : FuncSimV c I (mapFunc P.flags (mapFunc P.vals P.mid)) (mapFunc P.vals P.mid) := by
+    split at hfl
+    · rename_i hemp
+      have hnil : P.flags = [] := List.isEmpty_iff.mp hemp
+      exact flagSim hP₂' (fun _ _ hl => by rw [hnil] at hl; cases hl) hfl (hintOkT_nil hfl) (hintOkT_nil hfl) c I hcf
+        (zextT_sound hcf _)
+    · simp only [Bool.and_eq_true] at hfl
+      obtain ⟨hok, hfb⟩ := hfl
+      have hokW := wordHint_ok (record := []) (pre := hintPre (mapFunc P.vals P.mid)) hok
+      have hokZ := zHint_ok (pre := hintPre (mapFunc P.vals P.mid)) hok
+      exact flagSim hP₂' (flagsBM_sound hP₂' hfb) hok hokW hokZ c I hcf (zextT_sound hcf _)
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg))
-    (FuncSimV.trans (flagSim hP₂ (flagsB_sound hP₂ hfl) hok hokW hokZ c I hcf (zextT_sound hcf _))
+    (FuncSimV.trans hsim
       (FuncSimV.trans (twinSim hP₁ (twinsB_sound hP₁ htw) c I)
         (FuncSim.ofEqSub (AddFresh.addFresh_sim
           (AddFresh.addOkWithB_sound (fun _ hs => AddFresh.pure_of_arithInst hs) hadd)))))

@@ -128,29 +128,61 @@ def WfR (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Prop :=
   ∀ v t, L.lookup v = some t → ∃ b k blk s bb, f.block? b = some blk ∧ blk.body[k]? = some s ∧
     decidedR f R RW blk k s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)
 
+/-- `decidedR` using a precomputed `defMap`. -/
+def decidedRM (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) :
+    Option Bool :=
+  ((decidedIW R RW blk k s v).or (RangeRel.decidedRelM dm (factsTake R blk k) (factsTakeW RW blk k) s v)).or
+    (RangeRel.decidedAlignM dm s v)
+
+theorem decidedRM_eq (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) :
+    decidedRM f.defMap R RW blk k s v = decidedR f R RW blk k s v := by
+  simp only [decidedRM, decidedR, RangeRel.decidedRelM_eq, RangeRel.decidedAlignM_eq]
+
+/-- `WfR` as a check using precomputed block and def maps. -/
+def wfRBM (bm : Steps.NatMap HBlock) (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW : Hint)
+    (L : List (Nat × Operand)) : Bool :=
+  L.all fun p => match dm.find? p.1 with
+    | some (bId, k, s) => match bm.find? bId with
+      | some blk => s.dsts.map (·.1) == [p.1] &&
+          match decidedRM dm R RW blk k s p.1 with
+          | some bb => p.2 == .imm 1 (if bb then 1 else 0)
+          | none => false
+      | none => false
+    | none => false
+
+theorem wfR_of_wfRBM {f : HFunc} {R RW : Hint} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : wfRBM f.blockMap f.defMap R RW L = true) : WfR f R RW L := by
+  intro v t hl
+  have he := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  cases hdm : f.defMap.find? v with
+  | none => simp [hdm] at he
+  | some q =>
+    obtain ⟨bId, k, s⟩ := q
+    simp only [hdm] at he
+    cases hbm : f.blockMap.find? bId with
+    | none => simp [hbm] at he
+    | some blk =>
+      simp only [hbm, Bool.and_eq_true, decidedRM_eq] at he
+      obtain ⟨-, he⟩ := he
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+      have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs'
+      cases hd : decidedR f R RW blk k s v with
+      | none => simp [hd] at he
+      | some bb =>
+        simp only [hd, beq_iff_eq] at he
+        exact ⟨bId, k, blk, s, bb, hfb, hs', hd, he⟩
+
 /-- `WfR` as a check.  Only the statement that defines the value is tried: `decidedR` gives `none` elsewhere, and reads the claims
     before the statement, which a fold of the block's start computes. -/
 def wfRB (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
-  L.all fun p => f.blocks.any fun b => b.body.zipIdx.any fun q => q.1.dsts.map (·.1) == [p.1] &&
-    match decidedR f R RW b q.2 q.1 p.1 with
-    | some bb => p.2 == .imm 1 (if bb then 1 else 0)
-    | none => false
+  wfRBM f.blockMap f.defMap R RW L
 
 theorem wfR_of_wfRB {f : HFunc} {R RW : Hint} (hP : hPre f = true) {L : List (Nat × Operand)} (h : wfRB f R RW L = true) :
-    WfR f R RW L := by
-  intro v t hl
-  have hm : (v, t) ∈ L := Steps.mem_of_lookup hl
-  have := List.all_eq_true.mp h (v, t) hm
-  obtain ⟨b, hbm, he⟩ := List.any_eq_true.mp this
-  obtain ⟨⟨s, k⟩, hsk, he⟩ := List.any_eq_true.mp he
-  simp only [Bool.and_eq_true] at he
-  obtain ⟨-, he⟩ := he
-  have hs : b.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
-  cases hd : decidedR f R RW b k s v with
-  | none => simp [hd] at he
-  | some bb =>
-    simp only [hd, beq_iff_eq] at he
-    exact ⟨b.id, k, b, s, bb, hblock?_of_mem hP hbm, hs, hd, he⟩
+    WfR f R RW L :=
+  wfR_of_wfRBM hP h
 
 /-- What `AliasGen` needs of an entry: `v` is the result of its statement. -/
 theorem WfR.locatedDef {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)} (hW : WfR f R RW L) : LocatedDef f L :=
@@ -210,14 +242,20 @@ def checkFuncR (structs : List (String × List Ty)) (globals : List HGlobal) (re
   match decideOf f f' with
   | none => false
   | some L =>
-    hPre f &&
+    tailOk structs globals (mapFunc L f) f' &&
+      let S := DomScope.of f
+      hPreWith S.skel S.dom &&
+      let bm := f.blockMap
+      let dm := f.defMap
       let pre := hintPre f
       let R := deriveHintT .int f pre record
       let RW := wordHint f pre record
-      (hintOk f R && wfRB f R RW L ||
-        (let RI := deriveHintT (Cae.zextT f) f pre record
-         hintOkT (Cae.zextT f) f RI && wfZB f RI RW (Cae.zHint f pre) L)) &&
-      tailOk structs globals (mapFunc L f) f'
+      (hintOk f R && wfRBM bm dm R RW L ||
+        (let tys := f.tyMap
+         let T : Transfer := ⟨Cae.zextStep tys, fun _ => []⟩
+         let TZ : Transfer := ⟨Cae.wzStep tys, wentry⟩
+         let RI := deriveHintT T f pre record
+         hintOkT T f RI && wfZBM f bm S.defs S.dom tys dm T TZ RI RW (Cae.zHint f pre) L))
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f f' : HFunc}
@@ -227,12 +265,13 @@ theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HG
   rcases hd : decideOf f f' with _ | L
   · rw [hd] at h; cases h
   rw [hd] at h
-  simp only [Bool.and_eq_true, Bool.or_eq_true] at h
-  obtain ⟨hP, hw, ht⟩ := h
+  simp only [DomScope.of, Bool.and_eq_true, Bool.or_eq_true] at h
+  obtain ⟨ht, hP, hw⟩ := h
+  have hP' : hPre f = true := hP
   refine FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg)) ?_
   rcases hw with ⟨hok, hw⟩ | ⟨hok, hw⟩
-  · exact rangeSim hP (wfR_of_wfRB hP hw) hok (wordHint_ok hok) c I hcf
-  · exact zSim hP (wfZ_of_wfZB hP hw) hok (wordHint_ok hok) (Cae.zHint_ok hok) c I hcf
+  · exact rangeSim hP' (wfR_of_wfRBM hP' hw) hok (wordHint_ok hok) c I hcf
+  · exact zSim hP' (wfZ_of_wfZBM hP' hw) hok (wordHint_ok hok) (Cae.zHint_ok hok) c I hcf
 
 /-! ## As a step -/
 

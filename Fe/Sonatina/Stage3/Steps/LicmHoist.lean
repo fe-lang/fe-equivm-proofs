@@ -80,6 +80,25 @@ def classOk (D : List (Nat × Ty)) : HInst → Bool
     | _ => false
   | _ => false
 
+/-- The instructions a hoist moves, given the declarations `tys` in a map. -/
+def classOkM (tys : Steps.NatMap Ty) : HInst → Bool
+  | .gep (.ptr _) (.var _) idxs => idxs.all isImm
+  | .base (.symAddr _) => true
+  | .base (.isZero (.var x)) => match tys.find? x with
+    | some (.int n) => decide (n < 256)
+    | _ => false
+  | _ => false
+
+theorem classOkM_eq (g : HFunc) : classOkM g.tyMap = classOk (Cfg.declsOf g) := by
+  funext i
+  cases i with
+  | gep bt b _ => cases bt <;> cases b <;> rfl
+  | base bi =>
+    cases bi with
+    | isZero o => cases o <;> simp [classOkM, classOk, HFunc.tyMap_find?_declsOf]
+    | _ => rfl
+  | _ => rfl
+
 /-- The value of a hoistable instruction at an environment: it reads the environment only at its operands, and the
     state not at all. -/
 def hoistVal (c : H.Ctx) (e : HEnv) : HInst → Option H.Val
@@ -288,44 +307,66 @@ def copyOf (g : HFunc) (L : List (Nat × Operand)) (m : Move) : Option HStmt :=
   | some (_, _, ⟨[(_, ty)], i⟩) => some ⟨[(m.v, ty)], i.mapOps (aliasOp L)⟩
   | _ => none
 
+/-- `copyOf` reading a precomputed `defMap`. -/
+def copyOfM (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) (m : Move) : Option HStmt :=
+  match dm.find? m.w with
+  | some (_, _, ⟨[(_, ty)], i⟩) => some ⟨[(m.v, ty)], i.mapOps (aliasOp L)⟩
+  | _ => none
+
+theorem copyOfM_eq (g : HFunc) (L : List (Nat × Operand)) (m : Move) : copyOfM g.defMap L m = copyOf g L m := by
+  simp [copyOfM, copyOf, locate, HFunc.defMap_find?]
+
 /-- `g` with the copies of the moves appended, in the order of `ms`, to the bodies of the blocks they go to. -/
 def hoistAdd (g : HFunc) (ms : List Move) : HFunc :=
+  let L := aliasesOf ms
+  let dm := g.defMap
   { g with blocks := g.blocks.map fun b =>
-      { b with body := b.body ++ (ms.filter (·.p == b.id)).filterMap (copyOf g (aliasesOf ms)) } }
+      { b with body := b.body ++ (ms.filter (·.p == b.id)).filterMap (copyOfM dm L) } }
 
 /-! ## The check -/
 
 /-- The entry `w ↦ var v` of the aliases `L` is well formed in `g` for the instructions `cls` accepts: a statement `sw` defines `w`
     alone, is of `cls`, and has `v` in scope (`v` is defined before it, in the same block or in a dominating one); a statement `sv`
     defines `v` alone, at the type of `w`, is `sw` with its operands read through `L`, and is of `cls`. -/
-def entryOkBy (cls : HInst → Bool) (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool :=
-  g.blocks.any fun b => b.body.zipIdx.any fun q => match q.1.dsts with
+def entryOkBy (cls : HInst → Bool) (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    (L : List (Nat × Operand)) (w v : Nat) : Bool :=
+  match dm.find? w, dm.find? v with
+  | some (bw, kw, sw), some (_, _, sv) =>
+    match sw.dsts with
     | [(w', ty)] =>
-      w' == w && cls q.1.inst && useOk (Steps.defsOf g.skel) g.dom b.id q.2 (.var v) &&
-        g.blocks.any fun b' => b'.body.any fun sv =>
-          decide (sv.dsts = [(v, ty)]) && decide (sv.inst = q.1.inst.mapOps (aliasOp L)) && cls sv.inst
+      w' == w && cls sw.inst && useOk D T bw kw (.var v) &&
+        decide (sv.dsts = [(v, ty)]) && decide (sv.inst = sw.inst.mapOps (aliasOp L)) && cls sv.inst
     | _ => false
+  | _, _ => false
 
 /-- `entryOkBy` for the three classes. -/
-def entryOk (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy (classOk (Cfg.declsOf g)) g L w v
+def entryOk (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (tys : Steps.NatMap Ty)
+    (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy (classOkM tys) dm D T L w v
 
 /-- `entryOkBy` for the `pureOne` statements, whose value may read the state (an operand that holds a pointer: `pureVal`). -/
-def entryOkW (g : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy pureOne g L w v
+def entryOkW (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy pureOne dm D T L w v
 
 /-- The aliases `L` of `g` replace a value by a value of the same instruction, in scope where it is defined: `g` is in strict SSA
     form and every entry is `w ↦ var v` with `entryOk` or `entryOkW`.  The check of the alias half of a hoist (`hoistCheck`) and of `gvn`. -/
 def aliasesOk (g : HFunc) (L : List (Nat × Operand)) : Bool :=
-  hPre g && L.all fun p => match p.2 with
-    | .var v => entryOk g L p.1 v || entryOkW g L p.1 v
+  let S := DomScope.of g
+  let dm := g.defMap
+  let tys := g.tyMap
+  hPreWith S.skel S.dom && L.all fun p => match p.2 with
+    | .var v => entryOk dm S.defs S.dom tys L p.1 v || entryOkW dm S.defs S.dom L p.1 v
     | .imm .. => false
 
 /-- The check: the fresh ids are distinct and unused in `g`; each copy is of the three classes (so `Pure`); `g1 = hoistAdd g ms`
     is in strict SSA form (each operand of a copy is available at the end of its block, where it is added) and each move is well
     formed in it (`aliasesOk`). -/
 def hoistCheck (g : HFunc) (ms : List Move) : Bool :=
-  decide (ms.map (·.v)).Nodup && ms.all (fun m => !g.ids.contains m.v) &&
-    ms.all (fun m => (copyOf g (aliasesOf ms) m).all fun s => pureInst s.inst) &&
-      aliasesOk (hoistAdd g ms) (aliasesOf ms)
+  let ids := g.idSet
+  let L := aliasesOf ms
+  let dm := g.defMap
+  decide (ms.map (·.v)).Nodup && ms.all (fun m => (ids.find? m.v).isNone) &&
+    ms.all (fun m => (copyOfM dm L m).all fun s => pureInst s.inst) &&
+      aliasesOk (hoistAdd g ms) L
 
 /-- Why `hoistCheck` refuses `g` and `ms`, as a short reason (nothing is proved about it). -/
 def whyHoist (g : HFunc) (ms : List Move) : Option String :=
@@ -370,29 +411,37 @@ def EntryWf (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop := Entry
 def EntryWfW (g1 : HFunc) (L : List (Nat × Operand)) (w v : Nat) : Prop := EntryWfBy pureOne g1 L w v
 
 theorem entryWfBy_of_entryOkBy {cls : HInst → Bool} {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)}
-    {w v : Nat} (h : entryOkBy cls g1 L w v = true) : EntryWfBy cls g1 L w v := by
+    {w v : Nat} (h : entryOkBy cls g1.defMap (Steps.defsOf g1.skel) g1.dom L w v = true) : EntryWfBy cls g1 L w v := by
   unfold entryOkBy at h
-  obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
-  obtain ⟨⟨sw, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
-  have hsw : b.body[k]? = some sw := List.mem_zipIdx_iff_getElem?.mp hsk
-  split at h2
-  · next w' ty hd =>
-    simp only [Bool.and_eq_true, beq_iff_eq] at h2
-    obtain ⟨⟨⟨hw, hc⟩, hu⟩, h3⟩ := h2
-    obtain ⟨b', hb'm, h4⟩ := List.any_eq_true.mp h3
-    obtain ⟨sv, hsvm, h5⟩ := List.any_eq_true.mp h4
-    obtain ⟨kv, hkv⟩ := List.mem_iff_getElem?.mp hsvm
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h5
-    exact ⟨b.id, k, b, sw, b'.id, kv, b', sv, ty, hblock?_of_mem hP hbm, hsw, by rw [hd, hw], hc,
-      Steps.useOk_sound (hPre_ids hP) hu, hblock?_of_mem hP hb'm, hkv, h5.1.1, h5.1.2, h5.2⟩
-  · cases h2
+  cases hdw : g1.defMap.find? w with
+  | none => simp [hdw] at h
+  | some pw =>
+    cases hdv : g1.defMap.find? v with
+    | none => simp [hdw, hdv] at h
+    | some pv =>
+      obtain ⟨bw, kw, sw⟩ := pw
+      obtain ⟨bv, kv, sv⟩ := pv
+      simp only [hdw, hdv] at h
+      obtain ⟨blkw, hbwm, hbwId, hsw, -⟩ := HFunc.defMap_mem hdw
+      obtain ⟨blkv, hbvm, hbvId, hsv, -⟩ := HFunc.defMap_mem hdv
+      split at h
+      · next w' ty hd =>
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+        obtain ⟨⟨⟨⟨⟨hw, hc⟩, hu⟩, hsvd⟩, hsvi⟩, hsvc⟩ := h
+        exact ⟨bw, kw, blkw, sw, bv, kv, blkv, sv, ty,
+          hbwId ▸ hblock?_of_mem hP hbwm, hsw, by rw [hd, hw], hc,
+          Steps.useOk_sound (hPre_ids hP) hu,
+          hbvId ▸ hblock?_of_mem hP hbvm, hsv, hsvd, hsvi, hsvc⟩
+      · cases h
 
 theorem entryWf_of_entryOk {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)} {w v : Nat}
-    (h : entryOk g1 L w v = true) : EntryWf g1 L w v :=
-  entryWfBy_of_entryOkBy hP h
+    (h : entryOk g1.defMap (Steps.defsOf g1.skel) g1.dom g1.tyMap L w v = true) : EntryWf g1 L w v := by
+  unfold entryOk at h
+  rw [classOkM_eq] at h
+  exact entryWfBy_of_entryOkBy hP h
 
 theorem entryWfW_of_entryOkW {g1 : HFunc} (hP : hPre g1 = true) {L : List (Nat × Operand)} {w v : Nat}
-    (h : entryOkW g1 L w v = true) : EntryWfW g1 L w v :=
+    (h : entryOkW g1.defMap (Steps.defsOf g1.skel) g1.dom L w v = true) : EntryWfW g1 L w v :=
   entryWfBy_of_entryOkBy hP h
 
 /-- A well formed entry is located at the statement that defines it. -/
@@ -408,16 +457,17 @@ def AliasWf (g1 : HFunc) (L : List (Nat × Operand)) : Prop :=
 /-- What `aliasesOk` accepting says. -/
 theorem aliasWf_of_aliasesOk {g : HFunc} {L : List (Nat × Operand)} (h : aliasesOk g L = true) :
     hPre g = true ∧ AliasWf g L := by
-  simp only [aliasesOk, Bool.and_eq_true, List.all_eq_true] at h
-  refine ⟨h.1, fun w o hl => ?_⟩
+  simp only [aliasesOk, DomScope.of, Bool.and_eq_true, List.all_eq_true] at h
+  have hP : hPre g = true := h.1
+  refine ⟨hP, fun w o hl => ?_⟩
   have hw := h.2 (w, o) (Steps.mem_of_lookup hl)
   cases o with
   | imm bits n => cases hw
   | var v =>
     refine ⟨v, rfl, ?_⟩
     rcases Bool.or_eq_true_iff.mp hw with h1 | h1
-    · exact .inl (entryWf_of_entryOk h.1 h1)
-    · exact .inr (entryWfW_of_entryOkW h.1 h1)
+    · exact .inl (entryWf_of_entryOk hP h1)
+    · exact .inr (entryWfW_of_entryOkW hP h1)
 
 /-! ## The aliases, a client of `AliasGen` -/
 
@@ -585,12 +635,14 @@ theorem copyOf_dsts {g : HFunc} {L : List (Nat × Operand)} {m : Move} {s : HStm
 /-- The copies are added to the blocks of `g`: fresh, and `Pure`. -/
 theorem hoistAdd_ok {g : HFunc} {ms : List Move} (h : hoistCheck g ms = true) (c : H.Ctx) (I : ExecutionEnv) :
     AddFresh.AddOk c I g (hoistAdd g ms) := by
-  simp only [hoistCheck, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
+  simp only [hoistCheck, HFunc.not_in_idSet, copyOfM_eq, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+    Bool.not_eq_true'] at h
   obtain ⟨⟨⟨-, hfresh⟩, hpure⟩, -⟩ := h
   refine ⟨rfl, List.forall₂_map_right_iff.mpr (List.forall₂_same.mpr fun b _ => ⟨rfl, rfl, ?_, ?_⟩)⟩
   · simpa using added_append (P := AddFresh.FreshPhi g) (adds := []) (by simp) b.phis
   · refine added_append (fun s' hs' => ?_) b.body
     obtain ⟨m, hm, hcp⟩ := List.mem_filterMap.mp hs'
+    rw [copyOfM_eq] at hcp
     obtain ⟨ty, hty⟩ := copyOf_dsts hcp
     refine ⟨fun d hd => ?_, pure_of_pureInst ?_⟩
     · rw [hty] at hd

@@ -426,10 +426,12 @@ structure Scope extends DomScope where
   ints : List Nat
   /-- The instructions of the single-result statements, by result. -/
   insts : NatMap HInst
+  /-- Every statement of `f`, indexed by each destination id. -/
+  stmtDefs : NatMap (Nat × Nat × HStmt)
 
 /-- What the rules read of `f`. -/
 def Scope.of (f : HFunc) : Scope :=
-  ⟨DomScope.of f, f.tyMap, intSrcs f, .ofList (defInsts f)⟩
+  ⟨DomScope.of f, f.tyMap, intSrcs f, .ofList (defInsts f), f.defMap⟩
 
 /-- The declared type of `x`. -/
 def Scope.ty (S : Scope) (x : Nat) : Option Ty := S.tys.find? x
@@ -590,9 +592,10 @@ def ruleOk (S : Scope) (L : List (Nat × Operand)) (s : HStmt) (t : Operand) : B
 
 /-- The entry `w ↦ t` is a G2c rule at the statement of `f` that defines `w` alone, and the value of `t`, if it is one, is in scope
     there (`S`, what the rules read of `f`, `Scope.of f`). -/
-def ruleEntryOk (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Bool :=
-  f.blocks.any fun b => b.body.zipIdx.any fun q =>
-    decide (q.1.dsts.map (·.1) = [w]) && ruleOk S L q.1 t && Steps.useOk S.defs S.dom b.id q.2 t
+def ruleEntryOk (S : Scope) (_f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Bool :=
+  match S.stmtDefs.find? w with
+  | some (b, k, s) => decide (s.dsts.map (·.1) = [w]) && ruleOk S L s t && Steps.useOk S.defs S.dom b k t
+  | none => false
 
 /-- What `ruleEntryOk` says of an entry. -/
 def RuleWf (f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Prop :=
@@ -602,14 +605,17 @@ def RuleWf (f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Pro
 theorem ruleWf_of {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} {w : Nat} {t : Operand}
     (h : ruleEntryOk (Scope.of f) f L w t = true) : RuleWf f L w t := by
   unfold ruleEntryOk at h
-  obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
-  obtain ⟨⟨s, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
-  obtain ⟨⟨hd, hok⟩, hu⟩ := h2
-  obtain ⟨ty, hty⟩ := dsts_single hd
-  exact ⟨b.id, k, b, s, ty, MemLeg.hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, hty, hok, fun x hx => by
-    subst hx
-    exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
+  cases hdm : (Scope.of f).stmtDefs.find? w with
+  | none => simp [hdm] at h
+  | some p =>
+    obtain ⟨b, k, s⟩ := p
+    simp only [hdm, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hd, hok⟩, hu⟩ := h
+    obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+    obtain ⟨ty, hty⟩ := dsts_single hd
+    exact ⟨b, k, blk, s, ty, hbId ▸ MemLeg.hblock?_of_mem hP hbm, hs, hty, hok, fun x hx => by
+      subst hx
+      exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
 
 /-! ## The rules G3 adds, and the one judgement of an entry
 
@@ -666,9 +672,11 @@ def targetOk (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) 
 
 /-- The entry `w ↦ t` is a target of the statement of `f` that defines `w` alone, in scope there (`S`, `Scope.of f`). -/
 def stmtEntryOk (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w : Nat) (t : Operand) : Bool :=
-  f.blocks.any fun b => b.body.zipIdx.any fun q => match q.1.dsts with
-    | [(w', ty)] => w' == w && targetOk f L Φ ty q.1.inst t S && Steps.useOk S.defs S.dom b.id q.2 t
+  match S.stmtDefs.find? w with
+  | some (b, k, s) => match s.dsts with
+    | [(w', ty)] => w' == w && targetOk f L Φ ty s.inst t S && Steps.useOk S.defs S.dom b k t
     | _ => false
+  | none => false
 
 /-- What `stmtEntryOk` says of an entry. -/
 def StmtWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w : Nat) (t : Operand) : Prop :=
@@ -678,16 +686,20 @@ def StmtWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w
 theorem stmtWf_of {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} {w : Nat} {t : Operand}
     (h : stmtEntryOk (Scope.of f) f L Φ w t = true) : StmtWf f L Φ w t := by
   unfold stmtEntryOk at h
-  obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
-  obtain ⟨⟨s, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
-  split at h2
-  · rename_i w' ty hd
-    simp only [Bool.and_eq_true, beq_iff_eq] at h2
-    obtain ⟨⟨rfl, hok⟩, hu⟩ := h2
-    exact ⟨b.id, k, b, s, ty, MemLeg.hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, hd, hok, fun x hx => by
-      subst hx
-      exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
-  · cases h2
+  cases hdm : (Scope.of f).stmtDefs.find? w with
+  | none => simp [hdm] at h
+  | some p =>
+    obtain ⟨b, k, s⟩ := p
+    simp only [hdm] at h
+    obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+    split at h
+    · rename_i w' ty hd
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, hok⟩, hu⟩ := h
+      exact ⟨b, k, blk, s, ty, hbId ▸ MemLeg.hblock?_of_mem hP hbm, hs, hd, hok, fun x hx => by
+        subst hx
+        exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
+    · cases h
 
 /-! ## The phis' facts (G3)
 
@@ -882,7 +894,7 @@ def phisOf (f f₁ : HFunc) (L : List (Nat × Operand)) : List (Nat × HInst) :=
 def aliasesOkSt (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : Bool :=
   let S := Scope.of f
   hPreWith S.skel S.dom && L.all (fun p => (match p.2 with
-    | .var r => entryOk f L p.1 r
+    | .var r => entryOk S.stmtDefs S.defs S.dom S.tys L p.1 r
     | .imm .. => false) || stmtEntryOk S f L Φ p.1 p.2 || AliasGen.atEnterB f S.defs S.dom L p.1 p.2) &&
     Φ.all fun p => phiOk S f L Φ p.1 p.2
 
@@ -894,8 +906,9 @@ def GvnWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : P
 
 theorem gvnWf_of_aliasesOkSt {f : HFunc} {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} (h : aliasesOkSt f L Φ = true) :
     hPre f = true ∧ GvnWf f L Φ := by
-  simp only [aliasesOkSt, Scope.of, DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨hP, hL⟩, hΦ⟩ := h
+  simp only [aliasesOkSt, Scope.of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
+  have hP : hPre f = true := h.1.1
+  obtain ⟨⟨-, hL⟩, hΦ⟩ := h
   refine ⟨hP, fun w o hl => ?_, fun x i hxi => phiWf_of hP (hΦ (x, i) hxi)⟩
   have hw := hL (w, o) (Steps.mem_of_lookup hl)
   rcases Bool.or_eq_true_iff.mp hw with hw | hw
@@ -1719,7 +1732,7 @@ def instKind : HInst → String
     reason. -/
 def whyEntry (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p : Nat × Operand) : Option String :=
   let ok := (match p.2 with
-    | .var r => entryOk f L p.1 r
+    | .var r => entryOk S.stmtDefs S.defs S.dom S.tys L p.1 r
     | .imm .. => false) || stmtEntryOk S f L Φ p.1 p.2 || AliasGen.atEnterB f S.defs S.dom L p.1 p.2
   if ok then none else
   match locate f p.1 with

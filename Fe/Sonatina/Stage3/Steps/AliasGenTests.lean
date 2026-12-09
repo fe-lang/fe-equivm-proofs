@@ -76,10 +76,10 @@ def indL : List (Nat × Operand) := [(1, .var 2), (4, .var 5)]
 #guard hPre (ind 1) && hPre (ind 2)
 -- congruent: `v1 ↦ v2` located at the header's entry (through `v4 ↦ v5` at the latch's end), `v4 ↦ v5` the same instruction
 #guard atEnter (ind 1) indL 1 (.var 2)
-#guard LicmHoist.entryOkBy Gvn.pureOne (ind 1) indL 4 5
+#guard LicmHoist.entryOkBy Gvn.pureOne (ind 1).defMap (Steps.defsOf (ind 1).skel) (ind 1).dom indL 4 5
 -- not congruent (`v5 = add v2 2`): `AtEnter` of `v1 ↦ v2` trusts `L`'s entry `v4 ↦ v5`, which the client's check refuses
 #guard atEnter (ind 2) indL 1 (.var 2)
-#guard !LicmHoist.entryOkBy Gvn.pureOne (ind 2) indL 4 5
+#guard !LicmHoist.entryOkBy Gvn.pureOne (ind 2).defMap (Steps.defsOf (ind 2).skel) (ind 2).dom indL 4 5
 -- an alias that is no phi of the header and not in scope at its entry: refused
 #guard !atEnter (ind 1) [(1, .var 5)] 1 (.var 5)
 

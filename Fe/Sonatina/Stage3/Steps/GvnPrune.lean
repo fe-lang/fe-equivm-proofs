@@ -248,7 +248,7 @@ def l2Ok (f : HFunc) (L₂ : List (Nat × Operand)) (G : Gvn.Scope := Gvn.Scope.
   match L₂ with
   | [] => true
   | p :: L => l2Ok f L G && ((match p.2 with
-      | .var r => LicmHoist.entryOkBy Gvn.pureCls f L p.1 r
+      | .var r => LicmHoist.entryOkBy Gvn.pureCls G.stmtDefs G.defs G.dom L p.1 r
       | .imm .. => false) || Gvn.ruleEntryOk G f L p.1 p.2)
 
 /-- The pure statement `s` compares a value with itself or folds, once its instruction is read through `L₂`: to `t`. -/

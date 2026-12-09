@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.RangeWord
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.PureSpec
 import Fe.Sonatina.Stage3.Steps.MemLegInv
 
@@ -33,6 +34,9 @@ open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem ops_domAt stmtAt_of_hblock)
 /-- The statement of `f` that defines `x`, with its block and index. -/
 def defOf (f : HFunc) (x : Nat) : Option (Nat × Nat × HStmt) :=
   f.blocks.findSome? fun b => (b.body.zipIdx.find? fun q => q.1.dsts.any (·.1 == x)).map fun q => (b.id, q.2, q.1)
+
+theorem defMap_find?_eq_defOf (f : HFunc) (x : Nat) : f.defMap.find? x = defOf f x :=
+  HFunc.defMap_find? f x
 
 theorem defOf_spec {f : HFunc} (hP : hPre f = true) {x ba ka : Nat} {s : HStmt} (h : defOf f x = some (ba, ka, s)) :
     ∃ blk, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ x ∈ s.dsts.map (·.1) := by
@@ -112,6 +116,31 @@ def decidedRel (f : HFunc) (F FW : RangeH.Facts) (s : HStmt) (v : Nat) : Option 
   match s.dsts, s.inst with
   | [(v', _)], .base (.cmp op (.var p) (.var q)) => if v' = v then (relFwd f F FW op p q).or (relRev f F FW op p q) else none
   | _, _ => none
+
+/-- `decidedRel` using a precomputed `defMap`. -/
+def offOfM (dm : Steps.NatMap (Nat × Nat × HStmt)) (p q : Nat) : Option Nat :=
+  ((dm.find? p).bind fun d => addImmOf d.2.2 q).or ((dm.find? q).bind fun d => subImmOf d.2.2 p)
+
+def relFwdM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.Facts) (op : CmpOp) (p q : Nat) : Option Bool :=
+  match offOfM dm p q with
+  | some c => if noWrap F FW p q c then decideOff op c else none
+  | none => none
+
+def relRevM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.Facts) (op : CmpOp) (p q : Nat) : Option Bool :=
+  match offOfM dm q p with
+  | some c => if noWrap F FW q p c then decideOffRev op c else none
+  | none => none
+
+def decidedRelM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.Facts) (s : HStmt) (v : Nat) : Option Bool :=
+  match s.dsts, s.inst with
+  | [(v', _)], .base (.cmp op (.var p) (.var q)) => if v' = v then (relFwdM dm F FW op p q).or (relRevM dm F FW op p q) else none
+  | _, _ => none
+
+theorem decidedRelM_eq (f : HFunc) (F FW : RangeH.Facts) (s : HStmt) (v : Nat) :
+    decidedRelM f.defMap F FW s v = decidedRel f F FW s v := by
+  have hoff : ∀ p q, offOfM f.defMap p q = offOf f p q := fun p q => by
+    simp [offOfM, offOf, defMap_find?_eq_defOf]
+  simp only [decidedRelM, decidedRel, relFwdM, relFwd, relRevM, relRev, hoff]
 
 theorem decidedRel_dsts {f : HFunc} {F FW : RangeH.Facts} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedRel f F FW s v = some bb) :
     ∃ ty op p q, s.dsts = [(v, ty)] ∧ s.inst = .base (.cmp op (.var p) (.var q)) ∧
@@ -427,6 +456,50 @@ def decidedAlign (f : HFunc) (s : HStmt) (v : Nat) : Option Bool :=
   match s.dsts, s.inst with
   | [(v', _)], .base (.isZero (.var a)) => if v' = v ∧ alignedZero f a = true then some true else none
   | _, _ => none
+
+/-- `decidedAlign` using a precomputed `defMap`. -/
+def tzOfM (dm : Steps.NatMap (Nat × Nat × HStmt)) : Nat → Operand → Nat
+  | 0, _ => 0
+  | _ + 1, .imm 256 c => tzNat 256 c
+  | _ + 1, .imm _ _ => 0
+  | n + 1, .var x =>
+    match dm.find? x with
+    | some (_, _, s) => tzStmt (tzOfM dm n) s
+    | none => 0
+
+theorem tzOfM_eq (f : HFunc) : ∀ n o, tzOfM f.defMap n o = tzOf f n o
+  | 0, _ => rfl
+  | _ + 1, .imm w _ => by
+    by_cases h : w = 256
+    · subst h; rfl
+    · simp [tzOfM, tzOf]
+  | n + 1, .var x => by
+    simp only [tzOfM, tzOf, defMap_find?_eq_defOf]
+    cases defOf f x with
+    | none => rfl
+    | some d =>
+      have ih : tzOfM f.defMap n = tzOf f n := funext (tzOfM_eq f n)
+      rw [ih]
+
+def alignedZeroM (dm : Steps.NatMap (Nat × Nat × HStmt)) (a : Nat) : Bool :=
+  match dm.find? a with
+  | some (_, _, s) => match s.dsts, s.inst with
+    | [_], .base (.bin .and x (.imm 256 m)) => decide (m < 2 ^ tzOfM dm tzDepth x)
+    | [_], .base (.bin .and (.imm 256 m) x) => decide (m < 2 ^ tzOfM dm tzDepth x)
+    | _, _ => false
+  | none => false
+
+def decidedAlignM (dm : Steps.NatMap (Nat × Nat × HStmt)) (s : HStmt) (v : Nat) : Option Bool :=
+  match s.dsts, s.inst with
+  | [(v', _)], .base (.isZero (.var a)) => if v' = v ∧ alignedZeroM dm a = true then some true else none
+  | _, _ => none
+
+theorem decidedAlignM_eq (f : HFunc) (s : HStmt) (v : Nat) :
+    decidedAlignM f.defMap s v = decidedAlign f s v := by
+  have htz : tzOfM f.defMap tzDepth = tzOf f tzDepth := funext (tzOfM_eq f tzDepth)
+  have ha : ∀ a, alignedZeroM f.defMap a = alignedZero f a := fun a => by
+    simp only [alignedZeroM, alignedZero, defMap_find?_eq_defOf, htz]
+  simp only [decidedAlignM, decidedAlign, ha]
 
 theorem decidedAlign_spec {f : HFunc} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedAlign f s v = some bb) :
     ∃ ty a, s.dsts = [(v, ty)] ∧ s.inst = .base (.isZero (.var a)) ∧ alignedZero f a = true ∧ bb = true := by

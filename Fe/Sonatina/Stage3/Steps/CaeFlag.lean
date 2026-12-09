@@ -713,6 +713,128 @@ def flagFalse (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hin
       | _, _, _ => false
     | none => false
 
+/-- Precomputed-map versions of `opWidth`, `tyIv`, `bnd`, `sbnd`, `saddoSafe`, `ivAt`, `guardOk`, `flagFalse`. -/
+def opWidthM (tys : Steps.NatMap Ty) : Operand → Option Nat
+  | .imm w _ => some w
+  | .var x => (tys.find? x).bind tyWidth
+
+theorem opWidthM_eq (f : HFunc) (o : Operand) : opWidthM f.tyMap o = opWidth f o := by
+  cases o <;> simp [opWidthM, opWidth, tysOf, HFunc.tyMap_find?_declsOf]
+
+def tyIvM (tys : Steps.NatMap Ty) (x : Nat) : Option Iv := ((tys.find? x).bind tyWidth).map fun m => ⟨0, 2 ^ m - 1⟩
+
+theorem tyIvM_eq (f : HFunc) (x : Nat) : tyIvM f.tyMap x = tyIv f x := by
+  simp [tyIvM, tyIv, tysOf, HFunc.tyMap_find?_declsOf]
+
+def bndM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) : Nat → Operand → Option Iv
+  | _, .imm _ v => some ⟨v, v⟩
+  | 0, .var x => tyIvM tys x
+  | n + 1, .var x =>
+    match dm.find? x with
+    | some (_, _, s) => meetOpt (tyIvM tys x) (defIv (bndM tys dm n) s)
+    | none => tyIvM tys x
+
+theorem bndM_eq (f : HFunc) : ∀ n o, bndM f.tyMap f.defMap n o = bnd f n o
+  | n, .imm _ _ => by cases n <;> rfl
+  | 0, .var x => tyIvM_eq f x
+  | n + 1, .var x => by
+    simp only [bndM, bnd, RangeRel.defMap_find?_eq_defOf, tyIvM_eq]
+    cases defOf f x with
+    | none => rfl
+    | some d =>
+      have ih : bndM f.tyMap f.defMap n = bnd f n := funext (bndM_eq f n)
+      rw [ih]
+
+def sbndM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (n : Nat) : Nat → Operand → Option (Int × Int)
+  | _, .imm _ v => some (signed n v, signed n v)
+  | 0, .var _ => none
+  | d + 1, .var x =>
+    match dm.find? x with
+    | some (_, _, s) =>
+      match s.dsts, s.inst with
+      | [_], .base (.cast .sext (.var y) (.int m)) =>
+        match opWidthM tys (.var y) with
+        | some k => if m = n ∧ 1 ≤ k ∧ k ≤ n then some (-2 ^ (k - 1), 2 ^ (k - 1) - 1) else none
+        | none => none
+      | [_], .base (.bin .add a b) =>
+        match sbndM tys dm n d a, sbndM tys dm n d b with
+        | some (la, ha), some (lb, hb) =>
+          if opWidthM tys a = some n ∧ 1 ≤ n ∧ fitsSigned n (la + lb) ∧ fitsSigned n (ha + hb) then some (la + lb, ha + hb)
+          else none
+        | _, _ => none
+      | _, _ => none
+    | none => none
+
+theorem sbndM_eq (f : HFunc) (n : Nat) : ∀ d o, sbndM f.tyMap f.defMap n d o = sbnd f n d o
+  | d, .imm _ _ => by cases d <;> rfl
+  | 0, .var _ => rfl
+  | d + 1, .var x => by
+    simp only [sbndM, sbnd, RangeRel.defMap_find?_eq_defOf, opWidthM_eq]
+    cases defOf f x with
+    | none => rfl
+    | some dd =>
+      have ih : ∀ o, sbndM f.tyMap f.defMap n d o = sbnd f n d o := sbndM_eq f n d
+      simp only [ih]
+
+def saddoSafeM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) : HInst → Bool
+  | .base (.ovf .saddo a b) =>
+    match opWidthM tys a with
+    | some n =>
+      match sbndM tys dm n bndDepth a, sbndM tys dm n bndDepth b with
+      | some (la, ha), some (lb, hb) => fitsSigned n (la + lb) && fitsSigned n (ha + hb)
+      | _, _ => false
+    | none => false
+  | _ => false
+
+theorem saddoSafeM_eq (f : HFunc) (i : HInst) : saddoSafeM f.tyMap f.defMap i = saddoSafe f i := by
+  cases i with
+  | base bi =>
+    cases bi with
+    | ovf op a b => cases op <;> simp [saddoSafeM, saddoSafe, opWidthM_eq, sbndM_eq]
+    | _ => rfl
+  | _ => rfl
+
+def ivAtM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (T : Transfer) (R RW : Hint) (TZ : Transfer)
+    (RZ : Hint) (blk : HBlock) (k : Nat) (o : Operand) : Option Iv :=
+  meetOpt (meetOpt (meetOpt (bndM tys dm bndDepth o) ((factsTakeT T R blk k).opIv o)) ((factsTakeW RW blk k).opIv o))
+    ((factsTakeT TZ RZ blk k).opIv o)
+
+theorem ivAtM_eq (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (o : Operand) :
+    ivAtM f.tyMap f.defMap T R RW TZ RZ blk k o = ivAt f T R RW TZ RZ blk k o := by
+  simp only [ivAtM, ivAt, bndM_eq]
+
+def guardOkM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (RW : Hint)
+    (blk : HBlock) (s : HStmt) : Bool :=
+  match s.inst with
+  | .base (.ovf .usubo (.var a) (.var b)) => guardDomM f bm D T RW blk a b
+  | _ => false
+
+theorem guardOkM_eq (f : HFunc) (RW : Hint) (blk : HBlock) (s : HStmt) :
+    guardOkM f f.blockMap (Steps.defsOf f.skel) f.dom RW blk s = guardOk f RW blk s := by
+  rcases s with ⟨ds, i⟩
+  cases i with
+  | base bi =>
+    cases bi with
+    | ovf op a b => cases op <;> cases a <;> cases b <;> simp [guardOkM, guardOk, guardDomM_eq]
+    | _ => rfl
+  | _ => rfl
+
+def flagFalseM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree) (tys : Steps.NatMap Ty)
+    (dm : Steps.NatMap (Nat × Nat × HStmt)) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock)
+    (k : Nat) (s : HStmt) : Bool :=
+  guardOkM f bm D TD RW blk s || saddoSafeM tys dm s.inst ||
+    match opsOf s.inst with
+    | some (a, b) =>
+      match opWidthM tys a, ivAtM tys dm T R RW TZ RZ blk k a, ivAtM tys dm T R RW TZ RZ blk k b with
+      | some n, some ia, some ib => ovfSafe s.inst n ia ib
+      | _, _, _ => false
+    | none => false
+
+theorem flagFalseM_eq (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) :
+    flagFalseM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap T R RW TZ RZ blk k s =
+      flagFalse f T R RW TZ RZ blk k s := by
+  simp only [flagFalseM, flagFalse, guardOkM_eq, saddoSafeM_eq, opWidthM_eq, ivAtM_eq]
+
 /-- What `ivAt` says, at a point where the claims, the definitions and the types hold. -/
 theorem ivAt_sat {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {T TZ : Transfer} {R RW RZ : Hint} {b k : Nat}
     {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State}

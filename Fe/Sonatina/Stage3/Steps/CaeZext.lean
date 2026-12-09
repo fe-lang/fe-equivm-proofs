@@ -328,8 +328,9 @@ theorem hintOkT_nil {T T' : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T' f R
 
 /-- The claims about the words with the rule, derived (`deriveHintT`) and kept if inductive, else none. -/
 def zHint (f : HFunc) (pre : HintPre) : Hint :=
-  let RZ := deriveHintT (wordZT f) f pre []
-  if hintOkT (wordZT f) f RZ then RZ else []
+  let TZ := wordZT f
+  let RZ := deriveHintT TZ f pre []
+  if hintOkT TZ f RZ then RZ else []
 
 theorem zHint_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R : Hint} (h : hintOkT T f R = true) :
     hintOkT (wordZT f) f (zHint f pre) = true := by

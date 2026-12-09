@@ -81,7 +81,8 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (sym
   let ms := movesOf f f'
   let g := renamed ms f
   let g2 := aliased ms g
-  hPre f && ms.all (fun m => !f.ids.contains m.w) && decide (ms.map (·.w)).Nodup && hoistCheck g ms &&
+  let ids := f.idSet
+  hPre f && ms.all (fun m => (ids.find? m.w).isNone) && decide (ms.map (·.w)).Nodup && hoistCheck g ms &&
     AdceH.checkFuncS structs globals syms g2 (dropped ms g2) && decide (dropped ms g2 = f')
 
 /-- A pair `checkFunc` accepts is a refinement. -/
@@ -91,7 +92,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     FuncSimV c I f' f := by
   unfold checkFunc at h
   generalize movesOf f f' = ms at h
-  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
+  simp only [HFunc.not_in_idSet, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨⟨-, hfresh⟩, hnd⟩, hh⟩, hA⟩, heq⟩ := h
   subst heq
   refine FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncS_sound hA c I hc hg hsyms))

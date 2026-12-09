@@ -182,29 +182,87 @@ def WfZ (f : HFunc) (R RW RZ : Hint) (L : List (Nat × Operand)) : Prop :=
   ∀ v t, L.lookup v = some t → (∃ b k blk s bb, f.block? b = some blk ∧ blk.body[k]? = some s ∧
     decidedZ f R RW RZ blk k s v = some bb ∧ t = .imm 1 (if bb then 1 else 0)) ∨ FlagAt f (zextT f) R RW RZ v t
 
+/-- `decidedZ` using precomputed maps. -/
+def decidedZM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (T TZ : Transfer) (R RW RZ : Hint)
+    (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) : Option Bool :=
+  ((ivDecided (Cae.ivAtM tys dm T R RW TZ RZ blk k) s v).or
+    (RangeRel.decidedRelM dm (factsTakeT T R blk k) (factsTakeW RW blk k) s v)).or (selfDecided s v)
+
+theorem decidedZM_eq (f : HFunc) (R RW RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat) :
+    decidedZM f.tyMap f.defMap (zextT f) (wordZT f) R RW RZ blk k s v = decidedZ f R RW RZ blk k s v := by
+  have hiv : Cae.ivAtM f.tyMap f.defMap (zextT f) R RW (wordZT f) RZ blk k =
+      ivAt f (zextT f) R RW (wordZT f) RZ blk k :=
+    funext fun o => Cae.ivAtM_eq f (zextT f) R RW (wordZT f) RZ blk k o
+  simp only [decidedZM, decidedZ, hiv, RangeRel.decidedRelM_eq]
+
+/-- `WfZ` as a check using precomputed maps. -/
+def wfZBM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (T TZ : Transfer) (R RW RZ : Hint)
+    (L : List (Nat × Operand)) : Bool :=
+  L.all fun p =>
+    match dm.find? p.1 with
+    | some (bId, k, s) => match bm.find? bId with
+      | some blk =>
+        (s.dsts.map (·.1) == [p.1] &&
+          match decidedZM tys dm T TZ R RW RZ blk k s p.1 with
+          | some bb => p.2 == .imm 1 (if bb then 1 else 0)
+          | none => false) ||
+        (p.2 == .imm 1 0 &&
+          (match s.dsts with
+            | [_, (o, .int 1)] => o == p.1
+            | _ => false) && (Cae.plainOf s.inst).isSome && Cae.flagFalseM f bm D TD tys dm T R RW TZ RZ blk k s)
+      | none => false
+    | none => false
+
+theorem wfZ_of_wfZBM {f : HFunc} {R RW RZ : Hint} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : wfZBM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap (zextT f) (wordZT f) R RW RZ L = true) :
+    WfZ f R RW RZ L := by
+  intro v t hl
+  have hp := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  cases hdm : f.defMap.find? v with
+  | none => simp [hdm] at hp
+  | some q =>
+    obtain ⟨bId, k, s⟩ := q
+    simp only [hdm] at hp
+    cases hbm : f.blockMap.find? bId with
+    | none => simp [hbm] at hp
+    | some blk =>
+      simp only [hbm] at hp
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+      have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs'
+      rcases Bool.or_eq_true_iff.mp hp with he | he
+      · left
+        simp only [Bool.and_eq_true, decidedZM_eq] at he
+        obtain ⟨-, he⟩ := he
+        cases hd : decidedZ f R RW RZ blk k s v with
+        | none => simp [hd] at he
+        | some bb =>
+          simp only [hd, beq_iff_eq] at he
+          exact ⟨bId, k, blk, s, bb, hfb, hs', hd, he⟩
+      · right
+        simp only [Bool.and_eq_true, beq_iff_eq, Cae.flagFalseM_eq] at he
+        obtain ⟨⟨⟨rfl, hdst⟩, hp'⟩, hf⟩ := he
+        obtain ⟨p', hp'⟩ := Option.isSome_iff_exists.mp hp'
+        refine ⟨bId, k, blk, s, p', hfb, hs', ?_, hp', hf, rfl⟩
+        split at hdst
+        · rename_i d o' hsd
+          simp only [beq_iff_eq] at hdst
+          subst hdst
+          exact ⟨d.1, d.2, hsd⟩
+        · cases hdst
+
 /-- `WfZ` as a check.  Only the statement that defines the value is tried, as in `wfRB`; a flag is checked by `Cae.flagsB`. -/
 def wfZB (f : HFunc) (R RW RZ : Hint) (L : List (Nat × Operand)) : Bool :=
-  L.all fun p => (f.blocks.any fun b => b.body.zipIdx.any fun q => q.1.dsts.map (·.1) == [p.1] &&
-    match decidedZ f R RW RZ b q.2 q.1 p.1 with
-    | some bb => p.2 == .imm 1 (if bb then 1 else 0)
-    | none => false) || Cae.flagsB f (zextT f) R RW RZ [p]
+  let S := DomScope.of f
+  let tys := f.tyMap
+  wfZBM f f.blockMap S.defs S.dom tys f.defMap ⟨Cae.zextStep tys, fun _ => []⟩ ⟨Cae.wzStep tys, wentry⟩ R RW RZ L
 
 theorem wfZ_of_wfZB {f : HFunc} {R RW RZ : Hint} (hP : hPre f = true) {L : List (Nat × Operand)}
-    (h : wfZB f R RW RZ L = true) : WfZ f R RW RZ L := by
-  intro v t hl
-  rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)) with he | he
-  · left
-    obtain ⟨b, hbm, he⟩ := List.any_eq_true.mp he
-    obtain ⟨⟨s, k⟩, hsk, he⟩ := List.any_eq_true.mp he
-    simp only [Bool.and_eq_true] at he
-    obtain ⟨-, he⟩ := he
-    have hs : b.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
-    cases hd : decidedZ f R RW RZ b k s v with
-    | none => simp [hd] at he
-    | some bb =>
-      simp only [hd, beq_iff_eq] at he
-      exact ⟨b.id, k, b, s, bb, hblock?_of_mem hP hbm, hs, hd, he⟩
-  · exact .inr (Cae.flagsB_sound hP he v t (by simp [List.lookup]))
+    (h : wfZB f R RW RZ L = true) : WfZ f R RW RZ L :=
+  wfZ_of_wfZBM hP h
 
 /-- What `AliasGen` needs of an entry: `v` is a result of its statement. -/
 theorem WfZ.locatedDef {f : HFunc} {R RW RZ : Hint} {L : List (Nat × Operand)} (hW : WfZ f R RW RZ L) : LocatedDef f L :=
