@@ -8,25 +8,184 @@ through a view passed by value (C6), a view of the `Evm` root (C9).  `slotOk` ch
 instructions that carry it (at most one), from the checker's state `Abs` before it to the one after it, like the other
 templates (`tmplOk`, `Link2/Templates.lean`); the dispatcher `stmtOk` (`Link2/FuncSim.lean`) tries it after them.
 
+C8, a statement on the whole of a local slot `k` U promotes to SSA values (`ssaSlot`), carried by no U instruction:
+- `store (root k) [] ← src`: `src` defined, of a class that reads no cell, held as `o`: the slot state names `o` and
+  that class for `k` (`slotStoreOk`).  The values whose class reads a cell (views, one of which may be of the slot) are
+  no longer known: U holds a view of a promoted slot as the slot's value when the view is made;
+- `define v = load (root k) []`: the slot state names `o` and class `c` for `k`: `v` of class `c`, held as `o`;
+- `define v = makeView (root k) []`: likewise, `v` a view of class `snap c`, held as `o` (`slotReadOk`).
+
 What `funcSim` uses of it (the interface; the statements are fixed, the proofs are this file's):
 
 - `slot0_sound`: a statement no U instruction carries, `Sim` of it;
 - `slot1_sound`: a statement one U instruction carries, `Sim` of the instruction's run (`InstRun`: every instruction
   but a call);
 - `slot1_noCall`: that instruction is no call.
-
-Today `slotOk` accepts nothing.
 -/
 
 namespace Fe.Link2
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
-open Fe.Sonatina.H (HStmt HEnv HSection BOut)
+open Fe.Sonatina.H (HStmt HEnv HSection BOut evalOp)
 
-/-- The slot templates: the statement `st` against the U instructions `seg` that carry it, from the checker's state `a`
+/-! ## The checks -/
+
+/-- The values of `dN` whose class reads no cell. -/
+def cellFreeVals (P : Program) (b : Body) (dN : List ValueId) : List ValueId :=
+  dN.filter fun u => (valClass P b u).all Class.cellFree
+
+/-- C8 `store place ← op`, `place` the whole of a promoted slot `k`, no U instruction (see the header). -/
+def slotStoreOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) (op : Operand) : Option Abs :=
+  match place.base, r.val op.value, valClass P b op.value with
+  | .root k, some o, some c =>
+    if place.path.isEmpty ∧ ssaSlot b r k = true ∧ op.value ∈ a.dN ∧ c.cellFree = true then
+      some ⟨cellFreeVals P b a.dN, a.dU, ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩⟩
+    else none
+  | _, _, _ => none
+
+/-- The class of what reads a slot's value of class `c`: a view of it (`view`), or a copy of it. -/
+def viewClass (view : Bool) (c : Class) : Class := if view then .snap c else c
+
+/-- C8 `define v = load place` (`view` false) or `define v = makeView place` (`view` true), `place` the whole of a
+    promoted slot `k`, no U instruction (see the header). -/
+def slotReadOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) (view : Bool) :
+    Option Abs :=
+  match place.base with
+  | .root k =>
+    match a.slots.slots.lookup k with
+    | some (o, c) =>
+      if place.path.isEmpty ∧ ssaSlot b r k = true ∧ v < b.values.size ∧
+          valClass P b v = some (viewClass view c) ∧ valIs r v (some o) = true then
+        some ⟨v :: a.dN, a.dU, a.slots⟩
+      else none
+    | none => none
+  | _ => none
+
+/-- The slot templates: the statement `st` against the U instructions that carry it, from the checker's state `a`
     before it: the state after it, if a slot template accepts the pair. -/
-def slotOk (_P : Program) (_b : Body) (_r : FnRec) (_a : Abs) (_st : Statement) (_seg : List HStmt) : Option Abs :=
-  none
+def slotOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) : List HStmt → Option Abs
+  | [] =>
+    match st.kind with
+    | .store place op => slotStoreOk P b r a place op
+    | .define v (.load place _) => slotReadOk P b r a v place false
+    | .define v (.makeView place _) => slotReadOk P b r a v place true
+    | _ => none
+  | _ :: _ => none
+
+/-! ## What the checks give -/
+
+theorem slotStoreOk_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {place : IR.Place} {op : Operand}
+    (h : slotStoreOk P b r a place op = some a') :
+    ∃ k pty o c, place = ⟨.root k, #[], pty⟩ ∧ ssaSlot b r k = true ∧ op.value ∈ a.dN ∧ r.val op.value = some o ∧
+      valClass P b op.value = some c ∧ c.cellFree = true ∧
+      a' = ⟨cellFreeVals P b a.dN, a.dU, ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩⟩ := by
+  obtain ⟨base, path, pty⟩ := place
+  unfold slotStoreOk at h
+  split at h
+  · next k o c hb ho hc =>
+    split at h
+    · next hcond =>
+      obtain ⟨hp, hs, hin, hcf⟩ := hcond
+      cases h
+      simp only [Array.isEmpty_iff] at hp
+      simp only at hb
+      subst hb hp
+      exact ⟨k, pty, o, c, rfl, hs, hin, ho, hc, hcf, rfl⟩
+    · cases h
+  · cases h
+
+theorem slotReadOk_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
+    {view : Bool} (h : slotReadOk P b r a v place view = some a') :
+    ∃ k pty o c, place = ⟨.root k, #[], pty⟩ ∧ ssaSlot b r k = true ∧ a.slots.slots.lookup k = some (o, c) ∧
+      v < b.values.size ∧ valClass P b v = some (viewClass view c) ∧ r.val v = some o ∧
+      a' = ⟨v :: a.dN, a.dU, a.slots⟩ := by
+  obtain ⟨base, path, pty⟩ := place
+  unfold slotReadOk at h
+  split at h
+  · next k hb =>
+    split at h
+    · next o c hl =>
+      split at h
+      · next hcond =>
+        obtain ⟨hp, hs, hv, hc, hvi⟩ := hcond
+        cases h
+        simp only [Array.isEmpty_iff] at hp
+        simp only at hb
+        subst hb hp
+        exact ⟨k, pty, o, c, rfl, hs, hl, hv, hc, valIs_eq hvi, rfl⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- What a slot statement no U instruction carries is (C8). -/
+theorem slot0_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Statement}
+    (hok : slotOk P b r a st [] = some a') :
+    (∃ k pty op o c, st.kind = .store ⟨.root k, #[], pty⟩ op ∧ ssaSlot b r k = true ∧ op.value ∈ a.dN ∧
+      r.val op.value = some o ∧ valClass P b op.value = some c ∧ c.cellFree = true ∧
+      a' = ⟨cellFreeVals P b a.dN, a.dU, ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩⟩) ∨
+    (∃ v k pty mode o c, st.kind = .define v (.load ⟨.root k, #[], pty⟩ mode) ∧ ssaSlot b r k = true ∧
+      a.slots.slots.lookup k = some (o, c) ∧ v < b.values.size ∧ valClass P b v = some c ∧ r.val v = some o ∧
+      a' = ⟨v :: a.dN, a.dU, a.slots⟩) ∨
+    (∃ v k pty acc o c, st.kind = .define v (.makeView ⟨.root k, #[], pty⟩ acc) ∧ ssaSlot b r k = true ∧
+      a.slots.slots.lookup k = some (o, c) ∧ v < b.values.size ∧ valClass P b v = some (.snap c) ∧
+      r.val v = some o ∧ a' = ⟨v :: a.dN, a.dU, a.slots⟩) := by
+  obtain ⟨id, kind⟩ := st
+  cases kind with
+  | store place op =>
+    obtain ⟨k, pty, o, c, rfl, hs, hin, ho, hc, hcf, rfl⟩ := slotStoreOk_some (by simpa [slotOk] using hok)
+    exact .inl ⟨k, pty, op, o, c, rfl, hs, hin, ho, hc, hcf, rfl⟩
+  | define v e =>
+    cases e
+    all_goals simp only [slotOk] at hok
+    all_goals try contradiction
+    case load place mode =>
+      obtain ⟨k, pty, o, c, rfl, hs, hl, hv, hc, hvi, rfl⟩ := slotReadOk_some hok
+      exact .inr (.inl ⟨v, k, pty, mode, o, c, rfl, hs, hl, hv, hc, hvi, rfl⟩)
+    case makeView place acc =>
+      obtain ⟨k, pty, o, c, rfl, hs, hl, hv, hc, hvi, rfl⟩ := slotReadOk_some hok
+      exact .inr (.inr ⟨v, k, pty, acc, o, c, rfl, hs, hl, hv, hc, hvi, rfl⟩)
+  | _ => simp [slotOk] at hok
+
+/-! ## Soundness -/
+
+theorem lookup_filter_ne {β : Type} {k k' : Nat} (h : k' ≠ k) :
+    ∀ (l : List (Nat × β)), (l.filter (·.1 != k)).lookup k' = l.lookup k'
+  | [] => rfl
+  | (j, y) :: l => by
+    by_cases hj : j = k
+    · subst hj
+      simp only [List.filter_cons, bne_self_eq_false, Bool.false_eq_true, ite_false, List.lookup_cons]
+      rw [lookup_filter_ne h l]
+      have : (k' == j) = false := by simpa using h
+      simp [this]
+    · have hb : (j != k) = true := by simpa using hj
+      simp only [List.filter_cons, hb, ite_true, List.lookup_cons]
+      rw [lookup_filter_ne h l]
+
+/-- A U value the roots read after a store to slot `k` of operand `o`: one they read before, or `o`'s. -/
+theorem rootVars_store {r : FnRec} {x : SlotAbs} {k j : Nat} {o : Fe.Sonatina.Operand} {c : Class}
+    (h : j ∈ rootVars r ⟨(k, o, c) :: x.slots.filter (·.1 != k)⟩) : j ∈ rootVars r x ∨ o = .var j := by
+  unfold rootVars at h ⊢
+  have rest : ∀ j', j' ∈ (x.slots.filter (·.1 != k)).filterMap (fun (y : RootId × Fe.Sonatina.Operand × Class) =>
+      match y.2.1 with
+      | .var j => some j
+      | .imm .. => none) → j' ∈ r.roots.filterMap (fun (_, src) => match src with
+        | .param p => some p
+        | _ => none) ++ x.slots.filterMap (fun (y : RootId × Fe.Sonatina.Operand × Class) => match y.2.1 with
+          | .var j => some j
+          | .imm .. => none) := by
+    intro j' hj'
+    obtain ⟨y, hy, hj⟩ := List.mem_filterMap.mp hj'
+    exact List.mem_append_right _ (List.mem_filterMap.mpr ⟨y, (List.mem_filter.mp hy).1, hj⟩)
+  rcases List.mem_append.mp h with h | h
+  · exact .inl (List.mem_append_left _ h)
+  · rw [List.filterMap_cons] at h
+    cases o with
+    | var j' =>
+      rcases List.mem_cons.mp h with rfl | h
+      · exact .inr rfl
+      · exact .inl (rest j h)
+    | imm => exact .inl (rest j h)
 
 /-- A slot statement no U instruction carries: `Sim`. -/
 theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
@@ -34,7 +193,83 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State}
     (hok : slotOk P b r a st [] = some a') (_hinv : Inv G s base P b r fr env a) (_hat : AtStmt fr blk st)
     (_hrel : StRel G s w hs) : Sim P host I base b r rest G s w fr a' 1 (.cont env hs) := by
-  cases hok
+  obtain ⟨sid, skind⟩ := st
+  rcases slot0_cases hok with ⟨k, pty, op, o, c, hst, hsl, hin, ho, hc, hcf, rfl⟩ |
+    ⟨v, k, pty, mode, o, c, hst, hsl, hl, hv, hc, ho, rfl⟩ | ⟨v, k, pty, acc, o, c, hst, hsl, hl, hv, hc, ho, rfl⟩
+  · -- store: the slot's cell written
+    simp only at hst
+    subst hst
+    obtain ⟨-, info, name, hk, -⟩ := ssaSlot_kind hsl
+    obtain ⟨id, hfr, hbase, hid, -⟩ := _hinv.roots.slots k hsl
+    obtain ⟨y, c', hy, hc', hry⟩ := _hinv.vals op.value hin
+    rw [hc] at hc'
+    cases hc'
+    rw [ho] at hry
+    have hst := steps_storeCell P host I _hat (_hinv.body ▸ hk) hfr hy hid (rest := rest) (w := w)
+    have hkeep : CellsKeep base s (s.setCell id y) :=
+      ⟨by rw [setCell_size], fun j hj => setCell_ne (by omega)⟩
+    refine ⟨G, s.setCell id y, w, fr.succ, W.le_refl G, hkeep, hst, rfl, rfl, ⟨rfl, _hinv.pending, _hinv.borrows,
+      _hinv.sessions, ?_, ?_, ?_, ?_, _hinv.body, _hinv.flags, _hinv.envSize, by rw [setCell_size]; exact _hinv.baseLe⟩,
+      _hrel⟩
+    · -- the values that read no cell
+      intro u hu
+      obtain ⟨hu, hcu⟩ := List.mem_filter.mp hu
+      obtain ⟨z, cu, hz, hcl, hrz⟩ := _hinv.vals u hu
+      rw [hcl] at hcu
+      exact ⟨z, cu, hz, hcl, ValRel.cells cu (by simpa using hcu) hrz⟩
+    · intro u hu j hj
+      exact _hinv.rho u (List.mem_filter.mp hu).1 j hj
+    · -- the roots: the slot's cell holds the value stored
+      refine ⟨fun k' info' p hk' hr => ?_, fun k' hsl' => ?_, _hinv.roots.distinct⟩
+      · obtain ⟨bd, ref, hkind, hfr', hv'⟩ := _hinv.roots.params k' info' p hk' hr
+        exact ⟨bd, ref, hkind, hfr', ValRel.cells _ rfl hv'⟩
+      · obtain ⟨id', hfr', hbase', hid', hcont⟩ := _hinv.roots.slots k' hsl'
+        refine ⟨id', hfr', hbase', by rw [setCell_size]; exact hid', fun o' c'' hl' => ?_⟩
+        by_cases hkk : k' = k
+        · subst hkk
+          rw [hfr] at hfr'
+          simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hfr'
+          subst hfr'
+          simp only [List.lookup_cons, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hl'
+          obtain ⟨rfl, rfl⟩ := hl'
+          exact ⟨hcf, y, setCell_self hid, ValRel.cells _ hcf hry⟩
+        · have hne : id' ≠ id := fun he => hkk (_hinv.roots.distinct k' k id hsl' hsl (he ▸ hfr') hfr)
+          have hb : (k' == k) = false := by simpa using hkk
+          simp only [List.lookup_cons, hb, lookup_filter_ne hkk] at hl'
+          obtain ⟨hcf', z, hz, hrz⟩ := hcont o' c'' hl'
+          exact ⟨hcf', z, by rw [setCell_ne hne]; exact hz, ValRel.cells _ hcf' hrz⟩
+    · intro j hj
+      rcases rootVars_store hj with hj | hj
+      · exact _hinv.varsIn j hj
+      · exact _hinv.rho op.value hin j (ho.trans (congrArg some hj))
+  · -- load: the slot's value
+    simp only at hst
+    subst hst
+    obtain ⟨-, info, name, hk, -⟩ := ssaSlot_kind hsl
+    obtain ⟨id, hfr, -, -, hcont⟩ := _hinv.roots.slots k hsl
+    obtain ⟨-, y, hy, hry⟩ := hcont o c hl
+    have hv' : v < fr.env.size := _hinv.envSize ▸ hv
+    refine ⟨G, s, w, (fr.setVal v y).succ, W.le_refl G, CellsKeep.refl _ s,
+      steps_loadCell P host I _hat (_hinv.body ▸ hk) hfr hy hv' (rest := rest), rfl, rfl,
+      Inv.setVal _hinv (fun _ _ => rfl) (fun _ h => h) hv hc (by rw [ho]; exact hry) ?_, _hrel⟩
+    intro j hj
+    rw [ho] at hj
+    cases hj
+    exact _hinv.varsIn j (slot_mem_rootVars hl)
+  · -- makeView: a view of the slot's cell
+    simp only at hst
+    subst hst
+    obtain ⟨-, info, name, hk, -⟩ := ssaSlot_kind hsl
+    obtain ⟨id, hfr, -, -, hcont⟩ := _hinv.roots.slots k hsl
+    obtain ⟨-, y, hy, hry⟩ := hcont o c hl
+    have hv' : v < fr.env.size := _hinv.envSize ▸ hv
+    refine ⟨G, s, w, (fr.setVal v (.ref (.cell id []))).succ, W.le_refl G, CellsKeep.refl _ s,
+      steps_viewCell P host I _hat (_hinv.body ▸ hk) hfr hv' (rest := rest), rfl, rfl,
+      Inv.setVal _hinv (fun _ _ => rfl) (fun _ h => h) hv hc (by rw [ho]; exact ⟨y, y, hy, rfl, hry⟩) ?_, _hrel⟩
+    intro j hj
+    rw [ho] at hj
+    cases hj
+    exact _hinv.varsIn j (slot_mem_rootVars hl)
 
 /-- A slot statement one U instruction carries: `Sim` of the instruction's run. -/
 theorem slot1_sound {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
@@ -44,12 +279,12 @@ theorem slot1_sound {P : Program} {regionLen : Nat} {creations : List (String ×
     (hok : slotOk P b r a st [i] = some a') (_hinv : Inv G s base P b r fr env a) (_hat : AtStmt fr blk st)
     (_hrel : StRel G s w hs) (_hrun : InstRun S I env hs i o) :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 o := by
-  cases hok
+  simp [slotOk] at hok
 
 /-- A slot statement one U instruction carries: no call. -/
 theorem slot1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Statement} {i : HStmt}
     (hok : slotOk P b r a st [i] = some a') (_g : String) (_ops : List Fe.Sonatina.Operand) :
     i.inst ≠ .base (.call _g _ops) := by
-  cases hok
+  simp [slotOk] at hok
 
 end Fe.Link2
