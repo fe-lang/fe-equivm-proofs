@@ -138,7 +138,7 @@ theorem CallLe.eqSubV_of_valid {C : CallRel (HLang c I)} (hC : CallValid C) :
   cases o' with
   | halt x => exact rfl
   | ret rs st₁ =>
-    obtain ⟨hext, hrs, hm₁⟩ := hC g _ _ rs st₁ hc hvs hm
+    obtain ⟨hext, hrs, hm₁, -⟩ := hC g _ _ rs st₁ hc hvs hm
     exact ⟨st₁.blocks.size, hext.size_le, Rel.eqSubV_forall₂ hrs, rfl, rfl, hm₁⟩
 
 end eqSubV

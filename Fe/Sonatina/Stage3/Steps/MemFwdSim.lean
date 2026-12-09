@@ -257,7 +257,7 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf f R L) : BodyClientV f L c I (Si
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
     exact tr_inv hP hb hr hs (hK blk hb) hst hbv
-  stepCall {b k blk s e e₁ st st' g as vals} hb _ hs _ _ _ hsi _ _ _ := fun blk' hb' => by
+  stepCall {b k blk s e e₁ st st' g as vals} hb _ hs _ _ _ hsi _ _ _ _ := fun blk' hb' => by
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
     intro φ hφ

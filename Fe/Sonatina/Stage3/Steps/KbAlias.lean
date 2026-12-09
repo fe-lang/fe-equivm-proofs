@@ -642,7 +642,7 @@ def bodyClient (hP : hPre f = true) (hW : WfW T f R RW L) (hcf : CalldataFits I)
     exact ⟨hT.step hFi hst hbv, wstep_wholds hcf hV.1 hFw hst hbv, gstep_holds hFi hFg hV.1 hst hbv hadv,
       KbBits.kstep_holds hFk hst hbv⟩),
     hF.2.bindVals hbv⟩
-  stepCall hb _ hs _ hV hF hsi hbv _ hadv := ⟨fun _ hb' => (by
+  stepCall hb _ hs _ hV hF hsi hbv _ hadv _ := ⟨fun _ hb' => (by
     obtain rfl := Option.some.inj (hb.symm.trans hb')
     obtain ⟨hFi, hFw, hFg, hFk⟩ := hF.1 _ hb
     rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, KbBits.kTake_succ hs]

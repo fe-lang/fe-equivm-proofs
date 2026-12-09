@@ -1,4 +1,4 @@
-import Fe.Sonatina.Cfg.PtrValidInst
+import Fe.Sonatina.Cfg.FrameRun
 
 /-!
 # Pointer validity along a run
@@ -7,8 +7,10 @@ import Fe.Sonatina.Cfg.PtrValidInst
 `ExecFunc.valid_calls`: the pattern of `Cfg/RunFacts.lean` (`State.Ext` along a run), with the
 environment and memory validity of `PtrValid.lean`.  Calls are answered by a relation `C` with
 `CallValid C`: from valid arguments and valid memory, a result is in a state that has every block
-of the one the call was made in (`State.Ext`), holds valid values and valid memory.  The module's own
-`ExecFunc`s are such (`ExecFunc.valid_calls`: by the depth of the call).
+of the one the call was made in (`State.Ext`), holds valid values and valid memory, and keeps the blocks
+no argument and no memory reaches (`FrameAt`, `FrameRun.lean`: `ExecBodyO.frame`, `OneBlock.frame`,
+`ExecBlocksO.frame`).  The module's own `ExecFunc`s are such (`ExecFunc.valid_calls`: by the depth of
+the call).
 -/
 
 namespace Fe.Sonatina.Cfg
@@ -50,10 +52,10 @@ theorem HStep.valid {env : H.HEnv} {st st' : H.State} {s : H.HStmt} {vals : List
     show st.blocks.size < (st.alloc _ _ _ _).blocks.size
     simp [State.alloc]
 
-/-- A call relation that keeps pointers valid. -/
+/-- A call relation that keeps pointers valid and the blocks a call does not reach. -/
 def CallValid (C : CallRel (HLang c I)) : Prop :=
   ∀ g vs st rs st', C g vs st (.ret rs st') → (∀ v ∈ vs, v.Valid st.blocks.size) → MemValid st →
-    st.Ext st' ∧ (∀ v ∈ rs, v.Valid st'.blocks.size) ∧ MemValid st'
+    st.Ext st' ∧ (∀ v ∈ rs, v.Valid st'.blocks.size) ∧ MemValid st' ∧ FrameAt vs st rs st'
 
 /-- A run of statements keeps the environment and the memory valid. -/
 theorem ExecBodyO.valid {C : CallRel (HLang c I)} (hC : CallValid C) {env : (HLang c I).Env}
@@ -80,7 +82,7 @@ theorem ExecBodyO.valid {C : CallRel (HLang c I)} (hC : CallValid C) {env : (HLa
     rename_i env0 envN s rest st0 stN g as vs rs o0
     intro he hm env' st' ho
     have hargs : ∀ v ∈ vs, v.Valid st0.blocks.size := mapM_evalOp_valid he ha
-    obtain ⟨hext, hrs, hm1⟩ := hC g vs st0 rs stN hc hargs hm
+    obtain ⟨hext, hrs, hm1, -⟩ := hC g vs st0 rs stN hc hargs hm
     have he1 : EnvValid stN.blocks.size envN :=
       bindVals_valid (he.mono hext.size_le) hrs hb
     obtain ⟨he2, hm2, hext2⟩ := ih he1 hm1 env' st' ho
@@ -177,7 +179,91 @@ theorem ExecBlocksO.valid {C : CallRel (HLang c I)} (hC : CallValid C) {f : H.HF
     subst ho
     exact (OneBlock.valid hC h₁ he hm).2 _ _ rfl
 
-/-- Calls of the module `P` answered within depth `n` keep pointers valid. -/
+/-- A run of statements, from a valid environment and valid memory that avoid the existing blocks `U`,
+    keeps the blocks of `U`, and the environment and the memory avoid `U`. -/
+theorem ExecBodyO.frame {C : CallRel (HLang c I)} (hC : CallValid C) {U : Nat → Prop} {env : (HLang c I).Env}
+    {body : List H.HStmt} {st : (HLang c I).St} {o : (HLang c I).BO}
+    (h : ExecBodyO (HLang c I) C env body st o) :
+    (∀ b, U b → b < st.blocks.size) → EnvValid st.blocks.size env → MemValid st → EnvAvoids U env →
+      MemAvoids U st → ∀ env' st', o = .cont env' st' →
+        EnvAvoids U env' ∧ MemAvoids U st' ∧ ∀ b, U b → st'.blocks[b]? = st.blocks[b]? := by
+  induction h with
+  | nil =>
+    intro _ _ _ hea hma env' st' ho
+    cases ho
+    exact ⟨hea, hma, fun _ _ => rfl⟩
+  | step hs hb hr ih =>
+    rename_i env0 envN s rest st0 stN vs o0
+    intro hU he hm hea hma env' st' ho
+    obtain ⟨hv, hm1⟩ := HStep.valid hs he hm
+    have hext := HStep.ext hs
+    obtain ⟨ha, hma1, hk1⟩ := HStep.frame hs hU he hm hea hma
+    obtain ⟨hea2, hma2, hk2⟩ := ih (fun b hu => Nat.lt_of_lt_of_le (hU b hu) hext.size_le)
+      (bindVals_valid (he.mono hext.size_le) hv hb) hm1 (hea.bindVals ha hb) hma1 env' st' ho
+    exact ⟨hea2, hma2, fun b hu => (hk2 b hu).trans (hk1 b hu)⟩
+  | halt hs => intro _ _ _ _ _ _ _ ho; cases ho
+  | call hs ha hc hb hr ih =>
+    rename_i env0 envN s rest st0 stN g as vs rs o0
+    intro hU he hm hea hma env' st' ho
+    obtain ⟨hext, hrs, hm1, hF⟩ := hC g vs st0 rs stN hc (mapM_evalOp_valid he ha) hm
+    obtain ⟨hk1, hra, hma1⟩ := hF U hU (mapM_evalOp_avoids hea ha) hma
+    obtain ⟨hea2, hma2, hk2⟩ := ih (fun b hu => Nat.lt_of_lt_of_le (hU b hu) hext.size_le)
+      (bindVals_valid (he.mono hext.size_le) hrs hb) hm1 (hea.bindVals hra hb) hma1 env' st' ho
+    exact ⟨hea2, hma2, fun b hu => (hk2 b hu).trans (hk1 b hu)⟩
+  | callHalt hs ha hc => intro _ _ _ _ _ _ _ ho; cases ho
+
+/-- A block of the function that goes on or returns, from a valid environment and valid memory that avoid the existing
+    blocks `U`, keeps the blocks of `U`; the environment, the memory and the values it returns avoid `U`. -/
+theorem OneBlock.frame {C : CallRel (HLang c I)} (hC : CallValid C) {U : Nat → Prop} {f : H.HFunc}
+    {s : (HLang c I).BState} {n : Next (HLang c I)} (h : OneBlock (HLang c I) C f s n) :
+    (∀ b, U b → b < s.2.2.2.blocks.size) → EnvValid s.2.2.2.blocks.size s.1 → MemValid s.2.2.2 →
+      EnvAvoids U s.1 → MemAvoids U s.2.2.2 →
+      (∀ t, n = .next t →
+        EnvAvoids U t.1 ∧ MemAvoids U t.2.2.2 ∧ ∀ b, U b → t.2.2.2.blocks[b]? = s.2.2.2.blocks[b]?) ∧
+      (∀ vs st', n = .done (.ret vs st') →
+        (∀ v ∈ vs, v.Avoids U) ∧ MemAvoids U st' ∧ ∀ b, U b → st'.blocks[b]? = s.2.2.2.blocks[b]?) := by
+  intro hU he hm hea hma
+  cases h with
+  | goto hb hen hbody ht =>
+    refine ⟨fun t ht' => ?_, fun vs st' h => (by cases h)⟩
+    cases ht'
+    rw [← enter_eq c I] at hen
+    obtain ⟨hea2, hma2, hk⟩ := ExecBodyO.frame hC hbody hU (enter_valid he hen) hm (hea.enter hen) hma _ _ rfl
+    rw [(hTRes_goto ht).2]
+    exact ⟨hea2, hma2, hk⟩
+  | ret hb hen hbody ht =>
+    refine ⟨fun t h => (by cases h), fun vs st' h => ?_⟩
+    cases h
+    rw [← enter_eq c I] at hen
+    obtain ⟨he2, hm2, -⟩ := ExecBodyO.valid hC hbody (enter_valid he hen) hm _ _ rfl
+    obtain ⟨hea2, hma2, hk⟩ := ExecBodyO.frame hC hbody hU (enter_valid he hen) hm (hea.enter hen) hma _ _ rfl
+    obtain ⟨hr, hst⟩ := hTRes_ret ht
+    subst hst
+    exact ⟨stepTerm_ret_avoids he2 hm2 hea2 hma2 hr, hma2, hk⟩
+  | halt hb hen hbody ht => exact ⟨fun t h => (by cases h), fun vs st' h => (by cases h)⟩
+  | bodyHalt hb hen hbody => exact ⟨fun t h => (by cases h), fun vs st' h => (by cases h)⟩
+
+/-- The blocks of a function, from a valid environment and valid memory that avoid the existing blocks `U`,
+    keep the blocks of `U` to the return, and the values returned and the memory avoid `U`. -/
+theorem ExecBlocksO.frame {C : CallRel (HLang c I)} (hC : CallValid C) {U : Nat → Prop} {f : H.HFunc}
+    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C f s o) :
+    (∀ b, U b → b < s.2.2.2.blocks.size) → EnvValid s.2.2.2.blocks.size s.1 → MemValid s.2.2.2 →
+      EnvAvoids U s.1 → MemAvoids U s.2.2.2 → ∀ rs st', o = .ret rs st' →
+        (∀ v ∈ rs, v.Avoids U) ∧ MemAvoids U st' ∧ ∀ b, U b → st'.blocks[b]? = s.2.2.2.blocks[b]? := by
+  induction h with
+  | next h₁ _ ih =>
+    intro hU he hm hea hma rs st' ho
+    obtain ⟨he1, hm1, hext1⟩ := (OneBlock.valid hC h₁ he hm).1 _ rfl
+    obtain ⟨hea1, hma1, hk1⟩ := (OneBlock.frame hC h₁ hU he hm hea hma).1 _ rfl
+    obtain ⟨hv, hma2, hk2⟩ :=
+      ih (fun b hu => Nat.lt_of_lt_of_le (hU b hu) hext1.size_le) he1 hm1 hea1 hma1 rs st' ho
+    exact ⟨hv, hma2, fun b hu => (hk2 b hu).trans (hk1 b hu)⟩
+  | done h₁ =>
+    intro hU he hm hea hma rs st' ho
+    subst ho
+    exact (OneBlock.frame hC h₁ hU he hm hea hma).2 _ _ rfl
+
+/-- Calls of the module `P` answered within depth `n` keep pointers valid and the blocks they do not reach. -/
 theorem depth_valid {P : String → Option H.HFunc} :
     ∀ n, CallValid (c := c) (I := I) (Depth (HLang c I) P n)
   | 0, _, _, _, _, _, h => h.elim
@@ -185,7 +271,10 @@ theorem depth_valid {P : String → Option H.HFunc} :
     intro hvs hm
     have henv : EnvValid st.blocks.size env := bindVals_valid (EnvValid.empty _) hvs hp
     obtain ⟨hv, hm', hext⟩ := ExecBlocksO.valid (depth_valid n) hr henv hm rs st' rfl
-    exact ⟨hext, hv, hm'⟩
+    refine ⟨hext, hv, hm', fun U hU hva hma => ?_⟩
+    obtain ⟨ha, hma', hk⟩ :=
+      ExecBlocksO.frame (depth_valid n) hr hU henv hm ((EnvAvoids.empty U).bindVals hva hp) hma rs st' rfl
+    exact ⟨hk, ha, hma'⟩
 
 /-- The module's own runs keep pointers valid, in the state a call is made in. -/
 theorem ExecFunc.valid_calls {P : String → Option H.HFunc} :
@@ -227,7 +316,9 @@ theorem execFunc_valid {P : H.HSection} {g : String} {vs : List H.Val} {st : H.S
     {rs : List H.Val} {st' : H.State} (h : H.ExecFunc P I g vs st (.ret rs st'))
     (hv : ∀ v ∈ vs, v.Valid st.blocks.size) (hm : MemValid st) :
     st.Ext st' ∧ (∀ v ∈ rs, v.Valid st'.blocks.size) ∧ MemValid st' :=
-  ExecFunc.valid_calls (c := P.ctx) (P := P.module.func?) g vs st rs st' (execFunc_gen h) hv hm
+  let ⟨hext, hrs, hm', _⟩ :=
+    ExecFunc.valid_calls (c := P.ctx) (P := P.module.func?) g vs st rs st' (execFunc_gen h) hv hm
+  ⟨hext, hrs, hm'⟩
 
 end run
 
