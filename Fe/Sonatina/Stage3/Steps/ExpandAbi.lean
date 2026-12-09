@@ -131,7 +131,7 @@ def rebuildFields (structs : List (String × List Ty)) (imgs : NatMap Unit)
 
 /-- The statement is the `agg.make T args` of one result, of type `T`: the result. -/
 def makeRoot (T : Ty) (args : List AggArg) : HStmt → Option Nat
-  | ⟨[(r, ty)], .aggMake ty' args'⟩ => if ty == T && ty' == T && args' == args then some r else none
+  | ⟨[(r, ty)], .aggMake ty' args'⟩ => if ty = T ∧ ty' = T ∧ args' = args then some r else none
   | _ => none
 
 theorem makeRoot_spec {T : Ty} {args : List AggArg} {s : HStmt} {r : Nat}

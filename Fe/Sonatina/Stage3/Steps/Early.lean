@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.EarlyCheck
 import Fe.Sonatina.Stage3.Steps.Group
 import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Stage3.Steps.Slice3a
@@ -47,57 +48,6 @@ namespace Fe.Sonatina.Stage3.Place.Early
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
-/-- The passes after `evm_legalize`, in the order the compiler runs them: what each changed, as it
-    stood before the pass (`post_validate_prune`: what it dropped).  The dead code elimination has a step per round, the
-    aggregate cleanup one per pass of `Group.aggregatePasses`. -/
-structure Rec where
-  evmLegalizeAdce : List Pre.Changed
-  evmLegalizeCfgCleanup : Pre.Changed
-  postEvmLegalizeCfgCleanup : Pre.Changed
-  aggregateCleanup : List Group.Step
-  postValidatePrune : Prune.Dropped
-  deriving Repr, DecidableEq
-
-/-- The object before the first round of the dead code elimination, from the object `h` after the last. -/
-def roundsBefore : List Pre.Changed → H.Object → H.Object
-  | [], h => h
-  | c :: cs, h => c.before (roundsBefore cs h)
-
-/-- No pass changed or dropped a function. -/
-def Rec.isEmpty (e : Rec) : Bool :=
-  e.evmLegalizeAdce.all Pre.Changed.isEmpty && e.evmLegalizeCfgCleanup.isEmpty &&
-    e.postEvmLegalizeCfgCleanup.isEmpty && Group.allEmpty e.aggregateCleanup && e.postValidatePrune.isEmpty
-
-/-- The object just after `evm_legalize`, from the object `h₀` before the memory legalization. -/
-def Rec.before (e : Rec) (h₀ : H.Object) : H.Object :=
-  roundsBefore e.evmLegalizeAdce (e.evmLegalizeCfgCleanup.before (e.postEvmLegalizeCfgCleanup.before
-    (Group.before e.aggregateCleanup (e.postValidatePrune.before h₀))))
-
-/-- `evm_legalize_adce` is accepted if each function it lists, as it was before the pass, is the
-    function of its name in the object after it (the first argument) or that function is the pass's
-    output for it: dead statements, phis and `alloca`s removed, the blocks they empty removed, the
-    branches that lead to one block made jumps (`AdceNorm.checkUpdate`). -/
-def checkAdce (h : H.Object) (c : Pre.Changed) : Bool := AdceNorm.checkUpdate h c.init c.runtime
-
-/-- `evm_legalize_cfg_cleanup` is accepted if each function it lists is the function of its name in
-    the object after it or that function has blocks merged and forwarding blocks removed
-    (`Merge.checkUpdate`). -/
-def checkCfgCleanup (h : H.Object) (c : Pre.Changed) : Bool := Merge.checkUpdate h c.init c.runtime
-
-/-- `post_evm_legalize_cfg_cleanup` is accepted if each function it lists is the function of its name in
-    the object after it or that function is cut after a call that never returns (`Trim.checkUpdate`). -/
-def checkPostCfgCleanup (h : H.Object) (c : Pre.Changed) : Bool := Trim.checkUpdate h c.init c.runtime
-
-/-- Each round of `evm_legalize_adce` is accepted by `checkAdce`, given the object after it: the object after a round is
-    the object before the next. -/
-def checkRounds : List Pre.Changed → H.Object → Bool
-  | [], _ => true
-  | c :: cs, h => checkAdce (roundsBefore cs h) c && checkRounds cs h
-
-/-- `post_validate_prune` is accepted if no function it dropped has the name of one the object after it
-    has (`Prune.checkUpdate`). -/
-def checkPrune (h : H.Object) (d : Prune.Dropped) : Bool := Prune.checkUpdate h d
-
 /-- Each step is accepted, `h₀` being the object before the memory legalization: the object after a step is the
     object before the next. -/
 def check (e : Rec) (h₀ : H.Object) : Bool :=
@@ -108,6 +58,15 @@ def check (e : Rec) (h₀ : H.Object) : Bool :=
   checkRounds e.evmLegalizeAdce h₁ && checkCfgCleanup h₂ e.evmLegalizeCfgCleanup &&
     checkPostCfgCleanup h₃ e.postEvmLegalizeCfgCleanup && Group.check Group.aggregatePasses e.aggregateCleanup h₄ &&
     checkPrune h₀ e.postValidatePrune
+
+/-- `Early.check` from `Early.checkCore` when `aggregateCleanup` has 21 empty steps (e.g. `-O0`). -/
+theorem check_of_checkCore {e : Rec} {h₀ : H.Object}
+    (hc : checkCore e h₀ = true)
+    (hlen : e.aggregateCleanup.length = 21)
+    (he : Group.allEmpty e.aggregateCleanup = true) :
+    check e h₀ = true := by
+  simp only [check, checkCore, Bool.and_eq_true] at hc ⊢
+  exact ⟨⟨hc.1, Group.check_aggregatePasses_of_allEmpty hlen he⟩, hc.2⟩
 
 /-- A record with no step is accepted whatever the object is, without reading it. -/
 theorem check_empty (h₀ : H.Object) :

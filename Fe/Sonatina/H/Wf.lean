@@ -91,20 +91,6 @@ open Fe.Sonatina Fe.Sonatina.Steps
 
 /-! ## Instructions -/
 
-/-- A `gep`'s path is one H defines, statically: through pointers and arrays, and through
-    structs by immediate indices in range. -/
-def gepPathOk (structs : List (String × List Ty)) : Ty → List Operand → Bool
-  | _, [] => true
-  | .ptr elem, _ :: rest | .array elem _, _ :: rest =>
-    (sizeOf structs sizeFuel elem).isSome && gepPathOk structs elem rest
-  | .struct name, .imm _ k :: rest => match structs.lookup name with
-    | some fields => match fields[k]? with
-      | some field => (fields.take k).all (sizeOf structs sizeFuel · |>.isSome) &&
-          gepPathOk structs field rest
-      | none => false
-    | none => false
-  | _, _ :: _ => false
-
 /-- The widths of the values instruction `i` gives, from the widths `w` of its operands, or the
     reason H does not define it: `M` gives the callees' signatures and the struct types, `syms`
     the section's symbols, `tyOf` the declared types of the operands. -/

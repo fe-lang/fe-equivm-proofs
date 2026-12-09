@@ -272,10 +272,9 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "  if sec == \"runtime\" then planRuntime else if sec == \"init\" then planInit else []\n\n" ++
     s!"end {ns}\n"
 
-  -- Layer 0: PipeData.lean
+  -- Layer 0: PipeData.lean (~0.83 GB, lightweight PipeData only!)
   writeOut outDir "PipeData.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
-    "import Fe.Sonatina.Stage3.Steps.SelectRead\n\n" ++
+    "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
     s!"noncomputable def before : H.Object :=\n  {fmtHObject before}\n\n" ++
@@ -348,9 +347,13 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "  decide +kernel\n\n" ++
     s!"end {ns}\n"
 
-  -- Layer 1: S13..Select checks
+  -- Layer 1: S13..Select checks (~0.85 GB each via lightweight *Check modules!)
+  let emptyRaw := Group.allEmpty mem.rawMemoryCleanup && mem.rawMemoryCleanup.length == 22
+  let emptyAgg := Group.allEmpty early.aggregateCleanup && early.aggregateCleanup.length == 21
+  let emptyCr := Group.allEmpty front.constref && front.constref.length == 6
+
   writeOut outDir "S13Check.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+    "import Fe.Sonatina.Stage3.Steps.S13Check\n" ++
     s!"{imp "Slice1Data"}\n{imp "PipeData"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina.Stage3.Place\n\n" ++
@@ -359,7 +362,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"end {ns}\n"
 
   writeOut outDir "PreCheck.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+    "import Fe.Sonatina.Stage3.Steps.PreCheck\n" ++
     s!"{imp "PipeData"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina.Stage3.Place\n\n" ++
@@ -368,25 +371,51 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"end {ns}\n"
 
   writeOut outDir "MemCheck.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
-    s!"{imp "PipeData"}\n\n" ++
-    s!"namespace {ns}\n\n" ++
-    "open Fe.Sonatina.Stage3.Place\n\n" ++
-    "theorem mem_check : Mem.check mem (pre.before before) = true := by\n" ++
-    "  decide +kernel\n\n" ++
-    s!"end {ns}\n"
+    if emptyRaw then
+      "import Fe.Sonatina.Stage3.Steps.MemCheck\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      "theorem mem_check_core : Mem.checkCore mem (pre.before before) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem mem_raw_len : mem.rawMemoryCleanup.length = 22 := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem mem_raw_empty : Group.allEmpty mem.rawMemoryCleanup = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+    else
+      "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      "theorem mem_check : Mem.check mem (pre.before before) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
 
   writeOut outDir "EarlyCheck.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
-    s!"{imp "PipeData"}\n\n" ++
-    s!"namespace {ns}\n\n" ++
-    "open Fe.Sonatina.Stage3.Place\n\n" ++
-    "theorem early_check : Early.check early (mem.before (pre.before before)) = true := by\n" ++
-    "  decide +kernel\n\n" ++
-    s!"end {ns}\n"
+    if emptyAgg then
+      "import Fe.Sonatina.Stage3.Steps.EarlyCheck\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      "theorem early_check_core : Early.checkCore early (mem.before (pre.before before)) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem early_agg_len : early.aggregateCleanup.length = 21 := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem early_agg_empty : Group.allEmpty early.aggregateCleanup = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+    else
+      "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      "theorem early_check : Early.check early (mem.before (pre.before before)) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
 
   writeOut outDir "HeadCheck.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+    "import Fe.Sonatina.Stage3.Steps.EarlyHeadCheck\n" ++
     s!"{imp "PipeData"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina.Stage3.Place\n\n" ++
@@ -395,16 +424,29 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"end {ns}\n"
 
   writeOut outDir "FrontCheck.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
-    s!"{imp "PipeData"}\n\n" ++
-    s!"namespace {ns}\n\n" ++
-    "open Fe.Sonatina.Stage3.Place\n\n" ++
-    "theorem front_check : Early.Front.check front (head.before (early.before (mem.before (pre.before before)))) = true := by\n" ++
-    "  decide +kernel\n\n" ++
-    s!"end {ns}\n"
+    if emptyCr then
+      "import Fe.Sonatina.Stage3.Steps.EarlyFrontCheck\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      "theorem front_check_core : Early.Front.checkCore front (head.before (early.before (mem.before (pre.before before)))) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem front_cr_len : front.constref.length = 6 := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem front_cr_empty : Group.allEmpty front.constref = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+    else
+      "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      "theorem front_check : Early.Front.check front (head.before (early.before (mem.before (pre.before before)))) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
 
   writeOut outDir "SelectCheck.lean" <|
-    "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+    "import Fe.Sonatina.Stage3.Steps.SelectCheck\n" ++
     s!"{imp "PipeData"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina.Stage3.Place\n\n" ++
@@ -414,6 +456,21 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"end {ns}\n"
 
   -- Layer 2: Refines.lean (ZERO decide +kernel!)
+  let liftMem :=
+    if emptyRaw then
+      "private theorem mem_check : Mem.check mem (pre.before before) = true :=\n" ++
+      "  Mem.check_of_checkCore mem_check_core mem_raw_len mem_raw_empty\n\n"
+    else ""
+  let liftEarly :=
+    if emptyAgg then
+      "private theorem early_check : Early.check early (mem.before (pre.before before)) = true :=\n" ++
+      "  Early.check_of_checkCore early_check_core early_agg_len early_agg_empty\n\n"
+    else ""
+  let liftFront :=
+    if emptyCr then
+      "private theorem front_check : Early.Front.check front (head.before (early.before (mem.before (pre.before before)))) = true :=\n" ++
+      "  Early.Front.check_of_checkCore front_check_core front_cr_len front_cr_empty\n\n"
+    else ""
   let objExpr :=
     "Object.ofModule ir.module ir.initEntry ir.runtimeEntry\n" ++
     "      (front.before (head.before (early.before (mem.before (pre.before before))))).init.symbols\n" ++
@@ -434,6 +491,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"{imp "EarlyCheck"}\n{imp "HeadCheck"}\n{imp "FrontCheck"}\n{imp "SelectCheck"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    liftMem ++ liftEarly ++ liftFront ++
     "theorem validate : s.validate = true := by\n" ++
     "  rw [Sidecar.validate, validate_runtime, validate_init, Bool.and_self]\n\n" ++
     s!"theorem refines_bin_ir :\n" ++

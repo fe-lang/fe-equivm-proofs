@@ -567,6 +567,20 @@ def HTerm.relabel (g : Nat → Nat) : HTerm → HTerm
   | .base (.brTable s d cs) => .base (.brTable s (d.map g) (cs.map fun c => (c.1, g c.2)))
   | t => t
 
+/-- A `gep`'s path is one H defines, statically: through pointers and arrays, and through
+    structs by immediate indices in range. -/
+def gepPathOk (structs : List (String × List Ty)) : Ty → List Operand → Bool
+  | _, [] => true
+  | .ptr elem, _ :: rest | .array elem _, _ :: rest =>
+    (sizeOf structs sizeFuel elem).isSome && gepPathOk structs elem rest
+  | .struct name, .imm _ k :: rest => match structs.lookup name with
+    | some fields => match fields[k]? with
+      | some field => (fields.take k).all (sizeOf structs sizeFuel · |>.isSome) &&
+          gepPathOk structs field rest
+      | none => false
+    | none => false
+  | _, _ :: _ => false
+
 end Fe.Sonatina.H
 
 namespace Fe.Sonatina.Cfg

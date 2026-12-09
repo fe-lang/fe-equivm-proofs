@@ -1,6 +1,8 @@
-import Fe.Sonatina.Stage3.Steps.S11a
-import Fe.Sonatina.Stage3.Steps.S13
-import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.Cfg.RenOp
+import Fe.Sonatina.H.Layout
+import Fe.Sonatina.H.Skel
+import Fe.Sonatina.Stage3.Steps.S11aCheck
+import Fe.Sonatina.Stage3.Steps.S13Check
 
 /-!
 # The memory legalization, tier 3 (`s3/memleg2a`, `s3/memleg2b`, `s3/memleg3`)
@@ -56,7 +58,7 @@ an `extract_value`.  The map `LegMap` has three parts: the slots, the slot of ea
 
 namespace Fe.Sonatina.Stage3.Place.MemLeg
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-! ## The map -/
 

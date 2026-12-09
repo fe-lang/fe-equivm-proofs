@@ -1,7 +1,7 @@
-import Fe.Sonatina.Cfg.Scope
-import Fe.Sonatina.Stage3.Steps.EarlyHead
+import Fe.Sonatina.Global
+import Fe.Sonatina.H.Skel
+import Fe.Sonatina.Stage3.Steps.PipeData
 import Fe.Sonatina.Stage3.Steps.UpdateF
-import Fe.Sonatina.Stage3.Place.Globals
 
 /-!
 # The `const_data` pass as a step (`s3/constdata`, tier 1)
@@ -38,11 +38,15 @@ def words (structs : List (String × List Ty)) : Nat → Ty → Option Nat
     some ws.sum
   | _, _ => none
 
+/-- The 32 big-endian bytes of a word, pure Lean (matches `(H.wordBytes w).toList`). -/
+def wordBytesL (w : Nat) : List UInt8 :=
+  List.ofFn fun i : Fin 32 => ((w % 2 ^ 256) >>> (8 * (31 - i.val))).toUInt8
+
 /-- The bytes `const.load` of the initializer reads: one big-endian word for each leaf (`i1` is `0` or `1`, a negative leaf its
     two's complement at its width), in row-major order.  The blob of the pass holds exactly these. -/
 def encodeConstWords (structs : List (String × List Ty)) : Nat → Ty → GInit → Option (List UInt8)
   | _, .int bits, .int n =>
-    if widths.contains bits && intFits bits n then some (wordBytes (wrap bits n)).toList else none
+    if widths.contains bits && intFits bits n then some (wordBytesL (wrap bits n)) else none
   | 0, _, _ => none
   | f + 1, .array e len, .array items =>
     if items.length == len then ((items.mapM (encodeConstWords structs f e)).map List.flatten) else none
@@ -447,13 +451,17 @@ private theorem foldl_addUseOp (l : List Operand) (m : Steps.NatMap Nat) (x : Na
   | cons o rest ih =>
     simp only [List.foldl_cons, List.filter_cons]
     cases o with
-    | imm w n => simp [addUseOp, ih]
+    | imm w n =>
+      have hne : (Operand.imm w n == Operand.var x) = false := rfl
+      simp [addUseOp, ih, hne]
     | var y =>
       rw [ih]
-      simp only [addUseOp, Steps.NatMap.find?_insert]
+      have hbeq : (Operand.var y == Operand.var x) = (y == x) := rfl
+      simp only [addUseOp, Steps.NatMap.find?_insert, hbeq]
       by_cases h : x = y
       · subst h; simp; omega
-      · simp [h, Ne.symm h]
+      · have hny : (y == x) = false := by simp [Ne.symm h]
+        simp [h, hny]
 
 private theorem foldl_addUseOp_inc (l : List (Operand × Nat)) (m : Steps.NatMap Nat) (x : Nat) :
     ((l.foldl (fun m q => addUseOp m q.1) m).find? x).getD 0 =
@@ -464,14 +472,17 @@ private theorem foldl_addUseOp_inc (l : List (Operand × Nat)) (m : Steps.NatMap
     simp only [List.foldl_cons, List.filter_cons]
     cases hq : q.1 with
     | imm w n =>
-      simp only [addUseOp]
+      have hne : (Operand.imm w n == Operand.var x) = false := rfl
+      simp only [addUseOp, hne, Bool.false_eq_true, ↓reduceIte]
       exact ih m
     | var y =>
       rw [ih]
-      simp only [addUseOp, Steps.NatMap.find?_insert]
+      have hbeq : (Operand.var y == Operand.var x) = (y == x) := rfl
+      simp only [addUseOp, Steps.NatMap.find?_insert, hbeq]
       by_cases h : x = y
       · subst h; simp; omega
-      · simp [h, Ne.symm h]
+      · have hny : (y == x) = false := by simp [Ne.symm h]
+        simp [h, hny]
 
 private theorem foldl_phis_uses (ps : List Phi) (m : Steps.NatMap Nat) (x : Nat) :
     ((ps.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m).find? x).getD 0 =

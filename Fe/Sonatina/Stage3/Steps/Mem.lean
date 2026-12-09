@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.Group
+import Fe.Sonatina.Stage3.Steps.MemCheck
 import Fe.Sonatina.Stage3.Steps.MemLegSound
 import Fe.Sonatina.Stage3.Steps.MemLegTunnel
 import Fe.Sonatina.Stage3.Steps.Pre
@@ -63,42 +64,6 @@ namespace Fe.Sonatina.Stage3.Place.Mem
 
 open Fe.Sonatina Fe.Sonatina.H
 
-/-- The steps of the memory legalization and the raw memory cleanup after it, in the order the compiler runs them: what
-    each changed, as it stood before the step; the cleanup is the twenty-two passes of `Group.rawPasses` (places 44 to
-    65), one step each (`Group.Step`). -/
-structure Rec where
-  legalizeEdgeSplit : Pre.Changed
-  memLegalize : Pre.Changed
-  memCfgCleanup : Pre.Changed
-  rawMemoryCleanup : List Group.Step
-  deriving Repr, DecidableEq
-
-/-- No step changed a function. -/
-def Rec.isEmpty (m : Rec) : Bool :=
-  m.legalizeEdgeSplit.isEmpty && m.memLegalize.isEmpty && m.memCfgCleanup.isEmpty &&
-    Group.allEmpty m.rawMemoryCleanup
-
-/-- The object before the memory legalization, from the object `h₀` before `fold_fresh`. -/
-def Rec.before (m : Rec) (h₀ : H.Object) : H.Object :=
-  m.legalizeEdgeSplit.before (m.memLegalize.before (m.memCfgCleanup.before (Group.before m.rawMemoryCleanup h₀)))
-
-/-- `legalize_edge_split` is accepted if each function it lists, as it was before the pass, is the
-    function of its name in the object after the pass (the first argument) or that function is its
-    edge split (`S13.checkUpdate`). -/
-def checkLegalizeEdgeSplit (h : H.Object) (c : Pre.Changed) : Bool := S13.checkUpdate h c.init c.runtime
-
-/-- The composite legalization (`mem_legalize` with the `dead_slots` and `mem_adce` steps of
-    `mem_cleanup`) is accepted if each function it lists, as it was after `legalize_edge_split`, is the
-    function of its name in the object after the last of those steps (the first argument) or that
-    function is its legalization (`MemLeg.checkFunc`, tier 2b). -/
-def checkMemLegalize (h : H.Object) (c : Pre.Changed) : Bool :=
-  MemLegTunnel.checkUpdate h c.init c.runtime
-
-/-- The `mem_cfg_cleanup` steps are accepted if each function they list, as it was before its first
-    such step, is the function of its name in the object after them (the first argument) or that
-    function is it with some empty `jump` blocks removed (`Tunnel.checkUpdate`). -/
-def checkMemCfgCleanup (h : H.Object) (c : Pre.Changed) : Bool := Tunnel.checkUpdate h c.init c.runtime
-
 /-- Each of the four steps is accepted, `h₀` being the object before `fold_fresh`: the object after
     a step is the object before the next. -/
 def check (m : Rec) (h₀ : H.Object) : Bool :=
@@ -107,6 +72,15 @@ def check (m : Rec) (h₀ : H.Object) : Bool :=
   let h₁ := m.memLegalize.before h₂
   checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit && checkMemLegalize h₂ m.memLegalize &&
     checkMemCfgCleanup h₃ m.memCfgCleanup && Group.check Group.rawPasses m.rawMemoryCleanup h₀
+
+/-- `Mem.check` from `Mem.checkCore` when `rawMemoryCleanup` has 22 empty steps (e.g. `-O0`). -/
+theorem check_of_checkCore {m : Rec} {h₀ : H.Object}
+    (hc : checkCore m h₀ = true)
+    (hlen : m.rawMemoryCleanup.length = 22)
+    (he : Group.allEmpty m.rawMemoryCleanup = true) :
+    check m h₀ = true := by
+  simp only [check, checkCore, Bool.and_eq_true] at hc ⊢
+  exact ⟨hc, Group.check_rawPasses_of_allEmpty hlen he⟩
 
 /-- A record with no step is accepted whatever the object is, without reading it. -/
 theorem check_empty (h₀ : H.Object) :

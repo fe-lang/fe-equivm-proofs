@@ -417,10 +417,6 @@ end bridge
 
 /-! ## Edge split on H -/
 
-/-- H's edge-split check: the generic check at H's syntax, which has no collapse
-    (`termRelH`), and nothing to check of the input alone. -/
-def checkEdgeSplitH (f f' : H.HFunc) : Bool := checkEdgeSplit hSyn (fun _ => true) f f'
-
 theorem esLangH (c : H.Ctx) (I : ExecutionEnv) : ESLang (HLang c I) where
   bindV_nil e := by simp [H.bindVals]
   jump {t k} h := by

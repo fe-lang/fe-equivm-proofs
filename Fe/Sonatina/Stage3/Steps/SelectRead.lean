@@ -1,4 +1,5 @@
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.Stage3.Steps.PipeData
 
 /-!
 # Reading the handover module `ir` (`s3/select`)
@@ -18,13 +19,6 @@ symbol of the section's table in the sidecar are errors; two functions of one na
 namespace Fe.Sonatina.Stage3.Place.Select
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Parse
-
-/-- The module a sidecar compiles and the entries of its object's two sections. -/
-structure Handover where
-  module : HModule
-  initEntry : String
-  runtimeEntry : String
-  deriving Repr
 
 /-- The module of the sidecar text's IR text `ir` (the field `ir` or `ir_unoptimized`), and the entries of the sections
     `init` and `runtime` of the object it names.  `json` is the sidecar and `sections` its sections. -/

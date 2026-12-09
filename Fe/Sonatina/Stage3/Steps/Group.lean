@@ -79,18 +79,6 @@ namespace Fe.Sonatina.Stage3.Place.Early.Head
 
 open Fe.Sonatina Fe.Sonatina.H
 
-/-- A step of a pass: what the reader read, or why it could not make an object of it. -/
-inductive Slot (α : Type) where
-  | step (a : α)
-  | unread (reason : String)
-  deriving Repr, DecidableEq
-
-/-- The object before a step, from the object after it: the step's `before`, or the object itself if the step
-    is unread (every checker refuses an unread step, so the object is then not claimed to be anything). -/
-def Slot.apply {α : Type} (b : α → H.Object → H.Object) : Slot α → H.Object → H.Object
-  | .step a, h => b a h
-  | .unread _, h => h
-
 /-- The globals the code reads, read through a step (`GlobalsRead` of both sections of `h`). -/
 def GlobalsReadBoth (h : H.Object) (rc ic : ByteArray) : Prop :=
   h.runtime.GlobalsRead rc ∧ h.init.GlobalsRead ic
@@ -100,36 +88,6 @@ end Fe.Sonatina.Stage3.Place.Early.Head
 namespace Fe.Sonatina.Stage3.Place.Group
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place.Early.Head
-
-/-- One step of a pass: its kind (`adce`, `cfg_cleanup`, `sccp_fold`, `licm`, ..., or the pass's own), the functions it
-    lists, in the constructor section and in the runtime, each as it stood before the step, and the compiler's facts about
-    each function step (`OptFacts.SubFacts`: empty where the record has none; used by no checker yet). -/
-structure Sub where
-  kind : String
-  changed : Pre.Changed
-  facts : OptFacts.SubFacts := {}
-  deriving Repr, DecidableEq
-
-/-- What one pass of a group changed in an object: its steps, first step first, the functions it dropped
-    (`prune_funcs`), each as it stood before it, and the functions it added (`constref_specialize`: the clones). -/
-structure Changed where
-  steps : List Sub
-  dropped : Prune.Dropped
-  added : Clone.Added
-  deriving Repr, DecidableEq
-
-/-- The object before the first of the steps, from the object `h` after the last: a function a later step lists again is
-    put back first, so the object after a step is the object before the next. -/
-def subsBefore : List Sub → H.Object → H.Object
-  | [], h => h
-  | s :: ss, h => s.changed.before (subsBefore ss h)
-
-/-- No step lists a function and the pass dropped and added none. -/
-def Changed.isEmpty (c : Changed) : Bool := c.steps.all (·.changed.isEmpty) && c.dropped.isEmpty && c.added.isEmpty
-
-/-- The object before the pass, from the object `h` after it: the dropped functions added, the steps undone last first,
-    the added functions removed. -/
-def Changed.before (c : Changed) (h : H.Object) : H.Object := c.added.before (subsBefore c.steps (c.dropped.before h))
 
 theorem subsBefore_of_empty : ∀ {ss : List Sub}, ss.all (·.changed.isEmpty) = true → ∀ h : H.Object, subsBefore ss h = h
   | [], _, _ => rfl
@@ -149,14 +107,6 @@ theorem subsBefore_globalsRead (ss : List Sub) {h : H.Object} {rc ic : ByteArray
   induction ss with
   | nil => exact hr
   | cons s ss ih => exact ih
-
-/-- The step of a pass of a group. -/
-abbrev Step := Early.Head.Slot Changed
-
-/-- A step that lists no function and drops none. -/
-def emptyStep : Step → Bool
-  | .step c => c.isEmpty
-  | .unread _ => false
 
 /-! ## The checkers of the steps of a pass -/
 
@@ -448,12 +398,6 @@ def PassCheck.ofSubs (name : String) (scs : List SubCheck) (prune : Bool := fals
     object is not read when the pass lists nothing. -/
 def PassCheck.empty (name : String) : PassCheck := PassCheck.ofSubs name []
 
-/-- The object before the first pass of a group, from the object `h` after the last: the steps are in the order the
-    compiler runs them, and the object after a pass is the object before the next. -/
-def before : List Step → H.Object → H.Object
-  | [], h => h
-  | c :: cs, h => c.apply Changed.before (before cs h)
-
 /-- Each pass of a group is accepted by its checker (the `i`th of `pcs` for the `i`th step), given the object after the
     pass.  A record with another number of steps than the group has passes is refused. -/
 def check : List PassCheck → List Step → H.Object → Bool
@@ -480,9 +424,6 @@ theorem check_globalsRead : ∀ {pcs : List PassCheck} {cs : List Step} {h : H.O
   | [], [], h, _, _, _, hr => hr
   | [], _ :: _, _, _, _, hc, _ => by simp [check] at hc
   | _ :: _, [], _, _, _, hc, _ => by simp [check] at hc
-
-/-- Every step lists no function and drops none. -/
-def allEmpty (cs : List Step) : Bool := cs.all emptyStep
 
 /-- A group that changed nothing leaves the object as it was. -/
 theorem before_of_allEmpty {cs : List Step} (hc : allEmpty cs = true) (h : H.Object) : before cs h = h := by
@@ -825,5 +766,91 @@ def rawPasses : List PassCheck :=
     .ofSubs "reuse_terminal_word_buffers" [reuseAs "reuse_terminal_word_buffers"],
     sccpPass,
     .ofSubs "load_store" [adceAs "load_store"]]
+
+/-- A pass checker accepts every empty step regardless of the object. -/
+def PassCheck.acceptsEmpty (pc : PassCheck) : Prop :=
+  ∀ (h : H.Object) (c : Step), emptyStep c = true → pc.check h c = true
+
+theorem checkSteps_of_empty (scs : List SubCheck) :
+    ∀ (ss : List Sub) (h : H.Object), ss.all (·.changed.isEmpty) = true → checkSteps scs ss h = true
+  | [], _, _ => rfl
+  | s :: ss, h, hs => by
+    simp only [List.all_cons, Bool.and_eq_true] at hs
+    simp [checkSteps, stepOk, hs.1, checkSteps_of_empty scs ss h hs.2]
+
+theorem dropOk_of_empty (prune : Bool) (h : H.Object) {d : Prune.Dropped} (hd : d.isEmpty = true) :
+    dropOk prune h d = true := by
+  cases prune with
+  | false => exact hd
+  | true =>
+    simp only [Prune.Dropped.isEmpty, Bool.and_eq_true, List.isEmpty_iff] at hd
+    simp [dropOk, Prune.checkUpdate, Prune.secCheck, hd.1, hd.2]
+
+theorem PassCheck.ofSubs_acceptsEmpty (name : String) (scs : List SubCheck) (prune : Bool := false) :
+    (PassCheck.ofSubs name scs prune).acceptsEmpty := by
+  intro h c hc
+  cases c with
+  | unread _ => simp [emptyStep] at hc
+  | step c =>
+    simp only [emptyStep, Changed.isEmpty, Bool.and_eq_true] at hc
+    simp only [PassCheck.ofSubs, subsCheck, Bool.and_eq_true]
+    exact ⟨⟨hc.2, dropOk_of_empty prune h hc.1.2⟩, checkSteps_of_empty scs c.steps _ hc.1.1⟩
+
+theorem constrefSpecializePass_acceptsEmpty : constrefSpecializePass.acceptsEmpty := by
+  intro h c hc
+  cases c with
+  | unread _ => simp [emptyStep] at hc
+  | step c =>
+    simp only [emptyStep] at hc
+    simp [constrefSpecializePass, hc]
+
+/-- A group whose passes each accept empty steps accepts any empty record of the same length. -/
+theorem check_of_allEmpty : ∀ {pcs : List PassCheck} {cs : List Step} {h : H.Object},
+    (∀ pc ∈ pcs, pc.acceptsEmpty) → cs.length = pcs.length → allEmpty cs = true →
+      check pcs cs h = true
+  | [], [], _, _, _, _ => rfl
+  | pc :: pcs, c :: cs, h, hacc, hlen, he => by
+    simp only [allEmpty, List.all_cons, Bool.and_eq_true] at he
+    simp only [check, Bool.and_eq_true]
+    exact ⟨hacc pc (List.mem_cons_self ..) _ _ he.1,
+      check_of_allEmpty (fun p hp => hacc p (List.mem_cons_of_mem _ hp)) (by simpa using hlen) he.2⟩
+  | [], _ :: _, _, _, hlen, _ => by simp at hlen
+  | _ :: _, [], _, _, hlen, _ => by simp at hlen
+
+/-- `rawPasses` accepts any empty record of 22 steps. -/
+theorem check_rawPasses_of_allEmpty {cs : List Step} {h : H.Object}
+    (hlen : cs.length = 22) (he : allEmpty cs = true) :
+    check rawPasses cs h = true := by
+  refine check_of_allEmpty ?_ hlen he
+  intro pc hpc
+  simp only [rawPasses, cfgCleanupPass, brCanonPass, sccpPass, PassCheck.empty, List.mem_cons,
+    List.not_mem_nil, or_false] at hpc
+  rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact PassCheck.ofSubs_acceptsEmpty _ _ _
+
+/-- `aggregatePasses` accepts any empty record of 21 steps. -/
+theorem check_aggregatePasses_of_allEmpty {cs : List Step} {h : H.Object}
+    (hlen : cs.length = 21) (he : allEmpty cs = true) :
+    check aggregatePasses cs h = true := by
+  refine check_of_allEmpty ?_ hlen he
+  intro pc hpc
+  simp only [aggregatePasses, cfgCleanupPass, brCanonPass, sccpPass, sigOptPass, List.mem_cons,
+    List.not_mem_nil, or_false] at hpc
+  rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact PassCheck.ofSubs_acceptsEmpty _ _ _
+
+/-- `constrefPasses` accepts any empty record of 6 steps. -/
+theorem check_constrefPasses_of_allEmpty {cs : List Step} {h : H.Object}
+    (hlen : cs.length = 6) (he : allEmpty cs = true) :
+    check constrefPasses cs h = true := by
+  refine check_of_allEmpty ?_ hlen he
+  intro pc hpc
+  simp only [constrefPasses, sigOptPass, prunePass, sccpPass, cfgCleanupPass, List.mem_cons,
+    List.not_mem_nil, or_false] at hpc
+  rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl
+  · exact constrefSpecializePass_acceptsEmpty
+  all_goals exact PassCheck.ofSubs_acceptsEmpty _ _ _
 
 end Fe.Sonatina.Stage3.Place.Group

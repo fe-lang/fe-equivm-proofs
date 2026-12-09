@@ -635,4 +635,93 @@ def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (sy
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   checkFuncS structs globals [] f f'
 
+/-- Why `rmInstS` rejects the instruction: the class, and what it needs. -/
+def whyInst (s : HStmt) : String :=
+  match s.inst with
+  | .aggMake .. => "an agg.make whose type, fields or result type do not match (aggMakeOk)"
+  | .extractConst .. => "an extract_value of a value not declared at an aggregate type with that field (extractOk)"
+  | .base (.mload ..) => "an mload of an operand not declared at a value type, or of a type not of H (mloadOk)"
+  | .gep .. => "a gep with an unscalar base, a variable index through a struct or an index of no value type, a path H does not define or a result type that is no pointer or word (gepOk)"
+  | .base (.call ..) => "a call is never removed: it may change the state"
+  | .base (.alloca _) => "an alloca adds a memory block: removing it changes the state (needs an injection world)"
+  | .base (.malloc _) => "an evm_malloc adds a memory block and counts the heap: removing it changes the state"
+  | .base (.mstore ..) | .base (.memzero ..) => "a store writes memory"
+  | .base (.evm ..) => "an EVM operation that is not a read of the context or the world (it writes, copies, logs, calls, creates, reads the gas feed) or whose operands are not scalars of the right number (evmOk)"
+  | .base (.clz _) => "clz exits (trap) before Osaka"
+  | .base (.ctz _) => "ctz exits (trap) before Osaka (EVM legalization lowers it through clz)"
+  | .base (.insertValue ..) | .base (.extractValue ..) | .base (.funcPtr _) => "H does not define it: it is stuck"
+  | .base (.symAddr _) => "a sym_addr of a symbol the section does not declare (not in the symbols the check is given: the lookup is stuck), or whose result is not declared at i256 (rmInstS)"
+  | .base (.symSize _) => "a symbol lookup is stuck if the section has no such symbol (not known to the check)"
+  | .base (.keccakWords _) => "a keccak of words whose operands are not scalars"
+  | .mloadBytes .. => "a memory read not proved removable here"
+  | .base (.bin ..) => "a binary operation that may be stuck (a generic division, operands of different widths or not of a value type) or whose result type is not its width"
+  | .base (.cmp ..) | .base (.isZero _) => "a comparison whose operands are not scalars of one width, or whose result is not an i1"
+  | .base (.not _) | .base (.neg _) | .bswap _ => "a unary operation whose operand is not a scalar, or whose result is not of its width"
+  | .base (.cast ..) | .truncNuw .. => "a cast of an operand that is not a scalar, to a type that is not a value type or is not the result's"
+  | .base (.select ..) | .base (.blackBox _) => "a select or black_box whose operands are not of the result's value type"
+  | .base (.ovf ..) => "an overflow operation whose operands are not scalars of one width, or whose results are not an iN and an i1"
+  | .base (.sat ..) => "a saturating operation: not proved removable here"
+  | .enumMake .. => "an enum.make of a variant the enum lacks, a tag past its width, fields that do not fit the variant's, or a result not declared at the enum (enumMakeOk)"
+  | .enumTag .. => "an enum.tag of a value not declared at an enum, or a result not declared at the width of its tags (enumTagOk)"
+  | .enumIsVariant .. => "an enum.is_variant of a value not declared at an enum, or a result that is no i1 (enumIsVariantOk)"
+  | .enumExtract .. => "an enum.extract of a value not declared at an enum, of a field the variant lacks, or a result not declared at the field's type (enumExtractOk)"
+  | .enumProj .. => "an enum.proj of a reference that is no scalar, along a field H does not place, or whose result type is no pointer, reference or word (enumProjOk)"
+  | .enumAssertVariantRef .. => "an enum.assert_variant_ref of an enum the table lacks, of an operand not declared at a pointer, reference or word, or whose result type is none of them (enumAssertRefOk)"
+  | .enumGetTag .. => "an enum.get_tag of an enum the table lacks, of a reference that is no scalar, or a result not declared at the width of its tags (enumGetTagOk)"
+  | .enumAssertVariant .. => "an enum.assert_variant: not proved removable here"
+  | .divOvf .. => "an overflowing division whose operands are not scalars of one width, or whose results are not an iN and an i1"
+  | .objProj .. => "an obj.proj of a base that is no scalar, along a path H does not define, or whose result type is no pointer, reference or word (objProjOk)"
+  | .objIndex .. => "an obj.index of a base that is no scalar, into a type that is no array or by an index that is no scalar, or whose result type is no pointer, reference or word (objIndexOk)"
+  | .objLoad .. => "an obj.load of a reference that is no scalar, of a type that is neither of H nor of values with a size, or declared at another type (objLoadOk)"
+  | .objAlloc .. => "an obj.alloc adds an object: removing it changes the state (AdceAlloc removes it)"
+  | .objStore .. | .objStoreV .. => "a store writes an object"
+  | .objMaterializeStack .. => "an obj.materialize.stack: not proved removable here"
+  | .constRef .. => "a const.ref of a global the module lacks, of another type or not constant data, or one declared at another type than the reference (constRefOk)"
+  | .constProj .. => "a const.proj of a base not declared at its constant reference type, through an index that is not an immediate field index, or one declared at another type than the field's reference (constProjOk)"
+  | .constIndex .. => "a const.index of a base not declared at an array's constant reference type, by an index that is no scalar of a value type, or one declared at another type than the element's reference (constIndexOk)"
+  | .constLoad .. => "a const.load of a reference that is no static reference of the function (SccpLoad.refsOf), at a type other than the reference's or not constant data, of a global the module lacks, or whose path the initializer does not follow to a leaf of its type with a value (constLoadOk)"
+
+/-- Why a removed phi is rejected. -/
+def whyPhi (φ : Phi) : String := s!"v{φ.dst}: an incoming operand's type is not the phi's (rmPhi)"
+
+/-- Why the statement may not be removed: it is not removable, or a value of it is named in `f'`. -/
+def whyStmt (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (S : List FoldRules.SEntry)
+    (decls : List (Nat × Ty)) (s : HStmt) : String :=
+  if rmInstS structs globals syms decls s || constLoadOk structs globals S s then
+    "a result of a removed statement is named in the output"
+  else whyInst s
+
+/-- Why a block of the input and a block of the output do not match, if they do not. -/
+def whyBlock (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (S : List FoldRules.SEntry)
+    (decls : List (Nat × Ty)) (fresh : Nat → Bool) (b b' : HBlock) : Option String :=
+  if b'.id != b.id then some s!"block {b.id}: the ids differ"
+  else if !decide (b'.term = b.term) then some s!"block {b.id}: the terminator differs"
+  else
+    (mergeWhy (fun φ => rmPhi structs decls φ && fresh φ.dst)
+      (fun φ => if rmPhi structs decls φ then s!"phi v{φ.dst} is named in the output" else whyPhi φ)
+      b.phis b'.phis).map (s!"block {b.id}, phis: " ++ ·) <|>
+    (mergeWhy (fun s => (rmInstS structs globals syms decls s || constLoadOk structs globals S s) && s.dsts.all fun d => fresh d.1)
+      (whyStmt structs globals syms S decls) b.body b'.body).map (s!"block {b.id}, statements: " ++ ·)
+
+/-- Why `checkFuncS` rejects the pair, if it does. -/
+def whyFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (f f' : HFunc) : Option String :=
+  if f'.name != f.name then some "the name differs"
+  else if !decide (f'.params = f.params) then some "the parameters differ"
+  else if !decide (f'.rets = f.rets) then some "the return types differ"
+  else match hWhy f with
+    | some (r, w) => some s!"the input fails hPre: {r} ({w})"
+    | none =>
+      if f'.blocks.length != f.blocks.length then
+        some "the block lists differ in length (a pass that removes blocks is not this check)"
+      else
+        let decls := f.decls
+        let ids := f'.ids
+        let S := SccpLoad.refsOf structs f
+        (f'.blocks.zip f.blocks).findSome? fun p => whyBlock structs globals syms S decls (fun x => !ids.contains x) p.2 p.1
+
+/-- Why `checkFunc` rejects the pair, if it does. -/
+def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
+  whyFuncS structs globals [] f f'
+
 end Fe.Sonatina.Cfg.AdceH

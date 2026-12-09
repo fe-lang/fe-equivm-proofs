@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.InjH
+import Fe.Sonatina.Cfg.RenOp
 import Fe.Sonatina.H.Skel
 
 /-!
@@ -333,11 +334,6 @@ theorem pullEnv_get (keys : List Nat) (ren : Nat → Nat) (e : H.HEnv) (k : Nat)
   by_cases hk : k ∈ keys
   · rcases hv : e[ren k]? with _ | v <;> simp [hk]
   · simp [hk]
-
-/-- `ren` applied to the variables of an operand. -/
-def renOp (ren : Nat → Nat) : Operand → Operand
-  | .var x => .var (ren x)
-  | .imm b v => .imm b v
 
 /-- Every variable of the operands is a key. -/
 def KeysOps (keys : List Nat) (os : List Operand) : Prop := ∀ o ∈ os, ∀ x ∈ o.ids, x ∈ keys

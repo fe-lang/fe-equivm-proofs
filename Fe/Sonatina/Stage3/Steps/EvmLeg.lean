@@ -1,6 +1,7 @@
-import Fe.Sonatina.Cfg.DefinedH
-import Fe.Sonatina.Cfg.Rename
-import Fe.Sonatina.H.StepSyntax
+import Fe.Sonatina.Cfg.RenOp
+import Fe.Sonatina.Global
+import Fe.Sonatina.H.Layout
+import Fe.Sonatina.H.Skel
 import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
@@ -52,7 +53,7 @@ what the proof trusts.
 
 namespace Fe.Sonatina.Stage3.Place.EvmLeg
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-! ## Types -/
 
