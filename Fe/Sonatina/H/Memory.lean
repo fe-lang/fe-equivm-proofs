@@ -64,9 +64,6 @@ def AddrOk (addr size : Nat) : Prop := 1 ≤ addr ∧ addr + size < 2 ^ 256
 instance (addr size : Nat) : Decidable (AddrOk addr size) := by
   unfold AddrOk; infer_instance
 
-/-- A request rounded up to whole words, in the naturals. -/
-def align32 (n : Nat) : Nat := (n + 31) / 32 * 32
-
 /-- The heap budget (§3.3, decision 3). -/
 def heapBudget : Nat := 2 ^ 255
 

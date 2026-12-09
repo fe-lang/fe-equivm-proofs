@@ -27,10 +27,6 @@ namespace Fe.Sonatina.Check
 
 open Ethereum Ethereum.EVM Fe Fe.EVM
 
-/-- The bytes of a section of the sidecar. -/
-def _root_.Fe.Sonatina.Sidecar.code (s : Sidecar) (name : String) : ByteArray :=
-  ((s.section? name).map (·.bytecode)).getD .empty
-
 /-- What `check s = true` is to imply. -/
 def Sound (s : Sidecar) : Prop :=
   RefinesOn .P1 (s.code "runtime") (s.model .machine) CalldataFits

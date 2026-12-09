@@ -1,4 +1,4 @@
-import Fe.Sonatina.Interp
+import Fe.Sonatina.Syntax
 
 /-!
 # Spill plans and the instrumented machine IR

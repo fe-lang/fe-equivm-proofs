@@ -21,6 +21,9 @@ deriving instance DecidableEq for HModule
 deriving instance DecidableEq for HSection
 deriving instance DecidableEq for Object
 
+/-- A request rounded up to whole words, in the naturals. -/
+def align32 (n : Nat) : Nat := (n + 31) / 32 * 32
+
 /-- A value of H (§3.2). -/
 inductive Val where
   | int (bits value : Nat)

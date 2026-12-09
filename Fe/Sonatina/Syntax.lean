@@ -405,4 +405,16 @@ def signed (bits value : Nat) : Int :=
 /-- `n` is a signed integer of `bits` bits. -/
 def fitsSigned (bits : Nat) (n : Int) : Bool := -(2 ^ (bits - 1) : Int) ≤ n && n < 2 ^ (bits - 1)
 
+/-- What a run under a spill plan must leave as it is (`Spill.lean`): for each function and
+    block, the words of memory each statement of the block may not change (`Guard.at`).  It is
+    a table, built once per run.  The machine IR's run protects nothing (`Guard.none`). -/
+abbrev Guard := List (String × List (Nat × List (List Nat)))
+
+/-- The guard of the machine IR's run: nothing is protected. -/
+def Guard.none : Guard := []
+
+/-- The words each statement of block `b` of function `name` may not change. -/
+def Guard.at (g : Guard) (name : String) (b : Nat) : List (List Nat) :=
+  ((g.lookup name).bind (·.lookup b)).getD []
+
 end Fe.Sonatina

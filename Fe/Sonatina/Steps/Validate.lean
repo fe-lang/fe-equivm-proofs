@@ -219,11 +219,6 @@ def validateStep (p : Pass) (syms : List String) (MI : Module × IdTab) (st : St
 def validatePass (p : Pass) (syms : List String) (MI : Module × IdTab) : Option (Module × IdTab) :=
   if SummariesOk p.funcBehavior MI.1 then p.steps.foldlM (validateStep p syms) MI else none
 
-/-- The lowered module of a record, with the struct types `structs`, which no machine
-    instruction reads. -/
-def MachineSteps.module (r : MachineSteps) (structs : List (String × List Ty)) : Module :=
-  ⟨structs, r.lowered.map (·.func)⟩
-
 /-- The instruction ids of the lowered functions. -/
 def MachineSteps.ids (r : MachineSteps) : IdTab := r.lowered.map fun s => (s.func.name, s.insts)
 

@@ -58,4 +58,37 @@ structure Sidecar where
 def Sidecar.section? (s : Sidecar) (name : String) : Option CodeSection :=
   s.sections.find? (·.name == name)
 
+/-- The bytes of a section of the sidecar. -/
+def Sidecar.code (s : Sidecar) (name : String) : ByteArray :=
+  ((s.section? name).map (·.bytecode)).getD .empty
+
+/-- The sidecar with section `name`'s machine IR replaced by `m`. -/
+def Sidecar.withMachine (s : Sidecar) (name : String) (m : Module) : Sidecar :=
+  { s with sections := s.sections.map fun c =>
+      if c.name == name then { c with lowering := c.lowering.map fun l => { l with machine := m } }
+      else c }
+
+/-- The machine IR of section `name`, empty if it has none. -/
+def Sidecar.machineOf (s : Sidecar) (name : String) : Module :=
+  (((s.section? name).bind (·.lowering)).map (·.machine)).getD default
+
+/-- The record of machine steps of section `name` (`Lowering.machineSteps`), empty if it has no
+    lowering. -/
+def Sidecar.stepsOf (s : Sidecar) (name : String) : Steps.MachineSteps :=
+  (((s.section? name).bind (·.lowering)).map (·.machineSteps)).getD default
+
+/-- The names of section `name`'s symbols, none if it has no section of the name. -/
+def Sidecar.symbolsOf (s : Sidecar) (name : String) : List String :=
+  (((s.section? name).map (·.symbols)).getD []).map (·.1)
+
+/-- The sidecar whose machine IR is, per section, the module right after lowering. -/
+def Sidecar.lowered (s : Sidecar) (rr ri : Steps.MachineSteps) : Sidecar :=
+  (s.withMachine "runtime" (rr.module (s.machineOf "runtime").structs)).withMachine "init"
+    (ri.module (s.machineOf "init").structs)
+
+/-- The sidecar as lowering made it: each section's machine IR replaced by the module its own
+    record starts from (`Sidecar.lowered` at `s`'s own records). -/
+def Sidecar.asLowered (s : Sidecar) : Sidecar :=
+  s.lowered (s.stepsOf "runtime") (s.stepsOf "init")
+
 end Fe.Sonatina

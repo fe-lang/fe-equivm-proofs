@@ -411,18 +411,6 @@ def enter (env : Env) (prev : Option Nat) (b : Block) : FeM Env := do
     evalOperand env o
   bind env (b.phis.map fun phi => (phi.dst, phi.ty)) vals
 
-/-- What a run under a spill plan must leave as it is (`Spill.lean`): for each function and
-    block, the words of memory each statement of the block may not change (`Guard.at`).  It is
-    a table, built once per run.  The machine IR's run protects nothing (`Guard.none`). -/
-abbrev Guard := List (String × List (Nat × List (List Nat)))
-
-/-- The guard of the machine IR's run: nothing is protected. -/
-def Guard.none : Guard := []
-
-/-- The words each statement of block `b` of function `name` may not change. -/
-def Guard.at (g : Guard) (name : String) (b : Nat) : List (List Nat) :=
-  ((g.lookup name).bind (·.lookup b)).getD []
-
 /-- The panic code of a run that changes a word it protects: no Fe panic's, as it is no word. -/
 def spillClobbered : Nat := 2 ^ 256
 
