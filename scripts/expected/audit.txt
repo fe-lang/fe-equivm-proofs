@@ -10,7 +10,10 @@ Fe.Link2.FeScalarStore.arm1_sim: [Classical.choice, Quot.sound, propext] + 0 nat
 Fe.Link2.FeScalarStore.init_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Fold.callP_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Fold.foldP_steps: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.Holder.newCallData_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Reader.aps_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.aggFold_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.agg_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.callHalt_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.call_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.checkFn_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
