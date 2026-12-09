@@ -34,14 +34,30 @@ def Fact.entryOk (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock)
 /-- The facts claimed at the entry of each block, after its phis. -/
 abbrev Entry := EntryHint.Entry Fact
 
+/-- The claims are inductive (`EntryHint.hintOk`) using precomputed scope and `defMap`. -/
+def hintOkM (structs : List (String × List Ty)) (f : HFunc) (dm : Steps.NatMap (Nat × Nat × HStmt))
+    (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
+  EntryHint.hintOk (trWith (accessM structs dm)) (Fact.entryOk D T) f R
+
 /-- The claims are inductive (`EntryHint.hintOk`): none at the entry block, each in scope at its block, and each a fact at the
     end of every reachable predecessor, back edges included. -/
 def hintOk (structs : List (String × List Ty)) (f : HFunc) (R : Entry) : Bool :=
-  EntryHint.hintOk (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R
+  let S := DomScope.of f
+  hintOkM structs f f.defMap S.defs S.dom R
+
+theorem hintOkM_eq (structs : List (String × List Ty)) (f : HFunc) (R : Entry) :
+    hintOkM structs f f.defMap (Steps.defsOf f.skel) f.dom R =
+      EntryHint.hintOk (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R := by
+  simp only [hintOkM, trWith_accessM_eq]
+
+theorem hintOk_eq (structs : List (String × List Ty)) (f : HFunc) (R : Entry) :
+    hintOk structs f R = EntryHint.hintOk (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R :=
+  hintOkM_eq structs f R
 
 /-- The checker's claims for the entry of each block of `f` (untrusted: `hintOk` checks them). -/
 def availHint (structs : List (String × List Ty)) (f : HFunc) : Entry :=
-  EntryHint.hint (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f
+  let S := DomScope.of f
+  EntryHint.hint (trWith (accessM structs f.defMap)) (Fact.entryOk S.defs S.dom) f
 
 /-! ## The forwardable loads from the claims -/
 
@@ -49,6 +65,8 @@ def availHint (structs : List (String × List Ty)) (f : HFunc) : Entry :=
     at its entry. -/
 def fwdOf (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (R : Entry) (rm : Nat → Bool) :
     List (Nat × Operand) :=
-  f.blocks.flatMap fun b => scanBody structs f X rm (EntryHint.get R b.id) b.body
+  let dm := f.defMap
+  let rmM := Steps.NatMap.ofList R
+  f.blocks.flatMap fun b => scanBodyM structs dm X rm ((rmM.find? b.id).getD []) b.body
 
 end Fe.Sonatina.Cfg.MemAvail

@@ -513,19 +513,21 @@ The simulation above is independent of the class of instructions that are added:
 Bool check takes the class as a parameter (`cls`): `addOkWithB cls` is sound when every instruction of the class is `Pure`; `addOkB`
 is its instance for `freshInst`. -/
 
-def freshPhiB (f : HFunc) (φ : Phi) : Bool := !f.ids.contains φ.dst
+def freshPhiB (ids : Steps.NatMap Unit) (φ : Phi) : Bool := (ids.find? φ.dst).isNone
 
 /-- An added statement of the class `cls` that defines no id of `f`. -/
-def freshStmtWithB (cls : HInst → Bool) (f : HFunc) (s : HStmt) : Bool := cls s.inst && s.dsts.all fun d => !f.ids.contains d.1
+def freshStmtWithB (cls : HInst → Bool) (ids : Steps.NatMap Unit) (s : HStmt) : Bool :=
+  cls s.inst && s.dsts.all fun d => (ids.find? d.1).isNone
 
-def blockAddWithB (cls : HInst → Bool) (f : HFunc) (bf bg : HBlock) : Bool :=
-  bg.id == bf.id && decide (bg.term = bf.term) && AdceH.mergeOk (freshPhiB f) bg.phis bf.phis &&
-    AdceH.mergeOk (freshStmtWithB cls f) bg.body bf.body
+def blockAddWithB (cls : HInst → Bool) (ids : Steps.NatMap Unit) (bf bg : HBlock) : Bool :=
+  bg.id == bf.id && decide (bg.term = bf.term) && AdceH.mergeOk (freshPhiB ids) bg.phis bf.phis &&
+    AdceH.mergeOk (freshStmtWithB cls ids) bg.body bf.body
 
 /-- `g` is `f` with fresh phis and statements of the class `cls` added, decided. -/
 def addOkWithB (cls : HInst → Bool) (f g : HFunc) : Bool :=
+  let ids := f.idSet
   decide (g.params = f.params) && f.blocks.length == g.blocks.length &&
-    (f.blocks.zip g.blocks).all fun p => blockAddWithB cls f p.1 p.2
+    (f.blocks.zip g.blocks).all fun p => blockAddWithB cls ids p.1 p.2
 
 /-- `addOkWithB cls` is sound when every statement of the class is `Pure`. -/
 theorem addOkWithB_sound {c : H.Ctx} {I : ExecutionEnv} {cls : HInst → Bool}
@@ -539,15 +541,16 @@ theorem addOkWithB_sound {c : H.Ctx} {I : ExecutionEnv} {cls : HInst → Bool}
   obtain ⟨⟨⟨hid, hterm⟩, hphis⟩, hbody⟩ := hb
   refine ⟨hid, hterm, ?_, ?_⟩
   · refine Added.mono (fun φ hφ => ?_) (Added.of_merge (AdceH.mergeOk_spec hphis))
-    simpa [freshPhiB, FreshPhi] using hφ
+    simp only [freshPhiB, HFunc.not_in_idSet] at hφ
+    simpa [FreshPhi] using hφ
   · refine Added.mono (fun s hs => ?_) (Added.of_merge (AdceH.mergeOk_spec hbody))
-    simp only [freshStmtWithB, Bool.and_eq_true, List.all_eq_true] at hs
+    simp only [freshStmtWithB, HFunc.not_in_idSet, Bool.and_eq_true, List.all_eq_true] at hs
     refine ⟨fun d hd => ?_, hcls s hs.1⟩
     simpa using hs.2 d hd
 
-def freshStmtB (f : HFunc) (s : HStmt) : Bool := freshStmtWithB freshInst f s
+def freshStmtB (ids : Steps.NatMap Unit) (s : HStmt) : Bool := freshStmtWithB freshInst ids s
 
-def blockAddB (f : HFunc) (bf bg : HBlock) : Bool := blockAddWithB freshInst f bf bg
+def blockAddB (ids : Steps.NatMap Unit) (bf bg : HBlock) : Bool := blockAddWithB freshInst ids bf bg
 
 /-- `g` is `f` with fresh phis and statements added, decided. -/
 def addOkB (f g : HFunc) : Bool := addOkWithB freshInst f g

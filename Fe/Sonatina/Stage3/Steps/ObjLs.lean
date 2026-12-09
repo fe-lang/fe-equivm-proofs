@@ -283,7 +283,9 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
   let f₃ := LoadStore.stage2With (foldsOf P f₂) [] f₂
   let D := deadVals structs f₃ f'
   let f₄ := dropStores D f₃ f'
-  hPre f && AddFresh.addOkB f P.f₁ && hPre P.f₁ && hintOk structs P.f₁ P.R && LoadStore.locatedB P.f₁ L &&
+  let S₁ := DomScope.of P.f₁
+  hPre f && AddFresh.addOkB f P.f₁ && hPreWith S₁.skel S₁.dom &&
+    hintOkM structs P.f₁ P.f₁.defMap S₁.defs S₁.dom P.R && LoadStore.locatedB P.f₁ L &&
     Cfg.AdceH.checkFunc structs globals (mapFunc L P.f₁) f₂ && AggAlias.checkFunc structs globals f₂ f₃ &&
     deadOk structs D f₃ f₄ && Cfg.AdceNorm.checkFunc structs globals f₄ f'
 
@@ -299,7 +301,7 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
       AggAlias.checkFunc structs globals (stage2 structs f f') (stage3 structs f f') = true ∧
       deadOk structs (deadOf structs f f') (stage3 structs f f') (stage4 structs f f') = true ∧
       Cfg.AdceNorm.checkFunc structs globals (stage4 structs f f') f' = true := by
-  simp only [checkFunc, Bool.and_eq_true] at h
+  simp only [checkFunc, DomScope.of, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
   exact ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
 

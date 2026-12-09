@@ -245,4 +245,145 @@ def scanBody (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × 
       | some (y, v) => if rm y then [(y, v)] else []
       | none => []) ++ scanBody structs f X rm (tr structs f F s) ss
 
+/-! ## Precomputed-map versions (`defMap`) -/
+
+private theorem find?_zipIdx_map_fst {α : Type} (p : α → Bool) (l : List α) (n : Nat) :
+    ((l.zipIdx n).find? fun q => p q.1).map (·.1) = l.find? p := by
+  induction l generalizing n with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.zipIdx_cons, List.find?_cons]
+    cases p a <;> simp [ih]
+
+private theorem findSome?_map_opt {α β γ : Type} (l : List α) (g : α → Option β) (h : β → γ) :
+    (l.findSome? g).map h = l.findSome? (fun a => (g a).map h) := by
+  induction l with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.findSome?_cons]
+    cases g a <;> simp [ih]
+
+theorem defMap_defStmt_eq (f : HFunc) (x : Nat) : (f.defMap.find? x).map (·.2.2) = defStmt f x := by
+  rw [HFunc.defMap_find?, findSome?_map_opt, defStmt]
+  congr 1; funext b
+  rw [Option.map_map]
+  exact find?_zipIdx_map_fst (fun s => s.dsts.any (·.1 == x)) b.body 0
+
+def normM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) : Nat → Operand → Option (Nat × Nat)
+  | 0, _ => none
+  | _ + 1, .imm _ _ => none
+  | n + 1, .var x =>
+    match (dm.find? x).map (·.2.2) with
+    | none => none
+    | some s =>
+      if isRoot s then some (x, 0)
+      else match addrStep structs s with
+        | some (.gep b _ d) => (normM structs dm n (.var b)).map fun (r, k) => (r, k + d)
+        | some (.cast _ a _) => normM structs dm n (.var a)
+        | some (.add b k) => (normM structs dm n (.var b)).map fun (r, o) => (r, o + k)
+        | none => none
+
+theorem normM_eq (structs : List (String × List Ty)) (f : HFunc) :
+    ∀ n o, normM structs f.defMap n o = norm structs f n o
+  | 0, _ => rfl
+  | _ + 1, .imm _ _ => rfl
+  | n + 1, .var x => by
+    simp only [normM, norm, defMap_defStmt_eq]
+    cases defStmt f x with
+    | none => rfl
+    | some s =>
+      dsimp only
+      cases isRoot s with
+      | true => rfl
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        cases addrStep structs s with
+        | none => rfl
+        | some stp =>
+          cases stp <;> simp [normM_eq]
+
+def accessM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (a : Operand) (ty : Ty) :
+    Option (Nat × Nat × Nat) :=
+  match normM structs dm normFuel a, H.sizeOf structs H.sizeFuel ty with
+  | some (r, o), some n => if 0 < n ∧ o + n < 2 ^ 256 then some (r, o, n) else none
+  | _, _ => none
+
+theorem accessM_eq (structs : List (String × List Ty)) (f : HFunc) :
+    accessM structs f.defMap = access structs f := by
+  funext a ty
+  simp only [accessM, access, normM_eq]
+
+theorem trWith_accessM_eq (structs : List (String × List Ty)) (f : HFunc) :
+    trWith (accessM structs f.defMap) = tr structs f := by
+  rw [tr, accessM_eq]
+
+def chainToM (dm : Steps.NatMap (Nat × Nat × HStmt)) (v : Operand) : Nat → List Nat → Bool
+  | x, [] => v == .var x
+  | x, k :: rp =>
+    match (dm.find? x).map (·.2.2) with
+    | some s => match s.dsts, s.inst with
+      | [_], .extractConst (.var w) k' => k == k' && chainToM dm v w rp
+      | _, _ => false
+    | none => false
+
+theorem chainToM_eq (f : HFunc) (v : Operand) : ∀ x rp, chainToM f.defMap v x rp = chainTo f v x rp
+  | _, [] => rfl
+  | x, k :: rp => by
+    simp only [chainToM, chainTo, defMap_defStmt_eq]
+    cases defStmt f x with
+    | none => rfl
+    | some s =>
+      dsimp only
+      rcases s with ⟨ds, i⟩
+      cases ds with
+      | nil => rfl
+      | cons d rest =>
+        cases rest with
+        | cons _ _ => rfl
+        | nil =>
+          cases i with
+          | extractConst o k' =>
+            cases o <;> simp [chainToM_eq]
+          | _ => rfl
+
+def Fact.fieldM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (φ : Fact)
+    (r o n : Nat) (ty : Ty) (x : Nat) : Bool :=
+  φ.root == r && φ.off ≤ o && o + n ≤ φ.off + φ.len && Ty.hType structs H.sizeFuel φ.ty &&
+    (fieldPath structs fieldFuel φ.ty (o - φ.off) ty).any fun p => chainToM dm φ.val x p.reverse
+
+theorem Fact.fieldM_eq (structs : List (String × List Ty)) (f : HFunc) (φ : Fact) (r o n : Nat) (ty : Ty) (x : Nat) :
+    φ.fieldM structs f.defMap r o n ty x = φ.field structs f r o n ty x := by
+  simp only [Fact.fieldM, Fact.field, chainToM_eq]
+
+def fwdAtM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (X : List (Nat × Nat))
+    (F : List Fact) (s : HStmt) : Option (Nat × Operand) :=
+  match loadOf s.inst, s.dsts with
+  | some (a, ty), [(y, τ)] =>
+    match accessM structs dm a ty with
+    | some (r, o, n) =>
+      if τ == ty && Ty.hType structs H.sizeFuel ty then
+        ((X.lookup y).bind fun x => if F.any (·.fieldM structs dm r o n ty x) then some (y, .var x) else none) <|>
+          (F.find? (·.at r o ty)).map fun φ => (y, φ.val)
+      else none
+    | none => none
+  | _, _ => none
+
+theorem fwdAtM_eq (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (F : List Fact) (s : HStmt) :
+    fwdAtM structs f.defMap X F s = fwdAt structs f X F s := by
+  simp only [fwdAtM, fwdAt, accessM_eq, Fact.fieldM_eq]
+
+def scanBodyM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (X : List (Nat × Nat))
+    (rm : Nat → Bool) : List Fact → List HStmt → List (Nat × Operand)
+  | _, [] => []
+  | F, s :: ss =>
+    (match fwdAtM structs dm X F s with
+      | some (y, v) => if rm y then [(y, v)] else []
+      | none => []) ++ scanBodyM structs dm X rm (trWith (accessM structs dm) F s) ss
+
+theorem scanBodyM_eq (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (rm : Nat → Bool) :
+    ∀ F ss, scanBodyM structs f.defMap X rm F ss = scanBody structs f X rm F ss
+  | _, [] => rfl
+  | F, s :: ss => by
+    simp only [scanBodyM, scanBody, fwdAtM_eq, trWith_accessM_eq, scanBodyM_eq]
+
 end Fe.Sonatina.Cfg.MemAvail

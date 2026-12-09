@@ -22,6 +22,39 @@ def storeOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (s :
   | [], .objStore ty _ v => Ty.hType structs sizeFuel ty && argOk structs decls ty (.op v)
   | _, _ => false
 
+/-- `argOk` reading types from a `NatMap Ty`. -/
+def argOkM (structs : List (String × List Ty)) (tys : Steps.NatMap Ty) (ty : Ty) : AggArg → Bool
+  | .op (.var x) => decide (tys.find? x = some ty)
+  | .op (.imm bits v) => (H.Val.int bits v).fitsIn structs ty
+  | .zero t => decide (t = ty) && !Ty.value t && !Ty.isObjRef t && (H.Val.zeroOf structs sizeFuel t).isSome
+
+theorem argOkM_eq (structs : List (String × List Ty)) (f : HFunc) (ty : Ty) (a : AggArg) :
+    argOkM structs f.tyMap ty a = argOk structs f.decls ty a := by
+  cases a with
+  | zero t => rfl
+  | op o => cases o <;> simp [argOkM, argOk, HFunc.tyMap_find?]
+
+/-- A store the input never gets stuck at, reading types from `tys`. -/
+def storeOkM (structs : List (String × List Ty)) (tys : Steps.NatMap Ty) (s : HStmt) : Bool :=
+  match s.dsts, s.inst with
+  | [], .base (.mstore _ v ty) => (Ty.value ty || Ty.hType structs sizeFuel ty) && argOkM structs tys ty (.op v)
+  | [], .objStore ty _ v => Ty.hType structs sizeFuel ty && argOkM structs tys ty (.op v)
+  | _, _ => false
+
+theorem storeOkM_eq (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) :
+    storeOkM structs f.tyMap s = storeOk structs f.decls s := by
+  rcases s with ⟨ds, i⟩
+  cases ds with
+  | cons _ _ => rfl
+  | nil =>
+    cases i with
+    | base bi =>
+      cases bi with
+      | mstore _ v ty => simp [storeOkM, storeOk, argOkM_eq]
+      | _ => rfl
+    | objStore ty _ v => simp [storeOkM, storeOk, argOkM_eq]
+    | _ => rfl
+
 /-- Every value of `D` is a root or the result of an address statement whose base is in `D`. -/
 def rootsOk (structs : List (String × List Ty)) (f : HFunc) (D : List Nat) : Bool :=
   D.all fun y => match defStmt f y with
@@ -30,13 +63,29 @@ def rootsOk (structs : List (String × List Ty)) (f : HFunc) (D : List Nat) : Bo
         | none => false)
     | none => false
 
+/-- `rootsOk` using precomputed `defMap` and `natSet D`. -/
+def rootsOkM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (dset : Steps.NatMap Unit)
+    (D : List Nat) : Bool :=
+  D.all fun y => match (dm.find? y).map (·.2.2) with
+    | some s => isRoot s || (match addrStep structs s with
+        | some a => inSet dset a.base
+        | none => false)
+    | none => false
+
+theorem rootsOkM_eq (structs : List (String × List Ty)) (f : HFunc) (D : List Nat) :
+    rootsOkM structs f.defMap (natSet D) D = rootsOk structs f D := by
+  simp only [rootsOkM, rootsOk, defMap_defStmt_eq, natSet_find?_isSome]
+
 /-- `f'` is `f` with dead stores at addresses of `D` removed, and none left. -/
 def deadOk (structs : List (String × List Ty)) (D : List Nat) (f f' : HFunc) : Bool :=
-  hPre f && rootsOk structs f D && usesOk structs D f && f'.name == f.name && decide (f'.params = f.params) &&
+  let dm := f.defMap
+  let dset := natSet D
+  let tys := f.tyMap
+  hPre f && rootsOkM structs dm dset D && usesOk structs D f && f'.name == f.name && decide (f'.params = f.params) &&
     decide (f'.rets = f.rets) && f'.blocks.length == f.blocks.length &&
     (f'.blocks.zip f.blocks).all fun p =>
       p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term) &&
-        mergeOk (fun s => isDeadStore D s && storeOk structs f.decls s) p.2.body p.1.body &&
+        mergeOk (fun s => isDeadStore D s && storeOkM structs tys s) p.2.body p.1.body &&
         p.1.body.all (fun s => !isDeadStore D s)
 
 end Fe.Sonatina.Stage3.Place.LsDead

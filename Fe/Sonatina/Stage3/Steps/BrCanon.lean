@@ -87,6 +87,58 @@ def blocksOk (ids ids' : List Nat) (decls : List (Nat × Ty)) : List HBlock → 
   | b :: bs, b' :: bs' => blockOk ids ids' decls b b' && blocksOk ids ids' decls bs bs'
   | _, _ => false
 
+def neEqM (ids ids' : Steps.NatMap Unit) (b b' : HBlock) : Bool :=
+  match b.term, b'.term, b.body.reverse, b'.body.reverse with
+  | .base (.br (.var c) nz z), .base (.br (.var c₂) nz' z'),
+    ⟨[(c₁, .int 1)], .base (.cmp .ne x y)⟩ :: pre, ⟨[(c₃, .int 1)], .base (.cmp .eq x' y')⟩ :: pre' =>
+    c₁ == c && c₂ == c₃ && nz' == z && z' == nz && decide (x = x') && decide (y = y') && decide (pre = pre') &&
+      (ids'.find? c).isNone && (ids.find? c₃).isNone
+  | _, _, _, _ => false
+
+theorem neEqM_eq (f f' : HFunc) (b b' : HBlock) : neEqM f.idSet f'.idSet b b' = neEq f.ids f'.ids b b' := by
+  simp only [neEqM, neEq, HFunc.not_in_idSet]
+
+def neZeroM (ids ids' : Steps.NatMap Unit) (tys : Steps.NatMap Ty) (b b' : HBlock) : Bool :=
+  match b.term, b'.term, b.body.reverse, b'.body.reverse with
+  | .base (.br (.var c) nz z), .base (.br (.var c₂) nz' z'),
+    ⟨[(c₁, .int 1)], .base (.cmp .ne (.var x) (.imm 256 0))⟩ :: pre,
+    ⟨[(c₃, .int 1)], .base (.isZero (.var x'))⟩ :: pre' =>
+    c₁ == c && c₂ == c₃ && nz' == z && z' == nz && x == x' && decide (pre = pre') &&
+      (ids'.find? c).isNone && (ids.find? c₃).isNone && (tys.find? x).any word256
+  | _, _, _, _ => false
+
+theorem neZeroM_eq (f f' : HFunc) (b b' : HBlock) :
+    neZeroM f.idSet f'.idSet f'.tyMap b b' = neZero f.ids f'.ids f'.decls b b' := by
+  simp only [neZeroM, neZero, HFunc.not_in_idSet, HFunc.tyMap_find?]
+
+def eqOneM (ids' : Steps.NatMap Unit) (tys : Steps.NatMap Ty) (b b' : HBlock) : Bool :=
+  match b.term, b'.term, b.body.reverse with
+  | .base (.br (.var c) nz z), .base (.br (.var x') nz' z'),
+    ⟨[(c₁, .int 1)], .base (.cmp .eq (.var x) (.imm 1 1))⟩ :: pre =>
+    c₁ == c && x == x' && nz' == nz && z' == z && decide (b'.body = pre.reverse) && (ids'.find? c).isNone &&
+      decide (tys.find? x = some (.int 1))
+  | _, _, _ => false
+
+theorem eqOneM_eq (f' : HFunc) (b b' : HBlock) :
+    eqOneM f'.idSet f'.tyMap b b' = eqOne f'.ids f'.decls b b' := by
+  simp only [eqOneM, eqOne, HFunc.not_in_idSet, HFunc.tyMap_find?]
+
+def blockOkM (ids ids' : Steps.NatMap Unit) (tys : Steps.NatMap Ty) (b b' : HBlock) : Bool :=
+  decide (b' = b) ||
+    (b'.id == b.id && decide (b'.phis = b.phis) && (neEqM ids ids' b b' || neZeroM ids ids' tys b b' || eqOneM ids' tys b b'))
+
+def blocksOkM (ids ids' : Steps.NatMap Unit) (tys : Steps.NatMap Ty) : List HBlock → List HBlock → Bool
+  | [], [] => true
+  | b :: bs, b' :: bs' => blockOkM ids ids' tys b b' && blocksOkM ids ids' tys bs bs'
+  | _, _ => false
+
+theorem blocksOkM_eq (f f' : HFunc) : ∀ bs bs', blocksOkM f.idSet f'.idSet f'.tyMap bs bs' = blocksOk f.ids f'.ids f'.decls bs bs'
+  | [], [] => rfl
+  | b :: bs, b' :: bs' => by
+    simp only [blocksOkM, blocksOk, blockOkM, blockOk, neEqM_eq, neZeroM_eq, eqOneM_eq, blocksOkM_eq]
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+
 /-- No value is declared at two types. -/
 def declUniqueB (f : HFunc) : Bool :=
   let T := f.tyMap
@@ -94,7 +146,8 @@ def declUniqueB (f : HFunc) : Bool :=
 
 def checkFunc (f f' : HFunc) : Bool :=
   f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
-    blocksOk f.ids f'.ids f'.decls f.blocks f'.blocks && declUniqueB f'
+    (let tys' := f'.tyMap
+     blocksOkM f.idSet f'.idSet tys' f.blocks f'.blocks && f'.decls.all fun p => tys'.find? p.1 == some p.2)
 
 /-! ### What the check accepts -/
 
@@ -225,9 +278,9 @@ theorem declUnique_of {f : HFunc} (h : declUniqueB f = true) : DeclUnique f := b
 theorem checkFunc_spec {f f' : HFunc} (h : checkFunc f f' = true) :
     f'.name = f.name ∧ f'.params = f.params ∧
       List.Forall₂ (BlkSpec f.ids f'.ids f'.decls) f'.blocks f.blocks ∧ DeclUnique f' := by
-  simp only [checkFunc, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨h1, h2⟩, -⟩, h4⟩, h5⟩ := h
-  exact ⟨h1, h2, blocksOk_spec h4, declUnique_of h5⟩
+  simp only [checkFunc, blocksOkM_eq, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, -⟩, h4, h5⟩ := h
+  exact ⟨h1, h2, blocksOk_spec h4, declUnique_of (by simpa [declUniqueB] using h5)⟩
 
 /-! ## The simulation -/
 
