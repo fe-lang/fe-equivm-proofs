@@ -498,7 +498,7 @@ def client (hP : hPre f = true) : AliasGen.ClientV f [] c I (AliasGen.SimInv.eqS
         exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
-  stepCall hb hr hs _ hV hd hsi hbv _ hadv :=
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv _ :=
     ⟨DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.1 hV.1 hadv) hbv fun hsupp =>
         (pureSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
