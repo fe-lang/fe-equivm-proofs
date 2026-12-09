@@ -122,7 +122,9 @@ def rawPins (f : HFunc) : List (Nat × Nat × Nat) :=
 def pinsOf (f : HFunc) (G : Gvn.Scope := Gvn.Scope.of f) : List (Nat × Nat × Nat) :=
   (rawPins f).filter fun p => pinOk G f p.1 p.2.1 p.2.2
 
-/-- What the decisions read of a function, bound once (`Scope.of`): what the rules read, and the pins. -/
+/-- What the decisions read of a function, bound once (`Scope.of`): what the rules read, and the pins.  Every check binds it once per
+    function and passes it (or its `Gvn.Scope`) to each call it makes; the defaults `Scope.of f` of `decPin`, `decEq` and
+    `Gvn.Scope.of f` of `pinsOf`, `l2Ok` serve only the statements of the proofs (audited texts) and the tests, never a check. -/
 structure Scope extends Gvn.Scope where
   /-- The well formed pins. -/
   pins : List (Nat × Nat × Nat)

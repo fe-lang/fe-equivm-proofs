@@ -416,7 +416,8 @@ definitions and its dominator tree.  A check binds them once per function (`Scop
 analysis is redone per statement, entry or operand.  The proofs read the lookups as `tysOf` and `defInst` (`Scope.ty_of`,
 `Scope.inst_of`). -/
 
-/-- What the rules read of a function, bound once (`Scope.of`). -/
+/-- What the rules read of a function, bound once (`Scope.of`).  Every check binds it once per function and passes it to each call it
+    makes; the default `Scope.of f` of `targetOk` serves only the statements of the proofs (audited texts), never a check. -/
 structure Scope where
   /-- The declared types, by value. -/
   tys : NatMap Ty
