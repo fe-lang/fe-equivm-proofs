@@ -435,21 +435,371 @@ theorem aggFold_sound {P : Program} {host : Fe.Host.Host Env World} {I : Executi
     (Fold.foldP_steps hat hinv.frOk hinv.body (fun u y h => known_sound hinv h) hx (hinv.envSize ▸ hv))
     (fun hs' hm => by rw [hm₀] at hm; cases hm; exact hrel₀) hv hz hvz hrel hrun
 
+/-! ## Words of intrinsic parameters -/
+
+/-- The type a builtin reads the word of, for a parameter of type `ty` passed an integer (`scalarArgs`): the target of
+    the capability `ty`, or `ty`; a scalar type. -/
+def wordTy? (P : Program) (ty : TypeId) : Option TypeId :=
+  ((P.types[ty]?).map fun info => match info.kind with
+    | .capability _ target => target
+    | _ => ty).filter (scalarTy? P)
+
+theorem wordTy?_spec {P : Program} {ty t : TypeId} {n : Int} (h : wordTy? P ty = some t) :
+    scalarTy? P t = true ∧ Fold.scalarArgsP P #[ty] #[.int n] = some (#[t], #[.int n]) := by
+  simp only [wordTy?, Option.filter_eq_some_iff, Option.map_eq_some_iff] at h
+  obtain ⟨⟨info, hi, rfl⟩, hs⟩ := h
+  refine ⟨hs, ?_⟩
+  have hz : (#[ty].zip #[Value.int n]) = #[(ty, .int n)] := by simp
+  simp only [Fold.scalarArgsP, hz]
+  rw [Array.mapM_eq_mapM_toList]
+  simp only [List.mapM_cons, List.mapM_nil, hi]
+  split <;> rename_i heq <;> simp_all
+
+theorem wordTy?_spec2 {P : Program} {p q t t' : TypeId} {n m : Int} (h : wordTy? P p = some t)
+    (h' : wordTy? P q = some t') :
+    Fold.scalarArgsP P #[p, q] #[.int n, .int m] = some (#[t, t'], #[.int n, .int m]) := by
+  simp only [wordTy?, Option.filter_eq_some_iff, Option.map_eq_some_iff] at h h'
+  obtain ⟨⟨info, hi, rfl⟩, -⟩ := h
+  obtain ⟨⟨info', hi', rfl⟩, -⟩ := h'
+  have hz : (#[p, q].zip #[Value.int n, .int m]) = #[(p, .int n), (q, .int m)] := by simp
+  simp only [Fold.scalarArgsP, hz]
+  rw [Array.mapM_eq_mapM_toList]
+  simp only [List.mapM_cons, List.mapM_nil, hi, hi']
+  split <;> rename_i heq <;> split <;> rename_i heq' <;> simp_all
+
+/-! ## Integer patterns -/
+
+theorem wrap_pattern (bits : Nat) (sg : Bool) (n : Int) :
+    Fe.Sonatina.wrap bits n = (Sem.IntTy.mk bits sg).pattern n := by
+  simp [Fe.Sonatina.wrap, Sem.IntTy.pattern]
+
+/-- The pattern of the value of a pattern is the pattern. -/
+theorem pattern_ofPattern' (t : Sem.IntTy) {p : Nat} (hp : p < 2 ^ t.bits) : t.pattern (t.ofPattern p) = p := by
+  obtain ⟨bits, sg⟩ := t
+  simp only [Sem.IntTy.pattern, Sem.IntTy.ofPattern, Nat.mod_eq_of_lt hp] at hp ⊢
+  have hM : (0 : Int) < ((2 ^ bits : Nat) : Int) := by exact_mod_cast Nat.two_pow_pos _
+  split
+  · rw [Int.sub_emod_right, Int.emod_eq_of_lt (by omega) (by exact_mod_cast hp)]
+    simp
+  · rw [Int.emod_eq_of_lt (by omega) (by exact_mod_cast hp)]
+    simp
+
+/-- The value of a pattern fits the type. -/
+theorem fits_ofPattern (t : Sem.IntTy) (hb : 0 < t.bits) {p : Nat} (hp : p < 2 ^ t.bits) :
+    t.fits (t.ofPattern p) = true := by
+  obtain ⟨bits, sg⟩ := t
+  have h2 : 2 ^ bits = 2 * 2 ^ (bits - 1) := by
+    rw [← Nat.pow_succ']; congr 1; simp at hb; omega
+  have hpI : (p : Int) < 2 ^ bits := by exact_mod_cast hp
+  have h2I : (2 : Int) ^ bits = 2 * 2 ^ (bits - 1) := by exact_mod_cast h2
+  have hc : ((2 ^ (bits - 1) : Nat) : Int) = (2 : Int) ^ (bits - 1) := by push_cast; rfl
+  simp only [Sem.IntTy.fits, Sem.IntTy.ofPattern, Sem.IntTy.min, Sem.IntTy.max, Nat.mod_eq_of_lt hp, decide_eq_true_eq]
+  cases sg
+  · simp only [Bool.false_and, Bool.false_eq_true, ite_false]
+    omega
+  · simp only [Bool.true_and, ite_true, ge_iff_le]
+    split
+    · next h =>
+      have := (Nat.cast_le (α := Int)).mpr (of_decide_eq_true h); omega
+    · next h =>
+      have := (Nat.cast_lt (α := Int)).mpr (Nat.lt_of_not_le fun h' => h (decide_eq_true h')); omega
+
+theorem pattern_wrap (t : Sem.IntTy) (n : Int) : t.pattern (t.wrap n) = t.pattern n :=
+  pattern_ofPattern' t (Sem.IntTy.pattern_lt t n)
+
+theorem fits_wrap (t : Sem.IntTy) (hb : 0 < t.bits) (n : Int) : t.fits (t.wrap n) = true :=
+  fits_ofPattern t hb (Sem.IntTy.pattern_lt t n)
+
+theorem pattern_cast (t : Sem.IntTy) (a : Int) : ((t.pattern a : Nat) : Int) = a % 2 ^ t.bits := by
+  have h : (0 : Int) ≤ a % ((2 ^ t.bits : Nat) : Int) :=
+    Int.emod_nonneg _ (by have := Nat.two_pow_pos t.bits; omega)
+  unfold Sem.IntTy.pattern
+  rw [Int.toNat_of_nonneg h]
+  push_cast
+  rfl
+
+theorem wrap_congr {bits : Nat} {x y : Int} (h : x % 2 ^ bits = y % 2 ^ bits) :
+    Fe.Sonatina.wrap bits x = Fe.Sonatina.wrap bits y := by
+  unfold Fe.Sonatina.wrap
+  rw [h]
+
+/-! ## C4: wrapping arithmetic and bitwise operations -/
+
+/-- C4: `bop` is U's binary instruction of `op`: wrapping `+`, `-`, `*`; `&`, `|`, `^`. -/
+def binIs : BinOp → Fe.Sonatina.BinOp → Bool
+  | .add .wrapping, .add | .sub .wrapping, .sub | .mul .wrapping, .mul
+  | .bitAnd, .and | .bitOr, .or | .bitXor, .xor => true
+  | _, _ => false
+
+/-- C4: `define v = op x y` computed at the integer type `ty` (the spec's: for `binary`, the type of `x`; for a numeric
+    intrinsic, the word of its first parameter, `wordTy?`), carried by `z = bop ρ(x) ρ(y)` (`binIs`): the operands
+    and `v` of the class of `ty` (an integer of more than one bit), `z` fresh where the plan holds `v`. -/
+def arithOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : BinOp) (ty : TypeId)
+    (x y : ValueId) : List HStmt → Option Abs
+  | [⟨[(z, _)], .base (.bin bop ox oy)⟩] =>
+    match intTy? P ty with
+    | some ⟨bits, sg⟩ =>
+      if 1 < bits ∧ binIs op bop = true ∧ a.cls x = some (.word bits sg) ∧ a.cls y = some (.word bits sg) ∧
+          valIs r x (some ox) = true ∧ valIs r y (some oy) = true ∧ v < b.values.size ∧
+          valClass P b v = some (.word bits sg) ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
+        some ⟨(v, .word bits sg) :: a.dN, z :: a.dU, a.slots⟩
+      else none
+    | none => none
+  | _ => none
+
+/-- What `arithOk` accepts, as propositions. -/
+theorem arithOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {op : BinOp} {ty : TypeId}
+    {x y : ValueId} {seg : List HStmt} (hok : arithOk P b r a v op ty x y seg = some a') :
+    ∃ z zt bop ox oy bits sg, seg = [⟨[(z, zt)], .base (.bin bop ox oy)⟩] ∧ intTy? P ty = some ⟨bits, sg⟩ ∧
+      1 < bits ∧ binIs op bop = true ∧ a.cls x = some (.word bits sg) ∧ a.cls y = some (.word bits sg) ∧
+      r.val x = some ox ∧ r.val y = some oy ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
+      a' = ⟨(v, .word bits sg) :: a.dN, z :: a.dU, a.slots⟩ := by
+  unfold arithOk at hok
+  split at hok
+  · next z zt bop ox oy =>
+    split at hok
+    · next bits sg hty =>
+      split at hok
+      · next hc =>
+        obtain ⟨hb, hop, hx, hy, hvx, hvy, hv, -, hz, hvz⟩ := hc
+        cases hok
+        exact ⟨z, zt, bop, ox, oy, bits, sg, rfl, hty, hb, hop, hx, hy, valIs_eq hvx, valIs_eq hvy, hv, hz,
+          valIs_eq hvz, rfl⟩
+      · cases hok
+    · cases hok
+  · cases hok
+
+/-- C4 on integers: the spec's operation at an integer type and U's instruction on the patterns agree. -/
+theorem binIs_eval {op : BinOp} {bop : Fe.Sonatina.BinOp} (hop : binIs op bop = true) {bits : Nat} {sg : Bool}
+    (hb : 0 < bits) (a c : Int) :
+    ∃ z, (Sem.IntTy.mk bits sg).arith op a c = .ok z ∧ (Sem.IntTy.mk bits sg).fits z = true ∧
+      bop.eval bits ((Sem.IntTy.mk bits sg).pattern a) ((Sem.IntTy.mk bits sg).pattern c) = (Sem.IntTy.mk bits sg).pattern z := by
+  have hpa := Sem.IntTy.pattern_lt ⟨bits, sg⟩ a
+  have hpc := Sem.IntTy.pattern_lt ⟨bits, sg⟩ c
+  have hca := pattern_cast ⟨bits, sg⟩ a
+  have hcc := pattern_cast ⟨bits, sg⟩ c
+  cases op <;> cases bop <;> simp only [binIs, Bool.false_eq_true] at hop
+  all_goals (try (rename_i ov; cases ov <;> simp only [binIs, Bool.false_eq_true] at hop))
+  · refine ⟨_, rfl, fits_wrap _ hb _, ?_⟩
+    rw [pattern_wrap, ← wrap_pattern bits sg (a + c)]
+    simp only [Fe.Sonatina.BinOp.eval]
+    apply wrap_congr
+    push_cast
+    rw [hca, hcc]
+    exact (Int.add_emod a c _).symm
+  · refine ⟨_, rfl, fits_wrap _ hb _, ?_⟩
+    rw [pattern_wrap, ← wrap_pattern bits sg (a - c)]
+    simp only [Fe.Sonatina.BinOp.eval]
+    apply wrap_congr
+    rw [hca, hcc]
+    exact (Int.sub_emod a c _).symm
+  · refine ⟨_, rfl, fits_wrap _ hb _, ?_⟩
+    rw [pattern_wrap, ← wrap_pattern bits sg (a * c)]
+    simp only [Fe.Sonatina.BinOp.eval]
+    apply wrap_congr
+    push_cast
+    rw [hca, hcc]
+    exact (Int.mul_emod a c _).symm
+  · have h := Nat.and_lt_two_pow ((Sem.IntTy.mk bits sg).pattern a) hpc
+    exact ⟨_, rfl, fits_ofPattern _ hb h, (pattern_ofPattern' _ h).symm⟩
+  · have h := Nat.or_lt_two_pow hpa hpc
+    exact ⟨_, rfl, fits_ofPattern _ hb h, (pattern_ofPattern' _ h).symm⟩
+  · have h := Nat.xor_lt_two_pow hpa hpc
+    exact ⟨_, rfl, fits_ofPattern _ hb h, (pattern_ofPattern' _ h).symm⟩
+
+/-- C4's operands, related to what U holds for them: integers, the spec's operation at `ty` defined and related to U's
+    instruction on their patterns. -/
+theorem arith_rel {W : W} {s : InterpState} {P : Program} {ty : TypeId} {op : BinOp} {bop : Fe.Sonatina.BinOp}
+    {bits : Nat} {sg : Bool} {x y : Value} {hx hy : Option Fe.Sonatina.H.Val}
+    (hty : intTy? P ty = some ⟨bits, sg⟩) (hb : 1 < bits) (hop : binIs op bop = true)
+    (hrx : ValRel W s (.word bits sg) x hx) (hry : ValRel W s (.word bits sg) y hy) :
+    ∃ n m p q z, x = .int n ∧ y = .int m ∧ hx = some (.int bits p) ∧ hy = some (.int bits q) ∧
+      Fold.binaryP P ty op x y = some z ∧ ValRel W s (.word bits sg) z (some (.int bits (bop.eval bits p q))) := by
+  rcases valRel_word_cases hrx with ⟨n, rfl, rfl, -, -⟩ | ⟨-, -, -, h1⟩
+  · rcases valRel_word_cases hry with ⟨m, rfl, rfl, -, -⟩ | ⟨-, -, -, h1⟩
+    · obtain ⟨z, har, hfits, hev⟩ := binIs_eval hop (by omega : 0 < bits) (sg := sg) n m
+      refine ⟨n, m, _, _, .int z, rfl, rfl, rfl, rfl, ?_, ?_⟩
+      · cases op <;> simp only [binIs, Bool.false_eq_true] at hop <;>
+          simp [Fold.binaryP, hty, har, Fold.opP]
+      · rw [hev]
+        exact ⟨rfl, rfl, by omega, hfits⟩
+    · omega
+  · omega
+
+/-- U's binary instruction on two integers of one width, `bop` no generic division: an integer, the state unchanged. -/
+theorem stepInst_bin {ctx : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {bop : Fe.Sonatina.BinOp} {ox oy : Fe.Sonatina.Operand} {bits p q : Nat} (hg : bop.generic = false)
+    (hx : evalOp env ox = some (.int bits p)) (hy : evalOp env oy = some (.int bits q)) :
+    stepInst ctx I env st (.base (.bin bop ox oy)) = .ok [.int bits (bop.eval bits p q)] st := by
+  simp [stepInst, hx, hy, hg, Fe.Sonatina.H.binVal, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.Val.bits]
+
+theorem binIs_generic {op : BinOp} {bop : Fe.Sonatina.BinOp} (h : binIs op bop = true) : bop.generic = false := by
+  cases op <;> cases bop <;> simp_all [binIs, Fe.Sonatina.BinOp.generic]
+
+/-- A pure U instruction `z = inst` that gives `hz`, the state unchanged, against the spec's steps to the frame with `v`
+    defined as `x`, related to `hz` at the class `c`: `Sim` of the instruction's run. -/
+theorem inst1_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a : Abs} {v z : Nat}
+    {zt : Fe.Sonatina.Ty} {inst : Fe.Sonatina.Inst} {c : Class} {x : Value} {hz : Fe.Sonatina.H.Val}
+    {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut} (hinv : Inv G s base P b r fr env a)
+    (hsteps : Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v x).succ :: rest⟩ s w)
+    (hi : stepInst S.ctx I env hs (.base inst) = .ok [hz] hs) (hal : ∀ ty, inst ≠ .alloca ty)
+    (hma : ∀ o, inst ≠ .malloc o) (hx : ValRel G s c x (some hz)) (hv : v < b.values.size) (hzU : z ∉ a.dU)
+    (hvz : r.val v = some (.var z)) (hrel : StRel G s w hs) (hrun : InstRun S I env hs ⟨[(z, zt)], .base inst⟩ o) :
+    Sim P host I base b r rest G s w fr ⟨(v, c) :: a.dN, z :: a.dU, a.slots⟩ 1 o := by
+  cases hrun with
+  | step hi' hbv =>
+    rw [hi] at hi'
+    simp only [IRes.ok.injEq] at hi'
+    obtain ⟨rfl, rfl⟩ := hi'
+    have henv := bindVals_one hbv
+    subst henv
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s, hsteps, rfl, rfl,
+      Inv.setVal hinv (fun k hk => insert_ne (fun he => hzU (he ▸ hk))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
+      hrel⟩
+    · rw [hvz]
+      simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+      exact hx
+    · intro k hk
+      rw [hvz] at hk
+      cases hk
+      exact List.mem_cons_self
+  | exit hi' => rw [hi] at hi'; cases hi'
+  | ub hi' => rw [hi] at hi'; cases hi'
+  | alloca hi' => simp only [HInst.base.injEq] at hi'; exact absurd hi' (hal _)
+  | objAlloc hi' => simp at hi'
+  | malloc hi' => simp only [HInst.base.injEq] at hi'; exact absurd hi' (hma _)
+  | exhausted hi' => simp only [HInst.base.injEq] at hi'; exact absurd hi' (hma _)
+
+/-- C4: `Sim` of the instruction's run against the spec's steps to `v` defined as the operation's value (`hstep`, the
+    statement's: `binary` or a numeric intrinsic), the cells, the ghost world and the world unchanged. -/
+theorem arith_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {v : ValueId}
+    {op : BinOp} {ty : TypeId} {x y : ValueId} {i : HStmt} {rest : List Frame} {w : World}
+    {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : arithOk P b r a v op ty x y [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hstep : ∀ n m z, fr.env[x]? = some (some (.int n)) → fr.env[y]? = some (some (.int m)) →
+      Fold.binaryP P ty op (.int n) (.int m) = some z →
+      StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v z).succ :: rest⟩ s w)
+    (hrel : StRel G s w hs) (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
+  obtain ⟨z, zt, bop, ox, oy, bits, sg, hi, hty, hb, hop, hx, hy, hvx, hvy, hv, hz, hvz, rfl⟩ := arithOk_cases hok
+  simp only [List.cons.injEq, and_true] at hi
+  subst hi
+  obtain ⟨vx, hfx, hrx⟩ := hinv.vals _ _ hx
+  obtain ⟨vy, hfy, hry⟩ := hinv.vals _ _ hy
+  rw [hvx, Option.bind_some] at hrx
+  rw [hvy, Option.bind_some] at hry
+  obtain ⟨n, m, p, q, zv, rfl, rfl, hex, hey, hbin, hzr⟩ := arith_rel hty hb hop hrx hry
+  exact inst1_sim hinv (.single (hstep n m zv hfx hfy hbin)) (stepInst_bin (binIs_generic hop) hex hey)
+    (fun _ h => by cases h) (fun _ h => by cases h) hzr hv hz hvz hrel hrun
+
+/-- C4 on a numeric intrinsic: `define v = call g(x, y)`, no effect argument, `g` the intrinsic of the binary operator
+    `op` of two parameters, each of a word type (`wordTy?`): `arithOk` at the word of the first. -/
+def intrOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (g : FuncId) (args : Array Operand)
+    (effs : Array EffectArg) (seg : List HStmt) : Option Abs :=
+  if effs.isEmpty then
+    match P.funcs[g]? with
+    | some f =>
+      match f.kind, args.toList with
+      | .intrinsic (.numeric (.binary op)) ps _ _, [x, y] =>
+        match ps.toList with
+        | [p, q] =>
+          match wordTy? P p, wordTy? P q with
+          | some t, some _ => arithOk P b r a v op t x.value y.value seg
+          | _, _ => none
+        | _ => none
+      | _, _ => none
+    | none => none
+  else none
+
+/-- What `intrOk` accepts, as propositions. -/
+theorem intrOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {g : FuncId}
+    {args : Array Operand} {effs : Array EffectArg} {seg : List HStmt}
+    (hok : intrOk P b r a v g args effs seg = some a') :
+    ∃ f op p q res tyArgs t t' x y, P.funcs[g]? = some f ∧
+      f.kind = .intrinsic (.numeric (.binary op)) #[p, q] res tyArgs ∧ args = #[x, y] ∧ effs = #[] ∧
+      wordTy? P p = some t ∧ wordTy? P q = some t' ∧ arithOk P b r a v op t x.value y.value seg = some a' := by
+  unfold intrOk at hok
+  split at hok
+  · next he =>
+    split at hok
+    · next f hf =>
+      split at hok
+      · next op ps res tyArgs x y hk ha =>
+        split at hok
+        · next p q hp =>
+          split at hok
+          · next t t' ht ht' =>
+            obtain ⟨ps⟩ := ps
+            obtain ⟨args⟩ := args
+            obtain ⟨effs⟩ := effs
+            simp only [List.toList_toArray] at hp ha
+            subst hp ha
+            cases effs with
+            | nil => exact ⟨f, op, p, q, res, tyArgs, t, t', x, y, hf, hk, rfl, rfl, ht, ht', hok⟩
+            | cons => simp at he
+          · cases hok
+        · cases hok
+      · cases hok
+    · cases hok
+  · cases hok
+
+theorem arithOk_nil {P : Program} {b : Body} {r : FnRec} {a : Abs} {v : ValueId} {op : BinOp} {ty : TypeId}
+    {x y : ValueId} : arithOk P b r a v op ty x y [] = none := rfl
+
+theorem intrOk_nil {P : Program} {b : Body} {r : FnRec} {a : Abs} {v : ValueId} {g : FuncId}
+    {args : Array Operand} {effs : Array EffectArg} : intrOk P b r a v g args effs [] = none := by
+  cases h : intrOk P b r a v g args effs [] with
+  | none => rfl
+  | some a' =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hok⟩ := intrOk_cases h
+    rw [arithOk_nil] at hok
+    cases hok
+
+/-- C4 on a numeric intrinsic: `Sim` of the instruction's run. -/
+theorem intr_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
+    {id v : Nat} {sp : String} {g : FuncId} {args : Array Operand} {effs : Array EffectArg} {i : HStmt}
+    {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : intrOk P b r a v g args effs [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.call sp g args effs)⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
+  obtain ⟨f, op, p, q, res, tyArgs, t, t', x, y, hf, hk, rfl, rfl, ht, ht', hok⟩ := intrOk_cases hok
+  obtain ⟨_, _, _, _, _, _, _, -, -, -, -, -, -, -, -, hv, -⟩ := arithOk_cases hok
+  refine arith_sim hok hinv (fun n m z hn hm hz => ?_) hrel hrun
+  have ha : (#[x, y].mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure #[.int n, .int m] := by
+    rw [Array.mapM_eq_mapM_toList]
+    simp only [List.mapM_cons, List.mapM_nil, Frame.value, hn, hm, pure_bind]
+    rfl
+  have hx : Fold.intrinsicP P (.numeric (.binary op)) #[p, q] res #[.int n, .int m] = some z := by
+    simp [Fold.intrinsicP, wordTy?_spec2 (n := n) (m := m) ht ht', hz]
+  exact Fold.stepTo_intrinsicP hat hf hk ha hx (hinv.envSize ▸ hv)
+
 /-! ## The dispatcher -/
 
-/-- The templates of one pure U instruction (C3, C7, the aggregate fold): the statement `st` against the U
+/-- The templates of one pure U instruction (C3, C4, C7, the aggregate fold): the statement `st` against the U
     instructions `seg` that carry it, from the checker's state `a`: the state after it. -/
 def opOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) : Option Abs :=
   match st.kind with
   | .define v (.binary (.comp c) x y) => cmpOk P b r a v c x y seg
+  | .define v (.binary op x y) =>
+    (b.values[x.value]?).bind fun info => arithOk P b r a v op info.ty x.value y.value seg
   | .define v (.aggregateMake _ fields) => aggOk P b r a v fields seg
+  | .define v (.call sp g args effs) =>
+    match intrOk P b r a v g args effs seg with
+    | some a' => some a'
+    | none => aggFoldOk P b r a v (.call sp g args effs) seg
   | .define v e => aggFoldOk P b r a v e seg
   | _ => none
 
 /-- `opOk` takes no statement that no U instruction carries. -/
 theorem opOk_nil {P : Program} {b : Body} {r : FnRec} {a : Abs} {st : Statement} : opOk P b r a st [] = none := by
   unfold opOk
-  split <;> rfl
+  split
+  all_goals first
+    | rfl
+    | (simp only [Option.bind_eq_none_iff, arithOk_nil, implies_true])
+    | (rw [intrOk_nil]; rfl)
 
 /-- A statement `opOk` accepts: `Sim` of its instruction's run, for any host. -/
 theorem op1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
@@ -464,11 +814,30 @@ theorem op1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     simp only at hk
     subst hk
     exact cmp_sound hok hinv hat hrel hrun
+  · next v op x y _ hk =>
+    simp only at hk
+    subst hk
+    simp only [Option.bind_eq_some_iff] at hok
+    obtain ⟨info, hinfo, hok⟩ := hok
+    have hxlt : x.value < b.values.size := (Array.getElem?_eq_some_iff.mp hinfo).1
+    obtain ⟨_, _, _, _, _, _, _, -, -, -, -, -, -, -, -, hv, -⟩ := arithOk_cases hok
+    refine arith_sim hok hinv (fun n m z hn hm hz => Fold.stepTo_exprP hat hinv.body
+      (fun _ _ h => Fold.valP_some h) ?_ (hinv.envSize ▸ hv)) hrel hrun
+    have hti : b.values[x.value] = info := (Array.getElem?_eq_some_iff.mp hinfo).2
+    simp [Fold.exprP, Array.getElem?_eq_getElem hxlt, Fold.valP, hn, hm, hti, hz]
   · next v ty fields hk =>
     simp only at hk
     subst hk
     exact agg_sound hok hinv hat hrel hrun
-  · next v e _ _ hk =>
+  · next v sp g args effs hk =>
+    simp only at hk
+    subst hk
+    split at hok
+    · next a₁ hi =>
+      cases hok
+      exact intr_sound hi hinv hat hrel hrun
+    · exact aggFold_sound hok hinv hat hrel hrun
+  · next v e _ _ _ hk =>
     simp only at hk
     subst hk
     exact aggFold_sound hok hinv hat hrel hrun
@@ -484,10 +853,27 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
     simp only [List.cons.injEq, and_true] at hi
     subst hi
     simp
+  · simp only [Option.bind_eq_some_iff] at hok
+    obtain ⟨_, _, hok⟩ := hok
+    obtain ⟨z, zt, bop, ox, oy, _, _, hi, -⟩ := arithOk_cases hok
+    simp only [List.cons.injEq, and_true] at hi
+    subst hi
+    simp
   · obtain ⟨z, ty, T, args, -, hi, -⟩ := aggOk_cases hok
     simp only [List.cons.injEq, and_true] at hi
     subst hi
     simp
+  · split at hok
+    · next a₁ hi =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hok'⟩ := intrOk_cases hi
+      obtain ⟨z, zt, bop, ox, oy, _, _, hi, -⟩ := arithOk_cases hok'
+      simp only [List.cons.injEq, and_true] at hi
+      subst hi
+      simp
+    · obtain ⟨z, ty, T, args, -, -, hi, -⟩ := aggFoldOk_cases hok
+      simp only [List.cons.injEq, and_true] at hi
+      subst hi
+      simp
   · obtain ⟨z, ty, T, args, -, -, hi, -⟩ := aggFoldOk_cases hok
     simp only [List.cons.injEq, and_true] at hi
     subst hi

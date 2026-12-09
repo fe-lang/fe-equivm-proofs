@@ -101,24 +101,6 @@ theorem jump_eq {ρ σ : Type} {fr : Frame} {t : Successor} {blkT : Block} (hf :
     Bool.false_eq_true, ite_false, Array.mapM_empty, hz, Array.foldlM_empty]
   exact applyFlags_eq (fr := { fr with block := t.block, stmt := 0, work := [] }) hf _
 
-/-- The type a builtin reads the word of, for a parameter of type `ty` passed an integer (`scalarArgs`): the target of
-    the capability `ty`, or `ty`; a scalar type. -/
-def wordTy? (P : Program) (ty : TypeId) : Option TypeId :=
-  ((P.types[ty]?).map fun info => match info.kind with
-    | .capability _ target => target
-    | _ => ty).filter (scalarTy? P)
-
-theorem wordTy?_spec {P : Program} {ty t : TypeId} {n : Int} (h : wordTy? P ty = some t) :
-    scalarTy? P t = true ∧ Fold.scalarArgsP P #[ty] #[.int n] = some (#[t], #[.int n]) := by
-  simp only [wordTy?, Option.filter_eq_some_iff, Option.map_eq_some_iff] at h
-  obtain ⟨⟨info, hi, rfl⟩, hs⟩ := h
-  refine ⟨hs, ?_⟩
-  have hz : (#[ty].zip #[Value.int n]) = #[(ty, .int n)] := by simp
-  simp only [Fold.scalarArgsP, hz]
-  rw [Array.mapM_eq_mapM_toList]
-  simp only [List.mapM_cons, List.mapM_nil, hi]
-  split <;> rename_i heq <;> simp_all
-
 section Steps
 
 variable (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv)
