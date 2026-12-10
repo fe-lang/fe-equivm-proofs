@@ -171,7 +171,7 @@ theorem checkFunc_spec {f f' : HFunc} (h : checkFunc f f' = true) :
     f'.name = f.name ∧ f'.params = f.params ∧
       List.Forall₂ (BlkSpec f.ids f'.ids f'.decls) f'.blocks f.blocks ∧ DeclUnique f' := by
   simp only [checkFunc, blocksOkM_eq, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨h1, h2⟩, -⟩, h4, h5⟩ := h
+  obtain ⟨⟨⟨⟨⟨h1, -⟩, h2⟩, -⟩, -⟩, h4, h5⟩ := h
   exact ⟨h1, h2, blocksOk_spec h4, declUnique_of (by simpa [declUniqueB] using h5)⟩
 
 /-! ## The simulation -/

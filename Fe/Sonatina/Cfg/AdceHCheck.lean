@@ -779,6 +779,44 @@ def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (sy
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   checkFuncS structs globals [] f f'
 
+/-- `checkFuncS` reusing a precomputed dominator tree `T` for `f` (`checkFuncSWithDom_eq`). -/
+def checkFuncSWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (T : Steps.DomTree) (f f' : HFunc) : Bool :=
+  if f'.name != f.name || f'.blocks.length != f.blocks.length ||
+      !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
+  else if decide (f' = f) then hPreWith f.skel T
+  else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
+    | none => false
+    | some (rmPhis, rmStmts) =>
+      if rmPhis.isEmpty && rmStmts.isEmpty then hPreWith f.skel T
+      else
+        let rmIds := rmPhis.map (·.dst) ++ rmStmts.flatMap fun s => s.dsts.map (·.1)
+        let rmSet := natSet rmIds
+        if !funcDisjoint f' rmSet then false
+        else
+          let declsM := Steps.NatMap.ofList f.decls
+          let hasCL := rmStmts.any fun s => match s.inst with | .constLoad _ _ => true | _ => false
+          let S := if hasCL then SccpLoad.refsOf structs f else []
+          rmPhis.all (rmPhiM structs declsM) &&
+            rmStmts.all (fun s => rmInstSM structs globals syms declsM s || constLoadOk structs globals S s) &&
+            hPreWith f.skel T
+
+/-- `checkFunc` reusing a precomputed dominator tree `T` for `f` (`checkFuncWithDom_eq`). -/
+def checkFuncWithDom (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T : Steps.DomTree) (f f' : HFunc) : Bool :=
+  checkFuncSWithDom structs globals [] T f f'
+
+theorem checkFuncSWithDom_eq {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {T : Steps.DomTree} {f f' : HFunc} (hT : T = f.dom) :
+    checkFuncSWithDom structs globals syms T f f' = checkFuncS structs globals syms f f' := by
+  subst hT
+  rfl
+
+theorem checkFuncWithDom_eq {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T : Steps.DomTree} {f f' : HFunc} (hT : T = f.dom) :
+    checkFuncWithDom structs globals T f f' = checkFunc structs globals f f' :=
+  checkFuncSWithDom_eq hT
+
 /-- Why `rmInstS` rejects the instruction: the class, and what it needs. -/
 def whyInst (s : HStmt) : String :=
   match s.inst with

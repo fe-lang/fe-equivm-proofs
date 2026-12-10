@@ -371,6 +371,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   · exact AdceH.checkFunc_sound h c I hc hg
   · simp only [DomScope.of, ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
     obtain ⟨⟨hP, hW⟩, hA⟩ := h
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
     exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg)
       (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
 

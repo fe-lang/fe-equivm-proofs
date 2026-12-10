@@ -130,7 +130,7 @@ def hopsAB (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
       let pm := AliasGen.phiMap f
       let LM := Steps.NatMap.ofList L
       L.all (fun p => AliasGen.atEnterBM bm pm Sc.defs Sc.dom LM p.1 p.2) &&
-        AdceH.checkFunc S.module.structs S.module.globals (ImmFold.mapFuncM L f) f₂ && hPreWith Sc.skel Sc.dom
+        AdceH.checkFuncWithDom S.module.structs S.module.globals Sc.dom (ImmFold.mapFuncM L f) f₂ && hPreWith Sc.skel Sc.dom
 
 /-- Same as `hopsAB`, reusing already-computed `f₁ = aliased L f` to avoid mapping `f` twice. -/
 private def hopsABWith (S : HSection) (f f₁ f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
@@ -143,7 +143,7 @@ private def hopsABWith (S : HSection) (f f₁ f₂ : HFunc) (L : List (Nat × Op
       let pm := AliasGen.phiMap f
       let LM := Steps.NatMap.ofList L
       L.all (fun p => AliasGen.atEnterBM bm pm Sc.defs Sc.dom LM p.1 p.2) &&
-        AdceH.checkFunc S.module.structs S.module.globals f₁ f₂ && hPreWith Sc.skel Sc.dom
+        AdceH.checkFuncWithDom S.module.structs S.module.globals Sc.dom f₁ f₂ && hPreWith Sc.skel Sc.dom
 
 private theorem hopsABWith_eq (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) :
     hopsABWith S f (aliased L f) f₂ L = hopsAB S f f₂ L := by
@@ -175,6 +175,7 @@ theorem hopsAB_sound {S : HSection} {f f₂ : HFunc} {L : List (Nat × Operand)}
     simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, ImmFold.mapFuncM_eq,
       Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨hL, hA⟩, hP⟩ := h
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
       (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFunc_sound hA S.ctx I rfl rfl)
       (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_BM hP (hL (v, o) (Steps.mem_of_lookup hl)))

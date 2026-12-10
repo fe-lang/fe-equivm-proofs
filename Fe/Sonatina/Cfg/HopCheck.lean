@@ -529,7 +529,11 @@ private def mFilterMap (f : Nat → List Operand → Option (List Operand)) (bit
 private def mMeetEmpty (bit base : Nat) : MCorr → MCorr
   | .empty => .empty
   | .node h z o =>
-    let h' := h.bind fun l => if opIn (.var base) l then none else some []
+    let h' := match h with
+      | none => none
+      | some [] => some []
+      | some [.var v] => if v == base then none else some []
+      | some l => if opIn (.var base) l then none else some []
     mkNode h' (mMeetEmpty (bit * 2) base z) (mMeetEmpty (bit * 2) (base + bit) o)
 
 /-- Direct O(|a| + |b|) intersection of two canonical `MCorr` maps. -/
@@ -539,9 +543,14 @@ private def mMeetAux (bit base : Nat) : MCorr → MCorr → MCorr
   | .node ha za oa, .node hb zb ob =>
     let h' := match ha, hb with
       | none, none => none
+      | some [], _ | _, some [] => some []
+      | some [a], some [b] =>
+        if a == b then (if decide (a = .var base) then none else some [a]) else some []
       | some la, some lb =>
         let lc := la.filter fun y => opIn y lb
         if decide (lc = [.var base]) then none else some lc
+      | some [.var v], none | none, some [.var v] =>
+        if v == base then none else some []
       | some la, none => if opIn (.var base) la then none else some []
       | none, some lb => if opIn (.var base) lb then none else some []
     mkNode h' (mMeetAux (bit * 2) base za zb) (mMeetAux (bit * 2) (base + bit) oa ob)
@@ -549,35 +558,56 @@ private def mMeetAux (bit base : Nat) : MCorr → MCorr → MCorr
 /-- Direct `MCorr` intersection without list round-tripping or canonicalization. -/
 private def mMeet (a b : MCorr) : MCorr := mMeetAux 1 0 a b
 
-/-- Apply `Img.same (inSet seen)` directly to a canonical `MCorr`. -/
-private def mSame (seen : NatMap Unit) (m : MCorr) : MCorr :=
-  match seen with
-  | .empty => m
-  | _ =>
-    mFilterMap (fun k l =>
-      if inSet seen k then none
-      else
-        let l' := keepBy (inSet seen) l
-        if decide (l' = [.var k]) then none else some l') 1 0 m
+/-- Filter an image list `l` removing variables matching `drop`, with fast paths for `[]` and `[x]`. -/
+private def keepByFast (drop : Nat → Bool) (k : Nat) : List Operand → Option (List Operand)
+  | [] => some []
+  | [.var v] => if drop v then some [] else if v == k then none else some [.var v]
+  | [.imm b n] => some [.imm b n]
+  | l =>
+    let l' := keepBy drop l
+    if decide (l' = [.var k]) then none else some l'
 
-/-- Apply `Img.drop (inSet ps)` directly to a canonical `MCorr`. -/
-private def mDrop (X : Ctx) (ps : NatMap Unit) (pds : List Nat) (m : MCorr) : MCorr :=
-  if pds.isEmpty then m
+/-- Fused `mDrop X ps pds (mSame seen m)` in a single O(|m|) traversal of `m`. -/
+private def mSameDrop (X : Ctx) (seen : NatMap Unit) (ps : NatMap Unit) (pds : List Nat) (m : MCorr) : MCorr :=
+  let hasSeen := match seen with | .empty => false | _ => true
+  let hasPool := !pds.isEmpty
+  if !hasSeen && !hasPool then m
   else
-    let m1 := mFilterMap (fun k l =>
-      let l' := keepBy (inSet ps) l
-      if decide (l' = [.var k]) then none else some l') 1 0 m
-    pds.foldl (fun acc p => if X.isId p && (m.find? p).isNone then acc.insert p [] else acc) m1
+    let m1 :=
+      if hasSeen && hasPool then
+        mFilterMap (fun k l =>
+          if inSet seen k then none
+          else keepByFast (fun v => inSet seen v || inSet ps v) k l) 1 0 m
+      else if hasSeen then
+        mFilterMap (fun k l =>
+          if inSet seen k then none
+          else keepByFast (inSet seen) k l) 1 0 m
+      else
+        mFilterMap (fun k l => keepByFast (inSet ps) k l) 1 0 m
+    if !hasPool then m1
+    else pds.foldl (fun acc p => if X.isId p && (m1.find? p).isNone then acc.insert p [] else acc) m1
 
-/-- Apply `Img.enter ins outs` directly to a canonical `MCorr` (O(1) no-op when both are empty). -/
+/-- Apply `Img.enter ins outs` directly to a canonical `MCorr` (O(1) no-op when both are empty),
+    indexing `outs` by incoming variable so `enterL` is O(|base|) instead of O(|base| × |outs|). -/
 private def mEnter (X : Ctx) (ins outs : List (Nat × Operand)) (m : MCorr) : MCorr :=
   if ins.isEmpty && outs.isEmpty then m
   else
     let outSet := setOf (outs.map (·.1))
     let inSet' := setOf (ins.map (·.1))
+    let (outsByVar, outsByImm) := outs.foldr (fun (d, o) (vm, im) =>
+      match o with
+      | .var v => (vm.insert v (d :: (vm.find? v).getD []), im)
+      | .imm .. => (vm, (d, o) :: im)) ((.empty : NatMap (List Nat)), ([] : List (Nat × Operand)))
     let enterL (base : List Operand) : List Operand :=
       if outs.isEmpty then base
-      else keepBy (inSet outSet) base ++ (outs.filter fun p => opIn p.2 base).map fun p => .var p.1
+      else
+        let kept := keepBy (inSet outSet) base
+        let fromVars := base.flatMap fun o => match o with
+          | .var v => ((outsByVar.find? v).getD []).map Operand.var
+          | .imm .. => []
+        let fromImms := if outsByImm.isEmpty then [] else
+          (outsByImm.filter fun p => opIn p.2 base).map fun p => .var p.1
+        kept ++ fromVars ++ fromImms
     let m1 := if outs.isEmpty then m else mFilterMap (fun k l =>
       if inSet inSet' k then none
       else
@@ -591,13 +621,14 @@ private def mEnter (X : Ctx) (ins outs : List (Nat × Operand)) (m : MCorr) : MC
     let im0 := Img.ofMap m
     ins.foldr (fun (k, o) acc => mSet X acc k (enterL (im0.op o))) m2
 
-/-- Inference-only entry storing `beta` and a canonical `MCorr`. -/
+/-- Inference-only entry storing `beta`, a canonical `MCorr`, and its cached entry count `sz`. -/
 private structure MEntry where
   beta : Nat
   corr : MCorr
+  sz : Nat
 
 /-- Structural equality of `MEntry`. -/
-private def MEntry.beq (a b : MEntry) : Bool := a.beta == b.beta && mBeq a.corr b.corr
+private def MEntry.beq (a b : MEntry) : Bool := a.beta == b.beta && a.sz == b.sz && mBeq a.corr b.corr
 
 /-- Inference-only edge carrying a canonical `MCorr` instead of a closure-based `View`. -/
 private structure MEdge where
@@ -685,8 +716,8 @@ private def runBlockM (X : Ctx) (kb : BlockKb) (W : NatMap MEntry) (b' : HBlock)
     | .error e => .error e
     | .ok seen =>
       let pds := poolDsts pool
-      let ps := setOf pds
-      let m₂ := mDrop X ps pds (mSame seen m₀)
+      let ps := if pds.isEmpty then .empty else setOf pds
+      let m₂ := mSameDrop X seen ps pds m₀
       match (if same then .ok m₂ else hopBodyM X pool m₂ blk.body) with
       | .error e => .error e
       | .ok m₃ =>
@@ -706,55 +737,100 @@ private def edgeCorrM (X : Ctx) (src : Nat) (e : MEdge) : MCorr :=
 /-- Inference state using `MEntry` and `MEdge` (canonical `MCorr` maps throughout). -/
 private abbrev MState := NatMap MEntry × NatMap (List MEdge)
 
-/-- Total non-identity correspondence entries across all live blocks of `f'`. -/
-private def MState.size (f' : HFunc) (S : MState) : Nat :=
-  f'.blocks.foldl (fun n b => n + ((S.1.find? b.id).map (fun e => mSize e.corr)).getD 0) 0
-
-/-- One dirty-filtered RPO round over canonical `MCorr` maps reusing `kbF`. -/
-private def roundDirtyM (X : Ctx) (kbF : Nat → BlockKb) (order : List Nat) (preds : NatMap (List Nat))
-    (entry : Nat) (dirty : NatMap Unit) (S : MState) : MState × NatMap Unit × Bool :=
-  order.foldl (fun (acc : MState × NatMap Unit × Bool) bid =>
-    let ((st, out), nextDirty, changed) := acc
-    if (dirty.find? bid).isNone && (nextDirty.find? bid).isNone then acc
-    else match X.B'.find? bid with
-      | none => acc
-      | some blk' =>
-        let ins : List (Nat × MEdge) := ((preds.find? bid).getD []).flatMap fun p =>
-          (((out.find? p).getD []).filter (·.dst == bid)).map (p, ·)
-        let ent? : Option MEntry :=
-          if bid == entry then some ⟨entry, .empty⟩
-          else match ins with
-            | [] => none
-            | (src, e) :: rest =>
-              some ⟨e.beta, rest.foldl (fun (acc : MCorr) (p : Nat × MEdge) =>
-                mMeet acc (edgeCorrM X p.1 p.2)) (edgeCorrM X src e)⟩
-        match ent? with
-        | none => acc
-        | some ent =>
-          let prev := st.find? bid
-          let entChanged := match prev with
-            | some pe => !MEntry.beq pe ent
-            | none => true
-          if !entChanged && (dirty.find? bid).isNone then acc
-          else
-            let es := match runBlockM X (kbF bid) st blk' ent.beta ent.corr with
-              | .ok es => es
-              | .error _ => []
-            let nd := if entChanged then
-              let nd1 := blk'.term.succs.foldl (fun m s => m.insert s ()) nextDirty
-              let nd2 := es.foldl (fun m e => m.insert e.dst ()) nd1
-              if prev.isNone then ((preds.find? bid).getD []).foldl (fun m p => m.insert p ()) nd2 else nd2
-            else nextDirty
-            ((st.insert bid ent, out.insert bid es), nd, changed || entChanged)) (S, .empty, false)
-
-/-- The images the state lists, over the blocks of `f'`: the work of a round. -/
-def IState.size (f' : HFunc) (S : IState) : Nat :=
-  f'.blocks.foldl (fun n b => n + ((S.1.find? b.id).map (·.corr.length)).getD 0) 0
-
 /-- The bounds of the inference: at most `inferRounds` rounds, and at most `inferWork` images listed, summed over the rounds
     (each round's cost grows with them).  The corpus' largest converging step needs 12 rounds and ... images (`scripts/HopCount.lean`). -/
 def inferRounds : Nat := 64
 def inferWork : Nat := 2000000
+
+/-- Total non-identity correspondence entries across all live blocks of `f'`. -/
+private def MState.size (f' : HFunc) (S : MState) : Nat :=
+  f'.blocks.foldl (fun n b => n + ((S.1.find? b.id).map (·.sz)).getD 0) 0
+
+/-- One dirty-filtered RPO round over canonical `MCorr` maps reusing `kbF`, separating forward
+    successors (`curDirty`) from back-edge successors (`nextDirty`) via `seen`.  When `allOld`
+    holds (no cloned blocks in `f'`, so `betaOfM` does not depend on `st`), a failing live block
+    cannot recover under monotone intersection and aborts immediately with `.error (some st', msg)`.
+    Also tracks `finSize` (finalized entries in this round) to abort immediately once
+    `changed && hasNext && work + finSize > inferWork`. -/
+private def roundDirtyM (X : Ctx) (kbF : Nat → BlockKb) (allOld : Bool) (order : List Nat)
+    (preds : NatMap (List Nat)) (entry : Nat) (work : Nat) (dirty : NatMap Unit) (S : MState) :
+    Except (Option (NatMap MEntry) × String) (MState × NatMap Unit × Bool × Bool × Nat) :=
+  let rec go : List Nat → MState → NatMap Unit → NatMap Unit → NatMap Unit → Bool → Bool → Nat →
+      Except (Option (NatMap MEntry) × String) (MState × NatMap Unit × Bool × Bool × Nat)
+    | [], S, _, nd, _, ch, hn, finSize => .ok (S, nd, ch, hn, finSize)
+    | bid :: rest, (st, out), curDirty, nextDirty, seen, changed, hasNext, finSize =>
+      let seen' := seen.insert bid ()
+      if (curDirty.find? bid).isNone then
+        let finSize' := finSize + ((st.find? bid).map (·.sz)).getD 0
+        if changed && hasNext && work + finSize' > inferWork then
+          .error (none, s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed")
+        else
+          go rest (st, out) curDirty nextDirty seen' changed hasNext finSize'
+      else match X.B'.find? bid with
+        | none => go rest (st, out) curDirty nextDirty seen' changed hasNext finSize
+        | some blk' =>
+          let ins : List (Nat × MEdge) := ((preds.find? bid).getD []).flatMap fun p =>
+            (((out.find? p).getD []).filter (·.dst == bid)).map (p, ·)
+          let ent? : Option MEntry :=
+            if bid == entry then some ⟨entry, .empty, 0⟩
+            else match ins with
+              | [] => none
+              | (src, e) :: r =>
+                let c := r.foldl (fun (acc : MCorr) (p : Nat × MEdge) =>
+                  mMeet acc (edgeCorrM X p.1 p.2)) (edgeCorrM X src e)
+                some ⟨e.beta, c, mSize c⟩
+          match ent? with
+          | none => go rest (st, out) curDirty nextDirty seen' changed hasNext finSize
+          | some ent =>
+            let prev := st.find? bid
+            let entChanged := match prev with
+              | some pe => !MEntry.beq pe ent
+              | none => true
+            let finSize' := finSize + ent.sz
+            if !entChanged && (dirty.find? bid).isNone then
+              if changed && hasNext && work + finSize' > inferWork then
+                .error (none, s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed")
+              else
+                go rest (st, out) curDirty nextDirty seen' changed hasNext finSize'
+            else
+              let ch' := changed || entChanged
+              match runBlockM X (kbF bid) st blk' ent.beta ent.corr with
+              | .error e =>
+                if allOld then .error (some (st.insert bid ent), s!"block{bid} (for block{ent.beta}): {e}")
+                else
+                  let addDirty (cd nd : NatMap Unit) (hn : Bool) (s : Nat) :=
+                    if (seen'.find? s).isSome then (cd, nd.insert s (), true)
+                    else (cd.insert s (), nd, hn)
+                  let (cd, nd, hn) := if entChanged then
+                    let (cd1, nd1, hn1) := blk'.term.succs.foldl (fun (cd, nd, hn) s => addDirty cd nd hn s) (curDirty, nextDirty, hasNext)
+                    if prev.isNone && ent.beta != bid then
+                      ((preds.find? bid).getD []).foldl (fun (cd, nd, hn) p => addDirty cd nd hn p) (cd1, nd1, hn1)
+                    else (cd1, nd1, hn1)
+                  else (curDirty, nextDirty, hasNext)
+                  if ch' && hn && work + finSize' > inferWork then
+                    .error (none, s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed")
+                  else
+                    go rest (st.insert bid ent, out.insert bid []) cd nd seen' ch' hn finSize'
+              | .ok es =>
+                let addDirty (cd nd : NatMap Unit) (hn : Bool) (s : Nat) :=
+                  if (seen'.find? s).isSome then (cd, nd.insert s (), true)
+                  else (cd.insert s (), nd, hn)
+                let (cd, nd, hn) := if entChanged then
+                  let (cd1, nd1, hn1) := blk'.term.succs.foldl (fun (cd, nd, hn) s => addDirty cd nd hn s) (curDirty, nextDirty, hasNext)
+                  let (cd2, nd2, hn2) := es.foldl (fun (cd, nd, hn) e => addDirty cd nd hn e.dst) (cd1, nd1, hn1)
+                  if prev.isNone && ent.beta != bid then
+                    ((preds.find? bid).getD []).foldl (fun (cd, nd, hn) p => addDirty cd nd hn p) (cd2, nd2, hn2)
+                  else (cd2, nd2, hn2)
+                else (curDirty, nextDirty, hasNext)
+                if ch' && hn && work + finSize' > inferWork then
+                  .error (none, s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed")
+                else
+                  go rest (st.insert bid ent, out.insert bid es) cd nd seen' ch' hn finSize'
+  go order S dirty .empty .empty false false 0
+
+/-- The images the state lists, over the blocks of `f'`: the work of a round. -/
+def IState.size (f' : HFunc) (S : IState) : Nat :=
+  f'.blocks.foldl (fun n b => n + ((S.1.find? b.id).map (·.corr.length)).getD 0) 0
 
 /-- Rounds until no entry changes: the state and the rounds and work it took, or `none` if it did not converge within the
     bounds. -/
@@ -769,27 +845,41 @@ def iterate (X : Ctx) (kb : KB) (f' : HFunc) (preds : NatMap (List Nat)) (entry 
     else iterate X kb f' preds entry n (r + 1) w S'
 
 /-- Dirty-filtered RPO iteration over canonical `MCorr` maps reusing `kbF`. -/
-private def iterateDirtyM (X : Ctx) (kbF : Nat → BlockKb) (f' : HFunc) (order : List Nat)
+private def iterateDirtyM (X : Ctx) (kbF : Nat → BlockKb) (allOld : Bool) (f' : HFunc) (order : List Nat)
     (preds : NatMap (List Nat)) (entry : Nat) :
-    Nat → Nat → Nat → NatMap Unit → MState → Option (MState × Nat × Nat)
-  | 0, _, _, _, _ => none
+    Nat → Nat → Nat → NatMap Unit → MState → Except (Option (NatMap MEntry) × String) (MState × Nat × Nat)
+  | 0, _, _, _, _ => .error (none, s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed")
   | n + 1, r, work, dirty, S =>
-    let (S', nextDirty, changed) := roundDirtyM X kbF order preds entry dirty S
-    let w := work + S'.size f'
-    if !changed then some (S', r + 1, w)
-    else if w > inferWork then none
-    else iterateDirtyM X kbF f' order preds entry n (r + 1) w nextDirty S'
+    match roundDirtyM X kbF allOld order preds entry work dirty S with
+    | .error err => .error err
+    | .ok (S', nextDirty, changed, hasNext, finSize) =>
+      let w := work + finSize
+      if !changed || !hasNext then .ok (S', r + 1, w)
+      else if w > inferWork then .error (none, s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed")
+      else iterateDirtyM X kbF allOld f' order preds entry n (r + 1) w nextDirty S'
+
+/-- Convert an inference state map to a `Witness` in the order of `f'.blocks`. -/
+private def stateToWitness (f' : HFunc) (st : NatMap MEntry) : Witness :=
+  f'.blocks.filterMap fun b => (st.find? b.id).map fun ent => (b.id, ⟨ent.beta, mapEntries ent.corr⟩)
+
+/-- Witness inference reusing precomputed `kbF : Nat → BlockKb` and canonical `MCorr` maps, returning
+    the witness and stats or an optional partial witness and refusal reason. -/
+private def inferReasonWith (kbF : Nat → BlockKb) (f f' : HFunc) :
+    Except (Option Witness × String) (Witness × Nat × Nat) :=
+  match f'.blocks.head? with
+  | none => .ok ([], 0, 0)
+  | some e' =>
+    let X := Ctx.of f f'
+    let allOld := f'.blocks.all fun b => (X.B.find? b.id).isSome
+    let order := rpoOrder f' X.B'
+    let dirty0 := NatMap.empty.insert e'.id ()
+    match iterateDirtyM X kbF allOld f' order (predsOf f') e'.id inferRounds 0 0 dirty0 (.empty, .empty) with
+    | .ok ((st, _), r, w) => .ok (stateToWitness f' st, r, w)
+    | .error (st?, e) => .error (st?.map (stateToWitness f'), e)
 
 /-- Witness inference reusing precomputed `kbF : Nat → BlockKb` and canonical `MCorr` maps. -/
 def inferStatsWith (kbF : Nat → BlockKb) (f f' : HFunc) : Option (Witness × Nat × Nat) :=
-  match f'.blocks.head? with
-  | none => some ([], 0, 0)
-  | some e' =>
-    let X := Ctx.of f f'
-    let order := rpoOrder f' X.B'
-    let dirty0 := NatMap.empty.insert e'.id ()
-    (iterateDirtyM X kbF f' order (predsOf f') e'.id inferRounds 0 0 dirty0 (.empty, .empty)).map fun ((st, _), r, w) =>
-      (f'.blocks.filterMap fun b => (st.find? b.id).map fun ent => (b.id, ⟨ent.beta, mapEntries ent.corr⟩), r, w)
+  (inferReasonWith kbF f f').toOption
 
 /-- The witness, with the rounds and work it took: from the entry, rounds until no entry changes, the blocks reached in the order
     of `f'`; `none` if it does not converge within the bounds. -/
@@ -843,9 +933,18 @@ def whyPair (kb : KB) (f f' : HFunc) (W : Witness) : Option String := whyPairWit
 
 /-- Same as `whyFunc`, reusing precomputed `kbF : Nat → BlockKb`. -/
 def whyFuncWith (kbF : Nat → BlockKb) (f f' : HFunc) : Option String :=
-  match (inferStatsWith kbF f f').map (·.1) with
-  | some W => whyPairWith kbF f f' W
-  | none => some s!"the inference did not converge within {inferRounds} rounds and {inferWork} images listed"
+  match inferReasonWith kbF f f' with
+  | .ok (W, _, _) => whyPairWith kbF f f' W
+  | .error (some W, e) =>
+    let X := Ctx.of f f'
+    let Wm := NatMap.ofList W
+    let strictErr := W.findSome? fun (b', ent) => match X.B'.find? b' with
+      | none => none
+      | some blk' => match runBlock X (kbF b') true Wm blk' ent.beta ent.corr with
+        | .error r => some s!"block{b'} (for block{ent.beta}): {r}"
+        | .ok _ => none
+    some (strictErr.getD e)
+  | .error (none, e) => some e
 
 /-- Why `checkFunc` refuses. -/
 def whyFunc (kb : KB) (f f' : HFunc) : Option String := whyFuncWith (kb f') f f'

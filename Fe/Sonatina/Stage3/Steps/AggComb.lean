@@ -393,7 +393,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f�
   let LM := Steps.NatMap.ofList L
   S.all (AggSplit.splitOkM bm Sc₃.defs Sc₃.dom MM LM) && AggSplit.coveredOkM g₃ bm Sc₃.defs Sc₃.dom S &&
     entriesOkM dm Sc₃.defs Sc₃.dom DcM MM XM EMM LM S L &&
-    AdceH.checkFunc structs globals (ImmFold.mapFuncM L g₃) f₂
+    AdceH.checkFuncWithDom structs globals Sc₃.dom (ImmFold.mapFuncM L g₃) f₂
 
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=
   let S := seedsOf f₁ f₂
@@ -1490,6 +1490,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     rwa [AggEnum.dropsOkM_eq] at h1
   simp only [Bool.and_eq_true, ImmFold.mapFuncM_eq] at h
   obtain ⟨⟨⟨hSm, hCm⟩, hEm⟩, hA⟩ := h
+  rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
   have hS : (AggSplit.planOf f₁ f₂).seeds.all
       (AggSplit.splitOk g₃ (Steps.defsOf g₃.skel) g₃.dom (makesOf g₃) (aliases g₃ f₂ (AggSplit.planOf f₁ f₂).seeds)) = true := by
     refine List.all_eq_true.mpr fun sd hsd => ?_
@@ -1527,7 +1528,7 @@ open Fe.Sonatina.Stage3.Place.MemLeg
 /-- A pair is accepted by class A alone (`AggAlias`), with phi splits (`AggSplit`), or with η and constant projections as well
     (`AggComb`). -/
 def checkBoth (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
-  AggAlias.checkFunc structs globals f₁ f₂ || checkFunc structs globals f₁ f₂ || AggComb.checkFunc structs globals f₁ f₂
+  AggAlias.checkFunc structs globals f₁ f₂ || AggComb.checkFunc structs globals f₁ f₂ || checkFunc structs globals f₁ f₂
 
 theorem checkBoth_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f₂ : HFunc}
     (h : checkBoth structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
@@ -1536,8 +1537,8 @@ theorem checkBoth_sound {structs : List (String × List Ty)} {globals : List HGl
   simp only [checkBoth, Bool.or_eq_true] at h
   rcases h with (h | h) | h
   · exact AggAlias.checkFunc_sound h c I hc hg
-  · exact checkFunc_sound h c I hc hg
   · exact AggComb.checkFunc_sound h c I hc hg
+  · exact checkFunc_sound h c I hc hg
 
 /-- Why a pair is refused: `AggAlias`'s reason when no phi is split, the split check's otherwise; an aggregate phi that is lost with
     no make rebuilt over its fields is said so (the output read is the object after the next pass when that is unread, and the text of

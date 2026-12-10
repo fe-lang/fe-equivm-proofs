@@ -89,4 +89,11 @@ theorem mapFuncM_eq (L : List (Nat × Operand)) (f : HFunc) : mapFuncM L f = map
     | nil => rfl
     | cons q qs => simp only [mapFuncM, mapBlockM_eq, mapFunc]
 
+/-- `mapFunc` preserves the dominator tree of `f`. -/
+theorem dom_mapFunc (L : List (Nat × Operand)) (f : HFunc) : (mapFunc L f).dom = f.dom := by
+  apply HFunc.dom_eq_of_blocks
+  simp only [mapFunc, List.map_map, Function.comp_def]
+  congr 1; funext b
+  simp [mapBlock, HTerm.skel_succs_mapOps]
+
 end Fe.Sonatina.Stage3.Place.ImmFold

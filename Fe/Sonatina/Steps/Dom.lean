@@ -116,18 +116,19 @@ def DomTree.eulerOk (T : DomTree) : Bool :=
 def DomTree.eulerCheck (T : DomTree) : Bool :=
   T.euler.isEmpty || T.eulerOk
 
-/-- Compute the tree: the iterative algorithm, `idom` of the entry removed at the end. -/
-def domTree (f : Func) : DomTree :=
-  let S := succMapOnce f
-  let n := f.blocks.length
-  match f.blocks.head? with
+/-- Compute the dominator tree from a CFG represented as `(blockId, succs)` pairs: the iterative
+    Cooper-Harvey-Kennedy algorithm, `idom` of the entry removed at the end. -/
+def domTreeCfg (bs : List (Nat × List Nat)) : DomTree :=
+  let S : NatMap (List Nat) := .ofList (bs.map fun (id, ss) => (id, ss.eraseDups))
+  let n := bs.length
+  match bs.head? with
   | none => ⟨.empty, .empty, n, .empty, .empty, .empty, .empty, [], 0⟩
-  | some e =>
-    let post := (postAux S (4 * n * (n + 1) + 4) [(e.id, false)] .empty []).reverse
+  | some (eid, _) =>
+    let post := (postAux S (4 * n * (n + 1) + 4) [(eid, false)] .empty []).reverse
     -- postorder numbers, and the predecessors of each block
     let num : NatMap Nat := .ofList (post.zipIdx.map fun (b, i) => (b, i))
-    let preds : NatMap (List Nat) := f.blocks.foldl (fun m b =>
-      b.term.succs.eraseDups.foldl (fun m s => m.insert s (b.id :: (m.find? s).getD [])) m) .empty
+    let preds : NatMap (List Nat) := bs.foldl (fun m (id, ss) =>
+      ss.eraseDups.foldl (fun m s => m.insert s (id :: (m.find? s).getD [])) m) .empty
     let rpo := post.reverse
     let numOf := fun b => (num.find? b).getD 0
     let rec inter (idom : NatMap Nat) : Nat → Nat → Nat → Nat
@@ -138,7 +139,7 @@ def domTree (f : Func) : DomTree :=
         else inter idom fuel a ((idom.find? b).getD b)
     -- One round over reverse postorder; whether it changed anything.
     let round (idom : NatMap Nat) : NatMap Nat × Bool := rpo.foldl (fun (idom, ch) b =>
-      if b = e.id then (idom, ch) else
+      if b = eid then (idom, ch) else
       match ((preds.find? b).getD []).filter (fun p => (idom.find? p).isSome) with
       | [] => (idom, ch)
       | p :: ps =>
@@ -149,11 +150,11 @@ def domTree (f : Func) : DomTree :=
       | k + 1, idom => match round idom with
         | (idom, true) => iter k idom
         | (idom, false) => idom
-    let idom := iter (n + 2) (NatMap.empty.insert e.id e.id)
+    let idom := iter (n + 2) (NatMap.empty.insert eid eid)
     -- the entry has no immediate dominator
-    let idom := rpo.foldl (fun m b => if b = e.id then m else
+    let idom := rpo.foldl (fun m b => if b = eid then m else
       match idom.find? b with | some d => m.insert b d | none => m) .empty
-    let reach := reachAux S (4 * n * (n + 1) + 4) [e.id] .empty
+    let reach := reachAux S (4 * n * (n + 1) + 4) [eid] .empty
     if n < 128 then
       ⟨idom, reach, n, num, .empty, .empty, .empty, [], 0⟩
     else
@@ -172,8 +173,18 @@ def domTree (f : Func) : DomTree :=
           let cs := ((children.find? b).getD []).map (·, false)
           eulerAux fuel (cs ++ (b, true) :: st) (t + 1) (tin.insert b t) tout (atT.insert t (b, true))
             ((b, true) :: rev)
-      let (elen, tin, tout, atT, euler) := eulerAux (2 * n + 4) [(e.id, false)] 0 .empty .empty .empty []
+      let (elen, tin, tout, atT, euler) := eulerAux (2 * n + 4) [(eid, false)] 0 .empty .empty .empty []
       ⟨idom, reach, n, num, tin, tout, atT, euler, elen⟩
+
+/-- Compute the tree: the iterative algorithm, `idom` of the entry removed at the end. -/
+def domTree (f : Func) : DomTree :=
+  domTreeCfg (f.blocks.map fun b => (b.id, b.term.succs))
+
+/-- Functions with identical block-id and successor lists produce the exact same dominator tree. -/
+theorem domTree_eq_of_cfg {f g : Func}
+    (h : f.blocks.map (fun b => (b.id, b.term.succs)) = g.blocks.map (fun b => (b.id, b.term.succs))) :
+    domTree f = domTree g := by
+  simp only [domTree, h]
 
 /-- The validation of a tree for `f`: checks reachability closure, Euler-tour trace (when present),
     edge dominance (using `ancE`), and acyclicity via strictly increasing postorder numbers

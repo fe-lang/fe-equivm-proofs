@@ -336,7 +336,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
       (same1 || (AddFresh.addOkB f P.f₁ && hPreWith S₁.skel S₁.dom)) &&
       (L.isEmpty || (hintOkM structs P.f₁ dm₁ S₁.defs S₁.dom P.R &&
         LoadStore.locatedBM dm₁ S₁.defs S₁.dom L &&
-        Cfg.AdceH.checkFunc structs globals (mapFuncM L P.f₁) f₂)) &&
+        Cfg.AdceH.checkFuncWithDom structs globals S₁.dom (mapFuncM L P.f₁) f₂)) &&
       (folds.isEmpty || AggAlias.checkFunc structs globals f₂ f₃) &&
       (D.isEmpty || deadOk structs D f₃ f₄)
 
@@ -391,7 +391,8 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
           (stage2 structs f f') = true := by
       rcases hFwd with hem | ⟨⟨h1, h2⟩, h3⟩
       · exact Or.inl hem
-      · exact Or.inr ⟨h1, h2, h3⟩
+      · rw [Cfg.AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at h3
+        exact Or.inr ⟨h1, h2, h3⟩
     exact ⟨hA, hP1, hFwd', hFold, hDead, rfl⟩
 
 /-- Hops 1 to 4: the output refines the input at the relation that carries pointer validity. -/

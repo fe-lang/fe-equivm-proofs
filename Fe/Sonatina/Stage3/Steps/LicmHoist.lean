@@ -323,6 +323,11 @@ def hoistAdd (g : HFunc) (ms : List Move) : HFunc :=
   { g with blocks := g.blocks.map fun b =>
       { b with body := b.body ++ (ms.filter (·.p == b.id)).filterMap (copyOfM dm L) } }
 
+/-- `hoistAdd` preserves the dominator tree of `g`. -/
+theorem dom_hoistAdd (g : HFunc) (ms : List Move) : (hoistAdd g ms).dom = g.dom := by
+  apply HFunc.dom_eq_of_blocks
+  simp only [hoistAdd, List.map_map, Function.comp_def]
+
 /-! ## The check -/
 
 /-- The entry `w ↦ var v` of the aliases `L` is well formed in `g` for the instructions `cls` accepts: a statement `sw` defines `w`
@@ -334,7 +339,7 @@ def entryOkBy (cls : HInst → Bool) (dm : Steps.NatMap (Nat × Nat × HStmt)) (
   | some (bw, kw, sw), some (_, _, sv) =>
     match sw.dsts with
     | [(w', ty)] =>
-      w' == w && cls sw.inst && useOk D T bw kw (.var v) &&
+      w' == w && cls sw.inst && Steps.useOkE D T bw kw (.var v) &&
         decide (sv.dsts = [(v, ty)]) && decide (sv.inst = sw.inst.mapOps (aliasOp L)) && cls sv.inst
     | _ => false
   | _, _ => false
@@ -346,7 +351,7 @@ def entryOkByM (cls : HInst → Bool) (dm : Steps.NatMap (Nat × Nat × HStmt)) 
   | some (bw, kw, sw), some (_, _, sv) =>
     match sw.dsts with
     | [(w', ty)] =>
-      w' == w && cls sw.inst && useOk D T bw kw (.var v) &&
+      w' == w && cls sw.inst && Steps.useOkE D T bw kw (.var v) &&
         decide (sv.dsts = [(v, ty)]) && decide (sv.inst = sw.inst.mapOps (ImmFold.aliasOpM LM)) && cls sv.inst
     | _ => false
   | _, _ => false
@@ -393,6 +398,20 @@ def aliasesOk (g : HFunc) (L : List (Nat × Operand)) : Bool :=
     | .var v => entryOkM dm S.defs S.dom tys LM p.1 v || entryOkWM dm S.defs S.dom LM p.1 v
     | .imm .. => false
 
+/-- `aliasesOk` reusing a precomputed dominator tree `T` for `g` (`aliasesOkWithDom_eq`). -/
+def aliasesOkWithDom (T : Steps.DomTree) (g : HFunc) (L : List (Nat × Operand)) : Bool :=
+  let S := DomScope.ofWithDom g T
+  let dm := g.defMap
+  let tys := g.tyMap
+  let LM : Steps.NatMap Operand := .ofList L
+  hPreWith S.skel S.dom && L.all fun p => match p.2 with
+    | .var v => entryOkM dm S.defs S.dom tys LM p.1 v || entryOkWM dm S.defs S.dom LM p.1 v
+    | .imm .. => false
+
+theorem aliasesOkWithDom_eq {T : Steps.DomTree} {g : HFunc} {L : List (Nat × Operand)} (hT : T = g.dom) :
+    aliasesOkWithDom T g L = aliasesOk g L := by
+  subst hT; rfl
+
 /-- The check: the fresh ids are distinct and unused in `g`; each copy is of the three classes (so `Pure`); `g1 = hoistAdd g ms`
     is in strict SSA form (each operand of a copy is available at the end of its block, where it is added) and each move is well
     formed in it (`aliasesOk`). -/
@@ -403,6 +422,20 @@ def hoistCheck (g : HFunc) (ms : List Move) : Bool :=
   decide (ms.map (·.v)).Nodup && ms.all (fun m => (ids.find? m.v).isNone) &&
     ms.all (fun m => (copyOfM dm L m).all fun s => pureInst s.inst) &&
       aliasesOk (hoistAdd g ms) L
+
+/-- `hoistCheck` reusing precomputed `g1 = hoistAdd g ms` and `T = g1.dom` (`hoistCheckWithDom_eq`). -/
+def hoistCheckWithDom (T : Steps.DomTree) (g1 g : HFunc) (ms : List Move) : Bool :=
+  let ids := g.idSet
+  let L := aliasesOf ms
+  let dm := g.defMap
+  decide (ms.map (·.v)).Nodup && ms.all (fun m => (ids.find? m.v).isNone) &&
+    ms.all (fun m => (copyOfM dm L m).all fun s => pureInst s.inst) &&
+      aliasesOkWithDom T g1 L
+
+theorem hoistCheckWithDom_eq {T : Steps.DomTree} {g1 g : HFunc} {ms : List Move}
+    (hg1 : g1 = hoistAdd g ms) (hT : T = g1.dom) :
+    hoistCheckWithDom T g1 g ms = hoistCheck g ms := by
+  subst hg1; subst hT; rfl
 
 /-- Why `hoistCheck` refuses `g` and `ms`, as a short reason (nothing is proved about it). -/
 def whyHoist (g : HFunc) (ms : List Move) : Option String :=
@@ -466,7 +499,7 @@ theorem entryWfBy_of_entryOkBy {cls : HInst → Bool} {g1 : HFunc} (hP : hPre g1
         obtain ⟨⟨⟨⟨⟨hw, hc⟩, hu⟩, hsvd⟩, hsvi⟩, hsvc⟩ := h
         exact ⟨bw, kw, blkw, sw, bv, kv, blkv, sv, ty,
           hbwId ▸ hblock?_of_mem hP hbwm, hsw, by rw [hd, hw], hc,
-          Steps.useOk_sound (hPre_ids hP) hu,
+          Steps.useOkE_sound (hPre_ids hP) (hPre_valid hP) hu,
           hbvId ▸ hblock?_of_mem hP hbvm, hsv, hsvd, hsvi, hsvc⟩
       · cases h
 

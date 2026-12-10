@@ -118,8 +118,30 @@ def declUniqueB (f : HFunc) : Bool :=
   let T := f.tyMap
   f.decls.all fun p => T.find? p.1 == some p.2
 
+/-- Syntactic pre-check of a block pair before building `f.idSet`, `f'.idSet`, and `f'.tyMap`. -/
+def blockShapeOk (b b' : HBlock) : Bool :=
+  decide (b' = b) ||
+    (b'.id == b.id && decide (b'.phis = b.phis) &&
+      match b.term, b'.term with
+      | .base (.br (.var c) nz z), .base (.br (.var c₂) nz' z') =>
+        match b.body.reverse with
+        | ⟨[(c₁, .int 1)], .base (.cmp .ne x y)⟩ :: pre =>
+          c₁ == c && nz' == z && z' == nz &&
+            match b'.body.reverse with
+            | ⟨[(c₃, .int 1)], .base (.cmp .eq x' y')⟩ :: pre' =>
+              c₂ == c₃ && decide (x = x') && decide (y = y') && decide (pre = pre')
+            | ⟨[(c₃, .int 1)], .base (.isZero (.var x'))⟩ :: pre' =>
+              c₂ == c₃ && decide (x = .var x') && decide (y = .imm 256 0) && decide (pre = pre')
+            | _ => false
+        | ⟨[(c₁, .int 1)], .base (.cmp .eq (.var x) (.imm 1 1))⟩ :: pre =>
+          c₁ == c && x == c₂ && nz' == nz && z' == z && decide (b'.body = pre.reverse)
+        | _ => false
+      | _, _ => false)
+
 def checkFunc (f f' : HFunc) : Bool :=
-  f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
+  f'.name == f.name && f'.blocks.length == f.blocks.length &&
+    decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
+    (f.blocks.zip f'.blocks).all (fun p => blockShapeOk p.1 p.2) &&
     (let tys' := f'.tyMap
      blocksOkM f.idSet f'.idSet tys' f.blocks f'.blocks && f'.decls.all fun p => tys'.find? p.1 == some p.2)
 

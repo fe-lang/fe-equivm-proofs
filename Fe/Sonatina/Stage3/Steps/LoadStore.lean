@@ -143,11 +143,11 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
   let RM := MemFwd.memHintWith f S
   let Lm := MemFwd.fwdList f f' RM
   let f₀ := if Lm.isEmpty then f else mapFuncM Lm f
-  let S₀ := if Lm.isEmpty then S else DomScope.of f₀
+  let S₀ := if Lm.isEmpty then S else DomScope.ofWithDom f₀ S.dom
   let RS := StoFwd.stoHintWith true f₀ S₀
   let Ls := StoFwd.fwdList true f₀ f' RS
   let g := if Ls.isEmpty then f₀ else mapFuncM Ls f₀
-  let Sg := if Ls.isEmpty then S₀ else DomScope.of g
+  let Sg := if Ls.isEmpty then S₀ else DomScope.ofWithDom g S.dom
   let dmG := g.defMap
   let R := availHintFast g Sg (accessM structs dmG)
   let L := StoFwd.resolve (fwdListFrom structs g f' R)
@@ -165,7 +165,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
     let hop1 := L.isEmpty || (hPreWith Sg.skel Sg.dom && hintOkM structs g dmG Sg.defs Sg.dom R &&
       locatedBM dmG Sg.defs Sg.dom L)
     let hop2 := (L.isEmpty && Ls.isEmpty && Lm.isEmpty) ||
-      Cfg.AdceH.checkFunc structs globals (mapFuncM L g) f₁
+      Cfg.AdceH.checkFuncWithDom structs globals S.dom (mapFuncM L g) f₁
     let hop2b := decide (f₂ = f₁) || LsCover.covOk structs f₁ f₂
     let hop2c := decide (f₂s = f₂) || StoDead.deadOk f₂ f₂s
     let hop3 := D.isEmpty || deadOk structs D f₂s f₃
@@ -208,14 +208,18 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
     cases hl : MemFwd.fwdList f f' (MemFwd.memHint f) with
     | nil => simp [mapFunc_nil]
     | cons _ _ => rfl
+  have hdom0m : (stage0m f f').dom = f.dom := ImmFold.dom_mapFunc _ f
+  have hdom0 : (stage0 f f').dom = f.dom := (ImmFold.dom_mapFunc _ _).trans hdom0m
   have hS₀ : (if (MemFwd.fwdList f f' (MemFwd.memHint f)).isEmpty then DomScope.of f
-      else DomScope.of (stage0m f f')) = DomScope.of (stage0m f f') := by
+      else DomScope.ofWithDom (stage0m f f') (DomScope.of f).dom) = DomScope.of (stage0m f f') := by
     cases hl : MemFwd.fwdList f f' (MemFwd.memHint f) with
     | nil =>
       simp only [List.isEmpty_nil, ↓reduceIte]
       have : stage0m f f' = f := by simp [stage0m, memOfPair, hl, mapFunc_nil]
       rw [this]
-    | cons _ _ => rfl
+    | cons _ _ =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, DomScope.ofWithDom, DomScope.of]
+      exact congrArg (DomScope.mk _ _) hdom0m.symm
   have hRS : StoFwd.stoHintWith true (stage0m f f') (DomScope.of (stage0m f f')) = StoFwd.stoHint true (stage0m f f') := by
     unfold StoFwd.stoHint StoFwd.stoHintWith; split <;> rfl
   have hg : (if (StoFwd.fwdList true (stage0m f f') f' (StoFwd.stoHint true (stage0m f f'))).isEmpty then stage0m f f'
@@ -227,13 +231,15 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
     | nil => simp [mapFunc_nil]
     | cons _ _ => rfl
   have hSg : (if (StoFwd.fwdList true (stage0m f f') f' (StoFwd.stoHint true (stage0m f f'))).isEmpty then DomScope.of (stage0m f f')
-      else DomScope.of (stage0 f f')) = DomScope.of (stage0 f f') := by
+      else DomScope.ofWithDom (stage0 f f') (DomScope.of f).dom) = DomScope.of (stage0 f f') := by
     cases hl : StoFwd.fwdList true (stage0m f f') f' (StoFwd.stoHint true (stage0m f f')) with
     | nil =>
       simp only [List.isEmpty_nil, ↓reduceIte]
       have : stage0 f f' = stage0m f f' := by simp [stage0, stoOfPair, hl, mapFunc_nil]
       rw [this]
-    | cons _ _ => rfl
+    | cons _ _ =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, DomScope.ofWithDom, DomScope.of]
+      exact congrArg (DomScope.mk _ _) hdom0.symm
   rw [hRM, hf₀, hS₀, hRS, hg, hSg] at h
   have hR : availHintFast (stage0 f f') (DomScope.of (stage0 f f')) (accessM structs (stage0 f f').defMap) =
       availHint structs (stage0 f f') := rfl
@@ -262,7 +268,10 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
       · exact Or.inr ⟨a, b, c⟩
     · rcases h2 with ⟨⟨a, b⟩, c⟩ | hc
       · exact Or.inl ⟨a, b, c⟩
-      · exact Or.inr hc
+      · have hdom2 : (mapFunc (fwdOfPair structs f f') (stage0 f f')).dom = f.dom :=
+          (ImmFold.dom_mapFunc _ _).trans hdom0
+        rw [Cfg.AdceH.checkFuncWithDom_eq hdom2.symm] at hc
+        exact Or.inr hc
 
 /-- Hops 0m to 2c: the output refines the input at the relation that carries pointer validity and the code owner's account. -/
 theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}

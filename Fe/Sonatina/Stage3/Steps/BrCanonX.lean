@@ -457,7 +457,7 @@ def termEqOk (X : TCtx) (b : HBlock) (t' : HTerm) : Bool :=
   decide (t' = b.term) ||
     match b.term, t' with
     | .base (.br c nz z), .base (.br c' nz' z') =>
-      Steps.useOk X.D X.dom b.id b.body.length c' &&
+      Steps.useOkE X.D X.dom b.id b.body.length c' &&
         let r₁ := normCond X.defs X.tys X.fuel c
         let r₂ := normCond X.defs X.tys X.fuel c'
         decide (r₁.2 = r₂.2) && ((nz' == nz && z' == z && r₁.1 == r₂.1) || (nz' == z && z' == nz && r₁.1 != r₂.1))
@@ -531,10 +531,10 @@ theorem termOk_sound (hP : hPre f = true) : TermEq.TermOk (client (c := c) (I :=
     obtain ⟨x', hx', hs', hr'⟩ := br_hTRes ht'
     rw [hr']
     have hid : blk.id = b := by simpa using List.find?_some hb
-    have hu' : Steps.useOk (Steps.defsOf f.skel) f.dom b blk.body.length c' = true := by rw [← hid]; exact hu
+    have hu' : Steps.useOkE (Steps.defsOf f.skel) f.dom b blk.body.length c' = true := by rw [← hid]; exact hu
     have hc'dom : ∀ y, c' = .var y → DomAt f.skel f.dom b blk.body.length y := fun y hy => by
       subst hy
-      exact Steps.useOk_sound (hPre_ids hP) hu'
+      exact Steps.useOkE_sound (hPre_ids hP) (hPre_valid hP) hu'
     have hcdom := term_ops_domAt hP hb hr cnd (by rw [hbt]; simp [HTerm.ops, Term.args])
     have h₂ := normCond_spec hP hb hr hd hfit (ctxOf f).fuel c' hc'dom
     have h₁ := normCond_spec hP hb hr hd hfit (ctxOf f).fuel cnd hcdom

@@ -98,6 +98,14 @@ def HBlock.usesAt (blk : HBlock) (k : Nat) : List Operand :=
 /-- The dominator tree of the skeleton: the one the check validates. -/
 abbrev HFunc.dom (f : HFunc) : DomTree := domTree f.skel
 
+/-- `HFunc`s whose blocks have identical ids and skeleton successors share the same dominator tree. -/
+theorem HFunc.dom_eq_of_blocks {f g : HFunc}
+    (h : f.blocks.map (fun b => (b.id, b.term.skel.succs)) =
+      g.blocks.map (fun b => (b.id, b.term.skel.succs))) :
+    f.dom = g.dom := by
+  apply Steps.domTree_eq_of_cfg
+  simpa [HFunc.skel, List.map_map, Function.comp_def] using h
+
 /-! ## Operands, maps, and ids -/
 
 /-- The operands an instruction of H reads. -/
@@ -177,6 +185,13 @@ def HTerm.mapOps (g : Operand → Operand) : HTerm → HTerm
   | .revertWord s w => .revertWord (g s) (g w)
   | .returnWord w => .returnWord (g w)
   | .revertBareWord w => .revertBareWord (g w)
+
+/-- `HTerm.mapOps` preserves skeleton successors. -/
+theorem HTerm.skel_succs_mapOps (g : Operand → Operand) (t : HTerm) :
+    (t.mapOps g).skel.succs = t.skel.succs := by
+  cases t with
+  | base bt => cases bt <;> simp [HTerm.mapOps, Term.mapOps, HTerm.skel, Term.succs]
+  | _ => rfl
 
 /-- The phi with `g` applied to each operand. -/
 def mapPhi (g : Operand → Operand) (φ : Phi) : Phi :=
@@ -383,6 +398,11 @@ structure DomScope where
 def DomScope.of (f : HFunc) : DomScope :=
   let F := f.skel
   ⟨F, defsOf F, domTree F⟩
+
+/-- Dominance scope reusing a precomputed dominator tree `T`. -/
+def DomScope.ofWithDom (f : HFunc) (T : DomTree) : DomScope :=
+  let F := f.skel
+  ⟨F, defsOf F, T⟩
 
 theorem DomScope.skel_of (f : HFunc) : (DomScope.of f).skel = f.skel := rfl
 theorem DomScope.defs_of (f : HFunc) : (DomScope.of f).defs = defsOf f.skel := rfl

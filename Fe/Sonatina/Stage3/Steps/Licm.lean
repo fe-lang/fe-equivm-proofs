@@ -79,11 +79,19 @@ def dropped (ms : List Move) (g2 : HFunc) : HFunc := SccpAlias.dropDefs g2 (ms.m
     statements that stay in the loop are removable (`AdceH`, with the symbols `syms` the context declares), and what is left is `f'`. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (f f' : HFunc) : Bool :=
   let ms := movesOf f f'
-  let g := renamed ms f
-  let g2 := aliased ms g
-  let ids := f.idSet
-  hPre f && ms.all (fun m => (ids.find? m.w).isNone) && decide (ms.map (·.w)).Nodup && hoistCheck g ms &&
-    AdceH.checkFuncS structs globals syms g2 (dropped ms g2) && decide (dropped ms g2 = f')
+  if ms.isEmpty then decide (f' = f) && hPre f
+  else
+    let g := renamed ms f
+    let g1 := hoistAdd g ms
+    let g2 := ImmFold.mapFuncM (aliasesOf ms) g1
+    let g3 := dropped ms g2
+    if !decide (g3 = f') then false
+    else
+      let ids := f.idSet
+      let T := f.dom
+      ms.all (fun m => (ids.find? m.w).isNone) && decide (ms.map (·.w)).Nodup &&
+        hPreWith f.skel T && LicmHoist.hoistCheckWithDom T g1 g ms &&
+        AdceH.checkFuncSWithDom structs globals syms T g2 g3
 
 /-- A pair `checkFunc` accepts is a refinement. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {syms : List String} {f f' : HFunc}
@@ -92,15 +100,31 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     FuncSimV c I f' f := by
   unfold checkFunc at h
   generalize movesOf f f' = ms at h
-  simp only [HFunc.not_in_idSet, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨⟨⟨-, hfresh⟩, hnd⟩, hh⟩, hA⟩, heq⟩ := h
-  subst heq
-  refine FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncS_sound hA c I hc hg hsyms))
-    (FuncSimV.trans (LicmHoist.hoistSim hh c I)
-      (FuncSim.ofEqSub (RenameDef.renameAll_sim c I _ (fun p hp => ?_) ?_)))
-  · obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
-    simpa using hfresh m hm
-  · simpa [List.map_map, Function.comp_def] using hnd
+  dsimp only at h
+  split at h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [h.1]
+    exact FuncSim.ofEqSub (FuncSim.refl (fundH c I) f)
+  · split at h; · cases h
+    rename_i hne
+    have heq : dropped ms (ImmFold.mapFuncM (aliasesOf ms) (hoistAdd (renamed ms f) ms)) = f' := by
+      simpa using hne
+    simp only [ImmFold.mapFuncM_eq] at h heq
+    have hdom_g : (renamed ms f).dom = f.dom := RenameDef.dom_renameAll _ f
+    have hdom_g1 : (hoistAdd (renamed ms f) ms).dom = f.dom :=
+      (LicmHoist.dom_hoistAdd _ _).trans hdom_g
+    have hdom_g2 : (mapFunc (aliasesOf ms) (hoistAdd (renamed ms f) ms)).dom = f.dom :=
+      (ImmFold.dom_mapFunc _ _).trans hdom_g1
+    rw [LicmHoist.hoistCheckWithDom_eq rfl hdom_g1.symm, AdceH.checkFuncSWithDom_eq hdom_g2.symm] at h
+    simp only [HFunc.not_in_idSet, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨⟨⟨⟨hfresh, hnd⟩, -⟩, hh⟩, hA⟩ := h
+    subst heq
+    refine FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncS_sound hA c I hc hg hsyms))
+      (FuncSimV.trans (LicmHoist.hoistSim hh c I)
+        (FuncSim.ofEqSub (RenameDef.renameAll_sim c I _ (fun p hp => ?_) ?_)))
+    · obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
+      simpa using hfresh m hm
+    · simpa [List.map_map, Function.comp_def] using hnd
 
 /-! ## As a step -/
 

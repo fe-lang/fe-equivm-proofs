@@ -825,12 +825,14 @@ theorem flagsCheck_sound {f₂ : HFunc} (hP : hPre f₂ = true) {L : List (Nat �
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   let P := plan f f'
   let f₂ := ImmFold.mapFuncM P.vals P.mid
-  AddFresh.addOkWithB AddFresh.arithInst f P.mid && hPre P.mid &&
+  AddFresh.addOkWithB AddFresh.arithInst f P.mid &&
     (if P.vals.isEmpty then true else twinsBM P.mid.blockMap P.mid.defMap P.vals) &&
-    AdceH.checkFunc structs globals (ImmFold.mapFuncM P.flags f₂) f' &&
-    let S₂ := DomScope.of f₂
-    hPreWith S₂.skel S₂.dom &&
-      flagsCheck f₂ f₂.blockMap S₂.defs S₂.dom f₂.tyMap f₂.defMap P.flags
+    let S₁ := DomScope.of P.mid
+    hPreWith S₁.skel S₁.dom &&
+      AdceH.checkFuncWithDom structs globals S₁.dom (ImmFold.mapFuncM P.flags f₂) f' &&
+      let S₂ := DomScope.ofWithDom f₂ S₁.dom
+      hPreWith S₂.skel S₂.dom &&
+        flagsCheck f₂ f₂.blockMap S₂.defs S₂.dom f₂.tyMap f₂.defMap P.flags
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
@@ -838,8 +840,13 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
   unfold checkFunc at h
   generalize plan f f' = P at h
-  simp only [ImmFold.mapFuncM_eq, DomScope.of, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨hadd, hP₁⟩, htw⟩, hA⟩, hP₂, hfl⟩ := h
+  simp only [ImmFold.mapFuncM_eq, DomScope.of, DomScope.ofWithDom, Bool.and_eq_true] at h
+  obtain ⟨⟨hadd, htw⟩, ⟨hP₁, hA⟩, hP₂, hfl⟩ := h
+  have hdom₂ : (mapFunc P.vals P.mid).dom = Steps.domTree P.mid.skel := ImmFold.dom_mapFunc P.vals P.mid
+  have hdom₃ : (mapFunc P.flags (mapFunc P.vals P.mid)).dom = Steps.domTree P.mid.skel :=
+    (ImmFold.dom_mapFunc P.flags _).trans hdom₂
+  rw [AdceH.checkFuncWithDom_eq hdom₃.symm] at hA
+  rw [← hdom₂] at hP₂ hfl
   have hP₂' : hPre (mapFunc P.vals P.mid) = true := hP₂
   have htw' : ∀ v t, P.vals.lookup v = some t → TwinAt P.mid v t := by
     split at htw

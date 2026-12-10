@@ -441,4 +441,19 @@ theorem renameAll_sim (c : H.Ctx) (I : ExecutionEnv) :
       (E₃ := Rel.subEnv (HLang c I)) (renameAll_sim c I ps hfresh (List.nodup_cons.mp hnd).2)
       (renameFunc_sim c I (hf p (List.mem_cons_self ..)))
 
+/-- `renameFunc` preserves the dominator tree of `f`. -/
+theorem dom_renameFunc (v' v : Nat) (f : HFunc) : (renameFunc v' v f).dom = f.dom := by
+  apply HFunc.dom_eq_of_blocks
+  simp only [renameFunc, List.map_map, Function.comp_def]
+  congr 1; funext b
+  simp [renameBlock, HTerm.skel_succs_mapOps]
+
+/-- `renameAll` preserves the dominator tree of `f`. -/
+theorem dom_renameAll (ps : List (Nat × Nat)) (f : HFunc) : (renameAll ps f).dom = f.dom := by
+  induction ps generalizing f with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [renameAll, List.foldl_cons]
+    exact (ih _).trans (dom_renameFunc p.1 p.2 f)
+
 end Fe.Sonatina.Cfg.RenameDef

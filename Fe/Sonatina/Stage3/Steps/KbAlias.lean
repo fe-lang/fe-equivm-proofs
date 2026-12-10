@@ -1040,7 +1040,7 @@ def checkFuncTM (sm : StepM) (T : Transfer) (structs : List (String × List Ty))
       let bm := f₁.blockMap
       let dm := f₁.defMap
       let L0 := aliasesM sm f₁ [] f₂
-      if aliasWfFast sm T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFunc structs globals (ImmFold.mapFuncM L0 f₁) f₂ then true
+      if aliasWfFast sm T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L0 f₁) f₂ then true
       else
         let pre := hintPreWith f₁ bm S.dom.reach
         let R := deriveHintTM sm T f₁ pre record
@@ -1048,10 +1048,10 @@ def checkFuncTM (sm : StepM) (T : Transfer) (structs : List (String × List Ty))
         else
           let L := aliasesM sm f₁ R f₂
           if aliasWfFast sm T f₁ bm S.defs S.dom dm R [] L then
-            AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
+            AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
           else
             let RW := wordHintWith f₁ pre record
-            aliasWfFast sm T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
+            aliasWfFast sm T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
 
 theorem checkFuncTM_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
     {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
@@ -1070,8 +1070,10 @@ theorem checkFuncTM_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
   split at h
   · rename_i h0
     simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h0
+    have h0a := h0.2
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at h0a
     have hok0 : hintOkT T f₁ [] = true := hintOkT_of_phis_nodup hokNil
-    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h0.2 c I hc hg))
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h0a c I hc hg))
       (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' h0.1))⟩ hok0 c I hcf hT)
   split at h; · cases h
   rename_i hokR
@@ -1080,10 +1082,13 @@ theorem checkFuncTM_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
   split at h
   · rename_i hW1
     simp only [ImmFold.mapFuncM_eq] at h
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at h
     exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h c I hc hg))
       (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' hW1))⟩ hokR' c I hcf hT)
   · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
-    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h.2 c I hc hg))
+    have ha := h.2
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
       (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' h.1))⟩ hokR' c I hcf hT)
 
 /-- `f₂` is `f₁` with the identities, fit identities, redundant masks, folds and decided comparisons it lost substituted by their
@@ -1100,7 +1105,7 @@ def checkFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : Li
       let bm := f₁.blockMap
       let dm := f₁.defMap
       let L0 := aliases T f₁ [] f₂
-      if aliasWfM T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFunc structs globals (ImmFold.mapFuncM L0 f₁) f₂ then true
+      if aliasWfM T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L0 f₁) f₂ then true
       else
         let pre := hintPreWith f₁ bm S.dom.reach
         let R := deriveHintT T f₁ pre record
@@ -1108,10 +1113,10 @@ def checkFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : Li
         else
           let L := aliases T f₁ R f₂
           if aliasWfM T f₁ bm S.defs S.dom dm R [] L then
-            AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
+            AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
           else
             let RW := wordHintWith f₁ pre record
-            aliasWfM T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
+            aliasWfM T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits and the transfer keeps its claims. -/
 theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
@@ -1130,8 +1135,10 @@ theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HG
   split at h
   · rename_i h0
     simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h0
+    have h0a := h0.2
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at h0a
     have hok0 : hintOkT T f₁ [] = true := hintOkT_of_phis_nodup hokNil
-    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h0.2 c I hc hg))
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h0a c I hc hg))
       (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h0.1)⟩ hok0 c I hcf hT)
   split at h; · cases h
   rename_i hokR
@@ -1140,10 +1147,13 @@ theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HG
   split at h
   · rename_i hW1
     simp only [ImmFold.mapFuncM_eq] at h
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at h
     exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h c I hc hg))
       (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' hW1)⟩ hokR' c I hcf hT)
   · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
-    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h.2 c I hc hg))
+    have ha := h.2
+    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
       (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h.1)⟩ hokR' c I hcf hT)
 
 /-- The check by the integer claims, or else, in a constructor (`codeFits`), the check by the integer claims with the size of the

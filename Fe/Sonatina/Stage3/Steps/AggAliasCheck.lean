@@ -180,6 +180,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f�
   if L.isEmpty then AdceH.checkFunc structs globals f₁ f₂
   else
     let S := DomScope.of f₁
-    hPreWith S.skel S.dom && aliasWfWith f₁ S.defs S.dom L && AdceH.checkFunc structs globals (mapFuncM L f₁) f₂
+    hPreWith S.skel S.dom && aliasWfWith f₁ S.defs S.dom L &&
+      AdceH.checkFuncWithDom structs globals S.dom (mapFuncM L f₁) f₂
 
 end Fe.Sonatina.Stage3.Place.AggAlias
