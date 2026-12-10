@@ -1,8 +1,10 @@
 import Fe.Sonatina.Stage3.Steps.AdceNormCheck
 import Fe.Sonatina.Stage3.Steps.AggAliasCheck
+import Fe.Sonatina.Stage3.Steps.BrCanonCheck
 import Fe.Sonatina.Stage3.Steps.MergeCheck
 import Fe.Sonatina.Stage3.Steps.PipeData
 import Fe.Sonatina.Stage3.Steps.SigOpt
+import Fe.Sonatina.Stage3.Steps.TrivPhiCheck
 
 /-!
 # Lightweight pure checker subset for `Group`
@@ -107,11 +109,19 @@ def pureAggAlias (kind : String) : PureSub := .ofUpdate kind (purePairUpdate Agg
 /-- Pure `SigOpt` sub-step checker. -/
 def pureSigOpt (kind : String) : PureSub := .ofUpdate kind SigOpt.checkUpdate
 
-/-- Pure `Merge` sub-step checker evaluated per function (matching `cleanupAs`'s `Merge` branch). -/
+/-- Pure `BrCanon` sub-step checker. -/
+def pureBrCanon (kind : String) : PureSub := .ofUpdate kind BrCanon.checkUpdate
+
+/-- Pure `Merge` or `TrivPhi` sub-step checker evaluated per function (matching `cleanupAs`). -/
 def pureCleanup (kind : String) : PureSub where
   kind := kind
   check h s := (pureStepsAfter (purePerFunction s) h).2.all fun p =>
-    Merge.checkUpdate p.2 p.1.changed.init p.1.changed.runtime
+    Merge.checkUpdate p.2 p.1.changed.init p.1.changed.runtime ||
+      TrivPhi.checkUpdate p.2 p.1.changed.init p.1.changed.runtime
+
+/-- Pure checker for `branch_canonicalize`. -/
+def pureBrCanonPass (h : H.Object) (c : Step) : Bool :=
+  pureSubsCheck [pureBrCanon "branch_canonicalize"] false h c
 
 /-- Pure subset of `sccpPass`: handles `adce` and `cfg_cleanup` (`Merge`). -/
 def pureSccp (h : H.Object) (c : Step) : Bool :=
@@ -143,17 +153,22 @@ def pureAggregateCheckAt : Nat → H.Object → Step → Bool
   | 11 => pureSigOptPass "dead_ret_elim"
   | 12 => pureSigOptPass "dead_arg_elim"
   | 13 => pureCfgCleanup
+  | 14 => pureBrCanonPass
   | 18 => pureSccp
+  | 19 => pureBrCanonPass
   | 20 => pureCfgCleanup
   | _ => fun _ _ => false
 
 /-- Pure subset of `rawPasses[i]`, returning `false` for kinds needing heavy checkers. -/
 def pureRawCheckAt : Nat → H.Object → Step → Bool
   | 0 => pureCfgCleanup
+  | 1 => pureBrCanonPass
   | 4 => pureSubsCheck [pureCleanup "cfg_cleanup"] false
   | 5 => pureCfgCleanup
+  | 6 => pureBrCanonPass
   | 11 => pureSccp
   | 15 => pureSccp
+  | 16 => pureBrCanonPass
   | 17 => pureCfgCleanup
   | 18 => pureSubsCheck [pureAdce "mem_adce", pureMerge "mem_cfg_cleanup"] false
   | 20 => pureSccp
