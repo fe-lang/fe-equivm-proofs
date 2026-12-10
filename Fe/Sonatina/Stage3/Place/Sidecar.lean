@@ -26,24 +26,6 @@ namespace Fe.Sonatina.Stage3.Place
 
 open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps Ethereum
 
-/-- The link between section `name`'s spill plan and its placement record `rec` against `hs`: a
-    section without memory spills has none to link; else the spill plan, over the machine IR the
-    plan is for (`s.machineOf name`), agrees with the record's reserves and footprints
-    (`fpClosed`, `spillPlanOk`). -/
-def spillLinkSec (s : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool :=
-  s.secNoSpills name ||
-    (fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) &&
-      spillPlanOk ((s.plans.lookup name).getD []) (s.machineOf name) (resTable hs rec)
-        (slotTable hs rec) (fpTable hs rec))
-
-/-- Slice 1's check of a sidecar against the handover object `h`, with the placement records
-    of its runtime and init sections: S14 of each section against its lowered machine IR, the
-    link between its spill plan and its record, and the sections' bytes holding each global's
-    initializer (`embedsGlobals`). -/
-def _root_.Fe.Sonatina.Sidecar.placeCheck (s : Sidecar) (h : H.Object) (rr ri : Record) : Bool :=
-  (placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri) &&
-    (spillLinkSec s h.runtime "runtime" rr && spillLinkSec s h.init "init" ri && s.embedsGlobals h)
-
 theorem spillLinkSec_implies_with {s : Sidecar} {hs : HSection} {name : String} {rec : Record}
     (h : spillLinkSec s hs name rec = true) : spillLinkSecWith (s.spillPlan name) s hs name rec = true := by
   unfold spillLinkSec at h

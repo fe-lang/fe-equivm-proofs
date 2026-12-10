@@ -529,6 +529,145 @@ def diagnose (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : O
 def check (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : Bool :=
   (diagnose src low efp r).isNone
 
+/-- Section-level checks of `diagnose` excluding the per-function `funcDiag` loop. -/
+def checkHeader (src : HSection) (low : Module) (efp : Option Nat) (r : Record) : Bool :=
+  if !hintsOk src low r then false
+  else if r.heapLo != efp.getD 0 then false
+  else
+  let P := placed src r
+  let X := facts src r P
+  let rs := P.flatMap fun (k, f, _) => ownRanges (X.rangesAt k) f
+  let fx := P.flatMap fun (k, f, fr) => fixedRanges fr (X.rangesAt k) f
+  ((ruleS1 P (rs ++ fx) efp) <|> (ruleS2 src r P) <|> (ruleExact src P efp X) <|>
+    (ruleS45 P rs fx efp) <|> (ruleS9 r P X.ranges efp)).isNone &&
+  (let z := zeroMode P rs
+   fpOk (fpInput r P X.ranges) X.fp &&
+   (!z || derivedOk (derivedInput P) X.derived) &&
+   (match src.module.funcs.findIdx? (·.name == src.entry) with
+    | some k => match src.module.funcs[k]? with
+      | some e => e.params.isEmpty
+      | none => false
+    | none => false))
+
+/-- Per-function `funcDiag` check on functions `[lo, hi)` of `placed src r`. -/
+def checkFuncRange (src : HSection) (low : Module) (r : Record) (lo hi : Nat) : Bool :=
+  let P := placed src r
+  let X := facts src r P
+  let rs := P.flatMap fun (k, f, _) => ownRanges (X.rangesAt k) f
+  let z := zeroMode P rs
+  (((P.drop lo).take (hi - lo)).findSome? (funcDiag src low r X z)).isNone
+
+private theorem foldl_range_none_place (rs : List (Nat × Nat)) :
+    rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      none = none := by
+  induction rs with
+  | nil => rfl
+  | cons _ _ ih => simpa using ih
+
+private theorem findSome?_of_ranges {α β : Type} (f : α → Option β) (xs : List α) :
+    ∀ (lo : Nat) (rs : List (Nat × Nat)),
+      rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+        (some lo) = some xs.length →
+      (∀ r ∈ rs, (((xs.drop r.1).take (r.2 - r.1)).findSome? f).isNone = true) →
+      ((xs.drop lo).findSome? f).isNone = true
+  | lo, [], hcov, _ => by
+    simp only [List.foldl_nil, Option.some.injEq] at hcov
+    rw [hcov, List.drop_length]; rfl
+  | lo, (a, b) :: rs, hcov, hr => by
+    simp only [List.foldl_cons] at hcov
+    split at hcov
+    · next hc =>
+      obtain ⟨heq, hab⟩ := hc
+      injection heq with hlo; subst hlo
+      have hsplit : xs.drop lo = (xs.drop lo).take (b - lo) ++ xs.drop b := by
+        have := (List.take_append_drop (b - lo) (xs.drop lo)).symm
+        rwa [List.drop_drop, Nat.add_sub_of_le hab] at this
+      rw [hsplit, List.findSome?_append]
+      have h1 := Option.isNone_iff_eq_none.mp (hr (lo, b) (List.mem_cons_self ..))
+      have h2 := Option.isNone_iff_eq_none.mp
+        (findSome?_of_ranges f xs b rs hcov (fun r hm => hr r (List.mem_cons_of_mem _ hm)))
+      rw [h1, h2]; rfl
+    · rw [foldl_range_none_place] at hcov; cases hcov
+
+private theorem check_of_ranges_aux (src : HSection) (low : Module) (efp : Option Nat) (r : Record)
+    (P : List (Nat × HFunc × FuncRec)) (X : Facts) (own fx : List (Nat × Nat))
+    (rs : List (Nat × Nat))
+    (hcov : rs.foldl
+      (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      (some 0) = some P.length)
+    (hr : ∀ p ∈ rs,
+      (((P.drop p.1).take (p.2 - p.1)).findSome? (funcDiag src low r X (zeroMode P own))).isNone = true)
+    (hh : (((ruleS1 P (own ++ fx) efp) <|> (ruleS2 src r P) <|> (ruleExact src P efp X) <|>
+      (ruleS45 P own fx efp) <|> (ruleS9 r P X.ranges efp)).isNone &&
+      (fpOk (fpInput r P X.ranges) X.fp &&
+       (!zeroMode P own || derivedOk (derivedInput P) X.derived) &&
+       (match src.module.funcs.findIdx? (·.name == src.entry) with
+        | some k => match src.module.funcs[k]? with
+          | some e => e.params.isEmpty
+          | none => false
+        | none => false))) = true) :
+    ((ruleS1 P (own ++ fx) efp <|> ruleS2 src r P <|> ruleExact src P efp X <|>
+      ruleS45 P own fx efp <|> ruleS9 r P X.ranges efp <|>
+      (let z := zeroMode P own
+       if !fpOk (fpInput r P X.ranges) X.fp then some "S7: footprints"
+       else if z && !derivedOk (derivedInput P) X.derived then some "S8: derived values"
+       else P.findSome? (funcDiag src low r X z) <|>
+         match src.module.funcs.findIdx? (·.name == src.entry) with
+         | some k => match src.module.funcs[k]? with
+           | some e => if e.params.isEmpty then none else some "entry: the section entry has parameters"
+           | none => some "entry: no section entry"
+         | none => some "entry: no section entry"))).isNone = true := by
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hh
+  obtain ⟨hpre, ⟨hfp, hder⟩, hent⟩ := hh
+  have orElse_none : ∀ {a b : Option String}, (a <|> b) = none → a = none ∧ b = none := by
+    intro a b h; cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | cases h
+  have none_orElse : ∀ {o : Option String}, (none <|> o) = o := fun {_} => rfl
+  obtain ⟨hs1, hrest⟩ := orElse_none (Option.isNone_iff_eq_none.mp hpre)
+  obtain ⟨hs2, hrest⟩ := orElse_none hrest
+  obtain ⟨hex, hrest⟩ := orElse_none hrest
+  obtain ⟨hs45, hs9⟩ := orElse_none hrest
+  rw [hs1, hs2, hex, hs45, hs9, none_orElse, none_orElse, none_orElse, none_orElse, none_orElse]
+  dsimp only
+  simp only [hfp, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  have hzd : (zeroMode P own && !derivedOk (derivedInput P) X.derived) = false := by
+    rcases hder with hz | hd
+    · simp [hz]
+    · simp [hd]
+  rw [hzd]; simp only [Bool.false_eq_true, ↓reduceIte]
+  have hfuncs : P.findSome? (funcDiag src low r X (zeroMode P own)) = none := by
+    have := findSome?_of_ranges (funcDiag src low r X (zeroMode P own)) P 0 rs hcov hr
+    exact Option.isNone_iff_eq_none.mp (by simpa using this)
+  rw [hfuncs, none_orElse]
+  cases hidx : src.module.funcs.findIdx? (·.name == src.entry) with
+  | none => rw [hidx] at hent; cases hent
+  | some k =>
+    rw [hidx] at hent
+    dsimp only at hent ⊢
+    cases hf : src.module.funcs[k]? with
+    | none => rw [hf] at hent; cases hent
+    | some e => rw [hf] at hent; simp [hent]
+
+/-- Prove `Place.check` by checking `checkHeader` and a partition `rs` of `placed src r` via
+    `checkFuncRange`. -/
+theorem check_of_ranges {src : HSection} {low : Module} {efp : Option Nat} {r : Record}
+    {rs : List (Nat × Nat)}
+    (hh : checkHeader src low efp r = true)
+    (hcov : (rs.foldl
+      (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      (some 0) == some (placed src r).length) = true)
+    (hr : ∀ p ∈ rs, checkFuncRange src low r p.1 p.2 = true) :
+    check src low efp r = true := by
+  unfold checkHeader at hh
+  unfold check diagnose
+  by_cases hhints : hintsOk src low r = true
+  · simp only [hhints, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hh ⊢
+    by_cases hheap : (r.heapLo != efp.getD 0) = true
+    · simp only [hheap, ↓reduceIte] at hh; cases hh
+    · simp only [hheap, Bool.false_eq_true, ↓reduceIte] at hh ⊢
+      exact check_of_ranges_aux src low efp r (placed src r) (facts src r (placed src r)) _ _ rs
+        (beq_iff_eq.mp hcov) hr hh
+  · simp only [hhints, Bool.not_false, ↓reduceIte] at hh; cases hh
+
 /-- The values `f` declares. -/
 def declared (f : HFunc) : List Nat :=
   f.params.map (·.1) ++ f.blocks.flatMap fun b => b.phis.map (·.dst) ++ b.body.flatMap HStmt.defs

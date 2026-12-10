@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeERC20.S13Fixture
 
 /-! # FeERC20 at `-O1`: `constref_specialize` to `obj_lower` (`Early.Front.check`), in the kernel -/

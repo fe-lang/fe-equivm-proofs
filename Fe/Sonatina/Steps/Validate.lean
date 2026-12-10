@@ -9,6 +9,7 @@ import Fe.Sonatina.Steps.SchemasStep
 import Fe.Sonatina.Steps.GvnRewrite
 import Fe.Sonatina.Steps.GvnPrune
 import Fe.Sonatina.Steps.SccpPrune
+import Fe.Sonatina.Sidecar
 
 /-!
 # Validating a record of machine steps
@@ -272,6 +273,13 @@ def StepKind.proved : List StepKind :=
 /-- Validate a record against the final machine IR, with the proved step kinds only. -/
 def validate (syms : List String) (r : MachineSteps) (final : Module) : Bool :=
   validateWith StepKind.proved syms r final
+
+/-- Both sections' own records (`Sidecar.stepsOf`) validate against their own machine IR, under
+    their own symbols, with the proved kinds. -/
+def _root_.Fe.Sonatina.Sidecar.validate (s : Sidecar) : Bool :=
+  Fe.Sonatina.Steps.validate (s.symbolsOf "runtime") (s.stepsOf "runtime")
+      (s.machineOf "runtime") &&
+    Fe.Sonatina.Steps.validate (s.symbolsOf "init") (s.stepsOf "init") (s.machineOf "init")
 
 theorem validatePass_sound {syms : List String} {p : Pass}
     (hk : ∀ st ∈ p.steps, StepSound st.kind) :

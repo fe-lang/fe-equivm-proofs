@@ -1148,4 +1148,169 @@ def checkAll (plan : String → SpillPlan) (s : Sidecar) : Except String Unit :=
 /-- The sidecar's sections are checked under the spill plans `plan`. -/
 def checkWith (plan : String → SpillPlan) (s : Sidecar) : Bool := (checkAll plan s).isOk
 
+/-- Check the section-level header conditions of `checkSection` without checking individual
+    functions. -/
+def checkSectionHeader (code : CodeSection) (entry : String) : Bool :=
+  match code.lowering with
+  | none => false
+  | some low => decide (code.bytecode.size < UInt256.size) && low.funcs.any (·.name == entry)
+
+/-- Check functions in `[lo, hi)` of `code`'s lowering against `plan`. -/
+def checkSectionRange (code : CodeSection) (entry : String) (plan : SpillPlan)
+    (lo hi : Nat) : Bool :=
+  match code.lowering with
+  | none => false
+  | some low =>
+    let low := { low with machine := low.machine.instrument plan }
+    let tree := codeTree code.bytecode
+    let G := plan.guard low.machine
+    let cs := calleesWith (retTable low) low entry
+    (((low.funcs.drop lo).take (hi - lo)).forM fun h =>
+      checkFunc code tree low plan G entry h cs).isOk
+
+private theorem forM_except_append {α ε : Type} (f : α → Except ε Unit) :
+    ∀ (xs ys : List α),
+      (xs.forM f).isOk = true → (ys.forM f).isOk = true → ((xs ++ ys).forM f).isOk = true
+  | [], ys, _, hy => by simpa using hy
+  | x :: xs, ys, hx, hy => by
+    simp only [List.cons_append, List.forM] at hx ⊢
+    cases hfx : f x with
+    | error e => rw [hfx] at hx; cases hx
+    | ok _ =>
+      rw [hfx] at hx
+      exact forM_except_append f xs ys hx hy
+
+private theorem foldl_range_none (rs : List (Nat × Nat)) :
+    rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      none = none := by
+  induction rs with
+  | nil => rfl
+  | cons _ _ ih => simpa using ih
+
+private theorem forM_except_of_ranges {α ε : Type} (f : α → Except ε Unit) (xs : List α) :
+    ∀ (lo : Nat) (rs : List (Nat × Nat)),
+      rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+        (some lo) = some xs.length →
+      (∀ r ∈ rs, (((xs.drop r.1).take (r.2 - r.1)).forM f).isOk = true) →
+      ((xs.drop lo).forM f).isOk = true
+  | lo, [], hcov, _ => by
+    simp only [List.foldl_nil, Option.some.injEq] at hcov
+    rw [hcov, List.drop_length]; rfl
+  | lo, (a, b) :: rs, hcov, hr => by
+    simp only [List.foldl_cons] at hcov
+    split at hcov
+    · next hc =>
+      obtain ⟨heq, hab⟩ := hc
+      injection heq with hlo; subst hlo
+      have hsplit : xs.drop lo = (xs.drop lo).take (b - lo) ++ xs.drop b := by
+        have := (List.take_append_drop (b - lo) (xs.drop lo)).symm
+        rwa [List.drop_drop, Nat.add_sub_of_le hab] at this
+      rw [hsplit]
+      exact forM_except_append f _ _ (hr (lo, b) (List.mem_cons_self ..))
+        (forM_except_of_ranges f xs b rs hcov (fun r hm => hr r (List.mem_cons_of_mem _ hm)))
+    · rw [foldl_range_none] at hcov; cases hcov
+
+/-- If `checkSectionHeader` holds and every function slice in a partition `rs` covering
+    `[0, low.funcs.length)` passes `checkSectionRange`, then `checkSection` succeeds. -/
+theorem checkSection_isOk_of_ranges {code : CodeSection} {entry : String} {plan : SpillPlan}
+    {rs : List (Nat × Nat)}
+    (hh : checkSectionHeader code entry = true)
+    (hcov : (match code.lowering with
+      | none => false
+      | some low =>
+        rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+          (some 0) == some low.funcs.length) = true)
+    (hr : ∀ r ∈ rs, checkSectionRange code entry plan r.1 r.2 = true) :
+    (checkSection code entry plan).isOk = true := by
+  unfold checkSectionHeader at hh
+  unfold checkSection
+  cases hl : code.lowering with
+  | none => rw [hl] at hh; cases hh
+  | some low =>
+    rw [hl] at hh hcov
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hh hcov
+    obtain ⟨hsz, hent⟩ := hh
+    simp only [hsz, ↓reduceIte, hent]
+    have hok := forM_except_of_ranges
+      (fun h => checkFunc code (codeTree code.bytecode)
+        { low with machine := low.machine.instrument plan } plan
+        (plan.guard (low.machine.instrument plan)) entry h
+        (calleesWith (retTable { low with machine := low.machine.instrument plan })
+          { low with machine := low.machine.instrument plan } entry))
+      low.funcs 0 rs hcov fun r hm => by
+        have := hr r hm
+        unfold checkSectionRange at this
+        rw [hl] at this
+        exact this
+    simpa using hok
+
+private theorem forM_except_of_forall {α ε : Type} (f : α → Except ε Unit) :
+    ∀ (xs : List α), (∀ x ∈ xs, (f x).isOk = true) → (xs.forM f).isOk = true
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.forM]
+    have hx := h x (List.mem_cons_self ..)
+    cases hfx : f x with
+    | error e => rw [hfx] at hx; cases hx
+    | ok _ =>
+      exact forM_except_of_forall f xs (fun y hy => h y (List.mem_cons_of_mem _ hy))
+
+/-- Prove `checkWith plan s = true` by proving `checkSection` separately per entry section. -/
+theorem checkWith_of_entries {plan : String → SpillPlan} {s : Sidecar}
+    (hs : ((s.section? "init").isSome && (s.section? "runtime").isSome &&
+      ((entries s).lookup "init").isSome && ((entries s).lookup "runtime").isSome) = true)
+    (he : ∀ p ∈ entries s, (checkEntry s plan p.1 p.2).isOk = true) :
+    checkWith plan s = true := by
+  unfold checkWith checkAll
+  have hforM : ((entries s).forM fun (name, entry) => checkEntry s plan name entry).isOk = true := by
+    refine forM_except_of_forall _ _ fun ⟨name, entry⟩ hp => he (name, entry) hp
+  cases hm : (entries s).forM fun (name, entry) => checkEntry s plan name entry with
+  | error e => rw [hm] at hforM; cases hforM
+  | ok _ =>
+    simp only [bind, Except.bind, hs, ↓reduceIte, pure, Except.pure]; rfl
+
+/-- Check the header of section `name` in sidecar `s` without checking individual functions. -/
+def checkEntryHeader (s : Sidecar) (name entry : String) : Bool :=
+  match s.section? name with
+  | none => false
+  | some code => checkSectionHeader code entry
+
+/-- Check functions `[lo, hi)` of section `name` in sidecar `s` under `plan`. -/
+def checkEntryRange (s : Sidecar) (plan : String → SpillPlan) (name entry : String)
+    (lo hi : Nat) : Bool :=
+  match s.section? name with
+  | none => false
+  | some code => checkSectionRange code entry (plan name) lo hi
+
+/-- Check that `rs` partitions `[0, low.funcs.length)` for section `name` of sidecar `s`. -/
+def checkEntryCovers (s : Sidecar) (name : String) (rs : List (Nat × Nat)) : Bool :=
+  match (s.section? name).bind (·.lowering) with
+  | none => false
+  | some low =>
+    rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      (some 0) == some low.funcs.length
+
+/-- Prove `(checkEntry s plan name entry).isOk = true` by splitting functions across `rs`. -/
+theorem checkEntry_of_ranges {s : Sidecar} {plan : String → SpillPlan} {name entry : String}
+    {rs : List (Nat × Nat)}
+    (hh : checkEntryHeader s name entry = true)
+    (hcov : checkEntryCovers s name rs = true)
+    (hr : ∀ r ∈ rs, checkEntryRange s plan name entry r.1 r.2 = true) :
+    (checkEntry s plan name entry).isOk = true := by
+  unfold checkEntryHeader at hh
+  unfold checkEntryCovers at hcov
+  unfold checkEntry
+  cases hc : s.section? name with
+  | none => rw [hc] at hh; cases hh
+  | some code =>
+    rw [hc] at hh hcov
+    have hok := checkSection_isOk_of_ranges hh hcov fun r hm => by
+      have := hr r hm
+      unfold checkEntryRange at this
+      rw [hc] at this
+      exact this
+    cases hcs : checkSection code entry (plan name) with
+    | error e => rw [hcs] at hok; cases hok
+    | ok u => cases u; simp [hcs, Except.isOk]; rfl
+
 end Fe.Sonatina.Check

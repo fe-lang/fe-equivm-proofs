@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Place.Check
+import Fe.Sonatina.CheckSpills
 import Fe.Sonatina.Sidecar
 import Fe.Sonatina.Global
 
@@ -29,6 +30,63 @@ def placeSec (t : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool
         | none => false
         | some l => check hs l.machine l.entryFreePtr rec && hs.symbols == code.symbols &&
             hs.entry == sec.entry && hs.module.fixedLimit == some 0
+
+/-- Header and metadata check of `placeSec`, excluding the per-function `funcDiag` loop. -/
+def placeSecHeader (t : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool :=
+  match t.objects.find? (·.name == t.object) with
+  | none => false
+  | some obj => match obj.sections.find? (·.name == name) with
+    | none => false
+    | some sec => match t.section? name with
+      | none => false
+      | some code => match code.lowering with
+        | none => false
+        | some l => checkHeader hs l.machine l.entryFreePtr rec && hs.symbols == code.symbols &&
+            hs.entry == sec.entry && hs.module.fixedLimit == some 0
+
+/-- Per-function `funcDiag` check on functions `[lo, hi)` for section `name` of sidecar `t`. -/
+def placeSecRange (t : Sidecar) (hs : HSection) (name : String) (rec : Record) (lo hi : Nat) : Bool :=
+  match t.section? name with
+  | none => false
+  | some code => match code.lowering with
+    | none => false
+    | some l => checkFuncRange hs l.machine rec lo hi
+
+/-- Prove `placeSec` by checking `placeSecHeader` and a partition `rs` of `placed hs rec` via
+    `placeSecRange`. -/
+theorem placeSec_of_ranges {t : Sidecar} {hs : HSection} {name : String} {rec : Record}
+    {rs : List (Nat × Nat)}
+    (hh : placeSecHeader t hs name rec = true)
+    (hcov : (rs.foldl
+      (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      (some 0) == some (placed hs rec).length) = true)
+    (hr : ∀ p ∈ rs, placeSecRange t hs name rec p.1 p.2 = true) :
+    placeSec t hs name rec = true := by
+  unfold placeSecHeader at hh
+  unfold placeSec
+  cases ho : t.objects.find? (·.name == t.object) with
+  | none => rw [ho] at hh; cases hh
+  | some obj =>
+    rw [ho] at hh; dsimp only at hh ⊢
+    cases hsec : obj.sections.find? (·.name == name) with
+    | none => rw [hsec] at hh; cases hh
+    | some sec =>
+      rw [hsec] at hh; dsimp only at hh ⊢
+      cases hc : t.section? name with
+      | none => rw [hc] at hh; cases hh
+      | some code =>
+        rw [hc] at hh; dsimp only at hh ⊢
+        cases hl : code.lowering with
+        | none => rw [hl] at hh; cases hh
+        | some l =>
+          rw [hl] at hh; dsimp only at hh ⊢
+          simp only [Bool.and_eq_true] at hh ⊢
+          obtain ⟨⟨⟨hch, hsym⟩, hent⟩, hfix⟩ := hh
+          refine ⟨⟨⟨check_of_ranges hch hcov fun p hp => ?_, hsym⟩, hent⟩, hfix⟩
+          have := hr p hp
+          unfold placeSecRange at this
+          rw [hc] at this; dsimp only at this
+          rw [hl] at this; exact this
 
 /-- The code's bytes at `[off, off + size)` are the encoding of the global's initializer, `size`
     is its length, and the range starts at `codeSize` (the lowering record's code size, a sanity
@@ -80,5 +138,23 @@ def _root_.Fe.Sonatina.Sidecar.placeCheckWith (plan : String → SpillPlan) (s :
   (placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri) &&
     (spillLinkSecWith (plan "runtime") s h.runtime "runtime" rr &&
       spillLinkSecWith (plan "init") s h.init "init" ri && s.embedsGlobals h)
+
+/-- The link between section `name`'s spill plan and its placement record `rec` against `hs`: a
+    section without memory spills has none to link; else the spill plan, over the machine IR the
+    plan is for (`s.machineOf name`), agrees with the record's reserves and footprints
+    (`fpClosed`, `spillPlanOk`). -/
+def spillLinkSec (s : Sidecar) (hs : HSection) (name : String) (rec : Record) : Bool :=
+  s.secNoSpills name ||
+    (fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) &&
+      spillPlanOk ((s.plans.lookup name).getD []) (s.machineOf name) (resTable hs rec)
+        (slotTable hs rec) (fpTable hs rec))
+
+/-- Slice 1's check of a sidecar against the handover object `h`, with the placement records
+    of its runtime and init sections: S14 of each section against its lowered machine IR, the
+    link between its spill plan and its record, and the sections' bytes holding each global's
+    initializer (`embedsGlobals`). -/
+def _root_.Fe.Sonatina.Sidecar.placeCheck (s : Sidecar) (h : H.Object) (rr ri : Record) : Bool :=
+  (placeSec s.asLowered h.runtime "runtime" rr && placeSec s.asLowered h.init "init" ri) &&
+    (spillLinkSec s h.runtime "runtime" rr && spillLinkSec s h.init "init" ri && s.embedsGlobals h)
 
 end Fe.Sonatina.Stage3.Place

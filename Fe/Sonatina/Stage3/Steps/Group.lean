@@ -1195,4 +1195,8 @@ theorem check_constref_of_split {cs : List Step} {h : H.Object} {pureIdxs heavyI
     all_goals exact PassCheck.ofSubs_acceptsEmpty _ _ _)
     pureConstrefCheckAt_sound hnon hpure hheavy
 
+theorem constrefPassNames_eq : constrefPasses.map (·.name) = constrefPassNames := rfl
+theorem aggregatePassNames_eq : aggregatePasses.map (·.name) = aggregatePassNames := rfl
+theorem rawPassNames_eq : rawPasses.map (·.name) = rawPassNames := rfl
+
 end Fe.Sonatina.Stage3.Place.Group

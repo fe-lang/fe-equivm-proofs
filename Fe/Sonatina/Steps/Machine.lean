@@ -398,13 +398,6 @@ theorem machine_sound_spills_proved_fut {s : Sidecar} {rr ri : MachineSteps}
 
 /-! ## The sidecar's own records -/
 
-/-- Both sections' own records (`Sidecar.stepsOf`) validate against their own machine IR, under
-    their own symbols, with the proved kinds. -/
-def _root_.Fe.Sonatina.Sidecar.validate (s : Sidecar) : Bool :=
-  Fe.Sonatina.Steps.validate (s.symbolsOf "runtime") (s.stepsOf "runtime")
-      (s.machineOf "runtime") &&
-    Fe.Sonatina.Steps.validate (s.symbolsOf "init") (s.stepsOf "init") (s.machineOf "init")
-
 /-- `machine_sound_proved_fut` at the sidecar's own records: `machine_sound_sidecar` with the
     agreeing feed each call's real one. -/
 theorem machine_sound_sidecar_fut {s : Sidecar} (hv : s.validate = true) (hc : check s = true) :

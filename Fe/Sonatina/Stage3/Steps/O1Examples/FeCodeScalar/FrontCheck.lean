@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeCodeScalar.S13Fixture
 
 /-! # FeCodeScalar at `-O1`: `constref_specialize` to `obj_lower` (`Early.Front.check`), in the kernel -/

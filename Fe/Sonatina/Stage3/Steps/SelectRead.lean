@@ -33,7 +33,7 @@ def moduleOfText (json : Json) (sections : Array Json) (ir : String) : P Handove
     let some sec := obj.sections.find? (·.name == name) | throw s!"no section {name}"
     unless (module.func? sec.entry).isSome do
       throw s!"the entry {sec.entry} of section {name} is not a function of the module"
-    let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
+    let some s := sections.find? (fun s => match s.getObjValAs? String "name" with | .ok n => n == name | _ => false)
       | throw s!"no compiled section {name}"
     let symbols ← parseSymbols s
     for (sym, _) in sec.embeds do

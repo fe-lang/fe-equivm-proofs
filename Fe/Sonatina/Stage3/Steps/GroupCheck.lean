@@ -169,4 +169,24 @@ def pureConstrefCheckAt : Nat → H.Object → Step → Bool
   | 5 => purePrune
   | _ => fun _ _ => false
 
+/-- Pass names of `constrefPasses` in execution order (places 0 to 5). -/
+def constrefPassNames : List String :=
+  ["constref_specialize", "dead_arg_elim", "prune_funcs", "sccp", "cfg_cleanup", "prune_funcs"]
+
+/-- Pass names of `aggregatePasses` in execution order (places 19 to 39). -/
+def aggregatePassNames : List String :=
+  ["cfg_cleanup", "aggregate_combine", "aggregate_scalarize", "cfg_cleanup",
+    "scalar_canonicalize", "known_bits_simplify", "sccp", "cfg_cleanup",
+    "uniform_const_arg", "dead_arg_elim", "forwarded_ret_elim", "dead_ret_elim",
+    "dead_arg_elim", "cfg_cleanup", "branch_canonicalize", "load_store",
+    "scalar_canonicalize", "known_bits_simplify", "sccp", "branch_canonicalize", "cfg_cleanup"]
+
+/-- Pass names of `rawPasses` in execution order (places 44 to 65). -/
+def rawPassNames : List String :=
+  ["cfg_cleanup", "branch_canonicalize", "scalar_canonicalize", "gvn", "licm",
+    "cfg_cleanup", "branch_canonicalize", "load_store", "checked_arith_elim",
+    "merge_index_checks", "range_branch_simplify", "sccp", "loop_strength_reduce",
+    "scalar_canonicalize", "load_store", "sccp", "branch_canonicalize", "cfg_cleanup",
+    "dead_alloca_trees", "reuse_terminal_word_buffers", "sccp", "load_store"]
+
 end Fe.Sonatina.Stage3.Place.Group

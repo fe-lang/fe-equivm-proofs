@@ -1,7 +1,6 @@
 import Fe.Sonatina.Stage3.Place.Check
 import Fe.Sonatina.Stage3.Place.Read
 import Fe.Sonatina.H.Parse
-import Fe.Sonatina.Steps.Machine
 
 /-!
 # Fixtures for the S14 check
@@ -51,6 +50,51 @@ private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
   liftCoreM <| addAndCompile <| .defnDecl
     { name, levelParams := [], type := ty, value := val, hints := .abbrev, safety := .safe }
 
+/-- Rewrite long `List.cons` chains into balanced binary trees of `List.append` so the kernel
+    typechecks large fixture terms without hitting default recursion depth limits. -/
+private partial def balanceLists (e : Expr) : Expr :=
+  if e.isAppOfArity ``List.cons 3 then
+    let u := e.getAppFn.constLevels!
+    let α := e.getAppArgs[0]!
+    let (elems, tail) := peel e #[]
+    if elems.size ≤ 32 then
+      rebuild elems (balanceLists tail) u α
+    else
+      let balanced := mkBalanced elems 0 elems.size u α
+      if tail.isAppOfArity ``List.nil 1 then balanced
+      else mkApp3 (mkConst ``List.append u) α balanced (balanceLists tail)
+  else
+    match e with
+    | .app f a => .app (balanceLists f) (balanceLists a)
+    | .lam n t b bi => .lam n (balanceLists t) (balanceLists b) bi
+    | .forallE n t b bi => .forallE n (balanceLists t) (balanceLists b) bi
+    | .letE n t v b nd => .letE n (balanceLists t) (balanceLists v) (balanceLists b) nd
+    | .mdata d b => .mdata d (balanceLists b)
+    | .proj n i s => .proj n i (balanceLists s)
+    | _ => e
+where
+  peel (cur : Expr) (acc : Array Expr) : Array Expr × Expr :=
+    if cur.isAppOfArity ``List.cons 3 then
+      let args := cur.getAppArgs
+      peel args[2]! (acc.push (balanceLists args[1]!))
+    else (acc, cur)
+  rebuild (elems : Array Expr) (tail : Expr) (u : List Level) (α : Expr) : Expr :=
+    elems.foldr (init := tail) fun hd tl => mkApp3 (mkConst ``List.cons u) α hd tl
+  mkBalanced (elems : Array Expr) (lo hi : Nat) (u : List Level) (α : Expr) : Expr :=
+    if hi - lo ≤ 32 then
+      let nil := mkApp (mkConst ``List.nil u) α
+      (elems.extract lo hi).foldr (init := nil) fun hd tl =>
+        mkApp3 (mkConst ``List.cons u) α hd tl
+    else
+      let mid := (lo + hi) / 2
+      mkApp3 (mkConst ``List.append u) α
+        (mkBalanced elems lo mid u α) (mkBalanced elems mid hi u α)
+
+/-- Add a kernel-only fixture constant without invoking the code generator (`noncomputable`). -/
+private def defConstKernel (name : Name) (ty val : Expr) : CommandElabM Unit :=
+  liftCoreM <| addDecl <| .defnDecl
+    { name, levelParams := [], type := ty, value := balanceLists val, hints := .abbrev, safety := .safe }
+
 /-- `place_fixture name "sidecar" "section"`. -/
 elab "place_fixture " name:ident path:str sec:str : command => do
   let text ← IO.FS.readFile path.getString
@@ -84,10 +128,10 @@ elab "slice1_fixture " name:ident path:str : command => do
   | .error e => throwError "{path.getString}: {e}"
   | .ok (s, h, rr, ri) =>
     let n := (← getCurrNamespace) ++ name.getId
-    defConst (n ++ `s) (mkConst ``Sidecar) (toExpr s)
-    defConst (n ++ `h) (mkConst ``H.Object) (toExpr h)
-    defConst (n ++ `rr) (mkConst ``Record) (toExpr rr)
-    defConst (n ++ `ri) (mkConst ``Record) (toExpr ri)
+    defConstKernel (n ++ `s) (mkConst ``Sidecar) (toExpr s)
+    defConstKernel (n ++ `h) (mkConst ``H.Object) (toExpr h)
+    defConstKernel (n ++ `rr) (mkConst ``Record) (toExpr rr)
+    defConstKernel (n ++ `ri) (mkConst ``Record) (toExpr ri)
 
 /-- `hex_bytes name "file"` defines `name : ByteArray`, the bytes of a file of hex digits such as
     a `.bin` file the compiler writes (path from the project root), surrounding whitespace
@@ -96,6 +140,6 @@ elab "hex_bytes " name:ident path:str : command => do
   let text ← IO.FS.readFile path.getString
   match Parse.hexBytes text.trimAscii.toString with
   | .error e => throwError "{path.getString}: {e}"
-  | .ok b => defConst ((← getCurrNamespace) ++ name.getId) (mkConst ``ByteArray) (toExpr b)
+  | .ok b => defConstKernel ((← getCurrNamespace) ++ name.getId) (mkConst ``ByteArray) (toExpr b)
 
 end Fe.Sonatina.Stage3.Place

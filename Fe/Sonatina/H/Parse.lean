@@ -1,6 +1,4 @@
-import Fe.Sonatina.H.Skel
-import Fe.Sonatina.H.Value
-import Fe.Sonatina.H.Memory
+import Fe.Sonatina.H.Layout
 import Fe.Sonatina.Parse
 
 /-!
@@ -487,7 +485,7 @@ def objectOfSidecar (text : String) : P Object := do
   let some obj := objects.find? (·.name == objectName) | throw s!"no object {objectName}"
   let sectionOf (name : String) : P HSection := do
     let some sec := obj.sections.find? (·.name == name) | throw s!"no section {name}"
-    let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
+    let some s := sections.find? (fun s => match s.getObjValAs? String "name" with | .ok n => n == name | _ => false)
       | throw s!"no compiled section {name}"
     let symbols ← parseSymbols s
     let lowering ← s.getObjVal? "lowering"
