@@ -339,13 +339,48 @@ def entryOkBy (cls : HInst → Bool) (dm : Steps.NatMap (Nat × Nat × HStmt)) (
     | _ => false
   | _, _ => false
 
+/-- `entryOkBy` using a precomputed `NatMap` for `L` (`entryOkByM_eq`). -/
+def entryOkByM (cls : HInst → Bool) (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    (LM : Steps.NatMap Operand) (w v : Nat) : Bool :=
+  match dm.find? w, dm.find? v with
+  | some (bw, kw, sw), some (_, _, sv) =>
+    match sw.dsts with
+    | [(w', ty)] =>
+      w' == w && cls sw.inst && useOk D T bw kw (.var v) &&
+        decide (sv.dsts = [(v, ty)]) && decide (sv.inst = sw.inst.mapOps (ImmFold.aliasOpM LM)) && cls sv.inst
+    | _ => false
+  | _, _ => false
+
+theorem entryOkByM_eq (cls : HInst → Bool) (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def)
+    (T : Steps.DomTree) (L : List (Nat × Operand)) (w v : Nat) :
+    entryOkByM cls dm D T (.ofList L) w v = entryOkBy cls dm D T L w v := by
+  simp only [entryOkByM, entryOkBy, ImmFold.aliasOpM_eq]
+
 /-- `entryOkBy` for the three classes. -/
 def entryOk (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (tys : Steps.NatMap Ty)
     (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy (classOkM tys) dm D T L w v
 
+/-- `entryOk` using a precomputed `NatMap` for `L` (`entryOkM_eq`). -/
+def entryOkM (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (tys : Steps.NatMap Ty)
+    (LM : Steps.NatMap Operand) (w v : Nat) : Bool := entryOkByM (classOkM tys) dm D T LM w v
+
+theorem entryOkM_eq (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (L : List (Nat × Operand)) (w v : Nat) :
+    entryOkM dm D T tys (.ofList L) w v = entryOk dm D T tys L w v :=
+  entryOkByM_eq (classOkM tys) dm D T L w v
+
 /-- `entryOkBy` for the `pureOne` statements, whose value may read the state (an operand that holds a pointer: `pureVal`). -/
 def entryOkW (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
     (L : List (Nat × Operand)) (w v : Nat) : Bool := entryOkBy pureOne dm D T L w v
+
+/-- `entryOkW` using a precomputed `NatMap` for `L` (`entryOkWM_eq`). -/
+def entryOkWM (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    (LM : Steps.NatMap Operand) (w v : Nat) : Bool := entryOkByM pureOne dm D T LM w v
+
+theorem entryOkWM_eq (dm : Steps.NatMap (Nat × Nat × HStmt)) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    (L : List (Nat × Operand)) (w v : Nat) :
+    entryOkWM dm D T (.ofList L) w v = entryOkW dm D T L w v :=
+  entryOkByM_eq pureOne dm D T L w v
 
 /-- The aliases `L` of `g` replace a value by a value of the same instruction, in scope where it is defined: `g` is in strict SSA
     form and every entry is `w ↦ var v` with `entryOk` or `entryOkW`.  The check of the alias half of a hoist (`hoistCheck`) and of `gvn`. -/
@@ -353,8 +388,9 @@ def aliasesOk (g : HFunc) (L : List (Nat × Operand)) : Bool :=
   let S := DomScope.of g
   let dm := g.defMap
   let tys := g.tyMap
+  let LM : Steps.NatMap Operand := .ofList L
   hPreWith S.skel S.dom && L.all fun p => match p.2 with
-    | .var v => entryOk dm S.defs S.dom tys L p.1 v || entryOkW dm S.defs S.dom L p.1 v
+    | .var v => entryOkM dm S.defs S.dom tys LM p.1 v || entryOkWM dm S.defs S.dom LM p.1 v
     | .imm .. => false
 
 /-- The check: the fresh ids are distinct and unused in `g`; each copy is of the three classes (so `Pure`); `g1 = hoistAdd g ms`
@@ -457,7 +493,7 @@ def AliasWf (g1 : HFunc) (L : List (Nat × Operand)) : Prop :=
 /-- What `aliasesOk` accepting says. -/
 theorem aliasWf_of_aliasesOk {g : HFunc} {L : List (Nat × Operand)} (h : aliasesOk g L = true) :
     hPre g = true ∧ AliasWf g L := by
-  simp only [aliasesOk, DomScope.of, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [aliasesOk, entryOkM_eq, entryOkWM_eq, DomScope.of, Bool.and_eq_true, List.all_eq_true] at h
   have hP : hPre g = true := h.1
   refine ⟨hP, fun w o hl => ?_⟩
   have hw := h.2 (w, o) (Steps.mem_of_lookup hl)

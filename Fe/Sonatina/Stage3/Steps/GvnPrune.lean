@@ -123,6 +123,207 @@ def rawPins (f : HFunc) : List (Nat × Nat × Nat) :=
 def pinsOf (f : HFunc) (G : Gvn.Scope := Gvn.Scope.of f) : List (Nat × Nat × Nat) :=
   (rawPins f).filter fun p => pinOk G f p.1 p.2.1 p.2.2
 
+private def onlyPredStep (bId : Nat) (m : NatMap (Option Nat)) (T : Nat) : NatMap (Option Nat) :=
+  match m.find? T with
+  | none => m.insert T (some bId)
+  | some (some P) => if P == bId then m else m.insert T none
+  | some none => m
+
+/-- Precomputed unique-predecessor map: maps target block `T` to `some P` when `P` is the only block
+    whose terminator lists `T`, or `none` when multiple distinct blocks list `T`. -/
+def onlyPredMap (f : HFunc) : NatMap (Option Nat) :=
+  f.blocks.foldl (fun m b => b.term.succs.foldl (onlyPredStep b.id) m) .empty
+
+private theorem onlyPredStep_find?_ne {bId s T : Nat} (m : NatMap (Option Nat)) (hne : T ≠ s) :
+    (onlyPredStep bId m s).find? T = m.find? T := by
+  unfold onlyPredStep
+  cases hm : m.find? s with
+  | none =>
+    dsimp only
+    rw [Steps.NatMap.find?_insert, if_neg hne]
+  | some op =>
+    cases op with
+    | none => rfl
+    | some Q =>
+      dsimp only
+      by_cases hQb : Q = bId
+      · subst hQb; simp only [beq_self_eq_true, ↓reduceIte]
+      · simp only [beq_false_of_ne hQb, Bool.false_eq_true, ↓reduceIte, Steps.NatMap.find?_insert, if_neg hne]
+
+private theorem onlyPredMap_succs_none {bId T : Nat} :
+    ∀ (ss : List Nat) (m : NatMap (Option Nat)),
+      (ss.foldl (onlyPredStep bId) m).find? T = none →
+      m.find? T = none ∧ T ∉ ss
+  | [], m, h => ⟨h, fun hm => by cases hm⟩
+  | s :: ss, m, h => by
+    simp only [List.foldl_cons] at h
+    obtain ⟨hm1, hss⟩ := onlyPredMap_succs_none ss _ h
+    by_cases hTs : T = s
+    · subst hTs
+      unfold onlyPredStep at hm1
+      cases hm : m.find? T with
+      | none => rw [hm] at hm1; dsimp only at hm1; rw [Steps.NatMap.find?_insert] at hm1; simp at hm1
+      | some op =>
+        cases op with
+        | none => rw [hm] at hm1; dsimp only at hm1; rw [hm] at hm1; cases hm1
+        | some Q =>
+          rw [hm] at hm1; dsimp only at hm1
+          by_cases hQb : Q = bId
+          · subst hQb; simp only [beq_self_eq_true, ↓reduceIte, hm] at hm1; cases hm1
+          · simp only [beq_false_of_ne hQb, Bool.false_eq_true, ↓reduceIte, Steps.NatMap.find?_insert] at hm1; simp at hm1
+    · rw [onlyPredStep_find?_ne m hTs] at hm1
+      exact ⟨hm1, fun hm => by
+        rcases List.mem_cons.mp hm with rfl | hm
+        · exact hTs rfl
+        · exact hss hm⟩
+
+private theorem onlyPredMap_succs {bId T P : Nat} :
+    ∀ (ss : List Nat) (m : NatMap (Option Nat)),
+      (ss.foldl (onlyPredStep bId) m).find? T = some (some P) →
+      (m.find? T = some (some P) ∨ m.find? T = none) ∧ (T ∈ ss → bId = P)
+  | [], m, h => ⟨.inl h, fun hm => by cases hm⟩
+  | s :: ss, m, h => by
+    simp only [List.foldl_cons] at h
+    obtain ⟨h1, h2⟩ := onlyPredMap_succs ss _ h
+    by_cases hTs : T = s
+    · subst hTs
+      unfold onlyPredStep at h1
+      cases hm : m.find? T with
+      | none =>
+        rw [hm, Steps.NatMap.find?_insert] at h1
+        simp only [↓reduceIte] at h1
+        rcases h1 with h1 | h1
+        · have hbP : bId = P := Option.some.inj (Option.some.inj h1)
+          exact ⟨.inr rfl, fun _ => hbP⟩
+        · cases h1
+      | some op =>
+        cases op with
+        | none =>
+          rw [hm] at h1
+          rcases h1 with h1 | h1 <;> rw [hm] at h1 <;> cases h1
+        | some Q =>
+          rw [hm] at h1
+          by_cases hQb : Q = bId
+          · subst hQb
+            simp only [beq_self_eq_true, ↓reduceIte] at h1
+            rcases h1 with h1 | h1
+            · rw [hm] at h1
+              have hQP : Q = P := Option.some.inj (Option.some.inj h1)
+              exact ⟨.inl (by rw [hQP]), fun _ => hQP⟩
+            · rw [hm] at h1; cases h1
+          · have hbf : (Q == bId) = false := beq_false_of_ne hQb
+            simp only [hbf, Bool.false_eq_true, ↓reduceIte, Steps.NatMap.find?_insert] at h1
+            rcases h1 with h1 | h1 <;> cases h1
+    · rw [onlyPredStep_find?_ne m hTs] at h1
+      exact ⟨h1, fun hm => by
+        rcases List.mem_cons.mp hm with rfl | hm
+        · exact absurd rfl hTs
+        · exact h2 hm⟩
+
+private theorem onlyPredMap_blocks {T P : Nat} :
+    ∀ (bs : List HBlock) (m : NatMap (Option Nat)),
+      (bs.foldl (fun m b => b.term.succs.foldl (onlyPredStep b.id) m) m).find? T = some (some P) →
+      (m.find? T = some (some P) ∨ m.find? T = none) ∧
+      ∀ b ∈ bs, T ∈ b.term.succs → b.id = P
+  | [], m, h => ⟨.inl h, fun _ hb => by cases hb⟩
+  | b :: bs, m, h => by
+    simp only [List.foldl_cons] at h
+    obtain ⟨h1, h2⟩ := onlyPredMap_blocks bs _ h
+    rcases h1 with h1 | h1
+    · obtain ⟨h0, hb⟩ := onlyPredMap_succs b.term.succs m h1
+      exact ⟨h0, fun b' hb' hT => by
+        rcases List.mem_cons.mp hb' with rfl | hb'
+        · exact hb hT
+        · exact h2 b' hb' hT⟩
+    · obtain ⟨hmn, hnt⟩ := onlyPredMap_succs_none b.term.succs m h1
+      exact ⟨.inr hmn, fun b' hb' hT => by
+        rcases List.mem_cons.mp hb' with rfl | hb'
+        · exact absurd hT hnt
+        · exact h2 b' hb' hT⟩
+
+theorem onlyFrom_of_onlyPredMap {f : HFunc} {P T : Nat} (h : (onlyPredMap f).find? T = some (some P)) :
+    onlyFrom f P T = true := by
+  have hall := (onlyPredMap_blocks f.blocks .empty h).2
+  refine List.all_eq_true.mpr fun b hb => ?_
+  by_cases hT : T ∈ b.term.succs
+  · simp [hall b hb hT]
+  · simp [hT]
+
+/-- Fast `O(B log B)` computation of well-formed pins of `f`, using `onlyPredMap` and `G.stmtDefs`
+    (`pinsOfFast_mem`). -/
+def pinsOfFast (f : HFunc) (G : Gvn.Scope) : List (Nat × Nat × Nat) :=
+  let headId := f.blocks.head?.map (·.id)
+  let onlyP := onlyPredMap f
+  let checkPin (P : HBlock) (T r v : Nat) : Option (Nat × Nat × Nat) :=
+    if decide (G.ty r = some (.int 1)) && headId != some T &&
+        onlyP.find? T == some (some P.id) &&
+        (match G.stmtDefs.find? r with
+          | some (bR, _, sR) => sR.dsts.map (·.1) == [r] && G.dom.anc bR T && bR != T
+          | none => false) then some (T, r, v) else none
+  f.blocks.flatMap fun P => match brOf P.term with
+    | some (r, nz, z) =>
+      if nz == z then [] else
+      ([checkPin P nz r 1, checkPin P z r 0]).filterMap id
+    | none => []
+
+theorem pinsOfFast_mem {f : HFunc} {p : Nat × Nat × Nat} (hp : p ∈ pinsOfFast f (Gvn.Scope.of f)) :
+    p ∈ pinsOf f (Gvn.Scope.of f) := by
+  unfold pinsOfFast at hp
+  obtain ⟨P, hPm, hP⟩ := List.mem_flatMap.mp hp
+  cases hbo : brOf P.term with
+  | none => rw [hbo] at hP; cases hP
+  | some q =>
+    obtain ⟨r, nz, z⟩ := q
+    rw [hbo] at hP
+    dsimp only at hP
+    by_cases hnz : (nz == z) = true
+    · rw [hnz] at hP; simp at hP
+    · have hnzf : (nz == z) = false := Bool.eq_false_iff.mpr hnz
+      have hnzNe : (nz != z) = true := by simp [bne, hnzf]
+      rw [hnzf] at hP
+      simp only [Bool.false_eq_true, ↓reduceIte, List.mem_filterMap, List.mem_cons, List.not_mem_nil,
+        or_false, id_eq] at hP
+      obtain ⟨op, hop, hpeq⟩ := hP
+      have hcheck : ∀ T v,
+          (if decide ((Gvn.Scope.of f).ty r = some (.int 1)) &&
+              f.blocks.head?.map (·.id) != some T &&
+              (onlyPredMap f).find? T == some (some P.id) &&
+              (match (Gvn.Scope.of f).stmtDefs.find? r with
+                | some (bR, _, sR) => sR.dsts.map (·.1) == [r] && (Gvn.Scope.of f).dom.anc bR T && bR != T
+                | none => false) then some (T, r, v) else none) = some p →
+          ((T = nz ∧ v = 1) ∨ (T = z ∧ v = 0)) →
+          p ∈ pinsOf f (Gvn.Scope.of f) := by
+        intro T v hc hTv
+        cases hdm : (Gvn.Scope.of f).stmtDefs.find? r with
+        | none => simp [hdm] at hc
+        | some d =>
+          obtain ⟨bR, kR, sR⟩ := d
+          rw [hdm] at hc
+          dsimp only at hc
+          split at hc
+          · rename_i hcond
+            obtain rfl := Option.some.inj hc
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+            obtain ⟨⟨⟨hty, hhead⟩, honly⟩, hdef⟩ := hcond
+            refine List.mem_filter.mpr ⟨?_, ?_⟩
+            · refine List.mem_flatMap.mpr ⟨P, hPm, ?_⟩
+              rw [hbo]
+              rcases hTv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp
+            · unfold pinOk
+              simp only [Bool.and_eq_true, List.any_eq_true]
+              refine ⟨⟨⟨hty, hhead⟩, ⟨P, hPm, ?_⟩⟩, ?_⟩
+              · rw [hbo]
+                have hTvB : ((T == nz && v == 1) || (T == z && v == 0)) = true := by
+                  rcases hTv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp
+                simp only [beq_self_eq_true, hnzNe, hTvB, onlyFrom_of_onlyPredMap honly, Bool.and_self]
+              · obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+                refine ⟨blk, hbm, sR, List.mem_of_getElem? hs, ?_⟩
+                rw [hbId]; simp only [beq_iff_eq]; exact hdef
+          · cases hc
+      rcases hop with rfl | rfl
+      · exact hcheck nz 1 hpeq (.inl ⟨rfl, rfl⟩)
+      · exact hcheck z 0 hpeq (.inr ⟨rfl, rfl⟩)
+
 /-- What the decisions read of a function, bound once (`Scope.of`): what the rules read, and the pins.  Every check binds it once per
     function and passes it (or its `Gvn.Scope`) to each call it makes; the defaults `Scope.of f` of `decPin`, `decEq` and
     `Gvn.Scope.of f` of `pinsOf`, `l2Ok` serve only the statements of the proofs (audited texts) and the tests, never a check. -/
@@ -285,6 +486,82 @@ def decEq (f : HFunc) (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t 
         match eqImmOf (sr.inst.mapOps (aliasOp L₂)) with
         | some (a, w, n) => Gvn.constOf s.dsts ((s.inst.mapOps (aliasOp L₂)).mapOps (aliasOp [(a, .imm w n)])) == some t
         | none => false
+
+/-- Fast `decPin` using `S.stmtDefs` (`O(log S)`) and pre-mapping `s.inst` once (`decPin_of_decPinM`). -/
+def decPinM (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand)
+    (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) : Bool :=
+  if !Gvn.pureOne s.inst then false
+  else
+    let LM : Steps.NatMap Operand := .ofList L₂
+    let sm := s.inst.mapOps (ImmFold.aliasOpM LM)
+    pins.any fun p =>
+      t == .imm 1 p.2.2 && G.dom.anc p.1 B && Steps.useOk G.defs G.dom B k (.var p.2.1) &&
+        match G.stmtDefs.find? p.2.1 with
+        | some (_, _, sr) => sr.dsts.map (·.1) == [p.2.1] && Gvn.pureOne sr.inst &&
+            decide (sr.inst.mapOps (ImmFold.aliasOpM LM) = sm)
+        | none => false
+
+theorem decPin_of_decPinM {f : HFunc} {L₂ : List (Nat × Operand)} {B k : Nat} {s : HStmt} {t : Operand}
+    {pins : List (Nat × Nat × Nat)} (hpins : ∀ p ∈ pins, p ∈ pinsOf f (Gvn.Scope.of f))
+    (h : decPinM L₂ B k s t (Gvn.Scope.of f) pins = true) :
+    decPin f L₂ B k s t (Scope.of f) = true := by
+  unfold decPinM at h
+  cases hp1 : Gvn.pureOne s.inst with
+  | false => rw [hp1] at h; simp at h
+  | true =>
+    rw [hp1] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.any_eq_true, Bool.and_eq_true] at h
+    obtain ⟨p, hpm, ⟨⟨⟨ht, hanc⟩, hu⟩, hdef⟩⟩ := h
+    unfold decPin
+    simp only [hp1, Bool.true_and, List.any_eq_true, Bool.and_eq_true]
+    refine ⟨p, hpins p hpm, ⟨⟨⟨ht, hanc⟩, hu⟩, ?_⟩⟩
+    cases hdm : (Gvn.Scope.of f).stmtDefs.find? p.2.1 with
+    | none => rw [hdm] at hdef; cases hdef
+    | some d =>
+      obtain ⟨bR, kR, sr⟩ := d
+      rw [hdm] at hdef
+      obtain ⟨blk, hbm, -, hs, -⟩ := HFunc.defMap_mem hdm
+      refine ⟨blk, hbm, sr, List.mem_of_getElem? hs, ?_⟩
+      simpa only [ImmFold.aliasOpM_eq, Bool.and_eq_true] using hdef
+
+/-- Fast `decEq` using `S.stmtDefs` (`O(log S)`) and pre-mapping `s.inst` once (`decEq_of_decEqM`). -/
+def decEqM (L₂ : List (Nat × Operand)) (B k : Nat) (s : HStmt) (t : Operand)
+    (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) : Bool :=
+  if !wordRead s.inst then false
+  else
+    let LM : Steps.NatMap Operand := .ofList L₂
+    let sm := s.inst.mapOps (ImmFold.aliasOpM LM)
+    pins.any fun p =>
+      p.2.2 == 1 && G.dom.anc p.1 B && Steps.useOk G.defs G.dom B k (.var p.2.1) &&
+        match G.stmtDefs.find? p.2.1 with
+        | some (_, _, sr) => sr.dsts.map (·.1) == [p.2.1] && Gvn.pureOne sr.inst &&
+            match eqImmOf (sr.inst.mapOps (ImmFold.aliasOpM LM)) with
+            | some (a, w, n) => Gvn.constOf s.dsts (sm.mapOps (aliasOp [(a, .imm w n)])) == some t
+            | none => false
+        | none => false
+
+theorem decEq_of_decEqM {f : HFunc} {L₂ : List (Nat × Operand)} {B k : Nat} {s : HStmt} {t : Operand}
+    {pins : List (Nat × Nat × Nat)} (hpins : ∀ p ∈ pins, p ∈ pinsOf f (Gvn.Scope.of f))
+    (h : decEqM L₂ B k s t (Gvn.Scope.of f) pins = true) :
+    decEq f L₂ B k s t (Scope.of f) = true := by
+  unfold decEqM at h
+  cases hwr : wordRead s.inst with
+  | false => rw [hwr] at h; simp at h
+  | true =>
+    rw [hwr] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.any_eq_true, Bool.and_eq_true] at h
+    obtain ⟨p, hpm, ⟨⟨⟨hv, hanc⟩, hu⟩, hdef⟩⟩ := h
+    unfold decEq
+    simp only [hwr, Bool.true_and, List.any_eq_true, Bool.and_eq_true]
+    refine ⟨p, hpins p hpm, ⟨⟨⟨hv, hanc⟩, hu⟩, ?_⟩⟩
+    cases hdm : (Gvn.Scope.of f).stmtDefs.find? p.2.1 with
+    | none => rw [hdm] at hdef; cases hdef
+    | some d =>
+      obtain ⟨bR, kR, sr⟩ := d
+      rw [hdm] at hdef
+      obtain ⟨blk, hbm, -, hs, -⟩ := HFunc.defMap_mem hdm
+      refine ⟨blk, hbm, sr, List.mem_of_getElem? hs, ?_⟩
+      simpa only [ImmFold.aliasOpM_eq, Bool.and_eq_true] using hdef
 
 section dec
 
@@ -873,27 +1150,142 @@ theorem decWf_of_decChecks {f : HFunc} (hP : hPre f = true) {L : List (Nat × Op
   exact ⟨l2For (Scope.of f) f B.id k s t, B.id, k, B, s, hblock?_of_mem hP hBm, List.mem_zipIdx_iff_getElem?.mp hsk, hh.1, hh.2.1,
     hh.2.2⟩
 
+/-- Fast `byRule` using `G.stmtDefs` (`O(log S)` instead of scanning all blocks). -/
+def byRuleM (G : Gvn.Scope) (s : HStmt) : List (Nat × Operand) :=
+  s.inst.ops.filterMap fun o => match o with
+    | .var y => match G.stmtDefs.find? y with
+      | some (bId, k, sy) => if sy.dsts.map (·.1) == [y] then (Gvn.ruleTarget G [] bId k sy).map (y, ·) else none
+      | none => none
+    | .imm .. => none
+
+/-- Fast `stmtOf` using `G.stmtDefs` (`O(log S)`). -/
+def stmtOfM (G : Gvn.Scope) (v : Nat) : Option HStmt :=
+  match G.stmtDefs.find? v with
+  | some (_, _, s) => if s.dsts.map (·.1) == [v] then some s else none
+  | none => none
+
+/-- Fast `repFor` using `G.stmtDefs` and pre-filtered `pureCls` statements. -/
+def repForM (G : Gvn.Scope) (f : HFunc) (pureStmts : List (Nat × HInst)) : Nat → Nat → List (Nat × Operand)
+  | 0, _ => []
+  | n + 1, v => match stmtOfM G v with
+    | some sw =>
+      let E := sw.inst.ops.foldr (fun o E => match o with
+        | .var y => repForM G f pureStmts n y ++ E
+        | .imm .. => E) []
+      let m := sw.inst.mapOps (ImmFold.aliasOpM (.ofList E))
+      let rs := pureStmts.filterMap fun (r, inst) =>
+        if r != v && decide (inst = m) then some r else none
+      match rs.find? fun r => l2Ok f ((v, .var r) :: E) G with
+      | some r => (v, .var r) :: E
+      | none => E
+    | none => []
+
+/-- Fast `repsOf` using `repForM`. -/
+def repsOfM (G : Gvn.Scope) (f : HFunc) (pureStmts : List (Nat × HInst)) (i : HInst) : List (Nat × Operand) :=
+  i.ops.foldr (fun o E => match o with
+    | .var y => repForM G f pureStmts 3 y ++ E
+    | .imm .. => E) []
+
+/-- Lazy `l2For`: tries cheap alias candidates (`R`, `[]`, `self-pairs`, dominating pins of matching shape)
+    before constructing `repForM` chains, using `G.stmtDefs` and `decPinM`/`decEqM`.  Untrusted: verified by `decOkFast`. -/
+def l2ForFast (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) :
+    List (Nat × Operand) :=
+  let tryL (L₂ : List (Nat × Operand)) : Bool :=
+    l2Ok f L₂ G && (decSelf L₂ s t || decPinM L₂ B k s t G pins || decEqM L₂ B k s t G pins)
+  let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2Ok f [e] G)
+  let rawR := byRuleM G s
+  let R := valid rawR
+  if tryL R then R
+  else if !R.isEmpty && tryL [] then []
+  else
+    let cSelf := valid (rawR ++ pairs s.inst.ops s.inst.ops.reverse)
+    if tryL cSelf then cSelf
+    else
+      let domPins := pins.filter fun p => G.dom.anc p.1 B
+      let sShape := Gvn.shape s.inst
+      let pinned := domPins.filterMap fun p =>
+        if t == .imm 1 p.2.2 then
+          (stmtOfM G p.2.1).bind fun sr => if decide (Gvn.shape sr.inst = sShape) then some sr else none
+        else none
+      match pinned.findSome? (fun sr =>
+          let cand := valid (rawR ++ pairs s.inst.ops sr.inst.ops)
+          if tryL cand then some cand else none) with
+      | some hit => hit
+      | none =>
+        let pureStmts := f.blocks.flatMap fun b => b.body.filterMap fun sv => match sv.dsts with
+          | [(r, _)] => if Gvn.pureCls sv.inst then some (r, sv.inst) else none
+          | _ => none
+        let rS := repsOfM G f pureStmts s.inst
+        let candS := R ++ rS
+        if tryL candS then candS
+        else
+          let eqs := domPins.filterMap fun p =>
+            if p.2.2 == 1 then (stmtOfM G p.2.1).bind fun sr => (eqImmOf sr.inst).map fun _ => sr else none
+          match (pinned ++ eqs).findSome? (fun sr =>
+              let cand := candS ++ repsOfM G f pureStmts sr.inst
+              if tryL cand then some cand else none) with
+          | some hit => hit
+          | none => R
+
+/-- Fast `decOk` using `G.stmtDefs`, `pinsOfFast`, `l2ForFast`, `decPinM`, and `decEqM` (`decWf_of_decChecksFast`). -/
+def decOkFast (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) (f : HFunc) (p : Nat × Operand) : Bool :=
+  match G.stmtDefs.find? p.1 with
+  | some (bId, k, s) =>
+    s.dsts.map (·.1) == [p.1] &&
+      (let L₂ := l2ForFast G pins f bId k s p.2
+       l2Ok f L₂ G && (decSelf L₂ s p.2 || decPinM L₂ bId k s p.2 G pins || decEqM L₂ bId k s p.2 G pins))
+  | none => false
+
+/-- Fast `decChecks` reusing precomputed `G = Gvn.Scope.of f` and `pins = pinsOfFast f G` (`decWf_of_decChecksFast`). -/
+def decChecksFast (G : Gvn.Scope) (f : HFunc) (L : List (Nat × Operand)) : Bool :=
+  let pins := pinsOfFast f G
+  L.all (decOkFast G pins f)
+
+theorem decWf_of_decChecksFast {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : decChecksFast (Gvn.Scope.of f) f L = true) : DecWf f L := by
+  intro v t hl
+  have h1 := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  unfold decOkFast at h1
+  cases hdm : (Gvn.Scope.of f).stmtDefs.find? v with
+  | none => rw [hdm] at h1; cases h1
+  | some d =>
+    obtain ⟨bId, k, s⟩ := d
+    rw [hdm] at h1
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h1
+    obtain ⟨hdst, hL, hdec⟩ := h1
+    obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+    refine ⟨l2ForFast (Gvn.Scope.of f) (pinsOfFast f (Gvn.Scope.of f)) f bId k s t,
+      bId, k, blk, s, hbId ▸ hblock?_of_mem hP hbm, hs, hdst, hL, ?_⟩
+    rcases hdec with (hself | hpin) | heq
+    · exact .inl (.inl hself)
+    · exact .inl (.inr (decPin_of_decPinM (fun _ hp => pinsOfFast_mem hp) hpin))
+    · exact .inr (decEq_of_decEqM (fun _ hp => pinsOfFast_mem hp) heq)
+
 /-- The check of a pair: the conditions the pass decided (`BranchPrune.decideOf`) are each justified in the input, and the output is
     the input with them replaced by their immediates, the branches on immediates made jumps, and the rest as `sccp_prune`'s. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
-  hPre f &&
+  let G := Gvn.Scope.of f
+  hPreWith G.skel G.dom &&
     match BranchPrune.decideOf f f' with
     | none => false
-    | some L => decChecks f L && BranchPrune.tailOk structs globals (mapFunc L f) f'
+    | some L => decChecksFast G f L && BranchPrune.tailOk structs globals (ImmFold.mapFuncM L f) f'
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, whatever the calldata. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) : FuncSimV c I f' f := by
   unfold checkFunc at h
+  dsimp only at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨hP, h⟩ := h
+  have hP' : hPre f = true := by simpa [Gvn.Scope.of, DomScope.hPreWith_of] using hP
   rcases hd : BranchPrune.decideOf f f' with _ | L
   · rw [hd] at h; cases h
   rw [hd] at h
-  simp only [Bool.and_eq_true] at h
+  simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
   obtain ⟨hdc, ht⟩ := h
-  exact FuncSimV.trans (FuncSim.ofEqSub (BranchPrune.tail_sound ht c I hc hg)) (aliasSimV hP (decWf_of_decChecks hP hdc) c I)
+  exact FuncSimV.trans (FuncSim.ofEqSub (BranchPrune.tail_sound ht c I hc hg))
+    (aliasSimV hP' (decWf_of_decChecksFast hP' hdc) c I)
 
 /-! ## As a step -/
 
