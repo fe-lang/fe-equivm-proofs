@@ -479,7 +479,7 @@ def ruleOfM (tys : Nat → Option Ty) (zdefs sdefs : Nat → Option (Nat × Nat)
     | .imm w n => some (v, .imm w (2 ^ w - 1 - n))
     | .var _ => none
   | [(_, _)], _ =>
-    (ImmFold.foldOf (s.mapOps (ImmFold.aliasOpM LM))).map fun p => (p.1, .imm p.2.1 p.2.2)
+    (BranchPrune.foldAM LM s).map fun p => (p.1, .imm p.2.1 p.2.2)
   | _, _ => none
 
 /-- Precomputed predecessor map `b.id ↦ list of predecessor block ids` for O(log B) `phiOfM`. -/
