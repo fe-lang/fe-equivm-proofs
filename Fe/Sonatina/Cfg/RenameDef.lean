@@ -456,4 +456,185 @@ theorem dom_renameAll (ps : List (Nat × Nat)) (f : HFunc) : (renameAll ps f).do
     simp only [renameAll, List.foldl_cons]
     exact (ih _).trans (dom_renameFunc p.1 p.2 f)
 
+/-! ## Single-pass map-backed renaming -/
+
+/-- Apply an id renaming `g` to a phi's destination and operand variables. -/
+def mapIdsPhi (g : Nat → Nat) (φ : Phi) : Phi :=
+  { mapPhi (renOp g) φ with dst := g φ.dst }
+
+/-- Apply an id renaming `g` to a statement's destinations and operand variables. -/
+def mapIdsStmt (g : Nat → Nat) (s : HStmt) : HStmt :=
+  { s.mapOps (renOp g) with dsts := s.dsts.map fun d => (g d.1, d.2) }
+
+/-- Apply an id renaming `g` to every id in a block. -/
+def mapIdsBlock (g : Nat → Nat) (b : HBlock) : HBlock :=
+  { b with
+    phis := b.phis.map (mapIdsPhi g)
+    body := b.body.map (mapIdsStmt g)
+    term := b.term.mapOps (renOp g) }
+
+/-- Apply an id renaming `g` to every parameter, destination, and operand variable in a function. -/
+def mapIds (g : Nat → Nat) (f : HFunc) : HFunc :=
+  { f with
+    params := f.params.map fun p => (g p.1, p.2)
+    blocks := f.blocks.map (mapIdsBlock g) }
+
+/-- Map-backed id lookup: replaces `x` by `M.find? x`, defaulting to `x`. -/
+def renIdM (M : Steps.NatMap Nat) (x : Nat) : Nat := (M.find? x).getD x
+
+/-- Single-pass renaming of `f` using a precomputed `NatMap` of `(source, target)` pairs. -/
+def renameFuncM (M : Steps.NatMap Nat) (f : HFunc) : HFunc := mapIds (renIdM M) f
+
+private theorem renOp_comp (g₁ g₂ : Nat → Nat) (o : Operand) :
+    renOp g₂ (renOp g₁ o) = renOp (g₂ ∘ g₁) o := by
+  cases o <;> rfl
+
+private theorem aggArg_mapOp_comp (g₁ g₂ : Operand → Operand) (a : AggArg) :
+    (a.mapOp g₁).mapOp g₂ = a.mapOp (g₂ ∘ g₁) := by
+  cases a <;> rfl
+
+private theorem inst_mapOps_comp (g₁ g₂ : Operand → Operand) (i : Inst) :
+    (i.mapOps g₁).mapOps g₂ = i.mapOps (g₂ ∘ g₁) := by
+  cases i <;> simp [Inst.mapOps, List.map_map]
+
+private theorem hinst_mapOps_comp (g₁ g₂ : Operand → Operand) (i : HInst) :
+    (i.mapOps g₁).mapOps g₂ = i.mapOps (g₂ ∘ g₁) := by
+  cases i with
+  | base i => simp only [HInst.mapOps, inst_mapOps_comp]
+  | aggMake ty args => simp only [HInst.mapOps, List.map_map]; congr 2; funext a; exact aggArg_mapOp_comp g₁ g₂ a
+  | enumMake name variant args => simp only [HInst.mapOps, List.map_map]; congr 2; funext a; exact aggArg_mapOp_comp g₁ g₂ a
+  | _ => simp [HInst.mapOps, List.map_map]
+
+private theorem term_mapOps_comp (g₁ g₂ : Operand → Operand) (t : Term) :
+    (t.mapOps g₁).mapOps g₂ = t.mapOps (g₂ ∘ g₁) := by
+  cases t with
+  | brTable s d bs => simp [Term.mapOps, List.map_map]
+  | _ => simp [Term.mapOps, List.map_map]
+
+private theorem hterm_mapOps_comp (g₁ g₂ : Operand → Operand) (t : HTerm) :
+    (t.mapOps g₁).mapOps g₂ = t.mapOps (g₂ ∘ g₁) := by
+  cases t with
+  | base t => simp only [HTerm.mapOps, term_mapOps_comp]
+  | _ => simp [HTerm.mapOps]
+
+private theorem mapIds_comp (g₁ g₂ : Nat → Nat) (f : HFunc) :
+    mapIds g₂ (mapIds g₁ f) = mapIds (g₂ ∘ g₁) f := by
+  have hren : renOp g₂ ∘ renOp g₁ = renOp (g₂ ∘ g₁) := funext (renOp_comp g₁ g₂)
+  cases f with
+  | mk name params ret blocks =>
+    simp only [mapIds, List.map_map, HFunc.mk.injEq, true_and]
+    constructor
+    · rfl
+    · congr 1; funext b
+      cases b with
+      | mk id phis body term =>
+        simp only [Function.comp_def, mapIdsBlock, List.map_map, HBlock.mk.injEq, true_and]
+        refine ⟨?_, ?_, ?_⟩
+        · congr 1; funext φ
+          cases φ with
+          | mk dst ty inc =>
+            simp only [Function.comp_def, mapIdsPhi, mapPhi, List.map_map, Phi.mk.injEq, true_and]
+            congr 1; funext p
+            simp only [Prod.mk.injEq, and_true]
+            exact renOp_comp g₁ g₂ p.1
+        · congr 1; funext s
+          cases s with
+          | mk dsts inst =>
+            simp only [Function.comp_def, mapIdsStmt, HStmt.mapOps, List.map_map, HStmt.mk.injEq, true_and]
+            rw [hinst_mapOps_comp, hren]; rfl
+        · rw [hterm_mapOps_comp, hren]; rfl
+
+private theorem foldl_renId_comp :
+    ∀ (ps : List (Nat × Nat)) (g : Nat → Nat) (x : Nat),
+      (ps.foldl (fun h p => renId p.1 p.2 ∘ h) g) x =
+        (ps.foldl (fun h p => renId p.1 p.2 ∘ h) id) (g x)
+  | [], _, _ => rfl
+  | p :: ps, g, x => by
+    simp only [List.foldl_cons]
+    rw [foldl_renId_comp ps (renId p.1 p.2 ∘ g) x, foldl_renId_comp ps (renId p.1 p.2 ∘ id) (g x)]
+    rfl
+
+private theorem foldl_renId_eq_lookup :
+    ∀ (ps : List (Nat × Nat)),
+      (∀ p ∈ ps, ∀ q ∈ ps, p.2 ≠ q.1) →
+      ∀ x, (ps.foldl (fun h p => renId p.1 p.2 ∘ h) id) x = (ps.lookup x).getD x
+  | [], _, _ => rfl
+  | (a, b) :: ps, hdisj, x => by
+    have hdisj' : ∀ p ∈ ps, ∀ q ∈ ps, p.2 ≠ q.1 :=
+      fun p hp q hq => hdisj p (List.mem_cons_of_mem _ hp) q (List.mem_cons_of_mem _ hq)
+    simp only [List.foldl_cons]
+    rw [foldl_renId_comp ps (renId a b ∘ id) x, foldl_renId_eq_lookup ps hdisj']
+    by_cases hxa : x = a
+    · subst hxa
+      have hnone : ps.lookup b = none := by
+        cases hl : ps.lookup b with
+        | none => rfl
+        | some v =>
+          have hmem : (b, v) ∈ ps := Steps.mem_of_lookup hl
+          exact absurd rfl (hdisj (x, b) (List.mem_cons_self ..) (b, v) (List.mem_cons_of_mem _ hmem))
+      simp [renId, List.lookup, hnone]
+    · have hne : (x == a) = false := beq_false_of_ne hxa
+      simp [renId, hxa, List.lookup, hne]
+
+private theorem renameAll_eq_mapIds_aux :
+    ∀ (ps : List (Nat × Nat)) (g : Nat → Nat) (f : HFunc),
+      renameAll ps (mapIds g f) = mapIds (ps.foldl (fun h p => renId p.1 p.2 ∘ h) g) f
+  | [], _, _ => rfl
+  | p :: ps, g, f => by
+    simp only [renameAll, List.foldl_cons]
+    change renameAll ps (mapIds (renId p.1 p.2) (mapIds g f)) = _
+    rw [mapIds_comp, renameAll_eq_mapIds_aux ps (renId p.1 p.2 ∘ g) f]
+
+/-- Single-pass `renameFuncM (.ofList ps) f` equals `renameAll ps f` whenever no target id of `ps`
+    is also a source id of `ps`. -/
+theorem renameAll_eq_renameFuncM {ps : List (Nat × Nat)} (hdisj : ∀ p ∈ ps, ∀ q ∈ ps, p.2 ≠ q.1)
+    (f : HFunc) : renameAll ps f = renameFuncM (.ofList ps) f := by
+  have hid : mapIds id f = f := by
+    have hren : renOp id = id := funext fun o => by cases o <;> rfl
+    cases f with
+    | mk name params ret blocks =>
+      simp only [mapIds, HFunc.mk.injEq, true_and]
+      constructor
+      · simp
+      · refine List.map_id'' (fun b => ?_) blocks
+        cases b with
+        | mk id phis body term =>
+          simp only [mapIdsBlock, HBlock.mk.injEq, true_and]
+          refine ⟨?_, ?_, ?_⟩
+          · refine List.map_id'' (fun φ => ?_) phis
+            cases φ with
+            | mk dst ty inc =>
+              simp only [mapIdsPhi, mapPhi, hren, id_eq, Phi.mk.injEq, true_and]
+              exact List.map_id'' (fun p => rfl) inc
+          · refine List.map_id'' (fun s => ?_) body
+            cases s with
+            | mk dsts inst =>
+              simp only [mapIdsStmt, HStmt.mapOps, hren, HStmt.mk.injEq]
+              refine ⟨List.map_id'' (fun d => rfl) dsts, ?_⟩
+              cases inst with
+              | base i =>
+                cases i <;> simp [HInst.mapOps, Inst.mapOps]
+              | aggMake ty args =>
+                simp only [HInst.mapOps, HInst.aggMake.injEq, true_and]
+                exact List.map_id'' (fun a => by cases a <;> rfl) args
+              | enumMake name variant args =>
+                simp only [HInst.mapOps, HInst.enumMake.injEq, true_and]
+                exact List.map_id'' (fun a => by cases a <;> rfl) args
+              | _ => simp [HInst.mapOps]
+          · cases term with
+            | base t =>
+              cases t with
+              | brTable s d bs =>
+                simp only [HTerm.mapOps, Term.mapOps, hren, id_eq, HTerm.base.injEq, Term.brTable.injEq, true_and]
+                exact List.map_id'' (fun p => rfl) bs
+              | _ => simp [HTerm.mapOps, Term.mapOps, hren]
+            | _ => simp [HTerm.mapOps, hren]
+  have hfun : ps.foldl (fun h p => renId p.1 p.2 ∘ h) id = renIdM (.ofList ps) := by
+    funext x
+    rw [foldl_renId_eq_lookup ps hdisj x, renIdM, Steps.NatMap.find?_ofList]
+  calc renameAll ps f
+      = renameAll ps (mapIds id f) := by rw [hid]
+    _ = mapIds (ps.foldl (fun h p => renId p.1 p.2 ∘ h) id) f := renameAll_eq_mapIds_aux ps id f
+    _ = renameFuncM (.ofList ps) f := by rw [hfun]; rfl
+
 end Fe.Sonatina.Cfg.RenameDef

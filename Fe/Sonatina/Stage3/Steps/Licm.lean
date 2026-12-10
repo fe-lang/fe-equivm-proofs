@@ -62,7 +62,8 @@ def maxId (f f' : HFunc) : Nat := (f.ids ++ f'.ids).foldl max 0
 
 /-- The moves of a pair: the moved `v` goes to `p`, and its in-loop definition is named `w = maxId f f' + 1 + i` (the `i`th moved). -/
 def movesOf (f f' : HFunc) : List Move :=
-  (movedOf f f').zipIdx.map fun q => ⟨maxId f f' + 1 + q.2, q.1.1, q.1.2⟩
+  let base := maxId f f' + 1
+  (movedOf f f').zipIdx.map fun q => ⟨base + q.2, q.1.1, q.1.2⟩
 
 /-! ## The check -/
 
@@ -81,17 +82,24 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (sym
   let ms := movesOf f f'
   if ms.isEmpty then decide (f' = f) && hPre f
   else
-    let g := renamed ms f
-    let g1 := hoistAdd g ms
-    let g2 := ImmFold.mapFuncM (aliasesOf ms) g1
-    let g3 := dropped ms g2
-    if !decide (g3 = f') then false
+    let ps := ms.map fun m => (m.v, m.w)
+    let M : Steps.NatMap Nat := .ofList ps
+    if !ms.all (fun m => (M.find? m.w).isNone) then false
     else
-      let ids := f.idSet
-      let T := f.dom
-      ms.all (fun m => (ids.find? m.w).isNone) && decide (ms.map (·.w)).Nodup &&
-        hPreWith f.skel T && LicmHoist.hoistCheckWithDom T g1 g ms &&
-        AdceH.checkFuncSWithDom structs globals syms T g2 g3
+      let g := RenameDef.renameFuncM M f
+      let L := aliasesOf ms
+      let LM : Steps.NatMap Operand := .ofList L
+      let dm := g.defMap
+      let g1 := LicmHoist.hoistAddM dm LM g ms
+      let g2 := ImmFold.mapFuncM L g1
+      let g3 := dropped ms g2
+      if !decide (g3 = f') then false
+      else
+        let ids := f.idSet
+        let T := f.dom
+        ms.all (fun m => (ids.find? m.w).isNone) && Steps.distinct (ms.map (·.w)) &&
+          hPreWith f.skel T && LicmHoist.hoistCheckWithDom T dm L LM g1 g ms &&
+          AdceH.checkFuncSWithDom structs globals syms T g2 g3
 
 /-- A pair `checkFunc` accepts is a refinement. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {syms : List String} {f f' : HFunc}
@@ -106,18 +114,36 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     rw [h.1]
     exact FuncSim.ofEqSub (FuncSim.refl (fundH c I) f)
   · split at h; · cases h
+    rename_i hdisjB
+    have hdisj : ∀ p ∈ ms.map (fun m => (m.v, m.w)), ∀ q ∈ ms.map (fun m => (m.v, m.w)), p.2 ≠ q.1 := by
+      have hall : (ms.all fun m => ((Steps.NatMap.ofList (ms.map fun m => (m.v, m.w))).find? m.w).isNone) = true := by
+        simpa using hdisjB
+      intro p hp q hq heq
+      obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
+      obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hq
+      have hnone := List.all_eq_true.mp hall m hm
+      rw [Steps.NatMap.find?_ofList, Option.isNone_iff_eq_none] at hnone
+      have hmem : (m'.v, m'.w) ∈ ms.map (fun m => (m.v, m.w)) := List.mem_map.mpr ⟨m', hm', rfl⟩
+      have hne := List.lookup_eq_none_iff.mp hnone (m'.v, m'.w) hmem
+      simp only at heq
+      simp [heq] at hne
+    have hren : RenameDef.renameFuncM (.ofList (ms.map fun m => (m.v, m.w))) f = renamed ms f :=
+      (RenameDef.renameAll_eq_renameFuncM hdisj f).symm
+    simp only [hren, LicmHoist.hoistAddM_eq, ImmFold.mapFuncM_eq] at h
+    split at h; · cases h
     rename_i hne
-    have heq : dropped ms (ImmFold.mapFuncM (aliasesOf ms) (hoistAdd (renamed ms f) ms)) = f' := by
+    have heq : dropped ms (mapFunc (aliasesOf ms) (hoistAdd (renamed ms f) ms)) = f' := by
       simpa using hne
-    simp only [ImmFold.mapFuncM_eq] at h heq
     have hdom_g : (renamed ms f).dom = f.dom := RenameDef.dom_renameAll _ f
     have hdom_g1 : (hoistAdd (renamed ms f) ms).dom = f.dom :=
       (LicmHoist.dom_hoistAdd _ _).trans hdom_g
     have hdom_g2 : (mapFunc (aliasesOf ms) (hoistAdd (renamed ms f) ms)).dom = f.dom :=
       (ImmFold.dom_mapFunc _ _).trans hdom_g1
-    rw [LicmHoist.hoistCheckWithDom_eq rfl hdom_g1.symm, AdceH.checkFuncSWithDom_eq hdom_g2.symm] at h
-    simp only [HFunc.not_in_idSet, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨hfresh, hnd⟩, -⟩, hh⟩, hA⟩ := h
+    rw [AdceH.checkFuncSWithDom_eq hdom_g2.symm] at h
+    simp only [HFunc.not_in_idSet, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+    obtain ⟨⟨⟨⟨hfresh, hndB⟩, -⟩, hhB⟩, hA⟩ := h
+    have hh := LicmHoist.hoistCheck_of_hoistCheckWithDom rfl hdom_g1.symm hhB
+    have hnd := Steps.distinct_nodup hndB
     subst heq
     refine FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncS_sound hA c I hc hg hsyms))
       (FuncSimV.trans (LicmHoist.hoistSim hh c I)

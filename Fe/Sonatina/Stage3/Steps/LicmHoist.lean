@@ -316,12 +316,36 @@ def copyOfM (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)
 theorem copyOfM_eq (g : HFunc) (L : List (Nat × Operand)) (m : Move) : copyOfM g.defMap L m = copyOf g L m := by
   simp [copyOfM, copyOf, locate, HFunc.defMap_find?]
 
+/-- `copyOfM` reading a precomputed `NatMap` for `L` (`copyOfMM_eq`). -/
+def copyOfMM (dm : Steps.NatMap (Nat × Nat × HStmt)) (LM : Steps.NatMap Operand) (m : Move) : Option HStmt :=
+  match dm.find? m.w with
+  | some (_, _, ⟨[(_, ty)], i⟩) => some ⟨[(m.v, ty)], i.mapOps (ImmFold.aliasOpM LM)⟩
+  | _ => none
+
+theorem copyOfMM_eq (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) (m : Move) :
+    copyOfMM dm (.ofList L) m = copyOfM dm L m := by
+  simp [copyOfMM, copyOfM, ImmFold.aliasOpM_eq]
+
 /-- `g` with the copies of the moves appended, in the order of `ms`, to the bodies of the blocks they go to. -/
 def hoistAdd (g : HFunc) (ms : List Move) : HFunc :=
   let L := aliasesOf ms
   let dm := g.defMap
   { g with blocks := g.blocks.map fun b =>
       { b with body := b.body ++ (ms.filter (·.p == b.id)).filterMap (copyOfM dm L) } }
+
+/-- `hoistAdd` reusing precomputed `defMap` and `NatMap` for `aliasesOf ms` (`hoistAddM_eq`). -/
+def hoistAddM (dm : Steps.NatMap (Nat × Nat × HStmt)) (LM : Steps.NatMap Operand) (g : HFunc) (ms : List Move) : HFunc :=
+  { g with blocks := g.blocks.map fun b =>
+      { b with body := b.body ++ (ms.filter (·.p == b.id)).filterMap (copyOfMM dm LM) } }
+
+theorem hoistAddM_eq (g : HFunc) (ms : List Move) :
+    hoistAddM g.defMap (.ofList (aliasesOf ms)) g ms = hoistAdd g ms := by
+  unfold hoistAddM hoistAdd
+  congr 1
+  congr 1; funext b
+  congr 1; congr 1
+  congr 1; funext m
+  exact copyOfMM_eq g.defMap (aliasesOf ms) m
 
 /-- `hoistAdd` preserves the dominator tree of `g`. -/
 theorem dom_hoistAdd (g : HFunc) (ms : List Move) : (hoistAdd g ms).dom = g.dom := by
@@ -398,19 +422,26 @@ def aliasesOk (g : HFunc) (L : List (Nat × Operand)) : Bool :=
     | .var v => entryOkM dm S.defs S.dom tys LM p.1 v || entryOkWM dm S.defs S.dom LM p.1 v
     | .imm .. => false
 
-/-- `aliasesOk` reusing a precomputed dominator tree `T` for `g` (`aliasesOkWithDom_eq`). -/
-def aliasesOkWithDom (T : Steps.DomTree) (g : HFunc) (L : List (Nat × Operand)) : Bool :=
+/-- `aliasesOk` reusing a precomputed dominator tree `T` and alias map `LM` for `g` (`aliasesOkWithDomM_eq`). -/
+def aliasesOkWithDomM (T : Steps.DomTree) (g : HFunc) (L : List (Nat × Operand)) (LM : Steps.NatMap Operand) : Bool :=
   let S := DomScope.ofWithDom g T
   let dm := g.defMap
   let tys := g.tyMap
-  let LM : Steps.NatMap Operand := .ofList L
   hPreWith S.skel S.dom && L.all fun p => match p.2 with
     | .var v => entryOkM dm S.defs S.dom tys LM p.1 v || entryOkWM dm S.defs S.dom LM p.1 v
     | .imm .. => false
 
-theorem aliasesOkWithDom_eq {T : Steps.DomTree} {g : HFunc} {L : List (Nat × Operand)} (hT : T = g.dom) :
-    aliasesOkWithDom T g L = aliasesOk g L := by
+theorem aliasesOkWithDomM_eq {T : Steps.DomTree} {g : HFunc} {L : List (Nat × Operand)} (hT : T = g.dom) :
+    aliasesOkWithDomM T g L (.ofList L) = aliasesOk g L := by
   subst hT; rfl
+
+/-- `aliasesOk` reusing a precomputed dominator tree `T` for `g` (`aliasesOkWithDom_eq`). -/
+def aliasesOkWithDom (T : Steps.DomTree) (g : HFunc) (L : List (Nat × Operand)) : Bool :=
+  aliasesOkWithDomM T g L (.ofList L)
+
+theorem aliasesOkWithDom_eq {T : Steps.DomTree} {g : HFunc} {L : List (Nat × Operand)} (hT : T = g.dom) :
+    aliasesOkWithDom T g L = aliasesOk g L :=
+  aliasesOkWithDomM_eq hT
 
 /-- The check: the fresh ids are distinct and unused in `g`; each copy is of the three classes (so `Pure`); `g1 = hoistAdd g ms`
     is in strict SSA form (each operand of a copy is available at the end of its block, where it is added) and each move is well
@@ -423,19 +454,24 @@ def hoistCheck (g : HFunc) (ms : List Move) : Bool :=
     ms.all (fun m => (copyOfM dm L m).all fun s => pureInst s.inst) &&
       aliasesOk (hoistAdd g ms) L
 
-/-- `hoistCheck` reusing precomputed `g1 = hoistAdd g ms` and `T = g1.dom` (`hoistCheckWithDom_eq`). -/
-def hoistCheckWithDom (T : Steps.DomTree) (g1 g : HFunc) (ms : List Move) : Bool :=
+/-- `hoistCheck` reusing precomputed `T = g1.dom`, `dm = g.defMap`, `L = aliasesOf ms`, `LM = .ofList L`,
+    and `g1 = hoistAdd g ms`, with `O(n log n)` distinctness check (`hoistCheck_of_hoistCheckWithDom`). -/
+def hoistCheckWithDom (T : Steps.DomTree) (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand))
+    (LM : Steps.NatMap Operand) (g1 g : HFunc) (ms : List Move) : Bool :=
   let ids := g.idSet
-  let L := aliasesOf ms
-  let dm := g.defMap
-  decide (ms.map (·.v)).Nodup && ms.all (fun m => (ids.find? m.v).isNone) &&
-    ms.all (fun m => (copyOfM dm L m).all fun s => pureInst s.inst) &&
-      aliasesOkWithDom T g1 L
+  Steps.distinct (ms.map (·.v)) && ms.all (fun m => (ids.find? m.v).isNone) &&
+    ms.all (fun m => (copyOfMM dm LM m).all fun s => pureInst s.inst) &&
+      aliasesOkWithDomM T g1 L LM
 
-theorem hoistCheckWithDom_eq {T : Steps.DomTree} {g1 g : HFunc} {ms : List Move}
-    (hg1 : g1 = hoistAdd g ms) (hT : T = g1.dom) :
-    hoistCheckWithDom T g1 g ms = hoistCheck g ms := by
-  subst hg1; subst hT; rfl
+theorem hoistCheck_of_hoistCheckWithDom {T : Steps.DomTree} {g1 g : HFunc} {ms : List Move}
+    (hg1 : g1 = hoistAdd g ms) (hT : T = g1.dom)
+    (h : hoistCheckWithDom T g.defMap (aliasesOf ms) (.ofList (aliasesOf ms)) g1 g ms = true) :
+    hoistCheck g ms = true := by
+  subst hg1
+  unfold hoistCheckWithDom at h
+  unfold hoistCheck
+  simp only [Bool.and_eq_true, copyOfMM_eq, aliasesOkWithDomM_eq hT] at h ⊢
+  exact ⟨⟨⟨decide_eq_true (Steps.distinct_nodup h.1.1.1), h.1.1.2⟩, h.1.2⟩, h.2⟩
 
 /-- Why `hoistCheck` refuses `g` and `ms`, as a short reason (nothing is proved about it). -/
 def whyHoist (g : HFunc) (ms : List Move) : Option String :=
