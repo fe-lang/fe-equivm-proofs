@@ -134,7 +134,33 @@ def meetAt (ok : HBlock → α → Bool) (headId : Option Nat) (preds : Steps.Na
   else
     match ((preds.find? blk.id).getD []).filterMap X.find? with
     | [] => []
-    | g :: gs => (g.filter (ok blk)).filter fun φ => gs.all (·.contains φ)
+    | [g] => g.filter (ok blk)
+    | g :: gs => g.filter fun φ => gs.all (·.contains φ) && ok blk φ
+
+/-- One dirty-filtered pass over `order`: visits only blocks in `dirty`, recomputes their meet and exit facts,
+    and marks successors of changed blocks in the next round's dirty set. -/
+private def passDirty (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
+    (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat)
+    (dirty : Steps.NatMap Unit) (R X : Steps.NatMap (List α)) :
+    Steps.NatMap (List α) × Steps.NatMap (List α) × Steps.NatMap Unit × Bool :=
+  order.foldl (fun (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Steps.NatMap Unit × Bool) b =>
+    let (R, X, nextDirty, _) := st
+    if (dirty.find? b).isNone && (nextDirty.find? b).isNone then st
+    else match B.find? b with
+      | none => st
+      | some blk =>
+        let new := meetAt ok headId preds X blk
+        let rChanged := match R.find? b with
+          | some old => !(new.length == old.length && new.all old.contains)
+          | none => true
+        if !rChanged then st
+        else
+          let ex := blk.body.foldl tr new
+          let xChanged := match X.find? b with
+            | some oldX => !(ex.length == oldX.length && ex.all oldX.contains)
+            | none => true
+          let nd := if xChanged then blk.term.succs.foldl (fun m s => m.insert s ()) nextDirty else nextDirty
+          (R.insert b new, X.insert b ex, nd, true)) (R, X, .empty, false)
 
 /-- One pass over the blocks in the order: each block claims the meet of its predecessors' ends as found so far, and a block
     whose claims changed has its end found again.  Whether a claim changed. -/
@@ -142,25 +168,23 @@ def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (hea
     (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat)
     (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Bool) :
     Steps.NatMap (List α) × Steps.NatMap (List α) × Bool :=
-  order.foldl (fun (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Bool) b => match B.find? b with
-    | none => st
-    | some blk =>
-      let (R, X, _) := st
-      let new := meetAt ok headId preds X blk
-      match R.find? b with
-      | some old => if new.length == old.length && new.all old.contains then st else
-        (R.insert b new, X.insert b (blk.body.foldl tr new), true)
-      | none =>
-        (R.insert b new, X.insert b (blk.body.foldl tr new), true)) st
+  let (R', X', _, ch) := passDirty tr ok headId B preds order (natSet order) st.1 st.2.1
+  (R', X', st.2.2 || ch)
+
+/-- Dirty-filtered passes until one changes no claim (at most `n`); `none` if none is stable by then. -/
+private def fixDirty (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
+    (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat) :
+    Nat → Steps.NatMap Unit → Steps.NatMap (List α) × Steps.NatMap (List α) → Option (Steps.NatMap (List α))
+  | 0, _, _ => none
+  | n + 1, dirty, (R, X) =>
+    let (R', X', nextDirty, ch) := passDirty tr ok headId B preds order dirty R X
+    if ch then fixDirty tr ok headId B preds order n nextDirty (R', X') else some R'
 
 /-- Passes until one changes no claim (at most `n`); `none` if none is stable by then. -/
 def fix (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
-    (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat) :
-    Nat → Steps.NatMap (List α) × Steps.NatMap (List α) → Option (Steps.NatMap (List α))
-  | 0, _ => none
-  | n + 1, (R, X) =>
-    let (R', X', ch) := pass tr ok headId B preds order (R, X, false)
-    if ch then fix tr ok headId B preds order n (R', X') else some R'
+    (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat)
+    (n : Nat) (st : Steps.NatMap (List α) × Steps.NatMap (List α)) : Option (Steps.NatMap (List α)) :=
+  fixDirty tr ok headId B preds order n (natSet order) st
 
 /-- Claims for the entry of each block of `f` using precomputed `reach`, none if the passes do not settle (untrusted). -/
 def hintWith (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc)

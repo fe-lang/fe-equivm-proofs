@@ -81,11 +81,11 @@ def deadOk (structs : List (String × List Ty)) (D : List Nat) (f f' : HFunc) : 
   let dm := f.defMap
   let dset := natSet D
   let tys := f.tyMap
-  hPre f && rootsOkM structs dm dset D && usesOk structs D f && f'.name == f.name && decide (f'.params = f.params) &&
+  hPre f && rootsOkM structs dm dset D && usesOkM structs dset f && f'.name == f.name && decide (f'.params = f.params) &&
     decide (f'.rets = f.rets) && f'.blocks.length == f.blocks.length &&
     (f'.blocks.zip f.blocks).all fun p =>
       p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term) &&
-        mergeOk (fun s => isDeadStore D s && storeOkM structs tys s) p.2.body p.1.body &&
-        p.1.body.all (fun s => !isDeadStore D s)
+        mergeOk (fun s => isDeadStoreM dset s && storeOkM structs tys s) p.2.body p.1.body &&
+        p.1.body.all (fun s => !isDeadStoreM dset s)
 
 end Fe.Sonatina.Stage3.Place.LsDead
