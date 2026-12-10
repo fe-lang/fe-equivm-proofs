@@ -52,7 +52,7 @@ private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
 
 /-- Rewrite long `List.cons` chains into balanced binary trees of `List.append` so the kernel
     typechecks large fixture terms without hitting default recursion depth limits. -/
-private partial def balanceLists (e : Expr) : Expr :=
+partial def balanceLists (e : Expr) : Expr :=
   if e.isAppOfArity ``List.cons 3 then
     let u := e.getAppFn.constLevels!
     let α := e.getAppArgs[0]!

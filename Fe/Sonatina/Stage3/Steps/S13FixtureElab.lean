@@ -14,7 +14,8 @@ open Lean Elab Command Fe.Sonatina Fe.Sonatina.H
 
 private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
   liftCoreM <| addDecl <| .defnDecl
-    { name, levelParams := [], type := ty, value := val, hints := .abbrev, safety := .safe }
+    { name, levelParams := [], type := ty, value := Fe.Sonatina.Stage3.Place.balanceLists val,
+      hints := .abbrev, safety := .safe }
 
 deriving instance Lean.ToExpr for Pre.Changed
 deriving instance Lean.ToExpr for Pre.Rec
