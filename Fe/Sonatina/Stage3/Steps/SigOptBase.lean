@@ -1,4 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.SigOpt
+import Fe.Sonatina.Cfg.Rename
+import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Stage3.Steps.MemLegInv
 import Fe.Sonatina.Stage3.Steps.MemLegBlock

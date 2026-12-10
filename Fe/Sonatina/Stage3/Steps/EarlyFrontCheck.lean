@@ -54,6 +54,16 @@ def checkObjLowerOf (ck : H.Object → DChanged → Bool) (h : H.Object) (c : He
 /-- `obj_lower` is accepted if it changed nothing, or if `ObjLower.checkUpdate` accepts its step. -/
 def checkObjLower (h : H.Object) (c : Head.Slot DChanged) : Bool := checkObjLowerOf ObjLower.checkUpdate h c
 
+/-- The object immediately after `f.constref`, obtained by unwinding `const_data` through `obj_lower`. -/
+def constrefAfter (f : Rec) (h : H.Object) : H.Object :=
+  let h7 := f.objLower.apply DChanged.before h
+  let h6 := f.objLoadStore.apply Pre.Changed.before h7
+  let h5 := f.objAbiElide.apply Pre.Changed.before h6
+  let h4 := f.objByvalAbi.apply Pre.Changed.before h5
+  let h3 := f.objOutParam.apply Pre.Changed.before h4
+  let h2 := f.objectCombine.apply Pre.Changed.before h3
+  f.constData.apply DChanged.before h2
+
 /-- Pure core check of the seven non-constref passes of `Early.Front` (`const_data` through
     `obj_lower`), omitting `Group.check Group.constrefPasses` so leaf proof files do not import
     `Group.lean` when `constref` is empty. -/

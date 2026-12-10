@@ -354,10 +354,26 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "  decide +kernel\n\n" ++
     s!"end {ns}\n"
 
-  -- Layer 1: S13..Select checks (~0.85 GB each via lightweight *Check modules!)
-  let emptyRaw := Group.allEmpty mem.rawMemoryCleanup && mem.rawMemoryCleanup.length == 22
-  let emptyAgg := Group.allEmpty early.aggregateCleanup && early.aggregateCleanup.length == 21
-  let emptyCr := Group.allEmpty front.constref && front.constref.length == 6
+  -- Layer 1: S13..Select checks (~0.85 GB each via lightweight *Check + GroupCheck modules!)
+  let fmtNatList (xs : List Nat) : String :=
+    "[" ++ String.intercalate ", " (xs.map toString) ++ "]"
+  let splitGroup (cs : List Group.Step) (pureChk : Nat → H.Object → Group.Step → Bool) (hAfter : H.Object) :
+      List Nat × List Nat :=
+    let active := (cs.zipIdx).filterMap fun (c, i) => if Group.emptyStep c then none else some i
+    let pureIdxs := active.filter fun i => pureChk i (Group.stepBefore cs i hAfter) (Group.stepAt cs i)
+    let heavyIdxs := active.filter fun i => !(pureChk i (Group.stepBefore cs i hAfter) (Group.stepAt cs i))
+    (pureIdxs, heavyIdxs)
+  let hAfterMem := pre.before before
+  let hAfterEarly := early.postValidatePrune.before (mem.before hAfterMem)
+  let hAfterFront := Early.Front.constrefAfter front (head.before (early.before (mem.before hAfterMem)))
+  let (rawPure, rawHeavy) := splitGroup mem.rawMemoryCleanup Group.pureRawCheckAt hAfterMem
+  let (aggPure, aggHeavy) := splitGroup early.aggregateCleanup Group.pureAggregateCheckAt hAfterEarly
+  let (crPure, crHeavy) := splitGroup front.constref Group.pureConstrefCheckAt hAfterFront
+  let emptyRaw := rawPure.isEmpty && rawHeavy.isEmpty && mem.rawMemoryCleanup.length == 22
+  let emptyAgg := aggPure.isEmpty && aggHeavy.isEmpty && early.aggregateCleanup.length == 21
+  let emptyCr := crPure.isEmpty && crHeavy.isEmpty && front.constref.length == 6
+  let mut extraImports : List String := []
+  let mut extraFiles : Nat := 0
 
   writeOut outDir "S13Check.lean" <|
     "import Fe.Sonatina.Stage3.Steps.S13Check\n" ++
@@ -377,6 +393,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "  decide +kernel\n\n" ++
     s!"end {ns}\n"
 
+  -- MemCheck: always pure lightweight (~0.85 GB)
   writeOut outDir "MemCheck.lean" <|
     if emptyRaw then
       "import Fe.Sonatina.Stage3.Steps.MemCheck\n" ++
@@ -391,14 +408,42 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
     else
-      "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+      "import Fe.Sonatina.Stage3.Steps.MemCheck\n" ++
+      "import Fe.Sonatina.Stage3.Steps.GroupCheck\n" ++
       s!"{imp "PipeData"}\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Fe.Sonatina.Stage3.Place\n\n" ++
-      "theorem mem_check : Mem.check mem (pre.before before) = true := by\n" ++
+      "theorem mem_check_core : Mem.checkCore mem (pre.before before) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem mem_raw_len : mem.rawMemoryCleanup.length = 22 := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"theorem mem_raw_nonactive : Group.nonActiveEmpty ({fmtNatList rawPure} ++ {fmtNatList rawHeavy}) mem.rawMemoryCleanup = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+  if !emptyRaw && !rawPure.isEmpty then
+    extraImports := extraImports ++ [imp "MemPure"]
+    extraFiles := extraFiles + 1
+    writeOut outDir "MemPure.lean" <|
+      "import Fe.Sonatina.Stage3.Steps.GroupCheck\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      s!"theorem mem_raw_pure : Group.checkIndices Group.pureRawCheckAt {fmtNatList rawPure} mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+  if !emptyRaw && !rawHeavy.isEmpty then
+    extraImports := extraImports ++ [imp "MemGroup"]
+    extraFiles := extraFiles + 1
+    writeOut outDir "MemGroup.lean" <|
+      "import Fe.Sonatina.Stage3.Steps.Group\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      s!"theorem mem_raw_heavy : Group.checkPassIndices Group.rawPasses {fmtNatList rawHeavy} mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
 
+  -- EarlyCheck: always pure lightweight (~0.85 GB)
   writeOut outDir "EarlyCheck.lean" <|
     if emptyAgg then
       "import Fe.Sonatina.Stage3.Steps.EarlyCheck\n" ++
@@ -413,11 +458,38 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
     else
-      "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+      "import Fe.Sonatina.Stage3.Steps.EarlyCheck\n" ++
+      "import Fe.Sonatina.Stage3.Steps.GroupCheck\n" ++
       s!"{imp "PipeData"}\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Fe.Sonatina.Stage3.Place\n\n" ++
-      "theorem early_check : Early.check early (mem.before (pre.before before)) = true := by\n" ++
+      "theorem early_check_core : Early.checkCore early (mem.before (pre.before before)) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem early_agg_len : early.aggregateCleanup.length = 21 := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"theorem early_agg_nonactive : Group.nonActiveEmpty ({fmtNatList aggPure} ++ {fmtNatList aggHeavy}) early.aggregateCleanup = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+  if !emptyAgg && !aggPure.isEmpty then
+    extraImports := extraImports ++ [imp "EarlyPure"]
+    extraFiles := extraFiles + 1
+    writeOut outDir "EarlyPure.lean" <|
+      "import Fe.Sonatina.Stage3.Steps.GroupCheck\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      s!"theorem early_agg_pure : Group.checkIndices Group.pureAggregateCheckAt {fmtNatList aggPure} early.aggregateCleanup (early.postValidatePrune.before (mem.before (pre.before before))) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+  if !emptyAgg && !aggHeavy.isEmpty then
+    extraImports := extraImports ++ [imp "EarlyGroup"]
+    extraFiles := extraFiles + 1
+    writeOut outDir "EarlyGroup.lean" <|
+      "import Fe.Sonatina.Stage3.Steps.Group\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      s!"theorem early_agg_heavy : Group.checkPassIndices Group.aggregatePasses {fmtNatList aggHeavy} early.aggregateCleanup (early.postValidatePrune.before (mem.before (pre.before before))) = true := by\n" ++
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
 
@@ -430,6 +502,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "  decide +kernel\n\n" ++
     s!"end {ns}\n"
 
+  -- FrontCheck: always pure lightweight (~0.85 GB)
   writeOut outDir "FrontCheck.lean" <|
     if emptyCr then
       "import Fe.Sonatina.Stage3.Steps.EarlyFrontCheck\n" ++
@@ -444,11 +517,40 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
     else
-      "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
+      "import Fe.Sonatina.Stage3.Steps.EarlyFrontCheck\n" ++
+      "import Fe.Sonatina.Stage3.Steps.GroupCheck\n" ++
       s!"{imp "PipeData"}\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Fe.Sonatina.Stage3.Place\n\n" ++
-      "theorem front_check : Early.Front.check front (head.before (early.before (mem.before (pre.before before)))) = true := by\n" ++
+      "theorem front_check_core : Early.Front.checkCore front (head.before (early.before (mem.before (pre.before before)))) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem front_cr_len : front.constref.length = 6 := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"theorem front_cr_nonactive : Group.nonActiveEmpty ({fmtNatList crPure} ++ {fmtNatList crHeavy}) front.constref = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+  if !emptyCr && !crPure.isEmpty then
+    extraImports := extraImports ++ [imp "FrontPure"]
+    extraFiles := extraFiles + 1
+    writeOut outDir "FrontPure.lean" <|
+      "import Fe.Sonatina.Stage3.Steps.GroupCheck\n" ++
+      "import Fe.Sonatina.Stage3.Steps.EarlyFrontCheck\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      s!"theorem front_cr_pure : Group.checkIndices Group.pureConstrefCheckAt {fmtNatList crPure} front.constref (Early.Front.constrefAfter front (head.before (early.before (mem.before (pre.before before))))) = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      s!"end {ns}\n"
+  if !emptyCr && !crHeavy.isEmpty then
+    extraImports := extraImports ++ [imp "FrontGroup"]
+    extraFiles := extraFiles + 1
+    writeOut outDir "FrontGroup.lean" <|
+      "import Fe.Sonatina.Stage3.Steps.Group\n" ++
+      "import Fe.Sonatina.Stage3.Steps.EarlyFrontCheck\n" ++
+      s!"{imp "PipeData"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina.Stage3.Place\n\n" ++
+      s!"theorem front_cr_heavy : Group.checkPassIndices Group.constrefPasses {fmtNatList crHeavy} front.constref (Early.Front.constrefAfter front (head.before (early.before (mem.before (pre.before before))))) = true := by\n" ++
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
 
@@ -467,17 +569,30 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     if emptyRaw then
       "private theorem mem_check : Mem.check mem (pre.before before) = true :=\n" ++
       "  Mem.check_of_checkCore mem_check_core mem_raw_len mem_raw_empty\n\n"
-    else ""
+    else
+      let pArg := if rawPure.isEmpty then "rfl" else "mem_raw_pure"
+      let hArg := if rawHeavy.isEmpty then "rfl" else "mem_raw_heavy"
+      "private theorem mem_check : Mem.check mem (pre.before before) = true :=\n" ++
+      s!"  Mem.check_of_parts mem_check_core (Group.check_raw_of_split mem_raw_len mem_raw_nonactive {pArg} {hArg})\n\n"
   let liftEarly :=
     if emptyAgg then
       "private theorem early_check : Early.check early (mem.before (pre.before before)) = true :=\n" ++
       "  Early.check_of_checkCore early_check_core early_agg_len early_agg_empty\n\n"
-    else ""
+    else
+      let pArg := if aggPure.isEmpty then "rfl" else "early_agg_pure"
+      let hArg := if aggHeavy.isEmpty then "rfl" else "early_agg_heavy"
+      "private theorem early_check : Early.check early (mem.before (pre.before before)) = true :=\n" ++
+      s!"  Early.check_of_parts early_check_core (Group.check_aggregate_of_split early_agg_len early_agg_nonactive {pArg} {hArg})\n\n"
   let liftFront :=
     if emptyCr then
       "private theorem front_check : Early.Front.check front (head.before (early.before (mem.before (pre.before before)))) = true :=\n" ++
       "  Early.Front.check_of_checkCore front_check_core front_cr_len front_cr_empty\n\n"
-    else ""
+    else
+      let pArg := if crPure.isEmpty then "rfl" else "front_cr_pure"
+      let hArg := if crHeavy.isEmpty then "rfl" else "front_cr_heavy"
+      "private theorem front_check : Early.Front.check front (head.before (early.before (mem.before (pre.before before)))) = true :=\n" ++
+      s!"  Early.Front.check_of_parts front_check_core (Group.check_constref_of_split front_cr_len front_cr_nonactive {pArg} {hArg})\n\n"
+  let extraImpStr := if extraImports.isEmpty then "" else String.intercalate "\n" extraImports ++ "\n"
   let objExpr :=
     "Object.ofModule ir.module ir.initEntry ir.runtimeEntry\n" ++
     "      (front.before (head.before (early.before (mem.before (pre.before before))))).init.symbols\n" ++
@@ -495,7 +610,8 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
     s!"{imp "Code"}\n{imp "Validate"}\n{imp "CheckSpills"}\n{imp "PlaceCheck"}\n" ++
     s!"{imp "DeployCheck"}\n{imp "S13Check"}\n{imp "PreCheck"}\n{imp "MemCheck"}\n" ++
-    s!"{imp "EarlyCheck"}\n{imp "HeadCheck"}\n{imp "FrontCheck"}\n{imp "SelectCheck"}\n\n" ++
+    s!"{imp "EarlyCheck"}\n{imp "HeadCheck"}\n{imp "FrontCheck"}\n{imp "SelectCheck"}\n" ++
+    extraImpStr ++ "\n" ++
     s!"namespace {ns}\n\n" ++
     "open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
     liftMem ++ liftEarly ++ liftFront ++
@@ -527,7 +643,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "  exact slice3f_globalsRead_with (r := pre) (m := mem) (e := early) (d := head) (f := front)\n" ++
     "    place_check s13_check head_check front_check select_check\n\n" ++
     s!"end {ns}\n"
-  IO.println s!"generated slice3f instance in {outDir} (16 files)"
+  IO.println s!"generated slice3f instance in {outDir} ({16 + extraFiles} files; raw pure={rawPure} heavy={rawHeavy}; agg pure={aggPure} heavy={aggHeavy}; cr pure={crPure} heavy={crHeavy})"
 
 /-! ## Mode 2: `objls` witness-passing function step -/
 

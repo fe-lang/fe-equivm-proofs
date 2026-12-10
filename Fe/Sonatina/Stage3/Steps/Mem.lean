@@ -73,14 +73,21 @@ def check (m : Rec) (h₀ : H.Object) : Bool :=
   checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit && checkMemLegalize h₂ m.memLegalize &&
     checkMemCfgCleanup h₃ m.memCfgCleanup && Group.check Group.rawPasses m.rawMemoryCleanup h₀
 
+/-- `Mem.check` from `Mem.checkCore` and `Group.check Group.rawPasses`. -/
+theorem check_of_parts {m : Rec} {h₀ : H.Object}
+    (hc : checkCore m h₀ = true)
+    (hg : Group.check Group.rawPasses m.rawMemoryCleanup h₀ = true) :
+    check m h₀ = true := by
+  simp only [check, checkCore, Bool.and_eq_true] at hc ⊢
+  exact ⟨hc, hg⟩
+
 /-- `Mem.check` from `Mem.checkCore` when `rawMemoryCleanup` has 22 empty steps (e.g. `-O0`). -/
 theorem check_of_checkCore {m : Rec} {h₀ : H.Object}
     (hc : checkCore m h₀ = true)
     (hlen : m.rawMemoryCleanup.length = 22)
     (he : Group.allEmpty m.rawMemoryCleanup = true) :
-    check m h₀ = true := by
-  simp only [check, checkCore, Bool.and_eq_true] at hc ⊢
-  exact ⟨hc, Group.check_rawPasses_of_allEmpty hlen he⟩
+    check m h₀ = true :=
+  check_of_parts hc (Group.check_rawPasses_of_allEmpty hlen he)
 
 /-- A record with no step is accepted whatever the object is, without reading it. -/
 theorem check_empty (h₀ : H.Object) :

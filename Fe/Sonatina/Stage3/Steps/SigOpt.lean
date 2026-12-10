@@ -1,6 +1,5 @@
-import Fe.Sonatina.Cfg.Rename
-import Fe.Sonatina.Cfg.DefinedH
-import Fe.Sonatina.Cfg.Scope
+import Fe.Sonatina.H.Layout
+import Fe.Sonatina.Cfg.RenOp
 import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!

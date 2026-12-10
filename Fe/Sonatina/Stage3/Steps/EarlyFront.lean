@@ -231,14 +231,21 @@ def checkWith (g : List Group.PassCheck) (c2 : H.Object → Head.Slot DChanged �
 def check (f : Rec) (h : H.Object) : Bool :=
   checkWith Group.constrefPasses checkConstData checkObjectCombine checkObjOutParam checkObjByvalAbi checkObjAbiElide checkObjLoadStore checkObjLower f h
 
+/-- `Early.Front.check` from `Early.Front.checkCore` and `Group.check Group.constrefPasses`. -/
+theorem check_of_parts {f : Rec} {h : H.Object}
+    (hc : checkCore f h = true)
+    (hg : Group.check Group.constrefPasses f.constref (constrefAfter f h) = true) :
+    check f h = true := by
+  simp only [check, checkWith, checkCore, constrefAfter, Bool.and_eq_true] at hc hg ⊢
+  exact ⟨hc, hg⟩
+
 /-- `Early.Front.check` from `Early.Front.checkCore` when `constref` has 6 empty steps (e.g. `-O0`). -/
 theorem check_of_checkCore {f : Rec} {h : H.Object}
     (hc : checkCore f h = true)
     (hlen : f.constref.length = 6)
     (he : Group.allEmpty f.constref = true) :
-    check f h = true := by
-  simp only [check, checkWith, checkCore, Bool.and_eq_true] at hc ⊢
-  exact ⟨hc, Group.check_constrefPasses_of_allEmpty hlen he⟩
+    check f h = true :=
+  check_of_parts hc (Group.check_constrefPasses_of_allEmpty hlen he)
 
 /-- Any checkers with the statements of the `check…_sound` lemmas give a step, under the conditions of the frame for the runtime
     bytes `rc` and the creation bytes `ic`, when the code reads the globals of the object after the record (`GlobalsReadBoth h rc ic`).

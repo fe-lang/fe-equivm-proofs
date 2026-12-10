@@ -59,14 +59,21 @@ def check (e : Rec) (h₀ : H.Object) : Bool :=
     checkPostCfgCleanup h₃ e.postEvmLegalizeCfgCleanup && Group.check Group.aggregatePasses e.aggregateCleanup h₄ &&
     checkPrune h₀ e.postValidatePrune
 
+/-- `Early.check` from `Early.checkCore` and `Group.check Group.aggregatePasses`. -/
+theorem check_of_parts {e : Rec} {h₀ : H.Object}
+    (hc : checkCore e h₀ = true)
+    (hg : Group.check Group.aggregatePasses e.aggregateCleanup (e.postValidatePrune.before h₀) = true) :
+    check e h₀ = true := by
+  simp only [check, checkCore, Bool.and_eq_true] at hc ⊢
+  exact ⟨⟨hc.1, hg⟩, hc.2⟩
+
 /-- `Early.check` from `Early.checkCore` when `aggregateCleanup` has 21 empty steps (e.g. `-O0`). -/
 theorem check_of_checkCore {e : Rec} {h₀ : H.Object}
     (hc : checkCore e h₀ = true)
     (hlen : e.aggregateCleanup.length = 21)
     (he : Group.allEmpty e.aggregateCleanup = true) :
-    check e h₀ = true := by
-  simp only [check, checkCore, Bool.and_eq_true] at hc ⊢
-  exact ⟨⟨hc.1, Group.check_aggregatePasses_of_allEmpty hlen he⟩, hc.2⟩
+    check e h₀ = true :=
+  check_of_parts hc (Group.check_aggregatePasses_of_allEmpty hlen he)
 
 /-- A record with no step is accepted whatever the object is, without reading it. -/
 theorem check_empty (h₀ : H.Object) :

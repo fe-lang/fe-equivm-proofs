@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.AdceNorm
+import Fe.Sonatina.Stage3.Steps.GroupCheck
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.AggComb
 import Fe.Sonatina.Stage3.Steps.BranchPrune
@@ -852,5 +853,346 @@ theorem check_constrefPasses_of_allEmpty {cs : List Step} {h : H.Object}
   rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl
   · exact constrefSpecializePass_acceptsEmpty
   all_goals exact PassCheck.ofSubs_acceptsEmpty _ _ _
+
+/-! ## Split group checking (`GroupCheck` bridge) -/
+
+/-- Check only the listed pass indices of `pcs` against `cs` ending at `h`. -/
+def checkPassIndices (pcs : List PassCheck) (idxs : List Nat) (cs : List Step) (h : H.Object) : Bool :=
+  idxs.all fun i => match pcs[i]? with
+    | some pc => pc.check (stepBefore cs i h) (stepAt cs i)
+    | none => false
+
+private theorem purePerFunction_eq (s : Sub) : purePerFunction s = s.perFunction := rfl
+
+private theorem pureStepsAfter_eq : ∀ (ss : List Sub) (h : H.Object), pureStepsAfter ss h = stepsAfter ss h
+  | [], _ => rfl
+  | s :: ss, h => by simp only [pureStepsAfter, stepsAfter, pureStepsAfter_eq ss h]
+
+private theorem pureDropOk_eq (prune : Bool) (h : H.Object) (d : Prune.Dropped) :
+    pureDropOk prune h d = dropOk prune h d := rfl
+
+private theorem aggAlias_implies_aggSplit {h : H.Object} {i r : List HFunc}
+    (hc : AggAlias.checkUpdate h i r = true) : AggSplit.checkUpdate h i r = true := by
+  simp only [AggAlias.checkUpdate, AggSplit.checkUpdate, Bool.and_eq_true] at hc ⊢
+  have hsec : ∀ (S : HSection) (pre : List HFunc),
+      AggAlias.secCheckUpdate S pre = true → AggSplit.secCheckUpdate S pre = true := by
+    intro S pre hs
+    simp only [AggAlias.secCheckUpdate, AggSplit.secCheckUpdate, List.all_eq_true] at hs ⊢
+    intro f hf
+    have := hs f hf
+    cases hq : S.module.func? f.name with
+    | none => simp [hq] at this
+    | some f' =>
+      simp only [hq, Bool.or_eq_true, AggSplit.checkBoth] at this ⊢
+      rcases this with h1 | h2
+      · exact .inl h1
+      · exact .inr (.inl (.inl h2))
+  exact ⟨hsec _ _ hc.1, hsec _ _ hc.2⟩
+
+private theorem pureCleanup_implies_cleanupAs {kind : String} {h : H.Object} {s : Sub}
+    (hc : (pureCleanup kind).check h s = true) : (cleanupAs kind).check h s = true := by
+  simp only [pureCleanup, pureStepsAfter_eq, purePerFunction_eq, List.all_eq_true] at hc
+  simp only [cleanupAs, SubCheck.orElse, mergeAs, SubCheck.ofUpdate, List.all_eq_true]
+  intro p hp
+  simp only [Bool.or_eq_true]
+  exact .inl (hc p hp)
+
+private theorem pureAggScal_implies {h : H.Object} {s : Sub}
+    (hc : (PureSub.orElse "aggregate_scalarize" (pureAggAlias "aggregate_scalarize") (pureAdce "aggregate_scalarize")).check h s = true) :
+    (SubCheck.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize") (adceAs "aggregate_scalarize")).check h s = true := by
+  simp only [PureSub.orElse, pureStepsAfter_eq, purePerFunction_eq, pureAggAlias, pureAdce, PureSub.ofUpdate,
+    List.all_eq_true, Bool.or_eq_true] at hc
+  simp only [SubCheck.orElse, aggAliasAs, adceAs, SubCheck.ofUpdate, List.all_eq_true, Bool.or_eq_true]
+  intro p hp
+  rcases hc p hp with h1 | h2
+  · exact .inl (aggAlias_implies_aggSplit h1)
+  · exact .inr h2
+
+private theorem pureSubsCheck_of_pointwise {pscs : List PureSub} {scs : List SubCheck} {prune : Bool}
+    (hmatch : ∀ k p, pscs.find? (·.kind == k) = some p →
+      ∃ s, scs.find? (·.kind == k) = some s ∧ ∀ h u, p.check h u = true → s.check h u = true)
+    {h : H.Object} {c : Step} (hc : pureSubsCheck pscs prune h c = true) :
+    subsCheck scs prune h c = true := by
+  cases c with
+  | unread _ => simp [pureSubsCheck] at hc
+  | step c =>
+    simp only [pureSubsCheck, subsCheck, pureDropOk_eq, Bool.and_eq_true] at hc ⊢
+    refine ⟨hc.1, ?_⟩
+    have hsteps : ∀ (ss : List Sub) (h' : H.Object),
+        pureCheckSteps pscs ss h' = true → checkSteps scs ss h' = true := by
+      intro ss
+      induction ss with
+      | nil => intro _ _; rfl
+      | cons s ss ih =>
+        intro h' hs
+        simp only [pureCheckSteps, checkSteps, Bool.and_eq_true] at hs ⊢
+        refine ⟨?_, ih h' hs.2⟩
+        simp only [pureStepOk, stepOk, Bool.or_eq_true] at hs ⊢
+        rcases hs.1 with he | hf
+        · exact .inl he
+        · cases hp : pscs.find? (·.kind == s.kind) with
+          | none => simp [hp] at hf
+          | some p =>
+            simp only [hp] at hf
+            obtain ⟨sc, hsc, himp⟩ := hmatch s.kind p hp
+            exact .inr (by simp [hsc, himp _ _ hf])
+    exact hsteps c.steps _ hc.2
+
+private theorem check_from_aux {pcs : List PassCheck} {cs : List Step} {h : H.Object}
+    (hacc : ∀ pc ∈ pcs, pc.acceptsEmpty) :
+    ∀ (k : Nat) (ps : List PassCheck) (ss : List Step),
+      ps = pcs.drop k → ss = cs.drop k → ss.length = ps.length →
+      (∀ i, k ≤ i → i < pcs.length →
+        emptyStep (stepAt cs i) = true ∨
+        match pcs[i]? with | some pc => pc.check (stepBefore cs i h) (stepAt cs i) = true | none => False) →
+      check ps ss h = true
+  | k, [], [], _, _, _, _ => rfl
+  | k, pc :: ps, c :: ss, hp, hs, hlen, hstep => by
+    have hk : k < pcs.length := by
+      have : (pcs.drop k).length > 0 := by rw [← hp]; simp
+      rw [List.length_drop] at this
+      omega
+    have hpc_at : pcs[k]? = some pc := by
+      have h1 := List.getElem?_drop (xs := pcs) (i := k) (j := 0)
+      rw [Nat.add_zero, ← hp] at h1
+      simpa using h1.symm
+    have hc_at : stepAt cs k = c := by
+      have h1 := List.getElem?_drop (xs := cs) (i := k) (j := 0)
+      rw [Nat.add_zero, ← hs] at h1
+      simp [stepAt, List.getD_eq_getElem?_getD, h1.symm]
+    have hbef : stepBefore cs k h = before ss h := by
+      have hdrop : ss = cs.drop (k + 1) := by
+        have := congrArg List.tail hs
+        simpa [List.tail_drop] using this
+      simp [stepBefore, ← hdrop]
+    have hcur : pc.check (before ss h) c = true := by
+      rcases hstep k (Nat.le_refl k) hk with he | hc'
+      · rw [hc_at] at he
+        exact hacc pc (List.mem_of_getElem? hpc_at) (before ss h) c he
+      · rw [hpc_at, hbef, hc_at] at hc'
+        exact hc'
+    simp only [check, Bool.and_eq_true]
+    refine ⟨hcur, check_from_aux hacc (k + 1) ps ss ?_ ?_ (by simpa using hlen) (fun i hi hlt => hstep i (by omega) hlt)⟩
+    · have := congrArg List.tail hp; simpa [List.tail_drop] using this
+    · have := congrArg List.tail hs; simpa [List.tail_drop] using this
+
+/-- General split theorem: `Group.check pcs cs h` holds when non-active steps are empty and active
+    indices are split between a pure checker `pureChk` and `checkPassIndices pcs heavyIdxs`. -/
+theorem check_of_split {pcs : List PassCheck} {cs : List Step} {h : H.Object}
+    {pureChk : Nat → H.Object → Step → Bool} {pureIdxs heavyIdxs : List Nat}
+    (hlen : cs.length = pcs.length)
+    (hacc : ∀ pc ∈ pcs, pc.acceptsEmpty)
+    (hpure_sound : ∀ i (hi : i < pcs.length) h' c, pureChk i h' c = true → (pcs[i]'hi).check h' c = true)
+    (hnon : nonActiveEmpty (pureIdxs ++ heavyIdxs) cs = true)
+    (hpure : checkIndices pureChk pureIdxs cs h = true)
+    (hheavy : checkPassIndices pcs heavyIdxs cs h = true) :
+    check pcs cs h = true := by
+  refine check_from_aux (pcs := pcs) (cs := cs) hacc 0 pcs cs (by simp) (by simp) hlen fun i _ hlt => ?_
+  have hnon' := List.all_eq_true.mp hnon (cs[i]'(hlen ▸ hlt), i) (by
+    rw [List.mem_zipIdx_iff_getElem?]
+    simp [hlen, hlt])
+  simp only [Bool.or_eq_true, List.contains_iff_mem, List.mem_append] at hnon'
+  rcases hnon' with (hp | hh) | he
+  · right
+    have := List.all_eq_true.mp hpure i hp
+    simp only [List.getElem?_eq_getElem hlt]
+    exact hpure_sound i hlt _ _ this
+  · right
+    have := List.all_eq_true.mp hheavy i hh
+    simp only [List.getElem?_eq_getElem hlt] at this ⊢
+    exact this
+  · left
+    simp only [stepAt, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hlen ▸ hlt), Option.getD_some]
+    exact he
+
+private theorem pureCfgCleanup_sound {h : H.Object} {c : Step} (hc : pureCfgCleanup h c = true) :
+    cfgCleanupPass.check h c = true := by
+  refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+  simp only [List.find?_cons, List.find?_nil, pureCleanup] at hp
+  split at hp
+  · next heq =>
+    cases hp
+    refine ⟨cleanupAs "cfg_cleanup", ?_, fun _ _ h' => pureCleanup_implies_cleanupAs h'⟩
+    simp [cleanupAs, SubCheck.orElse, heq]
+  · cases hp
+
+private theorem pureSccp_sound {h : H.Object} {c : Step} (hc : pureSccp h c = true) :
+    sccpPass.check h c = true := by
+  refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+  simp only [List.find?_cons, List.find?_nil, pureAdce, pureCleanup, PureSub.ofUpdate] at hp
+  split at hp
+  · next heq =>
+    cases hp
+    refine ⟨adceAs "adce", ?_, fun _ _ h' => h'⟩
+    simp [adceAs, SubCheck.ofUpdate, heq]
+  · next hne =>
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨cleanupAs "cfg_cleanup", ?_, fun _ _ h' => pureCleanup_implies_cleanupAs h'⟩
+      simp [adceAs, cleanupAs, SubCheck.ofUpdate, SubCheck.orElse, hne, heq]
+    · cases hp
+
+private theorem pureSigOptPass_sound (name : String) {h : H.Object} {c : Step}
+    (hc : pureSigOptPass name h c = true) : (sigOptPass name).check h c = true := by
+  refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+  simp only [List.find?_cons, List.find?_nil, pureSigOpt, PureSub.ofUpdate] at hp
+  split at hp
+  · next heq =>
+    cases hp
+    refine ⟨sigOptAs name, ?_, fun _ _ h' => h'⟩
+    simp [sigOptAs, SubCheck.ofUpdate, heq]
+  · cases hp
+
+private theorem purePrune_sound {h : H.Object} {c : Step} (hc : purePrune h c = true) :
+    prunePass.check h c = true :=
+  pureSubsCheck_of_pointwise (fun _ _ hp => by simp at hp) hc
+
+private theorem pureAggregateCheckAt_sound : ∀ (i : Nat) (hi : i < aggregatePasses.length) (h : H.Object) (c : Step),
+    pureAggregateCheckAt i h c = true → (aggregatePasses[i]'hi).check h c = true := by
+  intro i hi h c hc
+  match i with
+  | 0 => exact pureCfgCleanup_sound hc
+  | 1 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureAggAlias, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨aggAliasAs "aggregate_combine", ?_, fun _ _ h' => aggAlias_implies_aggSplit h'⟩
+      simp [aggAliasAs, SubCheck.ofUpdate, heq]
+    · cases hp
+  | 2 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, PureSub.orElse] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨SubCheck.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize") (adceAs "aggregate_scalarize"),
+        ?_, fun _ _ h' => pureAggScal_implies h'⟩
+      simp [SubCheck.orElse, heq]
+    · cases hp
+  | 3 => exact pureCfgCleanup_sound hc
+  | 6 => exact pureSccp_sound hc
+  | 7 => exact pureCfgCleanup_sound hc
+  | 8 => exact pureSigOptPass_sound "uniform_const_arg" hc
+  | 9 => exact pureSigOptPass_sound "dead_arg_elim" hc
+  | 10 => exact pureSigOptPass_sound "forwarded_ret_elim" hc
+  | 11 => exact pureSigOptPass_sound "dead_ret_elim" hc
+  | 12 => exact pureSigOptPass_sound "dead_arg_elim" hc
+  | 13 => exact pureCfgCleanup_sound hc
+  | 18 => exact pureSccp_sound hc
+  | 20 => exact pureCfgCleanup_sound hc
+  | 4 | 5 | 14 | 15 | 16 | 17 | 19 => simp [pureAggregateCheckAt] at hc
+  | n + 21 => simp [aggregatePasses] at hi
+
+private theorem pureRawCheckAt_sound : ∀ (i : Nat) (hi : i < rawPasses.length) (h : H.Object) (c : Step),
+    pureRawCheckAt i h c = true → (rawPasses[i]'hi).check h c = true := by
+  intro i hi h c hc
+  match i with
+  | 0 => exact pureCfgCleanup_sound hc
+  | 4 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureCleanup] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      have hne : ("licm" == k) = false := by
+        have hk : "cfg_cleanup" = k := by simpa using heq
+        subst hk; rfl
+      refine ⟨cleanupAs "cfg_cleanup", ?_, fun _ _ h' => pureCleanup_implies_cleanupAs h'⟩
+      simp [licmAs, cleanupAs, SubCheck.ofUpdate, SubCheck.orElse, hne, heq]
+    · cases hp
+  | 5 => exact pureCfgCleanup_sound hc
+  | 11 => exact pureSccp_sound hc
+  | 15 => exact pureSccp_sound hc
+  | 17 => exact pureCfgCleanup_sound hc
+  | 18 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureAdce, pureMerge, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨adceAs "mem_adce", ?_, fun _ _ h' => h'⟩
+      simp [adceAs, SubCheck.ofUpdate, heq]
+    · next hne =>
+      split at hp
+      · next heq =>
+        cases hp
+        refine ⟨mergeAs "mem_cfg_cleanup", ?_, fun _ _ h' => h'⟩
+        simp [adceAs, mergeAs, SubCheck.ofUpdate, hne, heq]
+      · cases hp
+  | 20 => exact pureSccp_sound hc
+  | 21 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureAdce, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨adceAs "load_store", ?_, fun _ _ h' => h'⟩
+      simp [adceAs, SubCheck.ofUpdate, heq]
+    · cases hp
+  | 1 | 2 | 3 | 6 | 7 | 8 | 9 | 10 | 12 | 13 | 14 | 16 | 19 => simp [pureRawCheckAt] at hc
+  | n + 22 => simp [rawPasses] at hi
+
+private theorem pureConstrefCheckAt_sound : ∀ (i : Nat) (hi : i < constrefPasses.length) (h : H.Object) (c : Step),
+    pureConstrefCheckAt i h c = true → (constrefPasses[i]'hi).check h c = true := by
+  intro i hi h c hc
+  match i with
+  | 1 => exact pureSigOptPass_sound "dead_arg_elim" hc
+  | 2 => exact purePrune_sound hc
+  | 3 => exact pureSccp_sound hc
+  | 4 => exact pureCfgCleanup_sound hc
+  | 5 => exact purePrune_sound hc
+  | 0 => simp [pureConstrefCheckAt] at hc
+  | n + 6 => simp [constrefPasses] at hi
+
+/-- Split check of `aggregatePasses` into non-active empty passes, pure lightweight passes (`GroupCheck`),
+    and any remaining passes checked by `Group.aggregatePasses`. -/
+theorem check_aggregate_of_split {cs : List Step} {h : H.Object} {pureIdxs heavyIdxs : List Nat}
+    (hlen : cs.length = 21)
+    (hnon : nonActiveEmpty (pureIdxs ++ heavyIdxs) cs = true)
+    (hpure : checkIndices pureAggregateCheckAt pureIdxs cs h = true)
+    (hheavy : checkPassIndices aggregatePasses heavyIdxs cs h = true) :
+    check aggregatePasses cs h = true :=
+  check_of_split hlen (fun pc hpc => by
+    simp only [aggregatePasses, cfgCleanupPass, brCanonPass, sccpPass, sigOptPass, List.mem_cons,
+      List.not_mem_nil, or_false] at hpc
+    rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      exact PassCheck.ofSubs_acceptsEmpty _ _ _)
+    pureAggregateCheckAt_sound hnon hpure hheavy
+
+/-- Split check of `rawPasses` into non-active empty passes, pure lightweight passes (`GroupCheck`),
+    and any remaining passes checked by `Group.rawPasses`. -/
+theorem check_raw_of_split {cs : List Step} {h : H.Object} {pureIdxs heavyIdxs : List Nat}
+    (hlen : cs.length = 22)
+    (hnon : nonActiveEmpty (pureIdxs ++ heavyIdxs) cs = true)
+    (hpure : checkIndices pureRawCheckAt pureIdxs cs h = true)
+    (hheavy : checkPassIndices rawPasses heavyIdxs cs h = true) :
+    check rawPasses cs h = true :=
+  check_of_split hlen (fun pc hpc => by
+    simp only [rawPasses, cfgCleanupPass, brCanonPass, sccpPass, PassCheck.empty, List.mem_cons,
+      List.not_mem_nil, or_false] at hpc
+    rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      exact PassCheck.ofSubs_acceptsEmpty _ _ _)
+    pureRawCheckAt_sound hnon hpure hheavy
+
+/-- Split check of `constrefPasses` into non-active empty passes, pure lightweight passes (`GroupCheck`),
+    and any remaining passes checked by `Group.constrefPasses`. -/
+theorem check_constref_of_split {cs : List Step} {h : H.Object} {pureIdxs heavyIdxs : List Nat}
+    (hlen : cs.length = 6)
+    (hnon : nonActiveEmpty (pureIdxs ++ heavyIdxs) cs = true)
+    (hpure : checkIndices pureConstrefCheckAt pureIdxs cs h = true)
+    (hheavy : checkPassIndices constrefPasses heavyIdxs cs h = true) :
+    check constrefPasses cs h = true :=
+  check_of_split hlen (fun pc hpc => by
+    simp only [constrefPasses, sigOptPass, prunePass, sccpPass, cfgCleanupPass, List.mem_cons,
+      List.not_mem_nil, or_false] at hpc
+    rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl
+    · exact constrefSpecializePass_acceptsEmpty
+    all_goals exact PassCheck.ofSubs_acceptsEmpty _ _ _)
+    pureConstrefCheckAt_sound hnon hpure hheavy
 
 end Fe.Sonatina.Stage3.Place.Group
