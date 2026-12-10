@@ -370,6 +370,39 @@ def finalM (DM : Steps.NatMap Operand) : Nat → Operand → Operand
     | none => .var x
   | _ + 1, .imm w n => .imm w n
 
+/-- Map-backed `directs` using `FactsM` and `f₂.idSet` for O(S log S) alias discovery. -/
+def directsM (sm : StepM) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat × Operand) :=
+  let ids : Steps.NatMap Unit := f₂.idSet
+  let lost (v : Nat) : Bool := (ids.find? v).isNone
+  let RM : Steps.NatMap (List (Nat × Iv)) := .ofList R
+  let shape (s : HStmt) : Option (Nat × Operand) :=
+    match identityOf s <|> fitIdOf s <|> (maskOf s).map (fun (v, x, _) => (v, x)) <|> (sextOf s).map fun (v, _, x) => (v, x) with
+    | some (v, x) => some (v, .var x)
+    | none => (foldOf s).map fun (v, w, n) => (v, .imm w n)
+  let pending (s : HStmt) : Option Nat :=
+    match shape s, s.dsts with
+    | none, [(v, _)] => if lost v then some v else none
+    | _, _ => none
+  let direct (FM : RangeH.FactsM) (KM : KbBits.KMap) (s : HStmt) : Option (Nat × Operand) :=
+    match shape s with
+    | some (v, t) => if lost v then some (v, t) else none
+    | none => (pending s).bind fun v =>
+      ((decidedByM FM s v).map fun bb => (v, .imm 1 (if bb then 1 else 0))).orElse fun _ =>
+        (cmpConstM KM s).bind fun (v', bb) => if v' == v then some (v, .imm 1 (if bb then 1 else 0)) else none
+  f₁.blocks.flatMap fun b =>
+    let claims := b.body.any fun s => (pending s).isSome
+    let F0 : RangeH.FactsM := if claims then RangeH.FactsM.ofList ((RM.find? b.id).getD []) else ⟨.empty, []⟩
+    (b.body.foldl (fun (FM, KM, acc) s =>
+        (if claims then sm none FM s else FM, if claims then KbBits.kstepM KM s else KM,
+          match direct FM KM s with | some p => p :: acc | none => acc))
+      (F0, (Steps.NatMap.empty : KbBits.KMap), [])).2.2.reverse
+
+/-- Map-backed `aliases` using `directsM` and `finalM`. -/
+def aliasesM (sm : StepM) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat × Operand) :=
+  let D := directsM sm f₁ R f₂
+  let DM := Steps.NatMap.ofList D
+  D.map fun p => (p.1, finalM DM D.length p.2)
+
 def aliases (T : Transfer) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat × Operand) :=
   let D := directs T f₁ R f₂
   let DM := Steps.NatMap.ofList D
@@ -441,9 +474,9 @@ def aliasWfM (T : Transfer) (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.Na
       | none => false
     | none => false
 
-/-- Check `entryOkAt` using already-stepped `F` (`factsTakeT`) and `KM` (`kTake`) at statement `(b, k, s)`. -/
+/-- Check `entryOkAt` using already-stepped map-backed `FM` (`factsTakeT`) and `KM` (`kTake`) at statement `(b, k, s)`. -/
 def entryOkAtStepped (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) (R RW : Hint)
-    (LM : Steps.NatMap Operand) (F : RangeH.Facts) (KM : KbBits.KMap) (b : HBlock) (k : Nat) (s : HStmt)
+    (LM : Steps.NatMap Operand) (FM : RangeH.FactsM) (KM : KbBits.KMap) (b : HBlock) (k : Nat) (s : HStmt)
     (v : Nat) (t : Operand) : Bool :=
   let ok (xd : Nat) : Bool := (t == .var xd || LM.find? xd == some t) &&
     useOk D dom b.id k t && useOk D dom b.id k (.var xd)
@@ -453,50 +486,52 @@ def entryOkAtStepped (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (do
     | some (v', xd) => v' == v && ok xd
     | none => match maskOf s with
       | some (v', xd, m) => v' == v &&
-          (maskRedundant F xd m || maskRedundant ⟨(gTake T f R RW b k).iv, []⟩ xd m) && ok xd
+          ((FM.getIv xd).any (·.hi ≤ m) || maskRedundant ⟨(gTake T f R RW b k).iv, []⟩ xd m) && ok xd
       | none => match sextOf s with
         | some (v', bi, xd) => v' == v && KbBits.sextOkM KM bi xd && ok xd
         | none => match foldOf s with
           | some (v', w, n) => v' == v && t == .imm w n
           | none => s.dsts.map (·.1) == [v] &&
-              (match decidedBy F s v with
+              (match decidedByM FM s v with
                 | some bb => t == .imm 1 (if bb then 1 else 0)
                 | none => match cmpConstM KM s with
                   | some (v', bb) => v' == v && t == .imm 1 (if bb then 1 else 0)
                   | none => false)
 
 theorem entryOkAtStepped_eq {T : Transfer} {f : HFunc} {D : Steps.NatMap Steps.Def} {dom : Steps.DomTree}
-    {R RW : Hint} {LM : Steps.NatMap Operand} {F : RangeH.Facts} {KM : KbBits.KMap} {b : HBlock} {k : Nat}
+    {R RW : Hint} {LM : Steps.NatMap Operand} {FM : RangeH.FactsM} {KM : KbBits.KMap} {b : HBlock} {k : Nat}
     {s : HStmt} {v : Nat} {t : Operand}
-    (hF : F = factsTakeT T R b k) (hK : ∀ u, KbBits.kmapGet KM u = (kTake b k).lookup u) :
-    entryOkAtStepped T f D dom R RW LM F KM b k s v t = entryOkAt T f D dom R RW LM b k s v t := by
-  subst hF
-  simp only [entryOkAtStepped, entryOkAt, maskOk, KbBits.sextOkM_eq hK, cmpConstM_eq hK]
+    (hF : FM.Equiv none (factsTakeT T R b k)) (hK : ∀ u, KbBits.kmapGet KM u = (kTake b k).lookup u) :
+    entryOkAtStepped T f D dom R RW LM FM KM b k s v t = entryOkAt T f D dom R RW LM b k s v t := by
+  have hmr : ∀ xd m, (FM.getIv xd).any (·.hi ≤ m) = maskRedundant (factsTakeT T R b k) xd m := fun xd m => by
+    simp only [maskRedundant, Facts.opIv, hF.1 xd]
+  simp only [entryOkAtStepped, entryOkAt, maskOk, hmr, decidedByM_eq hF, KbBits.sextOkM_eq hK, cmpConstM_eq hK]
 
-/-- Single forward pass over `post` (starting at index `k` with facts `F` and known bits `KM`), checking all entries
+/-- Single forward pass over `post` (starting at index `k` with map-backed facts `FM` and known bits `KM`), checking all entries
     recorded in `kMap` without replaying `factsTakeT`/`kTake` from 0. -/
-def bodyWalkEntries (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) (R RW : Hint)
+def bodyWalkEntries (sm : StepM) (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) (R RW : Hint)
     (LM : Steps.NatMap Operand) (b : HBlock) (kMap : Steps.NatMap (List (Nat × Operand))) :
-    Nat → RangeH.Facts → KbBits.KMap → List HStmt → Bool
+    Nat → RangeH.FactsM → KbBits.KMap → List HStmt → Bool
   | _, _, _, [] => true
-  | k, F, KM, s :: rest =>
+  | k, FM, KM, s :: rest =>
     let okHere := match kMap.find? k with
       | none => true
-      | some es => es.all fun (v, t) => entryOkAtStepped T f D dom R RW LM F KM b k s v t
-    okHere && bodyWalkEntries T f D dom R RW LM b kMap (k + 1) (T.step F s) (KbBits.kstepM KM s) rest
+      | some es => es.all fun (v, t) => entryOkAtStepped T f D dom R RW LM FM KM b k s v t
+    okHere && bodyWalkEntries sm T f D dom R RW LM b kMap (k + 1) (sm none FM s) (KbBits.kstepM KM s) rest
 
-private theorem bodyWalkEntries_sound (T : Transfer) (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree)
+private theorem bodyWalkEntries_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
+    (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree)
     (R RW : Hint) (LM : Steps.NatMap Operand) (b : HBlock) (kMap : Steps.NatMap (List (Nat × Operand))) :
-    ∀ (pre post : List HStmt) (F : RangeH.Facts) (KM : KbBits.KMap),
+    ∀ (pre post : List HStmt) (FM : RangeH.FactsM) (KM : KbBits.KMap),
       b.body = pre ++ post →
-      F = factsTakeT T R b pre.length →
+      FM.Equiv none (factsTakeT T R b pre.length) →
       (∀ u, KbBits.kmapGet KM u = (kTake b pre.length).lookup u) →
-      bodyWalkEntries T f D dom R RW LM b kMap pre.length F KM post = true →
+      bodyWalkEntries sm T f D dom R RW LM b kMap pre.length FM KM post = true →
       ∀ (j : Nat) (s : HStmt), post[j]? = some s →
         ∀ (v : Nat) (t : Operand), (v, t) ∈ (kMap.find? (pre.length + j)).getD [] →
           entryOkAt T f D dom R RW LM b (pre.length + j) s v t = true
   | _, [], _, _, _, _, _, _, j, _, hs, _, _, _ => by simp at hs
-  | pre, s :: rest, F, KM, hbody, hF, hK, hwalk, j, s', hs', v, t, hmem => by
+  | pre, s :: rest, FM, KM, hbody, hF, hK, hwalk, j, s', hs', v, t, hmem => by
     simp only [bodyWalkEntries, Bool.and_eq_true] at hwalk
     cases j with
     | zero =>
@@ -513,25 +548,27 @@ private theorem bodyWalkEntries_sound (T : Transfer) (f : HFunc) (D : Steps.NatM
       have hbody' : b.body = (pre ++ [s]) ++ rest := by simpa [List.append_assoc] using hbody
       have hsAt : b.body[pre.length]? = some s := by rw [hbody, List.getElem?_append_right (Nat.le_refl _)]; simp
       have hlen : (pre ++ [s]).length = pre.length + 1 := by simp
-      have hF' : T.step F s = factsTakeT T R b (pre ++ [s]).length := by
-        rw [hlen, factsTakeT_succ hsAt, ← hF]
+      have hF' : (sm none FM s).Equiv none (factsTakeT T R b (pre ++ [s]).length) := by
+        rw [hlen, factsTakeT_succ hsAt]
+        exact hsm none FM _ s hF
       have hK' : ∀ u, KbBits.kmapGet (KbBits.kstepM KM s) u = (kTake b (pre ++ [s]).length).lookup u := by
         intro u
         rw [hlen, KbBits.kTake_succ hsAt]
         exact KbBits.kstepM_get hK s u
-      have hwalk' : bodyWalkEntries T f D dom R RW LM b kMap (pre ++ [s]).length (T.step F s) (KbBits.kstepM KM s) rest = true := by
+      have hwalk' : bodyWalkEntries sm T f D dom R RW LM b kMap (pre ++ [s]).length (sm none FM s) (KbBits.kstepM KM s) rest = true := by
         simpa [hlen] using hwalk.2
-      have hrec := bodyWalkEntries_sound T f D dom R RW LM b kMap (pre ++ [s]) rest (T.step F s) (KbBits.kstepM KM s)
+      have hrec := bodyWalkEntries_sound hsm f D dom R RW LM b kMap (pre ++ [s]) rest (sm none FM s) (KbBits.kstepM KM s)
         hbody' hF' hK' hwalk' j' s' hs' v t
       have hidx : pre.length + (j' + 1) = (pre ++ [s]).length + j' := by omega
       rw [hidx] at hmem ⊢
       exact hrec hmem
 
 /-- Single-pass `aliasWfM`: checks `identityOf`/`fitIdOf`/`foldOf` entries directly in O(1), and verifies all
-    remaining entries in a single forward pass per block (`aliasWfM_of_aliasWfFast`). -/
-def aliasWfFast (T : Transfer) (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree)
+    remaining entries in a single forward pass per block using map-backed `FactsM` (`aliasWfM_of_aliasWfFast`). -/
+def aliasWfFast (sm : StepM) (T : Transfer) (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree)
     (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
   let LM : Steps.NatMap Operand := .ofList L
+  let RM : Steps.NatMap (List (Nat × Iv)) := .ofList R
   let isDirect (s : HStmt) : Bool :=
     (identityOf s).isSome || (fitIdOf s).isSome || (foldOf s).isSome
   let byBlk : Steps.NatMap (Steps.NatMap (List (Nat × Operand))) :=
@@ -546,7 +583,7 @@ def aliasWfFast (T : Transfer) (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps
   let okWalk := f.blocks.all fun b =>
     match byBlk.find? b.id with
     | none => true
-    | some kMap => bodyWalkEntries T f D dom R RW LM b kMap 0 (factsTakeT T R b 0) .empty b.body
+    | some kMap => bodyWalkEntries sm T f D dom R RW LM b kMap 0 (RangeH.FactsM.ofList ((RM.find? b.id).getD [])) .empty b.body
   okWalk && L.all fun (v, t) =>
     match dm.find? v with
     | some (bId, k, s) =>
@@ -559,8 +596,9 @@ def aliasWfFast (T : Transfer) (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps
       | none => false
     | none => false
 
-theorem aliasWfM_of_aliasWfFast {T : Transfer} {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
-    (hP : hPre f = true) (h : aliasWfFast T f f.blockMap (Steps.defsOf f.skel) f.dom f.defMap R RW L = true) :
+theorem aliasWfM_of_aliasWfFast {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
+    {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
+    (hP : hPre f = true) (h : aliasWfFast sm T f f.blockMap (Steps.defsOf f.skel) f.dom f.defMap R RW L = true) :
     aliasWfM T f f.blockMap (Steps.defsOf f.skel) f.dom f.defMap R RW L = true := by
   unfold aliasWfFast at h
   simp only [Bool.and_eq_true] at h
@@ -592,8 +630,15 @@ theorem aliasWfM_of_aliasWfFast {T : Transfer} {f : HFunc} {R RW : Hint} {L : Li
           subst hbk
           have hw := List.all_eq_true.mp hwalk blk' hbm'
           rw [hbId, hby] at hw
-          have hres := bodyWalkEntries_sound T f (Steps.defsOf f.skel) f.dom R RW (Steps.NatMap.ofList L) blk' kMap
-            [] blk'.body (factsTakeT T R blk' 0) .empty rfl rfl (fun _ => rfl) hw k s hs' v t
+          dsimp only at hw
+          rw [← hbId] at hw
+          have hF0 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? blk'.id).getD [])).Equiv none
+              (factsTakeT T R blk' 0) := by
+            rw [Steps.NatMap.find?_ofList]
+            exact RangeH.FactsM.ofList_equiv none (R.get blk'.id)
+          have hres := bodyWalkEntries_sound hsm f (Steps.defsOf f.skel) f.dom R RW (Steps.NatMap.ofList L) blk' kMap
+            [] blk'.body (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? blk'.id).getD [])) .empty
+            rfl hF0 (fun _ => rfl) hw k s hs' v t
           simpa using hres (by simpa using hmem)
 
 def aliasWf (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
@@ -983,6 +1028,64 @@ end sim
 
 /-! ## The check -/
 
+/-- Map-backed `checkFuncT` using `deriveHintTM`, `hintOkWithM`, `aliasesM`, and `aliasWfFast` (`checkFuncTM_sound`). -/
+def checkFuncTM (sm : StepM) (T : Transfer) (structs : List (String × List Ty)) (globals : List HGlobal)
+    (record : Hint) (f₁ f₂ : HFunc) : Bool :=
+  let S := DomScope.of f₁
+  if !hPreWith S.skel S.dom then false
+  else
+    let okNil := f₁.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
+    if !okNil then false
+    else
+      let bm := f₁.blockMap
+      let dm := f₁.defMap
+      let L0 := aliasesM sm f₁ [] f₂
+      if aliasWfFast sm T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFunc structs globals (ImmFold.mapFuncM L0 f₁) f₂ then true
+      else
+        let pre := hintPreWith f₁ bm S.dom.reach
+        let R := deriveHintTM sm T f₁ pre record
+        if !hintOkWithM sm T f₁ S.dom.reach pre.preds R then false
+        else
+          let L := aliasesM sm f₁ R f₂
+          if aliasWfFast sm T f₁ bm S.defs S.dom dm R [] L then
+            AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
+          else
+            let RW := wordHintWith f₁ pre record
+            aliasWfFast sm T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
+
+theorem checkFuncTM_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
+    {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
+    (h : checkFuncTM sm T structs globals record f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) (hT : T.IntSound I) : FuncSimV c I f₂ f₁ := by
+  unfold checkFuncTM at h
+  dsimp only [DomScope.of] at h
+  split at h; · cases h
+  rename_i hP
+  have hP' : hPre f₁ = true := by
+    have hp : hPreWith f₁.skel (Steps.domTree f₁.skel) = true := by simpa using hP
+    exact hp
+  split at h; · cases h
+  rename_i hnil
+  have hokNil : (f₁.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true := by simpa using hnil
+  split at h
+  · rename_i h0
+    simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h0
+    have hok0 : hintOkT T f₁ [] = true := hintOkT_of_phis_nodup hokNil
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h0.2 c I hc hg))
+      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' h0.1))⟩ hok0 c I hcf hT)
+  split at h; · cases h
+  rename_i hokR
+  have hokR' : hintOkT T f₁ (deriveHintTM sm T f₁ (hintPreWith f₁ f₁.blockMap f₁.dom.reach) record) = true :=
+    hintOkT_of_hintOkWithM_hPre hsm hP' (by simpa [hintPreWith, HFunc.dom] using hokR)
+  split at h
+  · rename_i hW1
+    simp only [ImmFold.mapFuncM_eq] at h
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h c I hc hg))
+      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' hW1))⟩ hokR' c I hcf hT)
+  · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h.2 c I hc hg))
+      (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' h.1))⟩ hokR' c I hcf hT)
+
 /-- `f₂` is `f₁` with the identities, fit identities, redundant masks, folds and decided comparisons it lost substituted by their
     aliases (hop A) and the dead statements removed (hop B), by the integer claims of the transfer `T`.
     `record` is the compiler's claims for `f₁`, which the check does not trust. -/
@@ -997,18 +1100,18 @@ def checkFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : Li
       let bm := f₁.blockMap
       let dm := f₁.defMap
       let L0 := aliases T f₁ [] f₂
-      if aliasWfFast T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFunc structs globals (ImmFold.mapFuncM L0 f₁) f₂ then true
+      if aliasWfM T f₁ bm S.defs S.dom dm [] [] L0 && AdceH.checkFunc structs globals (ImmFold.mapFuncM L0 f₁) f₂ then true
       else
         let pre := hintPreWith f₁ bm S.dom.reach
         let R := deriveHintT T f₁ pre record
         if !hintOkWith T f₁ S.dom.reach pre.preds R then false
         else
           let L := aliases T f₁ R f₂
-          if aliasWfFast T f₁ bm S.defs S.dom dm R [] L then
+          if aliasWfM T f₁ bm S.defs S.dom dm R [] L then
             AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
           else
             let RW := wordHintWith f₁ pre record
-            aliasWfFast T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
+            aliasWfM T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits and the transfer keeps its claims. -/
 theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
@@ -1029,7 +1132,7 @@ theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HG
     simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h0
     have hok0 : hintOkT T f₁ [] = true := hintOkT_of_phis_nodup hokNil
     exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h0.2 c I hc hg))
-      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hP' h0.1))⟩ hok0 c I hcf hT)
+      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h0.1)⟩ hok0 c I hcf hT)
   split at h; · cases h
   rename_i hokR
   have hokR' : hintOkT T f₁ (deriveHintT T f₁ (hintPreWith f₁ f₁.blockMap f₁.dom.reach) record) = true :=
@@ -1038,16 +1141,17 @@ theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HG
   · rename_i hW1
     simp only [ImmFold.mapFuncM_eq] at h
     exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h c I hc hg))
-      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hP' hW1))⟩ hokR' c I hcf hT)
+      (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' hW1)⟩ hokR' c I hcf hT)
   · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
     exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h.2 c I hc hg))
-      (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hP' h.1))⟩ hokR' c I hcf hT)
+      (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h.1)⟩ hokR' c I hcf hT)
 
 /-- The check by the integer claims, or else, in a constructor (`codeFits`), the check by the integer claims with the size of the
     code below `2 ^ 64` (`Transfer.code`), or else the check of a demand round (`KbDemand.checkFunc`). -/
 def checkFunc (codeFits : Bool) (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) :
     Bool :=
-  checkFuncT .int structs globals record f₁ f₂ || codeFits && checkFuncT .code structs globals record f₁ f₂ ||
+  checkFuncTM stepFactsM .int structs globals record f₁ f₂ ||
+    codeFits && checkFuncTM codeStepM .code structs globals record f₁ f₂ ||
     KbDemand.checkFunc structs globals f₁ f₂
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits, and the code fits if `codeFits`. -/
@@ -1057,9 +1161,9 @@ theorem checkFunc_sound {codeFits : Bool} {structs : List (String × List Ty)} {
     FuncSimV c I f₂ f₁ := by
   rcases Bool.or_eq_true_iff.mp h with h | h
   · rcases Bool.or_eq_true_iff.mp h with h | h
-    · exact checkFuncT_sound h c I hc hg hcf (Transfer.int_sound hcf)
+    · exact checkFuncTM_sound stepFactsM_sound h c I hc hg hcf (Transfer.int_sound hcf)
     · simp only [Bool.and_eq_true] at h
-      exact checkFuncT_sound h.2 c I hc hg hcf (Transfer.code_sound hcf (hcs h.1))
+      exact checkFuncTM_sound codeStepM_sound h.2 c I hc hg hcf (Transfer.code_sound hcf (hcs h.1))
   · exact KbDemand.checkFunc_sound h c I hc hg
 
 /-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, and for an alias `x` that is a value,

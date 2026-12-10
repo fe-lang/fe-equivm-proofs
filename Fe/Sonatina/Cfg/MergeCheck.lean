@@ -90,6 +90,53 @@ def defsB (Y : Syn F B S T) (f' : F) (k : Nat) : Bool :=
   (Y.params f').any (·.1 == k) || (Y.blocks f').any fun b =>
     (Y.phis b).any (·.dst == k) || (Y.body b).any fun s => (Y.dsts s).any (·.1 == k)
 
+/-- The set of variable ids defined in `f'`, indexed in a `NatMap` for `O(log |defs|)` membership
+    (`defsMap_find?_isSome`). -/
+def defsMap (Y : Syn F B S T) (f' : F) : Steps.NatMap Unit :=
+  let m := (Y.params f').foldl (fun m p => m.insert p.1 ()) .empty
+  (Y.blocks f').foldl (fun m b =>
+    let m := (Y.phis b).foldl (fun m φ => m.insert φ.dst ()) m
+    (Y.body b).foldl (fun m s => (Y.dsts s).foldl (fun m d => m.insert d.1 ()) m) m) m
+
+private theorem foldl_insert_isSome {α : Type} (key : α → Nat) :
+    ∀ (l : List α) (m : Steps.NatMap Unit) (k : Nat),
+      ((l.foldl (fun m a => m.insert (key a) ()) m).find? k).isSome =
+        ((m.find? k).isSome || l.any (fun a => key a == k))
+  | [], m, k => by simp
+  | a :: l, m, k => by
+    simp only [List.foldl_cons, List.any_cons, foldl_insert_isSome key l, Steps.NatMap.find?_insert]
+    by_cases hk : k = key a
+    · subst hk; simp
+    · have hne : (key a == k) = false := beq_false_of_ne (Ne.symm hk)
+      simp [hk, hne]
+
+private theorem foldl_dsts_isSome (Y : Syn F B S T) :
+    ∀ (ss : List S) (m : Steps.NatMap Unit) (k : Nat),
+      ((ss.foldl (fun m s => (Y.dsts s).foldl (fun m d => m.insert d.1 ()) m) m).find? k).isSome =
+        ((m.find? k).isSome || ss.any fun s => (Y.dsts s).any (·.1 == k))
+  | [], m, k => by simp
+  | s :: ss, m, k => by
+    simp only [List.foldl_cons, List.any_cons, foldl_dsts_isSome Y ss, foldl_insert_isSome Prod.fst]
+    cases (m.find? k).isSome <;> cases (Y.dsts s).any (·.1 == k) <;> rfl
+
+private theorem foldl_blocks_isSome (Y : Syn F B S T) :
+    ∀ (bs : List B) (m : Steps.NatMap Unit) (k : Nat),
+      ((bs.foldl (fun m b =>
+          let m := (Y.phis b).foldl (fun m φ => m.insert φ.dst ()) m
+          (Y.body b).foldl (fun m s => (Y.dsts s).foldl (fun m d => m.insert d.1 ()) m) m) m).find? k).isSome =
+        ((m.find? k).isSome || bs.any fun b => (Y.phis b).any (·.dst == k) || (Y.body b).any fun s => (Y.dsts s).any (·.1 == k))
+  | [], m, k => by simp
+  | b :: bs, m, k => by
+    simp only [List.foldl_cons, List.any_cons, foldl_blocks_isSome Y bs, foldl_dsts_isSome Y,
+      foldl_insert_isSome Phi.dst]
+    cases (m.find? k).isSome <;> cases (Y.phis b).any (·.dst == k) <;>
+      cases (Y.body b).any (fun s => (Y.dsts s).any (·.1 == k)) <;> rfl
+
+theorem defsMap_find?_isSome (Y : Syn F B S T) (f' : F) (k : Nat) :
+    ((defsMap Y f').find? k).isSome = defsB Y f' k := by
+  simp only [defsMap, defsB, foldl_blocks_isSome, foldl_insert_isSome Prod.fst, Steps.NatMap.find?_empty,
+    Option.isSome_none, Bool.false_or]
+
 /-! ## The context and the check -/
 
 /-- What the check reads of a pair of functions: the input's and the output's blocks by id, and the
@@ -185,6 +232,44 @@ def removedFresh (Y : Syn F B S T) (X : MCtx B) (f' : F) (rb : B) : Bool :=
   X.kept (Y.bid rb) || ((Y.phis rb).isEmpty ||
     (decide (((Y.phis rb).map (·.dst)).Nodup) && (Y.phis rb).all fun φ => !defsB Y f' φ.dst))
 
+/-- `removedFresh` using a precomputed `defsMap` for `f'` (`removedFreshM_eq`). -/
+def removedFreshM (Y : Syn F B S T) (X : MCtx B) (D : Steps.NatMap Unit) (rb : B) : Bool :=
+  X.kept (Y.bid rb) || ((Y.phis rb).isEmpty ||
+    (decide (((Y.phis rb).map (·.dst)).Nodup) && (Y.phis rb).all fun φ => (D.find? φ.dst).isNone))
+
+theorem removedFreshM_eq (Y : Syn F B S T) (X : MCtx B) (f' : F) (rb : B) :
+    removedFreshM Y X (defsMap Y f') rb = removedFresh Y X f' rb := by
+  simp only [removedFreshM, removedFresh, Option.isNone_iff_eq_none]
+  congr 2
+  congr 1
+  congr 1
+  funext φ
+  rw [← defsMap_find?_isSome Y f' φ.dst]
+  cases (defsMap Y f').find? φ.dst <;> rfl
+
+/-- Check `removedFresh` for every block of `f`, skipping building `defsMap` when no removed block has phis
+    (`removedFreshAll_eq`). -/
+def removedFreshAll (Y : Syn F B S T) (X : MCtx B) (f f' : F) : Bool :=
+  if (Y.blocks f).any (fun rb => !X.kept (Y.bid rb) && !(Y.phis rb).isEmpty) then
+    let D := defsMap Y f'
+    (Y.blocks f).all (removedFreshM Y X D)
+  else true
+
+theorem removedFreshAll_eq (Y : Syn F B S T) (X : MCtx B) (f f' : F) :
+    removedFreshAll Y X f f' = (Y.blocks f).all (removedFresh Y X f') := by
+  unfold removedFreshAll
+  split
+  · dsimp only; congr 1; funext rb; exact removedFreshM_eq Y X f' rb
+  · rename_i h
+    symm
+    refine List.all_eq_true.mpr fun rb hrb => ?_
+    have hnone : (!X.kept (Y.bid rb) && !(Y.phis rb).isEmpty) = false := by
+      have ha : ((Y.blocks f).any (fun rb => !X.kept (Y.bid rb) && !(Y.phis rb).isEmpty)) = false :=
+        Bool.eq_false_iff.mpr h
+      exact Bool.eq_false_iff.mpr (List.any_eq_false.mp ha rb hrb)
+    unfold removedFresh
+    cases hk : X.kept (Y.bid rb) <;> cases hp : (Y.phis rb).isEmpty <;> simp_all
+
 /-- The check of the merging and removal of blocks from `f` to `f'`. -/
 def checkMerge (Y : Syn F B S T) [DecidableEq S] (f f' : F) : Bool :=
   let X := MCtx.of Y f f'
@@ -192,7 +277,7 @@ def checkMerge (Y : Syn F B S T) [DecidableEq S] (f f' : F) : Bool :=
     (match (Y.blocks f).head?, (Y.blocks f').head? with
       | some e, some e' => Y.bid e == Y.bid e'
       | _, _ => false) &&
-    (Y.blocks f).all (removedFresh Y X f') && (Y.blocks f').all (X.blockOk Y)
+    removedFreshAll Y X f f' && (Y.blocks f').all (X.blockOk Y)
 
 /-! ## What the check says -/
 

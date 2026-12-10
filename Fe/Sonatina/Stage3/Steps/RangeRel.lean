@@ -142,6 +142,73 @@ theorem decidedRelM_eq (f : HFunc) (F FW : RangeH.Facts) (s : HStmt) (v : Nat) :
     simp [offOfM, offOf, defMap_find?_eq_defOf]
   simp only [decidedRelM, decidedRel, relFwdM, relFwd, relRevM, relRev, hoff]
 
+/-- `noWrap` reading intervals from map-backed `FactsM` (`noWrapM_eq`). -/
+def noWrapM (F FW : RangeH.FactsM) (p q c : Nat) : Bool :=
+  (F.getIv q).any (fun i => i.hi + c < 2 ^ 256) || (FW.getIv q).any (fun i => i.hi + c < 2 ^ 256) ||
+    (F.getIv p).any (fun i => c ≤ i.lo) || (FW.getIv p).any (fun i => c ≤ i.lo)
+
+theorem noWrapM_eq {t1 t2 : Option Nat} {FM FWM : RangeH.FactsM} {F FW : RangeH.Facts}
+    (h1 : FM.Equiv t1 F) (h2 : FWM.Equiv t2 FW) (p q c : Nat) :
+    noWrapM FM FWM p q c = noWrap F FW p q c := by
+  have h1q : FM.getIv q = F.opIv (.var q) := h1.1 q
+  have h2q : FWM.getIv q = FW.opIv (.var q) := h2.1 q
+  have h1p : FM.getIv p = F.opIv (.var p) := h1.1 p
+  have h2p : FWM.getIv p = FW.opIv (.var p) := h2.1 p
+  unfold noWrapM noWrap ivOf
+  rw [h1q, h2q, h1p, h2p]
+  cases F.opIv (.var q) <;> cases FW.opIv (.var q) <;> cases F.opIv (.var p) <;> cases FW.opIv (.var p) <;>
+    simp [Bool.or_assoc]
+
+/-- `relFwdM` reading intervals from `FactsM`. -/
+def relFwdFM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.FactsM) (op : CmpOp) (p q : Nat) : Option Bool :=
+  match offOfM dm p q with
+  | some c => if noWrapM F FW p q c then decideOff op c else none
+  | none => none
+
+/-- `relRevM` reading intervals from `FactsM`. -/
+def relRevFM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.FactsM) (op : CmpOp) (p q : Nat) : Option Bool :=
+  match offOfM dm q p with
+  | some c => if noWrapM F FW q p c then decideOffRev op c else none
+  | none => none
+
+/-- `decidedRelM` reading intervals from `FactsM` with lazy short-circuiting (`decidedRelFM_eq`). -/
+def decidedRelFM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.FactsM) (s : HStmt) (v : Nat) : Option Bool :=
+  match s.dsts, s.inst with
+  | [(v', _)], .base (.cmp op (.var p) (.var q)) =>
+    if v' = v then
+      match relFwdFM dm F FW op p q with
+      | some b => some b
+      | none => relRevFM dm F FW op p q
+    else none
+  | _, _ => none
+
+theorem decidedRelFM_eq {t1 t2 : Option Nat} {FM FWM : RangeH.FactsM} {F FW : RangeH.Facts}
+    (h1 : FM.Equiv t1 F) (h2 : FWM.Equiv t2 FW) (f : HFunc) (s : HStmt) (v : Nat) :
+    decidedRelFM f.defMap FM FWM s v = decidedRel f F FW s v := by
+  rw [← decidedRelM_eq]
+  have hfwd : ∀ op p q, relFwdFM f.defMap FM FWM op p q = relFwdM f.defMap F FW op p q := fun op p q => by
+    simp only [relFwdFM, relFwdM, noWrapM_eq h1 h2]
+  have hrev : ∀ op p q, relRevFM f.defMap FM FWM op p q = relRevM f.defMap F FW op p q := fun op p q => by
+    simp only [relRevFM, relRevM, noWrapM_eq h1 h2]
+  unfold decidedRelFM decidedRelM
+  cases s.dsts with
+  | nil => rfl
+  | cons d ds =>
+    cases ds with
+    | cons _ _ => rfl
+    | nil =>
+      cases s.inst with
+      | base bi =>
+        cases bi with
+        | cmp op a b =>
+          cases a <;> cases b <;> try rfl
+          dsimp only
+          split
+          · rw [hfwd, hrev]; cases relFwdM f.defMap F FW op _ _ <;> rfl
+          · rfl
+        | _ => rfl
+      | _ => rfl
+
 theorem decidedRel_dsts {f : HFunc} {F FW : RangeH.Facts} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedRel f F FW s v = some bb) :
     ∃ ty op p q, s.dsts = [(v, ty)] ∧ s.inst = .base (.cmp op (.var p) (.var q)) ∧
       (relFwd f F FW op p q).or (relRev f F FW op p q) = some bb := by

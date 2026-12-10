@@ -857,10 +857,43 @@ theorem hintOkW_nil {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = t
   have := hintOkT_nodup h hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
 
-/-- The claims about the words of `f`, checked with `hintOkWith` reusing `pre.reach` and `pre.preds` (`wordHintWith_ok`). -/
+/-- Map-backed `wstep` (`wstepM_sound`). -/
+def wstepM (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
+  match s.dsts with
+  | [(v, ty)] =>
+    if (resultIvM M s).isNone && ty.word256 then (stepFactsM target M s).setIv (.var v) Iv.word
+    else stepFactsM target M s
+  | ds => (wtops ds).foldr (fun p G => G.setIv (.var p.1) p.2) (stepFactsM target M s)
+
+private theorem foldr_setIv_equiv {target : Option Nat} :
+    ∀ (ps : List (Nat × Iv)) {M : FactsM} {F : Facts},
+      M.Equiv target F →
+      (ps.foldr (fun p G => G.setIv (.var p.1) p.2) M).Equiv target
+        (ps.foldr (fun p G => G.setIv (.var p.1) p.2) F)
+  | [], _, _, h => h
+  | p :: ps, _, _, h => (foldr_setIv_equiv ps h).setIv_equiv (.var p.1) p.2
+
+theorem wstepM_sound : StepM.Sound wstepM .word := by
+  intro target M F s h
+  have hs := stepFactsM_equiv h s
+  change (wstepM target M s).Equiv target (wstep F s)
+  unfold wstepM wstep
+  cases hsd : s.dsts with
+  | nil => exact foldr_setIv_equiv _ hs
+  | cons d ds =>
+    cases ds with
+    | cons d2 ds2 => exact foldr_setIv_equiv _ hs
+    | nil =>
+      rcases d with ⟨v, ty⟩
+      simp only [resultIvM_eq h]
+      split
+      · exact hs.setIv_equiv (.var v) Iv.word
+      · exact hs
+
+/-- The claims about the words of `f`, derived and checked with map-backed `wstepM` reusing `pre.reach` and `pre.preds` (`wordHintWith_ok`). -/
 def wordHintWith (f : HFunc) (pre : HintPre) (record : Hint) : Hint :=
-  let RW := deriveHintT .word f pre record
-  if hintOkWith .word f pre.reach pre.preds RW then RW else []
+  let RW := deriveHintTM wstepM .word f pre record
+  if hintOkWithM wstepM .word f pre.reach pre.preds RW then RW else []
 
 theorem wordHintWith_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R record : Hint} (hP : Cfg.hPre f = true)
     (hr : pre.reach = f.dom.reach) (hp : pre.preds = predMap f) (h : hintOkT T f R = true) :
@@ -870,7 +903,7 @@ theorem wordHintWith_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R record : H
   split
   · rename_i hc
     rw [hr, hp] at hc
-    exact hintOkT_of_hintOkWith_hPre hP hc
+    exact hintOkT_of_hintOkWithM_hPre wstepM_sound hP hc
   · exact hintOkW_nil h
 
 /-- The claims about the words of `f`, found as the integer ones are (`deriveHintT`: the record-free claims met with those seeded by the

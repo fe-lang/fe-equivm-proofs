@@ -835,6 +835,41 @@ theorem flagFalseM_eq (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (
       flagFalse f T R RW TZ RZ blk k s := by
   simp only [flagFalseM, flagFalse, guardOkM_eq, saddoSafeM_eq, opWidthM_eq, ivAtM_eq]
 
+/-- `ivAtM` reading intervals from already-stepped map-backed `FactsM` (`ivAtFM_eq`). -/
+def ivAtFM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt))
+    (FM FWM FZM : RangeH.FactsM) (o : Operand) : Option Iv :=
+  meetOpt (meetOpt (meetOpt (bndM tys dm bndDepth o) (FM.opIv o)) (FWM.opIv o)) (FZM.opIv o)
+
+theorem ivAtFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
+    (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat)
+    (h1 : FM.Equiv t1 (factsTakeT T R blk k))
+    (h2 : FWM.Equiv t2 (factsTakeW RW blk k))
+    (h3 : FZM.Equiv t3 (factsTakeT TZ RZ blk k)) (o : Operand) :
+    ivAtFM f.tyMap f.defMap FM FWM FZM o = ivAt f T R RW TZ RZ blk k o := by
+  simp only [ivAtFM, ivAt, bndM_eq, h1.opIv_eq, h2.opIv_eq, h3.opIv_eq]
+
+/-- `flagFalseM` reading intervals from already-stepped map-backed `FactsM` (`flagFalseFM_eq`). -/
+def flagFalseFM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (RW : Hint)
+    (FM FWM FZM : RangeH.FactsM) (blk : HBlock) (s : HStmt) : Bool :=
+  guardOkM f bm D TD RW blk s || saddoSafeM tys dm s.inst ||
+    match opsOf s.inst with
+    | some (a, b) =>
+      match opWidthM tys a, ivAtFM tys dm FM FWM FZM a, ivAtFM tys dm FM FWM FZM b with
+      | some n, some ia, some ib => ovfSafe s.inst n ia ib
+      | _, _, _ => false
+    | none => false
+
+theorem flagFalseFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
+    (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt)
+    (h1 : FM.Equiv t1 (factsTakeT T R blk k))
+    (h2 : FWM.Equiv t2 (factsTakeW RW blk k))
+    (h3 : FZM.Equiv t3 (factsTakeT TZ RZ blk k)) :
+    flagFalseFM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap RW FM FWM FZM blk s =
+      flagFalse f T R RW TZ RZ blk k s := by
+  simp only [flagFalseFM, flagFalse, guardOkM_eq, saddoSafeM_eq, opWidthM_eq,
+    ivAtFM_eq f T R RW TZ RZ blk k h1 h2 h3]
+
 /-- What `ivAt` says, at a point where the claims, the definitions and the types hold. -/
 theorem ivAt_sat {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {T TZ : Transfer} {R RW RZ : Hint} {b k : Nat}
     {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State}

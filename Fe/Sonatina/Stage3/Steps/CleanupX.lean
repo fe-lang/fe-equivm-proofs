@@ -34,7 +34,7 @@ open Fe.Sonatina.Stage3.Place.ImmFold (mapFunc)
 /-- `g` without the phis and the statements with results whose results `f'` does not name and that no item of `g` left names, to a
     fixpoint (`AdceNorm.keepFix`). -/
 def dropDead (g f' : HFunc) : HFunc :=
-  let fids : Steps.NatMap Unit := f'.ids.foldl (fun m x => m.insert x ()) .empty
+  let fids : Steps.NatMap Unit := f'.idSet
   let lost (x : Nat) : Bool := (fids.find? x).isNone
   let candS (s : HStmt) : Bool := !s.dsts.isEmpty && s.dsts.all (lost ·.1)
   let cl : List (List Nat × List Nat) := g.blocks.flatMap fun b =>
