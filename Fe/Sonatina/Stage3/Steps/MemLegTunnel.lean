@@ -99,15 +99,18 @@ theorem gOf_cases {structs : List (String × List Ty)} {f f' : HFunc}
 
 theorem secCheckT_sound {S' : HSection} {pre : List HFunc} (h : secCheckT S' pre = true) :
     H.SecRefines (S'.update pre) S' := by
-  simp only [secCheckT, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  simp only [secCheckT, S13.lookupName_nameMap, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨hnd, hall⟩ := h
   have hinfo : ∀ f ∈ pre, ∃ f', S'.module.func? f.name = some f' ∧
       (f' = f ∨ checkPair S'.module.structs f f' = true) := by
     intro f hfm
     have := hall f hfm
     cases hfn : S'.module.func? f.name with
-    | none => rw [hfn] at this; simp at this
+    | none =>
+      simp only [HModule.func?] at hfn
+      rw [hfn] at this; simp at this
     | some f' =>
+      simp only [HModule.func?] at hfn
       rw [hfn] at this
       simp only [Bool.or_eq_true, decide_eq_true_eq] at this
       exact ⟨f', rfl, this⟩
@@ -174,8 +177,8 @@ theorem secCheckT_sound {S' : HSection} {pre : List HFunc} (h : secCheckT S' pre
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
   rcases Bool.or_eq_true_iff.1 h with h | h
-  · exact MemLeg.secCheckUpdate_sound h
   · exact secCheckT_sound h
+  · exact MemLeg.secCheckUpdate_sound h
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
     by `h'`, when `checkUpdate` accepts them. -/

@@ -16,12 +16,15 @@ open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place.MemLeg
     terminator renamed by the map `infer` reads off the pair, and the statements of the output's
     block of that id, or none. -/
 def mid (structs : List (String × List Ty)) (f f' : HFunc) : Option HFunc :=
+  let blkMap := Steps.NatMap.ofListBy (·.id) f'.blocks
   let g₀ : HFunc := { f' with blocks := f.blocks.map fun b =>
     { b with phis := b.phis.filter (fun φ => Ty.value φ.ty),
-             body := ((f'.blocks.find? (·.id == b.id)).map (·.body)).getD [] } }
+             body := ((blkMap.find? b.id).map (·.body)).getD [] } }
   (infer structs f g₀ true).map fun m =>
+    let renMap := Steps.NatMap.ofList (m.ren ++ m.views)
+    let rn := fun x => (renMap.find? x).getD x
     { g₀ with blocks := g₀.blocks.map fun b =>
-      { b with phis := b.phis.map (mapPhi (renOp m.rn)), term := b.term.mapOps (renOp m.rn) } }
+      { b with phis := b.phis.map (mapPhi (renOp rn)), term := b.term.mapOps (renOp rn) } }
 
 /-- A pair is accepted by the legalization of the pair, or of the pair through the intermediate
     function. -/
@@ -39,15 +42,16 @@ def gOf (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
 /-- The check of a section's changed functions: each is the section's, or accepted as such, or
     through its intermediate function. -/
 def secCheckT (S' : HSection) (pre : List HFunc) : Bool :=
+  let M := S13.nameMap S'.module.funcs
   decide (pre.map (·.name)).Nodup &&
-    pre.all fun f => match S'.module.func? f.name with
+    pre.all fun f => match S13.lookupName M f.name with
       | none => false
       | some f' => decide (f' = f) || checkPair S'.module.structs f f'
 
 /-- Each function of `pre` is the function of its name in `S'`, accepted as the legalization of it,
     or accepted through the removal of empty blocks. -/
 def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
-  MemLeg.secCheckUpdate S' pre || secCheckT S' pre
+  secCheckT S' pre || MemLeg.secCheckUpdate S' pre
 
 /-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by
     `secCheckUpdate`. -/
