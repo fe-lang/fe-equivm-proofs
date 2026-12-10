@@ -140,6 +140,9 @@ elab "hex_bytes " name:ident path:str : command => do
   let text ← IO.FS.readFile path.getString
   match Parse.hexBytes text.trimAscii.toString with
   | .error e => throwError "{path.getString}: {e}"
-  | .ok b => defConstKernel ((← getCurrNamespace) ++ name.getId) (mkConst ``ByteArray) (toExpr b)
+  | .ok b =>
+    let nm := (← getCurrNamespace) ++ name.getId
+    if b.size ≤ 2048 then defConst nm (mkConst ``ByteArray) (balanceLists (toExpr b))
+    else defConstKernel nm (mkConst ``ByteArray) (toExpr b)
 
 end Fe.Sonatina.Stage3.Place

@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.EarlyTests
+import Fe.Sonatina.Stage3.Steps.EarlyHead
+import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.S13Tests
 import Fe.Sonatina.Stage3.Steps.Unoptimized
 
