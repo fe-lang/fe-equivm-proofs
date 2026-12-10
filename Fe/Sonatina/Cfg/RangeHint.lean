@@ -818,12 +818,50 @@ structure HintPre where
   blocks : Steps.NatMap HBlock
   preds : Steps.NatMap (List HBlock)
 
+/-- One dirty-filtered backward liveness round: visits only blocks in `dirty` or newly dirtied,
+    marking predecessors dirty when a block's live set grows. -/
+private def liveRoundDirty (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List HBlock)) (orderRev : List Nat)
+    (U : Steps.NatMap (List Nat × Steps.NatMap Unit)) (dirty : Steps.NatMap Unit) (E : Steps.NatMap VarSet) :
+    Steps.NatMap VarSet × Steps.NatMap Unit × Bool :=
+  orderRev.foldl (fun (acc : Steps.NatMap VarSet × Steps.NatMap Unit × Bool) b =>
+    let (E, nextDirty, changed) := acc
+    if (dirty.find? b).isNone && (nextDirty.find? b).isNone then acc
+    else match B.find? b, U.find? b with
+      | some blk, some (uses, defs) =>
+        let out := blk.term.succs.foldl (fun a c => match B.find? c with
+          | none => a
+          | some cb =>
+            let ce := ((E.find? c).map (·.elems)).getD []
+            if cb.phis.isEmpty then a.add ce
+            else
+              let phis := cb.phis.map (·.dst)
+              (a.add (ce.filter fun v => !phis.contains v)).add (phiOpsFrom cb b))
+          ({} : VarSet)
+        let e := (out.add uses).elems.foldl (fun (s : VarSet) v => if (defs.find? v).isSome then s else s.insert v) {}
+        let oldLen := (((E.find? b).map (·.elems)).getD []).length
+        if oldLen == e.elems.length && (E.find? b).isSome then acc
+        else
+          let nd := ((preds.find? b).getD []).foldl (fun m p => m.insert p.id ()) nextDirty
+          (E.insert b e, nd, true)
+      | _, _ => acc) (E, .empty, false)
+
+/-- Dirty-filtered backward liveness fixpoint. -/
+private def liveSetsDirty (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List HBlock)) (orderRev : List Nat)
+    (U : Steps.NatMap (List Nat × Steps.NatMap Unit)) :
+    Nat → Steps.NatMap Unit → Steps.NatMap VarSet → Steps.NatMap VarSet
+  | 0, _, E => E
+  | n + 1, dirty, E =>
+    let (E', nextDirty, ch) := liveRoundDirty B preds orderRev U dirty E
+    if !ch then E' else liveSetsDirty B preds orderRev U n nextDirty E'
+
 /-- Build `HintPre` reusing precomputed block map `B` and reachable set `reach`. -/
 def hintPreWith (f : HFunc) (B : Steps.NatMap HBlock) (reach : Steps.NatMap Unit) : HintPre :=
   let order := rpoOf f B
+  let preds := predMap f
+  let U := Steps.NatMap.ofList (f.blocks.map fun b => (b.id, useDefs b))
   { order, pos := order.zipIdx.foldr (fun (b, i) m => m.insert b i) .empty,
-    live := liveSets B order (.ofList (f.blocks.map fun b => (b.id, useDefs b))) (f.blocks.length + 3) .empty,
-    reach, blocks := B, preds := predMap f }
+    live := liveSetsDirty B preds order.reverse U (f.blocks.length + 3) (natSet order) .empty,
+    reach, blocks := B, preds }
 
 def hintPre (f : HFunc) : HintPre :=
   hintPreWith f (blockMap f) f.dom.reach
@@ -911,23 +949,35 @@ def candidateT (T : Transfer) (f : HFunc) (pre : HintPre) (record : Hint) : Hint
   let (keys, R, _) := candidateWithCache T f pre record
   HintM.toHint R keys
 
+/-- Dirty-filtered pruning loop: skips blocks whose predecessors did not shrink. -/
+private def pruneLoopDirty (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) :
+    Nat → Steps.NatMap Unit → HintM → ExitCache → HintM × ExitCache
+  | 0, _, R, cache => (R, cache)
+  | n + 1, dirty, R, cache =>
+    let (R', cache, nextDirty, changed) := keys.foldr (fun b (acc : HintM × ExitCache × Steps.NatMap Unit × Bool) =>
+      let (accR, cache, nd, ch) := acc
+      if (dirty.find? b).isNone && (nd.find? b).isNone then acc
+      else match pre.blocks.find? b with
+        | none => acc
+        | some blk =>
+          let cur := HintM.get accR b
+          if cur.isEmpty then acc
+          else
+            let (gs, cache) := enterAll T accR blk ((pre.predsAt b).filter fun q => (pre.reach.find? q.id).isSome) cache
+            let gms := gs.map Steps.NatMap.ofList
+            let kept := cur.filter fun p => gms.all fun m => match m.find? p.1 with
+              | some j => j.subset p.2
+              | none => false
+            if kept.length == cur.length then (accR, cache, nd, ch)
+            else
+              let nd' := blk.term.succs.foldl (fun m s => m.insert s ()) nd
+              (accR.insert b kept, cache, nd', true)) (R, cache, .empty, false)
+    if !changed then (R', cache) else pruneLoopDirty T f pre keys n nextDirty R' cache
+
 /-- `pruneLoop` returning both the pruned `HintM` and the updated `ExitCache`. -/
-def pruneLoopCache (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) :
-    Nat → HintM → ExitCache → HintM × ExitCache
-  | 0, R, cache => (R, cache)
-  | n + 1, R, cache =>
-    let (R', cache) := keys.foldr (fun b ((acc : HintM), cache) => match pre.blocks.find? b with
-      | none => (acc.insert b [], cache)
-      | some blk =>
-        let cur := HintM.get R b
-        if cur.isEmpty then (acc.insert b [], cache)
-        else
-          let (gs, cache) := enterAll T R blk ((pre.predsAt b).filter fun q => (pre.reach.find? q.id).isSome) cache
-          let gms := gs.map Steps.NatMap.ofList
-          (acc.insert b (cur.filter fun p => gms.all fun m => match m.find? p.1 with
-            | some j => j.subset p.2
-            | none => false), cache)) ((.empty : HintM), cache)
-    if HintM.sameOn keys R R' then (R, cache) else pruneLoopCache T f pre keys n R' cache
+def pruneLoopCache (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) (n : Nat) (R : HintM)
+    (cache : ExitCache) : HintM × ExitCache :=
+  pruneLoopDirty T f pre keys n (natSet keys) R cache
 
 /-- `pruneT` on the blocks `keys`, with the exit facts of the previous rounds. -/
 def pruneLoop (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) (n : Nat) (R : HintM) (cache : ExitCache) : HintM :=
@@ -1026,13 +1076,39 @@ def growRound (T : Transfer) (f : HFunc) (pre : HintPre) (hdrs : Steps.NatMap Un
       let new := if w && (hdrs.find? b).isSome then widenIvs old j else j
       (if (R.find? b).isSome then R.insert b new else R, cache)) (R, cache)
 
+/-- Dirty-filtered `growRound`: skips blocks whose predecessors did not change. -/
+private def growRoundDirty (T : Transfer) (f : HFunc) (pre : HintPre) (hdrs : Steps.NatMap Unit) (w : Bool)
+    (dirty : Steps.NatMap Unit) (R : HintM) (cache : ExitCache) : HintM × ExitCache × Steps.NatMap Unit × Bool :=
+  let entry := f.blocks.head?.map (·.id)
+  pre.order.foldl (fun (acc : HintM × ExitCache × Steps.NatMap Unit × Bool) b =>
+    let (R, cache, nd, ch) := acc
+    if (dirty.find? b).isNone && (nd.find? b).isNone then acc
+    else match pre.blocks.find? b with
+      | none => acc
+      | some blk =>
+        if entry == some b || (R.find? b).isNone then acc
+        else
+          let old := HintM.get R b
+          let (gs, cache) := enterAll T R blk ((pre.predsAt b).filter fun q => (pre.reach.find? q.id).isSome) cache
+          let j := gs.foldl joinIv old
+          let new := if w && (hdrs.find? b).isSome then widenIvs old j else j
+          if new == old then (R, cache, nd, ch)
+          else
+            let nd' := blk.term.succs.foldl (fun m s => m.insert s ()) nd
+            (R.insert b new, cache, nd', true)) (R, cache, .empty, false)
+
+/-- Dirty-filtered `growT` loop. -/
+private def growTDirty (T : Transfer) (f : HFunc) (pre : HintPre) (hdrs : Steps.NatMap Unit) (delay : Nat) :
+    Nat → Nat → Steps.NatMap Unit → HintM → ExitCache → HintM × ExitCache
+  | 0, _, _, R, cache => (R, cache)
+  | n + 1, r, dirty, R, cache =>
+    let (R', cache, nd, ch) := growRoundDirty T f pre hdrs (decide (delay ≤ r)) dirty R cache
+    if !ch then (R', cache) else growTDirty T f pre hdrs delay n (r + 1) nd R' cache
+
 /-- `growRound` until nothing changes at the blocks `keys` (`n` rounds at most), widening at the loop headers from round `delay` on. -/
-def growT (T : Transfer) (f : HFunc) (pre : HintPre) (keys : List Nat) (hdrs : Steps.NatMap Unit) (delay : Nat) :
-    Nat → Nat → HintM → ExitCache → HintM × ExitCache
-  | 0, _, R, cache => (R, cache)
-  | n + 1, r, R, cache =>
-    let (R', cache) := growRound T f pre hdrs (decide (delay ≤ r)) R cache
-    if HintM.sameOn keys R R' then (R, cache) else growT T f pre keys hdrs delay n (r + 1) R' cache
+def growT (T : Transfer) (f : HFunc) (pre : HintPre) (_keys : List Nat) (hdrs : Steps.NatMap Unit) (delay : Nat)
+    (n r : Nat) (R : HintM) (cache : ExitCache) : HintM × ExitCache :=
+  growTDirty T f pre hdrs delay n r (natSet pre.order) R cache
 
 /-- One narrowing sweep in reverse postorder: each claim met with the join of what the reachable predecessors give (the edges give
     back the bounds the widening lost, as the exit test of a loop). -/

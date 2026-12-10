@@ -114,7 +114,7 @@ def collapseAll? (g f' : HFunc) : Option HFunc :=
 
 /-- `f` with the trivial phis `L` aliased (hop A); `f` itself when there is none (hop A is then skipped). -/
 def aliased (L : List (Nat × Operand)) (f : HFunc) : HFunc :=
-  ImmFold.mapFuncM L f
+  if L.isEmpty then f else ImmFold.mapFuncM L f
 
 /-! ## The check -/
 
@@ -132,14 +132,32 @@ def hopsAB (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
       L.all (fun p => AliasGen.atEnterBM bm pm Sc.defs Sc.dom LM p.1 p.2) &&
         AdceH.checkFunc S.module.structs S.module.globals (ImmFold.mapFuncM L f) f₂ && hPreWith Sc.skel Sc.dom
 
+/-- Same as `hopsAB`, reusing already-computed `f₁ = aliased L f` to avoid mapping `f` twice. -/
+private def hopsABWith (S : HSection) (f f₁ f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
+  decide (f₂ = f) ||
+    match L with
+    | [] => AdceH.checkFunc S.module.structs S.module.globals f f₂
+    | _ =>
+      let Sc := DomScope.of f
+      let bm := f.blockMap
+      let pm := AliasGen.phiMap f
+      let LM := Steps.NatMap.ofList L
+      L.all (fun p => AliasGen.atEnterBM bm pm Sc.defs Sc.dom LM p.1 p.2) &&
+        AdceH.checkFunc S.module.structs S.module.globals f₁ f₂ && hPreWith Sc.skel Sc.dom
+
+private theorem hopsABWith_eq (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) :
+    hopsABWith S f (aliased L f) f₂ L = hopsAB S f f₂ L := by
+  cases L <;> rfl
+
 /-- `f'` is `f` with trivial phis substituted, dead phis and statements removed, branches to one block made jumps, blocks merged
     and forwarding blocks removed.  The hops are checked from the last: hop D is cheap and refuses most of what is refused,
     hops A and B (`hPre`, `AdceH`) cost the most. -/
 def checkFunc (S : HSection) (f f' : HFunc) : Bool :=
   let L := TrivPhi.infer f f'
-  let f₂ := dropDead (aliased L f) f'
+  let f₁ := aliased L f
+  let f₂ := dropDead f₁ f'
   let c := collapseAll? f₂ f'
-  checkMergeH (c.getD f₂) f' && c.all (Collapse.checkFunc f₂) && hopsAB S f f₂ L
+  checkMergeH (c.getD f₂) f' && c.all (Collapse.checkFunc f₂) && hopsABWith S f f₁ f₂ L
 
 /-! ## Soundness -/
 
@@ -173,7 +191,8 @@ theorem collapse_sound {f₂ : HFunc} {c₃ : Option HFunc} (h : c₃.all (Colla
 /-- An accepted pair is a refinement: `f'` refines `f` at `Rel.eqSub`, in the context of the section. -/
 theorem checkFunc_sound {S : HSection} {f f' : HFunc} (h : checkFunc S f f' = true) (I : ExecutionEnv) :
     FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f' f := by
-  unfold checkFunc at h
+  dsimp only [checkFunc] at h
+  rw [hopsABWith_eq] at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨hD, hC⟩, hAB⟩ := h
   exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))

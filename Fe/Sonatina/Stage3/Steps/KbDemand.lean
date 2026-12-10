@@ -192,7 +192,33 @@ def deriveLoop (T : Steps.NatMap Ty) (f : HFunc) : Nat → Steps.NatMap Nat → 
     | (Dm', true) => deriveLoop T f n Dm'
     | (Dm', false) => Dm'
 
-def deriveDemand (f : HFunc) : Steps.NatMap Nat := deriveLoop f.tyMap f 256 .empty
+/-- One backward round over pre-reversed blocks and bodies: every use grows its operand's demand by what it reads. -/
+private def roundRev (T : Steps.NatMap Ty) (rblocks : List (HBlock × List HStmt)) (Dm : Steps.NatMap Nat) :
+    Steps.NatMap Nat × Bool :=
+  rblocks.foldl (fun st (b, rbody) =>
+    let st := b.term.ops.foldl (fun st o => match o with
+      | .var y => grow st y MW
+      | .imm .. => st) st
+    let st := rbody.foldl (fun st s =>
+      ((readBitsM T s (resDemand (getD st.1) s)).zip s.inst.ops).foldl (fun st (r, o) => match o with
+        | .var y => grow st y r
+        | .imm .. => st) st) st
+    b.phis.foldl (fun st φ => φ.incoming.foldl (fun st (o, _) => match o with
+      | .var y => grow st y (getD st.1 φ.dst)
+      | .imm .. => st) st) st) (Dm, false)
+
+/-- Fixpoint loop over pre-reversed blocks and bodies. -/
+private def deriveLoopRev (T : Steps.NatMap Ty) (rblocks : List (HBlock × List HStmt)) :
+    Nat → Steps.NatMap Nat → Steps.NatMap Nat
+  | 0, Dm => Dm
+  | n + 1, Dm =>
+    match roundRev T rblocks Dm with
+    | (Dm', true) => deriveLoopRev T rblocks n Dm'
+    | (Dm', false) => Dm'
+
+def deriveDemand (f : HFunc) : Steps.NatMap Nat :=
+  let rblocks := f.blocks.reverse.map fun b => (b, b.body.reverse)
+  deriveLoopRev f.tyMap rblocks 256 .empty
 
 /-- Each use reads within the demand of its operand: a statement's (`readBits` at the demand of its result), a phi's (the phi's
     demand), a terminator's (every bit). -/
@@ -230,10 +256,75 @@ def reachB (f : HFunc) (D : Nat → Nat) : Nat → Nat → Nat → Bool
     | some (x, m) => subB (D v) m && (x == t || reachB f D n x t)
     | none => false
 
+/-- Precomputed map from mask destination variable to `(x, m)` for `maskDef?` statements in `f`. -/
+private def maskMapOf (f : HFunc) : Steps.NatMap (Nat × Nat) :=
+  Steps.NatMap.ofList (f.blocks.flatMap fun b => b.body.filterMap fun s =>
+    (maskDef? s).map fun (v, x, m) => (v, (x, m)))
+
+private theorem findSome_body_eq_lookup : ∀ (ss : List HStmt) (v : Nat),
+    (ss.findSome? fun s => (maskDef? s).bind fun (v', x, m) => if v' == v then some (x, m) else none) =
+      (ss.filterMap fun s => (maskDef? s).map fun (v', x, m) => (v', (x, m))).lookup v
+  | [], _ => rfl
+  | s :: ss, v => by
+    cases hm : maskDef? s with
+    | none =>
+      simp only [List.findSome?_cons, List.filterMap_cons, hm, Option.bind_none, Option.map_none]
+      exact findSome_body_eq_lookup ss v
+    | some p =>
+      rcases p with ⟨v', x, m⟩
+      simp only [List.findSome?_cons, List.filterMap_cons, hm, Option.bind_some, Option.map_some, List.lookup_cons]
+      by_cases hv : v' = v
+      · subst hv; simp
+      · have h1 : (v' == v) = false := beq_false_of_ne hv
+        have h2 : (v == v') = false := beq_false_of_ne (Ne.symm hv)
+        simp only [h1, h2, Bool.false_eq_true, ↓reduceIte]
+        exact findSome_body_eq_lookup ss v
+
+private theorem lookup_append_eq {α : Type} : ∀ (l₁ l₂ : List (Nat × α)) (v : Nat),
+    (l₁ ++ l₂).lookup v = (l₁.lookup v).or (l₂.lookup v)
+  | [], l₂, v => by simp
+  | (k, a) :: l₁, l₂, v => by
+    simp only [List.cons_append, List.lookup_cons]
+    cases (v == k)
+    · exact lookup_append_eq l₁ l₂ v
+    · rfl
+
+private theorem findSome_blocks_eq_lookup : ∀ (bs : List HBlock) (v : Nat),
+    (bs.findSome? fun b => b.body.findSome? fun s =>
+        (maskDef? s).bind fun (v', x, m) => if v' == v then some (x, m) else none) =
+      (bs.flatMap fun b => b.body.filterMap fun s =>
+        (maskDef? s).map fun (v', x, m) => (v', (x, m))).lookup v
+  | [], _ => rfl
+  | b :: bs, v => by
+    rw [List.findSome?_cons, List.flatMap_cons, lookup_append_eq, findSome_body_eq_lookup]
+    cases (b.body.filterMap fun s => (maskDef? s).map fun (v', x, m) => (v', (x, m))).lookup v with
+    | none => simp only [Option.none_or]; exact findSome_blocks_eq_lookup bs v
+    | some p => rfl
+
+private theorem maskMapOf_find? (f : HFunc) (v : Nat) : (maskMapOf f).find? v = maskOf? f v := by
+  rw [maskMapOf, Steps.NatMap.find?_ofList, ← findSome_blocks_eq_lookup]
+  rfl
+
+/-- `reachB` backed by precomputed `maskMap`. -/
+private def reachBM (M : Steps.NatMap (Nat × Nat)) (D : Nat → Nat) : Nat → Nat → Nat → Bool
+  | 0, _, _ => false
+  | n + 1, v, t => match M.find? v with
+    | some (x, m) => subB (D v) m && (x == t || reachBM M D n x t)
+    | none => false
+
+private theorem reachBM_eq (f : HFunc) (D : Nat → Nat) : ∀ n v t, reachBM (maskMapOf f) D n v t = reachB f D n v t
+  | 0, _, _ => rfl
+  | n + 1, v, t => by
+    simp only [reachBM, reachB, maskMapOf_find?]
+    cases maskOf? f v with
+    | none => rfl
+    | some p => simp only [reachBM_eq]
+
 /-- The check of the demand and of the removed masks `L`. -/
 def demandOk (f : HFunc) (Dm : Steps.NatMap Nat) (L : List (Nat × Operand)) : Bool :=
+  let M := maskMapOf f
   usesOk f (getD Dm) && L.all fun (v, t) => match t with
-    | .var t => reachB f (getD Dm) L.length v t
+    | .var t => reachBM M (getD Dm) L.length v t
     | .imm .. => false
 
 /-- The masks of `f₁` that `f₂` no longer defines, each to the end of its chain of such masks (not trusted). -/
@@ -1304,7 +1395,7 @@ end blocks
 /-- `f₂` is `f₁` with the uses of its removed masks reading past them (hop D) and the dead statements removed (hop B). -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
   let L := demandAliases f₁ f₂
-  hPre f₁ && demandOk f₁ (deriveDemand f₁) L && AdceH.checkFunc structs globals (mapFunc L f₁) f₂
+  hPre f₁ && demandOk f₁ (deriveDemand f₁) L && AdceH.checkFunc structs globals (ImmFold.mapFuncM L f₁) f₂
 
 
 /-- What the check of the demand and of the removed masks gives. -/
@@ -1315,14 +1406,16 @@ theorem demandOk_sound {f : HFunc} {Dm : Steps.NatMap Nat} {L : List (Nat × Ope
   refine ⟨usesOk_sound h.1, fun v t hl => ?_⟩
   have := h.2 (v, t) (Steps.mem_of_lookup hl)
   cases t with
-  | var t' => exact ⟨t', L.length, rfl, this⟩
+  | var t' =>
+    simp only [reachBM_eq] at this
+    exact ⟨t', L.length, rfl, this⟩
   | imm _ _ => simp at this
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`: no condition on the frame. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f₂ : HFunc}
     (h : checkFunc structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) : FuncSimV c I f₂ f₁ := by
-  simp only [checkFunc, Bool.and_eq_true] at h
+  simp only [checkFunc, ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
   obtain ⟨⟨hP, hD⟩, hA⟩ := h
   obtain ⟨hU, hL⟩ := demandOk_sound hD
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg)) (demandSim hP hU hL)

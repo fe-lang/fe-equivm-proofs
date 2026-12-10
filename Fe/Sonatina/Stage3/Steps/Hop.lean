@@ -64,10 +64,37 @@ def whyUpdate (kb : KB) (h' : H.Object) (init runtime : List HFunc) : Option (St
 def hopAs (kind : String) (kb : KB) (hkb : KbOk kb) : SubCheck :=
   .ofUpdate kind (checkUpdate kb) (checkUpdate_sound hkb) (whyUpdate kb)
 
+/-- Function pair check with `HopDecide.hopKb`, evaluating `HopKbCtx.of f'` once per function. -/
+private def checkFuncHopKb (f f' : HFunc) : Bool :=
+  let ctx := HopDecide.HopKbCtx.of f'
+  checkFuncWith ctx.query f f'
+
+private theorem checkFuncHopKb_eq (f f' : HFunc) : checkFuncHopKb f f' = checkFunc HopDecide.hopKb f f' := rfl
+
+/-- Diagnostic with `HopDecide.hopKb`, evaluating `HopKbCtx.of f'` once per function. -/
+private def whyFuncHopKb (f f' : HFunc) : Option String :=
+  let ctx := HopDecide.HopKbCtx.of f'
+  whyFuncWith ctx.query f f'
+
+/-- Fast `SubCheck` for `HopDecide.hopKb` that builds `HopKbCtx.of f'` once per function. -/
+private def hopAsKb (kind : String) : SubCheck :=
+  .ofUpdate kind
+    (PairStep.checkUpdateWith (fun _ => checkFuncHopKb))
+    (fun he => PairStep.checkUpdateWith_sound (E := fun c I => Rel.subEnv (HLang c I)) (fun c I => fundH c I)
+      (fun _ _ _ hc I => checkFunc_sound HopDecide.hopKb_ok (by rw [← checkFuncHopKb_eq]; exact hc) _ I) he)
+    (fun h' init runtime =>
+      let whySec (S' : HSection) (pre : List HFunc) : Option String :=
+        pre.findSome? fun f => match S'.module.func? f.name with
+          | none => some s!"{f.name}: not in the object after the step"
+          | some f' =>
+            if decide (f' = f) then none
+            else (whyFuncHopKb f f').map fun r => s!"{f.name}: {r}"
+      ((whySec h'.init init).map fun d => ("init", d)) <|> ((whySec h'.runtime runtime).map fun d => ("runtime", d)))
+
 /-- The entry `jump_thread` of `ModOpt.table`. -/
-def jumpThreadPass : PassCheck := .ofSubs "jump_thread" [hopAs "jump_thread" HopDecide.hopKb HopDecide.hopKb_ok]
+def jumpThreadPass : PassCheck := .ofSubs "jump_thread" [hopAsKb "jump_thread"]
 
 /-- The entry `loop_rotate` of `ModOpt.table`. -/
-def loopRotatePass : PassCheck := .ofSubs "loop_rotate" [hopAs "loop_rotate" HopDecide.hopKb HopDecide.hopKb_ok]
+def loopRotatePass : PassCheck := .ofSubs "loop_rotate" [hopAsKb "loop_rotate"]
 
 end Fe.Sonatina.Stage3.Place.Hop
