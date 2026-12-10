@@ -287,11 +287,20 @@ structure Frame where
 def Frame.slots (fr : Frame) (hint : BlockHint) : List Slot :=
   if fr.exact hint.block then hint.entryStack else hint.entryStack.filter (· != .funcReturn)
 
+/-- Structural hash bucket tag of an expression, for O(log E) lookup in `Canon.nodes`. -/
+def Expr.tag : Expr → Nat
+  | .atom id => id * 8 + 1
+  | .const v => (v % 1048576) * 8 + 2
+  | .op0 op => (serializeInstr op).toNat * 8 + 3
+  | .op1 op a => (((serializeInstr op).toNat * 131 + a.tag) % 1048576) * 8 + 4
+  | .op2 op a b => ((((serializeInstr op).toNat * 131 + a.tag) * 131 + b.tag) % 1048576) * 8 + 5
+  | .op3 op a b c => (((((serializeInstr op).toNat * 131 + a.tag) * 131 + b.tag) * 131 + c.tag) % 1048576) * 8 + 6
+
 /-- The expressions of a block's values by value numbering (`Canon.ofDefs`): `vals` the
     expression of each value the block defines, `nodes` the value each operation names. -/
 structure Canon where
-  vals : List (Nat × Expr)
-  nodes : List (Expr × Nat)
+  vals : Steps.NatMap Expr
+  nodes : Steps.NatMap (List (Expr × Nat))
 
 /-- What the checker knows of a function's memory spills: the plan's spilled values and their
     words, the values reload-live at each point (`Func.reloadLive`), the words each statement of
@@ -349,11 +358,26 @@ def eventWith (expand : Nat → Option Expr) : Inst → Option (Operation × Lis
   | .clz a => do return (.CLZ, [← operandWith expand a])
   | _ => none
 
+/-- Look up an expression in `k.nodes` via its structural tag bucket. -/
+def Canon.findNode (k : Canon) (e : Expr) : Option Nat :=
+  ((k.nodes.find? e.tag).getD []).lookup e
+
+/-- Insert a single `(expr, id)` pair into the bucketed `nodes` map. -/
+def Canon.addNode (nodes : Steps.NatMap (List (Expr × Nat))) (p : Expr × Nat) :
+    Steps.NatMap (List (Expr × Nat)) :=
+  let t := p.1.tag
+  nodes.insert t (p :: (nodes.find? t).getD [])
+
+/-- Insert a list of `(expr, id)` pairs into the bucketed `nodes` map. -/
+def Canon.addNodes (nodes : Steps.NatMap (List (Expr × Nat))) (ps : List (Expr × Nat)) :
+    Steps.NatMap (List (Expr × Nat)) :=
+  ps.foldl Canon.addNode nodes
+
 /-- The expression of a value: the block's for one the block defines, else the value itself. -/
-def Canon.expand (k : Canon) (id : Nat) : Option Expr := some ((k.vals.lookup id).getD (.atom id))
+def Canon.expand (k : Canon) (id : Nat) : Option Expr := some ((k.vals.find? id).getD (.atom id))
 
 /-- An operation, as the value of the block it names if there is one. -/
-def Canon.intern (k : Canon) (e : Expr) : Expr := ((k.nodes.lookup e).map .atom).getD e
+def Canon.intern (k : Canon) (e : Expr) : Expr := ((k.findNode e).map .atom).getD e
 
 /-- An expression a value is numbered by: an operation, but not `ISZERO`, whose operand stays
     in sight, as the bytes write the IR's `is_zero` of a boolean as three (`unary`). -/
@@ -387,18 +411,18 @@ def Canon.flagNodes (id : Nat) (b : Bool) : List (Expr × Nat) :=
     first definition.  A message call's flag and a comparison also name two `ISZERO`s of
     themselves (`Canon.flagNodes`). -/
 def Canon.step (symbols : List (String × Nat × Nat)) (k : Canon) (d : Nat × Inst) : Canon :=
-  if (k.vals.lookup d.1).isSome then k else
+  if (k.vals.find? d.1).isSome then k else
   match pureWith k.expand symbols d.2 with
-  | none => ⟨(d.1, .atom d.1) :: k.vals, Canon.flagNodes d.1 d.2.flag ++ k.nodes⟩
-  | some e => match k.nodes.lookup e with
-    | some w => ⟨(d.1, .atom w) :: k.vals, k.nodes⟩
+  | none => ⟨k.vals.insert d.1 (.atom d.1), Canon.addNodes k.nodes (Canon.flagNodes d.1 d.2.flag)⟩
+  | some e => match k.findNode e with
+    | some w => ⟨k.vals.insert d.1 (.atom w), k.nodes⟩
     | none => if e.isOp then
-        ⟨(d.1, .atom d.1) :: k.vals, (e, d.1) :: Canon.flagNodes d.1 e.isCmp ++ k.nodes⟩
-      else ⟨(d.1, e) :: k.vals, k.nodes⟩
+        ⟨k.vals.insert d.1 (.atom d.1), Canon.addNode (Canon.addNodes k.nodes (Canon.flagNodes d.1 e.isCmp)) (e, d.1)⟩
+      else ⟨k.vals.insert d.1 e, k.nodes⟩
 
 /-- The expressions of the values of definitions, numbered in order. -/
 def Canon.ofDefs (symbols : List (String × Nat × Nat)) (defs : List (Nat × Inst)) : Canon :=
-  defs.foldl (Canon.step symbols) ⟨[], []⟩
+  defs.foldl (Canon.step symbols) ⟨.empty, .empty⟩
 
 /-- The context of block `b`: only its own values have expressions, so a value of another
     block is the word the run of the IR holds for it when `b` runs. -/
@@ -1059,7 +1083,7 @@ def funcChecks (low : Lowering) (entry : String) (hint : FuncHint) (f : Func)
     (entryBlock : Block) (p : FuncPlan) (L : Live) (fr : Frame := frameOf low entry f) :
     List (Bool × String) :=
   [(inClass hint, s!"{hint.name} is outside the class"),
-   (p.words.all (·.1 < fr.retId) && (p.isEmpty || f.liveClosed p L),
+   (p.words.all (·.1 < fr.retId) && (p.isEmpty || f.liveClosedM p L),
     s!"the spill plan of {hint.name} does not fit its machine IR"),
    (f.blocks.all (fun b =>
       b.phis.all (·.ty.bits == 256) && b.body.all (·.dsts.all (·.2.bits == 256))) &&

@@ -445,29 +445,40 @@ theorem selected_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {s
 
 /-- Every expression of `k` has the word, under `ρ`, of the value it is or names. -/
 def Canon.Valid (ee : ExecutionEnv) (ρ : Nat → UInt256) (k : Canon) : Prop :=
-  (∀ p ∈ k.vals, p.2.eval ee ρ = some (ρ p.1)) ∧ ∀ p ∈ k.nodes, p.1.eval ee ρ = some (ρ p.2)
+  (∀ id e, k.vals.find? id = some e → e.eval ee ρ = some (ρ id)) ∧
+    ∀ t bucket, k.nodes.find? t = some bucket → ∀ p ∈ bucket, p.1.eval ee ρ = some (ρ p.2)
 
 theorem Canon.valid_empty (ee : ExecutionEnv) (ρ : Nat → UInt256) :
-    (⟨[], []⟩ : Canon).Valid ee ρ := ⟨by simp, by simp⟩
+    (⟨.empty, .empty⟩ : Canon).Valid ee ρ :=
+  ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
 
 theorem Canon.Valid.expand {ee : ExecutionEnv} {ρ : Nat → UInt256} {k : Canon}
     (hv : k.Valid ee ρ) {id : Nat} {e : Expr} (h : k.expand id = some e) :
     e.eval ee ρ = some (ρ id) := by
   simp only [Canon.expand, Option.some.injEq] at h
   subst h
-  cases hl : k.vals.lookup id with
+  cases hl : k.vals.find? id with
   | none => rfl
-  | some e' => simpa using hv.1 _ (mem_of_lookup hl)
+  | some e' => simpa using hv.1 id e' hl
+
+theorem Canon.Valid.findNode {ee : ExecutionEnv} {ρ : Nat → UInt256} {k : Canon}
+    (hv : k.Valid ee ρ) {e : Expr} {w : Nat} (h : k.findNode e = some w) :
+    e.eval ee ρ = some (ρ w) := by
+  unfold Canon.findNode at h
+  cases hb : k.nodes.find? e.tag with
+  | none => simp [hb, List.lookup] at h
+  | some bucket =>
+    simp only [hb, Option.getD_some] at h
+    exact hv.2 e.tag bucket hb (e, w) (mem_of_lookup h)
 
 theorem Canon.Valid.intern {ee : ExecutionEnv} {ρ : Nat → UInt256} {k : Canon}
     (hv : k.Valid ee ρ) {e : Expr} {x : UInt256} (h : e.eval ee ρ = some x) :
     (k.intern e).eval ee ρ = some x := by
   unfold Canon.intern
-  cases hl : k.nodes.lookup e with
+  cases hl : k.findNode e with
   | none => simpa using h
   | some w =>
-    have := hv.2 _ (mem_of_lookup hl)
-    simp only at this
+    have := hv.findNode hl
     rw [this] at h
     simpa [Expr.eval] using h
 

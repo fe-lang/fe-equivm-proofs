@@ -159,17 +159,16 @@ def blockUses (b : Block) : List Nat × Steps.NatMap Unit :=
 /-- The values live at the entry of each block of the machine IR, by rounds. -/
 def irLiveIn (f : Func) : List (Nat × List Nat) :=
   let bmap : Steps.NatMap Block := .ofList (f.blocks.map fun b => (b.id, b))
-  let info := f.blocks.map fun b => (b, blockUses b)
+  let revInfo := (f.blocks.map fun b => (b, blockUses b)).reverse
   let keys := f.blocks.map (·.id)
   let step := fun (L : Steps.NatMap (List Nat)) =>
-    info.foldl (fun (acc : Steps.NatMap (List Nat) × Bool) (b, (uses, defs)) =>
+    revInfo.foldl (fun (acc : Steps.NatMap (List Nat) × Bool) (b, (uses, defs)) =>
       let out := b.term.succs.flatMap fun s => match bmap.find? s with
-        | some sb => ((L.find? s).getD []).filter (fun v => !(sb.phis.any (·.dst == v))) ++
+        | some sb => ((acc.1.find? s).getD []).filter (fun v => !(sb.phis.any (·.dst == v))) ++
             sb.phis.filterMap fun phi => (phi.incoming.find? (·.2 == b.id)).bind (·.1.var?)
         | none => []
       let nxt := normSet (uses ++ out.filter fun v => (defs.find? v).isNone)
-      let chg := acc.2 || (nxt != (L.find? b.id).getD [])
-      (acc.1.insert b.id nxt, chg)) (.empty, false)
+      if nxt == (acc.1.find? b.id).getD [] then acc else (acc.1.insert b.id nxt, true)) (L, false)
   let finalM := go step (f.blocks.length + 1) .empty
   keys.map fun k => (k, (finalM.find? k).getD [])
 where
@@ -313,7 +312,9 @@ theorem Sidecar.plans_lookup (s : Sidecar) (name : String) :
     no walk. -/
 def Check.checkSpills (s : Sidecar) : Bool :=
   if s.noSpills then Check.checkWith (fun _ => []) s
-  else Check.checkWith (fun name => (s.plans.lookup name).getD []) s
+  else
+    let ps := s.plans
+    Check.checkWith (fun name => (ps.lookup name).getD []) s
 
 /-- The plans `checkSpills` reads are the sidecar's. -/
 theorem Check.checkSpills_checkWith {s : Sidecar} (h : Check.checkSpills s = true) :
