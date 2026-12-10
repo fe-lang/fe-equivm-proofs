@@ -239,9 +239,10 @@ def FactsM.opIv (M : FactsM) : Operand → Option Iv
   | .imm _ _ => none
   | .var v => M.getIv v
 
-/-- Erase the intervals for variables `ds` from `M` and drop any tracked condition mentioning them. -/
+/-- Erase the intervals for variables `ds` from `M` and drop any tracked condition mentioning them,
+    skipping tree writes for variables not currently bound. -/
 def FactsM.erase (M : FactsM) (ds : List Nat) : FactsM :=
-  ⟨ds.foldl (fun m d => m.insert d none) M.iv,
+  ⟨ds.foldl (fun m d => match m.find? d with | some (some _) => m.insert d none | _ => m) M.iv,
    if M.cond.isEmpty then [] else M.cond.filter fun k => !k.vars.any ds.contains⟩
 
 /-- Set the interval of operand `o` to `i` in `M` (no-op for immediates). -/
@@ -297,15 +298,32 @@ private theorem lookup_filter_not_contains (ds : List Nat) :
       · simp only [beq_false_of_ne hv, lookup_filter_not_contains ds l v]
 
 private theorem foldl_erase_getIv : ∀ (ds : List Nat) (m : Steps.NatMap (Option Iv)) (v : Nat),
-    ((ds.foldl (fun m d => m.insert d none) m).find? v).join =
+    ((ds.foldl (fun m d => match m.find? d with | some (some _) => m.insert d none | _ => m) m).find? v).join =
       if ds.contains v then none else (m.find? v).join
   | [], m, v => by simp
   | d :: ds, m, v => by
-    simp only [List.foldl_cons, foldl_erase_getIv ds, List.contains_cons, Steps.NatMap.find?_insert]
+    simp only [List.foldl_cons, foldl_erase_getIv ds, List.contains_cons]
     by_cases hv : v = d
     · subst hv; simp
+      cases hf : m.find? v with
+      | none => simp [hf]
+      | some o =>
+        cases o with
+        | none => simp [hf]
+        | some i => simp
     · have hne : (v == d) = false := beq_false_of_ne hv
-      simp [hv, hne]
+      simp only [hne, Bool.false_or]
+      cases hf : m.find? d with
+      | none => rfl
+      | some o =>
+        cases o with
+        | none => rfl
+        | some i => simp [Steps.NatMap.find?_insert, hv]
+
+/-- Lookup of `v` after `FactsM.erase M ds` is `none` if `v ∈ ds` and `M.getIv v` otherwise. -/
+theorem FactsM.getIv_erase (M : FactsM) (ds : List Nat) (v : Nat) :
+    (M.erase ds).getIv v = if ds.contains v then none else M.getIv v :=
+  foldl_erase_getIv ds M.iv v
 
 private theorem filter_comm {α : Type} (p q : α → Bool) :
     ∀ (l : List α), (l.filter p).filter q = (l.filter q).filter p
@@ -316,10 +334,7 @@ private theorem filter_comm {α : Type} (p q : α → Bool) :
 theorem FactsM.erase_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (ds : List Nat) :
     (M.erase ds).Equiv target (F.erase ds) := by
   refine ⟨fun v => ?_, fun c hc => ?_⟩
-  · show ((ds.foldl (fun m d => m.insert d none) M.iv).find? v).join = (F.iv.filter fun p => !ds.contains p.1).lookup v
-    rw [foldl_erase_getIv, lookup_filter_not_contains]
-    have hv : (M.iv.find? v).join = F.iv.lookup v := h.1 v
-    rw [hv]
+  · rw [FactsM.getIv_erase, Facts.erase, lookup_filter_not_contains, h.1 v]
   · simp only [FactsM.erase, Facts.erase]
     rw [h.2 c hc]
     split

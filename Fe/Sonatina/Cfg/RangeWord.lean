@@ -857,12 +857,13 @@ theorem hintOkW_nil {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = t
   have := hintOkT_nodup h hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
 
-/-- Map-backed `wstep` (`wstepM_sound`). -/
+/-- Map-backed `wstep` (`wstepM_sound`), avoiding redundant `resultIvM` evaluation. -/
 def wstepM (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
   match s.dsts with
   | [(v, ty)] =>
-    if (resultIvM M s).isNone && ty.word256 then (stepFactsM target M s).setIv (.var v) Iv.word
-    else stepFactsM target M s
+    let M1 := stepFactsM target M s
+    if (M1.getIv v).isNone && ty.word256 then M1.setIv (.var v) Iv.word
+    else M1
   | ds => (wtops ds).foldr (fun p G => G.setIv (.var p.1) p.2) (stepFactsM target M s)
 
 private theorem foldr_setIv_equiv {target : Option Nat} :
@@ -872,6 +873,22 @@ private theorem foldr_setIv_equiv {target : Option Nat} :
         (ps.foldr (fun p G => G.setIv (.var p.1) p.2) F)
   | [], _, _, h => h
   | p :: ps, _, _, h => (foldr_setIv_equiv ps h).setIv_equiv (.var p.1) p.2
+
+private theorem stepFacts_lookup_dst (F : Facts) (s : HStmt) {v : Nat} {ty : Ty} (hsd : s.dsts = [(v, ty)]) :
+    (stepFacts F s).iv.lookup v = resultIv F s := by
+  unfold stepFacts
+  rw [hsd]
+  dsimp only
+  cases hr : resultIv F s with
+  | some i =>
+    cases resultCond F s <;> simp [List.lookup]
+  | none =>
+    have he : ((F.erase [(v, ty).1]).iv).lookup v = none := by
+      have h1 : (FactsM.ofList F.iv).Equiv none ⟨F.iv, []⟩ := FactsM.ofList_equiv none F.iv
+      have h2 := (h1.erase_equiv [v]).1 v
+      rw [FactsM.getIv_erase] at h2
+      simpa [Facts.erase] using h2.symm
+    cases resultCond F s <;> simpa using he
 
 theorem wstepM_sound : StepM.Sound wstepM .word := by
   intro target M F s h
@@ -885,7 +902,9 @@ theorem wstepM_sound : StepM.Sound wstepM .word := by
     | cons d2 ds2 => exact foldr_setIv_equiv _ hs
     | nil =>
       rcases d with ⟨v, ty⟩
-      simp only [resultIvM_eq h]
+      have hget : (stepFactsM target M s).getIv v = resultIv F s := by
+        rw [hs.1 v, stepFacts_lookup_dst F s hsd]
+      simp only [hget]
       split
       · exact hs.setIv_equiv (.var v) Iv.word
       · exact hs

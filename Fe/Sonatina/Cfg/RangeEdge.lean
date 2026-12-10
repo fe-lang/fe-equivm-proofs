@@ -460,21 +460,8 @@ theorem impliesEnterM_eq {target : Option Nat} {G : FactsM} {F : Facts} (h : G.E
     | none => rfl
     | some oo => dsimp only; rw [h.opIv_eq]
   have herase : ∀ (ds : List Nat) (M : FactsM) (v : Nat),
-      (M.erase ds).getIv v = if ds.contains v then none else M.getIv v := by
-    intro ds
-    induction ds with
-    | nil => intro M v; simp [FactsM.erase, FactsM.getIv]
-    | cons d ds ih =>
-      intro M v
-      have hstep : (M.erase (d :: ds)).getIv v = ((⟨M.iv.insert d none, M.cond⟩ : FactsM).erase ds).getIv v := rfl
-      rw [hstep, ih ⟨M.iv.insert d none, M.cond⟩ v, List.contains_cons]
-      by_cases hd : (v == d) = true
-      · have hvd : v = d := beq_iff_eq.mp hd
-        subst hvd
-        simp [FactsM.getIv, Steps.NatMap.find?_insert]
-      · have hdf : (v == d) = false := Bool.eq_false_iff.mpr hd
-        have hne : v ≠ d := fun heq => hd (by simp [heq])
-        simp [FactsM.getIv, Steps.NatMap.find?_insert, hne, hdf]
+      (M.erase ds).getIv v = if ds.contains v then none else M.getIv v :=
+    fun ds M v => FactsM.getIv_erase M ds v
   have hlookup : ∀ v, (enterFacts F blk p).lookup v =
       match (blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
           | some (o, _) => (G.opIv o).map (φ.dst, ·)
