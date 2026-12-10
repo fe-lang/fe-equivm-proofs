@@ -208,6 +208,91 @@ def fmtHandover (h : Select.Handover) : String :=
 def fmtObjLsEntry (e : Cfg.MemAvail.Entry) : String :=
   fmtList (fmtPair rep (fmtList rep)) e
 
+/-- Format a `Module` using separate `private def`s for each function so no single definition is huge. -/
+def emitModuleDefs (pfx : String) (m : Module) : String × String := Id.run do
+  let mut defs := ""
+  let mut refs : List String := []
+  for (f, idx) in m.funcs.zipIdx do
+    let nm := s!"{pfx}_f{idx}"
+    defs := defs ++ s!"private noncomputable def {nm} : Func :=\n  {fmtFunc f}\n\n"
+    refs := refs ++ [nm]
+  let expr := s!"\{ structs := {fmtList rep m.structs}, funcs := {fmtList id refs} }"
+  (defs, expr)
+
+/-- Format an `HModule` using separate `private def`s for each `HFunc`. -/
+def emitHModuleDefs (pfx : String) (m : HModule) : String × String := Id.run do
+  let mut defs := ""
+  let mut refs : List String := []
+  for (f, idx) in m.funcs.zipIdx do
+    let nm := s!"{pfx}_f{idx}"
+    defs := defs ++ s!"private noncomputable def {nm} : HFunc :=\n  {fmtHFunc f}\n\n"
+    refs := refs ++ [nm]
+  let expr := s!"\{ structs := {fmtList rep m.structs}, fixedLimit := {rep m.fixedLimit}, globals := {fmtList rep m.globals}, funcs := {fmtList id refs} }"
+  (defs, expr)
+
+/-- Format a `CodeSection` using separate `private def`s for its source/machine functions, hints,
+    lowered snapshots, and machine passes so elaboration stays well below default heartbeats. -/
+def emitCodeSectionDefs (pfx : String) (cs : CodeSection) : String × String := Id.run do
+  let mut defs := ""
+  let bcNm := s!"{pfx}_bc"
+  defs := defs ++ s!"private noncomputable def {bcNm} : ByteArray :=\n  {fmtByteArray cs.bytecode}\n\n"
+  let lowExpr ←
+    match cs.lowering with
+    | none => pure "none"
+    | some l =>
+      let srcExpr ←
+        match l.source with
+        | none => pure "none"
+        | some m =>
+          let (d, e) := emitModuleDefs s!"{pfx}_src" m
+          defs := defs ++ d
+          pure s!"some ({e})"
+      let (md, mExpr) := emitModuleDefs s!"{pfx}_mach" l.machine
+      defs := defs ++ md
+      let mut fhRefs : List String := []
+      for (fh, idx) in l.funcs.zipIdx do
+        let nm := s!"{pfx}_fh{idx}"
+        defs := defs ++ s!"private noncomputable def {nm} : FuncHint :=\n  {fmtFuncHint fh}\n\n"
+        fhRefs := fhRefs ++ [nm]
+      let mut lowRefs : List String := []
+      for (fs, idx) in l.machineSteps.lowered.zipIdx do
+        let nm := s!"{pfx}_low{idx}"
+        defs := defs ++ s!"private noncomputable def {nm} : Steps.FuncSnap :=\n  {fmtFuncSnap fs}\n\n"
+        lowRefs := lowRefs ++ [nm]
+      let mut passRefs : List String := []
+      for (p, idx) in l.machineSteps.passes.zipIdx do
+        let nm := s!"{pfx}_pass{idx}"
+        defs := defs ++ s!"private noncomputable def {nm} : Steps.Pass :=\n  {fmtPass p}\n\n"
+        passRefs := passRefs ++ [nm]
+      let msExpr := s!"\{ profile := {fmtStr l.machineSteps.profile}, lowered := {fmtList id lowRefs}, passes := {fmtList id passRefs} }"
+      let lNm := s!"{pfx}_low"
+      defs := defs ++
+        s!"private noncomputable def {lNm} : Lowering :=\n  \{ source := {srcExpr}, machine := {mExpr}, codeSize := {l.codeSize}, arenaBase := {l.arenaBase}, dynBase := {l.dynBase}, entryFreePtr := {rep l.entryFreePtr}, funcs := {fmtList id fhRefs}, units := {fmtList rep l.units}, redirects := {fmtList rep l.redirects}, machineSteps := {msExpr} }\n\n"
+      pure s!"some {lNm}"
+  let expr := s!"\{ name := {fmtStr cs.name}, bytecode := {bcNm}, symbols := {fmtList rep cs.symbols}, lowering := {lowExpr} }"
+  (defs, expr)
+
+/-- Format a `Early.Rec` using separate `private def`s for each step in `aggregateCleanup` and
+    `evmLegalizeAdce` so no single definition is huge during elaboration. -/
+def emitEarlyRecDefs (e : Early.Rec) : String × String := Id.run do
+  let mut defs := ""
+  let mut adceRefs : List String := []
+  for (c, idx) in e.evmLegalizeAdce.zipIdx do
+    let nm := s!"eadce_{idx}"
+    defs := defs ++ s!"private noncomputable def {nm} : Pre.Changed :=\n  {fmtPreChanged c}\n\n"
+    adceRefs := adceRefs ++ [nm]
+  let mut aggRefs : List String := []
+  for (st, idx) in e.aggregateCleanup.zipIdx do
+    if Group.emptyStep st then
+      aggRefs := aggRefs ++ [fmtGroupStep st]
+    else
+      let nm := s!"eagg_{idx}"
+      defs := defs ++ s!"private noncomputable def {nm} : Group.Step :=\n  {fmtGroupStep st}\n\n"
+      aggRefs := aggRefs ++ [nm]
+  let expr :=
+    s!"\{ evmLegalizeAdce := {fmtList id adceRefs}, evmLegalizeCfgCleanup := {fmtPreChanged e.evmLegalizeCfgCleanup}, postEvmLegalizeCfgCleanup := {fmtPreChanged e.postEvmLegalizeCfgCleanup}, aggregateCleanup := {fmtList id aggRefs}, postValidatePrune := {fmtPruneDropped e.postValidatePrune} }"
+  (defs, expr)
+
 /-! ## File emission helper -/
 
 def writeOut (dir file content : String) : IO Unit := do
@@ -264,13 +349,44 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"noncomputable def runtimeBin : ByteArray :=\n  {fmtByteArray runtimeBin}\n\n" ++
     s!"end {ns}\n"
 
-  -- Layer 0: Slice1Data.lean (~0.83 GB)
-  writeOut outDir "Slice1Data.lean" <|
+  -- Layer 0: Sharded Slice1Data (Slice1Sec_i, Slice1H, optional Slice1Mod -> thin Slice1Data)
+  let mut s1Imports : List String := []
+  let mut s1SecRefs : List String := []
+  for (sec, idx) in s.sections.zipIdx do
+    let modNm := s!"Slice1Sec_{idx}"
+    let secDefNm := s!"s_sec_{idx}"
+    let (sDefs, sExpr) := emitCodeSectionDefs s!"sec{idx}" sec
+    writeOut outDir s!"{modNm}.lean" <|
+      "import Fe.Sonatina.Stage3.Place.SidecarCheck\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+      sDefs ++
+      s!"noncomputable def {secDefNm} : CodeSection :=\n  {sExpr}\n\n" ++
+      s!"end {ns}\n"
+    s1Imports := s1Imports ++ [imp modNm]
+    s1SecRefs := s1SecRefs ++ [secDefNm]
+  let sModExpr ←
+    match s.module with
+    | none => pure "none"
+    | some m =>
+      let (mDefs, mExpr) := emitModuleDefs "smod" m
+      writeOut outDir "Slice1Mod.lean" <|
+        "import Fe.Sonatina.Stage3.Place.SidecarCheck\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+        mDefs ++
+        s!"noncomputable def s_mod : Module :=\n  {mExpr}\n\n" ++
+        s!"end {ns}\n"
+      s1Imports := s1Imports ++ [imp "Slice1Mod"]
+      pure "some s_mod"
+  let (hInitDefs, hInitExpr) := emitHModuleDefs "hinit" h.init.module
+  let (hRtDefs, hRtExpr) := emitHModuleDefs "hrt" h.runtime.module
+  writeOut outDir "Slice1H.lean" <|
     "import Fe.Sonatina.Stage3.Place.SidecarCheck\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-    s!"noncomputable def s : Sidecar :=\n  {fmtSidecar s}\n\n" ++
-    s!"noncomputable def h : H.Object :=\n  {fmtHObject h}\n\n" ++
+    hInitDefs ++ hRtDefs ++
+    s!"noncomputable def h : H.Object :=\n  \{ init := \{ entry := {fmtStr h.init.entry}, symbols := {fmtList rep h.init.symbols}, module := {hInitExpr} }, runtime := \{ entry := {fmtStr h.runtime.entry}, symbols := {fmtList rep h.runtime.symbols}, module := {hRtExpr} } }\n\n" ++
     s!"noncomputable def rr : Record :=\n  {fmtRecord rr}\n\n" ++
     s!"noncomputable def ri : Record :=\n  {fmtRecord ri}\n\n" ++
     s!"noncomputable def planRuntime : SpillPlan :=\n  {fmtSpillPlan planRuntime}\n\n" ++
@@ -278,20 +394,62 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "noncomputable def plan (sec : String) : SpillPlan :=\n" ++
     "  if sec == \"runtime\" then planRuntime else if sec == \"init\" then planInit else []\n\n" ++
     s!"end {ns}\n"
+  s1Imports := s1Imports ++ [imp "Slice1H"]
+  writeOut outDir "Slice1Data.lean" <|
+    "import Fe.Sonatina.Stage3.Place.SidecarCheck\n" ++
+    String.intercalate "\n" s1Imports ++ "\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    s!"noncomputable def s : Sidecar :=\n  \{ object := {fmtStr s.object}, objects := {fmtList rep s.objects}, module := {sModExpr}, sections := {fmtList id s1SecRefs} }\n\n" ++
+    s!"end {ns}\n"
 
-  -- Layer 0: PipeData.lean (~0.83 GB, lightweight PipeData only!)
-  writeOut outDir "PipeData.lean" <|
+  -- Layer 0: Sharded PipeData (6 parallel files -> thin PipeData.lean)
+  let (bInitDefs, bInitExpr) := emitHModuleDefs "binit" before.init.module
+  let (bRtDefs, bRtExpr) := emitHModuleDefs "brt" before.runtime.module
+  writeOut outDir "PipeBefore.lean" <|
     "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-    s!"noncomputable def before : H.Object :=\n  {fmtHObject before}\n\n" ++
+    bInitDefs ++ bRtDefs ++
+    s!"noncomputable def before : H.Object :=\n  \{ init := \{ entry := {fmtStr before.init.entry}, symbols := {fmtList rep before.init.symbols}, module := {bInitExpr} }, runtime := \{ entry := {fmtStr before.runtime.entry}, symbols := {fmtList rep before.runtime.symbols}, module := {bRtExpr} } }\n\n" ++
     s!"noncomputable def pre : Pre.Rec :=\n  {fmtPreRec pre}\n\n" ++
-    s!"noncomputable def mem : Mem.Rec :=\n  {fmtMemRec mem}\n\n" ++
-    s!"noncomputable def early : Early.Rec :=\n  {fmtEarlyRec early}\n\n" ++
-    s!"noncomputable def head : Early.Head.Rec :=\n  {fmtEarlyHeadRec head}\n\n" ++
-    s!"noncomputable def front : Early.Front.Rec :=\n  {fmtEarlyFrontRec front}\n\n" ++
-    s!"noncomputable def ir : Select.Handover :=\n  {fmtHandover ir}\n\n" ++
     s!"end {ns}\n"
+  writeOut outDir "PipeMem.lean" <|
+    "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    s!"noncomputable def mem : Mem.Rec :=\n  {fmtMemRec mem}\n\n" ++
+    s!"end {ns}\n"
+  let (earlyDefs, earlyExpr) := emitEarlyRecDefs early
+  writeOut outDir "PipeEarly.lean" <|
+    "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    earlyDefs ++
+    s!"noncomputable def early : Early.Rec :=\n  {earlyExpr}\n\n" ++
+    s!"end {ns}\n"
+  writeOut outDir "PipeHead.lean" <|
+    "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    s!"noncomputable def head : Early.Head.Rec :=\n  {fmtEarlyHeadRec head}\n\n" ++
+    s!"end {ns}\n"
+  writeOut outDir "PipeFront.lean" <|
+    "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    s!"noncomputable def front : Early.Front.Rec :=\n  {fmtEarlyFrontRec front}\n\n" ++
+    s!"end {ns}\n"
+  let (irDefs, irModExpr) := emitHModuleDefs "irmod" ir.module
+  writeOut outDir "PipeIr.lean" <|
+    "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    irDefs ++
+    s!"noncomputable def ir : Select.Handover :=\n  \{ module := {irModExpr}, initEntry := {fmtStr ir.initEntry}, runtimeEntry := {fmtStr ir.runtimeEntry} }\n\n" ++
+    s!"end {ns}\n"
+  writeOut outDir "PipeData.lean" <|
+    s!"{imp "PipeBefore"}\n{imp "PipeMem"}\n{imp "PipeEarly"}\n{imp "PipeHead"}\n{imp "PipeFront"}\n{imp "PipeIr"}\n"
 
   -- Layer 1: Code.lean (~0.83 GB)
   writeOut outDir "Code.lean" <|
@@ -342,15 +500,22 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     "  decide +kernel\n\n" ++
     s!"end {ns}\n"
 
-  -- Layer 1: Validate.lean
-  writeOut outDir "Validate.lean" <|
+  -- Layer 1: ValidateInit.lean & ValidateRuntime.lean (split per section!)
+  writeOut outDir "ValidateInit.lean" <|
+    "import Fe.Sonatina.Steps.Validate\n" ++
+    s!"{imp "Slice1Data"}\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Fe.Sonatina\n\n" ++
+    "theorem validate_init : Steps.validate (s.symbolsOf \"init\") (s.stepsOf \"init\") (s.machineOf \"init\") = true := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"end {ns}\n"
+
+  writeOut outDir "ValidateRuntime.lean" <|
     "import Fe.Sonatina.Steps.Validate\n" ++
     s!"{imp "Slice1Data"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina\n\n" ++
     "theorem validate_runtime : Steps.validate (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\") = true := by\n" ++
-    "  decide +kernel\n\n" ++
-    "theorem validate_init : Steps.validate (s.symbolsOf \"init\") (s.stepsOf \"init\") (s.machineOf \"init\") = true := by\n" ++
     "  decide +kernel\n\n" ++
     s!"end {ns}\n"
 
@@ -608,7 +773,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     else ""
   writeOut outDir "Refines.lean" <|
     "import Fe.Sonatina.Stage3.Steps.Slice3f\n" ++
-    s!"{imp "Code"}\n{imp "Validate"}\n{imp "CheckSpills"}\n{imp "PlaceCheck"}\n" ++
+    s!"{imp "Code"}\n{imp "ValidateInit"}\n{imp "ValidateRuntime"}\n{imp "CheckSpills"}\n{imp "PlaceCheck"}\n" ++
     s!"{imp "DeployCheck"}\n{imp "S13Check"}\n{imp "PreCheck"}\n{imp "MemCheck"}\n" ++
     s!"{imp "EarlyCheck"}\n{imp "HeadCheck"}\n{imp "FrontCheck"}\n{imp "SelectCheck"}\n" ++
     extraImpStr ++ "\n" ++
@@ -905,16 +1070,30 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
   let ns := s!"Fe.Generated.{name}Inline"
   let imp (m : String) := s!"import {modPrefix}.{m}"
 
-  -- Layer 0: InlineDefs.lean (imports ONLY InlineCheck -> ~822 MB!)
+  -- Layer 0: Sharded InlineFns_0..K (round-robin striped so post-inline big functions balance across shards!)
+  let fnShardSize := 30
+  let numFnShards := Nat.max 1 ((fnList.size + fnShardSize - 1) / fnShardSize)
+  let mut fnShardImps := ""
+  for sh in List.range numFnShards do
+    let mut sBody :=
+      "import Fe.Sonatina.Stage3.Steps.InlineCheck\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n"
+    for k in List.range fnList.size do
+      if k % numFnShards == sh then
+        sBody := sBody ++ s!"noncomputable def fn_{k} : HFunc :=\n  {fmtHFunc fnList[k]!}\n\n"
+    sBody := sBody ++ s!"end {ns}\n"
+    writeOut outDir s!"InlineFns_{sh}.lean" sBody
+    fnShardImps := fnShardImps ++ s!"{imp s!"InlineFns_{sh}"}\n"
+
   let mut defs :=
-    "import Fe.Sonatina.Stage3.Steps.InlineCheck\n\n" ++
+    "import Fe.Sonatina.Stage3.Steps.InlineCheck\n" ++
+    fnShardImps ++ "\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
     s!"noncomputable def structs : List (String × List Ty) :=\n  {fmtList rep M0.structs}\n\n" ++
     s!"noncomputable def fixedLimit : Option Nat := {rep M0.fixedLimit}\n\n" ++
     s!"noncomputable def globals : List HGlobal :=\n  {fmtList rep M0.globals}\n\n"
-  for (f, idx) in fnList.toList.zipIdx do
-    defs := defs ++ s!"noncomputable def fn_{idx} : HFunc :=\n  {fmtHFunc f}\n\n"
   for (site, k) in sites.zipIdx do
     defs := defs ++ s!"noncomputable def site_{k} : OptFacts.InlineSite :=\n  {fmtInlineSite site}\n\n"
   for c in List.range numChunks do
