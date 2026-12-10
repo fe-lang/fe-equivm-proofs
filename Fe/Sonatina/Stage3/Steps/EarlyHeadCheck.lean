@@ -44,4 +44,46 @@ def checkWith (ce : H.Object → Slot Pre.Changed → Bool) (cp : H.Object → S
 /-- Check passes 9 to 11 (`expand_abi`, `prune_funcs`, `evm_legalize`) against `h`. -/
 def check (d : Rec) (h : H.Object) : Bool := checkWith checkExpandAbi checkPruneFuncs checkEvmLegalize d h
 
+/-- Assemble `Early.Head.check` from its three per-pass check results. -/
+theorem check_of_parts {d : Rec} {h : H.Object}
+    (hv : checkEvmLegalize h d.evmLegalize = true)
+    (hp : checkPruneFuncs (d.evmLegalize.apply DChanged.before h) d.pruneFuncs = true)
+    (he : checkExpandAbi (d.pruneFuncs.apply Prune.Dropped.before (d.evmLegalize.apply DChanged.before h)) d.expandAbi = true) :
+    check d h = true := by
+  simp only [check, checkWith, hv, hp, he, Bool.and_self]
+
+/-- Check the `init` section and `globalsOk` of an `evm_legalize` slot. -/
+def checkEvmInit (h : H.Object) : Slot DChanged → Bool
+  | .step c => EvmLeg.secCheck (c.before h).init h.init && c.globalsOk h
+  | .unread _ => false
+
+/-- Check the `legSecWhy` hop of the `runtime` section of an `evm_legalize` slot. -/
+def checkEvmRunLeg (h : H.Object) : Slot DChanged → Bool
+  | .step c =>
+    let S := (c.before h).runtime
+    let S' := h.runtime
+    (EvmLeg.legSecWhy S (EvmLeg.foldSec S (CodeLoad.unfoldSec S S'))).isNone
+  | .unread _ => false
+
+/-- Check the `FoldConst` and `CodeLoad` hops of the `runtime` section of an `evm_legalize` slot. -/
+def checkEvmRunTail (h : H.Object) : Slot DChanged → Bool
+  | .step c =>
+    let S := (c.before h).runtime
+    let S' := h.runtime
+    let S₂ := CodeLoad.unfoldSec S S'
+    (FoldConst.secWhy (EvmLeg.foldSec S S₂) S₂).isNone && (CodeLoad.secWhy S₂ S').isNone
+  | .unread _ => false
+
+/-- Assemble `checkEvmLegalize` from its init/globals check and the runtime `legSecWhy` and tail hops. -/
+theorem checkEvmLegalize_of_hops {h : H.Object} {s : Slot DChanged}
+    (hi : checkEvmInit h s = true) (hl : checkEvmRunLeg h s = true) (ht : checkEvmRunTail h s = true) :
+    checkEvmLegalize h s = true := by
+  cases s with
+  | unread _ => cases hi
+  | step c =>
+    simp only [checkEvmInit, checkEvmRunLeg, checkEvmRunTail, Bool.and_eq_true, Option.isNone_iff_eq_none] at hi hl ht
+    have hr : EvmLeg.secCheck (c.before h).runtime h.runtime = true :=
+      EvmLeg.secCheck_of_hops hl ht.1 ht.2
+    simp only [checkEvmLegalize, EvmLeg.check, hi.1, hi.2, hr, Bool.and_self]
+
 end Fe.Sonatina.Stage3.Place.Early.Head

@@ -32,6 +32,15 @@ def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone
 /-- Both sections of `h'` are the legalization of those of `h`. -/
 def check (h h' : H.Object) : Bool := secCheck h.init h'.init && secCheck h.runtime h'.runtime
 
+/-- Assemble `EvmLeg.secCheck` from its three hops (`legSecWhy`, `FoldConst.secWhy`, `CodeLoad.secWhy`). -/
+theorem secCheck_of_hops {S S' : HSection}
+    (h1 : legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) = none)
+    (h2 : FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') = none)
+    (h3 : CodeLoad.secWhy (CodeLoad.unfoldSec S S') S' = none) :
+    secCheck S S' = true := by
+  simp only [secCheck, secWhy, h1, h2, h3]
+  rfl
+
 /-- Why the function `f'` is not `f` legalized by the hops, in the module `M` of the input, the output's
     struct types `structs'` read by the second hop's dead code check (for the tests and the corpus counts). -/
 def whyFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HFunc) : Option String :=

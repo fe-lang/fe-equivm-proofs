@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.S13ExamplesHead
-import Fe.Sonatina.Stage3.Steps.SelectExamples
+import Fe.Sonatina.Stage3.Steps.S13ExamplesIrFeConstantCheck
+import Fe.Sonatina.Stage3.Steps.S13ExamplesIrFeERC20Check
 import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
@@ -23,24 +24,11 @@ set_option maxRecDepth 1000000
 
 /-! ## FeConstant -/
 
-select_fixture FeConstant.ir "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json"
-select_unoptimized FeConstant.irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json" like FeConstant.ir
-
-/-- `ir` and `ir_unoptimized` of FeConstant are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
-either is the same (`Select.moduleOfUnoptimized_eq`). -/
-theorem FeConstant.irU_eq : FeConstant.irU = FeConstant.ir := rfl
-
 /-- The eight passes `constref_specialize` to `obj_lower` of FeConstant, accepted by the kernel: the first seven empty,
 `obj_lower` by `ObjLower.checkUpdate` on the functions it lists. -/
 theorem FeConstant.front_check :
-    Early.Front.check FeConstant.front (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) = true := by
-  decide +kernel
-
-/-- Each section of the object just before `constref_specialize` is a selection from the module `ir` of FeConstant for the
-entries of its object declaration, accepted by the kernel. -/
-theorem FeConstant.select_check :
-    Select.check FeConstant.ir.module FeConstant.ir.initEntry FeConstant.ir.runtimeEntry (FeConstant.front.before (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))))) = true := by
-  decide +kernel
+    Early.Front.check FeConstant.front (FeConstant.head.before (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before)))) = true :=
+  Early.Front.check_of_checkCore FeConstant.front_core FeConstant.front_cr_len FeConstant.front_cr_empty
 
 /-- FeConstant's bytes refine the object its module `ir` denotes, on every call and deployment. -/
 theorem FeConstant.refines_code_ir :
@@ -95,24 +83,11 @@ theorem FeConstant.globalsRead_ir :
 
 /-! ## FeERC20 -/
 
-select_fixture FeERC20.ir "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json"
-select_unoptimized FeERC20.irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeERC20.O0.sidecar.json" like FeERC20.ir
-
-/-- `ir` and `ir_unoptimized` of FeERC20 are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
-either is the same (`Select.moduleOfUnoptimized_eq`). -/
-theorem FeERC20.irU_eq : FeERC20.irU = FeERC20.ir := rfl
-
 /-- The eight passes `constref_specialize` to `obj_lower` of FeERC20, accepted by the kernel: the first seven empty,
 `obj_lower` by `ObjLower.checkUpdate` on the functions it lists. -/
 theorem FeERC20.front_check :
-    Early.Front.check FeERC20.front (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) = true := by
-  decide +kernel
-
-/-- Each section of the object just before `constref_specialize` is a selection from the module `ir` of FeERC20 for the
-entries of its object declaration, accepted by the kernel. -/
-theorem FeERC20.select_check :
-    Select.check FeERC20.ir.module FeERC20.ir.initEntry FeERC20.ir.runtimeEntry (FeERC20.front.before (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))))) = true := by
-  decide +kernel
+    Early.Front.check FeERC20.front (FeERC20.head.before (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before)))) = true :=
+  Early.Front.check_of_checkCore FeERC20.front_core FeERC20.front_cr_len FeERC20.front_cr_empty
 
 /-- FeERC20's bytes refine the object its module `ir` denotes, on every call and deployment. -/
 theorem FeERC20.refines_code_ir :

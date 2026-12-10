@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Place.Fixture
+import Fe.Sonatina.Stage3.Place.ExamplesConstDataFixture
 import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Place.Deploy
 
@@ -15,16 +15,6 @@ namespace Fe.Sonatina.Stage3.Place.ExamplesConstData
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps Fe.Sonatina.Stage3.Place
 
 set_option maxRecDepth 1000000
-
-slice1_fixture FieldProj "Fe/Sonatina/Stage3/Place/Tests/FieldProj.O0.sidecar.json"
-hex_bytes FieldProj.runtimeBin "Fe/Sonatina/Stage3/Place/Tests/FieldProj.O0.runtime.bin"
-hex_bytes FieldProj.initBin "Fe/Sonatina/Stage3/Place/Tests/FieldProj.O0.bin"
-
-theorem FieldProj.code_runtime : FieldProj.s.code "runtime" = FieldProj.runtimeBin :=
-  ByteArray.ext (Array.toList_inj.mp (by decide +kernel))
-
-theorem FieldProj.code_init : FieldProj.s.code "init" = FieldProj.initBin :=
-  ByteArray.ext (Array.toList_inj.mp (by decide +kernel))
 
 theorem FieldProj.validate_runtime : Steps.validate (FieldProj.s.symbolsOf "runtime")
     (FieldProj.s.stepsOf "runtime") (FieldProj.s.machineOf "runtime") = true := by

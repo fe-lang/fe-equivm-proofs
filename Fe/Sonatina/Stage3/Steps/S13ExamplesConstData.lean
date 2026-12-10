@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Place.ExamplesConstData
 import Fe.Sonatina.Stage3.Steps.S13Examples
-import Fe.Sonatina.Stage3.Steps.SelectExamples
+import Fe.Sonatina.Stage3.Steps.S13ExamplesConstDataCheck
 import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
@@ -18,50 +18,20 @@ namespace Fe.Sonatina.Stage3.Place.S13.Examples
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
--- The kernel checks the fixtures' terms, deep lists, by recursion.
-set_option maxRecDepth 1000000
-
-s13_fixture FieldProj "Fe/Sonatina/Stage3/Place/Tests/FieldProj.O0.sidecar.json"
-select_fixture FieldProj.ir "Fe/Sonatina/Stage3/Place/Tests/FieldProj.O0.sidecar.json"
-select_unoptimized FieldProj.irU "Fe/Sonatina/Stage3/Place/Tests/FieldProj.O0.sidecar.json" like FieldProj.ir
-
-/-- `ir` and `ir_unoptimized` of FieldProj are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
-either is the same (`Select.moduleOfUnoptimized_eq`). -/
-theorem FieldProj.irU_eq : FieldProj.irU = FieldProj.ir := rfl
-
-/-- The four early passes of FieldProj are accepted (every one empty). -/
-theorem FieldProj.pre_check : Pre.check FieldProj.pre FieldProj.before = true := by
-  decide +kernel
-
-/-- The split, from the object before it to the Slice-1 fixture's (the same sidecar file as the S13 fixture's). -/
-theorem FieldProj.s13_check_h : check FieldProj.before _root_.Fe.Sonatina.Stage3.Place.ExamplesConstData.FieldProj.h = true := by
-  decide +kernel
-
 /-- The memory legalization of FieldProj, accepted by the kernel. -/
-theorem FieldProj.mem_check : Mem.check FieldProj.mem (FieldProj.pre.before FieldProj.before) = true := by
-  decide +kernel
+theorem FieldProj.mem_check : Mem.check FieldProj.mem (FieldProj.pre.before FieldProj.before) = true :=
+  Mem.check_of_checkCore FieldProj.mem_core FieldProj.mem_raw_len FieldProj.mem_raw_empty
 
 /-- The five early passes after `evm_legalize` of FieldProj, accepted by the kernel. -/
 theorem FieldProj.early_check :
-    Early.check FieldProj.early (FieldProj.mem.before (FieldProj.pre.before FieldProj.before)) = true := by
-  decide +kernel
-
-/-- The three passes `expand_abi`, `prune_funcs` and `evm_legalize` of FieldProj, accepted by the kernel. -/
-theorem FieldProj.head_check :
-    Early.Head.check FieldProj.head (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))) = true := by
-  decide +kernel
+    Early.check FieldProj.early (FieldProj.mem.before (FieldProj.pre.before FieldProj.before)) = true :=
+  Early.check_of_checkCore FieldProj.early_core FieldProj.early_agg_len FieldProj.early_agg_empty
 
 /-- The eight passes `constref_specialize` to `obj_lower` of FieldProj, accepted by the kernel: `const_data` by `ConstData.check`
 on its function, `obj_lower` by `ObjLower.checkUpdate` on its 9, the other six empty. -/
 theorem FieldProj.front_check :
-    Early.Front.check FieldProj.front (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before)))) = true := by
-  decide +kernel
-
-/-- Each section of the object just before `constref_specialize` is a selection from the module `ir` of FieldProj for the entries of
-its object declaration, accepted by the kernel. -/
-theorem FieldProj.select_check :
-    Select.check FieldProj.ir.module FieldProj.ir.initEntry FieldProj.ir.runtimeEntry (FieldProj.front.before (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before))))) = true := by
-  decide +kernel
+    Early.Front.check FieldProj.front (FieldProj.head.before (FieldProj.early.before (FieldProj.mem.before (FieldProj.pre.before FieldProj.before)))) = true :=
+  Early.Front.check_of_checkCore FieldProj.front_core FieldProj.front_cr_len FieldProj.front_cr_empty
 
 /-- FieldProj's bytes refine the object its module `ir` denotes, on every call and deployment. -/
 theorem FieldProj.refines_code_ir :
