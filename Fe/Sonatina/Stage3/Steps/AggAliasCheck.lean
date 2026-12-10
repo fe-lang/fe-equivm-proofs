@@ -31,9 +31,9 @@ def defIdSet (f : HFunc) : Steps.NatMap Unit :=
   natSet (f.params.map (·.1) ++ f.blocks.flatMap fun b =>
     b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1))
 
-/-- The extracts of `f₁` whose value `f₂` no longer defines: `(v, u, j)` for `v = extract_value u j`. -/
+/-- The extracts of `f₁` whose value `f₂` no longer names: `(v, u, j)` for `v = extract_value u j`. -/
 def lost (f₁ f₂ : HFunc) : List (Nat × Nat × Nat) :=
-  let I₂ := defIdSet f₂
+  let I₂ := f₂.idSet
   f₁.blocks.flatMap fun b => b.body.filterMap fun s => match extractOf s with
     | some (v, u, j) => if (I₂.find? v).isSome then none else some (v, u, j)
     | none => none
