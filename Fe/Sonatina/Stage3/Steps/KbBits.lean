@@ -82,6 +82,129 @@ def sextOf (s : HStmt) : Option (Nat × Nat × Nat) :=
 def sextOk (K : KFacts) (b x : Nat) : Bool :=
   b < 31 && (K.lookup x).any fun k => k.allZero (Steps.Schemas.M ^^^ lowMask (8 * b + 7))
 
+/-! ## `NatMap`-backed known bits along a block -/
+
+/-- `NatMap`-backed known bits (`none` erases a redefined value). -/
+abbrev KMap := Steps.NatMap (Option KB)
+
+/-- Look up a variable's known bits in `KM`. -/
+def kmapGet (KM : KMap) (v : Nat) : Option KB := (KM.find? v).join
+
+/-- Map-backed `opKB`. -/
+def opKBM (KM : KMap) : Operand → Option KB
+  | .imm w c => if w = 256 ∧ c < W then some (KB.exact c) else none
+  | .var v => kmapGet KM v
+
+/-- Map-backed `resultKB`. -/
+def resultKBM (KM : KMap) (s : HStmt) : Option KB :=
+  match s.dsts, s.inst with
+  | [_], .base (.bin op a b) =>
+    match KbDemand.binOp2? op, opKBM KM a, opKBM KM b with
+    | some o, some ka, some kb => some (transfer2 o ka kb)
+    | _, _, _ => partialKB op a b
+  | _, _ => none
+
+/-- Map-backed `kstep` (O(log |K|) instead of O(|K|) list filter). -/
+def kstepM (KM : KMap) (s : HStmt) : KMap :=
+  let r := resultKBM KM s
+  let KM' := s.dsts.foldl (fun m d => m.insert d.1 none) KM
+  match s.dsts, r with
+  | [(v, _)], some k => KM'.insert v (some k)
+  | _, _ => KM'
+
+/-- Map-backed `sextOk`. -/
+def sextOkM (KM : KMap) (b x : Nat) : Bool :=
+  b < 31 && (kmapGet KM x).any fun k => k.allZero (Steps.Schemas.M ^^^ lowMask (8 * b + 7))
+
+private theorem lookup_filter_neq {α : Type} (p : Nat → Bool) (v : Nat) :
+    ∀ (l : List (Nat × α)), (l.filter fun x => p x.1).lookup v = if p v then l.lookup v else none
+  | [] => by split <;> rfl
+  | (k, a) :: l => by
+    simp only [List.filter_cons]
+    by_cases hvk : v = k
+    · subst hvk
+      cases hp : p v <;> simp [List.lookup, lookup_filter_neq p v l, hp]
+    · have hbeq : (v == k) = false := beq_false_of_ne hvk
+      cases hp : p k <;> simp [List.lookup, hbeq, lookup_filter_neq p v l]
+
+private theorem foldl_erase_get (v : Nat) :
+    ∀ (ds : List (Nat × Ty)) (m : KMap),
+      kmapGet (ds.foldl (fun m d => m.insert d.1 none) m) v =
+        if (ds.map (·.1)).contains v then none else kmapGet m v
+  | [], m => by simp
+  | (k, _) :: ds, m => by
+    simp only [List.foldl_cons, List.map_cons, List.contains_cons]
+    rw [foldl_erase_get v ds (m.insert k none)]
+    by_cases hvk : v = k
+    · subst hvk
+      simp only [BEq.rfl, Bool.true_or, ↓reduceIte]
+      split
+      · rfl
+      · simp [kmapGet, Steps.NatMap.find?_insert]
+    · have hbeq : (v == k) = false := beq_false_of_ne hvk
+      simp only [hbeq, Bool.false_or]
+      split
+      · rfl
+      · simp [kmapGet, Steps.NatMap.find?_insert, hvk]
+
+theorem opKBM_eq {KM : KMap} {K : KFacts} (h : ∀ v, kmapGet KM v = K.lookup v) (o : Operand) :
+    opKBM KM o = opKB K o := by
+  cases o with
+  | imm w c => rfl
+  | var v => exact h v
+
+theorem resultKBM_eq {KM : KMap} {K : KFacts} (h : ∀ v, kmapGet KM v = K.lookup v) (s : HStmt) :
+    resultKBM KM s = resultKB K s := by
+  rcases s with ⟨ds, i⟩
+  unfold resultKBM resultKB
+  cases ds with
+  | cons d ds' =>
+    cases ds' with
+    | nil =>
+      cases i with
+      | base bi =>
+        cases bi with
+        | bin op a b => simp only [opKBM_eq h]
+        | _ => rfl
+      | _ => rfl
+    | cons _ _ => rfl
+  | nil => rfl
+
+theorem kstepM_get {KM : KMap} {K : KFacts} (h : ∀ v, kmapGet KM v = K.lookup v) (s : HStmt) :
+    ∀ v, kmapGet (kstepM KM s) v = (kstep K s).lookup v := by
+  intro v
+  unfold kstepM kstep
+  rw [resultKBM_eq h s]
+  have herase : ∀ u, kmapGet (s.dsts.foldl (fun m d => m.insert d.1 none) KM) u =
+      (K.filter fun p => !(s.dsts.map (·.1)).contains p.1).lookup u := by
+    intro u
+    rw [foldl_erase_get u s.dsts KM, lookup_filter_neq (fun k => !(s.dsts.map (·.1)).contains k) u K, h u]
+    cases (s.dsts.map (·.1)).contains u <;> rfl
+  cases hd : s.dsts with
+  | nil => simpa [hd] using herase v
+  | cons d ds =>
+    cases ds with
+    | nil =>
+      rcases d with ⟨w, _⟩
+      cases hr : resultKB K s with
+      | none => simpa [hd, hr] using herase v
+      | some kb =>
+        by_cases hvw : v = w
+        · subst hvw
+          simp [kmapGet, Steps.NatMap.find?_insert, List.lookup]
+        · have hbeq : (v == w) = false := beq_false_of_ne hvw
+          have hget : kmapGet ((s.dsts.foldl (fun m d => m.insert d.1 none) KM).insert w (some kb)) v =
+              kmapGet (s.dsts.foldl (fun m d => m.insert d.1 none) KM) v := by
+            simp [kmapGet, Steps.NatMap.find?_insert, hvw]
+          rw [hd] at hget
+          rw [hget]
+          simpa [hd, List.lookup, hbeq] using herase v
+    | cons _ _ => simpa [hd] using herase v
+
+theorem sextOkM_eq {KM : KMap} {K : KFacts} (h : ∀ v, kmapGet KM v = K.lookup v) (b x : Nat) :
+    sextOkM KM b x = sextOk K b x := by
+  simp only [sextOkM, sextOk, h x]
+
 /-! ## The claims along a block -/
 
 theorem kTake_zero (blk : HBlock) : kTake blk 0 = [] := by simp [kTake]
