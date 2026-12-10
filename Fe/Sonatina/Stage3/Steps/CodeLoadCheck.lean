@@ -114,9 +114,30 @@ def unfoldBody (K : List Nat) : List HStmt → List HStmt
     | _ => s₀ :: unfoldBody K (s₁ :: s₂ :: rest)
   | body => body
 
+/-- Whether a function contains any `evm_code_copy` instruction that could belong to a code-load window. -/
+private def hasCodeCopy (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => match s.inst with
+    | .base (.evm .codeCopy _) => true
+    | _ => false
+
+/-- Fast `NatMap`-backed `unfoldBody` (untrusted). -/
+private def unfoldBodyM (K : Steps.NatMap Unit) : List HStmt → List HStmt
+  | s₀ :: s₁ :: s₂ :: rest =>
+    match s₁.inst with
+    | .base (.evm .codeCopy [_, off, _]) =>
+      if [s₀, s₁, s₂] = win (dstOf s₀) off (dstOf s₂) && (K.find? (dstOf s₀)).isNone &&
+          (K.find? (dstOf s₂)).isNone then
+        cl (dstOf s₂) off :: unfoldBodyM K rest
+      else s₀ :: unfoldBodyM K (s₁ :: s₂ :: rest)
+    | _ => s₀ :: unfoldBodyM K (s₁ :: s₂ :: rest)
+  | body => body
+
 /-- The function `f'` with the windows that are not the input `f`'s collapsed. -/
 def unfoldFunc (f f' : HFunc) : HFunc :=
-  { f' with blocks := f'.blocks.map fun b => { b with body := unfoldBody f.ids b.body } }
+  if !hasCodeCopy f' then f'
+  else
+    let K := idSet f
+    { f' with blocks := f'.blocks.map fun b => { b with body := unfoldBodyM K b.body } }
 
 /-- The section `S'` with each function's windows that are not the input's collapsed. -/
 def unfoldSec (S S' : HSection) : HSection :=

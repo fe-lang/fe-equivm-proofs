@@ -22,9 +22,9 @@ def foldSec (S S' : HSection) : HSection :=
 
 /-- Why `S'` is not `S` legalized: the first hop that refuses, with the function and the reason. -/
 def secWhy (S S' : HSection) : Option (String × String) :=
-  legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) <|>
-    FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') <|>
-    CodeLoad.secWhy (CodeLoad.unfoldSec S S') S'
+  let S₂ := CodeLoad.unfoldSec S S'
+  let S₁ := foldSec S S₂
+  legSecWhy S S₁ <|> FoldConst.secWhy S₁ S₂ <|> CodeLoad.secWhy S₂ S'
 
 /-- `S'` is `S` legalized. -/
 def secCheck (S S' : HSection) : Bool := (secWhy S S').isNone
@@ -36,8 +36,9 @@ def check (h h' : H.Object) : Bool := secCheck h.init h'.init && secCheck h.runt
     struct types `structs'` read by the second hop's dead code check (for the tests and the corpus counts). -/
 def whyFuncFull (M : HModule) (structs' : List (String × List Ty)) (f f' : HFunc) : Option String :=
   let g := CodeLoad.unfoldFunc f f'
-  whyFunc M f (foldFunc M.structs f g) <|>
-    (if decide (foldFunc M.structs f g = g) || FoldConst.checkFunc structs' M.globals (foldFunc M.structs f g) g
+  let gf := foldFunc M.structs f g
+  whyFunc M f gf <|>
+    (if decide (gf = g) || FoldConst.checkFunc structs' M.globals gf g
       then none else some "a folded flag differs") <|>
     (if decide (f' = g) then none else CodeLoad.whyFunc g f')
 

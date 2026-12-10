@@ -392,6 +392,810 @@ def checkFuncE (structs : List (String × List Ty)) (sigMap : List (String × Si
   let n ← checkBlocks X decls ren sigMap plan? k₀ true f.blocks f'.blocks
   unless n₀ + n == ren.length && (ren.map (·.1)).Nodup do throw "the renaming has other entries"
 
+/-! ## Fast cursor & `NatMap`-backed `checkFuncE` (`checkFuncEM_eq`) -/
+
+private theorem head?_drop {α : Type} : ∀ (l : List α) (k : Nat), (l.drop k).head? = l[k]?
+  | [], 0 => rfl
+  | [], _ + 1 => rfl
+  | _ :: _, 0 => rfl
+  | _ :: xs, k + 1 => head?_drop xs k
+
+private theorem tail_drop {α : Type} : ∀ (l : List α) (k : Nat), (l.drop k).tail = l.drop (k + 1)
+  | [], 0 => rfl
+  | [], _ + 1 => rfl
+  | _ :: _, 0 => rfl
+  | _ :: xs, k + 1 => tail_drop xs k
+
+private theorem drop_eq_nil_iff_ge {α : Type} : ∀ (l : List α) (k : Nat), (l.drop k).isEmpty = decide (l.length ≤ k)
+  | [], 0 => rfl
+  | [], _ + 1 => rfl
+  | _ :: _, 0 => rfl
+  | _ :: xs, k + 1 => by
+    simp only [List.drop_succ_cons, List.length_cons, Nat.succ_le_succ_iff]
+    exact drop_eq_nil_iff_ge xs k
+
+/-- Fast `matchRebuild` using a statement tail cursor `rem'` (`rem' = body'.drop k`). -/
+def matchRebuildC (structs : List (String × List Ty)) (imgs : NatMap Unit) :
+    Nat → Ty → Nat × List HStmt × List Nat → Option (Nat × List HStmt × List Nat × Nat)
+  | 0, _, _ => none
+  | fuel + 1, T, (k, rem', ids) => do
+    let fs ← T.fieldTys structs
+    let (k₁, rem₁, ids₁, args) ←
+      rebuildFieldsC structs imgs (fun st F => matchRebuildC structs imgs fuel F st) fs (k, rem', ids, [])
+    match rem₁ with
+    | s :: rem₂ => (makeRoot T args s).map fun r => (k₁ + 1, rem₂, ids₁, r)
+    | [] => none
+where
+  rebuildFieldC (structs : List (String × List Ty)) (imgs : NatMap Unit)
+      (rec : Nat × List HStmt × List Nat → Ty → Option (Nat × List HStmt × List Nat × Nat)) (F : Ty) :
+      Nat × List HStmt × List Nat × List AggArg → Option (Nat × List HStmt × List Nat × List AggArg)
+    | (k, rem', ids, args) =>
+      match aggLeaves structs sizeFuel F with
+      | some [] => if Ty.hType structs sizeFuel F then some (k, rem', ids, args ++ [.zero F]) else none
+      | some _ =>
+        if Ty.value F then
+          match ids with
+          | x :: ids' => some (k, rem', ids', args ++ [.op (.var x)])
+          | [] => none
+        else
+          match rec (k, rem', ids) F with
+          | some (k₂, rem₂, ids₂, r) =>
+            if (imgs.find? r).isNone then some (k₂, rem₂, ids₂, args ++ [.op (.var r)]) else none
+          | none => none
+      | none => none
+  rebuildFieldsC (structs : List (String × List Ty)) (imgs : NatMap Unit)
+      (rec : Nat × List HStmt × List Nat → Ty → Option (Nat × List HStmt × List Nat × Nat)) :
+      List Ty → Nat × List HStmt × List Nat × List AggArg → Option (Nat × List HStmt × List Nat × List AggArg)
+    | [], st => some st
+    | F :: Fs, st => (rebuildFieldC structs imgs rec F st).bind (rebuildFieldsC structs imgs rec Fs)
+
+private theorem matchRebuildC_eq (structs : List (String × List Ty)) (imgs : NatMap Unit)
+    (body' : List HStmt) :
+    ∀ (fuel : Nat) (T : Ty) (k : Nat) (ids : List Nat),
+      matchRebuildC structs imgs fuel T (k, body'.drop k, ids) =
+        (matchRebuild structs imgs body' fuel T (k, ids)).map fun (k', ids', r) => (k', body'.drop k', ids', r)
+  | 0, _, _, _ => rfl
+  | fuel + 1, T, k, ids => by
+    unfold matchRebuildC matchRebuild
+    simp only [Bind.bind, Option.bind]
+    cases T.fieldTys structs with
+    | none => rfl
+    | some fs =>
+      have hfields : ∀ (Fs : List Ty) (k : Nat) (ids : List Nat) (args : List AggArg),
+          matchRebuildC.rebuildFieldsC structs imgs (fun st F => matchRebuildC structs imgs fuel F st)
+            Fs (k, body'.drop k, ids, args) =
+          (rebuildFields structs imgs (fun st F => matchRebuild structs imgs body' fuel F st)
+            Fs (k, ids, args)).map fun (k', ids', args') => (k', body'.drop k', ids', args') := by
+        intro Fs
+        induction Fs with
+        | nil => intros; rfl
+        | cons F Fs ih =>
+          intro k ids args
+          unfold matchRebuildC.rebuildFieldsC rebuildFields matchRebuildC.rebuildFieldC rebuildField
+          cases aggLeaves structs sizeFuel F with
+          | none => rfl
+          | some ls =>
+            cases ls with
+            | nil =>
+              by_cases ht : Ty.hType structs sizeFuel F = true
+              · simp only [ht, ↓reduceIte, Option.bind_some]; exact ih k ids (args ++ [.zero F])
+              · simp [ht]
+            | cons _ _ =>
+              by_cases hv : Ty.value F = true
+              · simp only [hv, ↓reduceIte]
+                cases ids with
+                | nil => rfl
+                | cons x ids' => simp only [Option.bind_some]; exact ih k ids' (args ++ [.op (.var x)])
+              · simp only [hv]
+                rw [matchRebuildC_eq structs imgs body' fuel F k ids]
+                cases matchRebuild structs imgs body' fuel F (k, ids) with
+                | none => rfl
+                | some res =>
+                  rcases res with ⟨k₂, ids₂, r⟩
+                  simp only [Option.map_some]
+                  by_cases hi : (imgs.find? r).isNone = true
+                  · simp only [hi, ↓reduceIte]; exact ih k₂ ids₂ (args ++ [.op (.var r)])
+                  · simp [hi]
+      dsimp only
+      rw [hfields fs k ids []]
+      cases rebuildFields structs imgs (fun st F => matchRebuild structs imgs body' fuel F st) fs (k, ids, []) with
+      | none => rfl
+      | some res =>
+        rcases res with ⟨k₁, ids₁, args⟩
+        simp only [Option.map_some]
+        have hd := head?_drop body' k₁
+        have ht := tail_drop body' k₁
+        cases hrem : body'.drop k₁ with
+        | nil =>
+          rw [hrem] at hd
+          simp only [List.head?_nil] at hd
+          rw [← hd]
+          rfl
+        | cons s rem₂ =>
+          rw [hrem] at hd ht
+          simp only [List.head?_cons] at hd
+          simp only [List.tail_cons] at ht
+          rw [← hd, ht]
+          dsimp only
+          cases makeRoot T args s <;> rfl
+
+/-- Fast `matchLeaf` using a statement tail cursor `rem'` (`rem' = body'.drop k`). -/
+def matchLeafC (X : Out) (blk : Nat) :
+    Nat → List HStmt → AggArg → Ty → List Nat → Option (Nat × List HStmt × Operand)
+  | k, rem', .op o, _, [] => some (k, rem', o)
+  | k, rem', .zero (.int bits), _, [] => some (k, rem', .imm bits 0)
+  | _, _, .zero _, _, [] => none
+  | k, rem', cur, curTy, i :: rest => do
+    let fs ← curTy.fieldTys X.structs
+    let childTy ← fs[i]?
+    match cur with
+    | .zero _ => matchLeafC X blk k rem' (.zero childTy) childTy rest
+    | .op o =>
+      (match rem' with
+        | ⟨[(e, eTy)], .extractConst o' i'⟩ :: rem'' =>
+          if o' == o && i' == i && eTy == childTy && (X.imgs.find? e).isNone then
+            matchLeafC X blk (k + 1) rem'' (.op (.var e)) childTy rest
+          else none
+        | _ => none) <|>
+      (match o with
+        | .var v => do
+          let (mTy, mArgs) ← X.makes.find? v
+          if mTy == curTy && useOk X.D X.T blk k (.var v) then
+            let next ← mArgs[i]?
+            if zeroFits childTy next then
+              matchLeafC X blk k rem' next childTy rest
+            else none
+          else none
+        | .imm .. => none)
+
+private theorem matchLeafC_eq (X : Out) (blk : Nat) (body' : List HStmt) :
+    ∀ (path : List Nat) (k : Nat) (cur : AggArg) (curTy : Ty),
+      matchLeafC X blk k (body'.drop k) cur curTy path =
+        (matchLeaf X blk body' k cur curTy path).map fun (k', o) => (k', body'.drop k', o)
+  | [], k, .op o, _ => rfl
+  | [], k, .zero t, _ => by cases t <;> rfl
+  | i :: rest, k, cur, curTy => by
+    unfold matchLeafC matchLeaf
+    simp only [Bind.bind, Option.bind]
+    cases curTy.fieldTys X.structs with
+    | none => rfl
+    | some fs =>
+      dsimp only
+      cases fs[i]? with
+      | none => rfl
+      | some childTy =>
+        dsimp only
+        cases cur with
+        | zero _ => exact matchLeafC_eq X blk body' rest k (.zero childTy) childTy
+        | op o =>
+          have h1 : (match body'.drop k with
+              | ⟨[(e, eTy)], .extractConst o' i'⟩ :: rem'' =>
+                if o' == o && i' == i && eTy == childTy && (X.imgs.find? e).isNone then
+                  matchLeafC X blk (k + 1) rem'' (.op (.var e)) childTy rest
+                else none
+              | _ => none) =
+            (match body'[k]? with
+              | some ⟨[(e, eTy)], .extractConst o' i'⟩ =>
+                if o' == o && i' == i && eTy == childTy && (X.imgs.find? e).isNone then
+                  matchLeaf X blk body' (k + 1) (.op (.var e)) childTy rest
+                else none
+              | _ => none).map fun (k', o) => (k', body'.drop k', o) := by
+            have hd := head?_drop body' k
+            have ht := tail_drop body' k
+            cases hrem : body'.drop k with
+            | nil =>
+              rw [hrem] at hd; simp only [List.head?_nil] at hd; rw [← hd]; rfl
+            | cons s rem'' =>
+              rw [hrem] at hd ht; simp only [List.head?_cons] at hd; simp only [List.tail_cons] at ht
+              rw [← hd, ht]
+              rcases s with ⟨ds, inst⟩
+              cases ds with
+              | nil => rfl
+              | cons d ds' =>
+                cases ds' with
+                | cons _ _ => rfl
+                | nil =>
+                  cases inst with
+                  | extractConst o' i' =>
+                    by_cases hc : (o' == o && i' == i && d.2 == childTy && (X.imgs.find? d.1).isNone) = true
+                    · simp only [hc, ↓reduceIte]
+                      exact matchLeafC_eq X blk body' rest (k + 1) (.op (.var d.1)) childTy
+                    · simp [hc]
+                  | _ => rfl
+          have h2 : (match o with
+              | .var v => do
+                let (mTy, mArgs) ← X.makes.find? v
+                if mTy == curTy && useOk X.D X.T blk k (.var v) then
+                  let next ← mArgs[i]?
+                  if zeroFits childTy next then matchLeafC X blk k (body'.drop k) next childTy rest else none
+                else none
+              | .imm .. => none) =
+            (match o with
+              | .var v => do
+                let (mTy, mArgs) ← X.makes.find? v
+                if mTy == curTy && useOk X.D X.T blk k (.var v) then
+                  let next ← mArgs[i]?
+                  if zeroFits childTy next then matchLeaf X blk body' k next childTy rest else none
+                else none
+              | .imm .. => none).map fun (k', o) => (k', body'.drop k', o) := by
+            cases o with
+            | imm _ _ => rfl
+            | var v =>
+              simp only [Bind.bind, Option.bind]
+              cases X.makes.find? v with
+              | none => rfl
+              | some p =>
+                dsimp only
+                cases hm : (p.1 == curTy && useOk X.D X.T blk k (.var v))
+                · rfl
+                · simp only [↓reduceIte]
+                  cases p.2[i]? with
+                  | none => rfl
+                  | some next =>
+                    dsimp only
+                    cases hz : zeroFits childTy next
+                    · rfl
+                    · simp only [↓reduceIte]
+                      exact matchLeafC_eq X blk body' rest k next childTy
+          dsimp only
+          simp only [Bind.bind, Option.bind] at h2
+          rw [h1, h2]
+          cases (match body'[k]? with
+            | some ⟨[(e, eTy)], .extractConst o' i'⟩ =>
+              if o' == o && i' == i && eTy == childTy && (X.imgs.find? e).isNone then
+                matchLeaf X blk body' (k + 1) (.op (.var e)) childTy rest
+              else none
+            | _ => none) <;> rfl
+
+/-- Fast `leafOps` using a statement tail cursor `rem'`. -/
+def leafOpsC (X : Out) (blk : Nat) (src : Operand) (ty : Ty) (ls : List Leaf)
+    (k : Nat) (rem' : List HStmt) : Option (Nat × List HStmt × List Operand) :=
+  ls.foldlM (fun st l => do
+    let (k', rem'', o) ← matchLeafC X blk st.1 st.2.1 (.op src) ty l.path
+    some (k', rem'', st.2.2 ++ [o])) (k, rem', [])
+
+private theorem leafOpsC_eq (X : Out) (blk : Nat) (body' : List HStmt) (src : Operand) (ty : Ty)
+    (ls : List Leaf) (k : Nat) :
+    leafOpsC X blk src ty ls k (body'.drop k) =
+      (leafOps X blk body' src ty ls k).map fun (k', ops) => (k', body'.drop k', ops) := by
+  unfold leafOpsC leafOps
+  suffices ∀ (ls : List Leaf) (k : Nat) (acc : List Operand),
+      ls.foldlM (fun st l => do
+        let (k', rem'', o) ← matchLeafC X blk st.1 st.2.1 (.op src) ty l.path
+        some (k', rem'', st.2.2 ++ [o])) (k, body'.drop k, acc) =
+      (ls.foldlM (leafStep X blk body' src ty) (k, acc)).map fun (k', ops) => (k', body'.drop k', ops) from
+    this ls k []
+  intro ls
+  induction ls with
+  | nil => intros; rfl
+  | cons l ls ih =>
+    intro k acc
+    simp only [List.foldlM_cons, leafStep, Option.bind_eq_bind]
+    rw [matchLeafC_eq]
+    cases matchLeaf X blk body' k (.op src) ty l.path with
+    | none => rfl
+    | some p => exact ih p.1 (acc ++ [p.2])
+
+/-- Fast `opFits` reading declarations from a lookup function `df`. -/
+def opFitsF (structs : List (String × List Ty)) (df : Nat → Option Ty) (T : Ty) : Operand → Bool
+  | .var x => decide (df x = some T)
+  | .imm b v => (H.Val.int b v).fitsIn structs T
+
+private theorem opFitsF_eq (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (T : Ty) :
+    opFitsF structs (fun x => decls.lookup x) T = opFits structs decls T := by
+  funext o; cases o <;> rfl
+
+/-- Fast `NatMap`-backed renaming lookup. -/
+def renIdM (RM : NatMap Nat) (x : Nat) : Nat := (RM.find? x).getD x
+
+private theorem renIdM_ofList (ren : List (Nat × Nat)) : renIdM (NatMap.ofList ren) = S11a.renId ren := by
+  funext x; simp only [renIdM, S11a.renId, NatMap.find?_ofList]
+
+/-- Fast `expandOps` using `df`, `renF`, and tail cursor `rem'`. -/
+def expandOpsC (X : Out) (df : Nat → Option Ty) (renF : Nat → Nat) (blk : Nat) :
+    List Operand → List Ty → Nat × List HStmt × List Operand → Except String (Nat × List HStmt × List Operand)
+  | [], [], r => .ok r
+  | o :: os, T :: Ts, (k, rem', acc) =>
+    if !opFitsF X.structs df T o then .error "an operand is not declared at the expected type"
+    else if Ty.value T then expandOpsC X df renF blk os Ts (k, rem', acc ++ [renOp renF o])
+    else match o, expandTy X.structs T with
+      | .var x, some ls =>
+        match leafOpsC X blk (.var (renF x)) T ls k rem' with
+        | some (k', rem'', ops) => expandOpsC X df renF blk os Ts (k', rem'', acc ++ ops)
+        | none => .error "the leaves of an aggregate operand differ"
+      | _, _ => .error "an aggregate operand that is not a variable of H's types"
+  | _, _, _ => .error "the number of operands differs"
+
+private theorem expandOpsC_eq (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
+    (blk : Nat) (body' : List HStmt) :
+    ∀ (os : List Operand) (Ts : List Ty) (k : Nat) (acc : List Operand),
+      expandOpsC X (fun x => decls.lookup x) (S11a.renId ren) blk os Ts (k, body'.drop k, acc) =
+        (expandOps X decls ren blk body' os Ts (k, acc)).map fun (k', ops) => (k', body'.drop k', ops)
+  | [], [], _, _ => rfl
+  | [], _ :: _, _, _ => rfl
+  | _ :: _, [], _, _ => rfl
+  | o :: os, T :: Ts, k, acc => by
+    unfold expandOpsC expandOps
+    rw [opFitsF_eq]
+    cases hf : opFits X.structs decls T o
+    · rfl
+    · cases hv : Ty.value T
+      · cases o with
+        | imm _ _ => rfl
+        | var x =>
+          cases expandTy X.structs T with
+          | none => rfl
+          | some ls =>
+            dsimp only
+            rw [leafOpsC_eq]
+            cases leafOps X blk body' (.var (S11a.renId ren x)) T ls k with
+            | none => rfl
+            | some p => exact expandOpsC_eq X decls ren blk body' os Ts p.1 (acc ++ p.2)
+      · exact expandOpsC_eq X decls ren blk body' os Ts k (acc ++ [renOp (S11a.renId ren) o])
+
+/-- Fast `resultWin` using `RM` and tail cursor `rem'`. -/
+def resultWinC (X : Out) (RM : NatMap Nat) :
+    Nat → List HStmt → List (Nat × Ty) → List (Nat × Ty) → Except String (Nat × List HStmt × Nat)
+  | k, rem', [], [] => .ok (k, rem', 0)
+  | _, _, [], _ :: _ => .error "the new call has results the call lacks"
+  | k, rem', (d, T) :: ds, dsts' =>
+    if Ty.value T then
+      match dsts' with
+      | (d', T') :: rest =>
+        if T' == T && RM.find? d == some d' then do
+          let (k', rem'', n) ← resultWinC X RM k rem' ds rest
+          pure (k', rem'', n + 1)
+        else .error "a scalar result is not the new call's"
+      | [] => .error "the new call lacks a result"
+    else match expandTy X.structs T with
+      | some ls =>
+        let leaves := dsts'.take ls.length
+        if leaves.length == ls.length && leaves.map (·.2) == ls.map (·.ty) &&
+            leaves.all (fun p => (X.imgs.find? p.1).isNone) then
+          match matchRebuildC X.structs X.imgs sizeFuel T (k, rem', leaves.map (·.1)) with
+          | some (k', rem'', [], root) =>
+            if RM.find? d == some root then do
+              let (k'', rem''', n) ← resultWinC X RM k' rem'' ds (dsts'.drop ls.length)
+              pure (k'', rem''', n + 1)
+            else .error "an aggregate result is not the rebuilt aggregate"
+          | _ => .error "an aggregate result is not rebuilt from the leaves"
+        else .error "the new call's results are not the aggregate's leaves"
+      | none => .error "a result type that has no leaves"
+
+private theorem resultWinC_eq (X : Out) (ren : List (Nat × Nat)) (body' : List HStmt) :
+    ∀ (ds dsts' : List (Nat × Ty)) (k : Nat),
+      resultWinC X (NatMap.ofList ren) k (body'.drop k) ds dsts' =
+        (resultWin X ren body' k ds dsts').map fun (k', n) => (k', body'.drop k', n)
+  | [], [], _ => rfl
+  | [], _ :: _, _ => rfl
+  | (d, T) :: ds, dsts', k => by
+    unfold resultWinC resultWin
+    cases hv : Ty.value T
+    · cases expandTy X.structs T with
+      | none => rfl
+      | some ls =>
+        dsimp only
+        cases hl : ((dsts'.take ls.length).length == ls.length && (dsts'.take ls.length).map (·.2) == ls.map (·.ty) &&
+            (dsts'.take ls.length).all (fun p => (X.imgs.find? p.1).isNone))
+        · rfl
+        · simp only [↓reduceIte]
+          rw [matchRebuildC_eq]
+          cases matchRebuild X.structs X.imgs body' sizeFuel T (k, (dsts'.take ls.length).map (·.1)) with
+          | none => rfl
+          | some res =>
+            rcases res with ⟨k', ids', root⟩
+            cases ids' with
+            | cons _ _ => rfl
+            | nil =>
+              simp only [Option.map_some, NatMap.find?_ofList]
+              cases hr : (ren.lookup d == some root)
+              · rfl
+              · simp only [↓reduceIte, Bind.bind, Except.bind, Pure.pure, Except.pure]
+                rw [resultWinC_eq X ren body' ds (dsts'.drop ls.length) k']
+                cases resultWin X ren body' k' ds (dsts'.drop ls.length) <;> rfl
+    · cases dsts' with
+      | nil => rfl
+      | cons hd rest =>
+        simp only [NatMap.find?_ofList]
+        cases hc : (hd.2 == T && (ren.lookup d == some hd.1))
+        · rfl
+        · simp only [↓reduceIte, Bind.bind, Except.bind, Pure.pure, Except.pure]
+          rw [resultWinC_eq X ren body' ds rest k]
+          cases resultWin X ren body' k ds rest <;> rfl
+
+/-- Fast `matchCall` using `df`, `RM`, `renF`, and tail cursor `rem'`. -/
+def matchCallC (X : Out) (df : Nat → Option Ty) (RM : NatMap Nat) (renF : Nat → Nat) (blk : Nat)
+    (k : Nat) (rem' : List HStmt) (s : HStmt) (g : String) (args : List Operand) (plan : SigPlan) :
+    Except String (Nat × List HStmt × Nat) := do
+  unless s.dsts.map (·.2) == plan.inRets do throw "the call's results are not the callee's"
+  let (k₁, rem₁, newArgs) ← expandOpsC X df renF blk args plan.inParams (k, rem', [])
+  match rem₁ with
+  | ⟨dsts', .base (.call g' newArgs')⟩ :: rem₂ =>
+    unless g' == g && newArgs' == newArgs do throw "the new call differs"
+    unless dsts'.map (·.2) == plan.outRets do throw "the new call's results are not the callee's leaves"
+    resultWinC X RM (k₁ + 1) rem₂ s.dsts dsts'
+  | _ => throw "the call is not where its leaves end"
+
+private theorem matchCallC_eq (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
+    (blk : Nat) (body' : List HStmt) (k : Nat) (s : HStmt) (g : String) (args : List Operand)
+    (plan : SigPlan) :
+    matchCallC X (fun x => decls.lookup x) (NatMap.ofList ren) (S11a.renId ren) blk k (body'.drop k) s g args plan =
+      (matchCall X decls ren blk body' k s g args plan).map fun (k', n) => (k', body'.drop k', n) := by
+  unfold matchCallC matchCall
+  simp only [Bind.bind, Except.bind]
+  cases hr : (s.dsts.map (·.2) == plan.inRets)
+  · rfl
+  · simp only [↓reduceIte]
+    rw [expandOpsC_eq]
+    cases expandOps X decls ren blk body' args plan.inParams (k, []) with
+    | error e => rfl
+    | ok p =>
+      rcases p with ⟨k₁, newArgs⟩
+      simp only [Except.map]
+      have hd := head?_drop body' k₁
+      have ht := tail_drop body' k₁
+      cases hrem : body'.drop k₁ with
+      | nil =>
+        rw [hrem] at hd; simp only [List.head?_nil] at hd; rw [← hd]; rfl
+      | cons st rem₂ =>
+        rw [hrem] at hd ht; simp only [List.head?_cons] at hd; simp only [List.tail_cons] at ht
+        rw [← hd, ht]
+        rcases st with ⟨dsts', inst'⟩
+        cases inst' with
+        | base bi =>
+          cases bi with
+          | call g' newArgs' =>
+            dsimp only
+            cases hc : (g' == g && newArgs' == newArgs)
+            · rfl
+            · simp only [↓reduceIte]
+              cases ho : (dsts'.map (·.2) == plan.outRets)
+              · rfl
+              · simp only [↓reduceIte]
+                exact resultWinC_eq X ren body' s.dsts dsts' (k₁ + 1)
+          | _ => rfl
+        | _ => rfl
+
+/-- Fast `checkBody` using `df`, `RM`, `renF`, and O(1) tail cursor `rem'`. -/
+def checkBodyC (X : Out) (df : Nat → Option Ty) (RM : NatMap Nat) (renF : Nat → Nat)
+    (sigMap : List (String × SigPlan)) (blk : Nat) :
+    Nat → List HStmt → List HStmt → Nat → Except String (Nat × List HStmt × Nat)
+  | k, rem', [], n => .ok (k, rem', n)
+  | k, rem', s :: rest, n =>
+    match s.inst with
+    | .base (.call g args) =>
+      match sigMap.lookup g with
+      | some plan => do
+        let (k', rem'', m) ← matchCallC X df RM renF blk k rem' s g args plan
+        checkBodyC X df RM renF sigMap blk k' rem'' rest (n + m)
+      | none =>
+        match rem' with
+        | s' :: rem'' =>
+          if decide (s' = s.mapOps (renOp renF)) && s.dsts.all (fun d => (RM.find? d.1).isNone) then
+            checkBodyC X df RM renF sigMap blk (k + 1) rem'' rest n
+          else .error "a statement differs"
+        | [] => .error "the output lacks a statement"
+    | _ =>
+      match rem' with
+      | s' :: rem'' =>
+        if decide (s' = s.mapOps (renOp renF)) && s.dsts.all (fun d => (RM.find? d.1).isNone) then
+          checkBodyC X df RM renF sigMap blk (k + 1) rem'' rest n
+        else .error "a statement differs"
+      | [] => .error "the output lacks a statement"
+
+private theorem checkBodyC_eq (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
+    (sigMap : List (String × SigPlan)) (blk : Nat) (body' : List HStmt) :
+    ∀ (body : List HStmt) (k n : Nat),
+      checkBodyC X (fun x => decls.lookup x) (NatMap.ofList ren) (S11a.renId ren) sigMap blk k (body'.drop k) body n =
+        (checkBody X decls ren sigMap blk body' k body n).map fun (k', m) => (k', body'.drop k', m)
+  | [], _, _ => rfl
+  | s :: rest, k, n => by
+    unfold checkBodyC checkBody
+    have hplain :
+        (match body'.drop k with
+          | s' :: rem'' =>
+            if decide (s' = s.mapOps (renOp (S11a.renId ren))) && s.dsts.all (fun d => ((NatMap.ofList ren).find? d.1).isNone) then
+              checkBodyC X (fun x => decls.lookup x) (NatMap.ofList ren) (S11a.renId ren) sigMap blk (k + 1) rem'' rest n
+            else .error "a statement differs"
+          | [] => .error "the output lacks a statement") =
+        (match body'[k]? with
+          | some s' =>
+            if decide (s' = s.mapOps (renOp (S11a.renId ren))) && s.dsts.all (fun d => (ren.lookup d.1).isNone) then
+              checkBody X decls ren sigMap blk body' (k + 1) rest n
+            else .error "a statement differs"
+          | none => .error "the output lacks a statement").map fun (k', m) => (k', body'.drop k', m) := by
+      have hd := head?_drop body' k
+      have ht := tail_drop body' k
+      cases hrem : body'.drop k with
+      | nil => rw [hrem] at hd; simp only [List.head?_nil] at hd; rw [← hd]; rfl
+      | cons s' rem'' =>
+        rw [hrem] at hd ht; simp only [List.head?_cons] at hd; simp only [List.tail_cons] at ht
+        rw [← hd, ht]
+        simp only [NatMap.find?_ofList]
+        cases hc : (decide (s' = s.mapOps (renOp (S11a.renId ren))) && s.dsts.all (fun d => (ren.lookup d.1).isNone))
+        · rfl
+        · exact checkBodyC_eq X decls ren sigMap blk body' rest (k + 1) n
+    cases hi : s.inst with
+    | base bi =>
+      cases bi with
+      | call g args =>
+        dsimp only
+        cases sigMap.lookup g with
+        | none => exact hplain
+        | some plan =>
+          dsimp only
+          simp only [Bind.bind, Except.bind]
+          rw [matchCallC_eq]
+          cases matchCall X decls ren blk body' k s g args plan with
+          | error e => rfl
+          | ok p => exact checkBodyC_eq X decls ren sigMap blk body' rest p.1 (n + p.2)
+      | _ => exact hplain
+    | _ => exact hplain
+
+/-- Fast `checkParams` using `RM` and tail cursor `rem'`. -/
+def checkParamsC (X : Out) (RM : NatMap Nat) :
+    Nat → List HStmt → List (Nat × Ty) → List (Nat × Ty) → Except String (Nat × List HStmt × Nat)
+  | k, rem', [], [] => .ok (k, rem', 0)
+  | _, _, [], _ :: _ => .error "the output has parameters the input lacks"
+  | k, rem', (p, T) :: ps, ps' =>
+    if Ty.value T then
+      match ps' with
+      | (p', T') :: rest =>
+        if p' == p && T' == T && (RM.find? p).isNone then checkParamsC X RM k rem' ps rest
+        else .error "a scalar parameter is not kept"
+      | [] => .error "the output lacks a parameter"
+    else match expandTy X.structs T with
+      | some ls =>
+        let leaves := ps'.take ls.length
+        if leaves.length == ls.length && leaves.map (·.2) == ls.map (·.ty) &&
+            leaves.all (fun q => (X.imgs.find? q.1).isNone) then
+          match matchRebuildC X.structs X.imgs sizeFuel T (k, rem', leaves.map (·.1)) with
+          | some (k', rem'', [], root) =>
+            if RM.find? p == some root then do
+              let (k'', rem''', n) ← checkParamsC X RM k' rem'' ps (ps'.drop ls.length)
+              pure (k'', rem''', n + 1)
+            else .error "an aggregate parameter is not the rebuilt aggregate"
+          | _ => .error "an aggregate parameter is not rebuilt from its leaves"
+        else .error "an aggregate parameter's leaves are not the output's parameters"
+      | none => .error "a parameter type that has no leaves"
+
+private theorem checkParamsC_eq (X : Out) (ren : List (Nat × Nat)) (body' : List HStmt) :
+    ∀ (ps ps' : List (Nat × Ty)) (k : Nat),
+      checkParamsC X (NatMap.ofList ren) k (body'.drop k) ps ps' =
+        (checkParams X ren body' k ps ps').map fun (k', n) => (k', body'.drop k', n)
+  | [], [], _ => rfl
+  | [], _ :: _, _ => rfl
+  | (p, T) :: ps, ps', k => by
+    unfold checkParamsC checkParams
+    cases hv : Ty.value T
+    · cases expandTy X.structs T with
+      | none => rfl
+      | some ls =>
+        dsimp only
+        cases hl : ((ps'.take ls.length).length == ls.length && (ps'.take ls.length).map (·.2) == ls.map (·.ty) &&
+            (ps'.take ls.length).all (fun q => (X.imgs.find? q.1).isNone))
+        · rfl
+        · simp only [↓reduceIte]
+          rw [matchRebuildC_eq]
+          cases matchRebuild X.structs X.imgs body' sizeFuel T (k, (ps'.take ls.length).map (·.1)) with
+          | none => rfl
+          | some res =>
+            rcases res with ⟨k', ids', root⟩
+            cases ids' with
+            | cons _ _ => rfl
+            | nil =>
+              simp only [Option.map_some, NatMap.find?_ofList]
+              cases hr : (ren.lookup p == some root)
+              · rfl
+              · simp only [↓reduceIte, Bind.bind, Except.bind, Pure.pure, Except.pure]
+                rw [checkParamsC_eq X ren body' ps (ps'.drop ls.length) k']
+                cases checkParams X ren body' k' ps (ps'.drop ls.length) <;> rfl
+    · cases ps' with
+      | nil => rfl
+      | cons hd rest =>
+        simp only [NatMap.find?_ofList]
+        cases hc : (hd.1 == p && hd.2 == T && (ren.lookup p).isNone)
+        · rfl
+        · exact checkParamsC_eq X ren body' ps rest k
+
+/-- Fast `checkBlock` using `df`, `RM`, `renF`, and O(1) tail cursor `rem₀`. -/
+def checkBlockC (X : Out) (df : Nat → Option Ty) (RM : NatMap Nat) (renF : Nat → Nat)
+    (sigMap : List (String × SigPlan)) (plan? : Option SigPlan) (b b' : HBlock)
+    (k₀ : Nat) (rem₀ : List HStmt) : Except String Nat := do
+  unless b.id == b'.id do throw "block ids differ"
+  unless b'.phis == b.phis.map (mapPhi (renOp renF)) &&
+      b.phis.all (fun φ => (RM.find? φ.dst).isNone) do
+    throw "phis differ"
+  let (k, rem₁, n) ← checkBodyC X df RM renF sigMap b.id k₀ rem₀ b.body 0
+  match plan?, b.term with
+  | some plan, .base (.ret args) =>
+    let (k', rem₂, ops) ← expandOpsC X df renF b.id args plan.inRets (k, rem₁, [])
+    unless rem₂.isEmpty && k' == b'.body.length && decide (b'.term = .base (.ret ops)) do
+      throw "a return differs"
+    pure n
+  | _, _ =>
+    unless rem₁.isEmpty && k == b'.body.length && decide (b'.term = b.term.mapOps (renOp renF)) do
+      throw "a terminator differs"
+    pure n
+
+private theorem checkBlockC_eq (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
+    (sigMap : List (String × SigPlan)) (plan? : Option SigPlan) (b b' : HBlock) (k₀ : Nat) :
+    checkBlockC X (fun x => decls.lookup x) (NatMap.ofList ren) (S11a.renId ren) sigMap plan? b b' k₀ (b'.body.drop k₀) =
+      checkBlock X decls ren sigMap plan? b b' k₀ := by
+  unfold checkBlockC checkBlock
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure, NatMap.find?_ofList]
+  cases hid : (b.id == b'.id)
+  · rfl
+  · simp only [↓reduceIte]
+    cases hph : (b'.phis == b.phis.map (mapPhi (renOp (S11a.renId ren))) &&
+        b.phis.all (fun φ => (ren.lookup φ.dst).isNone))
+    · rfl
+    · simp only [↓reduceIte]
+      rw [checkBodyC_eq]
+      cases checkBody X decls ren sigMap b.id b'.body k₀ b.body 0 with
+      | error e => rfl
+      | ok p =>
+        rcases p with ⟨k, n⟩
+        simp only [Except.map]
+        have hlen : ∀ (m : Nat), ((b'.body.drop m).isEmpty && (m == b'.body.length)) = (m == b'.body.length) := by
+          intro m
+          rw [drop_eq_nil_iff_ge]
+          by_cases h : m = b'.body.length
+          · subst h; simp
+          · simp [beq_false_of_ne h]
+        cases plan? with
+        | none => simp only [hlen]
+        | some plan =>
+          cases b.term with
+          | base bt =>
+            cases bt with
+            | ret args =>
+              dsimp only
+              rw [expandOpsC_eq]
+              cases expandOps X decls ren b.id b'.body args plan.inRets (k, []) with
+              | error e => rfl
+              | ok q =>
+                simp only [Except.map, hlen]
+            | _ => simp only [hlen]
+          | _ => simp only [hlen]
+
+/-- Fast `checkBlocks` threading `k₀`/`rem₀` and `NatMap` tables. -/
+def checkBlocksC (X : Out) (df : Nat → Option Ty) (RM : NatMap Nat) (renF : Nat → Nat)
+    (sigMap : List (String × SigPlan)) (plan? : Option SigPlan) (k₀ : Nat) (rem₀ : List HStmt) :
+    Bool → List HBlock → List HBlock → Except String Nat
+  | _, [], [] => .ok 0
+  | first, b :: bs, b' :: bs' => do
+    let n ← checkBlockC X df RM renF sigMap plan? b b' (if first then k₀ else 0) (if first then rem₀ else b'.body)
+    let m ← checkBlocksC X df RM renF sigMap plan? k₀ rem₀ false bs bs'
+    pure (n + m)
+  | _, _, _ => .error "blocks differ"
+
+private theorem checkBlocksC_eq (X : Out) (decls : List (Nat × Ty)) (ren : List (Nat × Nat))
+    (sigMap : List (String × SigPlan)) (plan? : Option SigPlan) (k₀ : Nat) :
+    ∀ (first : Bool) (bs bs' : List HBlock) (rem₀ : List HStmt),
+      (first = true → ∀ b' rest, bs' = b' :: rest → rem₀ = b'.body.drop k₀) →
+      checkBlocksC X (fun x => decls.lookup x) (NatMap.ofList ren) (S11a.renId ren) sigMap plan? k₀ rem₀ first bs bs' =
+        checkBlocks X decls ren sigMap plan? k₀ first bs bs'
+  | _, [], [], _, _ => rfl
+  | _, [], _ :: _, _, _ => rfl
+  | _, _ :: _, [], _, _ => rfl
+  | first, b :: bs, b' :: bs', rem₀, hrem => by
+    unfold checkBlocksC checkBlocks
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
+    have hblk : checkBlockC X (fun x => decls.lookup x) (NatMap.ofList ren) (S11a.renId ren) sigMap plan? b b'
+        (if first then k₀ else 0) (if first then rem₀ else b'.body) =
+        checkBlock X decls ren sigMap plan? b b' (if first then k₀ else 0) := by
+      cases first
+      · exact checkBlockC_eq X decls ren sigMap plan? b b' 0
+      · simp only [↓reduceIte, hrem rfl b' bs' rfl]
+        exact checkBlockC_eq X decls ren sigMap plan? b b' k₀
+    rw [hblk, checkBlocksC_eq X decls ren sigMap plan? k₀ false bs bs' rem₀ (fun h => by cases h)]
+
+/-- Fast `checkFuncE` reusing `f.skel`/`f'.skel`/`domTree` and using `NatMap` tables and tail cursors (`checkFuncEM_eq`). -/
+def checkFuncEM (structs : List (String × List Ty)) (sigMap : List (String × SigPlan))
+    (f f' : HFunc) (ren : List (Nat × Nat)) : Except String Unit := do
+  let sk := f.skel
+  unless hPreWith sk (Steps.domTree sk) do throw "the input is not in strict SSA form"
+  let sk' := f'.skel
+  let T' := Steps.domTree sk'
+  unless hPreWith sk' T' do throw "the output is not in strict SSA form"
+  unless f'.name == f.name do throw "function name"
+  let some e' := f'.blocks.head? | throw "the output has no blocks"
+  let RM := NatMap.ofList ren
+  let renF := renIdM RM
+  let defIds := (Steps.defList sk).map (·.1)
+  let imgs := NatMap.ofList (defIds.map fun k => (renF k, ()))
+  let D' := Steps.defsOf sk'
+  let X : Out := ⟨structs, D', T', makesOf D' T' f', imgs⟩
+  unless Steps.distinct (defIds.map renF) do
+    throw "the renaming is not one-to-one"
+  let DM := NatMap.ofList f.decls
+  let plan? := sigMap.lookup f.name
+  let (k₀, rem₀, n₀) ← match plan? with
+    | some plan =>
+      unless f.params.map (·.2) == plan.inParams && f.rets == plan.inRets &&
+          f'.params.map (·.2) == plan.outParams && f'.rets == plan.outRets do
+        throw "the signature is not the plan's"
+      checkParamsC X RM 0 e'.body f.params f'.params
+    | none =>
+      unless f'.params == f.params && f'.rets == f.rets do throw "the signature differs"
+      unless f.params.all (fun p => (RM.find? p.1).isNone) do throw "a parameter is renamed"
+      pure (0, e'.body, 0)
+  let n ← checkBlocksC X DM.find? RM renF sigMap plan? k₀ rem₀ true f.blocks f'.blocks
+  unless n₀ + n == ren.length && Steps.distinct (ren.map (·.1)) do throw "the renaming has other entries"
+
+private theorem distinctAux_of_nodup : ∀ (seen : NatMap Unit) (l : List Nat),
+    l.Nodup → (∀ x ∈ l, seen.find? x = none) → Steps.distinctAux seen l = true
+  | _, [], _, _ => rfl
+  | seen, x :: xs, hn, hseen => by
+    have ⟨hxn, hxs⟩ := List.nodup_cons.mp hn
+    have hx0 : seen.find? x = none := hseen x (List.mem_cons_self ..)
+    simp only [Steps.distinctAux, hx0, Option.isNone_none, Bool.true_and]
+    refine distinctAux_of_nodup (seen.insert x ()) xs hxs fun y hy => ?_
+    have hne : y ≠ x := fun h => hxn (h ▸ hy)
+    rw [NatMap.find?_insert]
+    simp [hne, hseen y (List.mem_cons_of_mem x hy)]
+
+theorem checkFuncEM_eq (structs : List (String × List Ty)) (sigMap : List (String × SigPlan))
+    (f f' : HFunc) (ren : List (Nat × Nat)) :
+    checkFuncEM structs sigMap f f' ren = checkFuncE structs sigMap f f' ren := by
+  unfold checkFuncEM checkFuncE outOf
+  have hhp : ∀ (g : HFunc), hPreWith g.skel (Steps.domTree g.skel) = hPre g := fun _ => rfl
+  have hD : (NatMap.ofList f.decls).find? = (fun x => f.decls.lookup x) := funext (NatMap.find?_ofList f.decls)
+  have hdist : Steps.distinct (ren.map (·.1)) = decide (ren.map (·.1)).Nodup := by
+    by_cases h : (ren.map (·.1)).Nodup
+    · simp [h, Steps.distinct, distinctAux_of_nodup .empty _ h (fun _ _ => rfl)]
+    · cases hd : Steps.distinct (ren.map (·.1))
+      · simp [h]
+      · exact absurd (Steps.distinct_nodup hd) h
+  dsimp only
+  simp only [hhp, renIdM_ofList, hD, hdist, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  cases h1 : hPre f
+  · rfl
+  · simp only [↓reduceIte]
+    cases h2 : hPre f'
+    · rfl
+    · simp only [↓reduceIte]
+      cases h3 : (f'.name == f.name)
+      · rfl
+      · simp only [↓reduceIte]
+        cases hhd : f'.blocks with
+        | nil => rfl
+        | cons e' bs' =>
+          simp only [List.head?_cons]
+          cases h4 : Steps.distinct (((Steps.defList f.skel).map (·.1)).map (S11a.renId ren))
+          · rfl
+          · simp only [↓reduceIte]
+            cases plan? : sigMap.lookup f.name with
+            | none =>
+              dsimp only
+              cases h5 : (f'.params == f.params && f'.rets == f.rets)
+              · rfl
+              · simp only [↓reduceIte, NatMap.find?_ofList]
+                cases h6 : f.params.all (fun p => (ren.lookup p.1).isNone)
+                · rfl
+                · simp only [↓reduceIte]
+                  rw [checkBlocksC_eq _ _ _ _ _ 0 true f.blocks (e' :: bs') e'.body (fun _ b' _ h => by cases h; rfl)]
+            | some plan =>
+              dsimp only
+              cases h5 : (f.params.map (·.2) == plan.inParams && f.rets == plan.inRets &&
+                  f'.params.map (·.2) == plan.outParams && f'.rets == plan.outRets)
+              · rfl
+              · simp only [↓reduceIte]
+                have hpc := checkParamsC_eq ⟨structs, Steps.defsOf f'.skel, Steps.domTree f'.skel,
+                  makesOf (Steps.defsOf f'.skel) (Steps.domTree f'.skel) f',
+                  NatMap.ofList (((Steps.defList f.skel).map (·.1)).map fun k => (S11a.renId ren k, ()))⟩
+                  ren e'.body f.params f'.params 0
+                simp only [List.drop_zero] at hpc
+                rw [hpc]
+                cases checkParams _ ren e'.body 0 f.params f'.params with
+                | error e => rfl
+                | ok p =>
+                  rcases p with ⟨k₀, n₀⟩
+                  simp only [Except.map]
+                  rw [checkBlocksC_eq _ _ _ _ _ k₀ true f.blocks (e' :: bs') (e'.body.drop k₀)
+                    (fun _ b' _ h => by cases h; rfl)]
+
 /-! ## The renaming -/
 
 /-- The first statement from `k` that is not an `extract_value`. -/
@@ -458,16 +1262,77 @@ def inferBlocks (structs : List (String × List Ty)) (sigMap : List (String × S
       inferBlocks structs sigMap k₀ false bs bs'
   | _, _, _ => []
 
+/-- Tail-cursor `skipExtracts`: drops leading `extract_value` statements in O(1) per step. -/
+private def skipExtractsC : List HStmt → List HStmt
+  | ⟨_, .extractConst ..⟩ :: rest => skipExtractsC rest
+  | rem => rem
+
+/-- Tail-cursor `inferResults` (untrusted). -/
+private def inferResultsC (structs : List (String × List Ty)) :
+    List HStmt → List (Nat × Ty) → List (Nat × Ty) → List (Nat × Nat) → List HStmt × List (Nat × Nat)
+  | rem', [], _, acc => (rem', acc)
+  | rem', (d, T) :: ds, dsts', acc =>
+    if Ty.value T then
+      match dsts' with
+      | (d', _) :: rest => inferResultsC structs rem' ds rest ((d, d') :: acc)
+      | [] => (rem', acc)
+    else match expandTy structs T with
+      | some ls =>
+        match matchRebuildC structs .empty sizeFuel T (0, rem', (dsts'.take ls.length).map (·.1)) with
+        | some (_, rem'', _, root) => inferResultsC structs rem'' ds (dsts'.drop ls.length) ((d, root) :: acc)
+        | none => (rem', acc)
+      | none => (rem', acc)
+
+/-- Tail-cursor `inferBody` (untrusted). -/
+private def inferBodyC (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) :
+    List HStmt → List HStmt → List (Nat × Nat) → List (Nat × Nat)
+  | _, [], acc => acc.reverse
+  | rem', s :: rest, acc =>
+    match s.inst with
+    | .base (.call g _) =>
+      match sigMap.lookup g with
+      | some _ =>
+        match skipExtractsC rem' with
+        | ⟨dsts', .base (.call g' _)⟩ :: rem'' =>
+          if g' == g then
+            let (rem''', acc') := inferResultsC structs rem'' s.dsts dsts' acc
+            inferBodyC structs sigMap rem''' rest acc'
+          else acc.reverse
+        | _ => acc.reverse
+      | none => inferBodyC structs sigMap rem'.tail rest acc
+    | _ => inferBodyC structs sigMap rem'.tail rest acc
+
+/-- Tail-cursor `inferParams` (untrusted). -/
+private def inferParamsC (structs : List (String × List Ty)) :
+    List HStmt → List (Nat × Ty) → List (Nat × Ty) → List (Nat × Nat) → List HStmt × List (Nat × Nat)
+  | rem', [], _, acc => (rem', acc.reverse)
+  | rem', (p, T) :: ps, ps', acc =>
+    if Ty.value T then inferParamsC structs rem' ps (ps'.drop 1) acc
+    else match expandTy structs T with
+      | some ls =>
+        match matchRebuildC structs .empty sizeFuel T (0, rem', (ps'.take ls.length).map (·.1)) with
+        | some (_, rem'', _, root) => inferParamsC structs rem'' ps (ps'.drop ls.length) ((p, root) :: acc)
+        | none => (rem', acc.reverse)
+      | none => (rem', acc.reverse)
+
+/-- Tail-cursor `inferBlocks` (untrusted). -/
+private def inferBlocksC (structs : List (String × List Ty)) (sigMap : List (String × SigPlan))
+    (rem₀ : List HStmt) : Bool → List HBlock → List HBlock → List (Nat × Nat)
+  | first, b :: bs, b' :: bs' =>
+    inferBodyC structs sigMap (if first then rem₀ else b'.body) b.body [] ++
+      inferBlocksC structs sigMap rem₀ false bs bs'
+  | _, _, _ => []
+
 /-- The renaming `checkFuncE` is run with: untrusted, read off the output's windows. -/
 def infer (structs : List (String × List Ty)) (sigMap : List (String × SigPlan)) (f f' : HFunc) :
     List (Nat × Nat) :=
   match f'.blocks.head? with
   | none => []
   | some e' =>
-    let (k₀, r₀) := match sigMap.lookup f.name with
-      | some _ => inferParams structs e'.body 0 f.params f'.params []
-      | none => (0, [])
-    r₀ ++ inferBlocks structs sigMap k₀ true f.blocks f'.blocks
+    let (rem₀, r₀) := match sigMap.lookup f.name with
+      | some _ => inferParamsC structs e'.body f.params f'.params []
+      | none => (e'.body, [])
+    r₀ ++ inferBlocksC structs sigMap rem₀ true f.blocks f'.blocks
 
 /-! ## Functions and sections -/
 
@@ -508,7 +1373,7 @@ def whyPair (structs : List (String × List Ty)) (sigMap : List (String × SigPl
     else none
   else if refsFunc (fun g => (sigMap.lookup g).isSome) f then
     some "a function takes the address of an expanded one"
-  else match checkFuncE structs sigMap f f' (infer structs sigMap f f') with
+  else match checkFuncEM structs sigMap f f' (infer structs sigMap f f') with
     | .error e => some e
     | .ok () => none
 

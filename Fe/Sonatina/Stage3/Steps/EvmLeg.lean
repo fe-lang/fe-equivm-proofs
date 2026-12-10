@@ -1243,17 +1243,6 @@ def hasPow2Mul (f : HFunc) : Bool :=
     | .base (.ovf .umulo a b) => (pow2Imm a).isSome || (pow2Imm b).isSome
     | _ => false
 
-/-- The function `f₂` (the output with its code loads put back) as `EvmLeg` reads it against the input
-    `f`: with the folded flags named.  The new ids are above every id of the output. -/
-def foldFunc (structs : List (String × List Ty)) (f f₂ : HFunc) : HFunc :=
-  if !hasPow2Mul f then f₂
-  else
-    let base := f₂.ids.foldl max 0 + 1
-    let D := f.decls
-    { f₂ with blocks := (f.blocks.zip f₂.blocks).map fun (b, b₂) =>
-        let r := foldBody structs D base [] b.body b₂.body
-        { b₂ with body := r.1, term := foldTerm r.2 b.term b₂.term } }
-
 /-- Why the pair `(f, f')` is rejected with the renaming `m`, if it is, apart from the types it declares
     (`typesWhy`).  `M` is the module of the input: its struct types and the signatures of the
     callees. -/
@@ -1280,10 +1269,832 @@ def whyRest (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String
         some "a replaced id is named in the output"
       else none
 
+/-- Fast `NatMap`-backed renaming lookup (`renIdM_ofList`). -/
+def renIdM (M : Steps.NatMap Nat) (x : Nat) : Nat := (M.find? x).getD x
+
+theorem renIdM_ofList (ps : List (Nat × Nat)) : renIdM (Steps.NatMap.ofList ps) = renId ps := by
+  funext x
+  simp only [renIdM, renId, Steps.NatMap.find?_ofList]
+
+/-- Fast `opTy` reading declarations from a lookup function `df`. -/
+def opTyF (df : Nat → Option Ty) : Operand → Option Ty
+  | .var x => df x
+  | .imm n _ => some (.int n)
+
+theorem opTyF_eq (D : List (Nat × Ty)) : opTyF (fun x => D.lookup x) = opTy D := by
+  funext o; cases o <;> rfl
+
+/-- Fast `valOp` reading declarations from `df`. -/
+def valOpF (df : Nat → Option Ty) (o : Operand) : Bool := immOk o && (opTyF df o).any Ty.value
+
+theorem valOpF_eq (D : List (Nat × Ty)) : valOpF (fun x => D.lookup x) = valOp D := by
+  funext o; simp only [valOpF, valOp, opTyF_eq]
+
+/-- Fast `opBits` reading declarations from `df`. -/
+def opBitsF (df : Nat → Option Ty) (o : Operand) : Option Nat :=
+  if valOpF df o then (opTyF df o).map Ty.bits else none
+
+theorem opBitsF_eq (D : List (Nat × Ty)) : opBitsF (fun x => D.lookup x) = opBits D := by
+  funext o; simp only [opBitsF, opBits, valOpF_eq, opTyF_eq]
+
+/-- Fast `callWhy` reading declarations from `df`. -/
+def callWhyF (structs : List (String × List Ty)) (M : HModule) (df : Nat → Option Ty) (s : HStmt)
+    (g : String) (args : List Operand) : Option String :=
+  match M.funcN g with
+  | none => some "a call to an unknown function"
+  | some callee =>
+    if !(callee.params.all (fun p => Ty.value p.2)) || !(callee.rets.all Ty.value) then
+      some "a call to a function with an aggregate signature"
+    else if args.length == callee.params.length && args.all (valOpF df) &&
+        (args.zip callee.params).all (fun (a, p) => (opTyF df a).any (fun t => compat structs t p.2)) &&
+        s.dsts.length == callee.rets.length &&
+        (s.dsts.zip callee.rets).all (fun (d, r) => compat structs d.2 r) then none
+    else some "a call's arguments or results differ from the callee's signature"
+
+theorem callWhyF_eq (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (s : HStmt)
+    (g : String) (args : List Operand) :
+    callWhyF structs M (fun x => D.lookup x) s g args = callWhy structs M D s g args := by
+  simp only [callWhyF, callWhy, valOpF_eq, opTyF_eq]
+
+/-- Fast `inPlaceWhy` reading declarations from `df`. -/
+def inPlaceWhyF (structs : List (String × List Ty)) (M : HModule) (df : Nat → Option Ty) (s : HStmt) :
+    Option String :=
+  let v := valOpF df
+  let bits := opBitsF df
+  let cv (o : Operand) : Bool := v o && (bits o == some 256 || bits o == some 1)
+  let word (t : Ty) : Bool := Ty.value t && t.bits == 256
+  let one (p : Ty → Bool) : Bool := match s.dsts with | [d] => p d.2 | _ => false
+  let agg (t : Ty) : Bool := !Ty.value t && Ty.hType structs sizeFuel t
+  let stab (t : Ty) : Bool := !Ty.value t && stableTy structs sizeFuel t
+  match s.inst with
+  | .base (.bin op a b) =>
+    if op.generic then some "a generic division (stuck in H)"
+    else if op == .evmSdiv || op == .evmSmod then
+      some "evm_sdiv or evm_smod (the pass copies it to a new id)"
+    else if op == .add || op == .sub || op == .mul || op == .shl || op == .shr || op == .sar ||
+        op == .evmUdiv || op == .evmUmod || op == .evmExp || op == .evmByte ||
+        op == .evmSignExtend then
+      if bits a == some 256 && bits b == some 256 && one word then none
+      else some "a bin on narrow or ill-typed operands (tier 3)"
+    else
+      if (bits a == some 256 || bits a == some 1) && bits b == bits a &&
+          one (fun t => Ty.value t && some t.bits == bits a) then none
+      else some "a bitwise op on narrow or ill-typed operands (tier 3)"
+  | .base (.cmp op a b) =>
+    let signed := op == .slt || op == .sgt || op == .sle || op == .sge
+    if (bits a == some 256 || (!signed && bits a == some 1)) && bits b == bits a &&
+        one (fun t => t == .int 1) then none
+    else some "a comparison on narrow or ill-typed operands (tier 3)"
+  | .base (.isZero a) =>
+    if (bits a == some 256 || bits a == some 1) && one (fun t => t == .int 1) then none
+    else some "is_zero of a narrow or ill-typed operand (tier 3)"
+  | .base (.not a) =>
+    if bits a == some 256 && one word then none else some "not of a narrow or ill-typed operand (tier 3)"
+  | .base (.neg _) => some "neg (the pass rewrites it to sub)"
+  | .base (.clz a) =>
+    if bits a == some 256 && one word then none
+    else some "a clz of a narrow or ill-typed operand (tier 3)"
+  | .base (.ctz _) => some "a ctz outside the tier (an operand that is not narrow or 256 bits, or an i1)"
+  | .base (.ovf _ _ _) => some "an overflow operation outside uaddo and usubo at 256 bits"
+  | .base (.sat ..) => some "a saturating operation"
+  | .base (.select ..) => some "select (lowered to xor/and/xor, which drops a pointer's origin)"
+  | .base (.evm op args) =>
+    if op == .codeLoad then some "an evm_code_load that is not one i256 result of a word operand"
+    else match op.arity with
+      | none => some "an EVM operation H does not define"
+      | some (n, r) =>
+        if args.length == n && args.all cv && s.dsts.length == r && s.dsts.all (fun d => word d.2) then
+          none
+        else if op == .mstore8 && s.dsts.isEmpty &&
+            (match args with
+              | [a, x] => cv a && v x && (match bits x with | some k => narrow k | none => false)
+              | _ => false) then none
+        else some "an evm operation with the wrong operands or results"
+  | .base (.mload a ty) =>
+    if !(bits a == some 256) then some "an mload address that is not a word"
+    else if Ty.value ty then
+      if ty.bits == 256 && one (fun t => compat structs t ty) then none
+      else if ty.bits == 1 then some "an i1 typed load of a result of another type"
+      else some "a narrow typed load of a result of another type"
+    else if stab ty then (if one (· == ty) then none else some "an aggregate mload of another type")
+    else if agg ty then some "an aggregate load with narrow or i1 members"
+    else some "an mload at a type outside the tier"
+  | .base (.mstore a x ty) =>
+    if !(bits a == some 256) || !s.dsts.isEmpty then some "an mstore address that is not a word"
+    else if Ty.value ty then
+      if (ty.bits == 256 || narrowTy ty) && bits x == some ty.bits then none
+      else some "an mstore at an i1 or of a value of another width (tier C)"
+    else if agg ty then
+      match x with
+      | .var y => if df y == some ty then none else some "an aggregate mstore of another type"
+      | .imm .. => some "an aggregate mstore of an immediate"
+    else some "an mstore at a type outside the tier"
+  | .base (.memzero d l) =>
+    if cv d && cv l && s.dsts.isEmpty then none else some "a memzero with ill-typed operands"
+  | .base (.malloc a) =>
+    if cv a && one word then none else some "an evm_malloc with an ill-typed operand"
+  | .base (.alloca ty) =>
+    if coreTy structs ty && (sizeOf structs sizeFuel ty).isSome && one word then none
+    else some "an alloca of a type outside the tier"
+  | .base (.symAddr _) | .base (.symSize _) =>
+    if one word then none else some "a symbol operation with a result that is not a word"
+  | .base (.funcPtr _) => some "get_function_ptr"
+  | .base (.blackBox _) => some "black_box"
+  | .base (.insertValue ..) => some "insert_value"
+  | .base (.extractValue ..) => some "extract_value with a value index"
+  | .base (.keccakWords ws) =>
+    if ws.all cv && one word then none else some "a keccak of ill-typed operands"
+  | .base (.cast op x ty) =>
+    match op with
+    | .ptrToInt =>
+      if bits x == some 256 && ty == .int 256 && s.dsts.map (·.2) == [ty] then none
+      else some "a ptr_to_int outside the tier"
+    | .intToPtr =>
+      if bits x == some 256 && (match ty with | .ptr _ => coreTy structs ty | _ => false) &&
+          s.dsts.map (·.2) == [ty] then none
+      else some "an int_to_ptr outside the tier"
+    | .bitcast =>
+      if (bits x == some 256 || bits x == some 1) && Ty.value ty &&
+          (ty.bits == 256 || ty.bits == 1) && coreTy structs ty && s.dsts.map (·.2) == [ty] then
+        if (opTyF df x).any (fun xt => legalTy xt != legalTy ty) then none
+        else some "a bitcast the pass drops"
+      else some "a bitcast outside the tier"
+    | .sext => some "sext"
+    | .zext | .trunc => some "a zext or trunc outside the tier"
+  | .base (.call g args) => callWhyF structs M df s g args
+  | .gep baseTy base idxs =>
+    if (match baseTy with | .ptr _ => true | _ => false) && opTyF df base == some baseTy &&
+        coreTy structs baseTy && gepPathOk structs baseTy idxs && v base && idxs.all v &&
+        one word then none
+    else some "a gep outside the tier"
+  | .mloadBytes a l =>
+    if cv a && cv l && one word then none else some "an evm_mload_bytes with ill-typed operands"
+  | .truncNuw a ty =>
+    if ty == .int 1 && bits a == some 256 && one (· == .int 1) then none
+    else some "a trunc_nuw outside the tier"
+  | .aggMake .. => some "an agg.make is a window"
+  | .extractConst .. => some "an extract_value is a window"
+  | .enumMake .. | .enumTag .. | .enumIsVariant .. | .enumAssertVariant .. | .enumExtract ..
+  | .enumGetTag .. | .enumAssertVariantRef .. | .enumProj .. => some "an enum instruction (before obj_lower)"
+  | .divOvf .. => some "an overflow-reporting division (evm_udivo, evm_sdivo)"
+  | .bswap _ => some "bswap (the pass lowers it to a network of shifts and masks)"
+  | .objAlloc .. | .objProj .. | .objIndex .. | .objLoad .. | .objStore .. | .objStoreV ..
+  | .objMaterializeStack .. => some "an obj instruction (after the pass)"
+  | .constRef .. | .constProj .. | .constIndex .. | .constLoad .. =>
+    some "a const instruction (after the pass)"
+
+theorem inPlaceWhyF_eq (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (s : HStmt) :
+    inPlaceWhyF structs M (fun x => D.lookup x) s = inPlaceWhy structs M D s := by
+  unfold inPlaceWhyF inPlaceWhy
+  simp only [valOpF_eq, opBitsF_eq, opTyF_eq, callWhyF_eq]
+
+/-- Fast `ovfOk` reading declarations from `df`. -/
+def ovfOkF (df : Nat → Option Ty) (d : Nat) (a b : Operand) : Bool :=
+  opBitsF df a == some 256 && opBitsF df b == some 256 && decide (a ≠ .var d ∧ b ≠ .var d)
+
+/-- Fast `classifyOvf` reading declarations from `df`. -/
+def classifyOvfF (df : Nat → Option Ty) (d f : Nat) (op : OvfOp) (a b : Operand) : Except String RK :=
+  if ovfOkF df d a b then
+    match op with
+    | .uaddo => .ok (.ovf true d f a b)
+    | .usubo => .ok (.ovf false d f a b)
+    | .umulo => .ok (mulRK d f a b)
+    | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
+  else .error "an overflow operation of operands that are not words, or reading its result"
+
+/-- Fast `sameOk` reading declarations from `df`. -/
+def sameOkF (df : Nat → Option Ty) (τ : Ty) : HInst → Bool
+  | .base (.bin op a b) =>
+    (match op with | .and | .or | .xor | .shr | .evmUdiv | .evmUmod => true | _ => false) &&
+      match opBitsF df a with
+      | some k => narrow k && opBitsF df b == some k && decide (τ = .int k)
+      | none => false
+  | .base (.cmp cop a b) =>
+    (match cop with | .lt | .gt | .le | .ge | .eq | .ne => true | _ => false) &&
+      match opBitsF df a with
+      | some k => narrow k && opBitsF df b == some k && decide (τ = .int 1)
+      | none => false
+  | .base (.isZero a) =>
+    match opBitsF df a with
+    | some k => narrow k && decide (τ = .int 1)
+    | none => false
+  | .base (.mload a (.int k)) => opBitsF df a == some 256 && narrow k && decide (τ = .int k)
+  | _ => false
+
+/-- Fast `notOk` reading declarations from `df`. -/
+def notOkF (df : Nat → Option Ty) (τ : Ty) (a : Operand) : Option Nat :=
+  match opBitsF df a with
+  | some k => if narrow k && decide (τ = .int k) then some k else none
+  | none => none
+
+/-- Fast `classifyMk` reading declarations from `df`. -/
+def classifyMkF (structs : List (String × List Ty)) (df : Nat → Option Ty) (d : Nat) (dty ty : Ty)
+    (args : List AggArg) : Except String RK :=
+  match ty.fieldTys structs with
+  | none => .error "an agg.make of a type with no fields"
+  | some fs =>
+    if decide (dty = ty) && !Ty.value ty && Ty.hType structs sizeFuel ty && args.length == fs.length &&
+        (args.zip fs).all (fun (a, F) => match a with
+          | .op o => if Ty.value F then valOpF df o && opBitsF df o == some F.bits else
+              (match o with | .var y => decide (df y = some F) | .imm .. => false)
+          | .zero zT => decide (zT = F) && !Ty.value zT) then .ok (.mkAgg d ty args fs)
+    else .error "an agg.make outside the tier"
+
+/-- Fast `classifyExt` reading declarations from `df`. -/
+def classifyExtF (structs : List (String × List Ty)) (df : Nat → Option Ty) (d : Nat) (F : Ty)
+    (a k : Nat) : Except String RK :=
+  match df a with
+  | none => .error "an extract_value of an undeclared value"
+  | some A =>
+    match A.fieldTys structs with
+    | none => .error "an extract_value of a scalar"
+    | some fs =>
+      if Ty.value A || !Ty.hType structs sizeFuel A then .error "an extract_value outside the tier"
+      else match fs[k]? with
+        | none => .error "an extract_value past the fields"
+        | some F' =>
+          if !compat structs F F' then .error "an extract_value result of another type"
+          else if decide (F' = .int 1) then .ok (.extB d (.var a) k) else .ok (.ext d F (.var a) k)
+
+/-- Fast `classifyNot` reading declarations from `df`. -/
+def classifyNotF (df : Nat → Option Ty) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match notOkF df τ a with
+  | some n => .notN d n a
+  | none => .inPlace
+
+/-- Fast `classifySame` reading declarations from `df`. -/
+def classifySameF (df : Nat → Option Ty) (d : Nat) (τ : Ty) (i : HInst) : RK :=
+  if sameOkF df τ i then .same d τ i else .inPlace
+
+/-- Fast `arithOk` reading declarations from `df`. -/
+def arithOkF (df : Nat → Option Ty) (τ : Ty) (op : BinOp) (a b : Operand) : Option Nat :=
+  if (match op with | .add | .sub | .mul | .shl | .sar => true | _ => false) then
+    match opBitsF df a with
+    | some k => if narrow k && opBitsF df b == some k && decide (τ = .int k) then some k else none
+    | none => none
+  else none
+
+/-- Fast `classifyBin` reading declarations from `df`. -/
+def classifyBinF (df : Nat → Option Ty) (d : Nat) (τ : Ty) (op : BinOp) (a b : Operand) : RK :=
+  match arithOkF df τ op a b with
+  | some k => .arithN d k op a b
+  | none => classifySameF df d τ (.base (.bin op a b))
+
+/-- Fast `classifyOvfN` reading declarations from `df`. -/
+def classifyOvfNF (df : Nat → Option Ty) (d f k : Nat) (op : OvfOp) (a b : Operand) :
+    Except String RK :=
+  if narrow k && opBitsF df a == some k && opBitsF df b == some k && decide (a ≠ .var d ∧ b ≠ .var d) then
+    match op with
+    | .uaddo | .usubo | .umulo => .ok (.ovfN op d f k a b)
+    | .saddo | .ssubo | .smulo => .error "an overflow operation outside uaddo, usubo and umulo"
+  else .error "an overflow operation of operands that are not words, or reading its result"
+
+/-- Fast `classifyDiv` reading declarations from `df`. -/
+def classifyDivF (df : Nat → Option Ty) (ds : List (Nat × Ty)) (op : DivOvfOp) (a b : Operand) :
+    Except String RK :=
+  match op, ds with
+  | .udivo, [(d, .int k), (f, .int 1)] =>
+    if (k == 256 || narrow k) && opBitsF df a == some k && opBitsF df b == some k &&
+        decide (a ≠ .var d ∧ b ≠ .var d) then .ok (.udivo d f k a b)
+    else .error "an evm_udivo of operands that are not words, or reading its result"
+  | _, _ => .error "evm_sdivo, or an evm_udivo outside the tier"
+
+/-- Fast `classifySovf` reading declarations from `df`. -/
+def classifySovfF (df : Nat → Option Ty) (d f k : Nat) (add : Bool) (a b : Operand) : Except String RK :=
+  if opBitsF df a == some k && opBitsF df b == some k then
+    if k == 256 then
+      if decide (a ≠ .var d ∧ b ≠ .var d) then .ok (.sovf add d f a b)
+      else .error "a signed overflow operation reading its result"
+    else if narrow k then .ok (.sovfN add d f k a b)
+    else .error "a signed overflow operation outside the tier"
+  else .error "an overflow operation of operands that are not words, or reading its result"
+
+/-- Fast `classifyDivS` reading declarations from `df`. -/
+def classifyDivSF (df : Nat → Option Ty) (ds : List (Nat × Ty)) (a b : Operand) : Except String RK :=
+  match ds with
+  | [(d, .int k), (f, .int 1)] =>
+    if narrow k && opBitsF df a == some k && opBitsF df b == some k && decide (a ≠ .var d ∧ b ≠ .var d) then
+      .ok (.sdivoN d f k a b)
+    else .error "an evm_sdivo of operands that are not narrow words, or reading its result"
+  | _ => .error "an evm_sdivo outside the tier"
+
+/-- Fast `scmpOk` reading declarations from `df`. -/
+def scmpOkF (df : Nat → Option Ty) (τ : Ty) (op : CmpOp) (a b : Operand) : Option Nat :=
+  if (match op with | .slt | .sgt | .sle | .sge => true | _ => false) then
+    match opBitsF df a with
+    | some k => if narrow k && opBitsF df b == some k && decide (τ = .int 1) then some k else none
+    | none => none
+  else none
+
+/-- Fast `classifyScmp` reading declarations from `df`. -/
+def classifyScmpF (df : Nat → Option Ty) (d : Nat) (τ : Ty) (op : CmpOp) (a b : Operand) : RK :=
+  match scmpOkF df τ op a b with
+  | some k => .scmpN d k op a b
+  | none => classifySameF df d τ (.base (.cmp op a b))
+
+/-- Fast `classifyCtz` reading declarations from `df`. -/
+def classifyCtzF (df : Nat → Option Ty) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match opBitsF df a with
+  | some k =>
+    if (narrow k || k == 256) && decide (τ = .int k) && decide (a ≠ .var d) then .ctzW d k a else .inPlace
+  | none => .inPlace
+
+/-- Fast `classifyBswap` reading declarations from `df`. -/
+def classifyBswapF (df : Nat → Option Ty) (d : Nat) (τ : Ty) (a : Operand) : RK :=
+  match opBitsF df a with
+  | some k =>
+    if (k == 16 || k == 32 || k == 64 || k == 128) && decide (τ = .int k) && decide (a ≠ .var d)
+    then .bswapN d k a else .inPlace
+  | none => .inPlace
+
+/-- Fast `classifyStoreB` reading declarations from `df`. -/
+def classifyStoreBF (df : Nat → Option Ty) (a x : Operand) : RK :=
+  if opBitsF df a == some 256 && opBitsF df x == some 1 then .storeB a x else .inPlace
+
+/-- Fast `classifyTN` reading declarations from `df`. -/
+def classifyTNF (df : Nat → Option Ty) (d : Nat) (τ : Ty) (x : Operand) (ty : Ty) : RK :=
+  match τ, ty with
+  | .int n, .int n' =>
+    if n == n' && narrow n && opBitsF df x == some 256 then .truncNuw d n x else .inPlace
+  | _, _ => .inPlace
+
+/-- Fast `classifyLoad` reading declarations from `df`. -/
+def classifyLoadF (structs : List (String × List Ty)) (df : Nat → Option Ty) (d : Nat) (τ : Ty)
+    (a : Operand) (ty : Ty) : RK :=
+  if sameOkF df τ (.base (.mload a ty)) then .same d τ (.base (.mload a ty))
+  else if decide (ty = .int 1) && decide (τ = .int 1) && opBitsF df a == some 256 then .loadB d a
+  else if !Ty.value ty && decide (τ = ty) && opBitsF df a == some 256 &&
+      Ty.hType structs sizeFuel ty && !stableTy structs sizeFuel ty then .loadAgg d ty a
+  else .inPlace
+
+/-- Fast `classify` reading declarations from `df`. -/
+def classifyF (structs : List (String × List Ty)) (df : Nat → Option Ty) (s : HStmt) :
+    Except String RK :=
+  match s.dsts, s.inst with
+  | [(d, .int m)], .base (.cast .zext x (.int m')) =>
+    match opBitsF df x with
+    | some k =>
+      if m == m' && (k == 1 || narrow k) && k < m && (narrow m || m == 256) then .ok (.zext d k x)
+      else .error "a zext outside the tier"
+    | none => .error "a zext of an ill-typed operand"
+  | [(d, .int n)], .base (.cast .trunc x (.int n')) =>
+    match opBitsF df x with
+    | some k =>
+      if n == n' && narrow n && (narrow k || k == 256) && n < k then .ok (.trunc d n k x)
+      else .error "a trunc outside the tier"
+    | none => .error "a trunc of an ill-typed operand"
+  | [(d, .int k), (f, .int 1)], .base (.ovf .saddo a b) => classifySovfF df d f k true a b
+  | [(d, .int k), (f, .int 1)], .base (.ovf .ssubo a b) => classifySovfF df d f k false a b
+  | [(d, .int 256), (f, .int 1)], .base (.ovf op a b) => classifyOvfF df d f op a b
+  | [(d, .int k), (f, .int 1)], .base (.ovf op a b) => classifyOvfNF df d f k op a b
+  | _, .base (.cast .zext ..) => .error "a zext outside the tier"
+  | _, .base (.cast .trunc ..) => .error "a trunc outside the tier"
+  | _, .base (.ovf ..) => .error "an overflow operation outside uaddo, usubo and umulo at 256 bits"
+  | ds, .divOvf .sdivo a b => classifyDivSF df ds a b
+  | ds, .divOvf op a b => classifyDivF df ds op a b
+  | [(d, dty)], .aggMake ty args => classifyMkF structs df d dty ty args
+  | _, .aggMake .. => .error "an agg.make outside the tier"
+  | [(d, F)], .extractConst (.var a) k => classifyExtF structs df d F a k
+  | _, .extractConst .. => .error "an extract_value outside the tier"
+  | [(d, .int m)], .base (.cast .sext x (.int m')) =>
+    match opBitsF df x with
+    | some k =>
+      if m == m' && narrow k && (narrow m || m == 256) && k < m then .ok (.sext d k m x)
+      else .error "a sext outside the tier"
+    | none => .error "a sext of an ill-typed operand"
+  | _, .base (.cast .sext ..) => .error "a sext outside the tier"
+  | [(d, τ)], .base (.not a) => .ok (classifyNotF df d τ a)
+  | [(d, τ)], .base (.cmp op a b) => .ok (classifyScmpF df d τ op a b)
+  | [(d, τ)], .base (.bin op a b) => .ok (classifyBinF df d τ op a b)
+  | [(d, τ)], .base (.mload a ty) => .ok (classifyLoadF structs df d τ a ty)
+  | [(d, τ)], .truncNuw x ty => .ok (classifyTNF df d τ x ty)
+  | [], .base (.mstore a x (.int 1)) => .ok (classifyStoreBF df a x)
+  | [(d, τ)], .bswap a => .ok (classifyBswapF df d τ a)
+  | [(d, τ)], .base (.ctz a) => .ok (classifyCtzF df d τ a)
+  | [(d, .int 256)], .base (.evm .codeLoad [off]) =>
+    if opBitsF df off == some 256 then .ok (.codeLoad d off)
+    else .error "an evm_code_load of an operand that is not a word"
+  | [(d, τ)], i => .ok (classifySameF df d τ i)
+  | _, _ => .ok .inPlace
+
+theorem sameOkF_eq (D : List (Nat × Ty)) (τ : Ty) (i : HInst) : sameOkF (fun x => D.lookup x) τ i = sameOk D τ i := by
+  cases i with
+  | base bi => cases bi <;> simp only [sameOkF, sameOk, opBitsF_eq]
+  | _ => rfl
+
+theorem classifyF_eq (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) :
+    classifyF structs (fun x => D.lookup x) s = classify structs D s := by
+  rcases s with ⟨ds, inst⟩
+  unfold classifyF classify
+  simp only [classifySovfF, classifySovf, classifyOvfF, classifyOvf, ovfOkF, ovfOk,
+    classifyOvfNF, classifyOvfN, classifyDivSF, classifyDivS, classifyDivF, classifyDiv,
+    classifyMkF, classifyMk, classifyExtF, classifyExt, classifyNotF, classifyNot, notOkF, notOk,
+    classifyScmpF, classifyScmp, scmpOkF, scmpOk, classifySameF, classifySame, sameOkF_eq,
+    classifyBinF, classifyBin, arithOkF, arithOk, classifyLoadF, classifyLoad, classifyTNF, classifyTN,
+    classifyStoreBF, classifyStoreB, classifyBswapF, classifyBswap, classifyCtzF, classifyCtz,
+    opBitsF_eq, valOpF_eq]
+  rfl
+
+/-- Fast `fitsLocally` reading block bounds from a lookup function `bf`. -/
+def fitsLocallyF (bf : Nat → Option Nat) : Operand → Nat → Bool
+  | .imm _ c, t => decide (c < 2 ^ t)
+  | .var x, t => (bf x).any (· ≤ t)
+
+theorem fitsLocallyF_eq {bf : Nat → Option Nat} {bnd : List (Nat × Nat)}
+    (h : ∀ x, bf x = bnd.lookup x) (o : Operand) (t : Nat) :
+    fitsLocallyF bf o t = fitsLocally bnd o t := by
+  cases o with
+  | imm _ _ => rfl
+  | var x => simp only [fitsLocallyF, fitsLocally, h]
+
+/-- Fast `RK.fold` reading block bounds from `bf`. -/
+def RK.foldF (bf : Nat → Option Nat) : RK → RK
+  | .mulp d f x k => if fitsLocallyF bf x (256 - k) then .mulpZ d f x k else .mulp d f x k
+  | r => r
+
+theorem RK.foldF_eq {bf : Nat → Option Nat} {bnd : List (Nat × Nat)}
+    (h : ∀ x, bf x = bnd.lookup x) (r : RK) :
+    r.foldF bf = r.fold bnd := by
+  cases r <;> simp only [RK.foldF, RK.fold, fitsLocallyF_eq h]
+
+/-- Fast `expectWins` reading block bounds from `bf`. -/
+def expectWinsF (bf : Nat → Option Nat) (ρ : Nat → Nat) : RK → List Nat → List (List HStmt)
+  | .trunc _ n k x, [d'] =>
+    if k == 256 then
+      ⟨[(d', .int 256)], .base (.bin .and (wop ρ x) (.imm 256 (2 ^ n - 1)))⟩ ::
+        (if fitsLocallyF bf x n then [⟨[(d', .int 256)], .base (.bin .or (wop ρ x) (.imm 256 0))⟩] else [])
+        |>.map fun w => [w]
+    else []
+  | k, ids => expectWins [] ρ k ids
+
+theorem expectWinsF_eq {bf : Nat → Option Nat} {bnd : List (Nat × Nat)}
+    (h : ∀ x, bf x = bnd.lookup x) (ρ : Nat → Nat) (k : RK) (ids : List Nat) :
+    expectWinsF bf ρ k ids = expectWins bnd ρ k ids := by
+  unfold expectWinsF
+  split
+  · simp only [expectWins, fitsLocallyF_eq h]
+  · next hne =>
+    unfold expectWins
+    split <;> first | rfl | exact (hne _ _ _ _ _ rfl rfl).elim
+
+/-- Fast `newBound` reading declarations from `df`. -/
+def newBoundF (df : Nat → Option Ty) (s : HStmt) : Option (Nat × Nat) :=
+  match s.dsts, s.inst with
+  | [(v, .int 256)], .base (.bin .shr (.imm _ c) y) =>
+    if c ≤ 256 && opBitsF df y == some 256 then some (v, 256 - c) else none
+  | [(v, .int 256)], .base (.bin .and a b) =>
+    match maskOf a <|> maskOf b with
+    | some k => if k < 256 && opBitsF df a == some 256 && opBitsF df b == some 256 then some (v, k) else none
+    | none => none
+  | [(v, .int 256)], .base (.cast .bitcast x (.int 256)) =>
+    if opBitsF df x == some 1 then some (v, 1) else none
+  | [(v, .int 256)], .base (.cast .zext x (.int 256)) =>
+    match opBitsF df x with
+    | some k => if k == 1 || narrow k then some (v, k) else none
+    | none => none
+  | _, _ => none
+
+theorem newBoundF_eq (D : List (Nat × Ty)) (s : HStmt) : newBoundF (fun x => D.lookup x) s = newBound D s := by
+  simp only [newBoundF, newBound, opBitsF_eq]
+
+/-- Lookup of a `NatMap (Option Nat)` block-bounds table (`some none` represents deletion). -/
+def bndFind (m : Steps.NatMap (Option Nat)) (x : Nat) : Option Nat :=
+  match m.find? x with
+  | some v => v
+  | none => none
+
+/-- O(log B) `updBounds` updating a `NatMap (Option Nat)` table. -/
+def updBoundsM (df : Nat → Option Ty) (bnd : Steps.NatMap (Option Nat)) (s : HStmt) :
+    Steps.NatMap (Option Nat) :=
+  let bnd₁ := s.dsts.foldl (fun m d => m.insert d.1 none) bnd
+  match newBoundF df s with
+  | some (v, k) => bnd₁.insert v (some k)
+  | none => bnd₁
+
+private theorem foldl_insert_none (ds : List (Nat × Ty)) (m : Steps.NatMap (Option Nat)) (x : Nat) :
+    bndFind (ds.foldl (fun m d => m.insert d.1 none) m) x =
+      if ds.any (·.1 == x) then none else bndFind m x := by
+  induction ds generalizing m with
+  | nil => simp [bndFind]
+  | cons d ds ih =>
+    simp only [List.foldl_cons, List.any_cons]
+    rw [ih]
+    by_cases hds : ds.any (·.1 == x) = true
+    · simp [hds]
+    · have hds' : ds.any (·.1 == x) = false := by cases h : ds.any (·.1 == x) <;> simp_all
+      simp only [hds', Bool.or_false, bndFind, Steps.NatMap.find?_insert]
+      by_cases hdx : d.1 = x
+      · subst hdx; simp
+      · have h1 : (d.1 == x) = false := beq_false_of_ne hdx
+        simp [h1, Ne.symm hdx]
+
+private theorem lookup_filter_not_any (bnd : List (Nat × Nat)) (ds : List (Nat × Ty)) (x : Nat) :
+    (bnd.filter fun p => !(ds.any (·.1 == p.1))).lookup x =
+      if ds.any (·.1 == x) then none else bnd.lookup x := by
+  induction bnd with
+  | nil => simp [List.lookup]
+  | cons p ps ih =>
+    simp only [List.filter_cons]
+    by_cases hp : ds.any (·.1 == p.1) = true
+    · simp only [hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte, ih]
+      by_cases hxp : x = p.1
+      · subst hxp; simp [hp]
+      · simp [List.lookup, beq_false_of_ne hxp]
+    · have hp' : ds.any (·.1 == p.1) = false := by cases h : ds.any (·.1 == p.1) <;> simp_all
+      simp only [hp', Bool.not_false, ↓reduceIte, List.lookup]
+      by_cases hxp : x = p.1
+      · subst hxp; simp [hp']
+      · simp [beq_false_of_ne hxp, ih]
+
+theorem updBoundsM_eq {D : List (Nat × Ty)} {bndM : Steps.NatMap (Option Nat)} {bnd : List (Nat × Nat)}
+    (h : ∀ x, bndFind bndM x = bnd.lookup x) (s : HStmt) (x : Nat) :
+    bndFind (updBoundsM (fun y => D.lookup y) bndM s) x = (updBounds D bnd s).lookup x := by
+  unfold updBoundsM updBounds
+  rw [newBoundF_eq]
+  cases hn : newBound D s with
+  | none =>
+    simp only [Option.toList_none, List.nil_append]
+    rw [foldl_insert_none, lookup_filter_not_any, h]
+  | some p =>
+    rcases p with ⟨v, k⟩
+    simp only [Option.toList_some, List.cons_append, List.nil_append, List.lookup]
+    by_cases hxv : x = v
+    · subst hxv; simp [bndFind, Steps.NatMap.find?_insert]
+    · have h1 : (x == v) = false := beq_false_of_ne hxv
+      simp only [h1, Bool.false_eq_true, ↓reduceIte]
+      have hbi : bndFind ((s.dsts.foldl (fun m d => m.insert d.1 none) bndM).insert v (some k)) x =
+          bndFind (s.dsts.foldl (fun m d => m.insert d.1 none) bndM) x := by
+        simp [bndFind, Steps.NatMap.find?_insert, hxv]
+      rw [hbi, foldl_insert_none, lookup_filter_not_any, h]
+
+/-- Fast `plainOp` reading declarations from `df`. -/
+def plainOpF (structs : List (String × List Ty)) (df : Nat → Option Ty) : Operand → Bool
+  | .var x => (df x).any (plainTyB structs)
+  | .imm n _ => !narrow n
+
+theorem plainOpF_eq (structs : List (String × List Ty)) (D : List (Nat × Ty)) :
+    plainOpF structs (fun x => D.lookup x) = plainOp structs D := by
+  funext o; cases o <;> rfl
+
+/-- Fast `plainGen` reading declarations from `df`. -/
+def plainGenF (structs : List (String × List Ty)) (df : Nat → Option Ty) (s : HStmt) : Bool :=
+  (tblFree s.inst || stabLoad structs s.inst) && s.inst.ops.all (plainOpF structs df) &&
+    s.dsts.all (fun d => plainTyB structs d.2) &&
+    match s.inst with
+    | .base (.mload _ ty) | .base (.mstore _ _ ty) | .base (.cast _ _ ty) => !narrowTy ty
+    | _ => true
+
+/-- Fast `narrowStore` reading declarations from `df`. -/
+def narrowStoreF (structs : List (String × List Ty)) (df : Nat → Option Ty) (s : HStmt) : Bool :=
+  match s.inst with
+  | .base (.mstore a x ty) =>
+    narrowTy ty && plainOpF structs df a && valOpF df x && opBitsF df x == some ty.bits && s.dsts.isEmpty
+  | .base (.evm .mstore8 [a, x]) =>
+    plainOpF structs df a && valOpF df x && (match opBitsF df x with | some k => narrow k | none => false) &&
+      s.dsts.isEmpty
+  | _ => false
+
+/-- Fast `plainShape` reading declarations from `df`. -/
+def plainShapeF (structs : List (String × List Ty)) (df : Nat → Option Ty) (s : HStmt) : Bool :=
+  match s.inst with
+  | .base (.call ..) => true
+  | .gep _ b idxs => plainOpF structs df b && idxs.all (valOpF df) && s.dsts.all fun d => plainTyB structs d.2
+  | .base (.mstore a (.var y) ty) =>
+    if Ty.value ty then plainGenF structs df s || narrowStoreF structs df s
+    else plainOpF structs df a && decide (df y = some ty) && Ty.hType structs sizeFuel ty && s.dsts.isEmpty
+  | _ => plainGenF structs df s || narrowStoreF structs df s
+
+theorem plainShapeF_eq (structs : List (String × List Ty)) (D : List (Nat × Ty)) (s : HStmt) :
+    plainShapeF structs (fun x => D.lookup x) s = plainShape structs D s := by
+  simp only [plainShapeF, plainShape, plainGenF, plainGen, narrowStoreF, narrowStore,
+    plainOpF_eq, valOpF_eq, opBitsF_eq]
+
+/-- Fast `bodyOk` using lookup function `df` and `NatMap`-backed block bounds `bndM`. -/
+def bodyOkF (structs : List (String × List Ty)) (M : HModule) (df : Nat → Option Ty)
+    (ρ : Nat → Nat) : Steps.NatMap (Option Nat) → List HStmt → List HStmt → Except String Found
+  | _, [], [] => .ok ⟨[], []⟩
+  | _, [], _ :: _ => .error "statements differ"
+  | bndM, s :: rest, body' =>
+    match classifyF structs df s with
+    | .error e => .error e
+    | .ok k₀ =>
+    match RK.foldF (bndFind bndM) k₀ with
+    | .inPlace =>
+      match body' with
+      | [] => .error "statements differ"
+      | s' :: rest' =>
+        match inPlaceWhyF structs M df s with
+        | some e => .error e
+        | none =>
+          if !plainShapeF structs df s then .error "an operand or a result of a narrow type"
+          else if s' ≠ legalStmt ρ s then .error "a statement differs"
+          else bodyOkF structs M df ρ (updBoundsM df bndM s) rest rest'
+    | k =>
+      let win := body'.take k.winLen
+      match winIds win with
+      | none => .error "a window defines something other than one value a statement"
+      | some ids =>
+        if win.length ≠ k.winLen || !((expectWinsF (bndFind bndM) ρ k ids).any fun e => decide (win = e)) then
+          .error "a rewritten statement's window differs"
+        else
+          match bodyOkF structs M df ρ (updBoundsM df bndM s) rest (body'.drop k.winLen) with
+          | .error e => .error e
+          | .ok r => .ok ⟨k.renPairs ids ++ r.ren, k.tmpIds ids ++ r.tmp⟩
+
+theorem bodyOkF_eq (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (ρ : Nat → Nat) :
+    ∀ (bndM : Steps.NatMap (Option Nat)) (bnd : List (Nat × Nat))
+      (_ : ∀ x, bndFind bndM x = bnd.lookup x) (body body' : List HStmt),
+      bodyOkF structs M (fun x => D.lookup x) ρ bndM body body' = bodyOk structs M D ρ bnd body body'
+  | _, _, _, [], [] => rfl
+  | _, _, _, [], _ :: _ => rfl
+  | bndM, bnd, hb, s :: rest, body' => by
+    unfold bodyOkF bodyOk
+    rw [classifyF_eq]
+    cases classify structs D s with
+    | error e => rfl
+    | ok k₀ =>
+      dsimp only
+      rw [RK.foldF_eq hb]
+      cases hk : k₀.fold bnd with
+      | inPlace =>
+        cases body' with
+        | nil => rfl
+        | cons s' rest' =>
+          simp only [inPlaceWhyF_eq, plainShapeF_eq]
+          cases inPlaceWhy structs M D s with
+          | some e => rfl
+          | none =>
+            by_cases hps : plainShape structs D s = true
+            · simp only [hps, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+              by_cases hs' : s' ≠ legalStmt ρ s
+              · simp [hs']
+              · simp only [hs', ↓reduceIte]
+                exact bodyOkF_eq structs M D ρ (updBoundsM (fun x => D.lookup x) bndM s) (updBounds D bnd s)
+                  (updBoundsM_eq hb s) rest rest'
+            · simp [hps]
+      | _ =>
+        simp only [expectWinsF_eq hb]
+        cases winIds (body'.take _) with
+        | none => rfl
+        | some ids =>
+          split
+          · rfl
+          · rw [bodyOkF_eq structs M D ρ (updBoundsM (fun x => D.lookup x) bndM s) (updBounds D bnd s)
+              (updBoundsM_eq hb s) rest (body'.drop _)]
+
+/-- Fast `phisWhy` reading declarations from `df`. -/
+def phisWhyF (structs : List (String × List Ty)) (df : Nat → Option Ty) (ρ : Nat → Nat) :
+    List Phi → List Phi → Option String
+  | [], [] => none
+  | φ :: ps, φ' :: ps' =>
+    if φ' ≠ { mapPhi (wop ρ) φ with ty := legalTy φ.ty } then some "phis differ"
+    else if !(φ.incoming.all fun q =>
+        immOk q.1 && (opTyF df q.1).any (fun t => compat structs t φ.ty)) then
+      some "a phi operand of another type than the phi"
+    else phisWhyF structs df ρ ps ps'
+  | _, _ => some "phis differ"
+
+theorem phisWhyF_eq (structs : List (String × List Ty)) (D : List (Nat × Ty)) (ρ : Nat → Nat) :
+    ∀ ps ps', phisWhyF structs (fun x => D.lookup x) ρ ps ps' = phisWhy structs D ρ ps ps'
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | φ :: ps, φ' :: ps' => by
+    simp only [phisWhyF, phisWhy, opTyF_eq, phisWhyF_eq structs D ρ ps ps']
+
+/-- Fast `retOk` reading declarations from `df`. -/
+def retOkF (structs : List (String × List Ty)) (df : Nat → Option Ty) (f : HFunc) (vs : List Operand) :
+    Bool :=
+  vs.length == f.rets.length &&
+    (vs.zip f.rets).all fun (o, r) => (opTyF df o).any (fun ty => compat structs ty r)
+
+/-- Fast `termOpsOk` reading declarations from `df`. -/
+def termOpsOkF (df : Nat → Option Ty) (t : HTerm) : Bool :=
+  t.ops.all fun o => valOpF df o && (termWide t || opBitsF df o == some 256 || opBitsF df o == some 1)
+
+/-- Fast `retBad` reading declarations from `df`. -/
+def retBadF (structs : List (String × List Ty)) (df : Nat → Option Ty) (f : HFunc) : HTerm → Bool
+  | .base (.ret vs) => !retOkF structs df f vs
+  | _ => false
+
+/-- Fast `termWhy` reading declarations from `df`. -/
+def termWhyF (structs : List (String × List Ty)) (df : Nat → Option Ty) (f : HFunc) (ρ : Nat → Nat)
+    (t t' : HTerm) : Option String :=
+  if !termOpsOkF df t then some "a terminator operand that is not a scalar of the tier"
+  else if retBadF structs df f t then some "returned values differ from the function's results"
+  else if t' ≠ t.mapOps (wop ρ) then some "terminator differs"
+  else none
+
+theorem termWhyF_eq (structs : List (String × List Ty)) (D : List (Nat × Ty)) (f : HFunc) (ρ : Nat → Nat)
+    (t t' : HTerm) : termWhyF structs (fun x => D.lookup x) f ρ t t' = termWhy structs D f ρ t t' := by
+  have hrb : retBadF structs (fun x => D.lookup x) f t = retBad structs D f t := by
+    cases t with
+    | base bt => cases bt <;> simp only [retBadF, retBad, retOkF, retOk, opTyF_eq]
+    | _ => rfl
+  simp only [termWhyF, termWhy, termOpsOkF, termOpsOk, hrb, valOpF_eq, opBitsF_eq, opTyF_eq]
+  rfl
+
+/-- Fast `blocksOk` reading declarations from `df`. -/
+def blocksOkF (structs : List (String × List Ty)) (M : HModule) (df : Nat → Option Ty) (f : HFunc)
+    (ρ : Nat → Nat) : List HBlock → List HBlock → Except String Found
+  | [], [] => .ok ⟨[], []⟩
+  | b :: bs, b' :: bs' =>
+    if b'.id ≠ b.id then .error "block ids differ"
+    else match bodyOkF structs M df ρ .empty b.body b'.body with
+      | .error e => .error e
+      | .ok r =>
+        match phisWhyF structs df ρ b.phis b'.phis with
+        | some e => .error e
+        | none =>
+          match termWhyF structs df f ρ b.term b'.term with
+          | some e => .error e
+          | none =>
+            match blocksOkF structs M df f ρ bs bs' with
+            | .error e => .error e
+            | .ok r' => .ok ⟨r.ren ++ r'.ren, r.tmp ++ r'.tmp⟩
+  | _, _ => .error "blocks differ"
+
+theorem blocksOkF_eq (structs : List (String × List Ty)) (M : HModule) (D : List (Nat × Ty)) (f : HFunc)
+    (ρ : Nat → Nat) :
+    ∀ bs bs', blocksOkF structs M (fun x => D.lookup x) f ρ bs bs' = blocksOk structs M D f ρ bs bs'
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | b :: bs, b' :: bs' => by
+    unfold blocksOkF blocksOk
+    split
+    · rfl
+    · rw [bodyOkF_eq structs M D ρ .empty [] (fun _ => rfl), phisWhyF_eq, termWhyF_eq,
+        blocksOkF_eq structs M D f ρ bs bs']
+
+/-- Fast `NatMap`-backed `whyRest` (`whyRestM_eq`). -/
+def whyRestM (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String :=
+  let structs := M.structs
+  if f'.name ≠ f.name then some "function name"
+  else if f'.params ≠ f.params.map (fun p => (p.1, legalTy p.2)) then some "parameters differ"
+  else if f'.rets ≠ f.rets.map legalTy then some "return types differ"
+  else if !f.params.all (fun p => Ty.value p.2) then some "an aggregate parameter"
+  else if !f.rets.all Ty.value then some "an aggregate return"
+  else
+    let DM := Steps.NatMap.ofList f.decls
+    let RM := Steps.NatMap.ofList m
+    match blocksOkF structs M DM.find? f (renIdM RM) f.blocks f'.blocks with
+    | .error e => some e
+    | .ok r =>
+      let K := idSet f
+      let K' := idSet f'
+      if r.ren ≠ m then some "the renaming is not that of the windows"
+      else if !Steps.distinct (r.ren.map (·.1)) then some "an id is replaced twice"
+      else if !Steps.distinct (r.ren.map (·.2) ++ r.tmp) then some "a new id is defined twice"
+      else if !((r.ren.map (·.2) ++ r.tmp).all fun x => (K.find? x).isNone) then
+        some "a new id is in the input"
+      else if !(r.ren.all fun p => (K'.find? p.1).isNone) then
+        some "a replaced id is named in the output"
+      else none
+
+theorem whyRestM_eq (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) :
+    whyRestM M f f' m = whyRest M f f' m := by
+  unfold whyRestM whyRest
+  have hD : (Steps.NatMap.ofList f.decls).find? = (fun x => f.decls.lookup x) :=
+    funext (Steps.NatMap.find?_ofList f.decls)
+  simp only [hD, renIdM_ofList, blocksOkF_eq]
+
+/-- Fast untrusted `foldBody` using `df` and `NatMap` block bounds. -/
+private def foldBodyF (structs : List (String × List Ty)) (df : Nat → Option Ty) (base : Nat) :
+    Steps.NatMap (Option Nat) → List HStmt → List HStmt → List HStmt × List (Nat × Nat)
+  | _, [], rest => (rest, [])
+  | bndM, s :: ss, body' =>
+    match classifyF structs df s with
+    | .error _ =>
+      let r := foldBodyF structs df base (updBoundsM df bndM s) ss (body'.drop 1)
+      (body'.take 1 ++ r.1, r.2)
+    | .ok k₀ =>
+      match RK.foldF (bndFind bndM) k₀ with
+      | .inPlace =>
+        let r := foldBodyF structs df base (updBoundsM df bndM s) ss (body'.drop 1)
+        (body'.take 1 ++ r.1, r.2)
+      | .mulpZ _ f _ _ =>
+        let r := foldBodyF structs df base (updBoundsM df bndM s) ss (body'.drop 1)
+        (body'.take 1 ++ zStmt (base + f) :: r.1, (f, base + f) :: r.2)
+      | k =>
+        let r := foldBodyF structs df base (updBoundsM df bndM s) ss (body'.drop k.winLen)
+        (body'.take k.winLen ++ r.1, r.2)
+
+/-- The function `f₂` (the output with its code loads put back) as `EvmLeg` reads it against the input
+    `f`: with the folded flags named.  The new ids are above every id of the output. -/
+def foldFunc (structs : List (String × List Ty)) (f f₂ : HFunc) : HFunc :=
+  if !hasPow2Mul f then f₂
+  else
+    let base := f₂.ids.foldl max 0 + 1
+    let DM := Steps.NatMap.ofList f.decls
+    { f₂ with blocks := (f.blocks.zip f₂.blocks).map fun (b, b₂) =>
+        let r := foldBodyF structs DM.find? base .empty b.body b₂.body
+        { b₂ with body := r.1, term := foldTerm r.2 b.term b₂.term } }
+
 /-- Why the pair `(f, f')` is rejected with the renaming `m`, if it is: `none` is acceptance. -/
 def whyWith (M : HModule) (f f' : HFunc) (m : List (Nat × Nat)) : Option String :=
   if !hPre f then some "the input is not in strict SSA form"
-  else typesWhy M.structs f <|> whyRest M f f' m
+  else typesWhy M.structs f <|> whyRestM M f f' m
 
 /-! ## The renaming: reading it off a pair -/
 
@@ -1302,10 +2113,24 @@ def inferBody (structs : List (String × List Ty)) (D : List (Nat × Ty)) :
         let ids := (body'.take k.winLen).filterMap fun w => (w.dsts.head?).map (·.1)
         k.renPairs ids ++ inferBody structs D (updBounds D bnd s) rest (body'.drop k.winLen)
 
+/-- Fast untrusted `inferBody` using `df` and `NatMap` block bounds. -/
+private def inferBodyF (structs : List (String × List Ty)) (df : Nat → Option Ty) :
+    Steps.NatMap (Option Nat) → List HStmt → List HStmt → List (Nat × Nat)
+  | _, [], _ => []
+  | bndM, s :: rest, body' =>
+    match classifyF structs df s with
+    | .error _ => inferBodyF structs df (updBoundsM df bndM s) rest (body'.drop 1)
+    | .ok k₀ =>
+      match RK.foldF (bndFind bndM) k₀ with
+      | .inPlace => inferBodyF structs df (updBoundsM df bndM s) rest (body'.drop 1)
+      | k =>
+        let ids := (body'.take k.winLen).filterMap fun w => (w.dsts.head?).map (·.1)
+        k.renPairs ids ++ inferBodyF structs df (updBoundsM df bndM s) rest (body'.drop k.winLen)
+
 /-- The renaming of a pair, read off the output.  A guess. -/
 def infer (structs : List (String × List Ty)) (f f' : HFunc) : List (Nat × Nat) :=
-  let D := f.decls
-  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBody structs D [] b.body b'.body
+  let DM := Steps.NatMap.ofList f.decls
+  (f.blocks.zip f'.blocks).flatMap fun (b, b') => inferBodyF structs DM.find? .empty b.body b'.body
 
 /-- Why `checkFunc` rejects the pair, if it does. -/
 def whyFunc (M : HModule) (f f' : HFunc) : Option String := whyWith M f f' (infer M.structs f f')

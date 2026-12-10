@@ -130,6 +130,7 @@ theorem secWhy_none {S S' : HSection} (h : secWhy S S' = none) :
       FoldConst.secWhy (foldSec S (CodeLoad.unfoldSec S S')) (CodeLoad.unfoldSec S S') = none ∧
       CodeLoad.secWhy (CodeLoad.unfoldSec S S') S' = none := by
   unfold secWhy at h
+  dsimp only at h
   cases h1 : legSecWhy S (foldSec S (CodeLoad.unfoldSec S S')) with
   | some r => simp [h1] at h
   | none =>
