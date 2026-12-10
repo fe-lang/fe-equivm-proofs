@@ -21,25 +21,6 @@ namespace Fe.Sonatina.Steps
 
 open Ethereum Fe Fe.EVM
 
-/-- The output's terminator against the input's, slot by slot: the same kind and operands, each
-    output target related by `P` to the input's in the same slot; a `br`, or a `br_table` with a
-    default, may become a `jump` to a target every slot relates to. -/
-def termRel (P : Nat → Nat → Bool) : Term → Term → Bool
-  | .jump d', .jump d => P d' d
-  | .jump d', .br _ nz z => P d' nz && P d' z
-  | .jump d', .brTable _ d cs => d.any (P d') && cs.all (P d' ·.2)
-  | .br c' nz' z', .br c nz z => decide (c' = c) && P nz' nz && P z' z
-  | .brTable s' d' cs', .brTable s d cs =>
-    decide (s' = s) && optRel P d' d && cs'.length == cs.length &&
-      (cs'.zip cs).all fun (c', c) => decide (c'.1 = c.1) && P c'.2 c.2
-  | .ret vs', .ret vs => decide (vs' = vs)
-  | .evmReturn a' l', .evmReturn a l => decide (a' = a ∧ l' = l)
-  | .evmRevert a' l', .evmRevert a l => decide (a' = a ∧ l' = l)
-  | .evmSelfDestruct a', .evmSelfDestruct a => decide (a' = a)
-  | .evmStop, .evmStop | .evmInvalid, .evmInvalid | .unreachable, .unreachable => true
-  | _, _ => false
-
-
 /-- How two terminators' results correspond: environments related by `E` and targets by `P`,
     or the same values. -/
 def NextTgt (E : Env → Env → Prop) (P : Nat → Nat → Prop) : Next → Next → Prop

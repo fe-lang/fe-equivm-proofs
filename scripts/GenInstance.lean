@@ -502,7 +502,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
 
   -- Layer 1: ValidateInit.lean & ValidateRuntime.lean (split per section!)
   writeOut outDir "ValidateInit.lean" <|
-    "import Fe.Sonatina.Steps.Validate\n" ++
+    "import Fe.Sonatina.Steps.ValidateCheck\n" ++
     s!"{imp "Slice1Data"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina\n\n" ++
@@ -511,7 +511,7 @@ def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"end {ns}\n"
 
   writeOut outDir "ValidateRuntime.lean" <|
-    "import Fe.Sonatina.Steps.Validate\n" ++
+    "import Fe.Sonatina.Steps.ValidateCheck\n" ++
     s!"{imp "Slice1Data"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina\n\n" ++

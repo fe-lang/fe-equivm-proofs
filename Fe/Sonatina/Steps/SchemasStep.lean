@@ -1,4 +1,4 @@
-import Fe.Sonatina.Steps.SchemasCheck
+import Fe.Sonatina.Steps.SchemasCheckPure
 import Fe.Sonatina.Steps.CfgCleanup
 import Fe.Sonatina.Steps.SchemasFacts
 

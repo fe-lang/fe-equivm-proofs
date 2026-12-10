@@ -1,4 +1,4 @@
-import Fe.Sonatina.Steps.SchemasWord
+import Fe.Sonatina.Steps.SchemasWordCheck
 
 /-!
 # Known bits
@@ -177,7 +177,7 @@ def transfer3 : Op3 → KB → KB → KB → KB
 theorem testBit_M (i : Nat) : M.testBit i = decide (i < 256) := Nat.testBit_two_pow_sub_one _ _
 
 theorem testBit_hi {x i : Nat} (hx : x < W) (hi : 256 ≤ i) : x.testBit i = false :=
-  Nat.testBit_lt_two_pow (lt_of_lt_of_le hx (Nat.pow_le_pow_right (by decide) hi))
+  Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by decide) hi))
 
 theorem testBit_lowMask (n i : Nat) : (lowMask n).testBit i = decide (i < n) :=
   Nat.testBit_two_pow_sub_one _ _
@@ -208,7 +208,7 @@ theorem testBit_sarW {s y i : Nat} (hy : y < W) (hs : s < 256) (hi : i < 256) :
     · rfl
     · rw [testBit_hi hy (by omega), Nat.testBit_lt_two_pow hneg]
   · next hneg =>
-    have hlt : shrW s (M - y) < W := lt_of_le_of_lt (shrW_le _ _) (by simp only [M] at *; omega)
+    have hlt : shrW s (M - y) < W := Nat.lt_of_le_of_lt (shrW_le _ _) (by simp only [M] at *; omega)
     rw [testBit_not hlt hi, testBit_shrW hs]
     have h255 : y.testBit 255 = true := by
       have : 2 ^ 255 ≤ y := by omega
@@ -239,7 +239,8 @@ theorem testBit_signextendW {b y i : Nat} (hy : y < W) (hb : b ≤ 31) (hi : i <
   have hsign : (y &&& 2 ^ (8 * b + 7) ≠ 0) ↔ y.testBit (8 * b + 7) = true := by
     constructor
     · intro h
-      by_contra h'
+      apply Classical.byContradiction
+      intro h'
       apply h
       apply Nat.eq_of_testBit_eq
       intro j
@@ -266,7 +267,8 @@ theorem testBit_signextendW {b y i : Nat} (hy : y < W) (hb : b ≤ 31) (hi : i <
       simp [h1, hi, this]
   · next h =>
     have h1 : y.testBit (8 * b + 7) = false := by
-      by_contra h'; exact h (hsign.mpr (by simpa using h'))
+      apply Classical.byContradiction
+      intro h'; exact h (hsign.mpr (by simpa using h'))
     rw [Nat.testBit_and, Nat.testBit_two_pow_sub_one]
     split
     · next hle =>
@@ -393,7 +395,7 @@ theorem sat_low {v n : Nat} (hn : n ≤ 256) (hv : v < 2 ^ n) : (norm ⟨M ^^^ l
   simp only [Nat.testBit_xor, testBit_M, testBit_lowMask, hi, decide_true, Nat.zero_testBit]
   refine ⟨fun h => ?_, fun h => by cases h⟩
   have : ¬ i < n := by simpa using h
-  exact Nat.testBit_lt_two_pow (lt_of_lt_of_le hv (Nat.pow_le_pow_right (by decide) (by omega)))
+  exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hv (Nat.pow_le_pow_right (by decide) (by omega)))
 
 /-! ## Soundness of the transfer functions -/
 

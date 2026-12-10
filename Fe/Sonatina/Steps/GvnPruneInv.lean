@@ -176,7 +176,7 @@ theorem le_one_of_bool {f : KB} {x : Nat} (hx : x < W) (hs : f.Sat x) (h : f.all
     by_cases h256 : i < 256
     · have h1 : (M ^^^ 1).testBit i = true := by
         have h1' : Nat.testBit 1 i = false := Nat.testBit_lt_two_pow (Nat.one_lt_two_pow (by omega))
-        simp [Nat.testBit_xor, testBit_M, h256, h1']
+        rw [Nat.testBit_xor, testBit_M]; simp [h256, h1']
       have h2 : f.kz.testBit i = true := by
         have := congrArg (·.testBit i) h
         simp only [Nat.testBit_and, h1, Bool.and_true] at this

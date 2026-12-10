@@ -1,4 +1,4 @@
-import Fe.Sonatina.Steps.Validate
+import Fe.Sonatina.Steps.ValidateCheck
 import Fe.Sonatina.Stage3.Place.ExamplesWETH9Fixture
 
 /-! # Slice 1 on WETH9 (`-O0`): machine pipeline validation (`Sidecar.validate`) -/

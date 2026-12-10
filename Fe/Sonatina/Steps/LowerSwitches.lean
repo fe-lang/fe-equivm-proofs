@@ -1,4 +1,4 @@
-import Fe.Sonatina.Steps.Run
+import Fe.Sonatina.Steps.Wf
 
 /-!
 # `lower_switches` (design §4.9, review H-5 and M-4)
@@ -40,8 +40,6 @@ the output to what the lowering emits (H-5, M-4).
 -/
 
 namespace Fe.Sonatina.Steps
-
-open Ethereum Fe Fe.EVM
 
 /-- The value an operand reads, if any. -/
 def opVar : Operand → Option Nat
