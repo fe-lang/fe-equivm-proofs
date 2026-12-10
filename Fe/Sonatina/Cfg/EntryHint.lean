@@ -34,33 +34,44 @@ def hintOk (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f
     ((f.blocks.head?.map (·.id)) != some blk.id || (get R blk.id).isEmpty) && (get R blk.id).all (ok blk) &&
     (predsOf f blk.id).all fun p => (reach.find? p.id).isNone || (get R blk.id).all (exitOf tr R p).contains
 
-/-- Forward-pass `hintOk` with precomputed reachability `reach` and `NatMap`-indexed claims:
-    computes `exitOf` once per reachable block and checks its successors, avoiding `f.dom`
-    recomputation and quadratic `predsOf` scans. -/
-def hintOkM (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc)
+/-- Forward-pass `hintOk` with precomputed reachability `reach`, `NatMap`-indexed claims,
+    per-block `allOk` check, and subset check `subOf`. -/
+def hintOkWith (tr : List α → HStmt → List α) (allOk : HBlock → List α → Bool)
+    (subOf : List α → List α → Bool) (f : HFunc)
     (reach : Steps.NatMap Unit) (R : Entry α) : Bool :=
   let RM := Steps.NatMap.ofList R
   let getM (b : Nat) : List α := (RM.find? b).getD []
   let headId := f.blocks.head?.map (·.id)
   let bset := natSet (f.blocks.map (·.id))
   f.blocks.all (fun blk =>
-    (headId != some blk.id || (getM blk.id).isEmpty) && (getM blk.id).all (ok blk)) &&
+    let fs := getM blk.id
+    (headId != some blk.id || fs.isEmpty) && (fs.isEmpty || allOk blk fs)) &&
   f.blocks.all (fun p =>
     (reach.find? p.id).isNone ||
     let ex := p.body.foldl tr (getM p.id)
-    p.term.succs.all fun s => !inSet bset s || (getM s).all ex.contains)
+    p.term.succs.all fun s => !inSet bset s ||
+      let fs := getM s
+      fs.isEmpty || subOf fs ex)
 
-theorem hintOkM_eq (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (R : Entry α) :
-    hintOkM tr ok f f.dom.reach R = hintOk tr ok f R := by
+theorem hintOkWith_eq (tr : List α → HStmt → List α) (ok : HBlock → α → Bool)
+    (allOk : HBlock → List α → Bool) (subOf : List α → List α → Bool)
+    (hall : ∀ blk fs, allOk blk fs = fs.all (ok blk))
+    (hsub : ∀ fs ex, subOf fs ex = fs.all ex.contains)
+    (f : HFunc) (R : Entry α) :
+    hintOkWith tr allOk subOf f f.dom.reach R = hintOk tr ok f R := by
+  have h1 : ∀ blk fs, (fs.isEmpty || allOk blk fs) = fs.all (ok blk) := by
+    intro blk fs; rw [hall]; cases fs <;> rfl
+  have h2 : ∀ fs ex, (fs.isEmpty || subOf fs ex) = fs.all ex.contains := by
+    intro fs ex; rw [hsub]; cases fs <;> rfl
   apply Bool.eq_iff_iff.mpr
-  simp only [hintOkM, hintOk, exitOf, get, Steps.NatMap.find?_ofList, natSet_find?_isSome,
+  simp only [hintOkWith, hintOk, exitOf, get, h1, h2, Steps.NatMap.find?_ofList, natSet_find?_isSome,
     Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-    RangeH.predsOf, List.mem_filter, List.contains_iff_mem, decide_eq_true_eq]
+    RangeH.predsOf, List.mem_filter, decide_eq_true_eq]
   constructor
-  · rintro ⟨h1, h2⟩ blk hbm
-    have hb1 := h1 blk hbm
+  · rintro ⟨ha, hb⟩ blk hbm
+    have hb1 := ha blk hbm
     refine ⟨hb1, fun p ⟨hpm, hps⟩ => ?_⟩
-    rcases h2 p hpm with hnone | hsuccs
+    rcases hb p hpm with hnone | hsuccs
     · exact Or.inl hnone
     · right
       rcases hsuccs blk.id hps with hnotin | hfacts
@@ -69,8 +80,8 @@ theorem hintOkM_eq (tr : List α → HStmt → List α) (ok : HBlock → α → 
         have hc : (f.blocks.map (·.id)).contains blk.id = true := List.contains_iff_mem.mpr hmem
         rw [hc] at hnotin; cases hnotin
       · exact hfacts
-  · intro hall
-    refine ⟨fun blk hbm => (hall blk hbm).1, fun p hpm => ?_⟩
+  · intro hall'
+    refine ⟨fun blk hbm => (hall' blk hbm).1, fun p hpm => ?_⟩
     by_cases hnone : (f.dom.reach.find? p.id).isNone = true
     · exact Or.inl hnone
     · right
@@ -79,13 +90,24 @@ theorem hintOkM_eq (tr : List α → HStmt → List α) (ok : HBlock → α → 
       · right
         obtain ⟨blk, hbm, hbid⟩ := List.mem_map.mp hmem
         rw [← hbid] at hs ⊢
-        rcases (hall blk hbm).2 p ⟨hpm, hs⟩ with hn | hf
+        rcases (hall' blk hbm).2 p ⟨hpm, hs⟩ with hn | hf
         · exact absurd hn hnone
         · exact hf
       · left
         cases hc : (f.blocks.map (·.id)).contains s with
         | false => rfl
         | true => exact absurd (List.contains_iff_mem.mp hc) hmem
+
+/-- Forward-pass `hintOk` with precomputed reachability `reach` and `NatMap`-indexed claims:
+    computes `exitOf` once per reachable block and checks its successors, avoiding `f.dom`
+    recomputation and quadratic `predsOf` scans. -/
+def hintOkM (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc)
+    (reach : Steps.NatMap Unit) (R : Entry α) : Bool :=
+  hintOkWith tr (fun blk fs => fs.all (ok blk)) (fun fs ex => fs.all ex.contains) f reach R
+
+theorem hintOkM_eq (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc) (R : Entry α) :
+    hintOkM tr ok f f.dom.reach R = hintOk tr ok f R :=
+  hintOkWith_eq tr ok _ _ (fun _ _ => rfl) (fun _ _ => rfl) f R
 
 section
 
@@ -137,30 +159,55 @@ def meetAt (ok : HBlock → α → Bool) (headId : Option Nat) (preds : Steps.Na
     | [g] => g.filter (ok blk)
     | g :: gs => g.filter fun φ => gs.all (·.contains φ) && ok blk φ
 
-/-- One dirty-filtered pass over `order`: visits only blocks in `dirty`, recomputes their meet and exit facts,
-    and marks successors of changed blocks in the next round's dirty set. -/
-private def passDirty (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
+/-- Fast `meetAt` using a per-block filter `filterOk` and list intersection `inter`. -/
+private def meetAtFast (filterOk : HBlock → List α → List α) (inter : List α → List α → List α)
+    (headId : Option Nat) (preds : Steps.NatMap (List Nat))
+    (X : Steps.NatMap (List α)) (blk : HBlock) : List α :=
+  if headId == some blk.id then []
+  else
+    match ((preds.find? blk.id).getD []).filterMap X.find? with
+    | [] => []
+    | [g] => if g.isEmpty then [] else filterOk blk g
+    | g :: gs =>
+      if g.isEmpty then []
+      else
+        let common := gs.foldl inter g
+        if common.isEmpty then [] else filterOk blk common
+
+/-- One dirty-filtered pass over `order`: visits only blocks in `curDirty`, routes forward
+    successors into `curDirty` for the current RPO pass and only back-edge successors (already
+    seen in `order`) into `nextDirty` for the next pass. -/
+private def passDirtyFast (tr : List α → HStmt → List α)
+    (filterOk : HBlock → List α → List α) (inter : List α → List α → List α)
+    (subOf : List α → List α → Bool) (headId : Option Nat)
     (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat)
     (dirty : Steps.NatMap Unit) (R X : Steps.NatMap (List α)) :
-    Steps.NatMap (List α) × Steps.NatMap (List α) × Steps.NatMap Unit × Bool :=
-  order.foldl (fun (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Steps.NatMap Unit × Bool) b =>
-    let (R, X, nextDirty, _) := st
-    if (dirty.find? b).isNone && (nextDirty.find? b).isNone then st
+    Steps.NatMap (List α) × Steps.NatMap (List α) × Steps.NatMap Unit × Bool × Bool :=
+  order.foldl (fun (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Steps.NatMap Unit × Steps.NatMap Unit × Steps.NatMap Unit × Bool × Bool) b =>
+    let (R, X, curDirty, nextDirty, seen, ch, hasNext) := st
+    let seen' := seen.insert b ()
+    if (curDirty.find? b).isNone then (R, X, curDirty, nextDirty, seen', ch, hasNext)
     else match B.find? b with
-      | none => st
+      | none => (R, X, curDirty, nextDirty, seen', ch, hasNext)
       | some blk =>
-        let new := meetAt ok headId preds X blk
+        let new := meetAtFast filterOk inter headId preds X blk
         let rChanged := match R.find? b with
-          | some old => !(new.length == old.length && new.all old.contains)
+          | some old => !(new.length == old.length && (new.isEmpty || subOf new old))
           | none => true
-        if !rChanged then st
+        if !rChanged then (R, X, curDirty, nextDirty, seen', ch, hasNext)
         else
           let ex := blk.body.foldl tr new
           let xChanged := match X.find? b with
-            | some oldX => !(ex.length == oldX.length && ex.all oldX.contains)
+            | some oldX => !(ex.length == oldX.length && (ex.isEmpty || subOf ex oldX))
             | none => true
-          let nd := if xChanged then blk.term.succs.foldl (fun m s => m.insert s ()) nextDirty else nextDirty
-          (R.insert b new, X.insert b ex, nd, true)) (R, X, .empty, false)
+          let (cd, nd, hn) :=
+            if xChanged then
+              blk.term.succs.foldl (fun (cd, nd, hn) s =>
+                if (seen'.find? s).isSome then (cd, nd.insert s (), true)
+                else (cd.insert s (), nd, hn)) (curDirty, nextDirty, hasNext)
+            else (curDirty, nextDirty, hasNext)
+          (R.insert b new, X.insert b ex, cd, nd, seen', true, hn))
+    (R, X, dirty, .empty, .empty, false, false) |> fun (R, X, _, nd, _, ch, hn) => (R, X, nd, ch, hn)
 
 /-- One pass over the blocks in the order: each block claims the meet of its predecessors' ends as found so far, and a block
     whose claims changed has its end found again.  Whether a claim changed. -/
@@ -168,34 +215,49 @@ def pass (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (hea
     (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat)
     (st : Steps.NatMap (List α) × Steps.NatMap (List α) × Bool) :
     Steps.NatMap (List α) × Steps.NatMap (List α) × Bool :=
-  let (R', X', _, ch) := passDirty tr ok headId B preds order (natSet order) st.1 st.2.1
+  let (R', X', _, ch, _) := passDirtyFast tr (fun blk fs => fs.filter (ok blk))
+    (fun a b => a.filter b.contains) (fun a b => a.all b.contains)
+    headId B preds order (natSet order) st.1 st.2.1
   (R', X', st.2.2 || ch)
 
-/-- Dirty-filtered passes until one changes no claim (at most `n`); `none` if none is stable by then. -/
-private def fixDirty (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
+/-- Dirty-filtered passes until one changes no claim or no back-edge successor is dirty (at most `n`). -/
+private def fixDirtyFast (tr : List α → HStmt → List α)
+    (filterOk : HBlock → List α → List α) (inter : List α → List α → List α)
+    (subOf : List α → List α → Bool) (headId : Option Nat)
     (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat) :
     Nat → Steps.NatMap Unit → Steps.NatMap (List α) × Steps.NatMap (List α) → Option (Steps.NatMap (List α))
   | 0, _, _ => none
   | n + 1, dirty, (R, X) =>
-    let (R', X', nextDirty, ch) := passDirty tr ok headId B preds order dirty R X
-    if ch then fixDirty tr ok headId B preds order n nextDirty (R', X') else some R'
+    let (R', X', nextDirty, ch, hasNext) :=
+      passDirtyFast tr filterOk inter subOf headId B preds order dirty R X
+    if ch && hasNext then fixDirtyFast tr filterOk inter subOf headId B preds order n nextDirty (R', X')
+    else some R'
 
 /-- Passes until one changes no claim (at most `n`); `none` if none is stable by then. -/
 def fix (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (headId : Option Nat)
     (B : Steps.NatMap HBlock) (preds : Steps.NatMap (List Nat)) (order : List Nat)
     (n : Nat) (st : Steps.NatMap (List α) × Steps.NatMap (List α)) : Option (Steps.NatMap (List α)) :=
-  fixDirty tr ok headId B preds order n (natSet order) st
+  fixDirtyFast tr (fun blk fs => fs.filter (ok blk)) (fun a b => a.filter b.contains)
+    (fun a b => a.all b.contains) headId B preds order n (natSet order) st
 
-/-- Claims for the entry of each block of `f` using precomputed `reach`, none if the passes do not settle (untrusted). -/
-def hintWith (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc)
-    (reach : Steps.NatMap Unit) : Entry α :=
+/-- Fast claims finder taking a per-block filter `filterOk`, list intersection `inter`, and subset
+    check `subOf` with precomputed `reach` (untrusted: `hintOk` checks the result). -/
+def hintWithFast (tr : List α → HStmt → List α)
+    (filterOk : HBlock → List α → List α) (inter : List α → List α → List α)
+    (subOf : List α → List α → Bool) (f : HFunc) (reach : Steps.NatMap Unit) : Entry α :=
   let B := RangeH.blockMap f
   let preds := predsMap f reach
   let order := RangeH.rpoOf f B
   let headId := f.blocks.head?.map (·.id)
-  match fix tr ok headId B preds order (f.blocks.length + 2) (.empty, .empty) with
+  match fixDirtyFast tr filterOk inter subOf headId B preds order (f.blocks.length + 2) (natSet order) (.empty, .empty) with
   | none => []
   | some RM => order.reverse.filterMap fun b => (RM.find? b).map (b, ·)
+
+/-- Claims for the entry of each block of `f` using precomputed `reach`, none if the passes do not settle (untrusted). -/
+def hintWith (tr : List α → HStmt → List α) (ok : HBlock → α → Bool) (f : HFunc)
+    (reach : Steps.NatMap Unit) : Entry α :=
+  hintWithFast tr (fun blk fs => fs.filter (ok blk)) (fun a b => a.filter b.contains)
+    (fun a b => a.all b.contains) f reach
 
 /-- Claims for the entry of each block of `f`, none if the passes do not settle (untrusted: `hintOk` checks them).  Each pass
     recomputes every block's claims from its predecessors' ends, so a block whose end gains a fact after its own claims lost one

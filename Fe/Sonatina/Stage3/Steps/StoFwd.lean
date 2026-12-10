@@ -237,24 +237,47 @@ def SFact.entryOk (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock
 /-- The storage facts claimed at the entry of each block, after its phis. -/
 abbrev Entry := EntryHint.Entry SFact
 
+/-- Whether `f` contains any storage load (`sload`/`tload`). -/
+def hasStoLoad (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => (loadOf s.inst).isSome
+
+/-- Whether `f` contains any storage load or store. -/
+def hasStoOp (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => (loadOf s.inst).isSome || (storeOf s.inst).isSome
+
+/-- `hintOk` reusing precomputed `DomScope` (`defs`, `dom`) and forward-pass `EntryHint.hintOkM`. -/
+def hintOkWith (stores : Bool) (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
+  let K := intClass f
+  intOk (classIn stores K) f && EntryHint.hintOkM (tr (svIn stores K) f.decls) (SFact.entryOk D T) f T.reach R
+
 /-- The class of stored values is closed (`intOk`), and the claims are inductive (`EntryHint.hintOk`): none at the entry block,
     each in scope at its block, and each a fact at the end of every reachable predecessor, back edges included. -/
 def hintOk (stores : Bool) (f : HFunc) (R : Entry) : Bool :=
-  let K := intClass f
-  intOk (classIn stores K) f && EntryHint.hintOk (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R
+  let S := DomScope.of f
+  hintOkWith stores f S.defs S.dom R
+
+/-- `stoHint` reusing a precomputed `DomScope`, returning `[]` immediately when `f` has no storage ops. -/
+def stoHintWith (stores : Bool) (f : HFunc) (S : DomScope) : Entry :=
+  if !hasStoOp f then []
+  else
+    let K := intClass f
+    EntryHint.hintWith (tr (svIn stores K) f.decls) (SFact.entryOk S.defs S.dom) f S.dom.reach
 
 /-- The checker's claims (untrusted: `hintOk` checks them). -/
 def stoHint (stores : Bool) (f : HFunc) : Entry :=
-  let K := intClass f
-  EntryHint.hint (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f
+  if !hasStoOp f then []
+  else stoHintWith stores f (DomScope.of f)
 
 /-- The forwardable loads of `f` that `f'` lacks, each block from the facts `R` claims at its entry, with whether a store made
     the fact. -/
 def fwdListB (stores : Bool) (f f' : HFunc) (R : Entry) : List (Nat × Operand × Bool) :=
-  let ids := f'.ids
-  let K := intClass f
-  let sv := svIn stores K
-  f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !ids.contains y) (EntryHint.get R b.id) b.body
+  if !hasStoLoad f then []
+  else
+    let ids := natSet f'.ids
+    let rmM := Steps.NatMap.ofList R
+    let K := intClass f
+    let sv := svIn stores K
+    f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !inSet ids y) ((rmM.find? b.id).getD []) b.body
 
 /-- The value an operand resolves to through the aliases `L`, following at most `n` of them. -/
 def chase (L : List (Nat × Operand)) : Nat → Operand → Operand

@@ -26,9 +26,14 @@ def makesOf (f : HFunc) : List (Nat × List AggArg) :=
     | [(a, _)], .aggMake _ args => some (a, args)
     | _, _ => none
 
+/-- The set of value ids defined by `f` (parameters, phi results, statement results). -/
+def defIdSet (f : HFunc) : Steps.NatMap Unit :=
+  natSet (f.params.map (·.1) ++ f.blocks.flatMap fun b =>
+    b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1))
+
 /-- The extracts of `f₁` whose value `f₂` no longer defines: `(v, u, j)` for `v = extract_value u j`. -/
 def lost (f₁ f₂ : HFunc) : List (Nat × Nat × Nat) :=
-  let I₂ := f₂.idSet
+  let I₂ := defIdSet f₂
   f₁.blocks.flatMap fun b => b.body.filterMap fun s => match extractOf s with
     | some (v, u, j) => if (I₂.find? v).isSome then none else some (v, u, j)
     | none => none
@@ -162,7 +167,7 @@ theorem aliasWfWith_sound {f : HFunc} {L : List (Nat × Operand)}
 
 /-- Quick rejection test: `f₂` defines a phi or statement id that `f₁` lacks (so pure deletion + aliasing cannot reach `f₂`). -/
 def hasNewIds (f₁ f₂ : HFunc) : Bool :=
-  let I₁ := f₁.idSet
+  let I₁ := defIdSet f₁
   f₂.blocks.any fun b =>
     b.phis.any (fun φ => (I₁.find? φ.dst).isNone) ||
     b.body.any (fun s => s.dsts.any fun d => (I₁.find? d.1).isNone)

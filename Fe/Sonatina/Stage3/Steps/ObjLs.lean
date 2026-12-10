@@ -66,7 +66,7 @@ def accessM (structs : List (String × List Ty)) (D : Steps.NatMap HStmt) (a : O
 
 /-- `availHintM` reusing a precomputed `DomScope`. -/
 def availHintWith (structs : List (String × List Ty)) (f : HFunc) (S : DomScope) : Entry :=
-  EntryHint.hintWith (trWith (accessM structs (defMap f))) (Fact.entryOk S.defs S.dom) f S.dom.reach
+  MemAvail.availHintFast f S (accessM structs (defMap f))
 
 /-- `MemAvailHint.availHint` with `accessM`: the same claims under strict SSA. -/
 def availHintM (structs : List (String × List Ty)) (f : HFunc) : Entry :=
@@ -96,6 +96,24 @@ def mergeBody (fresh : List (Option Nat × HStmt)) (chains : List (Nat × List H
       | some (d, _) => after (some d)
       | none => []
     pre ++ [s] ++ post
+
+/-- Fast `mergeBody` indexing `fresh` and `chains` with `NatMap` to avoid O(|body| × |chains|) scans. -/
+def mergeBodyF (fresh : List (Option Nat × HStmt)) (chM : Steps.NatMap (List HStmt))
+    (hasCh : Bool) (body : List HStmt) : List HStmt :=
+  if fresh.isEmpty && !hasCh then body
+  else
+    let (preHead, afterM) := fresh.foldr (fun (a, t) (hd, m) =>
+      match a with
+      | none => (t :: hd, m)
+      | some d => (hd, m.insert d (t :: (m.find? d).getD []))) ([], (Steps.NatMap.empty : Steps.NatMap (List HStmt)))
+    preHead ++ body.flatMap fun s =>
+      let pre := if !hasCh then [] else match s.dsts with
+        | [(y, _)] => (chM.find? y).getD []
+        | _ => []
+      let post := if fresh.isEmpty then [] else match s.dsts.head? with
+        | some (d, _) => (afterM.find? d).getD []
+        | none => []
+      if pre.isEmpty && post.isEmpty then [s] else pre ++ [s] ++ post
 
 /-- Where a value is used: an operand of a statement (its first result, the operand's index), of a phi (block, result, index)
     or of a terminator (block, index). -/
@@ -197,48 +215,55 @@ def planWith (structs : List (String × List Ty)) (f f' : HFunc) (S : DomScope) 
   let D' := defMap f'
   let B' : Steps.NatMap HBlock := Steps.NatMap.ofList (f'.blocks.map fun b => (b.id, b))
   let U := useMap f
-  let R := availHintWith structs f S
-  let RM := Steps.NatMap.ofList R
   let accF := accessM structs D
+  let R := MemAvail.availHintFast f S accF
+  let RM := Steps.NatMap.ofList R
   let top := (fidsL ++ ids'L).foldl max 0 + 1
   let P := f.blocks.foldl (fun (acc : PSt) b =>
-    (b.body.foldl (fun (st : List Fact × PSt) s =>
-      let (F, q) := st
-      let F' := trWith accF F s
-      let q' : PSt :=
-        match loadOf s.inst, s.dsts with
-        | some (a, ty), [(y, τ)] =>
-          if inSet ids' y || τ != ty then q else
-          match accF a ty with
-          | some (r, o, len) =>
-            match F.findSome? (fun φ => if φ.root == r && φ.off ≤ o && o + len ≤ φ.off + φ.len then
-                (fieldPath structs fieldFuel φ.ty (o - φ.off) ty).bind fun p => if p.isEmpty then none else some (φ, p)
-                else none) with
-            | some (φ, p) =>
-              let fits (w : Nat) : Bool := chainToM D' φ.val w p.reverse
-              let cands := ((B'.find? b.id).map (freshOfBlock fids)).getD []
-              let own := (match replOf U D D' B' f y with
-                | some (.var w) => if fits w then some w else none
-                | _ => none) <|>
-                cands.find? (fun w => fits w && !inSet q.assigned w) <|>
-                (cands.filter fun w => fits w && inSet q.assigned w).getLast?
-              match own with
-              | some w =>
-                let cs := (ownChain fids D' 64 w []).filter fun t => t.dsts.all fun d => !inSet q.placed d.1
-                { q with X := (y, w) :: q.X, ch := (y, cs) :: q.ch, assigned := q.assigned.insert w (),
-                         placed := cs.foldl (fun S t => t.dsts.foldl (fun S d => S.insert d.1 ()) S) q.placed }
-              | none => match mkChain structs φ.val φ.ty p q.n with
-                | some (stmts, x) =>
-                  { q with n := q.n + stmts.length, X := (y, x) :: q.X, ch := (y, stmts) :: q.ch,
-                           pl := stmts.flatMap (·.dsts.map (·.1)) ++ q.pl }
-                | none => q
+    let hasDroppedLoad := b.body.any fun s => match loadOf s.inst, s.dsts with
+      | some (_, ty), [(y, τ)] => !inSet ids' y && τ == ty
+      | _, _ => false
+    if !hasDroppedLoad then acc
+    else
+      let cands := ((B'.find? b.id).map (freshOfBlock fids)).getD []
+      (b.body.foldl (fun (st : List Fact × PSt) s =>
+        let (F, q) := st
+        let F' := trWith accF F s
+        let q' : PSt :=
+          match loadOf s.inst, s.dsts with
+          | some (a, ty), [(y, τ)] =>
+            if inSet ids' y || τ != ty then q else
+            match accF a ty with
+            | some (r, o, len) =>
+              match F.findSome? (fun φ => if φ.root == r && φ.off ≤ o && o + len ≤ φ.off + φ.len then
+                  (fieldPath structs fieldFuel φ.ty (o - φ.off) ty).bind fun p => if p.isEmpty then none else some (φ, p)
+                  else none) with
+              | some (φ, p) =>
+                let fits (w : Nat) : Bool := chainToM D' φ.val w p.reverse
+                let own := (match replOf U D D' B' f y with
+                  | some (.var w) => if fits w then some w else none
+                  | _ => none) <|>
+                  cands.find? (fun w => fits w && !inSet q.assigned w) <|>
+                  (cands.filter fun w => fits w && inSet q.assigned w).getLast?
+                match own with
+                | some w =>
+                  let cs := (ownChain fids D' 64 w []).filter fun t => t.dsts.all fun d => !inSet q.placed d.1
+                  { q with X := (y, w) :: q.X, ch := (y, cs) :: q.ch, assigned := q.assigned.insert w (),
+                           placed := cs.foldl (fun S t => t.dsts.foldl (fun S d => S.insert d.1 ()) S) q.placed }
+                | none => match mkChain structs φ.val φ.ty p q.n with
+                  | some (stmts, x) =>
+                    { q with n := q.n + stmts.length, X := (y, x) :: q.X, ch := (y, stmts) :: q.ch,
+                             pl := stmts.flatMap (·.dsts.map (·.1)) ++ q.pl }
+                  | none => q
+              | none => q
             | none => q
-          | none => q
-        | _, _ => q
-      (F', q')) ((RM.find? b.id).getD [], acc)).2) ⟨top, [], [], [], .empty, .empty⟩
+          | _, _ => q
+        (F', q')) ((RM.find? b.id).getD [], acc)).2) ⟨top, [], [], [], .empty, .empty⟩
+  let hasCh := !P.ch.isEmpty
+  let chM := if hasCh then Steps.NatMap.ofList P.ch else .empty
   let f₁ := { f with blocks := f.blocks.map fun b =>
     let fresh := (B'.find? b.id).map (fun b' => freshByAnchor fids P.placed b'.body) |>.getD []
-    { b with body := mergeBody fresh P.ch b.body } }
+    if fresh.isEmpty && !hasCh then b else { b with body := mergeBodyF fresh chM hasCh b.body } }
   ⟨f₁, P.X, R, P.pl⟩
 
 /-- The plan of a pair: for each load the output lacks that lies inside a fact's bytes, the output's chain that replaces it
@@ -295,30 +320,37 @@ theorem stage4_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   let S := DomScope.of f
   let P := planWith structs f f' S
-  let L := fwdsOf structs f' P
+  let dm₁ := P.f₁.defMap
+  let ids' := natSet f'.ids
+  let L := fwdOfWith structs dm₁ P.f₁ P.X P.R fun y => !inSet ids' y
   let f₂ := LoadStore.stage2With L [] P.f₁
   let folds := foldsOf P f₂
   let f₃ := LoadStore.stage2With folds [] f₂
   let D := deadVals structs f₃ f'
   let f₄ := dropStores D f₃ f'
-  let S₁ := if decide (P.f₁ = f) then S else DomScope.of P.f₁
-  let dm₁ := P.f₁.defMap
-  hPreWith S.skel S.dom && AddFresh.addOkB f P.f₁ && hPreWith S₁.skel S₁.dom &&
-    hintOkM structs P.f₁ dm₁ S₁.defs S₁.dom P.R && LoadStore.locatedBM dm₁ S₁.defs S₁.dom L &&
-    Cfg.AdceH.checkFunc structs globals (mapFuncM L P.f₁) f₂ &&
-    (folds.isEmpty || AggAlias.checkFunc structs globals f₂ f₃) &&
-    (D.isEmpty || deadOk structs D f₃ f₄) &&
-    Cfg.AdceNorm.checkFunc structs globals f₄ f'
+  if !Cfg.AdceNorm.checkFunc structs globals f₄ f' then false
+  else
+    let same1 := decide (P.f₁ = f)
+    let S₁ := if same1 then S else DomScope.of P.f₁
+    hPreWith S.skel S.dom &&
+      (same1 || (AddFresh.addOkB f P.f₁ && hPreWith S₁.skel S₁.dom)) &&
+      (L.isEmpty || (hintOkM structs P.f₁ dm₁ S₁.defs S₁.dom P.R &&
+        LoadStore.locatedBM dm₁ S₁.defs S₁.dom L &&
+        Cfg.AdceH.checkFunc structs globals (mapFuncM L P.f₁) f₂)) &&
+      (folds.isEmpty || AggAlias.checkFunc structs globals f₂ f₃) &&
+      (D.isEmpty || deadOk structs D f₃ f₄)
 
 /-! ## Soundness of one function -/
 
 theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) :
-    AddFresh.addOkB f (plan structs f f').f₁ = true ∧ hPre (plan structs f f').f₁ = true ∧
-      hintOk structs (plan structs f f').f₁ (plan structs f f').R = true ∧
-      LoadStore.locatedB (plan structs f f').f₁ (fwdsOf structs f' (plan structs f f')) = true ∧
-      Cfg.AdceH.checkFunc structs globals (mapFunc (fwdsOf structs f' (plan structs f f')) (plan structs f f').f₁)
-        (stage2 structs f f') = true ∧
+    ((plan structs f f').f₁ = f ∨ AddFresh.addOkB f (plan structs f f').f₁ = true) ∧
+      hPre (plan structs f f').f₁ = true ∧
+      (fwdsOf structs f' (plan structs f f') = [] ∨
+        hintOk structs (plan structs f f').f₁ (plan structs f f').R = true ∧
+        LoadStore.locatedB (plan structs f f').f₁ (fwdsOf structs f' (plan structs f f')) = true ∧
+        Cfg.AdceH.checkFunc structs globals (mapFunc (fwdsOf structs f' (plan structs f f')) (plan structs f f').f₁)
+          (stage2 structs f f') = true) ∧
       (foldsOf (plan structs f f') (stage2 structs f f') = [] ∨
         AggAlias.checkFunc structs globals (stage2 structs f f') (stage3 structs f f') = true) ∧
       (deadOf structs f f' = [] ∨
@@ -331,17 +363,54 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
     · rename_i heq; rw [of_decide_eq_true heq]
     · rfl
   change _ = true at h
-  rw [show planWith structs f f' (DomScope.of f) = plan structs f f' from rfl, hS₁] at h
-  simp only [DomScope.of, mapFuncM_eq, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
+  rw [show planWith structs f f' (DomScope.of f) = plan structs f f' from rfl] at h
+  have hfw : fwdOfWith structs (plan structs f f').f₁.defMap (plan structs f f').f₁ (plan structs f f').X
+      (plan structs f f').R (fun y => !inSet (natSet f'.ids) y) = fwdsOf structs f' (plan structs f f') := rfl
+  rw [hfw] at h
+  cases hn : Cfg.AdceNorm.checkFunc structs globals (stage4 structs f f') f' with
+  | false =>
+    change (if !Cfg.AdceNorm.checkFunc structs globals (stage4 structs f f') f' then false else _) = true at h
+    rw [hn] at h; cases h
+  | true =>
+    change (if !Cfg.AdceNorm.checkFunc structs globals (stage4 structs f f') f' then false else _) = true at h
+    rw [hn] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    rw [hS₁] at h
+    simp only [DomScope.of, mapFuncM_eq, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨hP0, hAdd⟩, hFwd⟩, hFold⟩, hDead⟩ := h
+    have hA : (plan structs f f').f₁ = f ∨ AddFresh.addOkB f (plan structs f f').f₁ = true :=
+      hAdd.imp id (·.1)
+    have hP1 : hPre (plan structs f f').f₁ = true := by
+      rcases hAdd with heq | ⟨_, hp1⟩
+      · rw [heq]; exact hP0
+      · exact hp1
+    have hFwd' : fwdsOf structs f' (plan structs f f') = [] ∨
+        hintOk structs (plan structs f f').f₁ (plan structs f f').R = true ∧
+        LoadStore.locatedB (plan structs f f').f₁ (fwdsOf structs f' (plan structs f f')) = true ∧
+        Cfg.AdceH.checkFunc structs globals (mapFunc (fwdsOf structs f' (plan structs f f')) (plan structs f f').f₁)
+          (stage2 structs f f') = true := by
+      rcases hFwd with hem | ⟨⟨h1, h2⟩, h3⟩
+      · exact Or.inl hem
+      · exact Or.inr ⟨h1, h2, h3⟩
+    exact ⟨hA, hP1, hFwd', hFold, hDead, rfl⟩
 
 /-- Hops 1 to 4: the output refines the input at the relation that carries pointer validity. -/
 theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) : FuncSimV c I (stage3 structs f f') f := by
-  obtain ⟨hA, hP, hR, hL, hD, hG, -, -⟩ := checkFunc_spec h
+  obtain ⟨hA, hP, hFwd, hG, -, -⟩ := checkFunc_spec h
   subst hc
+  have h1sim : FuncSimV c I (plan c.structs f f').f₁ f := by
+    rcases hA with heq | hA
+    · rw [heq]; exact FuncSim.ofEqSub (FuncSim.refl (fundH c I) _)
+    · exact FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA))
+  have h2sim : FuncSimV c I (stage2 c.structs f f') (plan c.structs f f').f₁ := by
+    rcases hFwd with hem | ⟨hR, hL, hD⟩
+    · have heq : stage2 c.structs f f' = (plan c.structs f f').f₁ := by
+        simp [stage2, hem, LoadStore.stage2With, dropDefs_nil, mapFuncM_eq, mapFunc_nil]
+      rw [heq]; exact FuncSim.ofEqSub (FuncSim.refl (fundH c I) _)
+    · exact FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound hD c I rfl hg))
+        (fwdSim hP hR (fwdWf_of hP (LoadStore.locatedB_sound hP hL)))
   have hGsim : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (stage3 c.structs f f') (stage2 c.structs f f') := by
     rcases hG with hempty | hG
     · have heq : stage3 c.structs f f' = stage2 c.structs f f' := by
@@ -349,16 +418,13 @@ theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f'
       rw [heq]
       exact FuncSim.refl (fundH c I) _
     · exact AggAlias.checkFunc_sound hG c I rfl hg
-  exact FuncSimV.trans (FuncSim.ofEqSub hGsim)
-    (FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound hD c I rfl hg))
-      (FuncSimV.trans (fwdSim hP hR (fwdWf_of hP (LoadStore.locatedB_sound hP hL)))
-        (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA)))))
+  exact FuncSimV.trans (FuncSim.ofEqSub hGsim) (FuncSimV.trans h2sim h1sim)
 
 /-- Hop 5. -/
 theorem hopInj {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
     FuncSim (HLang c I) (Rel.injW c I) (stage4 structs f f') (stage3 structs f f') := by
-  obtain ⟨-, -, -, -, -, -, hD, -⟩ := checkFunc_spec h
+  obtain ⟨-, -, -, -, hD, -⟩ := checkFunc_spec h
   subst hc
   rcases hD with hempty | hD
   · have heq : stage4 c.structs f f' = stage3 c.structs f f' := by
@@ -433,7 +499,7 @@ theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc} (h : secCheckUpd
     H.SecRefines (S'.update pre) S' :=
   LoadStore.secSound (checkFunc S'.module.structs S'.module.globals) (stage3 S'.module.structs) (stage4 S'.module.structs)
     (stage3_name _) (stage4_name _) (fun _ _ hc I => hopV hc S'.ctx I rfl rfl) (fun _ _ hc I => hopInj hc S'.ctx I rfl)
-    (fun _ _ hc => (checkFunc_spec hc).2.2.2.2.2.2.2) h
+    (fun _ _ hc => (checkFunc_spec hc).2.2.2.2.2) h
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'`, when `checkUpdate`
     accepts them.  Unconditional: no fact about the calldata or the code. -/

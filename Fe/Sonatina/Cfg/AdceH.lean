@@ -146,6 +146,10 @@ theorem Merge.mono {α : Type} {rm rm' : α → Prop} (h : ∀ a, rm a → rm' a
 theorem not_mem_of_not_contains {l : List Nat} {x : Nat} (h : (!l.contains x) = true) : x ∉ l := by
   simpa using h
 
+private theorem merge_refl {α : Type} {rm : α → Prop} : ∀ (l : List α), Merge rm l l
+  | [] => .last (ds := []) (fun _ h => nomatch h)
+  | _ :: rest => .cons (ds := []) (fun _ h => nomatch h) (merge_refl rest)
+
 theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGlobal}
     {syms : List String} {f f' : HFunc} (h : checkFuncS structs globals syms f f' = true) :
     Spec structs globals syms f f' := by
@@ -153,28 +157,60 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
   split at h
   · cases h
   · rename_i hguard
-    have hlen : f'.blocks.length = f.blocks.length := by
-      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hguard
-      exact hguard.2
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-    obtain ⟨⟨⟨hparams, -⟩, hall⟩, hpre⟩ := h
-    refine ⟨hpre, hparams, ?_⟩
-    rw [List.forall₂_iff_zip]
-    refine ⟨hlen, fun {b' b} hm => ?_⟩
-    have hb := hall (b', b) hm
-    rw [blockOkM_eq] at hb
-    simp only [blockOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hb
-    obtain ⟨⟨⟨hid, hterm⟩, hphis⟩, hbody⟩ := hb
-    refine ⟨hid, hterm, Merge.mono (fun φ hφ => ?_) (mergeOk_spec hphis),
-      Merge.mono (fun s hs => ?_) (mergeOk_spec hbody)⟩
-    · simp only [Bool.and_eq_true, HFunc.not_in_idSet] at hφ
-      exact ⟨hφ.1, not_mem_of_not_contains hφ.2⟩
-    · simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, HFunc.not_in_idSet] at hs
-      refine ⟨?_, fun d hd => not_mem_of_not_contains (hs.2 d hd)⟩
-      rcases hs.1 with hrm | hcl
-      · exact Or.inl hrm
-      · split at hcl
-        · exact Or.inr hcl
-        · rw [constLoadOk_nil] at hcl; cases hcl
+    simp only [Bool.or_eq_true, bne_iff_ne, Bool.not_eq_true', decide_eq_false_iff_not, not_or,
+      Decidable.not_not] at hguard
+    obtain ⟨⟨⟨-, hlen⟩, hparams⟩, -⟩ := hguard
+    split at h
+    · rename_i heq
+      have hf : f' = f := of_decide_eq_true heq
+      subst hf
+      refine ⟨h, rfl, List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl, merge_refl _, merge_refl _⟩⟩
+    · cases hcb : collectBlocks (f'.blocks.zip f.blocks) [] [] with
+      | none => simp [hcb] at h
+      | some r =>
+        obtain ⟨rmPhis, rmStmts⟩ := r
+        simp only [hcb] at h
+        obtain ⟨-, -, hblks⟩ := collectBlocks_spec hcb
+        split at h
+        · rename_i hemp
+          simp only [Bool.and_eq_true, List.isEmpty_iff] at hemp
+          obtain ⟨hp0, hs0⟩ := hemp
+          subst hp0; subst hs0
+          refine ⟨h, hparams, ?_⟩
+          rw [List.forall₂_iff_zip]
+          refine ⟨hlen, fun {b' b} hm => ?_⟩
+          obtain ⟨hid, hterm, hpm, hsm⟩ := hblks (b', b) hm
+          exact ⟨hid, hterm, Merge.mono (fun _ h => nomatch h) hpm, Merge.mono (fun _ h => nomatch h) hsm⟩
+        · split at h
+          · cases h
+          · rename_i hndisj
+            have hdisj : funcDisjoint f' (natSet (rmPhis.map (·.dst) ++ rmStmts.flatMap fun s => s.dsts.map (·.1))) = true := by
+              simpa using hndisj
+            simp only [Bool.and_eq_true, List.all_eq_true] at h
+            obtain ⟨⟨hphOk, hstOk⟩, hpre⟩ := h
+            have hnotmem : ∀ x ∈ rmPhis.map (·.dst) ++ rmStmts.flatMap (fun s => s.dsts.map (·.1)), x ∉ f'.ids := by
+              intro x hx hmem
+              have hn := funcDisjoint_spec hdisj x hmem
+              have hc : inSet (natSet (rmPhis.map (·.dst) ++ rmStmts.flatMap fun s => s.dsts.map (·.1))) x = true := by
+                rw [natSet_find?_isSome]; exact List.contains_iff_mem.mpr hx
+              unfold inSet at hc
+              rw [Option.isNone_iff_eq_none.mp hn] at hc
+              cases hc
+            refine ⟨hpre, hparams, ?_⟩
+            rw [List.forall₂_iff_zip]
+            refine ⟨hlen, fun {b' b} hm => ?_⟩
+            obtain ⟨hid, hterm, hpm, hsm⟩ := hblks (b', b) hm
+            refine ⟨hid, hterm, Merge.mono (fun φ hφ => ?_) hpm, Merge.mono (fun s hs => ?_) hsm⟩
+            · have hr := hphOk φ hφ
+              rw [rmPhiM_eq] at hr
+              exact ⟨hr, hnotmem φ.dst (List.mem_append_left _ (List.mem_map_of_mem hφ))⟩
+            · have hr := hstOk s hs
+              rw [rmInstSM_eq] at hr
+              refine ⟨?_, fun d hd => hnotmem d.1 (List.mem_append_right _ (List.mem_flatMap.mpr ⟨s, hs, List.mem_map_of_mem hd⟩))⟩
+              rcases Bool.or_eq_true_iff.mp hr with hrm | hcl
+              · exact Or.inl hrm
+              · split at hcl
+                · exact Or.inr hcl
+                · rw [constLoadOk_nil] at hcl; cases hcl
 
 end Fe.Sonatina.Cfg.AdceH

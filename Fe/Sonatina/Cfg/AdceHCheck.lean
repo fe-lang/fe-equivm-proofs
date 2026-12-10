@@ -617,19 +617,163 @@ theorem blockOkM_eq (structs : List (String × List Ty)) (globals : List HGlobal
     funext s; rw [rmInstSM_eq]
   simp only [blockOkM, blockOk, h1, h2]
 
+/-- Collect elements of `inp` removed to obtain `out`, returning `none` if `out` is not an ordered
+    subsequence of `inp`. -/
+def collectMerge {α : Type} [DecidableEq α] : List α → List α → Option (List α)
+  | [], [] => some []
+  | [], _ :: _ => none
+  | a :: inp, [] => (collectMerge inp []).map (a :: ·)
+  | a :: inp, o :: out =>
+    if a = o then collectMerge inp out
+    else (collectMerge inp (o :: out)).map (a :: ·)
+
+theorem collectMerge_spec {α : Type} [DecidableEq α] :
+    ∀ {inp out rms : List α}, collectMerge inp out = some rms → Merge (· ∈ rms) out inp
+  | [], [], _, h => by
+    simp only [collectMerge, Option.some.injEq] at h
+    exact .last (ds := []) (fun _ hm => nomatch hm)
+  | [], _ :: _, _, h => by simp [collectMerge] at h
+  | a :: inp, [], rms, h => by
+    simp only [collectMerge, Option.map_eq_some_iff] at h
+    obtain ⟨rms', h', rfl⟩ := h
+    cases collectMerge_spec h' with
+    | last hds =>
+      exact .last (fun d hd => by
+        rcases List.mem_cons.mp hd with rfl | hd
+        · exact List.mem_cons_self ..
+        · exact List.mem_cons_of_mem _ (hds d hd))
+  | a :: inp, o :: out, rms, h => by
+    simp only [collectMerge] at h
+    split at h
+    · next hao =>
+      subst hao
+      exact .cons (ds := []) (fun _ hm => nomatch hm) (collectMerge_spec h)
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨rms', h', rfl⟩ := h
+      cases collectMerge_spec h' with
+      | cons hds hm =>
+        exact .cons (ds := a :: _) (fun d hd => by
+          rcases List.mem_cons.mp hd with rfl | hd
+          · exact List.mem_cons_self ..
+          · exact List.mem_cons_of_mem _ (hds d hd))
+          (Merge.mono (fun _ hx => List.mem_cons_of_mem _ hx) hm)
+where
+  Merge.mono {α : Type} {rm rm' : α → Prop} (h : ∀ a, rm a → rm' a) :
+      ∀ {out inp : List α}, Merge rm out inp → Merge rm' out inp
+    | _, _, .last hds => .last fun d hd => h d (hds d hd)
+    | _, _, .cons hds hm => .cons (fun d hd => h d (hds d hd)) (Merge.mono h hm)
+
+/-- Check that an operand names no id in `S`. -/
+def opNotIn (S : Steps.NatMap Unit) : Operand → Bool
+  | .var x => (S.find? x).isNone
+  | .imm .. => true
+
+/-- Check that `f'` names no id in `S`, scanning `f'` directly without allocating `f'.ids` or `f'.idSet`. -/
+def funcDisjoint (f' : HFunc) (S : Steps.NatMap Unit) : Bool :=
+  f'.params.all (fun p => (S.find? p.1).isNone) &&
+  f'.blocks.all fun b =>
+    b.phis.all (fun φ => (S.find? φ.dst).isNone && φ.incoming.all (fun q => opNotIn S q.1)) &&
+    b.body.all (fun s => s.dsts.all (fun d => (S.find? d.1).isNone) && s.inst.ops.all (opNotIn S)) &&
+    b.term.ops.all (opNotIn S)
+
+private theorem opNotIn_spec {S : Steps.NatMap Unit} {o : Operand} (h : opNotIn S o = true) :
+    ∀ x ∈ o.ids, (S.find? x).isNone = true := by
+  cases o with
+  | var y =>
+    intro x hx
+    simp only [Operand.ids, List.mem_singleton] at hx
+    subst hx; exact h
+  | imm _ _ => intro _ hx; simp [Operand.ids] at hx
+
+theorem funcDisjoint_spec {f' : HFunc} {S : Steps.NatMap Unit} (h : funcDisjoint f' S = true) :
+    ∀ x ∈ f'.ids, (S.find? x).isNone = true := by
+  simp only [funcDisjoint, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hp, hb⟩ := h
+  intro x hx
+  simp only [HFunc.ids, List.mem_append, List.mem_map, List.mem_flatMap] at hx
+  rcases hx with ⟨p, hpm, rfl⟩ | ⟨b, hbm, hbx⟩
+  · exact hp p hpm
+  · have hblk := hb b hbm
+    rcases hbx with (hphi | hbody) | hterm
+    · obtain ⟨φ, hφm, hφx⟩ := hphi
+      have hφ := hblk.1.1 φ hφm
+      rcases List.mem_cons.mp hφx with rfl | hinc
+      · exact hφ.1
+      · obtain ⟨q, hqm, hqx⟩ := List.mem_flatMap.mp hinc
+        exact opNotIn_spec (hφ.2 q hqm) x hqx
+    · obtain ⟨s, hsm, hsx⟩ := hbody
+      have hs := hblk.1.2 s hsm
+      rcases hsx with ⟨d, hdm, rfl⟩ | ⟨o, hom, hox⟩
+      · exact hs.1 d hdm
+      · exact opNotIn_spec (hs.2 o hom) x hox
+    · obtain ⟨o, hom, hox⟩ := hterm
+      exact opNotIn_spec (hblk.2 o hom) x hox
+
+/-- Collect removed phis and removed statements across all block pairs, checking block id and
+    terminator equality along the way. -/
+def collectBlocks : List (HBlock × HBlock) → List Phi → List HStmt → Option (List Phi × List HStmt)
+  | [], rps, rss => some (rps, rss)
+  | (b', b) :: rest, rps, rss =>
+    if b'.id != b.id || !decide (b'.term = b.term) then none
+    else match collectMerge b.phis b'.phis, collectMerge b.body b'.body with
+      | some rp, some rs => collectBlocks rest (rp ++ rps) (rs ++ rss)
+      | _, _ => none
+
+theorem collectBlocks_spec :
+    ∀ {pairs : List (HBlock × HBlock)} {rps0 rss0 rps rss : List _},
+      collectBlocks pairs rps0 rss0 = some (rps, rss) →
+      (∀ φ ∈ rps0, φ ∈ rps) ∧ (∀ s ∈ rss0, s ∈ rss) ∧
+      ∀ p ∈ pairs, p.1.id = p.2.id ∧ p.1.term = p.2.term ∧
+        Merge (· ∈ rps) p.1.phis p.2.phis ∧ Merge (· ∈ rss) p.1.body p.2.body
+  | [], _, _, _, _, h => by
+    simp only [collectBlocks, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨fun _ h => h, fun _ h => h, fun _ h => nomatch h⟩
+  | (b', b) :: rest, rps0, rss0, rps, rss, h => by
+    simp only [collectBlocks] at h
+    split at h
+    · cases h
+    · rename_i hbt
+      simp only [Bool.or_eq_true, bne_iff_ne, Bool.not_eq_true', decide_eq_false_iff_not, not_or,
+        Decidable.not_not] at hbt
+      cases hmp : collectMerge b.phis b'.phis with
+      | none => simp [hmp] at h
+      | some rp =>
+        cases hmb : collectMerge b.body b'.body with
+        | none => simp [hmp, hmb] at h
+        | some rs =>
+          simp only [hmp, hmb] at h
+          obtain ⟨hpr, hsr, hrest⟩ := collectBlocks_spec h
+          refine ⟨fun φ hφ => hpr φ (List.mem_append_right _ hφ),
+            fun s hs => hsr s (List.mem_append_right _ hs), fun p hp => ?_⟩
+          rcases List.mem_cons.mp hp with rfl | hp'
+          · exact ⟨hbt.1, hbt.2,
+              collectMerge_spec.Merge.mono (fun φ hφ => hpr φ (List.mem_append_left _ hφ)) (collectMerge_spec hmp),
+              collectMerge_spec.Merge.mono (fun s hs => hsr s (List.mem_append_left _ hs)) (collectMerge_spec hmb)⟩
+          · exact hrest p hp'
+
 /-- `f'` is `f` with dead statements and phis removed, and dead `sym_addr`s of the symbols `syms`.  The declarations of `f`, its
     static references and the ids of `f'` are computed once, not per block. -/
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
-  if f'.name != f.name || f'.blocks.length != f.blocks.length then false else
-  let declsM := Steps.NatMap.ofList f.decls
-  let hasCL := f.blocks.any fun b => b.body.any fun s => match s.inst with | .constLoad _ _ => true | _ => false
-  let S := if hasCL then SccpLoad.refsOf structs f else []
-  let ids := f'.idSet
-  decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
-    ((f'.blocks.zip f.blocks).all fun p =>
-      blockOkM structs globals syms S declsM (fun x => (ids.find? x).isNone) p.2 p.1) &&
-    hPre f
+  if f'.name != f.name || f'.blocks.length != f.blocks.length ||
+      !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
+  else if decide (f' = f) then hPre f
+  else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
+    | none => false
+    | some (rmPhis, rmStmts) =>
+      if rmPhis.isEmpty && rmStmts.isEmpty then hPre f
+      else
+        let rmIds := rmPhis.map (·.dst) ++ rmStmts.flatMap fun s => s.dsts.map (·.1)
+        let rmSet := natSet rmIds
+        if !funcDisjoint f' rmSet then false
+        else
+          let declsM := Steps.NatMap.ofList f.decls
+          let hasCL := rmStmts.any fun s => match s.inst with | .constLoad _ _ => true | _ => false
+          let S := if hasCL then SccpLoad.refsOf structs f else []
+          rmPhis.all (rmPhiM structs declsM) &&
+            rmStmts.all (fun s => rmInstSM structs globals syms declsM s || constLoadOk structs globals S s) &&
+            hPre f
 
 /-- `f'` is `f` with dead statements and phis removed: no symbol is known to the check. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
