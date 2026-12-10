@@ -400,4 +400,491 @@ theorem replayOk_of_replayOkB {M : HModule} {ok : List String} {i : Nat} {ss : L
     obtain ⟨rfl, rfl⟩ := h
     rfl
 
+private theorem bind_ok' {α β : Type} {x : Except String α} {k : α → Except String β} {b : β}
+    (h : (x >>= k) = .ok b) : ∃ a, x = .ok a ∧ k a = .ok b := by
+  cases hx : x with
+  | error e => simp [hx, Bind.bind, Except.bind] at h
+  | ok a => exact ⟨a, rfl, by simpa [hx, Bind.bind, Except.bind] using h⟩
+
+private theorem checkMergeH_name' {f f' : HFunc} (h : checkMergeH f f' = true) : f'.name = f.name := by
+  unfold checkMergeH checkMerge at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  exact h.1.1.1.1
+
+theorem replay_of_replayOk : ∀ {M : HModule} {ok : List String} {i : Nat} {ss : List InlineSite} {M' : HModule}
+    {ok' : List String}, replayOk M ok i ss = .ok (M', ok') → replay M ok i ss = .ok M'
+  | M, ok, i, [], M', ok', h => by
+    simp only [replayOk, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    rfl
+  | M, ok, i, s :: ss, M', ok', h => by
+    simp only [replayOk] at h
+    obtain ⟨⟨M₁, ok₁⟩, h₁, h₂⟩ := bind_ok' h
+    simp only [replay, h₁]
+    exact replay_of_replayOk h₂
+
+theorem replayOk_append : ∀ {M : HModule} {ok : List String} {i : Nat} {xs : List InlineSite} {M₁ : HModule}
+    {ok₁ : List String}, replayOk M ok i xs = .ok (M₁, ok₁) →
+      ∀ ys, replayOk M ok i (xs ++ ys) = replayOk M₁ ok₁ (i + xs.length) ys
+  | M, ok, i, [], M₁, ok₁, h, ys => by
+    simp only [replayOk, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+  | M, ok, i, s :: xs, M₁, ok₁, h, ys => by
+    simp only [replayOk] at h
+    obtain ⟨⟨M₂, ok₂⟩, h₁, h₂⟩ := bind_ok' h
+    simp only [List.cons_append, replayOk, h₁, List.length_cons]
+    show replayOk M₂ ok₂ (i + 1) (xs ++ ys) = replayOk M₁ ok₁ (i + (xs.length + 1)) ys
+    rw [replayOk_append h₂ ys, show i + 1 + xs.length = i + (xs.length + 1) by omega]
+
+/-! ## Framing `replayOk` to touched functions
+
+Each chunk of an inline pass touches only a small subset of the module's functions (its callers and
+callees).  `selectMask ms M.funcs` extracts that subset in module order, and `patchMask ms M.funcs sub'.funcs`
+puts the updated subset back.  When `M`'s function names are distinct (`Nodup`), running `replayOk` on
+the masked sub-module lifts directly to `M`, so chunk proof files only pass touched functions through
+`decide +kernel`. -/
+
+/-- Keep elements at positions where `mask` is `true`, preserving order. -/
+def selectMask {α : Type} : List Bool → List α → List α
+  | true :: ms, x :: xs => x :: selectMask ms xs
+  | false :: ms, _ :: xs => selectMask ms xs
+  | _, _ => []
+
+/-- Replace elements at positions where `mask` is `true` with successive elements of `ys`,
+    keeping elements at `false` positions unchanged. -/
+def patchMask {α : Type} : List Bool → List α → List α → List α
+  | true :: ms, _ :: xs, y :: ys => y :: patchMask ms xs ys
+  | false :: ms, x :: xs, ys => x :: patchMask ms xs ys
+  | _, xs, _ => xs
+
+private theorem mem_selectMask {α : Type} : ∀ {ms : List Bool} {xs : List α} {x : α},
+    x ∈ selectMask ms xs → x ∈ xs
+  | [], _, _, h => by simp [selectMask] at h
+  | _ :: _, [], _, h => by simp [selectMask] at h
+  | true :: ms, a :: xs, x, h => by
+    simp only [selectMask, List.mem_cons] at h ⊢
+    rcases h with rfl | h
+    · exact .inl rfl
+    · exact .inr (mem_selectMask h)
+  | false :: ms, a :: xs, x, h => List.mem_cons_of_mem a (mem_selectMask h)
+
+private theorem find?_selectMask_eq : ∀ {ms : List Bool} {xs : List HFunc} {nm : String} {f : HFunc},
+    (xs.map (·.name)).Nodup → (selectMask ms xs).find? (·.name == nm) = some f →
+      xs.find? (·.name == nm) = some f
+  | [], _, _, _, _, h => by simp [selectMask] at h
+  | _ :: _, [], _, _, _, h => by simp [selectMask] at h
+  | true :: ms, x :: xs, nm, f, hnd, h => by
+    simp only [selectMask, List.find?_cons] at h ⊢
+    cases hx : (x.name == nm)
+    · simp only [hx] at h
+      exact find?_selectMask_eq (List.nodup_cons.mp hnd).2 h
+    · simpa [hx] using h
+  | false :: ms, x :: xs, nm, f, hnd, h => by
+    simp only [selectMask] at h
+    have hmem : f ∈ xs := mem_selectMask (List.mem_of_find?_eq_some h)
+    have hfn : f.name = nm := by simpa using List.find?_some h
+    have hne : x.name ≠ nm := by
+      intro heq
+      have h1 : nm ∈ xs.map (·.name) := hfn ▸ List.mem_map_of_mem hmem
+      rw [← heq] at h1
+      exact (List.nodup_cons.mp hnd).1 h1
+    have hbf : (x.name == nm) = false := beq_false_of_ne hne
+    simp only [List.find?_cons, hbf]
+    exact find?_selectMask_eq (List.nodup_cons.mp hnd).2 h
+
+private theorem update_single_map (f' : HFunc) (xs : List HFunc) :
+    (xs.map fun g => ([f'].find? (·.name == g.name)).getD g).map (·.name) = xs.map (·.name) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.find?_cons, List.find?_nil, List.cons.injEq]
+    refine ⟨?_, ih⟩
+    cases h : (f'.name == x.name)
+    · rfl
+    · simpa using h
+
+private theorem update_single_selectMask (f' : HFunc) : ∀ (ms : List Bool) (xs : List HFunc),
+    (selectMask ms xs).map (fun g => ([f'].find? (·.name == g.name)).getD g) =
+      selectMask ms (xs.map fun g => ([f'].find? (·.name == g.name)).getD g)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | true :: _, [] => rfl
+  | false :: _, [] => rfl
+  | true :: ms, x :: xs => by
+    simp only [selectMask, List.map_cons, update_single_selectMask f' ms xs]
+  | false :: ms, x :: xs => by
+    simp only [selectMask, List.map_cons, update_single_selectMask f' ms xs]
+
+private theorem patchMask_selectMask_self {α : Type} : ∀ (ms : List Bool) (xs : List α),
+    patchMask ms xs (selectMask ms xs) = xs
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | true :: _, [] => rfl
+  | false :: _, [] => rfl
+  | true :: ms, x :: xs => by simp [selectMask, patchMask, patchMask_selectMask_self ms xs]
+  | false :: ms, x :: xs => by simp [selectMask, patchMask, patchMask_selectMask_self ms xs]
+
+private theorem update_single_id_of_not_mem (f' : HFunc) : ∀ {xs : List HFunc},
+    f'.name ∉ xs.map (·.name) →
+      xs.map (fun g => ([f'].find? (·.name == g.name)).getD g) = xs
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.map_cons, List.mem_cons, not_or] at h
+    have hne : (f'.name == x.name) = false := beq_false_of_ne h.1
+    rw [List.map_cons, update_single_id_of_not_mem f' h.2]
+    simp [hne]
+
+private theorem patchMask_update_single (f' : HFunc) : ∀ {ms : List Bool} {xs : List HFunc},
+    (xs.map (·.name)).Nodup → f'.name ∈ (selectMask ms xs).map (·.name) →
+      patchMask ms xs ((selectMask ms xs).map fun g => ([f'].find? (·.name == g.name)).getD g) =
+        xs.map (fun g => ([f'].find? (·.name == g.name)).getD g)
+  | [], _, _, h => by simp [selectMask] at h
+  | true :: _, [], _, h => by simp [selectMask] at h
+  | false :: _, [], _, h => by simp [selectMask] at h
+  | true :: ms, x :: xs, hnd, h => by
+    obtain ⟨hx, hnd'⟩ := List.nodup_cons.mp hnd
+    simp only [selectMask, List.map_cons, patchMask, List.mem_cons] at h ⊢
+    rcases h with heq | hmem
+    · have hnot : f'.name ∉ xs.map (·.name) := heq ▸ hx
+      have hnotS : f'.name ∉ (selectMask ms xs).map (·.name) := fun hm => by
+        obtain ⟨y, hy, hyn⟩ := List.mem_map.mp hm
+        exact hnot (hyn ▸ List.mem_map_of_mem (mem_selectMask hy))
+      rw [update_single_id_of_not_mem f' hnotS, update_single_id_of_not_mem f' hnot,
+        patchMask_selectMask_self]
+    · rw [patchMask_update_single f' hnd' hmem]
+  | false :: ms, x :: xs, hnd, h => by
+    obtain ⟨hx, hnd'⟩ := List.nodup_cons.mp hnd
+    simp only [selectMask] at h
+    have hnotx : f'.name ≠ x.name := by
+      intro heq
+      obtain ⟨y, hy, hyn⟩ := List.mem_map.mp h
+      have h1 : f'.name ∈ xs.map (·.name) := hyn ▸ List.mem_map_of_mem (mem_selectMask hy)
+      rw [heq] at h1
+      exact hx h1
+    have hbf : (f'.name == x.name) = false := beq_false_of_ne hnotx
+    simp only [selectMask, patchMask, List.map_cons]
+    rw [patchMask_update_single f' hnd' h]
+    simp [hbf]
+
+private theorem patchMask_patchMask {α : Type} : ∀ (ms : List Bool) (xs ys zs : List α),
+    ys.length = (selectMask ms xs).length → zs.length = (selectMask ms xs).length →
+      patchMask ms (patchMask ms xs ys) zs = patchMask ms xs zs
+  | [], _, _, _, _, _ => rfl
+  | true :: _, [], _, _, _, _ => rfl
+  | false :: _, [], _, _, _, _ => rfl
+  | true :: ms, x :: xs, [], _, hy, _ => by simp [selectMask] at hy
+  | true :: ms, x :: xs, _ :: _, [], _, hz => by simp [selectMask] at hz
+  | true :: ms, x :: xs, _ :: ys, z :: zs, hy, hz => by
+    simp only [selectMask, List.length_cons, Nat.add_right_cancel_iff] at hy hz
+    simp only [patchMask, patchMask_patchMask ms xs ys zs hy hz]
+  | false :: ms, x :: xs, ys, zs, hy, hz => by
+    simp only [selectMask] at hy hz
+    simp only [patchMask, patchMask_patchMask ms xs ys zs hy hz]
+
+private theorem replayOk_len : ∀ {M : HModule} {ok : List String} {i : Nat} {ss : List InlineSite}
+    {M' : HModule} {ok' : List String},
+    replayOk M ok i ss = .ok (M', ok') → M'.funcs.length = M.funcs.length
+  | M, ok, i, [], M', ok', h => by
+    simp only [replayOk, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    rfl
+  | M, ok, i, s :: ss, M', ok', h => by
+    simp only [replayOk] at h
+    obtain ⟨⟨M₁, ok₁⟩, h₁, h₂⟩ := bind_ok' h
+    have hs : ∃ M₂ ok₂, site M ok s = .ok (M₂, ok₂) ∧ M₂ = M₁ := by
+      cases hsite : site M ok s with
+      | error e => simp [hsite, Except.mapError] at h₁
+      | ok p =>
+        rcases p with ⟨M₂, ok₂⟩
+        simp only [hsite, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at h₁
+        exact ⟨M₂, ok₂, rfl, h₁.1⟩
+    obtain ⟨M₂, ok₂, hsite, rfl⟩ := hs
+    have hlen1 : M₂.funcs.length = M.funcs.length := by
+      unfold site at hsite
+      cases hf : M.funcN s.caller with
+      | none => simp [hf] at hsite
+      | some f =>
+        cases hg : M.funcN s.callee with
+        | none => simp [hf, hg] at hsite
+        | some g =>
+          simp only [hf, hg] at hsite
+          obtain ⟨ok_a, _, hsite⟩ := bind_ok' hsite
+          obtain ⟨ok_b, _, hsite⟩ := bind_ok' hsite
+          obtain ⟨f', _, hsite⟩ := bind_ok' hsite
+          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hsite
+          obtain ⟨rfl, -⟩ := hsite
+          rw [HModule.updateF_eq]
+          simp [HModule.update]
+    exact (replayOk_len h₂).trans hlen1
+
+private theorem full_name' {structs : List (String × List Ty)} {f g : HFunc} {s : InlineSite} {f' : HFunc}
+    (h : full structs f g s = .ok f') : f'.name = f.name := by
+  rcases s with ⟨caller, callee, block, index, shape, sblocks, svalues, cont, returns, results⟩
+  unfold full at h
+  obtain ⟨⟨b, pre, rs, args, post⟩, _, h⟩ := bind_ok' h
+  simp only at h
+  cases he : g.blocks.head? with
+  | none => rw [he] at h; cases h
+  | some e =>
+    rw [he] at h; simp only at h
+    by_cases h1 : (args.length == g.params.length) = true
+    · simp only [h1, ↓reduceIte] at h
+      cases h2 : (args.zip g.params).find? (fun x => !argOk structs f.decls x.1 x.2.2) with
+      | some _ => rw [h2] at h; cases h
+      | none =>
+        rw [h2] at h; simp only at h
+        by_cases h3 : runsFresh (nextVal f) svalues = true
+        · simp only [h3, ↓reduceIte] at h
+          by_cases h4 : runsFresh (nextBlock f) sblocks = true
+          · simp only [h4, ↓reduceIte] at h
+            by_cases h5 : runsSrcDisjoint sblocks = true
+            · simp only [h5, ↓reduceIte] at h
+              by_cases h6 : (decide (nextBlock f ≤ cont.getD 4294967295) && !inDst sblocks (cont.getD 4294967295)) = true
+              · simp only [h6, ↓reduceIte] at h
+                cases hE : runMap sblocks e.id with
+                | none => rw [hE] at h; cases h
+                | some E =>
+                  rw [hE] at h; simp only at h
+                  obtain ⟨copies, _, h⟩ := bind_ok' h
+                  cases cont with
+                  | none =>
+                    simp only at h
+                    by_cases hrr : (returns.isEmpty && results.isEmpty) = true
+                    · simp only [hrr, ↓reduceIte, pure_bind] at h
+                      cases h7 : b.term.succs.find? (fun x => ((f.block? x).map fun S => S.phis.any trivialPhi).getD false) with
+                      | some _ => rw [h7] at h; cases h
+                      | none =>
+                        rw [h7] at h; simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+                        obtain ⟨blks, _, h⟩ := bind_ok' h; cases h; rfl
+                    · simp only [hrr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+                  | some c =>
+                    simp only at h
+                    by_cases hrl : (results.length == rs.length) = true
+                    · simp only [hrl, ↓reduceIte] at h
+                      obtain ⟨rets, _, h⟩ := bind_ok' h
+                      rcases rets with _ | ⟨⟨R, os⟩, _ | ⟨q, qs⟩⟩
+                      · cases h
+                      · simp only at h
+                        split at h
+                        · cases h
+                        · simp only [pure_bind] at h
+                          cases h7 : b.term.succs.find? (fun x => ((f.block? x).map fun S => S.phis.any trivialPhi).getD false) with
+                          | some _ => rw [h7] at h; cases h
+                          | none =>
+                            rw [h7] at h; simp only [Option.isSome_some, ↓reduceIte] at h; cases h; rfl
+                      · simp only at h
+                        by_cases hndR : decide returns.Nodup = true
+                        · simp only [hndR, ↓reduceIte] at h
+                          obtain ⟨ps, _, h⟩ := bind_ok' h
+                          by_cases hndP : decide ps.Nodup = true
+                          · simp only [hndP, ↓reduceIte, pure_bind] at h
+                            cases h7 : b.term.succs.find? (fun x => ((f.block? x).map fun S => S.phis.any trivialPhi).getD false) with
+                            | some _ => rw [h7] at h; cases h
+                            | none =>
+                              rw [h7] at h; simp only [Option.isSome_some, ↓reduceIte] at h; cases h; rfl
+                          · simp only [hndP, Bool.false_eq_true, ↓reduceIte] at h; cases h
+                        · simp only [hndR, Bool.false_eq_true, ↓reduceIte] at h; cases h
+                    · simp only [hrl, Bool.false_eq_true, ↓reduceIte] at h; cases h
+              · simp only [h6, Bool.false_eq_true, ↓reduceIte] at h; cases h
+            · simp only [h5, Bool.false_eq_true, ↓reduceIte] at h; cases h
+          · simp only [h4, Bool.false_eq_true, ↓reduceIte] at h; cases h
+        · simp only [h3, Bool.false_eq_true, ↓reduceIte] at h; cases h
+    · simp only [h1, Bool.false_eq_true, ↓reduceIte] at h; cases h
+
+private theorem rebuild_name' {structs : List (String × List Ty)} {f g : HFunc} {s : InlineSite} {f' : HFunc}
+    (h : rebuild structs f g s = .ok f') : f'.name = f.name := by
+  unfold rebuild at h
+  split at h
+  · exact full_name' h
+  · obtain ⟨fT, _, h⟩ := bind_ok' h
+    obtain ⟨fF, hF, h⟩ := bind_ok' h
+    by_cases hm : checkMergeH fF fT = true
+    · simp only [hm, ↓reduceIte] at h
+      cases h
+      exact (checkMergeH_name' hm).trans (full_name' hF)
+    · simp only [hm] at h
+      cases h
+
+private theorem site_frame {M : HModule} {ms : List Bool} {ok : List String} {s : InlineSite}
+    {sub₁ : HModule} {ok₁ : List String}
+    (hnd : (M.funcs.map (·.name)).Nodup)
+    (h : site { M with funcs := selectMask ms M.funcs } ok s = .ok (sub₁, ok₁)) :
+    site M ok s = .ok ({ M with funcs := patchMask ms M.funcs sub₁.funcs }, ok₁) ∧
+      sub₁ = { M with funcs := selectMask ms (patchMask ms M.funcs sub₁.funcs) } ∧
+      sub₁.funcs.length = (selectMask ms M.funcs).length ∧
+      (patchMask ms M.funcs sub₁.funcs).map (·.name) = M.funcs.map (·.name) := by
+  unfold site at h ⊢
+  simp only [HModule.funcN_eq] at h ⊢
+  cases hf : ({ M with funcs := selectMask ms M.funcs } : HModule).func? s.caller with
+  | none => simp [hf] at h
+  | some f =>
+    have hfM : M.func? s.caller = some f := find?_selectMask_eq hnd hf
+    cases hg : ({ M with funcs := selectMask ms M.funcs } : HModule).func? s.callee with
+    | none => simp [hf, hg] at h
+    | some g =>
+      have hgM : M.func? s.callee = some g := find?_selectMask_eq hnd hg
+      simp only [hf, hg, hfM, hgM] at h ⊢
+      obtain ⟨ok_a, he1, h⟩ := bind_ok' h
+      obtain ⟨ok_b, he2, h⟩ := bind_ok' h
+      obtain ⟨f', hr, h⟩ := bind_ok' h
+      simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have hfn : f'.name = f.name := rebuild_name' hr
+      have hmem : f'.name ∈ (selectMask ms M.funcs).map (·.name) := by
+        rw [hfn]
+        exact List.mem_map_of_mem (List.mem_of_find?_eq_some hf)
+      let sub0 : HModule := { M with funcs := selectMask ms M.funcs }
+      have hsubf : (sub0.updateF [f']).funcs =
+          (selectMask ms M.funcs).map (fun g => ([f'].find? (·.name == g.name)).getD g) := by
+        rw [HModule.updateF_eq]; rfl
+      have hMf : (M.updateF [f']).funcs =
+          M.funcs.map (fun g => ([f'].find? (·.name == g.name)).getD g) := by
+        rw [HModule.updateF_eq]; rfl
+      have hpatch : patchMask ms M.funcs (sub0.updateF [f']).funcs = (M.updateF [f']).funcs := by
+        rw [hsubf, hMf]
+        exact patchMask_update_single f' hnd hmem
+      have hlen : (sub0.updateF [f']).funcs.length = (selectMask ms M.funcs).length := by
+        rw [hsubf, List.length_map]
+      have hMeq : M.updateF [f'] = { M with funcs := patchMask ms M.funcs (sub0.updateF [f']).funcs } := by
+        rw [hpatch, HModule.updateF_eq]
+        rfl
+      refine ⟨?_, ?_, hlen, ?_⟩
+      · simp only [he1, Bind.bind, Except.bind, he2, hr, Pure.pure, Except.pure]
+        exact congrArg Except.ok (Prod.ext hMeq rfl)
+      · show sub0.updateF [f'] = { M with funcs := selectMask ms (patchMask ms M.funcs (sub0.updateF [f']).funcs) }
+        rw [hpatch, hMf, ← update_single_selectMask, ← hsubf, HModule.updateF_eq]
+        rfl
+      · show (patchMask ms M.funcs (sub0.updateF [f']).funcs).map (·.name) = M.funcs.map (·.name)
+        rw [hpatch, hMf]
+        exact update_single_map f' M.funcs
+
+/-- Frame theorem for `replayOk`: running `replayOk` on the masked sub-module
+    `{ M with funcs := selectMask ms M.funcs }` lifts directly to `M` whenever
+    `M`'s function names are distinct, producing `{ M with funcs := patchMask ms M.funcs sub'.funcs }`. -/
+theorem replayOk_frame : ∀ {M : HModule} {ms : List Bool} {ok : List String} {i : Nat}
+    {ss : List InlineSite} {sub' : HModule} {ok' : List String},
+    (M.funcs.map (·.name)).Nodup →
+    replayOk { M with funcs := selectMask ms M.funcs } ok i ss = .ok (sub', ok') →
+    replayOk M ok i ss = .ok ({ M with funcs := patchMask ms M.funcs sub'.funcs }, ok') ∧
+      (patchMask ms M.funcs sub'.funcs).map (·.name) = M.funcs.map (·.name)
+  | M, ms, ok, i, [], sub', ok', _, h => by
+    simp only [replayOk, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [replayOk, pure, Except.pure, patchMask_selectMask_self, and_self]
+  | M, ms, ok, i, s :: ss, sub', ok', hnd, h => by
+    simp only [replayOk] at h ⊢
+    obtain ⟨⟨sub₁, ok₁⟩, h₁, h₂⟩ := bind_ok' h
+    cases hs : site { M with funcs := selectMask ms M.funcs } ok s with
+    | error e => simp [hs, Except.mapError] at h₁
+    | ok p =>
+      rcases p with ⟨sub₁', ok₁'⟩
+      simp only [hs, Except.mapError, Except.ok.injEq, Prod.mk.injEq] at h₁
+      obtain ⟨rfl, rfl⟩ := h₁
+      obtain ⟨hsiteM, hsub₁, hlen₁, hnames₁⟩ := site_frame hnd hs
+      let M₁ : HModule := { M with funcs := patchMask ms M.funcs sub₁'.funcs }
+      have hnd₁ : (M₁.funcs.map (·.name)).Nodup := by
+        show ((patchMask ms M.funcs sub₁'.funcs).map (·.name)).Nodup
+        rw [hnames₁]
+        exact hnd
+      have hsub₁' : sub₁' = { M₁ with funcs := selectMask ms M₁.funcs } := hsub₁
+      rw [hsub₁'] at h₂
+      have hlen' : sub'.funcs.length = (selectMask ms M.funcs).length := by
+        have hl := replayOk_len h₂
+        rw [← hsub₁'] at hl
+        exact hl.trans hlen₁
+      obtain ⟨hrec, hrecN⟩ := replayOk_frame hnd₁ h₂
+      have hpm : patchMask ms M₁.funcs sub'.funcs = patchMask ms M.funcs sub'.funcs :=
+        patchMask_patchMask ms M.funcs sub₁'.funcs sub'.funcs hlen₁ hlen'
+      refine ⟨?_, ?_⟩
+      · simp only [hsiteM, Except.mapError]
+        show replayOk M₁ ok₁' (i + 1) ss =
+          .ok ({ M with funcs := patchMask ms M.funcs sub'.funcs }, ok')
+        rw [hrec]
+        congr 2
+        show ({ M₁ with funcs := patchMask ms M₁.funcs sub'.funcs } : HModule) =
+          { M with funcs := patchMask ms M.funcs sub'.funcs }
+        simp only [M₁, hpm]
+      · rw [← hpm, hrecN]
+        exact hnames₁
+
+/-- Distribute `List.map` across `++` when each half is already proved equal. -/
+theorem map_append_eq {α β : Type} {f : α → β} {xs₁ xs₂ : List α} {ys₁ ys₂ : List β}
+    (h₁ : xs₁.map f = ys₁) (h₂ : xs₂.map f = ys₂) :
+    (xs₁ ++ xs₂).map f = ys₁ ++ ys₂ := by
+  rw [List.map_append, h₁, h₂]
+
+private theorem selectMask_append {α : Type} : ∀ {ms₁ ms₂ : List Bool} {xs₁ xs₂ : List α},
+    ms₁.length = xs₁.length →
+    selectMask (ms₁ ++ ms₂) (xs₁ ++ xs₂) = selectMask ms₁ xs₁ ++ selectMask ms₂ xs₂
+  | [], _, [], _, _ => rfl
+  | [], _, _ :: _, _, hl => by simp at hl
+  | _ :: _, _, [], _, hl => by simp at hl
+  | true :: ms₁, ms₂, x :: xs₁, xs₂, hl => by
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+    simp only [List.cons_append, selectMask, selectMask_append hl]
+  | false :: ms₁, ms₂, _ :: xs₁, xs₂, hl => by
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
+    simp only [List.cons_append, selectMask, selectMask_append hl]
+
+private theorem patchMask_append {α : Type} : ∀ {ms₁ ms₂ : List Bool} {xs₁ xs₂ ys₁ ys₂ : List α},
+    ms₁.length = xs₁.length → ys₁.length = (selectMask ms₁ xs₁).length →
+    patchMask (ms₁ ++ ms₂) (xs₁ ++ xs₂) (ys₁ ++ ys₂) =
+      patchMask ms₁ xs₁ ys₁ ++ patchMask ms₂ xs₂ ys₂
+  | [], _, [], _, [], _, _, _ => rfl
+  | [], _, [], _, _ :: _, _, _, hy => by simp [selectMask] at hy
+  | [], _, _ :: _, _, _, _, hl, _ => by simp at hl
+  | _ :: _, _, [], _, _, _, hl, _ => by simp at hl
+  | true :: ms₁, ms₂, x :: xs₁, xs₂, [], _, _, hy => by simp [selectMask] at hy
+  | true :: ms₁, ms₂, x :: xs₁, xs₂, y :: ys₁, ys₂, hl, hy => by
+    simp only [List.length_cons, selectMask, Nat.add_right_cancel_iff] at hl hy
+    simp only [List.cons_append, patchMask, patchMask_append hl hy]
+  | false :: ms₁, ms₂, x :: xs₁, xs₂, ys₁, ys₂, hl, hy => by
+    simp only [List.length_cons, selectMask, Nat.add_right_cancel_iff] at hl hy
+    simp only [List.cons_append, patchMask, patchMask_append hl hy]
+
+/-- Balanced-append witness that `selectMask ms xs = sub` and `patchMask ms xs sub' = ys`
+    with matching lengths, allowing depth-bounded `rfl` leaves in generated proof files. -/
+structure MaskChunk {α : Type} (ms : List Bool) (xs ys sub sub' : List α) : Prop where
+  len_ms : ms.length = xs.length
+  sel : selectMask ms xs = sub
+  len_sub' : sub'.length = sub.length
+  pat : patchMask ms xs sub' = ys
+
+/-- Leaf constructor for `MaskChunk` proved by definitional equality on a small slice. -/
+theorem MaskChunk.of_rfl {α : Type} {ms : List Bool} {xs ys sub sub' : List α}
+    (hl : ms.length = xs.length := by simp only [List.length_cons, List.length_nil])
+    (hs : selectMask ms xs = sub := by rfl)
+    (hy : sub'.length = sub.length := by simp only [List.length_cons, List.length_nil])
+    (hp : patchMask ms xs sub' = ys := by rfl) :
+    MaskChunk ms xs ys sub sub' :=
+  ⟨hl, hs, hy, hp⟩
+
+/-- Combine two `MaskChunk` witnesses across `++`. -/
+theorem MaskChunk.append {α : Type} {ms₁ ms₂ : List Bool}
+    {xs₁ xs₂ ys₁ ys₂ sub₁ sub₂ sub'₁ sub'₂ : List α}
+    (h₁ : MaskChunk ms₁ xs₁ ys₁ sub₁ sub'₁) (h₂ : MaskChunk ms₂ xs₂ ys₂ sub₂ sub'₂) :
+    MaskChunk (ms₁ ++ ms₂) (xs₁ ++ xs₂) (ys₁ ++ ys₂) (sub₁ ++ sub₂) (sub'₁ ++ sub'₂) where
+  len_ms := by simp [h₁.len_ms, h₂.len_ms]
+  sel := by rw [selectMask_append h₁.len_ms, h₁.sel, h₂.sel]
+  len_sub' := by simp [h₁.len_sub', h₂.len_sub']
+  pat := by rw [patchMask_append h₁.len_ms (h₁.sel ▸ h₁.len_sub'), h₁.pat, h₂.pat]
+
+/-- Lift a chunk proof `replayOk sub ok i ss = .ok (sub', ok')` to full modules `M` and `M'`
+    using a `MaskChunk` witness and shared header fields (`structs`, `fixedLimit`, `globals`). -/
+theorem replayOk_frame_chunk {M M' sub sub' : HModule} {ms : List Bool}
+    {ok ok' : List String} {i : Nat} {ss : List InlineSite}
+    (hnd : (M.funcs.map (·.name)).Nodup)
+    (hm : MaskChunk ms M.funcs M'.funcs sub.funcs sub'.funcs)
+    (hM' : { M with funcs := M'.funcs } = M')
+    (hsub : { M with funcs := sub.funcs } = sub)
+    (hres : replayOk sub ok i ss = .ok (sub', ok')) :
+    replayOk M ok i ss = .ok (M', ok') ∧ M'.funcs.map (·.name) = M.funcs.map (·.name) := by
+  have hres' : replayOk { M with funcs := selectMask ms M.funcs } ok i ss = .ok (sub', ok') := by
+    rw [hm.sel, hsub]; exact hres
+  obtain ⟨hr, hn⟩ := replayOk_frame hnd hres'
+  rw [hm.pat] at hr hn
+  rw [hM'] at hr
+  exact ⟨hr, hn⟩
+
 end Fe.Sonatina.Stage3.Place.Inline

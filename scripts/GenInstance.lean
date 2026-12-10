@@ -56,6 +56,13 @@ partial def balancedAppend (chunks : Array String) (lo hi : Nat) : String :=
     let mid := (lo + hi) / 2
     s!"({balancedAppend chunks lo mid} ++ {balancedAppend chunks mid hi})"
 
+/-- Build a balanced binary proof term matching `balancedAppend` over `hi - lo` leaves. -/
+partial def balancedProof (leaf : String) (comb : String → String → String) (lo hi : Nat) : String :=
+  if hi ≤ lo + 1 then leaf
+  else
+    let mid := (lo + hi) / 2
+    comb (balancedProof leaf comb lo mid) (balancedProof leaf comb mid hi)
+
 /-- Format any list as a balanced `++` tree of at most `chunk`-element `[...]` literals. -/
 def fmtList {α : Type} (f : α → String) (xs : List α) (chunk : Nat := 32) : String :=
   if xs.isEmpty then "[]"
@@ -743,7 +750,41 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
       if next % chunkSize == 0 || next == numSites then
         let (fb, fl, bm, bo) := recordBoundary next curM curOk fnBuckets fnList boundaryMods boundaryOks
         fnBuckets := fb; fnList := fl; boundaryMods := bm; boundaryOks := bo
-  IO.println s!"pre-flight OK: {name} inline ({sites.length} sites, {fnList.size} boundary HFuncs, {numChunks} chunks of {chunkSize})"
+  let mut seenNames : Std.HashMap String Unit := {}
+  let mut isNodup := true
+  for f in M0.funcs do
+    if seenNames.contains f.name then isNodup := false
+    seenNames := seenNames.insert f.name ()
+  let nSlices := (chunksOf 32 M0.funcs).length
+  let fmtMasked (mask : List Bool) (ids : List Nat) : String :=
+    let slices := chunksOf 32 (mask.zip ids)
+    if slices.isEmpty then "[]"
+    else
+      let parts := slices.map fun sl =>
+        let kept := sl.filterMap fun (b, idx) => if b then some s!"fn_{idx}" else none
+        "[" ++ ", ".intercalate kept ++ "]"
+      balancedAppend parts.toArray 0 parts.length
+  let mut chunkMasks : Array (List Bool × List Nat × List Nat × Nat) := #[]
+  if isNodup then
+    for c in List.range numChunks do
+      let lo := c * chunkSize
+      let hi := Nat.min (lo + chunkSize) numSites
+      let chunkSites := (sites.drop lo).take (hi - lo)
+      let mut touched : Std.HashMap String Unit := {}
+      for s in chunkSites do
+        touched := touched.insert s.caller ()
+        touched := touched.insert s.callee ()
+      let mask := M0.funcs.map (fun f => touched.contains f.name)
+      let loIds := (boundaryMods[c]!).2
+      let hiIds := (boundaryMods[c + 1]!).2
+      let keptCount := (mask.filter id).length
+      chunkMasks := chunkMasks.push (mask, loIds, hiIds, keptCount)
+  let scopedInfo :=
+    if isNodup && numChunks > 0 then
+      let counts := chunkMasks.toList.map fun (_, _, _, k) => toString k
+      s!", scoped funcs/chunk: [{", ".intercalate counts}]/{M0.funcs.length}"
+    else ""
+  IO.println s!"pre-flight OK: {name} inline ({sites.length} sites, {fnList.size} boundary HFuncs, {numChunks} chunks of {chunkSize}{scopedInfo})"
 
   let ns := s!"Fe.Generated.{name}Inline"
   let imp (m : String) := s!"import {modPrefix}.{m}"
@@ -773,6 +814,16 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
     let fnRefs := fmtList (fun idx => s!"fn_{idx}") ids
     defs := defs ++ s!"noncomputable def M_{k} : HModule := \{ structs := structs, funcs := {fnRefs}, fixedLimit := fixedLimit, globals := globals }\n"
   defs := defs ++ "\n"
+  if isNodup && numChunks > 0 then
+    for ((mask, loIds, hiIds, _), c) in chunkMasks.toList.zipIdx do
+      let maskStr := fmtList rep mask
+      let loRefs := fmtMasked mask loIds
+      let hiRefs := fmtMasked mask hiIds
+      defs := defs ++
+        s!"noncomputable def mask_{c} : List Bool := {maskStr}\n" ++
+        s!"noncomputable def sub_{c} : HModule := \{ structs := structs, funcs := {loRefs}, fixedLimit := fixedLimit, globals := globals }\n" ++
+        s!"noncomputable def sub'_{c} : HModule := \{ structs := structs, funcs := {hiRefs}, fixedLimit := fixedLimit, globals := globals }\n"
+    defs := defs ++ "\n"
   for (k, ok) in boundaryOks.toList do
     defs := defs ++ s!"noncomputable def ok_{k} : List String := {fmtList fmtStr ok}\n"
   defs := defs ++ s!"\nend {ns}\n"
@@ -783,29 +834,63 @@ def runInline (sidecarPath outDir modPrefix name : String) (chunkSize : Nat) : I
   for c in List.range numChunks do
     let lo := c * chunkSize
     let hi := Nat.min (lo + chunkSize) numSites
+    let thmDecl :=
+      if isNodup then
+        s!"theorem sub_chunk_{c} : Inline.replayOk sub_{c} ok_{lo} {lo} chunkSites_{c} = .ok (sub'_{c}, ok_{hi}) :=\n" ++
+        "  Inline.replayOk_of_replayOkB (by decide +kernel)\n\n"
+      else
+        s!"theorem chunk_{c} : Inline.replayOk M_{lo} ok_{lo} {lo} chunkSites_{c} = .ok (M_{hi}, ok_{hi}) :=\n" ++
+        "  Inline.replayOk_of_replayOkB (by decide +kernel)\n\n"
     let body :=
       "import Fe.Sonatina.Stage3.Steps.InlineCheck\n" ++
       s!"{imp "InlineDefs"}\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Fe.Sonatina.Stage3.Place\n\n" ++
-      s!"theorem chunk_{c} : Inline.replayOk M_{lo} ok_{lo} {lo} chunkSites_{c} = .ok (M_{hi}, ok_{hi}) :=\n" ++
-      "  Inline.replayOk_of_replayOkB (by decide +kernel)\n\n" ++
+      thmDecl ++
       s!"end {ns}\n"
     writeOut outDir s!"Chunk_{c}.lean" body
     chunkImports := chunkImports ++ s!"{imp s!"Chunk_{c}"}\n"
 
-  -- Layer 2: InlineChain.lean (ZERO decide +kernel!)
+  -- Layer 2: InlineChain.lean (imports ONLY InlineCheck -> ~850 MB!)
   let mut chain :=
-    "import Fe.Sonatina.Stage3.Steps.InlineSplit\n" ++
+    "import Fe.Sonatina.Stage3.Steps.InlineCheck\n" ++
     s!"{imp "InlineDefs"}\n{chunkImports}\n" ++
     s!"namespace {ns}\n\n" ++
-    "open Fe.Sonatina.Stage3.Place\n\n"
+    "open Fe.Sonatina Fe.Sonatina.Stage3.Place\n\n"
+  if isNodup && numChunks > 0 then
+    let names0 := fmtList fmtStr (M0.funcs.map (·.name))
+    let namesProof := balancedProof "rfl" (fun a b => s!"(Inline.map_append_eq {a} {b})") 0 nSlices
+    let maskProof := balancedProof "Inline.MaskChunk.of_rfl" (fun a b => s!"(Inline.MaskChunk.append {a} {b})") 0 nSlices
+    chain := chain ++
+      s!"private theorem names_0 : M_0.funcs.map (·.name) = {names0} :=\n" ++
+      s!"  {namesProof}\n\n" ++
+      "private theorem nodup_0 : (M_0.funcs.map (·.name)).Nodup := by\n" ++
+      "  rw [names_0]\n" ++
+      "  exact (nodupN_iff _).mp (by decide +kernel)\n\n"
+    for c in List.range numChunks do
+      let lo := c * chunkSize
+      let hi := Nat.min (lo + chunkSize) numSites
+      chain := chain ++
+        s!"private theorem chunk_{c}_step :\n" ++
+        s!"    Inline.replayOk M_{lo} ok_{lo} {lo} chunkSites_{c} = .ok (M_{hi}, ok_{hi}) ∧\n" ++
+        s!"      M_{hi}.funcs.map (·.name) = M_{lo}.funcs.map (·.name) :=\n" ++
+        s!"  Inline.replayOk_frame_chunk (ms := mask_{c}) (sub := sub_{c}) (sub' := sub'_{c}) nodup_{lo}\n" ++
+        s!"    (by dsimp only [mask_{c}, M_{lo}, M_{hi}, sub_{c}, sub'_{c}]; exact {maskProof}) rfl rfl sub_chunk_{c}\n\n" ++
+        s!"private theorem chunk_{c} : Inline.replayOk M_{lo} ok_{lo} {lo} chunkSites_{c} = .ok (M_{hi}, ok_{hi}) :=\n" ++
+        s!"  chunk_{c}_step.1\n\n"
+      if c + 1 < numChunks then
+        chain := chain ++
+          s!"private theorem nodup_{hi} : (M_{hi}.funcs.map (·.name)).Nodup :=\n" ++
+          s!"  chunk_{c}_step.2.symm ▸ nodup_{lo}\n\n"
   for c in List.range numChunks do
     let lo := c * chunkSize
     let hi := Nat.min (lo + chunkSize) numSites
+    let lenProof :=
+      if hi - lo ≤ 32 then s!"simp only [chunkSites_{c}, List.length_cons, List.length_nil]"
+      else s!"simp only [chunkSites_{c}, List.length_append]; rfl"
     chain := chain ++
       s!"private theorem len_chunkSites_{c} : chunkSites_{c}.length = {hi - lo} := by\n" ++
-      s!"  simp only [chunkSites_{c}, List.length_append]; rfl\n"
+      s!"  {lenProof}\n"
   chain := chain ++ "\n"
   let (treeCode, rootThm, _, _, _, _) :=
     if numChunks == 0 then ("", "rfl", "[]", 0, 0, [])
@@ -829,8 +914,8 @@ def main (args : List String) : IO Unit := do
     GenInstance.runObjLs sidecar func outDir modPrefix name (rest.contains "--split")
   | "inline" :: sidecar :: outDir :: modPrefix :: name :: rest =>
     let chunkSize := match rest with
-      | ["--chunk", n] => n.toNat?.getD 50
-      | _ => 50
+      | ["--chunk", n] => n.toNat?.getD 25
+      | _ => 25
     GenInstance.runInline sidecar outDir modPrefix name chunkSize
   | _ =>
     IO.println "usage:"
