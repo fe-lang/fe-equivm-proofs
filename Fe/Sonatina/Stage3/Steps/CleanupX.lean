@@ -159,6 +159,13 @@ def checkFunc (S : HSection) (f f' : HFunc) : Bool :=
   let c := collapseAll? f₂ f'
   checkMergeH (c.getD f₂) f' && c.all (Collapse.checkFunc f₂) && hopsABWith S f f₁ f₂ L
 
+/-- `checkFunc` reads only `S.module.structs` and `S.module.globals`. -/
+theorem checkFunc_congr {S₁ S₂ : HSection} (hs : S₁.module.structs = S₂.module.structs)
+    (hg : S₁.module.globals = S₂.module.globals) (f f' : HFunc) :
+    checkFunc S₁ f f' = checkFunc S₂ f f' := by
+  unfold checkFunc hopsABWith
+  rw [hs, hg]
+
 /-! ## Soundness -/
 
 theorem hopsAB_sound {S : HSection} {f f₂ : HFunc} {L : List (Nat × Operand)} (h : hopsAB S f f₂ L = true) (I : ExecutionEnv) :

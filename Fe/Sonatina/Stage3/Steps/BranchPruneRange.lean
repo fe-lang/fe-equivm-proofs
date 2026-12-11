@@ -476,6 +476,61 @@ theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HG
   have hP' : hPre f = true := hP
   exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg)) (checkHintsR_sound hP' hw c I hcf)
 
+/-- Witness-passing `checkFuncR` for the `rangeSim` arm: verifies explicit `(L, R, RW)` without
+    running `decideOf`, `deriveHintTM`, or `wordHintWith` inside the kernel (`checkWitnessR_sound`). -/
+def checkWitnessR (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc)
+    (L : List (Nat × Operand)) (R RW : Hint) : Bool :=
+  tailOk structs globals (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.of f
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      hintOkWithM stepFactsM .int f S.dom.reach preds R &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          wfRFast f.blockMap f.defMap R RW L
+
+/-- Soundness of `checkWitnessR`. -/
+theorem checkWitnessR_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    {L : List (Nat × Operand)} {R RW : Hint}
+    (h : checkWitnessR structs globals f f' L R RW = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessR at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.of, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨hokR, hokW⟩, hwf⟩ := h
+  have hP' : hPre f = true := hP
+  exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg))
+    (rangeSim hP' (wfR_of_wfRFast hP' hwf)
+      (hintOkT_of_hintOkWithM_hPre stepFactsM_sound hP' hokR)
+      (hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokW) c I hcf)
+
+/-- Witness-passing `checkFuncR` for the `zSim` arm: verifies explicit `(L, RI, RW, RZ)` without
+    running `decideOf` or hint derivation inside the kernel (`checkWitnessZ_sound`). -/
+def checkWitnessZ (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc)
+    (L : List (Nat × Operand)) (RI RW RZ : Hint) : Bool :=
+  tailOk structs globals (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.of f
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      let tys := f.tyMap
+      hintOkWithM (Cae.zextStepM tys) ⟨Cae.zextStep tys, fun _ => []⟩ f S.dom.reach preds RI &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          hintOkWithM (Cae.wzStepM tys) ⟨Cae.wzStep tys, wentry⟩ f S.dom.reach preds RZ &&
+            wfZFast f f.blockMap S.defs S.dom tys f.defMap RI RW RZ L
+
+/-- Soundness of `checkWitnessZ`. -/
+theorem checkWitnessZ_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
+    {L : List (Nat × Operand)} {RI RW RZ : Hint}
+    (h : checkWitnessZ structs globals f f' L RI RW RZ = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessZ at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.of, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨⟨hokI, hokW⟩, hokZ⟩, hwf⟩ := h
+  have hP' : hPre f = true := hP
+  exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg))
+    (zSim hP' (wfZ_of_wfZFast hP' hwf)
+      (hintOkT_of_hintOkWithM_hPre (Cae.zextStepM_sound f.tyMap) hP' hokI)
+      (hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokW)
+      (hintOkT_of_hintOkWithM_hPre (Cae.wzStepM_sound f.tyMap) hP' hokZ) c I hcf)
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is the pair `checkFuncR` accepts.  `recs` has the
