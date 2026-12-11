@@ -245,7 +245,9 @@ theorem materialize_of {P : Program} {ty : TypeId} {c : Class} {x : Value} (h : 
 theorem argHeld_rel {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {W : W}
     {s : InterpState} {args : Array Value} {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val}
     {index : Nat} {v : ValueId} {c : Class} {a : Value} (hpl : r.params.length = params.length)
-    (ha : ArgsRel W s r args effects vs) (hh : argHeld r params index v c = true) (hc : c ≠ .erased)
+    (ha : args.size = r.arity ∧ vs.length = r.params.length ∧
+      ∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRel W s args effects p x)
+    (hh : argHeld r params index v c = true) (hc : c ≠ .erased)
     (ha' : args[index]? = some a) : ∃ x, ValRel W s c a (some x) := by
   simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
   rcases hh with ⟨rfl, -⟩ | ⟨j, hj, hjj⟩
@@ -255,7 +257,7 @@ theorem argHeld_rel {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {W : W}
       simp only [Bool.and_eq_true, beq_iff_eq] at hjj
       obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
         ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, hpl]; exact hj)⟩
-      have hin := ha.2.2.1 j _ x hjj.1 hx
+      have hin := ha.2.2 j _ x hjj.1 hx
       simp only [InputRel] at hin
       obtain ⟨a', ha'', hrel⟩ := hin
       rw [ha'] at ha''
@@ -587,8 +589,8 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       StRel G s₀ w₀ hs := by
   have he := entryFacts hok
   have hkeep := pushSlots_keep s b.roots.toList
-  refine ⟨_, W, pushSlots s b.roots.toList, w, by unfold EnterOk; rw [enter_run hf hk he ⟨ha.1, ha.2.1, ha.2.2.1⟩]; rfl, W.le_refl,
-    hkeep, ?_⟩
+  refine ⟨_, W, pushSlots s b.roots.toList, w,
+    by unfold EnterOk; rw [enter_run hf hk he ⟨ha.1, ha.2.1, ha.2.2.1⟩]; rfl, W.le_refl, hkeep, ?_⟩
   obtain ⟨hb, hbl, hst, hw, hpe, hbr, hss, hsz⟩ :=
     foldl_fields (args := args) b.inputs.toList (frame0 fid b effects s.cells.size)
   -- each argument U holds, related
@@ -720,9 +722,15 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         (by simpa using hk₂) (by simp [slotRoot, hkind₂]) (by omega)
     · -- no root of a root provider: `rootOk` refuses one
       have hr := he.roots k info hk
-      simp only [rootOk, hkind] at hr
+      unfold rootOk at hr
       split at hr
-      · simp [hsrc] at hr
+      · next bd' _ hkind' _ =>
+        rw [hkind] at hkind'
+        cases hkind'
+        simp [hsrc] at hr
+      · next _ hkind' _ =>
+        rw [hkind] at hkind'
+        cases hkind'
       · cases hr
   · -- the U values the roots read: parameters
     intro j hj

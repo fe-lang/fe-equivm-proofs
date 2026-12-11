@@ -298,8 +298,8 @@ def InputRel (W : W) (s : InterpState) (args : Array Value) (effects : Array (Na
 /-- The effect arguments of a call the relation admits: each at a plain reference (`plainRef`), at no entry lane and
     in no partial lane.  The entry code passes contract fields at whole slots (`fieldSlot?`) and fresh root objects, and
     a body call `callOk` accepts passes none, so the two top statements discharge it at their entries.
-    It is no invariant of every spec call: the spec copies an entry lane, and a lane a `mut` argument takes, into a cell,
-    but passes a non-`mut` effect at a packed field at its partial lane (`wholeRef` keeps one; `effectLocated`,
+    It is no invariant of every spec call: the spec copies an entry lane, and a lane a `mut` argument takes, into a
+    cell, but passes a non-`mut` effect at a packed field at its partial lane (`wholeRef` keeps one; `effectLocated`,
     `Machine.lean:1114-1118`).  A template for calls that pass effects must refuse such an effect, or this conjunct is
     relaxed then (to effects a U parameter takes as a lane).  What it gives: a root provider's root, which the callee
     borrows, takes no codec call and no lane copy (`RootsInv.rootProvs`). -/

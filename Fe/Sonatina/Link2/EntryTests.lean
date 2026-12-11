@@ -126,8 +126,8 @@ end Fe.Link2.Holder
 namespace Fe.Link2.FeScalarStore
 
 /-- The entry code passes FeScalarStore's `get` and `set` arms and its `init` the field `stored` as their effect
-    argument, at the whole slot 0 of storage (`effectSlot?`): a plain reference, so `ArgsRel`'s last conjunct holds there
-    (each decodes its input, so no whole-entry instance of them exists yet). -/
+    argument, at the whole slot 0 of storage (`effectSlot?`): a plain reference, so `ArgsRel`'s last conjunct holds
+    there (each decodes its input, so no whole-entry instance of them exists yet). -/
 theorem entry_effects :
     (P.contract.runtime.arms.toList.map fun arm => arm.effects.toList.map (effectSlot? P)) =
       [[some (.storage, 0)], [some (.storage, 0)]] ∧
