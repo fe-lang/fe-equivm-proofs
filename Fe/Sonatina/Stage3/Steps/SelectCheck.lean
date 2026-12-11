@@ -28,6 +28,11 @@ def secCheck (M : HModule) (ent : String) (S : HSection) : Bool :=
 def check (M : HModule) (ei er : String) (h : H.Object) : Bool :=
   secCheck M ei h.init && secCheck M er h.runtime
 
+/-- Pure module-level function inclusion check: every function of `M₂` appears identically by name
+    in `M₁` (used for `dead_func_elim`, `inline` drops, and `U → M_0` selection in `slice3g`). -/
+def funcsSubB (M₁ M₂ : HModule) : Bool :=
+  M₂.funcs.all fun f => decide (M₁.funcN f.name = some f)
+
 /-- What the compiler does of a selection, which soundness does not need: the entry is a function of the section, and
     every function the section calls is one of its functions. -/
 def secLint (ent : String) (S : HSection) : Bool :=

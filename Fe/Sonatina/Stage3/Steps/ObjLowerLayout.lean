@@ -206,8 +206,11 @@ def isEnumTableEntry (structs : List (String × List Ty)) (n : String) : Bool :=
 /-- The digits of a name's end after a lowered enum's prefix: the lowered struct of `E` is
     `__enum_lowered_E_<n>`. -/
 def isLoweredName (E L : String) : Bool :=
-  let pre := "__enum_lowered_" ++ E ++ "_"
-  L.startsWith pre && (L.drop pre.length).all Char.isDigit && !(L.drop pre.length).isEmpty
+  let pre := ("__enum_lowered_" ++ E ++ "_").toUTF8.toList
+  let bs := L.toUTF8.toList
+  pre.isPrefixOf bs &&
+    let rest := bs.drop pre.length
+    !rest.isEmpty && rest.all fun b => 48 ≤ b && b ≤ 57
 
 /-- The enums of `S` the struct table `S'` lowers, each with its lowered struct: the structs `S'` adds. -/
 def enumMapOf (structs structs' : List (String × List Ty)) : Except String EnumMap := do
@@ -282,7 +285,17 @@ def sizeAtEveryFuel (structs structs' : List (String × List Ty)) (E L : String)
     | none => true
     | some a => H.sizeOf structs' f (.struct L) == some a
 
-mutual
+/-- Helper for `writePathsList` that is structurally recursive on the child list, keeping
+    `writePaths` structurally recursive on `fuel` so `decide +kernel` can reduce it. -/
+def writePathsGo (structs : List (String × List Ty)) (go : Nat → Ty → Option (List (List Nat))) :
+    Nat → List Ty → Option (List (List Nat))
+  | _, [] => some []
+  | word, child :: cs => do
+    let ps ← go word child
+    let cw ← wordsOf structs child
+    let rest ← writePathsGo structs go (word + cw) cs
+    return ps ++ rest
+
 /-- The index paths of the nodes `writeWordF` (`ObjLowerGen`) sets for a value of type `ty` at payload `word`, with `fuel` for
     the nesting of `ty`: the path of the node of type `ty` or of the leaf, and the children's if `ty` is cast to a node
     of its words. -/
@@ -296,7 +309,7 @@ def writePaths (structs : List (String × List Ty)) (le : LoweredEnum) : Nat →
     if nodeTy == ty then return [path.map (·.1)]
     else match ty.fieldTys structs with
       | none => return [path.map (·.1)]
-      | some children => writePathsList structs le fuel word children
+      | some children => writePathsGo structs (writePaths structs le fuel) word children
 
 /-- The paths written for the children of a type, from the word `word`, one child after the other. -/
 def writePathsList (structs : List (String × List Ty)) (le : LoweredEnum) (fuel : Nat) :
@@ -307,7 +320,15 @@ def writePathsList (structs : List (String × List Ty)) (le : LoweredEnum) (fuel
     let cw ← wordsOf structs child
     let rest ← writePathsList structs le fuel (word + cw) cs
     return ps ++ rest
-end
+
+/-- `writePathsGo` instantiated with `writePaths` equals `writePathsList`. -/
+@[simp] theorem writePathsGo_eq_list (structs : List (String × List Ty)) (le : LoweredEnum) (fuel : Nat) :
+    ∀ word cs, writePathsGo structs (writePaths structs le fuel) word cs = writePathsList structs le fuel word cs
+  | _, [] => rfl
+  | word, child :: cs => by
+    simp only [writePathsGo, writePathsList]
+    cases writePaths structs le fuel word child <;> simp
+    cases wordsOf structs child <;> simp [writePathsGo_eq_list]
 
 /-- The nodes written for the fields of each variant are none an ancestor of another (distinct fields have distinct
     words, so a node holds the words of one): the index paths `writePaths` lists are pairwise not prefixes of one

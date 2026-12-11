@@ -71,6 +71,11 @@ private def checkFuncHopKb (f f' : HFunc) : Bool :=
 
 private theorem checkFuncHopKb_eq (f f' : HFunc) : checkFuncHopKb f f' = checkFunc HopDecide.hopKb f f' := rfl
 
+/-- Soundness of `checkPairHopKb`. -/
+theorem checkPairHopKb_sound {f f' : HFunc} {W : Witness} (h : checkPairHopKb f f' W = true)
+    (c : H.Ctx) (I : Ethereum.ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f :=
+  checkPair_sound HopDecide.hopKb_ok h c I
+
 /-- Diagnostic with `HopDecide.hopKb`, evaluating `HopKbCtx.of f'` once per function. -/
 private def whyFuncHopKb (f f' : HFunc) : Option String :=
   let ctx := HopDecide.HopKbCtx.of f'

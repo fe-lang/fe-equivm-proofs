@@ -863,6 +863,58 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
         (FuncSim.ofEqSub (AddFresh.addFresh_sim
           (AddFresh.addOkWithB_sound (fun _ hs => AddFresh.pure_of_arithInst hs) hadd)))))
 
+/-- Witness-passing `Cae.checkFunc`: verifies explicit `(mid, vals, flags, R, RW, RZ)` without
+    running `Cae.plan` or hint derivation inside the kernel (`checkWitness_sound`). -/
+def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (f f' mid : HFunc)
+    (vals flags : List (Nat × Operand)) (R RW RZ : Hint) : Bool :=
+  let f₂ := ImmFold.mapFuncM vals mid
+  AddFresh.addOkWithB AddFresh.arithInst f mid &&
+    (if vals.isEmpty then true else twinsBM mid.blockMap mid.defMap vals) &&
+    let S₁ := DomScope.of mid
+    hPreWith S₁.skel S₁.dom &&
+      AdceH.checkFuncWithDom structs globals S₁.dom (ImmFold.mapFuncM flags f₂) f' &&
+      let S₂ := DomScope.ofWithDom f₂ S₁.dom
+      hPreWith S₂.skel S₂.dom &&
+        let tys := f₂.tyMap
+        let preds := predMap f₂
+        hintOkWithM (zextStepM tys) ⟨zextStep tys, fun _ => []⟩ f₂ S₂.dom.reach preds R &&
+          hintOkWithM wstepM .word f₂ S₂.dom.reach preds RW &&
+            hintOkWithM (wzStepM tys) ⟨wzStep tys, wentry⟩ f₂ S₂.dom.reach preds RZ &&
+              flagsFast f₂ f₂.blockMap S₂.defs S₂.dom tys f₂.defMap R RW RZ flags
+
+/-- Soundness of `Cae.checkWitness`. -/
+theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' mid : HFunc} {vals flags : List (Nat × Operand)} {R RW RZ : Hint}
+    (h : checkWitness structs globals f f' mid vals flags R RW RZ = true) (c : H.Ctx)
+    (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) :
+    FuncSimV c I f' f := by
+  unfold checkWitness at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.of, DomScope.ofWithDom, Bool.and_eq_true] at h
+  obtain ⟨⟨hadd, htw⟩, ⟨hP₁, hA⟩, hP₂, ⟨⟨hokR, hokW⟩, hokZ⟩, hfl⟩ := h
+  have hdom₂ : (mapFunc vals mid).dom = Steps.domTree mid.skel := ImmFold.dom_mapFunc vals mid
+  have hdom₃ : (mapFunc flags (mapFunc vals mid)).dom = Steps.domTree mid.skel :=
+    (ImmFold.dom_mapFunc flags _).trans hdom₂
+  rw [AdceH.checkFuncWithDom_eq hdom₃.symm] at hA
+  rw [← hdom₂] at hP₂ hokR hokW hokZ hfl
+  have hP₂' : hPre (mapFunc vals mid) = true := hP₂
+  have htw' : ∀ v t, vals.lookup v = some t → TwinAt mid v t := by
+    split at htw
+    · rename_i hemp
+      have hnil : vals = [] := List.isEmpty_iff.mp hemp
+      intro v t hl; rw [hnil] at hl; cases hl
+    · exact twinsBM_sound hP₁ htw
+  have hsim : FuncSimV c I (mapFunc flags (mapFunc vals mid)) (mapFunc vals mid) :=
+    flagSim hP₂' (flagsBM_sound hP₂' (flagsBM_of_flagsFast hP₂' hfl))
+      (hintOkT_of_hintOkWithM_hPre (zextStepM_sound (mapFunc vals mid).tyMap) hP₂' hokR)
+      (hintOkT_of_hintOkWithM_hPre wstepM_sound hP₂' hokW)
+      (hintOkT_of_hintOkWithM_hPre (wzStepM_sound (mapFunc vals mid).tyMap) hP₂' hokZ)
+      c I hcf (zextT_sound hcf _)
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg))
+    (FuncSimV.trans hsim
+      (FuncSimV.trans (twinSim hP₁ htw' c I)
+        (FuncSim.ofEqSub (AddFresh.addFresh_sim
+          (AddFresh.addOkWithB_sound (fun _ hs => AddFresh.pure_of_arithInst hs) hadd)))))
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is the pair `checkFunc` accepts. -/
