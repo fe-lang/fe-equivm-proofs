@@ -209,8 +209,10 @@ def build_instance(
         size_mb = src_path.stat().st_size / (1024 * 1024) if src_path.exists() else 0.0
         if tier == "heavy":
             base = 5.5
-        elif re.match(r"^Mod_Inl\d+_C\d+$", mod) or mod.startswith("Mod_CleanupX") or mod.startswith("Validate"):
+        elif mod.startswith("Mod_CleanupX") or mod.startswith("Validate"):
             base = 3.5
+        elif re.match(r"^Mod_Inl\d+_C\d+$", mod):
+            base = 2.5
         elif mod in ("Audit", "PlaceCheck", "CheckSpills") or mod.startswith("Slice1"):
             base = 2.0
         else:

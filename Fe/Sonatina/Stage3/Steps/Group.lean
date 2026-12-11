@@ -862,6 +862,15 @@ def checkPassIndices (pcs : List PassCheck) (idxs : List Nat) (cs : List Step) (
     | some pc => pc.check (stepBefore cs i h) (stepAt cs i)
     | none => false
 
+/-- Combine a single pass-index check with the remaining pass-index checks. -/
+theorem checkPassIndices_cons {pcs : List PassCheck} {i : Nat} {rest : List Nat}
+    {cs : List Step} {h : H.Object}
+    (h1 : checkPassIndices pcs [i] cs h = true)
+    (h2 : checkPassIndices pcs rest cs h = true) :
+    checkPassIndices pcs (i :: rest) cs h = true := by
+  simp only [checkPassIndices, List.all_cons, List.all_nil, Bool.and_true] at h1 h2 ⊢
+  exact Bool.and_eq_true_iff.mpr ⟨h1, h2⟩
+
 private theorem purePerFunction_eq (s : Sub) : purePerFunction s = s.perFunction := rfl
 
 private theorem pureStepsAfter_eq : ∀ (ss : List Sub) (h : H.Object), pureStepsAfter ss h = stepsAfter ss h
