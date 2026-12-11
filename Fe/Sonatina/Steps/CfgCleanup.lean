@@ -1,5 +1,5 @@
-import Fe.Sonatina.Steps.Run
-import Fe.Sonatina.Steps.Summary
+import Fe.Sonatina.Steps.Wf
+import Fe.Sonatina.Steps.SummaryCheck
 
 /-!
 # `cfg_cleanup` (design §4.3, review C-4, M-4)
@@ -32,8 +32,6 @@ noreturn call, which is new unless the input block already ended `call; unreacha
 -/
 
 namespace Fe.Sonatina.Steps
-
-open Ethereum Fe Fe.EVM
 
 /-! ## The check -/
 

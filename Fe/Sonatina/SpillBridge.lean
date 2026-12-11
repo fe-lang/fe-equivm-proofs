@@ -171,16 +171,11 @@ theorem guardOf_psWords (p : FuncPlan) (fi : Func) (id : Nat) :
     unfold FuncPlan.guardOf at hlk
     obtain ⟨b, hb, rfl⟩ := lookup_map_mem (fun b : Block => b.id) _ fi.blocks hlk
     simp only [Option.getD_some] at hq
-    rw [List.getD_eq_getElem?_getD, List.getElem?_map] at hq
-    cases hz : b.body.zipIdx[i]? with
-    | none => simp [hz] at hq
-    | some x =>
-      simp only [hz, Option.map_some, Option.getD_some] at hq
-      obtain ⟨v', -, hq'⟩ := List.mem_filterMap.mp hq
-      have hmem := mem_of_lookup hq'
-      unfold FuncPlan.words at hmem
-      obtain ⟨sp, hsp, h1⟩ := List.mem_map.mp hmem
-      exact ⟨sp, hsp, by simpa using congrArg Prod.snd h1⟩
+    obtain ⟨v', hq'⟩ := guardBody_mem (fun v w h => by rwa [Steps.NatMap.find?_ofList] at h) _ _ i q hq
+    have hmem := mem_of_lookup hq'
+    unfold FuncPlan.words at hmem
+    obtain ⟨sp, hsp, h1⟩ := List.mem_map.mp hmem
+    exact ⟨sp, hsp, by simpa using congrArg Prod.snd h1⟩
 
 /-- A statement the instrumentation inserted: a spill store at a word of the plan, which
     `storedValue` recognises. -/

@@ -29,7 +29,7 @@ theorem mem_blockDecls_dst {B : HBlock} {s : HStmt} (h : s ∈ B.body) {d : Nat 
   List.mem_append_right _ (List.mem_flatMap.mpr ⟨s, h, hd⟩)
 
 /-- In a caller `hPre` accepts, the call's results are distinct and defined nowhere else. -/
-theorem call_unique {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ f.blocks)
+theorem call_unique {f : HFunc} {Tf : Steps.DomTree} (hpf : hPreWith f.skel Tf = true) {b : HBlock} (hb : b ∈ f.blocks)
     {pre post : List HStmt} {rs : List (Nat × Ty)} {i : HInst} (hbody : b.body = pre ++ ⟨rs, i⟩ :: post) :
     (rs.map (·.1)).Nodup ∧ (∀ p ∈ f.params, p.1 ∉ rs.map (·.1)) ∧
     (∀ B ∈ f.blocks, ∀ φ ∈ B.phis, φ.dst ∉ rs.map (·.1)) ∧
@@ -64,7 +64,7 @@ theorem call_unique {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ f
       inBlocks B hB hne d (mem_blockDecls_dst hs hd), fun s hs d hd => ?_⟩
   · by_cases hBb : B.id = b.id
     · have hBe : B = b := by
-        have hids := hPre_ids hpf
+        have hids := hPreWith_ids hpf
         rw [skel_blocks, List.map_map] at hids
         exact nodup_map_inj (g := fun B => B.id) (by simpa [H.HBlock.skel, Function.comp_def] using hids) hB hb hBb
       subst hBe
@@ -192,8 +192,8 @@ theorem stepTerm_ret {I : Ethereum.ExecutionEnv} {env : H.HEnv} {st : H.State} {
     all_goals exact absurd h (fun h' => H.TRes.noConfusion h')
 
 /-- In a caller `hPre` accepts, a block is the one its id finds. -/
-theorem block_of_mem {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ f.blocks) : f.block? b.id = some b := by
-  have hids := hPre_ids hpf
+theorem block_of_mem {f : HFunc} {Tf : Steps.DomTree} (hpf : hPreWith f.skel Tf = true) {b : HBlock} (hb : b ∈ f.blocks) : f.block? b.id = some b := by
+  have hids := hPreWith_ids hpf
   rw [skel_blocks, List.map_map] at hids
   have hids' : (f.blocks.map (·.id)).Nodup := by simpa [H.HBlock.skel, Function.comp_def] using hids
   unfold HFunc.block?
@@ -229,9 +229,9 @@ theorem domAt_ids {f : HFunc} {T : Steps.DomTree} {b k x : Nat} (h : Steps.DomAt
   · exact definedIn_ids hdef
 
 /-- A value in scope at the call is none of its results. -/
-theorem domAt_not_result {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ f.blocks)
+theorem domAt_not_result {f : HFunc} {Tf T' : Steps.DomTree} (hpf : hPreWith f.skel Tf = true) {b : HBlock} (hb : b ∈ f.blocks)
     {pre post : List HStmt} {rs : List (Nat × Ty)} {i : HInst} (hbody : b.body = pre ++ ⟨rs, i⟩ :: post) {x : Nat}
-    (hdom : Steps.DomAt f.skel f.dom b.id pre.length x) : x ∉ rs.map (·.1) := by
+    (hdom : Steps.DomAt f.skel T' b.id pre.length x) : x ∉ rs.map (·.1) := by
   obtain ⟨-, hpar, hphi, hother, hpp⟩ := call_unique hpf hb hbody
   have hbl := block_of_mem hpf hb
   intro hxr
@@ -264,9 +264,9 @@ theorem domAt_not_result {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b 
       exact hother B hBm (by rw [hBid]; exact hne) s₀ hs₀ dd hdd hxr
 
 /-- No argument of the call is one of its results: the arguments' definitions dominate the call. -/
-theorem args_not_results {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b ∈ f.blocks)
+theorem args_not_results {f : HFunc} {Tf : Steps.DomTree} (hpf : hPreWith f.skel Tf = true) {b : HBlock} (hb : b ∈ f.blocks)
     {pre post : List HStmt} {rs : List (Nat × Ty)} {n : String} {args : List Operand}
-    (hbody : b.body = pre ++ ⟨rs, .base (.call n args)⟩ :: post) (hr : (f.dom.reach.find? b.id).isSome = true) :
+    (hbody : b.body = pre ++ ⟨rs, .base (.call n args)⟩ :: post) (hr : (Tf.reach.find? b.id).isSome = true) :
     ∀ a ∈ args, ∀ x ∈ a.ids, x ∉ rs.map (·.1) := by
   have hbl := block_of_mem hpf hb
   have hs : b.body[pre.length]? = some ⟨rs, .base (.call n args)⟩ := by rw [hbody]; simp
@@ -276,7 +276,7 @@ theorem args_not_results {f : HFunc} (hpf : hPre f = true) {b : HBlock} (hb : b 
   | var y =>
     simp only [Operand.ids, List.mem_singleton] at hx
     subst hx
-    exact domAt_not_result hpf hb hbody (MemLeg.ops_domAt hpf hbl hr hs (.var x)
+    exact domAt_not_result hpf hb hbody (MemLeg.ops_domAtW hpf hbl hr hs (.var x)
       (by simp [HInst.args, HInst.skel, Inst.args, ha]) x rfl)
 
 /-! ## The stable results -/
@@ -338,9 +338,29 @@ theorem sub_fresh {r : Nat} (hl : (R.stable (nextVal f)).lookup r = none) :
         simp only [freshOp, decide_eq_true_eq] at hfr
         exact ⟨p, hq2, .inr hfr⟩
 
+theorem Raw.Ok.toW {structs : List (String × List Ty)} {f g : HFunc} {R : Raw} (h : R.Ok structs f g) :
+    R.OkW structs f g f.dom g.dom where
+  mem := h.mem
+  body := h.body
+  hpf := h.hpf
+  hpg := h.hpg
+  arity := h.arity
+  argOk := h.argOk
+  vfresh := h.vfresh
+  bfresh := h.bfresh
+  cfresh := h.cfresh
+  entry := h.entry
+  copies := h.copies
+  inScope := fun _ => h.inScope
+  inIds := fun q hqz hfr x hqv =>
+    let hdom := h.inScope q hqz hfr x hqv
+    ⟨domAt_ids hdom, domAt_not_result h.hpf h.mem h.body hdom⟩
+  cont := h.cont
+
 /-- What the results stand for: the stable ones values of the caller that are no results, or immediates; the others fresh
     values (or themselves). -/
-theorem Raw.Ok.subOk (h : R.Ok structs f g) : SubOk f.ids R.rsIds (R.stable (nextVal f)) R.sub := by
+theorem Raw.OkW.subOk {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : Steps.DomTree} {R : Raw}
+    (h : R.OkW structs f g Tf Tg) : SubOk f.ids R.rsIds (R.stable (nextVal f)) R.sub := by
   obtain ⟨hnd, -⟩ := call_unique h.hpf h.mem h.body
   refine ⟨fun y hy => subst_var_other hy, fun n v => rfl, fun r hr hl x hx hk => ?_, fun r o hl => ?_⟩
   · obtain ⟨z, hz, hzr⟩ := sub_fresh hl
@@ -357,14 +377,14 @@ theorem Raw.Ok.subOk (h : R.Ok structs f g) : SubOk f.ids R.rsIds (R.stable (nex
       cases hq2 : q.2 with
       | imm => rw [hq2] at hx; simp [Operand.ids] at hx
       | var y => rw [hq2] at hx; simp only [Operand.ids, List.mem_singleton] at hx; rw [hx]
-    have hdom := h.inScope q hqz hfr x hqv
-    exact ⟨domAt_ids hdom, domAt_not_result h.hpf h.mem h.body hdom⟩
+    exact h.inIds q hqz hfr x hqv
 
 /-- The stable results are located at the call: each is one of its results, and what it stands for is in scope there. -/
-theorem Raw.Ok.located (h : R.Ok structs f g) : AliasGen.LocatedDef f (R.stable (nextVal f)) := fun v o hl => by
+theorem Raw.OkW.located {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : Steps.DomTree} {R : Raw}
+    (h : R.OkW structs f g Tf Tg) : AliasGen.LocatedDefW f Tf (R.stable (nextVal f)) := fun v o hl => by
   obtain ⟨q, hqz, hqr, rfl, hfr⟩ := stable_mem hl
   have hs : R.b.body[R.pre.length]? = some ⟨R.rs, .base (.call R.n R.args)⟩ := by rw [h.body]; simp
-  refine ⟨R.b.id, R.pre.length, R.b, _, block_of_mem h.hpf h.mem, hs, ?_, fun x hx => h.inScope q hqz hfr x hx⟩
+  refine ⟨R.b.id, R.pre.length, R.b, _, block_of_mem h.hpf h.mem, hs, ?_, fun hrb x hx => h.inScope hrb q hqz hfr x hx⟩
   rw [← hqr]
   exact List.mem_map_of_mem (List.of_mem_zip hqz).1
 

@@ -1,4 +1,4 @@
-import Fe.Sonatina.H.Sem
+import Fe.Sonatina.H.Layout
 import Fe.Sonatina.Steps.NatMap
 
 /-!

@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.Rename
 import Fe.Sonatina.H.MemoryFacts
+import Fe.Sonatina.Stage3.Steps.S11aCheck
 
 /-!
 # The window `keccak_words` writes, and what running it does (`s3/s11a`)
@@ -27,40 +28,6 @@ namespace Fe.Sonatina.Stage3.Place.S11a
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-! ## The statements -/
-
-/-- The stores of the words `ws` from index `i`: `vA = add vB (32 i)`, then `mstore vA w`. -/
-def storeStmts (vB : Nat) : Nat → List Operand → List Nat → List HStmt
-  | i, w :: ws, vA :: vAs =>
-    ⟨[(vA, .int 256)], .base (.bin .add (.var vB) (.imm 256 (32 * i)))⟩ ::
-      ⟨[], .base (.mstore (.var vA) w (.int 256))⟩ :: storeStmts vB (i + 1) ws vAs
-  | _, _, _ => []
-
-/-- The window for the words `ws` (not empty): scratch block `vP`, its address `vB`, the other
-    stores' addresses `vAs`, the digest `vD`. -/
-def winStmts (ws : List Operand) (vP vB : Nat) (vAs : List Nat) (vD : Nat) : List HStmt :=
-  match ws with
-  | [] => []
-  | w₀ :: ws' =>
-    ⟨[(vP, .ptr (.array (.int 256) ws.length))], .base (.alloca (.array (.int 256) ws.length))⟩ ::
-    ⟨[(vB, .int 256)], .base (.cast .ptrToInt (.var vP) (.int 256))⟩ ::
-    ⟨[], .base (.mstore (.var vB) w₀ (.int 256))⟩ :: (storeStmts vB 1 ws' vAs ++
-      [⟨[(vD, .int 256)], .base (.evm .keccak256 [.var vB, .imm 256 (32 * ws.length)])⟩])
-
-/-- The id a statement defines (0 if none). -/
-def dstOf (s : HStmt) : Nat := (s.dsts.headD (0, .unit)).1
-
-/-- The ids of the window at the head of `body`, read off it: if the first `2 k + 2` statements
-    are the window for `ws` with them, the ids and the statements that follow. -/
-def winOk (ws : List Operand) (body : List HStmt) :
-    Option (Nat × Nat × List Nat × Nat × List HStmt) :=
-  let n := ws.length
-  let vP := dstOf (body.getD 0 default)
-  let vB := dstOf (body.getD 1 default)
-  let vAs := (List.range (n - 1)).map fun j => dstOf (body.getD (3 + 2 * j) default)
-  let vD := dstOf (body.getD (2 * n + 1) default)
-  if n ≠ 0 ∧ body.take (2 * n + 2) = winStmts ws vP vB vAs vD then
-    some (vP, vB, vAs, vD, body.drop (2 * n + 2))
-  else none
 
 theorem winOk_spec {ws body vP vB vAs vD rest}
     (h : winOk ws body = some (vP, vB, vAs, vD, rest)) :

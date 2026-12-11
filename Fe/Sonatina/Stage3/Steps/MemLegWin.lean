@@ -1,5 +1,8 @@
 import Fe.Sonatina.Stage3.Steps.MemLegLeaves
+import Fe.Sonatina.Stage3.Steps.S11a
+import Fe.Sonatina.Stage3.Steps.S13
 import Fe.Sonatina.Cfg.AggFacts
+import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.Cfg.InjW
 
 /-!

@@ -1,3 +1,4 @@
+import Fe.Sonatina.Cfg.AddFreshCheck
 import Fe.Sonatina.Cfg.Compose
 import Fe.Sonatina.Cfg.InjWFrame2
 import Fe.Sonatina.Cfg.AdceH
@@ -463,12 +464,6 @@ theorem addFresh_sim {c : H.Ctx} {I : ExecutionEnv} {f g : HFunc} (hA : AddOk c 
 
 /-! ## The instructions the checker adds -/
 
-/-- The instructions the checker accepts as added: `agg.make` and `extract_value`. -/
-def freshInst : HInst → Bool
-  | .aggMake _ _ => true
-  | .extractConst _ _ => true
-  | _ => false
-
 theorem stepInst_fresh_cases {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {i : HInst}
     (h : freshInst i = true) {r : H.IRes} (hr : H.stepInst c I e st i = r) :
     (∃ vs, r = .ok vs st) ∨ ∃ w, r = .stuck w := by
@@ -513,20 +508,6 @@ The simulation above is independent of the class of instructions that are added:
 Bool check takes the class as a parameter (`cls`): `addOkWithB cls` is sound when every instruction of the class is `Pure`; `addOkB`
 is its instance for `freshInst`. -/
 
-def freshPhiB (f : HFunc) (φ : Phi) : Bool := !f.ids.contains φ.dst
-
-/-- An added statement of the class `cls` that defines no id of `f`. -/
-def freshStmtWithB (cls : HInst → Bool) (f : HFunc) (s : HStmt) : Bool := cls s.inst && s.dsts.all fun d => !f.ids.contains d.1
-
-def blockAddWithB (cls : HInst → Bool) (f : HFunc) (bf bg : HBlock) : Bool :=
-  bg.id == bf.id && decide (bg.term = bf.term) && AdceH.mergeOk (freshPhiB f) bg.phis bf.phis &&
-    AdceH.mergeOk (freshStmtWithB cls f) bg.body bf.body
-
-/-- `g` is `f` with fresh phis and statements of the class `cls` added, decided. -/
-def addOkWithB (cls : HInst → Bool) (f g : HFunc) : Bool :=
-  decide (g.params = f.params) && f.blocks.length == g.blocks.length &&
-    (f.blocks.zip g.blocks).all fun p => blockAddWithB cls f p.1 p.2
-
 /-- `addOkWithB cls` is sound when every statement of the class is `Pure`. -/
 theorem addOkWithB_sound {c : H.Ctx} {I : ExecutionEnv} {cls : HInst → Bool}
     (hcls : ∀ s : HStmt, cls s.inst = true → Pure c I s) {f g : HFunc} (h : addOkWithB cls f g = true) :
@@ -539,18 +520,12 @@ theorem addOkWithB_sound {c : H.Ctx} {I : ExecutionEnv} {cls : HInst → Bool}
   obtain ⟨⟨⟨hid, hterm⟩, hphis⟩, hbody⟩ := hb
   refine ⟨hid, hterm, ?_, ?_⟩
   · refine Added.mono (fun φ hφ => ?_) (Added.of_merge (AdceH.mergeOk_spec hphis))
-    simpa [freshPhiB, FreshPhi] using hφ
+    simp only [freshPhiB, HFunc.not_in_idSet] at hφ
+    simpa [FreshPhi] using hφ
   · refine Added.mono (fun s hs => ?_) (Added.of_merge (AdceH.mergeOk_spec hbody))
-    simp only [freshStmtWithB, Bool.and_eq_true, List.all_eq_true] at hs
+    simp only [freshStmtWithB, HFunc.not_in_idSet, Bool.and_eq_true, List.all_eq_true] at hs
     refine ⟨fun d hd => ?_, hcls s hs.1⟩
     simpa using hs.2 d hd
-
-def freshStmtB (f : HFunc) (s : HStmt) : Bool := freshStmtWithB freshInst f s
-
-def blockAddB (f : HFunc) (bf bg : HBlock) : Bool := blockAddWithB freshInst f bf bg
-
-/-- `g` is `f` with fresh phis and statements added, decided. -/
-def addOkB (f g : HFunc) : Bool := addOkWithB freshInst f g
 
 theorem addOkB_sound {c : H.Ctx} {I : ExecutionEnv} {f g : HFunc} (h : addOkB f g = true) : AddOk c I f g :=
   addOkWithB_sound (fun _ hs => pure_of_freshInst hs) h

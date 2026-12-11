@@ -1,4 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.SigOpt
+import Fe.Sonatina.Cfg.Rename
+import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Stage3.Steps.MemLegInv
 import Fe.Sonatina.Stage3.Steps.MemLegBlock
@@ -338,7 +341,7 @@ theorem constSub_imm {P : Plans} {f : HFunc} (ho : ownOk P f = true) {x : Nat} {
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hzz
     obtain ⟨o', ho', -, rfl⟩ := hzz
     have hck : paramsCheck f f.params p.params = true := by
-      simp only [ownOk, hp, Bool.and_eq_true] at ho
+      simp only [ownOk, hp, paramsCheckM_eq, Bool.and_eq_true] at ho
       exact ho.1.1.2
     exact paramsCheck_rep hck (q, pp) hz o' ho'
 
@@ -375,7 +378,7 @@ structure Facts (P : Plans) (f : HFunc) : Prop where
   fwdOk : fwdOk P f = true
 
 theorem Facts.of_wf {P : Plans} {f : HFunc} (h : wf P f = true) : Facts P f := by
-  simp only [wf, Bool.and_eq_true] at h
+  simp only [wf, in_occursSet, natSet_find?_isSome, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩ := h
   refine ⟨h1, h2, sigmaFinal_spec h3, h4, fun v hv => ?_, fun z hz => ?_, fun q hq => ?_, of_decide_eq_true h8, h9⟩
   · have := List.all_eq_true.mp h5 v hv

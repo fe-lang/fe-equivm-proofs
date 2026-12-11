@@ -1,4 +1,4 @@
-import Fe.Sonatina.Steps.EvalConst
+import Fe.Sonatina.Steps.EvalConstCheck
 import Fe.Sonatina.Steps.KnownBits
 
 /-!

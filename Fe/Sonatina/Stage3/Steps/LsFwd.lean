@@ -79,6 +79,7 @@ theorem fwdOf_mem {structs : List (String × List Ty)} {f : HFunc} {X : List (Na
       fwdAt structs f X (factsAt R structs f blk k) s = some (v, o) ∧ rm v = true := by
   unfold fwdOf at h
   obtain ⟨blk, hbm, h⟩ := List.mem_flatMap.mp h
+  rw [scanBodyM_eq, Steps.NatMap.find?_ofList] at h
   obtain ⟨k, s, hs, hf, hrm⟩ := scanBody_mem blk.body (EntryHint.get R blk.id) h
   exact ⟨blk.id, k, blk, s, hblock?_of_mem hP hbm, hs, hf, hrm⟩
 
@@ -548,7 +549,7 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf c f X R L) : BodyClientV f L c I
     · obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
       rw [factsAt_succ hs]
       exact tr_inv hP hb hr hs hpf (hF blk hb) hst hbv
-  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv := by
+  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv _ := by
     obtain ⟨hpi, hdp, hdx, hri, hF⟩ := hK
     refine ⟨point_succ hP hb hs hpi hbv, ?_, ?_, ?_, fun blk' hb' => ?_⟩
     · exact DefFacts.defPoint_succ hP hb hr hs hdp hbv (fun hsupp => by
@@ -611,7 +612,7 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
         rw [factsAt_zero, hbid] at hφ
         obtain ⟨hWf, hH⟩ := hpb.2.2.2 blk hb φ hφ
         obtain ⟨hS, hrn, hvn⟩ :=
-          entryOk_spec hP (EntryHint.hintOk_ok hR (List.mem_of_find?_eq_some hb) φ (by rw [hbid]; exact hφ))
+          entryOk_spec hP (EntryHint.hintOk_ok (hintOk_eq .. ▸ hR) (List.mem_of_find?_eq_some hb) φ (by rw [hbid]; exact hφ))
         rw [hbid] at hS
         exact ⟨hWf, hS, holds_enter he hrn hvn hH⟩⟩
   edge {b blk e st dest} hb hr _ _ hK hterm :=
@@ -620,14 +621,14 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
       have hbid : blk.id = b := by simpa using List.find?_some hb
       have hp : blk ∈ predsOf f dblk.id :=
         List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hb, by simpa [hdid] using stepTerm_goto hterm⟩
-      have hex := EntryHint.hintOk_pred hR (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
+      have hex := EntryHint.hintOk_pred (hintOk_eq .. ▸ hR) (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
         (by rw [hdid]; exact hφ)
       rw [exitOf_eq] at hex
       obtain ⟨hWf, -, hH⟩ := hK.2.2.2.2 blk hb φ hex
       exact ⟨hWf, hH⟩⟩
   init {blk args env st} hhead hp _ :=
     ⟨rootInv_init hP hp, (fun p hp' => by cases hp'), (fun p hp' => by cases hp'), fun dblk _ φ hφ => by
-      rw [EntryHint.hintOk_entry hR hhead] at hφ
+      rw [EntryHint.hintOk_entry (hintOk_eq .. ▸ hR) hhead] at hφ
       cases hφ⟩
 
 /-- A located list whose entries have the values of the scan's entries, or the values of the variables those are in the list

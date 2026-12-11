@@ -131,20 +131,20 @@ def FamWf (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (F : F
     DomAt g.skel g.dom F.pre bp.body.length F.initAddr ∧ DomAt g.skel g.dom F.pre bp.body.length F.base ∧ opOk X F.init = true ∧
     ∃ cI aI, affP structs g X F.base F.initIv readFuel (.var F.initAddr) = some (cI, aI) ∧ InitRead F cI aI
 
-/-- The Bool check of a family on `g`, whose dominator facts are read through `D = defsOf g.skel`. -/
-def famOk (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (D : Steps.NatMap Steps.Def) (F : Fam) : Bool :=
+/-- The Bool check of a family on `g`, whose dominator facts are read through `D = defsOf g.skel` and `T = g.dom`. -/
+def famOk (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (F : Fam) : Bool :=
   match g.block? F.hdr, g.block? F.pre, g.block? F.latch with
   | some bh, some bp, some bl =>
     decide (F.pre ≠ F.latch) &&
     bh.phis.any (fun φ => φ.dst == F.iv && twoInB φ F.pre F.init F.latch (.var F.ivN)) &&
     bh.phis.any (fun φ => φ.dst == F.p && twoInB φ F.pre (.var F.initAddr) F.latch (.var F.stepValue)) &&
-    !(bh.phis.map (·.dst)).contains F.base && useOk D g.dom F.hdr 0 (.var F.base) && baseDeclB g F.base &&
+    !(bh.phis.map (·.dst)).contains F.base && useOk D T F.hdr 0 (.var F.base) && baseDeclB g F.base &&
     decide (defInst g F.ivN = some (.base (.bin .add (.var F.iv) (.imm 256 F.step)))) &&
-    useOk D g.dom F.latch bl.body.length (.var F.ivN) &&
+    useOk D T F.latch bl.body.length (.var F.ivN) &&
     decide (defInst g F.stepValue = some (.base (.bin .add (.var F.p) (.imm 256 F.stepBytes)))) &&
-    useOk D g.dom F.latch bl.body.length (.var F.stepValue) && useOk D g.dom F.latch bl.body.length (.var F.p) &&
+    useOk D T F.latch bl.body.length (.var F.stepValue) && useOk D T F.latch bl.body.length (.var F.p) &&
     (F.stepBytes % 2 ^ 256 == (F.coeff * F.step) % 2 ^ 256) &&
-    useOk D g.dom F.pre bp.body.length (.var F.initAddr) && useOk D g.dom F.pre bp.body.length (.var F.base) && opOk X F.init &&
+    useOk D T F.pre bp.body.length (.var F.initAddr) && useOk D T F.pre bp.body.length (.var F.base) && opOk X F.init &&
     match affP structs g X F.base F.initIv readFuel (.var F.initAddr) with
     | some (cI, aI) => initReadB F cI aI
     | none => false
@@ -165,7 +165,7 @@ def offBytes (off : Nat) (isAdd : Bool) : Nat := if isAdd then off else 2 ^ 256 
 /-- The Bool check of one entry `v ↦ o` of the aliases: `v` is a statement's result whose reading from a family's base and
     induction variable is `c_T + coeff * iv`, and `o` is the family's phi (`c_T = c`; the phi is in scope where `v` is defined), or an
     offset add of the phi by `off` (`c_T = c + off`) that is defined after `v`, with `v` and the phi in scope there. -/
-def entryOk (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (D : Steps.NatMap Steps.Def) (fams : List Fam)
+def entryOk (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (fams : List Fam)
     (v : Nat) (o : Operand) : Bool :=
   fams.any fun F =>
     v != F.base &&
@@ -174,13 +174,13 @@ def entryOk (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (D :
       aT % 2 ^ 256 == F.coeff % 2 ^ 256 &&
       match o with
       | .var x =>
-        (x == F.p && cT % 2 ^ 256 == F.c % 2 ^ 256 && useOk D g.dom b k (.var F.p)) ||
+        (x == F.p && cT % 2 ^ 256 == F.c % 2 ^ 256 && useOk D T b k (.var F.p)) ||
         match defLoc g x with
         | some (bt, kt, i) =>
           match offOf i with
           | some (p', off, isAdd) =>
             p' == F.p && cT % 2 ^ 256 == (F.c + offBytes off isAdd) % 2 ^ 256 &&
-              useOk D g.dom bt kt (.var v) && useOk D g.dom bt kt (.var F.p)
+              useOk D T bt kt (.var v) && useOk D T bt kt (.var F.p)
           | none => false
         | none => false
       | .imm .. => false
@@ -197,14 +197,14 @@ def EntryWf (structs : List (String × List Ty)) (g : HFunc) (X : List Nat) (fam
         (cT : Z) = F.c + offBytes off isAdd ∧ DomAt g.skel g.dom bt kt v ∧ DomAt g.skel g.dom bt kt F.p)
 
 /-- Every read of an aliased value `v ↦ x` has the alias `x` in scope: a statement, the terminator, a phi's operand on its edge. -/
-def coveredB (g : HFunc) (D : Steps.NatMap Steps.Def) (L : List (Nat × Operand)) : Bool :=
+def coveredB (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (L : List (Nat × Operand)) : Bool :=
   L.all fun q => match q.2 with
     | .var x => g.blocks.all fun b =>
-        (b.body.zipIdx.all fun (s, k) => !((s.inst.ops.flatMap Operand.ids).contains q.1) || useOk D g.dom b.id k (.var x)) &&
-        (!((b.term.ops.flatMap Operand.ids).contains q.1) || useOk D g.dom b.id b.body.length (.var x)) &&
+        (b.body.zipIdx.all fun (s, k) => !((s.inst.ops.flatMap Operand.ids).contains q.1) || useOk D T b.id k (.var x)) &&
+        (!((b.term.ops.flatMap Operand.ids).contains q.1) || useOk D T b.id b.body.length (.var x)) &&
         (b.phis.all fun φ => φ.incoming.all fun r => !(r.1.ids.contains q.1) ||
           match g.block? r.2 with
-          | some pb => useOk D g.dom pb.id pb.body.length (.var x)
+          | some pb => useOk D T pb.id pb.body.length (.var x)
           | none => false)
     | .imm .. => true
 
@@ -466,7 +466,7 @@ theorem baseDeclB_spec {x : Nat} (h : baseDeclB g x = true) :
   · next hl => exact ⟨_, hl, .inr rfl⟩
   · cases h
 
-theorem famWf_of_ok (hP : hPre g = true) {F : Fam} (h : famOk structs g X (Steps.defsOf g.skel) F = true) :
+theorem famWf_of_ok (hP : hPre g = true) {F : Fam} (h : famOk structs g X (Steps.defsOf g.skel) g.dom F = true) :
     FamWf structs g X F := by
   unfold famOk at h
   split at h
@@ -490,7 +490,7 @@ theorem famWf_of_ok (hP : hPre g = true) {F : Fam} (h : famOk structs g X (Steps
   · cases h
 
 theorem entryWf_of_ok (hP : hPre g = true) {fams : List Fam} {v : Nat} {o : Operand}
-    (h : entryOk structs g X (Steps.defsOf g.skel) fams v o = true) : EntryWf structs g X fams v o := by
+    (h : entryOk structs g X (Steps.defsOf g.skel) g.dom fams v o = true) : EntryWf structs g X fams v o := by
   unfold entryOk at h
   obtain ⟨F, hF, hF'⟩ := List.any_eq_true.mp h
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hF'
@@ -532,7 +532,7 @@ theorem entryWf_of_ok (hP : hPre g = true) {fams : List Fam} {v : Nat} {o : Oper
   · cases hm
 
 /-- Every read of an aliased value has its alias in scope. -/
-theorem coveredB_sound (hP : hPre g = true) {L : List (Nat × Operand)} (hC : coveredB g (Steps.defsOf g.skel) L = true) :
+theorem coveredB_sound (hP : hPre g = true) {L : List (Nat × Operand)} (hC : coveredB g (Steps.defsOf g.skel) g.dom L = true) :
     AliasGen.Covered g L := by
   intro v x hl b blk hb hr
   have hq := List.all_eq_true.mp hC (v, .var x) (Steps.mem_of_lookup hl)

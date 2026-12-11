@@ -892,7 +892,7 @@ theorem phi_domAt {f : HFunc} (hP : hPre f = true) {structs : List (String × Li
   subst hp
   have hu := hphis φ hφ q hq hpr
   rw [hx] at hu
-  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, ha, hdef⟩
+  rcases Steps.phiUseOkE_sound_of_check (hPre_ids hP) (Steps.ssa_euler (hPre_ssa hP)) hu with hv | ⟨d, ha, hdef⟩
   · exact Or.inl hv
   · exact domAt_end hpb ha hdef
 

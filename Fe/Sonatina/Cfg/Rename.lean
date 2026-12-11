@@ -1,4 +1,6 @@
 import Fe.Sonatina.Cfg.InjH
+import Fe.Sonatina.Cfg.RenOp
+import Fe.Sonatina.H.Skel
 
 /-!
 # Renaming operands: the output's environment pulled back (`s3/s11a`)
@@ -17,99 +19,6 @@ operands (`evalOp e₁ (g o) = evalOp e₂ o`).  They read the environment only 
 `EnvRel ρ (pullEnv keys ren e') e`, stated by lookup.  With these, an unchanged statement of the
 renamed function runs through the existing `hstep_rel` and `hterm_rel` of `InjH.lean`.
 -/
-
-namespace Fe.Sonatina.H
-
-open Fe Fe.Sonatina Fe.Sonatina.Steps
-
-/-- The operands an instruction of H reads. -/
-def HInst.ops : HInst → List Operand
-  | .base i => i.args
-  | .gep _ b idxs => b :: idxs
-  | .mloadBytes a l => [a, l]
-  | .truncNuw a _ => [a]
-  | .aggMake _ args => args.filterMap AggArg.operand?
-  | .extractConst agg _ => [agg]
-  | .enumMake _ _ args => args.filterMap AggArg.operand?
-  | .enumTag a | .enumIsVariant a _ | .enumAssertVariant a _ | .enumExtract a _ _ => [a]
-  | .enumGetTag _ o | .enumAssertVariantRef _ o _ | .enumProj _ o _ _ => [o]
-  | .divOvf _ a b => [a, b]
-  | .bswap a => [a]
-  | .objAlloc _ => []
-  | .objProj _ b idxs => b :: idxs
-  | .objIndex _ b i => [b, i]
-  | .objLoad _ o => [o]
-  | .objStore _ o v => [o, v]
-  | .objStoreV _ o v => [o, v]
-  | .objMaterializeStack _ o => [o]
-  | .constRef _ _ => []
-  | .constProj _ b idxs => b :: idxs
-  | .constIndex _ b i => [b, i]
-  | .constLoad _ r => [r]
-
-/-- The field with `g` applied to its operand, if it has one. -/
-def AggArg.mapOp (g : Operand → Operand) : AggArg → AggArg
-  | .op o => .op (g o)
-  | .zero ty => .zero ty
-
-/-- The instruction with `g` applied to each operand. -/
-def HInst.mapOps (g : Operand → Operand) : HInst → HInst
-  | .base i => .base (i.mapOps g)
-  | .gep ty b idxs => .gep ty (g b) (idxs.map g)
-  | .mloadBytes a l => .mloadBytes (g a) (g l)
-  | .truncNuw a ty => .truncNuw (g a) ty
-  | .aggMake ty args => .aggMake ty (args.map (AggArg.mapOp g))
-  | .extractConst agg k => .extractConst (g agg) k
-  | .enumMake name variant args => .enumMake name variant (args.map (AggArg.mapOp g))
-  | .enumTag a => .enumTag (g a)
-  | .enumIsVariant a variant => .enumIsVariant (g a) variant
-  | .enumAssertVariant a variant => .enumAssertVariant (g a) variant
-  | .enumExtract a variant idx => .enumExtract (g a) variant idx
-  | .enumGetTag name o => .enumGetTag name (g o)
-  | .enumAssertVariantRef name o variant => .enumAssertVariantRef name (g o) variant
-  | .enumProj name o variant idx => .enumProj name (g o) variant idx
-  | .divOvf op a b => .divOvf op (g a) (g b)
-  | .bswap a => .bswap (g a)
-  | .objAlloc ty => .objAlloc ty
-  | .objProj ty b idxs => .objProj ty (g b) (idxs.map g)
-  | .objIndex ty b i => .objIndex ty (g b) (g i)
-  | .objLoad ty o => .objLoad ty (g o)
-  | .objStore ty o v => .objStore ty (g o) (g v)
-  | .objStoreV ty o v => .objStoreV ty (g o) (g v)
-  | .objMaterializeStack ty o => .objMaterializeStack ty (g o)
-  | .constRef ty n => .constRef ty n
-  | .constProj ty b idxs => .constProj ty (g b) (idxs.map g)
-  | .constIndex ty b i => .constIndex ty (g b) (g i)
-  | .constLoad ty r => .constLoad ty (g r)
-
-/-- The statement with `g` applied to each operand. -/
-def HStmt.mapOps (g : Operand → Operand) (s : HStmt) : HStmt := ⟨s.dsts, s.inst.mapOps g⟩
-
-/-- The operands a terminator of H reads. -/
-def HTerm.ops : HTerm → List Operand
-  | .base t => t.args
-  | .returnCode o l => [o, l]
-  | .revertWord s w => [s, w]
-  | .returnWord w | .revertBareWord w => [w]
-
-/-- The terminator with `g` applied to each operand. -/
-def HTerm.mapOps (g : Operand → Operand) : HTerm → HTerm
-  | .base t => .base (t.mapOps g)
-  | .returnCode o l => .returnCode (g o) (g l)
-  | .revertWord s w => .revertWord (g s) (g w)
-  | .returnWord w => .returnWord (g w)
-  | .revertBareWord w => .revertBareWord (g w)
-
-/-- The phi with `g` applied to each operand. -/
-def mapPhi (g : Operand → Operand) (φ : Phi) : Phi :=
-  { φ with incoming := φ.incoming.map fun q => (g q.1, q.2) }
-
-/-- The value ids an operand names. -/
-def _root_.Fe.Sonatina.Operand.ids : Operand → List Nat
-  | .var x => [x]
-  | .imm _ _ => []
-
-end Fe.Sonatina.H
 
 namespace Fe.Sonatina.Cfg
 
@@ -426,11 +335,6 @@ theorem pullEnv_get (keys : List Nat) (ren : Nat → Nat) (e : H.HEnv) (k : Nat)
   · rcases hv : e[ren k]? with _ | v <;> simp [hk]
   · simp [hk]
 
-/-- `ren` applied to the variables of an operand. -/
-def renOp (ren : Nat → Nat) : Operand → Operand
-  | .var x => .var (ren x)
-  | .imm b v => .imm b v
-
 /-- Every variable of the operands is a key. -/
 def KeysOps (keys : List Nat) (os : List Operand) : Prop := ∀ o ∈ os, ∀ x ∈ o.ids, x ∈ keys
 
@@ -524,14 +428,6 @@ theorem EnvM.bindVals {keys : List Nat} {ren : Nat → Nat} {ρ : Inj} {e' e : H
   · cases h
 
 /-! ## The ids of a function -/
-
-/-- Every value id a function names: parameters, phis (values and operands), statements (values
-    and operands) and terminators' operands. -/
-def _root_.Fe.Sonatina.H.HFunc.ids (f : HFunc) : List Nat :=
-  f.params.map (·.1) ++ f.blocks.flatMap fun b =>
-    b.phis.flatMap (fun φ => φ.dst :: φ.incoming.flatMap (·.1.ids)) ++
-      b.body.flatMap (fun s => s.dsts.map (·.1) ++ s.inst.ops.flatMap Operand.ids) ++
-      b.term.ops.flatMap Operand.ids
 
 /-- What `keys` must hold of a block: the ids of its phis and statements, and the variables of
     their operands and of its terminator. -/

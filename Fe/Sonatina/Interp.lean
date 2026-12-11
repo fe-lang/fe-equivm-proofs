@@ -67,16 +67,6 @@ structure Ctx where
 /-- A run past what the semantics defines: it does not terminate. -/
 def stuck {α : Type} : FeM α := Fe.M.diverge
 
-/-- `n` modulo `2 ^ bits`. -/
-def wrap (bits : Nat) (n : Int) : Nat := (n % (2 ^ bits : Int)).toNat
-
-/-- The two's complement integer of a value of `bits` bits. -/
-def signed (bits value : Nat) : Int :=
-  if value < 2 ^ (bits - 1) then value else (value : Int) - 2 ^ bits
-
-/-- `n` is a signed integer of `bits` bits. -/
-def fitsSigned (bits : Nat) (n : Int) : Bool := -(2 ^ (bits - 1) : Int) ≤ n && n < 2 ^ (bits - 1)
-
 def word (v : UInt256) : Val := .int 256 v.toNat
 
 def bool (b : Bool) : Val := .int 1 (if b then 1 else 0)
@@ -420,18 +410,6 @@ def enter (env : Env) (prev : Option Nat) (b : Block) : FeM Env := do
     let some (o, _) := phi.incoming.find? (·.2 == p) | stuck
     evalOperand env o
   bind env (b.phis.map fun phi => (phi.dst, phi.ty)) vals
-
-/-- What a run under a spill plan must leave as it is (`Spill.lean`): for each function and
-    block, the words of memory each statement of the block may not change (`Guard.at`).  It is
-    a table, built once per run.  The machine IR's run protects nothing (`Guard.none`). -/
-abbrev Guard := List (String × List (Nat × List (List Nat)))
-
-/-- The guard of the machine IR's run: nothing is protected. -/
-def Guard.none : Guard := []
-
-/-- The words each statement of block `b` of function `name` may not change. -/
-def Guard.at (g : Guard) (name : String) (b : Nat) : List (List Nat) :=
-  ((g.lookup name).bind (·.lookup b)).getD []
 
 /-- The panic code of a run that changes a word it protects: no Fe panic's, as it is no word. -/
 def spillClobbered : Nat := 2 ^ 256

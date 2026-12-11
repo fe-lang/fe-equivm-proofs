@@ -32,25 +32,6 @@ namespace Fe.Sonatina.Steps
 
 open Ethereum Fe Fe.EVM Fe.Sonatina.Check
 
-/-- The sidecar with section `name`'s machine IR replaced by `m`. -/
-def _root_.Fe.Sonatina.Sidecar.withMachine (s : Sidecar) (name : String) (m : Module) : Sidecar :=
-  { s with sections := s.sections.map fun c =>
-      if c.name == name then { c with lowering := c.lowering.map fun l => { l with machine := m } }
-      else c }
-
-/-- The machine IR of section `name`, empty if it has none. -/
-def _root_.Fe.Sonatina.Sidecar.machineOf (s : Sidecar) (name : String) : Module :=
-  (((s.section? name).bind (·.lowering)).map (·.machine)).getD default
-
-/-- The record of machine steps of section `name` (`Lowering.machineSteps`), empty if it has no
-    lowering. -/
-def _root_.Fe.Sonatina.Sidecar.stepsOf (s : Sidecar) (name : String) : MachineSteps :=
-  (((s.section? name).bind (·.lowering)).map (·.machineSteps)).getD default
-
-/-- The names of section `name`'s symbols, none if it has no section of the name. -/
-def _root_.Fe.Sonatina.Sidecar.symbolsOf (s : Sidecar) (name : String) : List String :=
-  (((s.section? name).map (·.symbols)).getD []).map (·.1)
-
 /-- A context that looks symbols up in a list has each of its names. -/
 theorem lookup_has (heap : Nat) (structs : List (String × List Ty)) :
     ∀ l : List (String × Nat × Nat), Ctx.Has ⟨(l.lookup ·), heap, structs⟩ (l.map (·.1))
@@ -66,11 +47,6 @@ theorem lookup_has (heap : Nat) (structs : List (String × List Ty)) :
       rcases hs with rfl | hs
       · simp at he
       · exact lookup_has heap structs l s hs
-
-/-- The sidecar whose machine IR is, per section, the module right after lowering. -/
-def _root_.Fe.Sonatina.Sidecar.lowered (s : Sidecar) (rr ri : MachineSteps) : Sidecar :=
-  (s.withMachine "runtime" (rr.module (s.machineOf "runtime").structs)).withMachine "init"
-    (ri.module (s.machineOf "init").structs)
 
 theorem withMachine_section? (s : Sidecar) (name : String) (m : Module) (n : String) :
     (s.withMachine name m).section? n = (s.section? n).map fun c =>
@@ -421,18 +397,6 @@ theorem machine_sound_spills_proved_fut {s : Sidecar} {rr ri : MachineSteps}
   machine_sound_proved_of_sound_fut hr hi (checkSpills_sound_fut hc hfr hfi)
 
 /-! ## The sidecar's own records -/
-
-/-- Both sections' own records (`Sidecar.stepsOf`) validate against their own machine IR, under
-    their own symbols, with the proved kinds. -/
-def _root_.Fe.Sonatina.Sidecar.validate (s : Sidecar) : Bool :=
-  Fe.Sonatina.Steps.validate (s.symbolsOf "runtime") (s.stepsOf "runtime")
-      (s.machineOf "runtime") &&
-    Fe.Sonatina.Steps.validate (s.symbolsOf "init") (s.stepsOf "init") (s.machineOf "init")
-
-/-- The sidecar as lowering made it: each section's machine IR replaced by the module its own
-    record starts from (`Sidecar.lowered` at `s`'s own records). -/
-def _root_.Fe.Sonatina.Sidecar.asLowered (s : Sidecar) : Sidecar :=
-  s.lowered (s.stepsOf "runtime") (s.stepsOf "init")
 
 /-- `machine_sound_proved_fut` at the sidecar's own records: `machine_sound_sidecar` with the
     agreeing feed each call's real one. -/

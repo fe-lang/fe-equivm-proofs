@@ -58,7 +58,7 @@ alike, before the run can read or observe it, or never read.
 
 namespace Fe.Sonatina.Stage3.Place.LsCover
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- Byte ranges `[lo, hi)`, as offsets from the removed statement's address. -/
 abbrev Pend := List (Nat × Nat)

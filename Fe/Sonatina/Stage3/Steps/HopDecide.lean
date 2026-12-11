@@ -100,12 +100,219 @@ def edgePin (f' : HFunc) (X r : Nat) : Option Fact :=
     else none
   | _, _ => none
 
-/-- The knowledge of `jump_thread`'s branches: immediates, the constants of the copies, the output block's own branch, the
-    variants of the enum values the block makes, the edges into the block. -/
-def hopKb : KB := fun f' b pool t' i o => match o with
+/-- Precompute incoming terminators for each block id in a single pass over `f'.blocks`. -/
+private def predTermsOf (f' : HFunc) : Steps.NatMap (List HTerm) :=
+  f'.blocks.foldl (fun m b => b.term.succs.foldl (fun m s => m.insert s (b.term :: (m.find? s).getD [])) m) .empty
+
+/-- Precompute the set of variables that have any non-narrow declaration in `f'`. -/
+private def nonNarrowOf (f' : HFunc) : Steps.NatMap Unit :=
+  (Cfg.declsOf f').foldl (fun m d => if narrow d.2 then m else m.insert d.1 ()) .empty
+
+private theorem mem_predTerms_succs (t : HTerm) : ∀ (ss : List Nat) (m : Steps.NatMap (List HTerm)) (X : Nat) (x : HTerm),
+    x ∈ ((ss.foldl (fun m s => m.insert s (t :: (m.find? s).getD [])) m).find? X).getD [] ↔
+      x ∈ (m.find? X).getD [] ∨ (X ∈ ss ∧ x = t)
+  | [], m, X, x => by simp
+  | s :: ss, m, X, x => by
+    rw [List.foldl_cons, mem_predTerms_succs t ss, Steps.NatMap.find?_insert]
+    by_cases hX : X = s
+    · subst hX
+      simp only [↓reduceIte, Option.getD_some, List.mem_cons, true_or, true_and]
+      constructor
+      · rintro ((rfl | hm) | ⟨_, rfl⟩)
+        · exact .inr rfl
+        · exact .inl hm
+        · exact .inr rfl
+      · rintro (hm | rfl)
+        · exact .inl (.inr hm)
+        · exact .inl (.inl rfl)
+    · simp only [hX, ↓reduceIte, List.mem_cons, false_or]
+
+private theorem mem_predTerms_blocks : ∀ (bs : List HBlock) (m : Steps.NatMap (List HTerm)) (X : Nat) (x : HTerm),
+    x ∈ ((bs.foldl (fun m b => b.term.succs.foldl (fun m s => m.insert s (b.term :: (m.find? s).getD [])) m) m).find? X).getD [] ↔
+      x ∈ (m.find? X).getD [] ∨ ∃ b ∈ bs, X ∈ b.term.succs ∧ x = b.term
+  | [], m, X, x => by simp
+  | b :: bs, m, X, x => by
+    rw [List.foldl_cons, mem_predTerms_blocks bs, mem_predTerms_succs]
+    simp only [List.mem_cons]
+    constructor
+    · rintro ((hm | ⟨hs, rfl⟩) | ⟨b', hb', hs', rfl⟩)
+      · exact .inl hm
+      · exact .inr ⟨b, .inl rfl, hs, rfl⟩
+      · exact .inr ⟨b', .inr hb', hs', rfl⟩
+    · rintro (hm | ⟨b', (rfl | hb'), hs, rfl⟩)
+      · exact .inl (.inl hm)
+      · exact .inl (.inr ⟨hs, rfl⟩)
+      · exact .inr ⟨b', hb', hs, rfl⟩
+
+private theorem predTermsOf_all (f' : HFunc) (X : Nat) (p : HTerm → Bool) :
+    (((predTermsOf f').find? X).getD []).all p =
+      ((f'.blocks.filter fun b => b.term.succs.contains X).map (·.term)).all p := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.all_eq_true, predTermsOf, mem_predTerms_blocks, Steps.NatMap.find?_empty,
+    Option.getD_none, List.not_mem_nil, false_or, List.mem_map, List.mem_filter, List.contains_iff_mem]
+  constructor
+  · rintro h _ ⟨b, ⟨hb, hs⟩, rfl⟩
+    exact h b.term ⟨b, hb, hs, rfl⟩
+  · rintro h _ ⟨b, hb, hs, rfl⟩
+    exact h b.term ⟨b, ⟨hb, hs⟩, rfl⟩
+
+private theorem nonNarrow_aux : ∀ (ds : List (Nat × Ty)) (m : Steps.NatMap Unit) (r : Nat),
+    ((ds.foldl (fun m d => if narrow d.2 then m else m.insert d.1 ()) m).find? r).isNone = true ↔
+      (m.find? r).isNone = true ∧ ∀ d ∈ ds, d.1 ≠ r ∨ narrow d.2 = true
+  | [], m, r => by simp
+  | d :: ds, m, r => by
+    rw [List.foldl_cons, nonNarrow_aux ds]
+    by_cases hn : narrow d.2 = true
+    · simp only [hn, ↓reduceIte, List.mem_cons, forall_eq_or_imp, or_true, true_and]
+    · have hnf : narrow d.2 = false := Bool.eq_false_iff.mpr hn
+      simp only [hnf, Bool.false_eq_true, ↓reduceIte, Steps.NatMap.find?_insert, List.mem_cons, forall_eq_or_imp, or_false]
+      by_cases hdr : r = d.1
+      · subst hdr
+        simp
+      · have hne : d.1 ≠ r := Ne.symm hdr
+        simp [hdr, hne]
+
+private theorem nonNarrowOf_eq (f' : HFunc) (r : Nat) :
+    ((nonNarrowOf f').find? r).isNone = (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [nonNarrowOf, nonNarrow_aux]
+  simp [List.all_eq_true]
+
+/-- Fast `edgePin` using precomputed `headId`, `B'`, `predTerms`, and `nonNarrow`, checking the
+    incoming branch terminators first so non-pinned queries reject in O(1). -/
+private def edgePinFast (headId : Option Nat) (B' : Steps.NatMap HBlock)
+    (predTerms : Steps.NatMap (List HTerm)) (nonNarrow : Steps.NatMap Unit) (X r : Nat) : Option Fact :=
+  match headId, B'.find? X with
+  | some eid, some blk =>
+    if eid == X then none
+    else
+      let ts := (predTerms.find? X).getD []
+      let f? := if ts.all (brOn r X true) then some .nonzero
+        else if ts.all (brOn r X false) then some (.word 0) else none
+      match f? with
+      | none => none
+      | some fact =>
+        if (nonNarrow.find? r).isNone && blk.phis.all (·.dst != r) && (blk.body.flatMap (·.dsts)).all (·.1 != r) then
+          some fact
+        else none
+  | _, _ => none
+
+private theorem edgePinFast_eq (f' : HFunc) (X r : Nat) :
+    edgePinFast (f'.blocks.head?.map (·.id)) f'.blockMap (predTermsOf f') (nonNarrowOf f') X r =
+      edgePin f' X r := by
+  unfold edgePinFast edgePin
+  rw [HFunc.blockMap_find?]
+  cases hhead : f'.blocks.head? with
+  | none => rfl
+  | some e =>
+    cases hblk : f'.block? X with
+    | none => rfl
+    | some blk =>
+      simp only [Option.map_some, predTermsOf_all, nonNarrowOf_eq]
+      by_cases he : e.id = X
+      · subst he; simp
+      · have hne : (e.id == X) = false := beq_false_of_ne he
+        have hne' : (e.id != X) = true := by simp [bne, hne]
+        simp only [hne, Bool.false_eq_true, ↓reduceIte, hne', Bool.true_and]
+        cases h1 : ((f'.blocks.filter fun b => b.term.succs.contains X).map (·.term)).all (brOn r X true) <;>
+        cases h2 : ((f'.blocks.filter fun b => b.term.succs.contains X).map (·.term)).all (brOn r X false) <;>
+        cases h3 : blk.phis.all (·.dst != r) <;>
+        cases h4 : (blk.body.flatMap (·.dsts)).all (·.1 != r) <;>
+        cases h5 : (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) <;>
+        rfl
+
+/-- Whether `pool` contains an `enum.tag` or `enum.is_variant` defining `y`. -/
+private def poolHasVariant (pool : List HStmt) (y : Nat) : Bool :=
+  pool.any fun s => match s.inst, s.dsts with
+    | .enumTag (.var _), [(y', _)] => y' == y
+    | .enumIsVariant (.var _) _, [(y', _)] => y' == y
+    | _, _ => false
+
+private theorem variantOf_none_of_not_has {M : List (Nat × Nat)} {pool : List HStmt} {y : Nat}
+    (h : poolHasVariant pool y = false) : pool.findSome? (variantOf M y) = none := by
+  induction pool with
+  | nil => rfl
+  | cons s rest ih =>
+    simp only [poolHasVariant, List.any_cons, Bool.or_eq_false_iff] at h
+    simp only [List.findSome?_cons]
+    have hnone : variantOf M y s = none := by
+      rcases s with ⟨ds, inst⟩
+      unfold variantOf
+      cases inst <;> try rfl
+      · rename_i a
+        cases a <;> try rfl
+        cases ds with
+        | nil => rfl
+        | cons d ds' =>
+          cases ds' with
+          | cons _ _ => rfl
+          | nil =>
+            have hne : (d.1 == y) = false := h.1
+            simp [hne]
+      · rename_i a j
+        cases a <;> try rfl
+        cases ds with
+        | nil => rfl
+        | cons d ds' =>
+          cases ds' with
+          | cons _ _ => rfl
+          | nil =>
+            have hne : (d.1 == y) = false := h.1
+            simp [hne]
+    rw [hnone, ih h.2]
+
+/-- Precomputed per-function tables for `hopKb`, stored in a structure so Lean evaluates `HopKbCtx.of f'`
+    once per function rather than re-running it on every branch query. -/
+structure HopKbCtx where
+  headId : Option Nat
+  B' : Steps.NatMap HBlock
+  predTerms : Steps.NatMap (List HTerm)
+  nonNarrow : Steps.NatMap Unit
+
+/-- Precompute the `HopKbCtx` tables for `f'` in a single pass over its blocks and declarations. -/
+def HopKbCtx.of (f' : HFunc) : HopKbCtx :=
+  ⟨f'.blocks.head?.map (·.id), f'.blockMap, predTermsOf f', nonNarrowOf f'⟩
+
+/-- Query branch knowledge using precomputed `HopKbCtx` and lazy fallback order. -/
+def HopKbCtx.query (ctx : HopKbCtx) (b : Nat) (pool : List HStmt) (t' : HTerm) (i : Nat) (o : Operand) :
+    Option Fact :=
+  match o with
+  | .imm _ n => some (.word n)
+  | .var y =>
+    (pinOf t' i y).orElse fun _ =>
+      (if pool.isEmpty then none else ((poolConsts pool).find? (·.1 == y)).map fun e => .word e.2.2).orElse fun _ =>
+        (if !poolHasVariant pool y then none else
+          ((ctx.B'.find? b).bind fun blk => pool.findSome? (variantOf (variants blk.body) y)).map .word).orElse fun _ =>
+            edgePinFast ctx.headId ctx.B' ctx.predTerms ctx.nonNarrow b y
+
+/-- Spec definition of `hopKb` (proved equal to the precomputed `hopKb` below). -/
+private def hopKbSpec : KB := fun f' b pool t' i o => match o with
   | .imm _ n => some (.word n)
   | .var y => (pinOf t' i y).or <| (((poolConsts pool).find? (·.1 == y)).map fun e => .word e.2.2).or <|
       (((f'.block? b).bind fun blk => pool.findSome? (variantOf (variants blk.body) y)).map .word).or (edgePin f' b y)
+
+/-- The knowledge of `jump_thread`'s branches: immediates, the constants of the copies, the output block's own branch, the
+    variants of the enum values the block makes, the edges into the block. -/
+def hopKb : KB := fun f' => (HopKbCtx.of f').query
+
+private theorem orElse_eq_or {α : Type} (a b : Option α) : a.orElse (fun _ => b) = a.or b := by
+  cases a <;> rfl
+
+private theorem hopKb_eq_spec : hopKb = hopKbSpec := by
+  funext f' b pool t' i o
+  cases o with
+  | imm _ _ => rfl
+  | var y =>
+    simp only [hopKb, HopKbCtx.of, HopKbCtx.query, hopKbSpec, orElse_eq_or, HFunc.blockMap_find?, edgePinFast_eq]
+    congr 1
+    congr 1
+    · cases pool <;> rfl
+    · congr 1
+      cases hv : poolHasVariant pool y with
+      | true => simp
+      | false =>
+        simp only [Bool.not_false, ↓reduceIte, variantOf_none_of_not_has hv]
+        cases f'.block? b <;> rfl
 
 /-! ## Soundness -/
 
@@ -437,15 +644,16 @@ theorem edgePin_holds {cx : H.Ctx} {I : ExecutionEnv} {C' : CallRel (HLang cx I)
   · cases h
 
 theorem hopKb_ok : KbOk hopKb := by
+  rw [hopKb_eq_spec]
   intro cx I C' f' s blk' envE' env' st pool i hreach hblk hen hbo hc hts o fact h
   generalize blk'.term = t' at hts h
   cases o with
   | imm b n =>
-    simp only [hopKb, Option.some.injEq] at h
+    simp only [hopKbSpec, Option.some.injEq] at h
     subst h
     exact ⟨.int b n, rfl, rfl, rfl⟩
   | var y =>
-    simp only [hopKb] at h
+    simp only [hopKbSpec] at h
     cases hp : pinOf t' i y with
     | some f₀ =>
       rw [hp, Option.some_or, Option.some.injEq] at h

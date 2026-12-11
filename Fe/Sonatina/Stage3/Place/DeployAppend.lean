@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Place.DeployCheck
 import Fe.Sonatina.Stage3.Place.SpillJoin
 import Fe.Sonatina.Stage3.Place.FixQ
 
@@ -53,23 +54,6 @@ theorem execBody_append {P : HSection} {I : ExecutionEnv} :
       obtain ⟨_, _, h1, h2⟩ := execBody_append hr; exact ⟨_, _, .call hs ha hc hb h1, h2⟩
 
 /-! ## Variables of known values -/
-
-/-- The value an instruction gives from the section's symbol table `syms` and the known values `ks`: `sym_addr s` and
-    `sym_size s` the symbol's place and size, `add y K` (`y` known, `K` an immediate word) the sum, when it does not
-    wrap; `none` for any other instruction. -/
-def knownOf (syms : List (String × Nat × Nat)) (ks : List (Nat × Nat)) : HInst → Option Nat
-  | .base (.symAddr s) => (syms.lookup s).map (·.1)
-  | .base (.symSize s) => (syms.lookup s).map (·.2)
-  | .base (.bin .add (.var y) (.imm 256 k)) =>
-    (ks.lookup y).bind fun m => if m + k < 2 ^ 256 then some (m + k) else none
-  | _ => none
-
-/-- Each variable `x` of `ks`, of value `v`, is no parameter and no phi of `f`, and every statement of `f` that declares
-    `x` declares it alone, by an instruction of value `v` (`knownOf`). -/
-def knownOk (syms : List (String × Nat × Nat)) (f : HFunc) (ks : List (Nat × Nat)) : Bool :=
-  ks.all fun (x, v) => !(f.params.any (·.1 == x)) && f.blocks.all fun b =>
-    !(b.phis.any (·.dst == x)) && b.body.all fun s =>
-      !(s.dsts.any (·.1 == x)) || (s.dsts.length == 1 && knownOf syms ks s.inst == some v)
 
 /-- The environment binds each variable of `ks`, if at all, to its value. -/
 def EnvKnown (ks : List (Nat × Nat)) (env : HEnv) : Prop :=
@@ -213,21 +197,6 @@ theorem knownOk_dst {syms : List (String × Nat × Nat)} {f : HFunc} {ks : List 
   · rw [hi] at h; cases h
 
 /-! ## The block that returns the runtime bytes followed by `K` bytes -/
-
-/-- The block ends `q = evm_malloc n; p = ptr_to_int q i256; evm_code_copy p a l; p' = add p l;
-    evm_mcopy p' src K; evm_return p n` with `p' ≠ p` (`K` an immediate word): its variables `a`, `l`, `n` and `K`. -/
-def _root_.Fe.Sonatina.H.HBlock.appends (b : HBlock) : Option (Nat × Nat × Nat × Nat) :=
-  match b.term, b.body.reverse with
-  | .base (.evmReturn (.var p) (.var n)),
-      ⟨[], .base (.evm .mcopy [.var p₂, _, .imm 256 k])⟩ ::
-      ⟨[(p₂', _)], .base (.bin .add (.var p₁) (.var l))⟩ ::
-      ⟨[], .base (.evm .codeCopy [.var p₀, .var a, .var l'])⟩ ::
-      ⟨[(p', _)], .base (.cast .ptrToInt (.var q) (.int 256))⟩ ::
-      ⟨[(q', _)], .base (.malloc (.var n'))⟩ :: _ =>
-    if p₂ == p₂' && p₁ == p && p₀ == p && p' == p && q' == q && l' == l && n' == n && p₂ != p then
-      some (a, l, n, k)
-    else none
-  | _, _ => none
 
 /-- A block `appends` accepts. -/
 theorem appends_spec {b : HBlock} {a l n k : Nat} (h : b.appends = some (a, l, n, k)) :

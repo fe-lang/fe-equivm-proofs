@@ -70,12 +70,6 @@ theorem mapPhi_id_list : ∀ l : List Phi, l.map (mapPhi (renOp id)) = l
 
 /-! ## The check -/
 
-/-- The window at the head of `body` for the offset `off` and result `vD`, with the scratch id `vP`
-    read off it (not trusted), and the statements that follow. -/
-def winOk (off : Operand) (vD : Nat) (body : List HStmt) : Option (Nat × List HStmt) :=
-  let vP := dstOf (body.getD 0 default)
-  if body.take 3 = win vP off vD then some (vP, body.drop 3) else none
-
 theorem winOk_spec {off : Operand} {vD : Nat} {body : List HStmt} {vP : Nat} {rest : List HStmt}
     (h : winOk off vD body = some (vP, rest)) : body = win vP off vD ++ rest := by
   simp only [winOk] at h
@@ -85,62 +79,6 @@ theorem winOk_spec {off : Operand} {vD : Nat} {body : List HStmt} {vP : Nat} {re
     rw [← hc]
     exact (List.take_append_drop _ _).symm
   · cases h
-
-/-- A block's statements against the output's: each is the input's, or an `evm_code_load off` whose
-    offset is a word is the window for it.  The scratch ids the windows define. -/
-def bodyOk : List HStmt → List HStmt → Except String (List Nat)
-  | [], [] => .ok []
-  | [], _ :: _ => .error "statements differ"
-  | _ :: _, [] => .error "statements differ"
-  | s :: rest, s' :: rest' =>
-    if s' = s then bodyOk rest rest'
-    else match s.dsts, s.inst with
-      | [(vD, .int 256)], .base (.evm .codeLoad [off]) =>
-        if immOk off then
-          match winOk off vD (s' :: rest') with
-          | some (vP, rest'') => Except.map (vP :: ·) (bodyOk rest rest'')
-          | none => .error "window differs"
-        else .error "an immediate offset is not below 2^256"
-      | _, _ => .error "statements differ"
-
-/-- The blocks, one by one: the same id, phis and terminator, statements (`bodyOk`).  The scratch ids
-    the windows define. -/
-def blocksOk : List HBlock → List HBlock → Except String (List Nat)
-  | [], [] => .ok []
-  | b :: bs, b' :: bs' =>
-    if b'.id ≠ b.id then .error "block ids differ"
-    else if b'.phis ≠ b.phis then .error "phis differ"
-    else if b'.term ≠ b.term then .error "terminator differs"
-    else
-      match bodyOk b.body b'.body with
-      | .error e => .error e
-      | .ok sc =>
-        match blocksOk bs bs' with
-        | .error e => .error e
-        | .ok sc' => .ok (sc ++ sc')
-  | _, _ => .error "blocks differ"
-
-/-- No declaration of the function binds an integer of more than 256 bits. -/
-def declsWB (f : HFunc) : Bool :=
-  f.params.all (fun d => tyWB d.2) &&
-    f.blocks.all fun b => b.phis.all (fun φ => tyWB φ.ty) &&
-      b.body.all fun s => s.dsts.all fun d => tyWB d.2
-
-/-- Why `checkFunc` rejects the pair, if it does. -/
-def whyFunc (f f' : HFunc) : Option String :=
-  if f'.name ≠ f.name then some "function name"
-  else if f'.params ≠ f.params then some "parameters differ"
-  else if f'.rets ≠ f.rets then some "return types differ"
-  else if !declsWB f' then some "a declaration binds an integer of more than 256 bits"
-  else match blocksOk f.blocks f'.blocks with
-    | .error e => some e
-    | .ok sc =>
-      let K := idSet f
-      if !sc.all (fun x => (K.find? x).isNone) then some "a scratch id is in the input"
-      else none
-
-/-- `f'` is `f` with some `evm_code_load`s expanded to windows. -/
-def checkFunc (f f' : HFunc) : Bool := (whyFunc f f').isNone
 
 /-! ### What an accepted pair gives -/
 
@@ -524,14 +462,6 @@ end sim
 
 /-! ## Sections -/
 
-/-- Why `S'` is not `S` with some `evm_code_load`s expanded: the first function of `S'` that is
-    neither the input's of its name nor accepted by `checkFunc`, and the reason. -/
-def secWhy (S S' : HSection) : Option (String × String) :=
-  S'.module.funcs.findSome? fun f' =>
-    match S.module.funcN f'.name with
-    | none => some (f'.name, "a function the input does not have")
-    | some f => if decide (f' = f) then none else (whyFunc f f').map (f'.name, ·)
-
 /-- A section whose functions each are the input's or accepted by `checkFunc` is a refinement. -/
 theorem secWhy_sound {S S' : HSection} (h : secWhy S S' = none) (hent : S'.entry = S.entry)
     (hsym : S'.symbols = S.symbols) (hstr : S'.module.structs = S.module.structs)
@@ -552,33 +482,5 @@ theorem secWhy_sound {S S' : HSection} (h : secWhy S S' = none) (hent : S'.entry
       exact FuncSim.refl (fundInjSub S.ctx I) f' _
     · have hw : whyFunc f f' = none := by simpa [hd] using this
       exact checkFunc_sound (by simp [checkFunc, hw]) S.ctx I _
-
-/-! ## Inferring the input of the check
-
-The check's input is read off the output (not trusted: `secWhy` checks the pair): each window whose
-ids the input does not name is collapsed to its `evm_code_load`.  A window the input has (`const_data`
-emits the same three statements for a constant read, before this pass) names ids the input names, and
-stays. -/
-
-/-- The statements with each window of ids outside `K` collapsed to the `evm_code_load` it expands. -/
-def unfoldBody (K : List Nat) : List HStmt → List HStmt
-  | s₀ :: s₁ :: s₂ :: rest =>
-    match s₁.inst with
-    | .base (.evm .codeCopy [_, off, _]) =>
-      if [s₀, s₁, s₂] = win (dstOf s₀) off (dstOf s₂) && !K.contains (dstOf s₀) &&
-          !K.contains (dstOf s₂) then
-        cl (dstOf s₂) off :: unfoldBody K rest
-      else s₀ :: unfoldBody K (s₁ :: s₂ :: rest)
-    | _ => s₀ :: unfoldBody K (s₁ :: s₂ :: rest)
-  | body => body
-
-/-- The function `f'` with the windows that are not the input `f`'s collapsed. -/
-def unfoldFunc (f f' : HFunc) : HFunc :=
-  { f' with blocks := f'.blocks.map fun b => { b with body := unfoldBody f.ids b.body } }
-
-/-- The section `S'` with each function's windows that are not the input's collapsed. -/
-def unfoldSec (S S' : HSection) : HSection :=
-  ⟨{ S'.module with funcs := S'.module.funcs.map fun g =>
-      (S.module.funcN g.name).elim g fun f => unfoldFunc f g }, S'.entry, S'.symbols⟩
 
 end Fe.Sonatina.Stage3.Place.CodeLoad

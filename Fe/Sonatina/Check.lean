@@ -1,6 +1,7 @@
 import Fe.Sonatina.Hints
 import Fe.Sonatina.Decode
 import Fe.Sonatina.Plan
+import Fe.Sonatina.Steps.NatMap
 
 /-!
 # Checking bytes against the machine IR
@@ -286,11 +287,20 @@ structure Frame where
 def Frame.slots (fr : Frame) (hint : BlockHint) : List Slot :=
   if fr.exact hint.block then hint.entryStack else hint.entryStack.filter (· != .funcReturn)
 
+/-- Structural hash bucket tag of an expression, for O(log E) lookup in `Canon.nodes`. -/
+def Expr.tag : Expr → Nat
+  | .atom id => id * 8 + 1
+  | .const v => (v % 1048576) * 8 + 2
+  | .op0 op => (serializeInstr op).toNat * 8 + 3
+  | .op1 op a => (((serializeInstr op).toNat * 131 + a.tag) % 1048576) * 8 + 4
+  | .op2 op a b => ((((serializeInstr op).toNat * 131 + a.tag) * 131 + b.tag) % 1048576) * 8 + 5
+  | .op3 op a b c => (((((serializeInstr op).toNat * 131 + a.tag) * 131 + b.tag) * 131 + c.tag) % 1048576) * 8 + 6
+
 /-- The expressions of a block's values by value numbering (`Canon.ofDefs`): `vals` the
     expression of each value the block defines, `nodes` the value each operation names. -/
 structure Canon where
-  vals : List (Nat × Expr)
-  nodes : List (Expr × Nat)
+  vals : Steps.NatMap Expr
+  nodes : Steps.NatMap (List (Expr × Nat))
 
 /-- What the checker knows of a function's memory spills: the plan's spilled values and their
     words, the values reload-live at each point (`Func.reloadLive`), the words each statement of
@@ -348,11 +358,26 @@ def eventWith (expand : Nat → Option Expr) : Inst → Option (Operation × Lis
   | .clz a => do return (.CLZ, [← operandWith expand a])
   | _ => none
 
+/-- Look up an expression in `k.nodes` via its structural tag bucket. -/
+def Canon.findNode (k : Canon) (e : Expr) : Option Nat :=
+  ((k.nodes.find? e.tag).getD []).lookup e
+
+/-- Insert a single `(expr, id)` pair into the bucketed `nodes` map. -/
+def Canon.addNode (nodes : Steps.NatMap (List (Expr × Nat))) (p : Expr × Nat) :
+    Steps.NatMap (List (Expr × Nat)) :=
+  let t := p.1.tag
+  nodes.insert t (p :: (nodes.find? t).getD [])
+
+/-- Insert a list of `(expr, id)` pairs into the bucketed `nodes` map. -/
+def Canon.addNodes (nodes : Steps.NatMap (List (Expr × Nat))) (ps : List (Expr × Nat)) :
+    Steps.NatMap (List (Expr × Nat)) :=
+  ps.foldl Canon.addNode nodes
+
 /-- The expression of a value: the block's for one the block defines, else the value itself. -/
-def Canon.expand (k : Canon) (id : Nat) : Option Expr := some ((k.vals.lookup id).getD (.atom id))
+def Canon.expand (k : Canon) (id : Nat) : Option Expr := some ((k.vals.find? id).getD (.atom id))
 
 /-- An operation, as the value of the block it names if there is one. -/
-def Canon.intern (k : Canon) (e : Expr) : Expr := ((k.nodes.lookup e).map .atom).getD e
+def Canon.intern (k : Canon) (e : Expr) : Expr := ((k.findNode e).map .atom).getD e
 
 /-- An expression a value is numbered by: an operation, but not `ISZERO`, whose operand stays
     in sight, as the bytes write the IR's `is_zero` of a boolean as three (`unary`). -/
@@ -386,18 +411,18 @@ def Canon.flagNodes (id : Nat) (b : Bool) : List (Expr × Nat) :=
     first definition.  A message call's flag and a comparison also name two `ISZERO`s of
     themselves (`Canon.flagNodes`). -/
 def Canon.step (symbols : List (String × Nat × Nat)) (k : Canon) (d : Nat × Inst) : Canon :=
-  if (k.vals.lookup d.1).isSome then k else
+  if (k.vals.find? d.1).isSome then k else
   match pureWith k.expand symbols d.2 with
-  | none => ⟨(d.1, .atom d.1) :: k.vals, Canon.flagNodes d.1 d.2.flag ++ k.nodes⟩
-  | some e => match k.nodes.lookup e with
-    | some w => ⟨(d.1, .atom w) :: k.vals, k.nodes⟩
+  | none => ⟨k.vals.insert d.1 (.atom d.1), Canon.addNodes k.nodes (Canon.flagNodes d.1 d.2.flag)⟩
+  | some e => match k.findNode e with
+    | some w => ⟨k.vals.insert d.1 (.atom w), k.nodes⟩
     | none => if e.isOp then
-        ⟨(d.1, .atom d.1) :: k.vals, (e, d.1) :: Canon.flagNodes d.1 e.isCmp ++ k.nodes⟩
-      else ⟨(d.1, e) :: k.vals, k.nodes⟩
+        ⟨k.vals.insert d.1 (.atom d.1), Canon.addNode (Canon.addNodes k.nodes (Canon.flagNodes d.1 e.isCmp)) (e, d.1)⟩
+      else ⟨k.vals.insert d.1 e, k.nodes⟩
 
 /-- The expressions of the values of definitions, numbered in order. -/
 def Canon.ofDefs (symbols : List (String × Nat × Nat)) (defs : List (Nat × Inst)) : Canon :=
-  defs.foldl (Canon.step symbols) ⟨[], []⟩
+  defs.foldl (Canon.step symbols) ⟨.empty, .empty⟩
 
 /-- The context of block `b`: only its own values have expressions, so a value of another
     block is the word the run of the IR holds for it when `b` runs. -/
@@ -884,6 +909,36 @@ def defined (f : Func) (hints : List BlockHint) (sp : FuncSpill) (b : Block)
       (sp.spillIn succ).all fun va => sb.phis.any (·.dst == va.1) || defs.contains va.1
     | none => false
 
+/-- `definedAfter` tracking defined ids in a `NatMap Unit`. -/
+def readsM (defs : Steps.NatMap Unit) (ops : List Operand) : Bool :=
+  ops.all fun o => o.var?.all fun id => (defs.find? id).isSome
+
+def definedAfterM (defs : Steps.NatMap Unit) : List Stmt → Option (Steps.NatMap Unit)
+  | [] => some defs
+  | s :: rest =>
+    if readsM defs s.inst.operands && s.dsts.all fun d => (defs.find? d.1).isNone then
+      definedAfterM (s.dsts.foldl (fun m d => m.insert d.1 ()) defs) rest
+    else none
+
+/-- `defined` backed by a `NatMap Unit` set of defined ids. -/
+def definedM (f : Func) (hints : List BlockHint) (sp : FuncSpill) (b : Block)
+    (entry : List Nat) : Bool :=
+  let init := (entry ++ b.phis.map (·.dst) ++ (sp.spillIn b.id).map (·.1)).foldl (fun m x => m.insert x ()) .empty
+  match definedAfterM init b.body with
+  | none => false
+  | some defs =>
+    readsM defs b.term.operands &&
+    b.term.succs.all fun succ => match f.block? succ with
+    | some sb =>
+      sb.phis.all (fun phi => match phi.incoming.find? (·.2 == b.id) with
+      | none => false
+      | some (o, _) => readsM defs [o]) &&
+      (hints.find? (·.block == succ)).all (fun h => h.entryStack.all fun
+        | .value id => (defs.find? id).isSome || sb.phis.any (·.dst == id)
+        | _ => true) &&
+      (sp.spillIn succ).all fun va => sb.phis.any (·.dst == va.1) || (defs.find? va.1).isSome
+    | none => false
+
 /-- The successor a terminator goes to whatever the values, if any. -/
 def _root_.Fe.Sonatina.Term.only : Term → Option Nat
   | .jump d | .brTable _ (some d) [] => some d
@@ -897,29 +952,45 @@ def zeroRank (f : Func) (place : Nat → Option Nat) : Nat → Nat → Nat
     | some s => if place s == place b then zeroRank f place n s + 1 else 0
     | none => 0
 
-/-- No value occurs twice. -/
-def nodup : List Nat → Bool
+/-- No value occurs twice (tail-recursive over a `NatMap` set). -/
+def nodupAux (seen : Steps.NatMap Unit) : List Nat → Bool
   | [] => true
-  | x :: xs => !xs.contains x && nodup xs
+  | x :: xs => (seen.find? x).isNone && nodupAux (seen.insert x ()) xs
+
+/-- No value occurs twice. -/
+def nodup (l : List Nat) : Bool := nodupAux .empty l
 
 /-- Whether the function's code does nothing to memory beyond its machine IR. -/
 def inClass (f : FuncHint) : Bool :=
   f.spills.all (fun sp => !(sp.location matches .frame _)) && !f.frame.dynamicFrame &&
     !f.frame.lazyFrame && !f.frame.dynSpInit && f.frame.callPreserves == 0
 
-/-- The blocks from which the function may return: those that end in `ret`, and those with a
-    successor among them, found in as many rounds as the function has blocks. -/
-def returning (f : Func) : List Nat :=
-  (List.range f.blocks.length).foldl (fun S _ => f.blocks.filterMap fun b =>
-    if (b.term matches .ret _) || b.term.succs.any S.contains then some b.id else none) []
+/-- Reverse-BFS worklist from the blocks that end in `ret`. -/
+def returningAux (P : Steps.NatMap (List Nat)) : Nat → List Nat → Steps.NatMap Unit → Steps.NatMap Unit
+  | 0, _, seen => seen
+  | _ + 1, [], seen => seen
+  | fuel + 1, b :: work, seen =>
+    if (seen.find? b).isSome then returningAux P fuel work seen
+    else returningAux P fuel ((P.find? b).getD [] ++ work) (seen.insert b ())
+
+/-- The blocks from which the function may return, as a set (reverse BFS from `ret` blocks). -/
+def returningSet (f : Func) : Steps.NatMap Unit :=
+  let P : Steps.NatMap (List Nat) := f.blocks.foldl (fun m b =>
+    b.term.succs.eraseDups.foldl (fun m s => m.insert s (b.id :: (m.find? s).getD [])) m) .empty
+  let roots := f.blocks.filterMap fun b => if b.term matches .ret _ then some b.id else none
+  let n := f.blocks.length
+  returningAux P (4 * n * (n + 1) + 4) roots .empty
 
 /-- The blocks found are all of them: no other block ends in `ret` or goes to one of them. -/
 def returningClosed (f : Func) : Bool :=
-  f.blocks.all fun b => (returning f).contains b.id ||
-    !(b.term matches .ret _) && !b.term.succs.any (returning f).contains
+  let R := returningSet f
+  f.blocks.all fun b => (R.find? b.id).isSome ||
+    !(b.term matches .ret _) && !b.term.succs.any fun s => (R.find? s).isSome
 
 /-- Whether the function returns: it may from its entry block. -/
-def returns (f : Func) : Bool := (f.blocks.head?.map ((returning f).contains ·.id)).getD false
+def returns (f : Func) : Bool :=
+  let R := returningSet f
+  (f.blocks.head?.map fun b => (R.find? b.id).isSome).getD false
 
 /-- The values a function defines: its parameters, phis and statements' results. -/
 def _root_.Fe.Sonatina.Func.defs (f : Func) : List Nat :=
@@ -933,6 +1004,24 @@ def _root_.Fe.Sonatina.Func.fresh (f : Func) : Nat := f.defs.foldl max 0 + 1
 def placeIn (low : Lowering) (func : String) (b : Nat) : Option Nat :=
   Hints.place low 16 (.block func b)
 
+/-- Precomputed block-offset map for function `func`. -/
+def placeMapOf (low : Lowering) (func : String) : Steps.NatMap Nat :=
+  match low.funcs.find? (nameEq ·.name func) with
+  | none => .empty
+  | some fh => Steps.NatMap.ofList (fh.blocks.filterMap fun hb => (placeIn low func hb.block).map (hb.block, ·))
+
+/-- Cached `callees` lookup table for a section (`returns` computed once per function). -/
+def retTable (low : Lowering) : List (String × Bool) :=
+  low.machine.funcs.map fun f => (f.name, returns f)
+
+def calleesWith (rets : List (String × Bool)) (low : Lowering) (entry : String) (g : String) : Option Callee := do
+  if g == entry then none
+  let _ ← low.funcs.find? (nameEq ·.name g)
+  let f ← low.machine.funcN g
+  let eb ← f.blocks.head?
+  let r := ((rets.find? (fun p => nameEq p.1 g)).map (·.2)).getD (returns f)
+  return ⟨← placeIn low g eb.id, f.params.length, f.rets.length, r⟩
+
 /-- The functions of the section that blocks may call: every one but the section's entry. -/
 def callees (low : Lowering) (entry : String) (g : String) : Option Callee := do
   if g == entry then none
@@ -941,13 +1030,19 @@ def callees (low : Lowering) (entry : String) (g : String) : Option Callee := do
   let eb ← f.blocks.head?
   return ⟨← placeIn low g eb.id, f.params.length, f.rets.length, returns f⟩
 
+/-- The frame of function `f` of the section, using a precomputed callee lookup. -/
+def frameOfWith (cal : String → Option Callee) (f : Func) : Frame :=
+  let R := returningSet f
+  let rets := (f.blocks.head?.map fun b => (R.find? b.id).isSome).getD false
+  ⟨f.fresh, rets, fun b => rets && (R.find? b).isSome, cal⟩
+
 /-- The frame of function `f` of the section. -/
 def frameOf (low : Lowering) (entry : String) (f : Func) : Frame :=
-  ⟨f.fresh, returns f, fun b => returns f && (returning f).contains b, callees low entry⟩
+  frameOfWith (callees low entry) f
 
 /-- Block `b` of function `f` matches its bytes, from its offset and planned entry stack, the
     section entry's block's events led by the free pointer's store. -/
-def checkBlock (code : CodeSection) (low : Lowering) (hint : FuncHint) (f : Func) (fr : Frame)
+def checkBlock (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat)) (low : Lowering) (hint : FuncHint) (f : Func) (fr : Frame)
     (sp : FuncSpill) (isRoot : Bool) (entryBlock : Block) (place : Nat → Option Nat) (rank : Nat → Nat)
     (b : Block) : Except String Unit := do
   let c := Ctx.ofBlock f b code.symbols fr sp
@@ -963,7 +1058,7 @@ def checkBlock (code : CodeSection) (low : Lowering) (hint : FuncHint) (f : Func
   if isRoot && b.id == entryBlock.id then
     unless stack.isEmpty do throw "the entry block's entry stack is not empty"
   let entryValues := h.entryStack.filterMap fun | .value id => some id | _ => none
-  unless defined f hint.blocks sp b entryValues do
+  unless definedM f hint.blocks sp b entryValues do
     throw s!"block{b.id} reads a value not defined before"
   -- A successor whose code starts where `b`'s does may be reached in no step: it is lower.
   unless b.term.only.all fun s => place s != some pc || rank s < rank b.id do
@@ -973,7 +1068,7 @@ def checkBlock (code : CodeSection) (low : Lowering) (hint : FuncHint) (f : Func
     | some ptr, true => { op := .MSTORE, args := [.const 0x40, .const ptr], result := none } :: events
     | _, _ => events
   let held := (sp.spillIn b.id).map fun (v, a) => ⟨a, .atom v, some v⟩
-  unless run code.bytecode (codeTree code.bytecode) c hint.blocks place
+  unless run code.bytecode tree c hint.blocks place
       b.id (2 * low.codeSize + 2)
       ⟨pc, stack, events, exit, calls, held⟩ do
     throw s!"block{b.id} at {pc} does not match its bytes"
@@ -985,10 +1080,10 @@ def checkBlock (code : CodeSection) (low : Lowering) (hint : FuncHint) (f : Func
     `ret` and their predecessors, with the return address at the bottom of their entry stacks,
     and none in a function that does not return; each `ret` with as many values as it returns. -/
 def funcChecks (low : Lowering) (entry : String) (hint : FuncHint) (f : Func)
-    (entryBlock : Block) (p : FuncPlan) (L : Live) : List (Bool × String) :=
-  let fr := frameOf low entry f
+    (entryBlock : Block) (p : FuncPlan) (L : Live) (fr : Frame := frameOf low entry f) :
+    List (Bool × String) :=
   [(inClass hint, s!"{hint.name} is outside the class"),
-   (p.words.all (·.1 < f.fresh) && (p.isEmpty || f.liveClosed p L),
+   (p.words.all (·.1 < fr.retId) && (p.isEmpty || f.liveClosedM p L),
     s!"the spill plan of {hint.name} does not fit its machine IR"),
    (f.blocks.all (fun b =>
       b.phis.all (·.ty.bits == 256) && b.body.all (·.dsts.all (·.2.bits == 256))) &&
@@ -1011,7 +1106,7 @@ def funcChecks (low : Lowering) (entry : String) (hint : FuncHint) (f : Func)
         !h.entryStack.dropLast.contains .funcReturn
       else fr.returns || !h.entryStack.contains .funcReturn,
     s!"a block of {hint.name} has the return address out of place"),
-   (hint.blocks.all (·.entryStack.all fun | .value id => id < f.fresh | _ => true),
+   (hint.blocks.all (·.entryStack.all fun | .value id => id < fr.retId | _ => true),
     s!"a block of {hint.name} is entered with a value it has not"),
    ((hint.blocks.find? (·.block == entryBlock.id)).map (·.entryStack) ==
       some (f.params.map (.value ·.1) ++ if fr.returns then [.funcReturn] else []),
@@ -1026,15 +1121,17 @@ def funcSpill (plan : SpillPlan) (G : Guard) (name : String) (f : Func) (eb : Bl
 
 /-- Function `hint` of the section is as `funcChecks` says and matches its bytes, block by
     block. -/
-def checkFunc (code : CodeSection) (low : Lowering) (plan : SpillPlan) (G : Guard)
-    (entry : String) (hint : FuncHint) : Except String Unit := do
+def checkFunc (code : CodeSection) (tree : PcTree (Operation × Option Nat × Nat)) (low : Lowering) (plan : SpillPlan) (G : Guard)
+    (entry : String) (hint : FuncHint) (cs : String → Option Callee := calleesWith (retTable low) low entry) : Except String Unit := do
   let some f := low.machine.funcN hint.name | throw s!"no machine IR of {hint.name}"
   let some entryBlock := f.blocks.head? | throw s!"{hint.name} has no entry block"
   let sp := funcSpill plan G hint.name f entryBlock
-  (funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD []) sp.live).forM
+  let fr := frameOfWith cs f
+  (funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD []) sp.live fr).forM
     fun (ok, msg) => unless ok do throw msg
-  let place := placeIn low hint.name
-  f.blocks.forM (checkBlock code low hint f (frameOf low entry f) sp (hint.name == entry)
+  let pm := placeMapOf low hint.name
+  let place := fun b => pm.find? b
+  f.blocks.forM (checkBlock code tree low hint f fr sp (hint.name == entry)
     entryBlock place (zeroRank f place f.blocks.length))
 
 /-- Every function of the section matches its bytes, the section's entry among them: its
@@ -1046,7 +1143,10 @@ def checkSection (code : CodeSection) (entry : String) (plan : SpillPlan) :
   unless code.bytecode.size < UInt256.size do throw "the code does not fit a word"
   unless low.funcs.any (·.name == entry) do throw "no hint of the entry function"
   let low := { low with machine := low.machine.instrument plan }
-  low.funcs.forM (checkFunc code low plan (plan.guard low.machine) entry)
+  let tree := codeTree code.bytecode
+  let G := plan.guard low.machine
+  let cs := calleesWith (retTable low) low entry
+  low.funcs.forM fun h => checkFunc code tree low plan G entry h cs
 
 /-- The entry function of each section of the sidecar's object. -/
 def entries (s : Sidecar) : List (String × String) :=
@@ -1071,5 +1171,170 @@ def checkAll (plan : String → SpillPlan) (s : Sidecar) : Except String Unit :=
 
 /-- The sidecar's sections are checked under the spill plans `plan`. -/
 def checkWith (plan : String → SpillPlan) (s : Sidecar) : Bool := (checkAll plan s).isOk
+
+/-- Check the section-level header conditions of `checkSection` without checking individual
+    functions. -/
+def checkSectionHeader (code : CodeSection) (entry : String) : Bool :=
+  match code.lowering with
+  | none => false
+  | some low => decide (code.bytecode.size < UInt256.size) && low.funcs.any (·.name == entry)
+
+/-- Check functions in `[lo, hi)` of `code`'s lowering against `plan`. -/
+def checkSectionRange (code : CodeSection) (entry : String) (plan : SpillPlan)
+    (lo hi : Nat) : Bool :=
+  match code.lowering with
+  | none => false
+  | some low =>
+    let low := { low with machine := low.machine.instrument plan }
+    let tree := codeTree code.bytecode
+    let G := plan.guard low.machine
+    let cs := calleesWith (retTable low) low entry
+    (((low.funcs.drop lo).take (hi - lo)).forM fun h =>
+      checkFunc code tree low plan G entry h cs).isOk
+
+private theorem forM_except_append {α ε : Type} (f : α → Except ε Unit) :
+    ∀ (xs ys : List α),
+      (xs.forM f).isOk = true → (ys.forM f).isOk = true → ((xs ++ ys).forM f).isOk = true
+  | [], ys, _, hy => by simpa using hy
+  | x :: xs, ys, hx, hy => by
+    simp only [List.cons_append, List.forM] at hx ⊢
+    cases hfx : f x with
+    | error e => rw [hfx] at hx; cases hx
+    | ok _ =>
+      rw [hfx] at hx
+      exact forM_except_append f xs ys hx hy
+
+private theorem foldl_range_none (rs : List (Nat × Nat)) :
+    rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      none = none := by
+  induction rs with
+  | nil => rfl
+  | cons _ _ ih => simpa using ih
+
+private theorem forM_except_of_ranges {α ε : Type} (f : α → Except ε Unit) (xs : List α) :
+    ∀ (lo : Nat) (rs : List (Nat × Nat)),
+      rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+        (some lo) = some xs.length →
+      (∀ r ∈ rs, (((xs.drop r.1).take (r.2 - r.1)).forM f).isOk = true) →
+      ((xs.drop lo).forM f).isOk = true
+  | lo, [], hcov, _ => by
+    simp only [List.foldl_nil, Option.some.injEq] at hcov
+    rw [hcov, List.drop_length]; rfl
+  | lo, (a, b) :: rs, hcov, hr => by
+    simp only [List.foldl_cons] at hcov
+    split at hcov
+    · next hc =>
+      obtain ⟨heq, hab⟩ := hc
+      injection heq with hlo; subst hlo
+      have hsplit : xs.drop lo = (xs.drop lo).take (b - lo) ++ xs.drop b := by
+        have := (List.take_append_drop (b - lo) (xs.drop lo)).symm
+        rwa [List.drop_drop, Nat.add_sub_of_le hab] at this
+      rw [hsplit]
+      exact forM_except_append f _ _ (hr (lo, b) (List.mem_cons_self ..))
+        (forM_except_of_ranges f xs b rs hcov (fun r hm => hr r (List.mem_cons_of_mem _ hm)))
+    · rw [foldl_range_none] at hcov; cases hcov
+
+/-- If `checkSectionHeader` holds and every function slice in a partition `rs` covering
+    `[0, low.funcs.length)` passes `checkSectionRange`, then `checkSection` succeeds. -/
+theorem checkSection_isOk_of_ranges {code : CodeSection} {entry : String} {plan : SpillPlan}
+    {rs : List (Nat × Nat)}
+    (hh : checkSectionHeader code entry = true)
+    (hcov : (match code.lowering with
+      | none => false
+      | some low =>
+        rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+          (some 0) == some low.funcs.length) = true)
+    (hr : ∀ r ∈ rs, checkSectionRange code entry plan r.1 r.2 = true) :
+    (checkSection code entry plan).isOk = true := by
+  unfold checkSectionHeader at hh
+  unfold checkSection
+  cases hl : code.lowering with
+  | none => rw [hl] at hh; cases hh
+  | some low =>
+    rw [hl] at hh hcov
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hh hcov
+    obtain ⟨hsz, hent⟩ := hh
+    simp only [hsz, ↓reduceIte, hent]
+    have hok := forM_except_of_ranges
+      (fun h => checkFunc code (codeTree code.bytecode)
+        { low with machine := low.machine.instrument plan } plan
+        (plan.guard (low.machine.instrument plan)) entry h
+        (calleesWith (retTable { low with machine := low.machine.instrument plan })
+          { low with machine := low.machine.instrument plan } entry))
+      low.funcs 0 rs hcov fun r hm => by
+        have := hr r hm
+        unfold checkSectionRange at this
+        rw [hl] at this
+        exact this
+    simpa using hok
+
+private theorem forM_except_of_forall {α ε : Type} (f : α → Except ε Unit) :
+    ∀ (xs : List α), (∀ x ∈ xs, (f x).isOk = true) → (xs.forM f).isOk = true
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.forM]
+    have hx := h x (List.mem_cons_self ..)
+    cases hfx : f x with
+    | error e => rw [hfx] at hx; cases hx
+    | ok _ =>
+      exact forM_except_of_forall f xs (fun y hy => h y (List.mem_cons_of_mem _ hy))
+
+/-- Prove `checkWith plan s = true` by proving `checkSection` separately per entry section. -/
+theorem checkWith_of_entries {plan : String → SpillPlan} {s : Sidecar}
+    (hs : ((s.section? "init").isSome && (s.section? "runtime").isSome &&
+      ((entries s).lookup "init").isSome && ((entries s).lookup "runtime").isSome) = true)
+    (he : ∀ p ∈ entries s, (checkEntry s plan p.1 p.2).isOk = true) :
+    checkWith plan s = true := by
+  unfold checkWith checkAll
+  have hforM : ((entries s).forM fun (name, entry) => checkEntry s plan name entry).isOk = true := by
+    refine forM_except_of_forall _ _ fun ⟨name, entry⟩ hp => he (name, entry) hp
+  cases hm : (entries s).forM fun (name, entry) => checkEntry s plan name entry with
+  | error e => rw [hm] at hforM; cases hforM
+  | ok _ =>
+    simp only [bind, Except.bind, hs, ↓reduceIte, pure, Except.pure]; rfl
+
+/-- Check the header of section `name` in sidecar `s` without checking individual functions. -/
+def checkEntryHeader (s : Sidecar) (name entry : String) : Bool :=
+  match s.section? name with
+  | none => false
+  | some code => checkSectionHeader code entry
+
+/-- Check functions `[lo, hi)` of section `name` in sidecar `s` under `plan`. -/
+def checkEntryRange (s : Sidecar) (plan : String → SpillPlan) (name entry : String)
+    (lo hi : Nat) : Bool :=
+  match s.section? name with
+  | none => false
+  | some code => checkSectionRange code entry (plan name) lo hi
+
+/-- Check that `rs` partitions `[0, low.funcs.length)` for section `name` of sidecar `s`. -/
+def checkEntryCovers (s : Sidecar) (name : String) (rs : List (Nat × Nat)) : Bool :=
+  match (s.section? name).bind (·.lowering) with
+  | none => false
+  | some low =>
+    rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      (some 0) == some low.funcs.length
+
+/-- Prove `(checkEntry s plan name entry).isOk = true` by splitting functions across `rs`. -/
+theorem checkEntry_of_ranges {s : Sidecar} {plan : String → SpillPlan} {name entry : String}
+    {rs : List (Nat × Nat)}
+    (hh : checkEntryHeader s name entry = true)
+    (hcov : checkEntryCovers s name rs = true)
+    (hr : ∀ r ∈ rs, checkEntryRange s plan name entry r.1 r.2 = true) :
+    (checkEntry s plan name entry).isOk = true := by
+  unfold checkEntryHeader at hh
+  unfold checkEntryCovers at hcov
+  unfold checkEntry
+  cases hc : s.section? name with
+  | none => rw [hc] at hh; cases hh
+  | some code =>
+    rw [hc] at hh hcov
+    have hok := checkSection_isOk_of_ranges hh hcov fun r hm => by
+      have := hr r hm
+      unfold checkEntryRange at this
+      rw [hc] at this
+      exact this
+    cases hcs : checkSection code entry (plan name) with
+    | error e => rw [hcs] at hok; cases hok
+    | ok u => cases u; simp [hcs, Except.isOk]; rfl
 
 end Fe.Sonatina.Check

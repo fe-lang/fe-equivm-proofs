@@ -32,11 +32,11 @@ otherwise, and the load then reads 0.  And the stored value must be the value th
 (`.int 256 w`), and an `i256` value may be a pointer (`Val.fitsIn` admits one at `i256`; `ptr_to_int`, `bitcast`, an `add` of a
 pointer, a memory load of a pointer's bytes keep it one), which the store writes as its word and a load reads back as an
 integer.  So a store makes a fact only of a value of the **integer class**: an `i256` immediate, or a variable of `classOf`, each
-the one result, at `i256`, of a statement whose rule gives no pointer (`intInst`: arithmetic and comparisons, a `select` or a
-pointer-keeping `add`/`sub`/`and`/`or`/`xor` or cast of class operands, `zext`/`sext`/`trunc`, the EVM reads and storage loads,
-hashes, ...), or a cast of a variable declared at a narrower integer type (`narrowCast`: strict SSA typing makes its value an
-integer), never a parameter, a phi, a call's result or a memory load.  `intClass` finds the class (untrusted); `intOk`
-checks it, as part of `hintOk`.
+the one result, at `i256`, of a statement whose rule gives no pointer (`intInst`: arithmetic and comparisons, an `and`, `or` or
+`xor` with an immediate that drops a pointer (`ptrKeepAt`), a `select` or a pointer-keeping `add`/`sub`/`and`/`or`/`xor` or cast
+of class operands, `zext`/`sext`/`trunc`, the EVM reads and storage loads, hashes, ...), or a cast of a variable declared at a
+narrower integer type (`narrowCast`: strict SSA typing makes its value an integer), never a parameter, a phi, a call's result or
+a memory load.  `intClass` finds the class (untrusted); `intOk` checks it, as part of `hintOk`.
 
 A store's value may itself be a forwarded load (`sstore b y` after `y = sload a` forwarded to `o`): its fact names `y`, which the
 output no longer defines.  `fwdList` resolves such chains (`resolve`: `v ↦ y`, `y ↦ o` becomes `v ↦ o`), checking the result
@@ -48,7 +48,7 @@ output no longer defines.  `fwdList` resolves such chains (`resolve`: `v ↦ y`,
 
 namespace Fe.Sonatina.Stage3.Place.StoFwd
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- A storage load: transient (`true`) or persistent, and the slot. -/
 def loadOf : HInst → Option (Bool × Operand)
@@ -126,6 +126,14 @@ def ptrKeep : BinOp → Bool
   | .add | .sub | .or | .xor | .and => true
   | _ => false
 
+/-- `ptrKeep`, with an immediate operand read: `H.ptrBin` keeps a pointer through `and` only with `2 ^ 256 - 1`, through `or` and
+    `xor` only with `0`. -/
+def ptrKeepAt (op : BinOp) (a b : Operand) : Bool :=
+  match op, a, b with
+  | .and, _, .imm _ k | .and, .imm _ k, _ => k == 2 ^ 256 - 1
+  | .or, _, .imm _ k | .or, .imm _ k, _ | .xor, _, .imm _ k | .xor, .imm _ k, _ => k == 0
+  | op, _, _ => ptrKeep op
+
 /-- The casts that keep a pointer (`H.castVal`): every other gives an integer. -/
 def castKeep : CastOp → Bool
   | .ptrToInt | .intToPtr | .bitcast => true
@@ -138,11 +146,12 @@ def intOp (C : Nat → Bool) : Operand → Bool
 
 /-- An instruction whose results are no pointers, given that the variables of `C` hold none (`H.stepInst`): arithmetic,
     comparisons, the casts that do not keep a pointer, the EVM operations that read no memory (the environment's reads, storage
-    loads) and `evm_keccak256`, the hashes, `sym_addr`/`sym_size`, `evm_mload_bytes`, `trunc_nuw`, `bswap`, an enum's tag; and,
-    of operands in the class, a pointer-keeping binary operation or cast, a `select`, a `black_box`, and an offset or reference
+    loads) and `evm_keccak256`, the hashes, `sym_addr`/`sym_size`, `evm_mload_bytes`, `trunc_nuw`, `bswap`, an enum's tag, an
+    `and` with an immediate other than `2 ^ 256 - 1`, an `or` or `xor` with an immediate other than `0` (`ptrKeepAt`); and, of
+    operands in the class, a pointer-keeping binary operation or cast, a `select`, a `black_box`, and an offset or reference
     computed from an integer base.  A memory load is not one: `mload` at `i256` gives a pointer whose bytes the cells hold. -/
 def intInst (C : Nat → Bool) : HInst → Bool
-  | .base (.bin op a b) => !ptrKeep op || (intOp C a && intOp C b)
+  | .base (.bin op a b) => !ptrKeepAt op a b || (intOp C a && intOp C b)
   | .base (.cmp ..) | .base (.isZero _) | .base (.not _) | .base (.neg _) | .base (.clz _) | .base (.ctz _)
   | .base (.sat ..) | .base (.symAddr _) | .base (.symSize _) | .base (.keccakWords _) => true
   | .base (.cast op a _) => !castKeep op || intOp C a
@@ -228,24 +237,47 @@ def SFact.entryOk (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock
 /-- The storage facts claimed at the entry of each block, after its phis. -/
 abbrev Entry := EntryHint.Entry SFact
 
+/-- Whether `f` contains any storage load (`sload`/`tload`). -/
+def hasStoLoad (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => (loadOf s.inst).isSome
+
+/-- Whether `f` contains any storage load or store. -/
+def hasStoOp (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => (loadOf s.inst).isSome || (storeOf s.inst).isSome
+
+/-- `hintOk` reusing precomputed `DomScope` (`defs`, `dom`) and forward-pass `EntryHint.hintOkM`. -/
+def hintOkWith (stores : Bool) (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
+  let K := intClass f
+  intOk (classIn stores K) f && EntryHint.hintOkM (tr (svIn stores K) f.decls) (SFact.entryOk D T) f T.reach R
+
 /-- The class of stored values is closed (`intOk`), and the claims are inductive (`EntryHint.hintOk`): none at the entry block,
     each in scope at its block, and each a fact at the end of every reachable predecessor, back edges included. -/
 def hintOk (stores : Bool) (f : HFunc) (R : Entry) : Bool :=
-  let K := intClass f
-  intOk (classIn stores K) f && EntryHint.hintOk (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R
+  let S := DomScope.of f
+  hintOkWith stores f S.defs S.dom R
+
+/-- `stoHint` reusing a precomputed `DomScope`, returning `[]` immediately when `f` has no storage ops. -/
+def stoHintWith (stores : Bool) (f : HFunc) (S : DomScope) : Entry :=
+  if !hasStoOp f then []
+  else
+    let K := intClass f
+    EntryHint.hintWith (tr (svIn stores K) f.decls) (SFact.entryOk S.defs S.dom) f S.dom.reach
 
 /-- The checker's claims (untrusted: `hintOk` checks them). -/
 def stoHint (stores : Bool) (f : HFunc) : Entry :=
-  let K := intClass f
-  EntryHint.hint (tr (svIn stores K) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f
+  if !hasStoOp f then []
+  else stoHintWith stores f (DomScope.of f)
 
 /-- The forwardable loads of `f` that `f'` lacks, each block from the facts `R` claims at its entry, with whether a store made
     the fact. -/
 def fwdListB (stores : Bool) (f f' : HFunc) (R : Entry) : List (Nat × Operand × Bool) :=
-  let ids := f'.ids
-  let K := intClass f
-  let sv := svIn stores K
-  f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !ids.contains y) (EntryHint.get R b.id) b.body
+  if !hasStoLoad f then []
+  else
+    let ids := natSet f'.ids
+    let rmM := Steps.NatMap.ofList R
+    let K := intClass f
+    let sv := svIn stores K
+    f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !inSet ids y) ((rmM.find? b.id).getD []) b.body
 
 /-- The value an operand resolves to through the aliases `L`, following at most `n` of them. -/
 def chase (L : List (Nat × Operand)) : Nat → Operand → Operand

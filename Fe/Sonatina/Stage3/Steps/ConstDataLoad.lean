@@ -78,7 +78,7 @@ theorem encode_int_leaf {structs : List (String × List Ty)} {f bits : Nat} {ini
     · next hc =>
       simp only [Option.some.injEq] at h
       simp only [Bool.and_eq_true] at hc
-      exact ⟨n, rfl, hc.1, hc.2, h.symm⟩
+      exact ⟨n, rfl, hc.1, hc.2, h.symm.trans (wordBytesL_eq _)⟩
     · cases h
   | array _ => cases f <;> simp [encodeConstWords] at h
   | struct _ => cases f <;> simp [encodeConstWords] at h

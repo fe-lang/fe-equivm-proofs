@@ -191,7 +191,7 @@ theorem hS_phi (F : Facts P f) {structs : List (String × List Ty)} {env : HEnv}
       (by rw [hq2']; exact hpr)
     rw [hqx] at hu
     have hdx : DomAt f.skel f.dom p pb.body.length x := by
-      rcases Steps.phiUseOk_sound (hPre_ids F.hP) hu with hpar | ⟨dd, hanc, hdef⟩
+      rcases Steps.phiUseOkE_sound_of_check (hPre_ids F.hP) (Steps.ssa_euler (hPre_ssa F.hP)) hu with hpar | ⟨dd, hanc, hdef⟩
       · exact .inl hpar
       · exact domAt_end hpb (by rw [← hq2']; exact hanc) hdef
     obtain ⟨v, hv, ho⟩ := ha p rfl pb hpb x o' hc hdx ((locatedDef F).target F.hP hc hpb hpr hdx)

@@ -209,10 +209,14 @@ heavy_lock() {
   say "heavy lock held ($1)"
 }
 heavy_unlock() { flock -u 8; }
+capped() { # COMMAND...: run it under the thread cap, the niceness and the memory ceiling of config.sh
+  systemd-run --user --scope --quiet -p MemoryMax="$LAND_BUILD_MEM" -p MemorySwapMax=0 \
+    nice -n "$LAND_BUILD_NICE" env LEAN_NUM_THREADS="$LAND_BUILD_THREADS" "$@"
+}
 runner() { # STAGE OUTDIR
   case $1 in
-    passtable) bash "$here/runpt.sh" "$W" "$2" ;;
-    machine) bash "$here/runmachine.sh" "$W" "$2" ;;
+    passtable) capped bash "$here/runpt.sh" "$W" "$2" ;;
+    machine) capped bash "$here/runmachine.sh" "$W" "$2" ;;
   esac
 }
 have() { chk healthy "$1" "$2/$1" 2> /dev/null; } # STAGE TREE-DIR: the product exists and is healthy
@@ -245,7 +249,7 @@ if [ -n "$missing" ]; then
   quiet G switch --detach "$base_sha"
   tick
   rc=0
-  (cd "$W" && lake build) > "$RUN/build-base.log" 2>&1 || rc=$?
+  (cd "$W" && capped lake build) > "$RUN/build-base.log" 2>&1 || rc=$?
   tock build_base
   meta base_build_rc "$rc"
   if ((rc == 0)); then
@@ -264,13 +268,13 @@ heavy_lock merge
 quiet G switch "$br"
 tick
 rc=0
-(cd "$W" && lake build) > "$RUN/build.log" 2>&1 || rc=$?
+(cd "$W" && capped lake build) > "$RUN/build.log" 2>&1 || rc=$?
 tock build
 meta build_rc "$rc"
 if ((rc == 0)); then
   tick
   arc=0
-  (cd "$W" && env -u BLESS bash scripts/check_audit.sh) > "$RUN/audit.log" 2>&1 || arc=$?
+  (cd "$W" && capped env -u BLESS bash scripts/check_audit.sh) > "$RUN/audit.log" 2>&1 || arc=$?
   tock audit
   meta audit_rc "$arc"
   if ((arc == 0)); then

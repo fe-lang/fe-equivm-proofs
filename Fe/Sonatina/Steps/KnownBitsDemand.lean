@@ -177,7 +177,8 @@ theorem dsound_sar {s : Nat} (hy : y < W) (hy' : y' < W)
         simp only [bne_iff_ne, ne_eq]
         intro h0
         have := congrArg (·.testBit i) h0
-        simp [Nat.testBit_and, Nat.testBit_xor, testBit_M, testBit_lowMask, hi, hi'] at this
+        rw [Nat.testBit_and, Nat.testBit_xor, testBit_M, testBit_lowMask] at this
+        simp [hi, hi'] at this
         omega
       rw [hne, if_pos rfl]
       simp only [Nat.testBit_or, signBit, Nat.testBit_two_pow_self, Bool.or_true]
@@ -210,7 +211,8 @@ theorem dsound_signextend {b : Nat} (hy : y < W) (hy' : y' < W)
             simp only [bne_iff_ne, ne_eq]
             intro h0
             have := congrArg (·.testBit i) h0
-            simp [Nat.testBit_and, Nat.testBit_xor, testBit_M, testBit_lowMask, hi, hi'] at this
+            rw [Nat.testBit_and, Nat.testBit_xor, testBit_M, testBit_lowMask] at this
+            simp [hi, hi'] at this
             omega
           rw [hne, if_pos rfl, show (b + 1) * 8 - 1 = 8 * b + 7 by omega]
           simp only [Nat.testBit_or, Nat.testBit_two_pow_self, Bool.or_true]

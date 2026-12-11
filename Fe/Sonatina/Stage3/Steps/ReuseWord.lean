@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Cfg.Tunnel
 import Fe.Sonatina.Cfg.RunFacts
 import Fe.Sonatina.Cfg.EnvFacts
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Cfg.DefinedH
 import Fe.Sonatina.H.MemoryFacts
 
@@ -69,21 +70,33 @@ def mallocVars (f : HFunc) : List Nat := (stmtsOf f).filterMap mallocOf
 
 /-- The results `x` of its `x = ptr_to_int p` statements where `p` is one of those. -/
 def castVars (f : HFunc) : List Nat :=
+  let M := natSet (mallocVars f)
   (stmtsOf f).filterMap fun s =>
-    (castOf s).bind fun xp => if (mallocVars f).contains xp.2 then some xp.1 else none
+    (castOf s).bind fun xp => if inSet M xp.2 then some xp.1 else none
 
 /-- The window variables: the addresses of 32-byte blocks that the function's allocations and casts define. -/
 def winVars (f : HFunc) : List Nat := mallocVars f ++ castVars f
+
+/-- The statement defines a window variable only as its `evm_malloc 32`, or as the `ptr_to_int` of one, using precomputed sets. -/
+def winCleanM (M W : Steps.NatMap Unit) (s : HStmt) : Bool :=
+  s.dsts.all fun d => !inSet W d.1 || mallocOf s == some d.1 ||
+    (castOf s).any fun xp => xp.1 == d.1 && inSet M xp.2
 
 /-- The statement defines a window variable only as its `evm_malloc 32`, or as the `ptr_to_int` of one. -/
 def winClean (f : HFunc) (s : HStmt) : Bool :=
   s.dsts.all fun d => !(winVars f).contains d.1 || mallocOf s == some d.1 ||
     (castOf s).any fun xp => xp.1 == d.1 && (mallocVars f).contains xp.2
 
+theorem winCleanM_eq (f : HFunc) (s : HStmt) :
+    winCleanM (natSet (mallocVars f)) (natSet (winVars f)) s = winClean f s := by
+  simp only [winCleanM, winClean, natSet_find?_isSome]
+
 /-- No parameter and no phi defines a window variable, and every statement defines them only as it should. -/
 def winScan (f : HFunc) : Bool :=
-  f.params.all (fun d => !(winVars f).contains d.1) &&
-    f.blocks.all fun b => b.phis.all (fun φ => !(winVars f).contains φ.dst) && b.body.all (winClean f)
+  let M := natSet (mallocVars f)
+  let W := natSet (winVars f)
+  f.params.all (fun d => !inSet W d.1) &&
+    f.blocks.all fun b => b.phis.all (fun φ => !inSet W φ.dst) && b.body.all (winCleanM M W)
 
 /-- The statement `mstore a w i256`. -/
 def storeStmt (a : Nat) (w : Operand) : HStmt := ⟨[], .base (.mstore (.var a) w (.int 256))⟩
@@ -367,13 +380,13 @@ theorem winInv_body {C : CallRel (HLang c I)} (hCe : CallExt C) {f : HFunc} {env
 /-- What `winScan` says of a block. -/
 theorem winScan_block {f : HFunc} (h : winScan f = true) {b : HBlock} (hb : b ∈ f.blocks) :
     (∀ φ ∈ b.phis, φ.dst ∉ winVars f) ∧ ∀ s ∈ b.body, winClean f s = true := by
-  simp only [winScan, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+  simp only [winScan, natSet_find?_isSome, winCleanM_eq, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
   obtain ⟨-, h⟩ := h
   obtain ⟨hp, hs⟩ := h b hb
   exact ⟨fun φ hφ => by simpa using hp φ hφ, hs⟩
 
 theorem winScan_params {f : HFunc} (h : winScan f = true) : ∀ d ∈ f.params, d.1 ∉ winVars f := by
-  simp only [winScan, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
+  simp only [winScan, natSet_find?_isSome, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
   exact fun d hd => by simpa using h.1 d hd
 
 /-- Entering a block of the function keeps the invariant. -/

@@ -138,9 +138,6 @@ theorem esLawsHSub (c : H.Ctx) (I : ExecutionEnv) (C : CallRel (HLang c I)) (f :
 
 /-! ## The check at H -/
 
-/-- H's merging and removal of blocks: the generic check at H's syntax. -/
-def checkMergeH (f f' : H.HFunc) : Bool := checkMerge hSyn f f'
-
 /-- An accepted merging and removal of blocks at H is a `FuncSim` at equality, the output's
     environment binding less, in every context. -/
 theorem mergeH_funcSim {f f' : H.HFunc} (hc : checkMergeH f f' = true) (c : H.Ctx)

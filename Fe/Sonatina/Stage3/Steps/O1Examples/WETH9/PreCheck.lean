@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.PreCheck
 import Fe.Sonatina.Stage3.Steps.O1Examples.WETH9.S13Fixture
 
 /-! # WETH9 at `-O1`: `fold_fresh` to `unit_erasure` (`Pre.check`), in the kernel -/

@@ -1,3 +1,4 @@
+import Fe.Sonatina.H.StepSyntax
 import Fe.Sonatina.Stage3.Steps.ObjLowerLayout
 
 /-!

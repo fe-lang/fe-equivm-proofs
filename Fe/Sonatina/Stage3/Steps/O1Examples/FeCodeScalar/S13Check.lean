@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.S13Check
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeCodeScalar.Slice1Fixture
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeCodeScalar.S13Fixture
 

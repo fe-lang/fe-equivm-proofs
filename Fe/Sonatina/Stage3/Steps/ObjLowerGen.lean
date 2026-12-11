@@ -1,5 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.ObjLowerLayout
-import Fe.Sonatina.H.StepSyntax
+import Fe.Sonatina.H.Skel
 
 /-!
 # The statements `obj_lower` emits for an enum instruction (`s3/enumtier`, the generators)

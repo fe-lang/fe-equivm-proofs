@@ -1054,7 +1054,7 @@ theorem facts_call {C : CallRel (HLang c I)} (hC : CallValid C) (hP : hPre f = t
     (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) (hK : PointFacts c f b k e st) {g : String}
     {as : List Operand} {vs rs : List H.Val} (hsi : s.inst = .base (.call g as)) (ha : as.mapM (H.evalOp e) = some vs)
     (hc : C g vs st (.ret rs st')) (hbv : H.bindVals c.structs e s.dsts rs = some e₁) : PointFacts c f b (k + 1) e₁ st' := by
-  obtain ⟨hext, hrs, hm₁⟩ := hC g vs st rs st' hc (mapM_evalOp_valid hK.ev ha) hK.mv
+  obtain ⟨hext, hrs, hm₁, -⟩ := hC g vs st rs st' hc (mapM_evalOp_valid hK.ev ha) hK.mv
   have hdp := DefFacts.defPoint_succ (st := st) hP hb hr hs hK.dp hbv
     (fun hsupp => by simp [addrSpec, addrStep, hsi] at hsupp)
   exact ⟨point_succ hP hb hs hK.pi hbv, hdp,
