@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.SelectExamples
 /-!
 # Tests of link 2's checker on a whole compile (tip T3)
 
-`Holder` (corpus v23-l2 `top265-O0/WETH9/Holder`, `-O0`; fixtures in `Link2/Tests/`) exercises what FeConstant does not:
+`Holder` (corpus v24 `top265-O0/WETH9/Holder`, `-O0`; fixtures in `Link2/Tests/`) exercises what FeConstant does not:
 B2 with a user init (a call of `__Holder_init` with no effect argument), payable entries (no guard), B4 with a fallback
 arm as the dispatch's default, and B5 on that fallback, whose body `checkFn` accepts.  Its other arm, `cycle`, decodes
 its message, so the plan leaves it out.  The instances below are the checker's soundness at Holder's plan; no chain
@@ -26,7 +26,7 @@ fe_program P from "Fe/Sonatina/Link2/Tests/Holder.O0.spec-ir.json" using lib
 select_fixture ir "Fe/Sonatina/Link2/Tests/Holder.O0.sidecar.json"
 select_unoptimized irU "Fe/Sonatina/Link2/Tests/Holder.O0.sidecar.json" like ir
 
-/- The compiler's lowering record of the same compile (`Tests/Holder.O0.link2.json`, corpus v23-l2's): a record per
+/- The compiler's lowering record of the same compile (`Tests/Holder.O0.link2.json`, corpus v24's): a record per
     function of `irU` with no gap but located ones in dead code (`Read.gapsWhy`), among them
     `__Holder_init() { jump 1; return }` (`define v0 = const ()` is nothing, `return none` the `return`) and the
     fallback arm's body `__Holder_recv_1_0`, of the same shape. -/

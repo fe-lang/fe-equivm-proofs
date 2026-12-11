@@ -7,7 +7,7 @@ import Fe.IR.Load
 # FeConstant's deployment against fe-spec, by link 2's checker (`s4/link2/POC-PLAN.md` §3.2, tips T0 and T3)
 
 The first theorem that some bytes behave as the Fe program means: `deploy_refines_fe`, the deployment of FeConstant as
-corpus v23 builds it at `-O0`, against fe-spec's `initEntry` of its program (`feModel`), under each deployment's real
+corpus v24 builds it at `-O0`, against fe-spec's `initEntry` of its program (`feModel`), under each deployment's real
 feed, with no excuse but running out of gas or of stack.  It is the chain's instance `refines_bin_ir_unoptimized`
 (`slice3g_sound`, `S13ExamplesIr.lean`) composed by `RefinesDeployH.toFe` with link 2 for this object,
 `deploy_hrefines_fe`, which the checker gives (`check_deploy_sound`): the plan table `plan`, the compiler's lowering
@@ -15,7 +15,7 @@ record of the same compile (`Tests/FeConstant.O0.link2.json`) read by `link2_pla
 (`check_ok`).
 
 - The program `P` is the spec-ir of the same compile as the chain instance's sidecar
-  (`S13Tests/FeConstant.O0.sidecar.json` is corpus v23's, byte-identical to corpus v23-l2's, whose spec-ir this is),
+  (`S13Tests/FeConstant.O0.sidecar.json` is corpus v24's, whose spec-ir this is),
   loaded by `fe_program`.  `1891` and `1863` are the sizes of the symbol `.` in the init and runtime sections' symbol
   tables; on this path neither is read.
 - The init section is B1 and B2 with no user init: FeConstant declares no `init`, so the compiler omits its call, and
@@ -42,7 +42,7 @@ abbrev runtimeBin : ByteArray := Examples.FeConstant.runtimeBin
 /-- The handover module, `ir_unoptimized`, of FeConstant's chain instance. -/
 abbrev irU : Select.Handover := S13.Examples.FeConstant.irU
 
-/- The compiler's lowering record of the same compile (`Tests/FeConstant.O0.link2.json`, corpus v23-l2's): a record per
+/- The compiler's lowering record of the same compile (`Tests/FeConstant.O0.link2.json`, corpus v24's): a record per
     function of `irU` with no gap but located ones in dead code (`Read.gapsWhy`), `records.«symbol»`. -/
 link2_plan records from "Fe/Sonatina/Link2/Tests/FeConstant.O0.link2.json"
   for P from "Fe/Sonatina/Link2/Tests/FeConstant.O0.spec-ir.json" using lib
@@ -86,7 +86,7 @@ theorem deploy_hrefines_fe {si sr : List (String × Nat × Nat)}
       runtimeBin (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
   check_deploy_sound check_ok embed hsym code_read 1891 1863 [] _ _
 
-/-- **FeConstant's deployment behaves as the Fe program means**: deployment by the init bytes of corpus v23's
+/-- **FeConstant's deployment behaves as the Fe program means**: deployment by the init bytes of corpus v24's
     FeConstant (`-O0`), with any argument bytes, at an account that exists, not in a static frame, with calldata and
     code under `2 ^ 64` bytes, runs out of gas or of stack, or, under the call's real feed, ends as fe-spec's
     `initEntry` of FeConstant's program on the EVM host does, its result put after the runtime bytes.  The chain's

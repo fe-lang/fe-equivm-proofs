@@ -5,7 +5,7 @@ import Fe.Sonatina.Link2.RecordTests
 
 The fold kind of `stmtOk` (`foldOk`, `Link2/Templates.lean`): an N0 `define v = e` that no U instruction carries, whose
 value the evaluator (`Fold.foldP`) computes from the values U holds as immediates, held as an immediate of that value.
-Each hazard below is decided by the kernel on Reader's program (corpus v23-l2 `top265-O0/const_trait_provider_contract`,
+Each hazard below is decided by the kernel on Reader's program (corpus v24 `top265-O0/const_trait_provider_contract`,
 `RecordTests.lean`'s fixtures), against the bodies as the program has them (N0) and plans as the reader renames them.
 
 - A plan accepted only by folds: `<ReaderMsg::Stored as Decode<Sol>>::decode_from`, whose `aggregateMake` of no field
