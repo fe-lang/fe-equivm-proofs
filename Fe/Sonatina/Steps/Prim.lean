@@ -12,50 +12,6 @@ namespace Fe.Sonatina.Steps
 
 open Ethereum Fe Fe.EVM
 
-/-! ## Instructions of the machine IR -/
-
-/-- The operands an instruction reads. -/
-def _root_.Fe.Sonatina.Inst.args : Inst → List Operand
-  | .bin _ a b | .cmp _ a b | .ovf _ a b | .sat _ a b _ | .mstore a b _ | .memzero a b
-  | .extractValue a b => [a, b]
-  | .isZero a | .not a | .neg a | .clz a | .ctz a | .cast _ a _ | .mload a _ | .malloc a
-  | .blackBox a => [a]
-  | .select a b c | .insertValue a b c => [a, b, c]
-  | .evm _ args | .keccakWords args | .call _ args => args
-  | .alloca _ | .symAddr _ | .symSize _ | .funcPtr _ => []
-
-/-- The operands a terminator reads. -/
-def _root_.Fe.Sonatina.Term.args : Term → List Operand
-  | .br c _ _ => [c]
-  | .brTable s _ cases => s :: cases.map (·.1)
-  | .ret vs => vs
-  | .evmReturn a l | .evmRevert a l => [a, l]
-  | .evmSelfDestruct a => [a]
-  | .jump _ | .evmStop | .evmInvalid | .unreachable => []
-
-/-- An instruction the machine IR may have: neither `evm_malloc` nor `alloca`, which read the
-    size of memory, nor an aggregate's.  Its values are integers. -/
-def _root_.Fe.Sonatina.Inst.machine : Inst → Bool
-  | .malloc _ | .alloca _ | .insertValue .. | .extractValue .. => false
-  | _ => true
-
-/-- Every statement of every block of the function is of the machine IR. -/
-def _root_.Fe.Sonatina.Func.machine (f : Func) : Bool := f.blocks.all fun b => b.body.all (·.inst.machine)
-
-def _root_.Fe.Sonatina.Module.machine (m : Module) : Bool := m.funcs.all Func.machine
-
-theorem _root_.Fe.Sonatina.Module.machine_func {m : Module} (h : m.machine = true) {name : String} {f : Func}
-    (hf : m.func? name = some f) : f.machine = true :=
-  List.all_eq_true.mp h f (List.mem_of_find?_eq_some hf)
-
-theorem _root_.Fe.Sonatina.Func.machine_of_mem {f : Func} (h : f.machine = true) {b : Block}
-    (hb : b ∈ f.blocks) : ∀ s ∈ b.body, s.inst.machine = true :=
-  List.all_eq_true.mp (List.all_eq_true.mp h b hb)
-
-theorem _root_.Fe.Sonatina.Func.machine_block {f : Func} (h : f.machine = true) {id : Nat} {b : Block}
-    (hb : f.block? id = some b) : ∀ s ∈ b.body, s.inst.machine = true :=
-  Func.machine_of_mem h (List.mem_of_find?_eq_some hb)
-
 /-! ## Operands as options
 
 An operand's evaluation is `stuck` or pure.  `EnvSub env' env` says `env'` binds nothing `env`

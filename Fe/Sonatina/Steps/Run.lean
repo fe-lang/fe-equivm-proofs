@@ -19,50 +19,6 @@ namespace Fe.Sonatina.Steps
 
 open Ethereum Fe Fe.EVM
 
-/-! ## Operand maps -/
-
-def _root_.Fe.Sonatina.Inst.mapOps (g : Operand → Operand) : Inst → Inst
-  | .bin op a b => .bin op (g a) (g b)
-  | .cmp op a b => .cmp op (g a) (g b)
-  | .isZero a => .isZero (g a)
-  | .not a => .not (g a)
-  | .neg a => .neg (g a)
-  | .clz a => .clz (g a)
-  | .ctz a => .ctz (g a)
-  | .ovf op a b => .ovf op (g a) (g b)
-  | .sat op a b ty => .sat op (g a) (g b) ty
-  | .cast op a ty => .cast op (g a) ty
-  | .select c a b => .select (g c) (g a) (g b)
-  | .evm op args => .evm op (args.map g)
-  | .mload a ty => .mload (g a) ty
-  | .mstore a v ty => .mstore (g a) (g v) ty
-  | .memzero d l => .memzero (g d) (g l)
-  | .malloc s => .malloc (g s)
-  | .alloca ty => .alloca ty
-  | .symAddr s => .symAddr s
-  | .symSize s => .symSize s
-  | .funcPtr f => .funcPtr f
-  | .blackBox a => .blackBox (g a)
-  | .insertValue a i v => .insertValue (g a) (g i) (g v)
-  | .extractValue a i => .extractValue (g a) (g i)
-  | .keccakWords ws => .keccakWords (ws.map g)
-  | .call f args => .call f (args.map g)
-
-def _root_.Fe.Sonatina.Stmt.mapOps (g : Operand → Operand) (s : Stmt) : Stmt :=
-  ⟨s.dsts, s.inst.mapOps g⟩
-
-def _root_.Fe.Sonatina.Term.mapOps (g : Operand → Operand) : Term → Term
-  | .br c nz z => .br (g c) nz z
-  | .brTable s d cs => .brTable (g s) d (cs.map fun c => (g c.1, c.2))
-  | .ret vs => .ret (vs.map g)
-  | .evmReturn a l => .evmReturn (g a) (g l)
-  | .evmRevert a l => .evmRevert (g a) (g l)
-  | .evmSelfDestruct a => .evmSelfDestruct (g a)
-  | t => t
-
-/-- A phi's first operand from block `p`, the one `enter` takes. -/
-def inc (φ : Phi) (p : Nat) : Option Operand := (φ.incoming.find? (·.2 == p)).map (·.1)
-
 /-! ## Entering a block as an option -/
 
 /-- `enter` as a pure computation: the phis' operands from `prev`, bound at once. -/
@@ -215,7 +171,7 @@ def UniqueDefs (f : Func) : Prop := ((defList f).map (·.1)).Nodup
 theorem UniqueDefs.of_ssa {f : Func} {T : DomTree} (h : ssa f T = true) : UniqueDefs f := by
   unfold ssa at h
   simp only [Bool.and_eq_true] at h
-  exact distinct_nodup h.1
+  exact distinct_nodup h.1.1
 
 theorem UniqueDefs.fn {f : Func} (h : UniqueDefs f) {v : Nat} {d₁ d₂ : Def}
     (h₁ : (v, d₁) ∈ defList f) (h₂ : (v, d₂) ∈ defList f) : d₁ = d₂ := nodup_fst_fun h h₁ h₂
@@ -512,7 +468,7 @@ theorem phiUse_anc {sig : Sigs} {syms : List String} {f : Func} (hwf : f.wf sig 
   have hmem := List.mem_of_find?_eq_some hb
   have hid : blk.id = b := by simpa using List.find?_some hb
   have huse := (ssa_block hs hmem (hid ▸ hr)).1 φ hφ _ hm hq
-  rcases phiUseOk_sound (Func.wf_ids hwf) huse with hp | ⟨d, ha, hdef⟩
+  rcases phiUseOkE_sound_of_check (Func.wf_ids hwf) (ssa_euler hs) huse with hp | ⟨d, ha, hdef⟩
   · obtain ⟨p, hp', rfl⟩ := List.mem_map.mp hp
     cases hu.fn (param_def hp') hBu
   · exact phi_of_definedIn hu hdef hBu ▸ ha

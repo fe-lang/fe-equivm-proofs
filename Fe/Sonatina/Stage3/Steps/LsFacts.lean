@@ -423,7 +423,7 @@ theorem inScopeAt_spec {f : HFunc} (hP : hPre f = true) {blk : HBlock} {x : Nat}
   have h2' : ¬ (blk.phis.any (·.dst == x) = true) := fun hh => by
     rw [hh] at h2
     exact absurd h2 (by decide)
-  refine ⟨Steps.useOk_sound (DefinedH.hPre_ids hP) h1, fun hm => ?_⟩
+  refine ⟨Steps.useOkE_sound (DefinedH.hPre_ids hP) (hPre_valid hP) h1, fun hm => ?_⟩
   obtain ⟨φ, hφ, hx⟩ := List.mem_map.mp hm
   exact h2' (List.any_eq_true.mpr ⟨φ, hφ, by simp [hx]⟩)
 

@@ -26,7 +26,7 @@ claim is a fact at the end of every reachable predecessor, back edges included. 
 
 namespace Fe.Sonatina.Stage3.Place.MemFwd
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-- "A load of `ty` at the address operand `addr` gives the value of `val`", the result of an earlier load. -/
 structure MFact where
@@ -73,19 +73,41 @@ def MFact.entryOk (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (blk : HBlock
 /-- The memory facts claimed at the entry of each block, after its phis. -/
 abbrev Entry := EntryHint.Entry MFact
 
+/-- Whether `f` contains any `mload` statement (if none, no memory-load fact can ever be generated). -/
+def hasMload (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => match s.inst with | .base (.mload ..) => true | _ => false
+
+/-- `hintOk` reusing precomputed `DomScope` (`defs`, `dom`) and forward-pass `EntryHint.hintOkM`. -/
+def hintOkWith (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
+  EntryHint.hintOkM tr (MFact.entryOk D T) f T.reach R
+
 /-- The claims are inductive (`EntryHint.hintOk`): none at the entry block, each in scope at its block, and each a fact at the
     end of every reachable predecessor, back edges included. -/
 def hintOk (f : HFunc) (R : Entry) : Bool :=
-  EntryHint.hintOk tr (MFact.entryOk (Steps.defsOf f.skel) f.dom) f R
+  let S := DomScope.of f
+  hintOkWith f S.defs S.dom R
+
+theorem hintOk_eq (f : HFunc) (R : Entry) :
+    hintOk f R = EntryHint.hintOk tr (MFact.entryOk (Steps.defsOf f.skel) f.dom) f R :=
+  EntryHint.hintOkM_eq tr (MFact.entryOk (Steps.defsOf f.skel) f.dom) f R
+
+/-- `memHint` reusing a precomputed `DomScope`, returning `[]` immediately when `f` has no `mload`. -/
+def memHintWith (f : HFunc) (S : DomScope) : Entry :=
+  if !hasMload f then []
+  else EntryHint.hintWith tr (MFact.entryOk S.defs S.dom) f S.dom.reach
 
 /-- The checker's claims (untrusted: `hintOk` checks them). -/
 def memHint (f : HFunc) : Entry :=
-  EntryHint.hint tr (MFact.entryOk (Steps.defsOf f.skel) f.dom) f
+  if !hasMload f then []
+  else memHintWith f (DomScope.of f)
 
 /-- The forwardable loads of `f` that `f'` lacks, each block from the facts `R` claims at its entry, with the values. -/
 def fwdList (f f' : HFunc) (R : Entry) : List (Nat × Operand) :=
-  let ids := f'.ids
-  f.blocks.flatMap fun b =>
-    (scanBody (fun y => !ids.contains y) (EntryHint.get R b.id) b.body).map fun p => (p.1, .var p.2)
+  if !hasMload f then []
+  else
+    let ids := natSet f'.ids
+    let rmM := Steps.NatMap.ofList R
+    f.blocks.flatMap fun b =>
+      (scanBody (fun y => !inSet ids y) ((rmM.find? b.id).getD []) b.body).map fun p => (p.1, .var p.2)
 
 end Fe.Sonatina.Stage3.Place.MemFwd

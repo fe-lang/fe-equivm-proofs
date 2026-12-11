@@ -35,8 +35,8 @@ theorem good_init {cx : Cx} {f : HFunc}
     have : x ∈ f.ids := by
       simp only [H.HFunc.ids, List.mem_append]
       exact Or.inl (List.mem_map.mpr ⟨(x, Ty.constRef t), ht, rfl⟩)
-    show (!f.ids.contains x) = false
-    simp [this]
+    show ((f.idSet.find? x).isNone) = false
+    rw [HFunc.not_in_idSet]; simp [this]
   have hrefs : ∀ x, (∃ t, (x, Ty.constRef t) ∈ f.params) → x ∈ (fxOf cx f).refParams := fun x hx =>
     mem_refParams.mpr hx
   refine ⟨?_, fun k hk => by simp at hk, List.nodup_nil, fun q hq => by simp at hq⟩
@@ -210,24 +210,8 @@ theorem find_zip_left {α κ : Type} [BEq κ] [LawfulBEq κ] (kf : α → κ) : 
 /-- A successor of a reachable block, other than the entry, has the block's dominator-tree ancestor as its immediate dominator. -/
 theorem valid_edge {f : Func} {T : Steps.DomTree} {e : Block} (hv : T.valid f = true) (he : f.blocks.head? = some e) {a d : Nat}
     {blk : Block} (hb : f.block? a = some blk) (hr : (T.reach.find? a).isSome = true) (hd : d ∈ blk.term.succs)
-    (hne : d ≠ e.id) : ∃ p, T.idom.find? d = some p ∧ T.Anc p a := by
-  simp only [Steps.DomTree.valid, he, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-    Option.isNone_iff_eq_none, decide_eq_true_eq] at hv
-  obtain ⟨⟨⟨⟨hre, hroot⟩, _⟩, hblocks⟩, _⟩ := hv
-  have hmem := List.mem_of_find?_eq_some hb
-  have hid : blk.id = a := by simpa using List.find?_some hb
-  rcases hblocks blk hmem with h | ⟨_, hs⟩
-  · rw [hid, hr] at h
-    cases h
-  · have := hs d (by rw [hid, Steps.succMap_find f a hb]; exact hd)
-    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at this
-    rcases this.2 with hbe | hd'
-    · exact absurd hbe hne
-    · cases hi : T.idom.find? d with
-      | none => rw [hi] at hd'; cases hd'
-      | some p =>
-        rw [hi, hid] at hd'
-        exact ⟨p, rfl, Steps.DomTree.anc_sound hd'⟩
+    (hne : d ≠ e.id) : ∃ p, T.idom.find? d = some p ∧ T.Anc p a :=
+  Steps.DomTree.valid_edge_ne hv he hr ⟨blk, hb, hd⟩ hne
 
 /-- A successor of a block is a block, and no block is the entry's. -/
 theorem succ_block {f : HFunc} (hP : hPre f = true) {a d : Nat} {blk e : HBlock} (he : f.blocks.head? = some e)
@@ -320,19 +304,19 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
   dsimp only at h
   split at h
   · cases h
-  next st E' hw =>
+  next stF idx E' EM hw =>
   split at h
   · cases h
-  next hedgeOk =>
+  next hedgeOkF =>
   split at h
   · cases h
-  next hce =>
+  next hceF =>
   split at h
   · cases h
   next hob =>
   split at h
   · cases h
-  next hdi =>
+  next hdiF =>
   split at h
   · cases h
   next hsc =>
@@ -342,7 +326,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     have hall : f.params.all (refParamOk cx) = true := by simpa using hcd
     have := List.all_eq_true.mp hall (p, Ty.constRef t) ht
     simpa [refParamOk] using this
-  have hdst : ∀ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), ∀ s ∈ pr.1.body, ∀ d ∈ s.dsts,
+  have hdst : ∀ pr ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), ∀ s ∈ pr.1.body, ∀ d ∈ s.dsts,
       DstOk (fxOf cx f) d.1 := by
     intro pr hpr s hs d hd
     have hpr' : pr ∈ f.blocks.zip f'.blocks := by
@@ -352,20 +336,41 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     have hb : pr.1 ∈ f.blocks := (List.of_mem_zip hpr').1
     refine ⟨?_, pr.1, hb, s, hs, d, hd, rfl⟩
     have : d.1 ∈ f.ids := (HFunc.blockIn hb).dsts s hs d hd
-    show (!f.ids.contains d.1) = false
-    simp [this]
+    show ((f.idSet.find? d.1).isNone) = false
+    rw [HFunc.not_in_idSet]; simp [this]
   have hPf : hPre f = true := by simpa using hP
   have hident : (f.blocks.zip f'.blocks).map (·.1.id) = f.blocks.map (·.id) := by
     rw [show (f.blocks.zip f'.blocks).map (·.1.id) = ((f.blocks.zip f'.blocks).map Prod.fst).map (·.id) from by
       rw [List.map_map]; rfl, List.map_fst_zip hlen'.le]
-  have hnd : ((byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks)).map (·.1.id)).Nodup := by
-    have h1 := (byDepth_perm (domDepth (Steps.domTree f.skel)) (f.blocks.zip f'.blocks) []).map (·.1.id)
+  have hnd : ((byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks)).map (·.1.id)).Nodup := by
+    have h1 := (byDepth_perm ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) (f.blocks.zip f'.blocks) []).map (·.1.id)
     rw [List.nil_append, hident] at h1
     refine h1.nodup_iff.mpr ?_
     simpa [skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using hPre_ids hPf
+  obtain ⟨st, hwalk0, hstEq, hidxM, hEM⟩ := walkBlocksF_ok (fxOf cx f)
+    (Steps.NatMap.ofList f.decls) (natSet f.ids) (natSet ((org0Of f).map fun x : Nat × COrigin => x.1))
+    (fun b => (Steps.domTree f.skel).idom.find? b)
+    (Steps.NatMap.find?_ofList f.decls) (natSet_find?_isSome f.ids)
+    (natSet_find?_isSome ((org0Of f).map fun x : Nat × COrigin => x.1)) { org := org0Of f } _ hw
+  have horgEq : stF.org = st.org := by rw [hstEq]
+  have hsubEq : stF.sub = st.sub := by rw [hstEq]
+  have haggEq : stF.agg = st.agg := by rw [hstEq]
+  have hscrEq : stF.scratch = st.scratch := by rw [hstEq]
+  have hedgeOk : checkEdges (fun b => ((Steps.domTree f.skel).reach.find? b).isSome) E' (f.blocks.zip f'.blocks) = .ok () := by
+    rwa [← checkEdgesF_eq _ E' EM hEM]
+  have hce : checkEnds st (f.blocks.zip f'.blocks) = .ok () := by
+    rwa [← checkEndsF_eq idx st hidxM]
+  rw [horgEq, hsubEq, haggEq] at hob
+  rw [horgEq, haggEq] at hdiF
+  rw [hscrEq] at hsc
+  have hdi : (st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn)).find? (fun y => !dynIndexOk (fxOf cx f) st y.1) = none := by
+    have hdynEq : (fun y : Nat × Nat => !dynIndexOkF (natSet ((org0Of f).map (·.1))) idx y.1) =
+        (fun y : Nat × Nat => !dynIndexOk (fxOf cx f) st y.1) := by
+      funext y; rw [dynIndexOkF_eq (fxOf cx f) _ idx st (natSet_find?_isSome ((org0Of f).map (·.1))) hidxM]
+    rwa [← hdynEq]
   obtain ⟨hgS, hext0, hES, -, -, hpairs⟩ := walkBlocks_spec (idom := fun b => (Steps.domTree f.skel).idom.find? b) (fx := fxOf cx f)
-    (fun x => rfl) _ _ _ []
-    _ hw (good_init hcd') (fun k l hk => by simp [List.lookup] at hk) hdst
+    (fun x => HFunc.not_in_idSet f x) _ _ _ []
+    _ hwalk0 (good_init hcd') (fun k l hk => by simp [List.lookup] at hk) hdst
     (fun pr hpr φ hφ => by
       have hpr' : pr ∈ f.blocks.zip f'.blocks := by
         rcases (byDepth_mem _ _ _ pr).mp hpr with h0 | h0
@@ -373,26 +378,26 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
         · exact h0
       have hb : pr.1 ∈ f.blocks := (List.of_mem_zip hpr').1
       have : φ.dst ∈ f.ids := (HFunc.blockIn hb).phiDst φ hφ
-      show (!f.ids.contains φ.dst) = false
-      simp [this])
+      show ((f.idSet.find? φ.dst).isNone) = false
+      rw [HFunc.not_in_idSet]; simp [this])
     hnd (fun _ _ => rfl)
   have : Nonempty St := ⟨{}⟩
   choose! sIn sOut hgin hgout hxin hxout hwalk hEout hnone hstab hfzIn hintsIn hlocFz using hpairs
-  have huniq : ∀ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks),
-      ∀ pr' ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), pr.1.id = pr'.1.id → pr = pr' :=
+  have huniq : ∀ pr ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks),
+      ∀ pr' ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), pr.1.id = pr'.1.id → pr = pr' :=
     fun pr hpr pr' hpr' h => List.inj_on_of_nodup_map hnd hpr hpr' h
   let stIn : Nat → St := fun id =>
-    if h : ∃ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), pr.1.id = id then sIn h.choose else {}
+    if h : ∃ pr ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), pr.1.id = id then sIn h.choose else {}
   let stOut : Nat → St := fun id =>
-    if h : ∃ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), pr.1.id = id then sOut h.choose else {}
-  have hIn : ∀ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), stIn pr.1.id = sIn pr := by
+    if h : ∃ pr ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), pr.1.id = id then sOut h.choose else {}
+  have hIn : ∀ pr ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), stIn pr.1.id = sIn pr := by
     intro pr hpr
-    have h : ∃ pr' ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), pr'.1.id = pr.1.id := ⟨pr, hpr, rfl⟩
+    have h : ∃ pr' ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), pr'.1.id = pr.1.id := ⟨pr, hpr, rfl⟩
     simp only [stIn, dif_pos h]
     rw [huniq _ h.choose_spec.1 _ hpr h.choose_spec.2]
-  have hOut : ∀ pr ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), stOut pr.1.id = sOut pr := by
+  have hOut : ∀ pr ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), stOut pr.1.id = sOut pr := by
     intro pr hpr
-    have h : ∃ pr' ∈ byDepth (domDepth (Steps.domTree f.skel)) [] (f.blocks.zip f'.blocks), pr'.1.id = pr.1.id := ⟨pr, hpr, rfl⟩
+    have h : ∃ pr' ∈ byDepth ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) [] (f.blocks.zip f'.blocks), pr'.1.id = pr.1.id := ⟨pr, hpr, rfl⟩
     simp only [stOut, dif_pos h]
     rw [huniq _ h.choose_spec.1 _ hpr h.choose_spec.2]
   have hnot : ∀ x, st.erased x → outputBinds f' x = false := by
@@ -403,12 +408,12 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
       · exact List.mem_append_left _ (List.mem_append_left _ (mem_keys_of_lookup (Option.isSome_iff_exists.mp hx).choose_spec))
       · exact List.mem_append_left _ (List.mem_append_right _ (mem_keys_of_lookup (Option.isSome_iff_exists.mp hx).choose_spec))
       · exact List.mem_append_right _ (mem_keys_of_lookup (Option.isSome_iff_exists.mp hx).choose_spec)
-    simpa using hnone' x hmem
+    simpa [in_outputBindsSet] using hnone' x hmem
   have hdyn : FinalDyn (fxOf cx f) st := by
     have hall := List.find?_eq_none.mp hdi
     have key : ∀ y ∈ st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn), ¬ st.erased y.1 ∧ y.1 ∉ (fxOf cx f).refParams := by
       intro y hy
-      have h1 : dynIndexOk (fxOf cx f) st y.1 = true := by simpa using hall y hy
+      have h1 : dynIndexOk (fxOf cx f) st y.1 = true := by simpa [fxOf, HFunc.idSet] using hall y hy
       simp only [dynIndexOk, Bool.and_eq_true] at h1
       obtain ⟨⟨⟨h1a, h1b⟩, h1c⟩, h1d⟩ := h1
       refine ⟨?_, fun hm => ?_⟩
@@ -420,8 +425,8 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     exact ⟨fun x o ho y hy => key y (List.mem_append_left _ (List.mem_flatMap.mpr ⟨(x, o), mem_of_lookup ho, hy⟩)),
       fun x ty o ho y hy => key y (List.mem_append_right _ (List.mem_flatMap.mpr ⟨(x, (ty, o)), mem_of_lookup ho, hy⟩))⟩
   have hfr : ∀ x, x ∈ f.ids → (fxOf cx f).fresh x = false := fun x hx => by
-    show (!f.ids.contains x) = false
-    simp [hx]
+    show ((f.idSet.find? x).isNone) = false
+    rw [HFunc.not_in_idSet]; simp [hx]
   have hrpDef : ∀ blk ∈ f.blocks, ∀ p ∈ (fxOf cx f).refParams, p ∉ blockDefs blk := by
     intro blk hb p hp hdef
     obtain ⟨t, ht⟩ := mem_refParams.mp hp
@@ -435,7 +440,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     intro blk blk' hmem
     have hb : blk ∈ f.blocks := (List.of_mem_zip hmem).1
     have hb' : blk' ∈ f'.blocks := (List.of_mem_zip hmem).2
-    have hmem' := (byDepth_mem (domDepth (Steps.domTree f.skel)) (f.blocks.zip f'.blocks) [] (blk, blk')).mpr (.inr hmem)
+    have hmem' := (byDepth_mem ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) (f.blocks.zip f'.blocks) [] (blk, blk')).mpr (.inr hmem)
     obtain ⟨hphis, hphiNo, hterm, htermNo⟩ := checkEnds_ok hce (blk, blk') hmem
     rw [show blk.id = (blk, blk').1.id from rfl, hIn _ hmem', hOut _ hmem']
     exact
@@ -493,7 +498,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
         cases he
         simp [H.HFunc.block?, hf, List.find?_cons]
     obtain ⟨e', hmem⟩ := hpairOf e.id e hbe
-    have hmem' := (byDepth_mem (domDepth (Steps.domTree f.skel)) (f.blocks.zip f'.blocks) [] (e, e')).mpr (.inr hmem)
+    have hmem' := (byDepth_mem ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) (f.blocks.zip f'.blocks) [] (e, e')).mpr (.inr hmem)
     rw [show e.id = (e, e').1.id from rfl, hIn _ hmem']
     have hn := hnone _ hmem' (Steps.DomTree.valid_entry (hPre_valid hPf) (skel_head f he)).2
     exact ⟨hn.1, hn.2, startOk_of (hgin _ hmem') (hfzIn _ hmem') (hlocFz _ hmem')⟩
@@ -511,8 +516,8 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
     obtain ⟨⟨bd, hbd⟩, -⟩ := succ_block hPf he hb (by simpa [H.HBlock.skel, skel_succs] using hd)
     obtain ⟨bd', hmemd⟩ := hpairOf d bd hbd
     obtain ⟨ba', hmema⟩ := hpairOf a blk hb
-    have hmemd' := (byDepth_mem (domDepth (Steps.domTree f.skel)) (f.blocks.zip f'.blocks) [] (bd, bd')).mpr (.inr hmemd)
-    have hmema' := (byDepth_mem (domDepth (Steps.domTree f.skel)) (f.blocks.zip f'.blocks) [] (blk, ba')).mpr (.inr hmema)
+    have hmemd' := (byDepth_mem ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) (f.blocks.zip f'.blocks) [] (bd, bd')).mpr (.inr hmemd)
+    have hmema' := (byDepth_mem ((fun b => ((depthMap (Steps.domTree f.skel) (f.blocks.zip f'.blocks)).find? b).getD 0)) (f.blocks.zip f'.blocks) [] (blk, ba')).mpr (.inr hmema)
     have hidd : bd.id = d := by simpa using List.find?_some hbd
     have hida : blk.id = a := by simpa using List.find?_some hb
     have hrr : ((Steps.domTree f.skel).reach.find? (blk, ba').1.id).isSome = true := by rw [show (blk, ba').1.id = a from hida]; exact hr
@@ -534,7 +539,7 @@ theorem checkFunc_ok {cx : Cx} {f f' : HFunc}
   refine ⟨by simpa using hname, st, ?_⟩
   exact
     { fx_f := rfl
-      fresh := fun x => rfl
+      fresh := fun x => HFunc.not_in_idSet f x
       refs := rfl
       hP := hPf
       params := by simpa using hparams

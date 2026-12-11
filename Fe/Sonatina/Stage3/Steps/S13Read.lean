@@ -1,11 +1,7 @@
 import Fe.Sonatina.H.Parse
-import Fe.Sonatina.Stage3.Steps.Early
-import Fe.Sonatina.Stage3.Steps.EarlyFront
-import Fe.Sonatina.Stage3.Steps.EarlyHead
-import Fe.Sonatina.Stage3.Steps.Group
-import Fe.Sonatina.Stage3.Steps.Mem
+import Fe.Sonatina.Stage3.Steps.GroupCheck
 import Fe.Sonatina.Stage3.Steps.OptFacts
-import Fe.Sonatina.Stage3.Steps.Pre
+import Fe.Sonatina.Stage3.Steps.PipeData
 
 /-!
 # Reading the record of the passes before the last edge split (sidecar version 13)
@@ -122,7 +118,7 @@ def parseSnap (what : String) (j : Json) : P HFunc := do (← parseRawSnap what 
 /-! ## The passes -/
 
 /-- The six passes of the constref group (places 0 to 5). -/
-def constrefKinds : List String := Group.constrefPasses.map (·.name)
+def constrefKinds : List String := Group.constrefPassNames
 
 /-- The passes `const_data` to `obj_lower`, which come after the constref group: the object passes of the front record. -/
 def frontKinds : List String :=
@@ -136,10 +132,10 @@ def afterKinds : List String :=
   ["evm_legalize_adce", "evm_legalize_cfg_cleanup", "post_evm_legalize_cfg_cleanup"]
 
 /-- The twenty-one passes of the aggregate cleanup (places 19 to 39). -/
-def aggregateKinds : List String := Group.aggregatePasses.map (·.name)
+def aggregateKinds : List String := Group.aggregatePassNames
 
 /-- The twenty-two passes of the raw memory cleanup (places 44 to 65). -/
-def rawKinds : List String := Group.rawPasses.map (·.name)
+def rawKinds : List String := Group.rawPassNames
 
 /-- The passes of the EVM pipeline before the memory legalization, in the order the compiler runs them (places 0 to 40):
     what a section's record has first. -/
@@ -665,7 +661,7 @@ def objectsOf (text : String) :
   let sections ← json.getObjValAs? (Array Json) "sections"
   let before (name : String) (S' : HSection) :
       P (PreSteps × List (List HFunc) × HSection) := do
-    let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
+    let some s := sections.find? (fun s => match s.getObjValAs? String "name" with | .ok n => n == name | _ => false)
       | throw s!"no compiled section {name}"
     let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
     let (ins, S) ← (pre.before S').mapError (s!"{name}: " ++ ·)

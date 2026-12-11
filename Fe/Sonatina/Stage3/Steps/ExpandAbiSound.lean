@@ -76,6 +76,7 @@ theorem whyPair_spec {structs : List (String × List Ty)} {sigMap : List (String
     by_cases h1 : refsFunc (fun g => (sigMap.lookup g).isSome) f = true
     · simp [h1] at h
     simp only [h1] at h
+    rw [checkFuncEM_eq] at h
     rcases hc : checkFuncE structs sigMap f f' (infer structs sigMap f f') with e | u
     · rw [hc] at h; cases h
     · cases u; rfl

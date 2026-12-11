@@ -326,10 +326,69 @@ theorem hintOkT_nil {T T' : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T' f R
   have := hintOkT_nodup h hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
 
+/-- Map-backed `zextStep` (`zextStepM_sound`). -/
+def zextStepM (tys : Steps.NatMap Ty) (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
+  match zextOfTy tys s with
+  | some (v, m) => (M.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
+  | none =>
+    match clzOf s with
+    | some v => (M.erase [v]).setIv (.var v) ⟨0, 256⟩
+    | none => stepFactsM target M s
+
+theorem zextStepM_sound (tys : Steps.NatMap Ty) : StepM.Sound (zextStepM tys) ⟨zextStep tys, fun _ => []⟩ := by
+  intro target M F s h
+  change (zextStepM tys target M s).Equiv target (zextStep tys F s)
+  unfold zextStepM zextStep
+  cases zextOfTy tys s with
+  | some p => exact (h.erase_equiv _).setIv_equiv _ _
+  | none =>
+    cases clzOf s with
+    | some v => exact (h.erase_equiv _).setIv_equiv _ _
+    | none => exact stepFactsM_equiv h s
+
+/-- Map-backed `wzStep` (`wzStepM_sound`). -/
+def wzStepM (tys : Steps.NatMap Ty) (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
+  match zextOfTy tys s with
+  | some (v, m) => (M.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
+  | none =>
+    match clzOf s with
+    | some v => (M.erase [v]).setIv (.var v) ⟨0, 256⟩
+    | none => wstepM target M s
+
+theorem wzStepM_sound (tys : Steps.NatMap Ty) : StepM.Sound (wzStepM tys) ⟨wzStep tys, wentry⟩ := by
+  intro target M F s h
+  change (wzStepM tys target M s).Equiv target (wzStep tys F s)
+  unfold wzStepM wzStep
+  cases zextOfTy tys s with
+  | some p => exact (h.erase_equiv _).setIv_equiv _ _
+  | none =>
+    cases clzOf s with
+    | some v => exact (h.erase_equiv _).setIv_equiv _ _
+    | none => exact wstepM_sound target M F s h
+
+/-- The claims about the words with the rule, reusing precomputed `tys` and `pre` (`zHintWith_ok`). -/
+def zHintWith (f : HFunc) (tys : Steps.NatMap Ty) (pre : HintPre) : Hint :=
+  let TZ : Transfer := ⟨wzStep tys, wentry⟩
+  let sm := wzStepM tys
+  let RZ := deriveHintTM sm TZ f pre []
+  if hintOkWithM sm TZ f pre.reach pre.preds RZ then RZ else []
+
+theorem zHintWith_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R : Hint} (hP : Cfg.hPre f = true)
+    (hr : pre.reach = f.dom.reach) (hp : pre.preds = predMap f) (h : hintOkT T f R = true) :
+    hintOkT (wordZT f) f (zHintWith f (tyMap f) pre) = true := by
+  unfold zHintWith
+  dsimp only
+  split
+  · rename_i hc
+    rw [hr, hp] at hc
+    exact hintOkT_of_hintOkWithM_hPre (wzStepM_sound (tyMap f)) hP hc
+  · exact hintOkT_nil h
+
 /-- The claims about the words with the rule, derived (`deriveHintT`) and kept if inductive, else none. -/
 def zHint (f : HFunc) (pre : HintPre) : Hint :=
-  let RZ := deriveHintT (wordZT f) f pre []
-  if hintOkT (wordZT f) f RZ then RZ else []
+  let TZ := wordZT f
+  let RZ := deriveHintT TZ f pre []
+  if hintOkT TZ f RZ then RZ else []
 
 theorem zHint_ok {T : Transfer} {f : HFunc} {pre : HintPre} {R : Hint} (h : hintOkT T f R = true) :
     hintOkT (wordZT f) f (zHint f pre) = true := by

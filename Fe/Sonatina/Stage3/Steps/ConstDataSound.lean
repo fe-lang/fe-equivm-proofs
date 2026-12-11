@@ -18,7 +18,7 @@ variable {zf : Bool} {S S' : HSection}
 
 /-- A blob is a `$` symbol the input has no global of. -/
 theorem blob_facts (F : SecFacts zf S S') :
-    ∀ n ∈ (secCx zf S S').blobs, n.startsWith "$" = true ∧ n ∉ S.module.globals.map (·.name) := by
+    ∀ n ∈ (secCx zf S S').blobs, isDollarSym n = true ∧ n ∉ S.module.globals.map (·.name) := by
   intro n hn
   obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hn
   refine ⟨(checkAdded_ok F.added b hb).1, fun hg => ?_⟩

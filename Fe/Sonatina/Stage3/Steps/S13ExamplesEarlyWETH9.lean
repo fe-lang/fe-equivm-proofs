@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.S13ExamplesBinWETH9
+import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9Check
 import Fe.Sonatina.Stage3.Steps.Slice3c
 
 /-!
@@ -17,17 +18,14 @@ namespace Fe.Sonatina.Stage3.Place.S13.Examples
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
--- The kernel checks the fixtures' terms, deep lists, by recursion.
-set_option maxRecDepth 1000000
-
 /-! ## WETH9 -/
 
 /-- The five early passes after `evm_legalize` of WETH9, accepted by the kernel: `evm_legalize_adce`,
 `evm_legalize_cfg_cleanup` (every function of the section), `post_evm_legalize_cfg_cleanup`,
 `aggregate_cleanup` and `post_validate_prune`. -/
 theorem WETH9.early_check :
-    Early.check WETH9.early (WETH9.mem.before (WETH9.pre.before WETH9.before)) = true := by
-  decide +kernel
+    Early.check WETH9.early (WETH9.mem.before (WETH9.pre.before WETH9.before)) = true :=
+  Early.check_of_checkCore WETH9.early_core WETH9.early_agg_len WETH9.early_agg_empty
 
 /-- WETH9's bytes refine the IR just after `evm_legalize`, on every call and deployment. -/
 theorem WETH9.refines_code_early :

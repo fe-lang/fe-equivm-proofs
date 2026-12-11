@@ -177,7 +177,7 @@ theorem stmt_operand (hwf : f.wf sig syms = true) (hs : ssa f T = true) {d j : N
   have hid : blk.id = d := by simpa using List.find?_some hb
   have := (ssa_block hs hmem (hid ▸ hr)).2.1 j s hsj _ hw
   rw [hid] at this
-  exact useOk_sound (Func.wf_ids hwf) this
+  exact useOkE_sound_of_check (Func.wf_ids hwf) (ssa_euler hs) this
 
 /-- Entering a block keeps L2: statements before the block's start are before the predecessor's
     end, and the phis bind none of their results or operands. -/

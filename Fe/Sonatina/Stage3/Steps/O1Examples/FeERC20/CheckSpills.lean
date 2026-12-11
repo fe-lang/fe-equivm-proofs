@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Place.Deploy
+import Fe.Sonatina.CheckSpills
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeERC20.Slice1Fixture
 
 /-! # FeERC20 at `-O1`: the byte checker `Check.checkSpills`, in the kernel -/

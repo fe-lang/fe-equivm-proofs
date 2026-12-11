@@ -82,7 +82,7 @@ theorem testBit_shrW' {s y i : Nat} (hy : y < W) :
   · rw [testBit_shrW hs]; simp [hs]
   · rw [shrW, if_pos (by omega)]; simp [hs]
 
-theorem shrW_lt {s y : Nat} (hy : y < W) : shrW s y < W := lt_of_le_of_lt (shrW_le _ _) hy
+theorem shrW_lt {s y : Nat} (hy : y < W) : shrW s y < W := Nat.lt_of_le_of_lt (shrW_le _ _) hy
 
 theorem shlW_lt (s y : Nat) : shlW s y < W := by
   unfold shlW; split
@@ -329,11 +329,11 @@ theorem andCopy_sound {a m : Term} (h : andCopy kb a m = true) :
     cases hb : (a.eval ρ).testBit i
     · rfl
     · simp only [Bool.true_and]
-      by_contra hc
+      apply Classical.byContradiction; intro hc
       have hi : i < 256 := by
-        by_contra hi; rw [testBit_hi ha (by omega)] at hb; cases hb
+        apply Classical.byContradiction; intro hi; rw [testBit_hi ha (by omega)] at hb; cases hb
       have h1 : (M ^^^ mv).testBit i = true := by
-        simp [Nat.testBit_xor, testBit_M, hi]; simpa using hc
+        rw [Nat.testBit_xor, testBit_M]; simp [hi]; simpa using hc
       have : (a.fact kb).kz.testBit i = true := by
         have := congrArg (·.testBit i) h; simp only [Nat.testBit_and, h1, Bool.and_true] at this
         exact this
@@ -483,7 +483,7 @@ theorem undoShift_sound {l r : Term} (h : undoShift kb l r = true) : l.eval ρ =
         by_cases hi : i < 256
         · symm; apply hs.zero
           have hm : (M ^^^ (M >>> n)).testBit i = true := by
-            simp [Nat.testBit_xor, testBit_M, Nat.testBit_shiftRight, hi, hni]
+            rw [Nat.testBit_xor, Nat.testBit_shiftRight, testBit_M, testBit_M]; simp [hi, hni]
           have := congrArg (·.testBit i) hz
           simp only [Nat.testBit_and, hm, Bool.and_true] at this
           exact this
@@ -563,7 +563,7 @@ theorem signextendCopy_sound {b v : Term} (h : signextendCopy kb b v = true) :
           · rfl
           · next hle =>
             have hhi : (M ^^^ lowMask ((n + 1) * 8)).testBit i = true := by
-              simp [Nat.testBit_xor, testBit_M, testBit_lowMask, hi]; omega
+              rw [Nat.testBit_xor, testBit_M, testBit_lowMask]; simp [hi]; omega
             rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
             · have e1 := congrArg (·.testBit (8 * n + 7)) h1
               have e2 := congrArg (·.testBit i) h2

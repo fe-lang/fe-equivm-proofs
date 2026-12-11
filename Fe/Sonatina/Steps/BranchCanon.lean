@@ -1,4 +1,4 @@
-import Fe.Sonatina.Steps.EdgeSplit
+import Fe.Sonatina.Steps.Wf
 
 /-!
 # `branch_canonicalize` and `branch_conditions` (design §4.4, review M-3)

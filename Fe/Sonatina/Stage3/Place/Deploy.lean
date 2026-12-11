@@ -40,25 +40,6 @@ open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps Ethereum Ethereum.EVM
 
 /-! ## The init bytes embed the runtime bytes -/
 
-/-- The symbol under which the init section of the sidecar's object embeds its runtime section
-    (`embed .runtime as &sym`). -/
-def _root_.Fe.Sonatina.Sidecar.runtimeSym (s : Sidecar) : Option String :=
-  ((s.objects.find? (·.name == s.object)).bind (·.sections.find? (·.name == "init"))).bind
-    fun sec => (sec.embeds.find? (·.2 == "runtime")).map (·.1)
-
-/-- The place and size of the runtime section's symbol in the init section's symbol table. -/
-def _root_.Fe.Sonatina.Sidecar.runtimeAt (s : Sidecar) : Option (Nat × Nat) :=
-  s.runtimeSym.bind fun sym => (((s.section? "init").map (·.symbols)).getD []).lookup sym
-
-/-- The init bytes hold the runtime bytes at the runtime section's symbol.  The bytes are
-    compared as lists, which the kernel evaluates (it does not get through `ByteArray.extract`
-    in reasonable time). -/
-def _root_.Fe.Sonatina.Sidecar.embedsRuntime (s : Sidecar) : Bool :=
-  match s.runtimeAt with
-  | some (off, size) => decide (off + size ≤ (s.code "init").size) &&
-      ((s.code "init").data.toList.drop off).take size == (s.code "runtime").data.toList
-  | none => false
-
 theorem getD_eq_getElem {a : Array UInt8} {i : Nat} (h : i < a.size) : a.getD i 0 = a[i] := by
   simp [Array.getD_eq_getD_getElem?, h]
 
@@ -99,45 +80,6 @@ theorem embedsRuntime_read {s : Sidecar} (he : s.embedsRuntime = true) :
   · cases he
 
 /-! ## H's init section returns the code at the symbol -/
-
-/-- A terminator other than `evm_return`, `evm_stop` and `evm_self_destruct`. -/
-def _root_.Fe.Sonatina.Term.noStop : Term → Bool
-  | .evmReturn .. | .evmStop | .evmSelfDestruct _ => false
-  | _ => true
-
-/-- The block ends `v = sym_addr sym; v' = sym_size sym; evm_return_code v v'`. -/
-def _root_.Fe.Sonatina.H.HBlock.returnsSym (b : HBlock) (sym : String) : Bool :=
-  match b.term, b.body.reverse with
-  | .returnCode (.var a) (.var l),
-      ⟨[(l', _)], .base (.symSize s₂)⟩ :: ⟨[(a', _)], .base (.symAddr s₁)⟩ :: _ =>
-    a == a' && l == l' && a != l && s₁ == sym && s₂ == sym
-  | _, _ => false
-
-/-- How the block ends the run, as the deployment check reads it: `some none` for a block that never returns (a
-    jump, a branch, a return to the caller, a revert), `some (some K)` for one that returns the code at `sym` followed
-    by `K` bytes (`evm_return_code` of the symbol, `returnsSym`: `K = 0`; the append `appends`, its variables known in
-    `f` as the symbol's place, size and size plus `K`: `K`), `none` for one the check refuses. -/
-def _root_.Fe.Sonatina.H.HBlock.tailOf (b : HBlock) (syms : List (String × Nat × Nat)) (sym : String) (f : HFunc) :
-    Option (Option Nat) :=
-  match b.term with
-  | .base (.evmReturn ..) => match b.appends, syms.lookup sym with
-    | some (a, l, n, k), some (off, size) =>
-      if size + k < 2 ^ 256 && knownOk syms f [(a, off), (l, size), (n, size + k)] then some (some k) else none
-    | _, _ => none
-  | .base t => if t.noStop then some none else none
-  | .returnCode .. => if b.returnsSym sym then some (some 0) else none
-  | .revertWord .. | .revertBareWord .. => some none
-  | .returnWord .. => none
-
-/-- The number of bytes every returning block of the section appends to the code at `sym`, when the check accepts each
-    block (`HBlock.tailOf`) and they agree: `some 0` when none returns. -/
-def _root_.Fe.Sonatina.H.HSection.deployTail (hs : HSection) (sym : String) : Option Nat :=
-  let ts := hs.module.funcs.flatMap fun f => f.blocks.map (·.tailOf hs.symbols sym f)
-  if ts.all (·.isSome) then
-    match ts.filterMap id |>.filterMap id with
-    | [] => some 0
-    | k :: rest => if rest.all (· == k) then some k else none
-  else none
 
 theorem noStop_stuck {α : Type} : (stuck : FeM α).NoStop := by
   intro _ _ _ _ h; cases h
@@ -529,14 +471,6 @@ theorem deploy_stop_data {h : H.Object} {sym : String} {off size K : Nat}
   func_stops hd hsym hr
 
 /-! ## Slice 1 with the deployed code -/
-
-/-- The init bytes embed the runtime bytes at the runtime section's symbol (`embedsRuntime`), H's init section returns
-    the code there followed by `K` bytes (`HSection.deployTail`), and the runtime bytes and `K` bytes are fewer than
-    `2 ^ 256`: `some K`. -/
-def _root_.Fe.Sonatina.Sidecar.deployTail (s : Sidecar) (h : H.Object) : Option Nat :=
-  if s.embedsRuntime then
-    (s.runtimeSym.bind h.init.deployTail).filter fun K => decide ((s.code "runtime").size + K < 2 ^ 256)
-  else none
 
 theorem _root_.Fe.Sonatina.Sidecar.deployTail_embeds {s : Sidecar} {h : H.Object} {K : Nat}
     (hd : s.deployTail h = some K) : s.embedsRuntime = true := by

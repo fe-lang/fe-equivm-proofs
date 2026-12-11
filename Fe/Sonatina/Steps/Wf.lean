@@ -1,5 +1,4 @@
 import Fe.Sonatina.Steps.Dom
-import Fe.Sonatina.Steps.Prim
 import Fe.Sonatina.Steps.Eq
 import Fe.Sonatina.Steps.Record
 
@@ -268,6 +267,15 @@ def useOk (D : NatMap Def) (T : DomTree) (b k : Nat) : Operand → Bool
     | none => false
   | _ => true
 
+/-- Same as `useOk`, using O(1) Euler-tour dominance `T.ancE` (sound under `T.valid f = true`). -/
+def useOkE (D : NatMap Def) (T : DomTree) (b k : Nat) : Operand → Bool
+  | .var v => match D.find? v with
+    | some .param => true
+    | some (.phi d) => d == b || (d != b && T.ancE d b)
+    | some (.stmt d j) => (d == b && decide (j < k)) || (d != b && T.ancE d b)
+    | none => false
+  | _ => true
+
 /-- A use of the operand by a phi, from predecessor `p`: a parameter, or defined in an
     ancestor-or-self of `p`. -/
 def phiUseOk (D : NatMap Def) (T : DomTree) (p : Nat) : Operand → Bool
@@ -278,14 +286,23 @@ def phiUseOk (D : NatMap Def) (T : DomTree) (p : Nat) : Operand → Bool
     | none => false
   | _ => true
 
-/-- Strict SSA on the blocks `T` claims reachable. -/
+/-- Same as `phiUseOk`, using O(1) Euler-tour dominance `T.ancE` (sound under `T.eulerCheck = true`). -/
+def phiUseOkE (D : NatMap Def) (T : DomTree) (p : Nat) : Operand → Bool
+  | .var v => match D.find? v with
+    | some .param => true
+    | some (.phi d) => T.ancE d p
+    | some (.stmt d _) => T.ancE d p
+    | none => false
+  | _ => true
+
+/-- Strict SSA on the blocks `T` claims reachable (uses O(1) `ancE` when `T.euler` is present). -/
 def ssa (f : Func) (T : DomTree) : Bool :=
   let D := defsOf f
-  distinct ((defList f).map (·.1)) && f.blocks.all fun b => (T.reach.find? b.id).isNone ||
+  distinct ((defList f).map (·.1)) && T.eulerCheck && f.blocks.all fun b => (T.reach.find? b.id).isNone ||
     (b.phis.all fun phi => phi.incoming.all fun op =>
-      (T.reach.find? op.2).isNone || phiUseOk D T op.2 op.1) &&
-    (b.body.zipIdx.all fun sk => sk.1.inst.args.all (useOk D T b.id sk.2)) &&
-    b.term.args.all (useOk D T b.id b.body.length)
+      (T.reach.find? op.2).isNone || phiUseOkE D T op.2 op.1) &&
+    (b.body.zipIdx.all fun sk => sk.1.inst.args.all (useOkE D T b.id sk.2)) &&
+    b.term.args.all (useOkE D T b.id b.body.length)
 
 /-! ## What the checks give -/
 
@@ -379,6 +396,49 @@ theorem useOk_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
     · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.anc_sound ha,
         ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩⟩)
 
+/-- A use `useOkE` accepts in a tree whose Euler trace checks is dominated by its definition. -/
+theorem useOkE_sound_of_check {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
+    (he : T.eulerCheck = true) {b k v : Nat} (h : useOkE (defsOf f) T b k (.var v) = true) :
+    DomAt f T b k v := by
+  rcases hD : (defsOf f).find? v with _ | d <;> simp only [useOkE, hD, Bool.false_eq_true] at h
+  rcases mem_defList (defsOf_mem hD) with ⟨rfl, hp⟩ | ⟨bb, hbb, phi, hphi, rfl, rfl⟩ |
+    ⟨bb, hbb, j, s, hs, rfl, hv'⟩
+  · exact Or.inl hp
+  · have hblk := block?_of_mem hn hbb
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at h
+    rcases h with h | ⟨hne, ha⟩
+    · subst h
+      exact Or.inr (Or.inl ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩)
+    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.ancE_sound_of_check he ha,
+        ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩⟩)
+  · have hblk := block?_of_mem hn hbb
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq,
+      decide_eq_true_eq] at h
+    rcases h with ⟨h, hj⟩ | ⟨hne, ha⟩
+    · subst h
+      exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, hj, s, hs, hv'⟩⟩)
+    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.ancE_sound_of_check he ha,
+        ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv'⟩⟩⟩)
+
+/-- A use `useOkE` accepts in a valid dominator tree is dominated by its definition. -/
+theorem useOkE_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
+    (hv : T.valid f = true) {b k v : Nat} (h : useOkE (defsOf f) T b k (.var v) = true) :
+    DomAt f T b k v :=
+  useOkE_sound_of_check hn (DomTree.valid_eulerCheck hv) h
+
+/-- A phi's use `phiUseOkE` accepts is a parameter or defined in an ancestor-or-self of `p`. -/
+theorem phiUseOkE_sound_of_check {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
+    (he : T.eulerCheck = true) {p v : Nat} (h : phiUseOkE (defsOf f) T p (.var v) = true) :
+    v ∈ f.params.map (·.1) ∨ ∃ d, T.Anc d p ∧ DefinedIn f d v := by
+  rcases hD : (defsOf f).find? v with _ | d <;> simp only [phiUseOkE, hD, Bool.false_eq_true] at h
+  rcases mem_defList (defsOf_mem hD) with ⟨rfl, hp⟩ | ⟨bb, hbb, phi, hphi, rfl, rfl⟩ |
+    ⟨bb, hbb, j, s, hs, rfl, hv⟩
+  · exact Or.inl hp
+  · exact Or.inr ⟨bb.id, DomTree.ancE_sound_of_check he h,
+      ⟨bb, block?_of_mem hn hbb, Or.inl (List.mem_map_of_mem hphi)⟩⟩
+  · exact Or.inr ⟨bb.id, DomTree.ancE_sound_of_check he h,
+      ⟨bb, block?_of_mem hn hbb, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩⟩
+
 /-- A phi's use `phiUseOk` accepts, from `p`, is a parameter or defined in an ancestor-or-self
     of `p`. -/
 theorem phiUseOk_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree} {p v : Nat}
@@ -393,13 +453,19 @@ theorem phiUseOk_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTr
   · exact Or.inr ⟨bb.id, DomTree.anc_sound h,
       ⟨bb, block?_of_mem hn hbb, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩⟩
 
+/-- `ssa` checks `T.eulerCheck`. -/
+theorem ssa_euler {f : Func} {T : DomTree} (hs : ssa f T = true) : T.eulerCheck = true := by
+  unfold ssa at hs
+  simp only [Bool.and_eq_true] at hs
+  exact hs.1.2
+
 /-- What `ssa` checks of a reachable block of `f`. -/
 theorem ssa_block {f : Func} {T : DomTree} (hs : ssa f T = true) {b : Block} (hb : b ∈ f.blocks)
     (hr : (T.reach.find? b.id).isSome = true) :
     (∀ phi ∈ b.phis, ∀ op ∈ phi.incoming, (T.reach.find? op.2).isSome = true →
-      phiUseOk (defsOf f) T op.2 op.1 = true) ∧
-    (∀ k s, b.body[k]? = some s → ∀ o ∈ s.inst.args, useOk (defsOf f) T b.id k o = true) ∧
-    ∀ o ∈ b.term.args, useOk (defsOf f) T b.id b.body.length o = true := by
+      phiUseOkE (defsOf f) T op.2 op.1 = true) ∧
+    (∀ k s, b.body[k]? = some s → ∀ o ∈ s.inst.args, useOkE (defsOf f) T b.id k o = true) ∧
+    ∀ o ∈ b.term.args, useOkE (defsOf f) T b.id b.body.length o = true := by
   unfold ssa at hs
   simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hs
   rcases hs.2 b hb with h | ⟨⟨hph, hbody⟩, hterm⟩
@@ -409,5 +475,32 @@ theorem ssa_block {f : Func} {T : DomTree} (hs : ssa f T = true) {b : Block} (hb
     · simp only [Option.isNone_iff_eq_none] at h; rw [h] at hr'; cases hr'
     · exact h
   · exact hbody (s, k) (List.mem_zipIdx_iff_getElem?.mpr hks) o ho
+
+/-- A phi's first operand from block `p`, the one `enter` takes. -/
+def inc (φ : Phi) (p : Nat) : Option Operand := (φ.incoming.find? (·.2 == p)).map (·.1)
+
+/-- An optional target of the output against the input's, related by `P`. -/
+def optRel (P : Nat → Nat → Bool) : Option Nat → Option Nat → Bool
+  | some t', some t => P t' t
+  | none, none => true
+  | _, _ => false
+
+/-- The output's terminator against the input's, slot by slot: the same kind and operands, each
+    output target related by `P` to the input's in the same slot; a `br`, or a `br_table` with a
+    default, may become a `jump` to a target every slot relates to. -/
+def termRel (P : Nat → Nat → Bool) : Term → Term → Bool
+  | .jump d', .jump d => P d' d
+  | .jump d', .br _ nz z => P d' nz && P d' z
+  | .jump d', .brTable _ d cs => d.any (P d') && cs.all (P d' ·.2)
+  | .br c' nz' z', .br c nz z => decide (c' = c) && P nz' nz && P z' z
+  | .brTable s' d' cs', .brTable s d cs =>
+    decide (s' = s) && optRel P d' d && cs'.length == cs.length &&
+      (cs'.zip cs).all fun (c', c) => decide (c'.1 = c.1) && P c'.2 c.2
+  | .ret vs', .ret vs => decide (vs' = vs)
+  | .evmReturn a' l', .evmReturn a l => decide (a' = a ∧ l' = l)
+  | .evmRevert a' l', .evmRevert a l => decide (a' = a ∧ l' = l)
+  | .evmSelfDestruct a', .evmSelfDestruct a => decide (a' = a)
+  | .evmStop, .evmStop | .evmInvalid, .evmInvalid | .unreachable, .unreachable => true
+  | _, _ => false
 
 end Fe.Sonatina.Steps

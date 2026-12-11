@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Place.ExamplesWETH9
 import Fe.Sonatina.Stage3.Steps.S13ExamplesWETH9
+import Fe.Sonatina.Stage3.Steps.S13ExamplesBinWETH9Check
 
 /-!
 # WETH9's bytes to the IR before the memory legalization
@@ -21,15 +22,6 @@ in about 13 s.
 namespace Fe.Sonatina.Stage3.Place.S13.Examples
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
-
--- The kernel checks the fixtures' terms, deep lists, by recursion.
-set_option maxRecDepth 1000000
-
-/-- The split, from the object before it to the Slice-1 fixture's (the same sidecar file as the S13
-fixture's). -/
-theorem WETH9.s13_check_h :
-    check WETH9.before _root_.Fe.Sonatina.Stage3.Place.Examples.WETH9.h = true := by
-  decide +kernel
 
 /-- WETH9's bytes refine the IR before its memory legalization, on every call and deployment. -/
 theorem WETH9.refines_code :

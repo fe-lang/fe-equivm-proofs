@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "object": "Other",
   "profile": {
     "name": "O0",
@@ -51,7 +51,13 @@
       "object_module_facts": true,
       "scalarize_module_facts": true,
       "sccp_removes_dead_calls": true,
-      "gvn_merges_calls": true
+      "gvn_merges_calls": true,
+      "gvn_merges_object_reads": true,
+      "object_noalias_roots": true,
+      "calldata_size_bound": 4611686018427387903,
+      "code_size_bound": 4611686018427387903,
+      "ext_code_size_bound": 4611686018427387903,
+      "msize_bound": 4611686018427387903
     },
     "late_cleanup": "off",
     "stackify_search": "fast",

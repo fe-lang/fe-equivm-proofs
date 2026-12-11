@@ -1,3 +1,4 @@
+import Fe.Sonatina.Cfg.EdgeSplitMCheck
 import Fe.Sonatina.Cfg.Sem
 import Fe.Sonatina.Steps.Oracle
 
@@ -13,27 +14,6 @@ included, relates to nothing).  No outcome excuses (`Excuse := False`).
 namespace Fe.Sonatina.Cfg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.Steps
-
-/-- The machine IR's control-flow syntax. -/
-def mSyn : Syn Func Block Stmt Term where
-  name := Func.name
-  params := Func.params
-  blocks := Func.blocks
-  bid := Block.id
-  phis := Block.phis
-  body := Block.body
-  term := Block.term
-  dsts := Stmt.dsts
-  call? := fun s => match s.inst with
-    | .call g as => some (g, as)
-    | _ => none
-  succs := Term.succs
-  jumpTo := fun t k => match t with
-    | .jump d => k d
-    | _ => false
-  termRel := termRel
-
-theorem mSyn_block? (f : Func) (id : Nat) : mSyn.block? f id = f.block? id := rfl
 
 /-- The machine IR's binding, as an option: `bind` (`Interp.lean`) is it, lifted. -/
 def mBind (env : Env) (dsts : List (Nat × Ty)) (vals : List Val) : Option Env :=

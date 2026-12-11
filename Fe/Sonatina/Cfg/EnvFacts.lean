@@ -14,11 +14,6 @@ namespace Fe.Sonatina.Cfg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina
 
-/-- The declarations of a function: its parameters, then block by block the results of its phis and of its
-    statements. -/
-def declsOf (f : H.HFunc) : List (Nat × Ty) :=
-  f.params ++ f.blocks.flatMap fun b => b.phis.map (fun φ => (φ.dst, φ.ty)) ++ b.body.flatMap (·.dsts)
-
 /-- Each variable of the function is declared once. -/
 def DeclsNodup (f : H.HFunc) : Prop := ((declsOf f).map (·.1)).Nodup
 

@@ -1,5 +1,5 @@
-import Fe.Sonatina.Cfg.Rename
-import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.H.Layout
+import Fe.Sonatina.Cfg.RenOp
 import Fe.Sonatina.Stage3.Steps.UpdateF
 
 /-!
@@ -164,13 +164,64 @@ def retCheck (f : HFunc) : List Operand → List PLane → List Ty → Bool
   | [], [], [] => true
   | _, _, _ => false
 
+/-- The operand has the type: a value declared at it, or an immediate that fits it, via a type map `T`. -/
+def opFitsM (T : Steps.NatMap Ty) (o : Operand) (ty : Ty) : Bool :=
+  match o with
+  | .var x => T.find? x == some ty
+  | .imm b n => ty == .int b && decide (n < 2 ^ b)
+
+theorem opFitsM_eq (f : HFunc) (o : Operand) (ty : Ty) : opFitsM f.tyMap o ty = opFits f o ty := by
+  cases o <;> simp [opFitsM, opFits, HFunc.tyMap_find?]
+
+/-- `paramsCheck` using a precomputed type map `T`. -/
+def paramsCheckM (T : Steps.NatMap Ty) : List (Nat × Ty) → List PParam → Bool
+  | q :: qs, pp :: pps => (match pp with
+      | .const o => o.isImm && opFitsM T o q.2
+      | .fix o => o.isImm
+      | _ => true) && paramsCheckM T qs pps
+  | [], [] => true
+  | _, _ => false
+
+theorem paramsCheckM_eq (f : HFunc) : ∀ (qs : List (Nat × Ty)) (pps : List PParam),
+    paramsCheckM f.tyMap qs pps = paramsCheck f qs pps
+  | q :: qs, pp :: pps => by
+    simp only [paramsCheckM, paramsCheck, paramsCheckM_eq f qs pps]
+    cases pp <;> simp [opFitsM_eq]
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+
+/-- `retCheck` using a precomputed type map `T`. -/
+def retCheckM (T : Steps.NatMap Ty) (params : List (Nat × Ty)) : List Operand → List PLane → List Ty → Bool
+  | o :: os, l :: ls, t :: ts => (match l with
+      | .keep => true
+      | .drop => opFitsM T o t
+      | .fwd i => opFitsM T o t && match params[i]? with
+        | some q => o == .var q.1
+        | none => false) && retCheckM T params os ls ts
+  | [], [], [] => true
+  | _, _, _ => false
+
+theorem retCheckM_eq (f : HFunc) : ∀ (os : List Operand) (ls : List PLane) (ts : List Ty),
+    retCheckM f.tyMap f.params os ls ts = retCheck f os ls ts
+  | o :: os, l :: ls, t :: ts => by
+    simp only [retCheckM, retCheck, retCheckM_eq f os ls ts]
+    cases l <;> simp [opFitsM_eq]
+  | [], [], [] => rfl
+  | [], [], _ :: _ => rfl
+  | [], _ :: _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | _ :: _, _ :: _, [] => rfl
+
 /-- The own plan has a lane or parameter for each of the function's, at the function's types, and each `ret` fits the lanes. -/
 def ownOk (P : Plans) (f : HFunc) : Bool :=
   match P.lookup f.name with
-  | some p => p.paramTys == f.params.map (·.2) && p.retTys == f.rets && paramsCheck f f.params p.params &&
+  | some p =>
+    let T := f.tyMap
+    p.paramTys == f.params.map (·.2) && p.retTys == f.rets && paramsCheckM T f.params p.params &&
       p.lanes.length == f.rets.length &&
       f.blocks.all fun b => match b.term with
-        | .base (.ret os) => retCheck f os p.lanes p.retTys
+        | .base (.ret os) => retCheckM T f.params os p.lanes p.retTys
         | _ => true
   | none => true
 
@@ -185,6 +236,28 @@ def argsCheck (f : HFunc) (σ : List (Nat × Operand)) : List Operand → List P
   | [], [], [] => true
   | _, _, _ => false
 
+/-- `argsCheck` using a precomputed type map `T`. -/
+def argsCheckM (T : Steps.NatMap Ty) (σ : List (Nat × Operand)) : List Operand → List PParam → List Ty → Bool
+  | a :: as, pp :: pps, t :: ts => (match pp.rep with
+      | some o => resolve σ a == o && o.isImm
+      | none => match pp with
+        | .drop => opFitsM T a t
+        | _ => true) && argsCheckM T σ as pps ts
+  | [], [], [] => true
+  | _, _, _ => false
+
+theorem argsCheckM_eq (f : HFunc) (σ : List (Nat × Operand)) :
+    ∀ (as : List Operand) (pps : List PParam) (ts : List Ty),
+      argsCheckM f.tyMap σ as pps ts = argsCheck f σ as pps ts
+  | a :: as, pp :: pps, t :: ts => by
+    simp only [argsCheckM, argsCheck, argsCheckM_eq f σ as pps ts]
+    cases pp <;> simp [PParam.rep, opFitsM_eq]
+  | [], [], [] => rfl
+  | [], [], _ :: _ => rfl
+  | [], _ :: _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | _ :: _, _ :: _, [] => rfl
+
 /-- The results of a call against the callee's plan: a dropped lane is bound at the lane's type. -/
 def dstsCheck : List (Nat × Ty) → List PLane → List Ty → Bool
   | d :: ds, l :: ls, t :: ts => (match l with
@@ -196,9 +269,10 @@ def dstsCheck : List (Nat × Ty) → List PLane → List Ty → Bool
 /-- Each call of a function with a plan has the arguments and results the plan has: `argsCheck` and `dstsCheck`; a forwarded lane names an
     argument. -/
 def callsOk (P : Plans) (σ : List (Nat × Operand)) (f : HFunc) : Bool :=
+  let T := f.tyMap
   f.blocks.all fun b => b.body.all fun s => match callOf s with
     | some (g, as) => match P.lookup g with
-      | some p => argsCheck f σ as p.params p.paramTys && dstsCheck s.dsts p.lanes p.retTys &&
+      | some p => argsCheckM T σ as p.params p.paramTys && dstsCheck s.dsts p.lanes p.retTys &&
           p.lanes.all fun l => match l with
             | .fwd i => decide (i < as.length)
             | _ => true
@@ -231,18 +305,39 @@ def occurs (f : HFunc) (v : Nat) : Bool :=
   f.blocks.any fun b => b.phis.any (fun φ => φ.incoming.any fun q => q.1 == .var v) ||
     b.body.any (fun s => s.inst.ops.any (· == .var v)) || b.term.ops.any (· == .var v)
 
+/-- Every variable operand of `f`, as a `NatMap` set. -/
+def occursSet (f : HFunc) : Steps.NatMap Unit :=
+  natSet (f.blocks.flatMap fun b =>
+    b.phis.flatMap (fun φ => φ.incoming.flatMap (·.1.ids)) ++
+    b.body.flatMap (fun s => s.inst.ops.flatMap Operand.ids) ++
+    b.term.ops.flatMap Operand.ids)
+
+private theorem mem_op_ids_iff (o : Operand) (v : Nat) : v ∈ o.ids ↔ o = .var v := by
+  cases o <;> simp [Operand.ids, eq_comm]
+
+private theorem op_beq_iff (a b : Operand) : (a == b) = true ↔ a = b := by
+  cases a <;> cases b <;> simp [BEq.beq, instBEqOperand.beq]
+
+theorem in_occursSet (f : HFunc) (v : Nat) : inSet (occursSet f) v = occurs f v := by
+  rw [occursSet, natSet_find?_isSome]
+  apply Bool.eq_iff_iff.mpr
+  simp [occurs, List.mem_flatMap, List.mem_append, mem_op_ids_iff, op_beq_iff, or_assoc]
+
 /-- The ids a block's phis and statements define. -/
 def dstIds (f : HFunc) : List Nat :=
   f.blocks.flatMap fun b => b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1)
 
 /-- Each operand a call passes to a forwarded lane, as the replaced parameters have it, is in scope at the call. -/
 def fwdOk (P : Plans) (f : HFunc) : Bool :=
-  let D := Steps.defsOf f.skel
+  let F := f.skel
+  let D := Steps.defsOf F
+  let T := Steps.domTree F
+  let cs := constSub P f
   f.blocks.all fun b => b.body.zipIdx.all fun (s, k) => match callOf s with
     | some (g, as) => match P.lookup g with
       | some p => p.lanes.all fun l => match l with
         | .fwd i => match as[i]? with
-          | some a => Steps.useOk D f.dom b.id k (resolve (constSub P f) a)
+          | some a => Steps.useOk D T b.id k (resolve cs a)
           | none => false
         | _ => true
       | none => true
@@ -252,9 +347,13 @@ def fwdOk (P : Plans) (f : HFunc) : Bool :=
     operand the output drops is bound where it is dropped); nothing the plans drop is read by the output; no phi or statement
     defines a parameter; the parameters have distinct ids. -/
 def wf (P : Plans) (f : HFunc) : Bool :=
-  ownOk P f && callsOk P (sigma P f) f && sigmaFinal (sigma P f) && hPre f &&
-    (dropIds P f).all (fun v => !occurs (xform P f) v) &&
-    (constSub P f).all (fun (x, _) => !(dstIds f).contains x) && f.params.all (fun q => !(dstIds f).contains q.1) &&
+  let σ := sigma P f
+  let xf := xform P f
+  let occ := occursSet xf
+  let ds := natSet (dstIds f)
+  ownOk P f && callsOk P σ f && sigmaFinal σ && hPre f &&
+    (dropIds P f).all (fun v => !inSet occ v) &&
+    (constSub P f).all (fun (x, _) => !inSet ds x) && f.params.all (fun q => !inSet ds q.1) &&
     decide (f.params.map (·.1)).Nodup && fwdOk P f
 
 /-- `f'` is the function the plans make of `f`. -/

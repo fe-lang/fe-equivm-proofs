@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 /-!
 # The census of the module optimizer's record: each pass checker on each function step
 
-`lake lean scripts/ModPassTable.lean -- --run scripts/ModPassTable.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 15)
+`lake lean scripts/ModPassTable.lean -- --run scripts/ModPassTable.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 16)
 under each `ROOT`, read the record of the module optimizer (`ModRead.recordOf`), rebuild the object after each pass from the
 object `ir` denotes back (`ModOpt.before`, whatever the verdicts), and ask the checker of each pass's name in `ModOpt.table`
 about the pass and about each function step alone (the step's kind, the one function in both sections, its facts), given the

@@ -292,7 +292,8 @@ def segsOkWhy (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : Fn
 def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Nat := do
   let f ← U.func? r.symbol
   let body ← (P.funcs[← r.func?]?).bind Func.body?
-  let bUid ← jump? (← f.blocks.head?).term
+  let pro ← f.blocks.head?
+  let bUid ← jump? pro.term
   let bU ← f.block? bUid
   let blkN ← body.blocks[body.entry]?
   let rec ranges : List Statement → Nat → Option Nat
@@ -307,7 +308,108 @@ def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : F
       | none => some st.id
   match segsOf r bUid bU.body blkN.statements.toList 0 with
   | none => ranges blkN.statements.toList 0
-  | some segs => stmts (entryAbs P body r f.params) segs
+  | some segs => stmts (proAbs P body r f ((deadObjs f pro.body).getD [])) segs
+
+/-- `segsOk` with `stmtOkT folds`. -/
+def segsOkT (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs →
+    List (Statement × List HStmt) → Option Abs
+  | a, [] => some a
+  | a, (st, seg) :: rest => (stmtOkT folds P fns b r a st seg).bind (segsOkT folds P fns b r · rest)
+
+/-- The U terminator's kind. -/
+def uTermName : HTerm → String
+  | .base t => ctorName t
+  | t => ctorName t
+
+/-- `mkBlock`'s refusal, in its order, with `stmtOkT folds`. -/
+def mkBlockWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (n : BlockId)
+    (base : Abs) : Except String BlockSh := do
+  let some [u] := r.blocks.lookup n | throw "blocks: an N block on several U blocks"
+  let some bU := f.block? u | throw "blocks: no U block"
+  let some blkN := body.blocks[n]? | throw "blocks: no N block"
+  if !bU.phis.isEmpty then throw "block phis"
+  if !blkN.params.isEmpty then throw "block parameters"
+  if !(r.terms.lookup n).all List.isEmpty then throw "terminator instructions"
+  let sts := carried blkN bU.term
+  let some segs := segsOf r u bU.body sts 0 | throw ((segsWhy r u bU.body sts 0).getD "ranges")
+  let some exit := segsOkT folds P fns body r base segs | throw ((segsOkWhy folds P fns body r base segs).getD "statement")
+  pure ⟨n, u, blkN, bU, base, segs, exit⟩
+
+/-- `blocksOf`'s refusal, with `stmtOkT folds`: the first block `mkBlock` refuses. -/
+def blocksWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
+    Except String (List BlockSh) :=
+  (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2.foldlM
+    (fun blks n => (mkBlockWhy folds P f fns body r n (baseOf blks n (if n = body.entry then some a0 else none))).map
+      (blks ++ [·])) []
+
+/-- `Abs.le`'s refusal. -/
+def leWhy (r : FnRec) (a a' : Abs) : String :=
+  if !a.dN.all (fun p => a'.cls p.1 == a.cls p.1) then "a value the source does not define so"
+  else if !(a.dN.all fun p => match r.val p.1 with
+    | some (.var k) => a.dU.contains k
+    | _ => true) then "not closed"
+  else if !(rootVars r a.slots).all a.dU.contains then "roots not closed"
+  else "slot states differ"
+
+/-- `edgeOk`'s refusal. -/
+def edgeWhy (r : FnRec) (blks : List BlockSh) (bs : BlockSh) (t : Successor) (d : Nat) : String :=
+  match blks.find? (·.n == t.block) with
+  | some bt =>
+    if bt.u != d then "edge: another U block"
+    else if !t.args.isEmpty then "edge: arguments"
+    else s!"edge: base ({leWhy r (headAbs bt) bs.exit})"
+  | none => "edge: target not read"
+
+/-- `haltOk`'s refusal. -/
+def haltWhy (P : Program) (r : FnRec) (bs : BlockSh) : String :=
+  match bs.blkN.terminator, bs.bU.term, lastCall? bs.blkN with
+  | .unreachable, .revertWord (.imm _ sel) o, some (g, args) =>
+    if sel != panicSel then "halt: revertWord, another selector"
+    else if !builtinIs P g .PanicCode (fun ps => match ps.toList with
+        | [pty] => (wordTy? P pty).isSome
+        | _ => false) then "halt: revertWord, no PanicCode call"
+    else match args.toList with
+      | [code] =>
+        if (match bs.exit.cls code.value with
+            | some (.word 256 _) => false
+            | _ => true) then "halt: PanicCode, code class"
+        else if !valIs r code.value (some o) then "halt: PanicCode, U code"
+        else "halt: PanicCode"
+      | _ => "halt: PanicCode, arguments"
+  | .unreachable, .base (.evmRevert (.imm _ _) (.imm _ 0)), some (g, args) =>
+    if !args.isEmpty then "halt: RevertEmpty, arguments" else "halt: evm_revert, no RevertEmpty call"
+  | .fail (.assert none), .revertWord .., _ => "halt: fail, U not Panic(1)"
+  | t, u, _ => s!"terminator: {termName t} against {uTermName u}"
+
+/-- `stopOk`'s refusal, then `haltOk`'s. -/
+def stopWhy (P : Program) (r : FnRec) (bs : BlockSh) : String :=
+  match bs.blkN.terminator, bs.bU.term, lastCall? bs.blkN with
+  | .unreachable, .returnWord o, some (g, args) =>
+    if !builtinIs P g .ReturnWord (fun ps => match ps.toList with
+        | [pty] => (wordTy? P pty).isSome
+        | _ => false) then "stop: returnWord, no ReturnWord call"
+    else match args.toList with
+      | [x] =>
+        if (match bs.exit.cls x.value with
+            | some (.word 256 _) => false
+            | _ => true) then "stop: ReturnWord, value class"
+        else if !valIs r x.value (some o) then "stop: ReturnWord, U value"
+        else "stop: ReturnWord"
+      | _ => "stop: ReturnWord, arguments"
+  | _, _, _ => haltWhy P r bs
+
+/-- `blkTermOk`'s refusal. -/
+def termWhy (P : Program) (U : HModule) (r : FnRec) (blks : List BlockSh) (bs : BlockSh) : String :=
+  match bs.blkN.terminator, bs.bU.term with
+  | .return _, .base (.ret _) => "terminator: return"
+  | .goto t, .base (.jump d) => edgeWhy r blks bs t d
+  | .branch c t e, .base (.br o nz z) =>
+    if !condOk r bs.exit c.value o then "terminator: branch condition"
+    else match o with
+      | .imm _ x => if x != 0 then edgeWhy r blks bs t nz else edgeWhy r blks bs e z
+      | .var _ => if !edgeOk r blks bs t nz then edgeWhy r blks bs t nz else edgeWhy r blks bs e z
+  | .unreachable, .base .unreachable => "terminator: unreachable, U call may return"
+  | _, _ => stopWhy P r bs
 
 /-- `shapeOf`'s first refusal, `none` when it accepts; with `stmtOkT folds`. -/
 def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String := do
@@ -316,25 +418,23 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   let some func := P.funcs[fid]? | return "no function"
   let some body := func.body? | return "intrinsic"
   let some pro := f.blocks.head? | return "no block"
-  let some bUid := jump? pro.term | return "prologue: no jump"
-  let some bU := f.block? bUid | return "prologue: jumps nowhere"
-  let some blkN := body.blocks[body.entry]? | return "no entry block"
-  let some segs := segsOf r bUid bU.body blkN.statements.toList 0 |
-    return (segsWhy r bUid bU.body blkN.statements.toList 0).getD "ranges"
-  let a0 := entryAbs P body r f.params
-  if !folds && (segsOkWhy folds P fns body r a0 segs).isSome then
-    return (segsOkWhy folds P fns body r a0 segs).getD "statement"
-  let some d := segsOk P fns body r a0 segs |
-    return (segsOkWhy folds P fns body r a0 segs).getD "statement"
+  let some u0 := jump? pro.term | return "prologue: no jump"
   if entryOk P body r f.params = false then return "entry"
   if pro.phis ≠ [] then return "prologue: phis"
-  if pro.body.isEmpty = false then return "prologue: instructions"
+  let some zs := deadObjs f pro.body | return "prologue: instructions"
   if r.prologue ≠ [] then return "prologue: slot objects"
   if r.helpers ≠ [] then return "helper blocks"
   if r.phis ≠ [] then return "phis"
-  if r.blocks ≠ [(body.entry, [bUid])] then return "blocks: more than one"
-  if bU.phis ≠ [] then return "block phis"
-  if termOk r d.dN blkN.terminator bU.term = false then return s!"terminator: {termName blkN.terminator}"
+  if r.edges ≠ [] then return "edge blocks"
+  if r.sides ≠ [] then return "side blocks"
+  let a0 := proAbs P body r f zs
+  let blks ← match blocksWhy folds P f fns body r a0 with
+    | .ok blks => pure blks
+    | .error e => return e
+  let some b0 := blks.find? (·.n == body.entry) | return "no entry block"
+  if b0.u ≠ u0 then return "prologue: jumps to another block"
+  if Abs.le r (headAbs b0) a0 = false then return s!"entry: base ({leWhy r (headAbs b0) a0})"
+  if let some bs := blks.find? (!blkTermOk P U r blks ·) then return termWhy P U r blks bs
   none
 
 /-- `shapeOf`'s first refusal, `none` when it accepts. -/

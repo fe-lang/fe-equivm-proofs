@@ -190,29 +190,37 @@ structure Inv (c : H.Ctx) (f : HFunc) (m : LegMap) (w : InjW) (b k : Nat) (e' e 
 
 /-! ## Facts about the function -/
 
+theorem uniqueDefs_ofW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true) : UniqueDefs f.skel :=
+  UniqueDefs.of_ssa (hPreWith_ssa hP)
+
 theorem uniqueDefs_of {f : HFunc} (hP : hPre f = true) : UniqueDefs f.skel :=
-  UniqueDefs.of_ssa (hPre_ssa hP)
+  uniqueDefs_ofW hP
 
 theorem stmtAt_of_hblock {f : HFunc} {b k : Nat} {blk : HBlock} {s : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {x : Nat}
     (hx : x ∈ s.dsts.map (·.1)) : StmtAt f.skel b k x :=
   ⟨blk.skel, ⟨s.dsts, s.inst.skel⟩, by rw [skel_block?, hb]; rfl, by simp [H.HBlock.skel, hs], hx⟩
 
-theorem root_anc {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
-    ∃ e, f.dom.idom.find? e = none ∧ f.dom.Anc e b := by
+theorem root_ancW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true) {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (T.reach.find? b).isSome = true) :
+    ∃ e, T.idom.find? e = none ∧ T.Anc e b := by
   have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
   have hid : blk.id = b := by simpa using List.find?_some hb
   obtain ⟨e, he⟩ : ∃ e, f.skel.blocks.head? = some e := by
     cases hh : f.skel.blocks with
     | nil => rw [hh] at hmem; simp at hmem
     | cons e es => exact ⟨e, rfl⟩
-  obtain ⟨_, hroot⟩ := Steps.DomTree.valid_entry (hPre_valid hP) he
-  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+  obtain ⟨_, hroot⟩ := Steps.DomTree.valid_entry (hPreWith_valid hP) he
+  have hr' : (T.reach.find? blk.skel.id).isSome = true := by
     simpa [H.HBlock.skel, hid] using hr
   refine ⟨e.id, hroot, ?_⟩
-  have := Steps.DomTree.valid_root (hPre_valid hP) he hmem hr'
+  have := Steps.DomTree.valid_root (hPreWith_valid hP) he hmem hr'
   simpa [H.HBlock.skel, hid] using this
+
+theorem root_anc {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+    ∃ e, f.dom.idom.find? e = none ∧ f.dom.Anc e b :=
+  root_ancW hP hb hr
 
 theorem mapM_evalOp_agree {e e₁ : HEnv} :
     ∀ {os : List Operand}, (∀ o ∈ os, ∀ x ∈ o.ids, e₁[x]? = e[x]?) →
@@ -302,50 +310,60 @@ theorem domAt_trans {f : HFunc} (hP : hPre f = true) {b k ba ka by' ky a y : Nat
   exact (domAt_stmt hU hSy).mpr (Before.trans hroot hre ((domAt_stmt hU hSy).mp hy)
     ((domAt_stmt hU hSa).mp ha))
 
-/-- The operands a statement of the input uses are in scope where it is. -/
-theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {s : HStmt}
+theorem ops_domAtW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true) {b k : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (T.reach.find? b).isSome = true) {s : HStmt}
     (hs : blk.body[k]? = some s) :
-    ∀ o ∈ s.inst.args, ∀ x, o = .var x → DomAt f.skel f.dom b k x := by
+    ∀ o ∈ s.inst.args, ∀ x, o = .var x → DomAt f.skel T b k x := by
   have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
   have hid : blk.id = b := by simpa using List.find?_some hb
-  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+  have hr' : (T.reach.find? blk.skel.id).isSome = true := by
     simpa [H.HBlock.skel, hid] using hr
-  obtain ⟨_, hbody, _⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  obtain ⟨_, hbody, _⟩ := Steps.ssa_block (hPreWith_ssa hP) hmem hr'
   intro o ho x hox
   subst hox
   have hs' : blk.skel.body[k]? = some ⟨s.dsts, s.inst.skel⟩ := by simp [H.HBlock.skel, hs]
   have hu := hbody k _ hs' (.var x) ho
-  have := Steps.useOk_sound (hPre_ids hP) hu
+  have := Steps.useOkE_sound_of_check (hPreWith_ids hP) (Steps.ssa_euler (hPreWith_ssa hP)) hu
   rw [show blk.skel.id = b from hid] at this
   exact this
+
+/-- The operands a statement of the input uses are in scope where it is. -/
+theorem ops_domAt {f : HFunc} (hP : hPre f = true) {b k : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) {s : HStmt}
+    (hs : blk.body[k]? = some s) :
+    ∀ o ∈ s.inst.args, ∀ x, o = .var x → DomAt f.skel f.dom b k x :=
+  ops_domAtW hP hb hr hs
 
 theorem HTerm.ops_eq_args (t : HTerm) : t.ops = t.args := by
   cases t <;> simp [HTerm.ops, HTerm.args, HTerm.skel, Term.args]
 
-/-- The operands the terminator of a reachable block reads are in scope at its end. -/
-theorem term_ops_domAt {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
-    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
-    ∀ o ∈ blk.term.ops, ∀ x, o = .var x → DomAt f.skel f.dom b blk.body.length x := by
+theorem term_ops_domAtW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true) {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (T.reach.find? b).isSome = true) :
+    ∀ o ∈ blk.term.ops, ∀ x, o = .var x → DomAt f.skel T b blk.body.length x := by
   have hmem : blk.skel ∈ f.skel.blocks := List.mem_map_of_mem (List.mem_of_find?_eq_some hb)
   have hid : blk.id = b := by simpa using List.find?_some hb
-  have hr' : (f.dom.reach.find? blk.skel.id).isSome = true := by
+  have hr' : (T.reach.find? blk.skel.id).isSome = true := by
     simpa [H.HBlock.skel, hid] using hr
-  obtain ⟨_, _, hterm⟩ := Steps.ssa_block (hPre_ssa hP) hmem hr'
+  obtain ⟨_, _, hterm⟩ := Steps.ssa_block (hPreWith_ssa hP) hmem hr'
   intro o ho x hox
   subst hox
   rw [HTerm.ops_eq_args] at ho
   have hu := hterm (.var x) ho
-  have := Steps.useOk_sound (hPre_ids hP) hu
+  have := Steps.useOkE_sound_of_check (hPreWith_ids hP) (Steps.ssa_euler (hPreWith_ssa hP)) hu
   rw [show blk.skel.id = b from hid] at this
   have hl : blk.skel.body.length = blk.body.length := by simp [H.HBlock.skel]
   rw [hl] at this
   exact this
 
-/-- What a block defines, at an ancestor-or-self, is in scope at the end of the block. -/
-theorem domAt_end {f : HFunc} {pb : Nat} {pblk : HBlock} (hpb : f.block? pb = some pblk)
-    {x d : Nat} (hanc : f.dom.Anc d pb) (hdef : Fe.Sonatina.Steps.DefinedIn f.skel d x) :
-    DomAt f.skel f.dom pb pblk.body.length x := by
+/-- The operands the terminator of a reachable block reads are in scope at its end. -/
+theorem term_ops_domAt {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true) :
+    ∀ o ∈ blk.term.ops, ∀ x, o = .var x → DomAt f.skel f.dom b blk.body.length x :=
+  term_ops_domAtW hP hb hr
+
+theorem domAt_endW {f : HFunc} {T : Steps.DomTree} {pb : Nat} {pblk : HBlock} (hpb : f.block? pb = some pblk)
+    {x d : Nat} (hanc : T.Anc d pb) (hdef : Fe.Sonatina.Steps.DefinedIn f.skel d x) :
+    DomAt f.skel T pb pblk.body.length x := by
   by_cases hd : d = pb
   · subst hd
     obtain ⟨blk', hblk', hx⟩ := hdef
@@ -359,6 +377,12 @@ theorem domAt_end {f : HFunc} {pb : Nat} {pblk : HBlock} (hpb : f.block? pb = so
       have hl : pblk.skel.body.length = pblk.body.length := by simp [H.HBlock.skel]
       exact Or.inr ⟨j, hl ▸ (List.getElem?_eq_some_iff.mp hj).1, s, hj, hxs⟩
   · exact Or.inr (Or.inr ⟨d, hd, hanc, hdef⟩)
+
+/-- What a block defines, at an ancestor-or-self, is in scope at the end of the block. -/
+theorem domAt_end {f : HFunc} {pb : Nat} {pblk : HBlock} (hpb : f.block? pb = some pblk)
+    {x d : Nat} (hanc : f.dom.Anc d pb) (hdef : Fe.Sonatina.Steps.DefinedIn f.skel d x) :
+    DomAt f.skel f.dom pb pblk.body.length x :=
+  domAt_endW hpb hanc hdef
 
 theorem HInst.ops_eq_args (i : HInst) : i.ops = i.args := by
   cases i <;> simp [HInst.ops, HInst.args, HInst.skel, Inst.args]
@@ -421,7 +445,7 @@ theorem phi_ops_domAt {f : HFunc} (hP : hPre f = true) {pb b : Nat} {pblk blk : 
   have hov := Operand.eq_var_of_mem_ids hx
   have hu := hphis φ hφ q hq (by rw [hq2]; exact hpr)
   rw [hov] at hu
-  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, hanc, hdef⟩
+  rcases Steps.phiUseOkE_sound_of_check (hPre_ids hP) (Steps.ssa_euler (hPre_ssa hP)) hu with hv | ⟨d, hanc, hdef⟩
   · exact Or.inl hv
   · rw [hq2] at hanc
     exact domAt_end hpb hanc hdef

@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.MemLegSound
+import Fe.Sonatina.Stage3.Steps.MemLegTunnelCheck
 import Fe.Sonatina.Stage3.Steps.Tunnel
 
 /-!
@@ -22,30 +23,6 @@ namespace Fe.Sonatina.Stage3.Place.MemLegTunnel
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place.MemLeg
 
-/-- The intermediate function (untrusted): `f`'s blocks, in order, each with `f`'s value phis and
-    terminator renamed by the map `infer` reads off the pair, and the statements of the output's
-    block of that id, or none. -/
-def mid (structs : List (String × List Ty)) (f f' : HFunc) : Option HFunc :=
-  let g₀ : HFunc := { f' with blocks := f.blocks.map fun b =>
-    { b with phis := b.phis.filter (fun φ => Ty.value φ.ty),
-             body := ((f'.blocks.find? (·.id == b.id)).map (·.body)).getD [] } }
-  (infer structs f g₀ true).map fun m =>
-    { g₀ with blocks := g₀.blocks.map fun b =>
-      { b with phis := b.phis.map (mapPhi (renOp m.rn)), term := b.term.mapOps (renOp m.rn) } }
-
-/-- A pair is accepted by the legalization of the pair, or of the pair through the intermediate
-    function. -/
-def checkPair (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
-  checkFunc structs f f' ||
-    match mid structs f f' with
-    | some g => checkFunc structs f g && checkTunnelH g f'
-    | none => false
-
-/-- The function the pair is checked through: the output's if it is accepted as it is (or is the
-    input), else the intermediate one. -/
-def gOf (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
-  if (decide (f' = f) || checkFunc structs f f') = true then f' else (mid structs f f').getD f'
-
 theorem mid_name {structs : List (String × List Ty)} {f f' g : HFunc}
     (h : mid structs f f' = some g) : g.name = f'.name := by
   unfold mid at h
@@ -60,24 +37,6 @@ theorem gOf_name (structs : List (String × List Ty)) (f f' : HFunc) :
   · cases hm : mid structs f f' with
     | none => rfl
     | some g => exact mid_name hm
-
-/-- The check of a section's changed functions: each is the section's, or accepted as such, or
-    through its intermediate function. -/
-def secCheckT (S' : HSection) (pre : List HFunc) : Bool :=
-  decide (pre.map (·.name)).Nodup &&
-    pre.all fun f => match S'.module.func? f.name with
-      | none => false
-      | some f' => decide (f' = f) || checkPair S'.module.structs f f'
-
-/-- Each function of `pre` is the function of its name in `S'`, accepted as the legalization of it,
-    or accepted through the removal of empty blocks. -/
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
-  MemLeg.secCheckUpdate S' pre || secCheckT S' pre
-
-/-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked by
-    `secCheckUpdate`. -/
-def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
-  secCheckUpdate h'.init init && secCheckUpdate h'.runtime runtime
 
 theorem find?_name_nodup : ∀ {l : List HFunc}, (l.map (·.name)).Nodup → ∀ {x : HFunc}, x ∈ l →
     l.find? (·.name == x.name) = some x
@@ -140,15 +99,18 @@ theorem gOf_cases {structs : List (String × List Ty)} {f f' : HFunc}
 
 theorem secCheckT_sound {S' : HSection} {pre : List HFunc} (h : secCheckT S' pre = true) :
     H.SecRefines (S'.update pre) S' := by
-  simp only [secCheckT, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  simp only [secCheckT, S13.lookupName_nameMap, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨hnd, hall⟩ := h
   have hinfo : ∀ f ∈ pre, ∃ f', S'.module.func? f.name = some f' ∧
       (f' = f ∨ checkPair S'.module.structs f f' = true) := by
     intro f hfm
     have := hall f hfm
     cases hfn : S'.module.func? f.name with
-    | none => rw [hfn] at this; simp at this
+    | none =>
+      simp only [HModule.func?] at hfn
+      rw [hfn] at this; simp at this
     | some f' =>
+      simp only [HModule.func?] at hfn
       rw [hfn] at this
       simp only [Bool.or_eq_true, decide_eq_true_eq] at this
       exact ⟨f', rfl, this⟩
@@ -215,8 +177,8 @@ theorem secCheckT_sound {S' : HSection} {pre : List HFunc} (h : secCheckT S' pre
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' := by
   rcases Bool.or_eq_true_iff.1 h with h | h
-  · exact MemLeg.secCheckUpdate_sound h
   · exact secCheckT_sound h
+  · exact MemLeg.secCheckUpdate_sound h
 
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined
     by `h'`, when `checkUpdate` accepts them. -/

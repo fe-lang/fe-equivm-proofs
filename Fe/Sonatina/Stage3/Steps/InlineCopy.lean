@@ -21,14 +21,14 @@ open OptFacts (IdRun InlineSite InlineShape)
 
 /-! ## Facts of `hPre` -/
 
-/-- A function `hPre` accepts declares each value once. -/
-theorem hPre_decls_nodup {f : HFunc} (h : hPre f = true) : (f.decls.map (·.1)).Nodup := by
+/-- A function `hPreWith` accepts declares each value once. -/
+theorem hPre_decls_nodup {f : HFunc} {T : Steps.DomTree} (h : hPreWith f.skel T = true) : (f.decls.map (·.1)).Nodup := by
   unfold HFunc.decls
   rw [declTypes_keys]
-  exact Steps.UniqueDefs.of_ssa (hPre_ssa h)
+  exact Steps.UniqueDefs.of_ssa (hPreWith_ssa h)
 
 /-- Its parameters are distinct. -/
-theorem hPre_params_nodup {f : HFunc} (h : hPre f = true) : (f.params.map (·.1)).Nodup := by
+theorem hPre_params_nodup {f : HFunc} {T : Steps.DomTree} (h : hPreWith f.skel T = true) : (f.params.map (·.1)).Nodup := by
   have hn := hPre_decls_nodup h
   unfold HFunc.decls H.Parse.declTypes at hn
   rw [List.map_append] at hn
@@ -264,23 +264,23 @@ variable {cx : H.Ctx} {I : Ethereum.ExecutionEnv}
 
 /-- How a copied run of statements ends against the callee's: the callee's excuse, the same halt, or both go on with the
     relation kept, the output's values below `nv` kept, and the callee's invariant at the end. -/
-def CopyRes (ps : List (Nat × Ty)) (args : List Operand) (vals : List IdRun) (nv : Nat) (g : HFunc) (B n : Nat)
-    (e' : H.HEnv) (o' o : (HLang cx I).BO) : Prop :=
+def CopyRes (ps : List (Nat × Ty)) (args : List Operand) (vals : List IdRun) (nv : Nat) (g : HFunc)
+    (Tg : Steps.DomTree) (B n : Nat) (e' : H.HEnv) (o' o : (HLang cx I).BO) : Prop :=
   (∃ x, o = .halt x ∧ (HLang cx I).Excuse x) ∨ (∃ x, o' = .halt x ∧ o = .halt x) ∨
     ∃ e₂' eg₂ st₂, o' = .cont e₂' st₂ ∧ o = .cont eg₂ st₂ ∧ CopyEnv ps args vals eg₂ e₂' ∧ Keep nv e' e₂' ∧
-      PointInv g cx.structs B n eg₂
+      PointInvW g Tg cx.structs B n eg₂
 
 /-- The copied statements of a block of the callee run as the callee's, from the point before statement `k`. -/
-theorem copyBody {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eq (HLang cx I)) C' C) {g : HFunc}
-    (hpg : hPre g = true) (hl : g.params.length = args.length) (hfresh : runsFresh nv vals = true)
+theorem copyBody {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eq (HLang cx I)) C' C) {g : HFunc} {Tg : Steps.DomTree}
+    (hpg : hPreWith g.skel Tg = true) (hl : g.params.length = args.length) (hfresh : runsFresh nv vals = true)
     (hargs : ∀ a ∈ args, ∀ x ∈ a.ids, x < nv) {B : Nat} {blk : HBlock} (hb : g.block? B = some blk)
-    (hr : (g.dom.reach.find? B).isSome = true)
+    (hr : (Tg.reach.find? B).isSome = true)
     (hok : ∀ s ∈ blk.body, (∀ d ∈ s.dsts, defOk g.params vals d.1 = true) ∧
       ∀ o ∈ s.inst.ops, known g.params vals o = true) :
     ∀ (l : List HStmt) (k : Nat), blk.body.drop k = l → ∀ {eg e' : (HLang cx I).Env} {st : (HLang cx I).St}
-      {o' : (HLang cx I).BO}, PointInv g cx.structs B k eg → CopyEnv g.params args vals eg e' →
+      {o' : (HLang cx I).BO}, PointInvW g Tg cx.structs B k eg → CopyEnv g.params args vals eg e' →
       ExecBodyO (HLang cx I) C' e' (l.map (copyStmt (sigma g.params args vals) (nu vals))) st o' →
-      ∃ o, ExecBodyO (HLang cx I) C eg l st o ∧ CopyRes g.params args vals nv g B (k + l.length) e' o' o
+      ∃ o, ExecBodyO (HLang cx I) C eg l st o ∧ CopyRes g.params args vals nv g Tg B (k + l.length) e' o' o
   | [], k, _, eg, e', st, o', hpi, hc, h => by
     generalize hl' : ([] : List HStmt).map (copyStmt (sigma g.params args vals) (nu vals)) = l' at h
     cases h with
@@ -293,7 +293,7 @@ theorem copyBody {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eq (HLang cx I)
     have hd' : blk.body.drop (k + 1) = rest := by rw [← List.drop_drop, hd]; rfl
     have hsm : s ∈ blk.body := List.mem_of_getElem? hs
     obtain ⟨hdsts, hops⟩ := hok s hsm
-    have huse := stmt_uses hpg hb hr hs hpi
+    have huse := stmt_usesW hpg hb hr hs hpi
     have hag : ∀ o ∈ s.inst.ops, H.evalOp e' (sigma g.params args vals o) = H.evalOp eg o := by
       intro o ho
       obtain ⟨v, hv, -⟩ := huse o (by rw [← MemLeg.HInst.ops_eq_args]; exact ho)
@@ -316,7 +316,7 @@ theorem copyBody {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eq (HLang cx I)
       have hlen := bindVals_length hbv
       obtain ⟨rfl, -⟩ := bindVals_any hbv e'
       have hbg := bindVals_types hbv hty eg
-      have hpi' := point_succ hpg hb hs hpi hbg
+      have hpi' := point_succW hpg hb hs hpi hbg
       have hc' := CopyEnv.bind hl hfresh hargs hc hdsts (by simpa [hSyn, copyStmt] using hlen)
       obtain ⟨o, ho, hres⟩ := copyBody hC hpg hl hfresh hargs hb hr hok rest (k + 1) hd' hpi' hc' hr'
       refine ⟨o, .step hst' hbg ho, ?_⟩
@@ -343,7 +343,7 @@ theorem copyBody {C' C : CallRel (HLang cx I)} (hC : CallLe (Rel.eq (HLang cx I)
       · have hlen := bindVals_length hbv
         obtain ⟨rfl, -⟩ := bindVals_any hbv e'
         have hbg := bindVals_types hbv hty eg
-        have hpi' := point_succ hpg hb hs hpi hbg
+        have hpi' := point_succW hpg hb hs hpi hbg
         have hc' := CopyEnv.bind hl hfresh hargs hc hdsts (by simpa [hSyn, copyStmt] using hlen)
         obtain ⟨o, ho, hres⟩ := copyBody hC hpg hl hfresh hargs hb hr hok rest (k + 1) hd' hpi' hc' hr'
         refine ⟨o, .call hcall' ha' hoc hbg ho, ?_⟩
@@ -389,18 +389,18 @@ theorem inc_copyPhi {nb : Nat} {blks : List IdRun} (hbf : runsFresh nb blks = tr
 
 /-- Entering a copied block, from the copy of the callee's previous block (or from the call's block into the copy of the
     entry), as the callee enters the block. -/
-theorem copyEnter {g : HFunc} (hpg : hPre g = true) (hl : g.params.length = args.length)
+theorem copyEnter {g : HFunc} {Tg : Steps.DomTree} (hpg : hPreWith g.skel Tg = true) (hl : g.params.length = args.length)
     (hfresh : runsFresh nv vals = true) (hargs : ∀ a ∈ args, ∀ x ∈ a.ids, x < nv) {nb : Nat} {blks : List IdRun}
     (hbf : runsFresh nb blks = true) {B : Nat} {blk : HBlock} (hb : g.block? B = some blk)
     (hok : ∀ φ ∈ blk.phis, defOk g.params vals φ.dst = true ∧
       ∀ q ∈ φ.incoming, known g.params vals q.1 = true ∧ (runMap blks q.2).isSome = true)
-    {q prev' : Option Nat} {eg e' e₁' : H.HEnv} (hinv : BlockInv g cx.structs eg q B)
+    {q prev' : Option Nat} {eg e' e₁' : H.HEnv} (hinv : BlockInvW g Tg cx.structs eg q B)
     (hq : (q = none ∧ blk.phis = []) ∨ ∃ q₀, q = some q₀ ∧ (runMap blks q₀).isSome = true ∧ prev' = some (nu blks q₀))
     (hc : CopyEnv g.params args vals eg e') {c id : Nat}
     (h : (HLang cx I).enter e' prev'
       (copyBlock (sigma g.params args vals) (nu vals) (nu blks) c id blk) = some e₁') :
     ∃ eg₁, (HLang cx I).enter eg q blk = some eg₁ ∧ CopyEnv g.params args vals eg₁ e₁' ∧ Keep nv e' e₁' ∧
-      PointInv g cx.structs B 0 eg₁ := by
+      PointInvW g Tg cx.structs B 0 eg₁ := by
   rcases hq with ⟨rfl, hph⟩ | ⟨q₀, rfl, hq₀, rfl⟩
   · have he' : (HLang cx I).enter e' prev' (copyBlock (sigma g.params args vals) (nu vals) (nu blks) c id blk) =
         some e' := by
@@ -408,13 +408,13 @@ theorem copyEnter {g : HFunc} (hpg : hPre g = true) (hl : g.params.length = args
     rw [he'] at h
     cases h
     have heg : (HLang cx I).enter eg none blk = some eg := by simp [Lang.enter, hSyn, hph, bindVals_nil]
-    exact ⟨eg, heg, hc, Keep.refl _ _, point_zero hpg hinv hb heg⟩
+    exact ⟨eg, heg, hc, Keep.refl _ _, point_zeroW hpg hinv hb heg⟩
   · unfold Lang.enter at h
     simp only [hSyn, copyBlock] at h
     obtain ⟨vs, hvs, hbind⟩ := Option.bind_eq_some_iff.mp h
     have hvs' : blk.phis.mapM (fun φ => some q₀ >>= Steps.inc φ >>= H.evalOp eg) = some vs := by
       refine mapM_map_imp _ _ _ blk.phis (fun φ hφ v hv => ?_) hvs
-      obtain ⟨o, ho, w, hw, -⟩ := phi_operand hpg hinv hb φ hφ
+      obtain ⟨o, ho, w, hw, -⟩ := phi_operandW hpg hinv hb φ hφ
       simp only [Option.bind_eq_bind, Option.bind_some] at hv ⊢
       rw [inc_copyPhi hbf (fun q hq => ((hok φ hφ).2 q hq).2) hq₀, ho] at hv
       simp only [Option.map_some, Option.bind_some] at hv
@@ -440,7 +440,7 @@ theorem copyEnter {g : HFunc} (hpg : hPre g = true) (hl : g.params.length = args
       obtain ⟨φ, hφ, rfl⟩ := List.mem_map.mp hd
       exact (hok φ hφ).1
     refine ⟨_, heg, CopyEnv.bind hl hfresh hargs hc hdo (by simpa using hlen), Keep.bind (fun d hd => ?_) _,
-      point_zero hpg hinv hb heg⟩
+      point_zeroW hpg hinv hb heg⟩
     obtain ⟨d₀, hd₀, rfl⟩ := List.mem_map.mp hd
     exact nu_lo hfresh (defOk_mapped (hdo d₀ hd₀))
 
@@ -464,8 +464,9 @@ theorem hTRes_relabel {st : H.State} {x : H.TRes} {β : Nat → Nat} {r' : TRes 
 
 /-- The copied terminator against the callee's: a `return` becomes a jump to `c` (the callee returns the copies' values),
     any other goes where the callee's goes, renamed, or ends as it does. -/
-theorem copyTermStep {g : HFunc} (hpg : hPre g = true) {B : Nat} {blk : HBlock} (hb : g.block? B = some blk)
-    (hr : (g.dom.reach.find? B).isSome = true) {eg e' : H.HEnv} (hpi : PointInv g cx.structs B blk.body.length eg)
+theorem copyTermStep {g : HFunc} {Tg : Steps.DomTree} (hpg : hPreWith g.skel Tg = true) {B : Nat} {blk : HBlock}
+    (hb : g.block? B = some blk) (hr : (Tg.reach.find? B).isSome = true) {eg e' : H.HEnv}
+    (hpi : PointInvW g Tg cx.structs B blk.body.length eg)
     (hok : ∀ o ∈ blk.term.ops, known g.params vals o = true) (hc : CopyEnv g.params args vals eg e')
     {blks : List IdRun} {c : Nat} {st : H.State} {r' : TRes H.Val H.State H.Outcome}
     (h : hTRes st (H.stepTerm I e' st (copyTerm (sigma g.params args vals) (nu blks) c blk.term)) = some r') :
@@ -473,7 +474,7 @@ theorem copyTermStep {g : HFunc} (hpg : hPre g = true) {B : Nat} {blk : HBlock} 
       os.mapM (fun o => H.evalOp e' (sigma g.params args vals o)) = some vs) ∨
     (∃ r, (∀ os, blk.term ≠ .base (.ret os)) ∧ hTRes st (H.stepTerm I eg st blk.term) = some r ∧
       r' = relabelR (nu blks) r) := by
-  have huse := term_uses hpg hb hr hpi
+  have huse := term_usesW hpg hb hr hpi
   have hag : ∀ o ∈ blk.term.ops, H.evalOp e' (sigma g.params args vals o) = H.evalOp eg o := by
     intro o ho
     obtain ⟨v, hv, -⟩ := huse o (by rw [← MemLeg.HTerm.ops_eq_args]; exact ho)

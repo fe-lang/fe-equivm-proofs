@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarly
+import Fe.Sonatina.Stage3.Steps.S13ExamplesHeadFeConstantCheck
+import Fe.Sonatina.Stage3.Steps.S13ExamplesHeadFeERC20Check
 import Fe.Sonatina.Stage3.Steps.Slice3d
 
 /-!
@@ -21,13 +23,6 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 set_option maxRecDepth 1000000
 
 /-! ## FeConstant -/
-
-/-- The three early passes before `evm_legalize_adce` of FeConstant, accepted by the kernel: `expand_abi`
-(`ExpandAbi.checkUpdate`), `prune_funcs` (`Prune.checkUpdate`) and `evm_legalize` (`EvmLeg.check` of the object
-before it and the object after it, and the frame's `globalsOk`). -/
-theorem FeConstant.head_check :
-    Early.Head.check FeConstant.head (FeConstant.early.before (FeConstant.mem.before (FeConstant.pre.before FeConstant.before))) = true := by
-  decide +kernel
 
 /-- FeConstant's bytes refine the IR just before `expand_abi`, on every call and deployment. -/
 theorem FeConstant.refines_code_head :
@@ -70,13 +65,6 @@ theorem FeConstant.globalsRead_head :
     FeConstant.head_check
 
 /-! ## FeERC20 -/
-
-/-- The three early passes before `evm_legalize_adce` of FeERC20, accepted by the kernel: `expand_abi`
-(`ExpandAbi.checkUpdate`), `prune_funcs` (`Prune.checkUpdate`) and `evm_legalize` (`EvmLeg.check` of the object
-before it and the object after it, and the frame's `globalsOk`). -/
-theorem FeERC20.head_check :
-    Early.Head.check FeERC20.head (FeERC20.early.before (FeERC20.mem.before (FeERC20.pre.before FeERC20.before))) = true := by
-  decide +kernel
 
 /-- FeERC20's bytes refine the IR just before `expand_abi`, on every call and deployment. -/
 theorem FeERC20.refines_code_head :

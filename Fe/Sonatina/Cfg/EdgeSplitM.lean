@@ -14,11 +14,4 @@ is `edgeSplit_stepSp` (`Steps/SpillEdgeSplit.lean`).
 
 namespace Fe.Sonatina.Cfg
 
-open Fe.Sonatina Fe.Sonatina.Steps
-
-/-- The machine IR's check of the input alone: its dominator tree valid, and strict SSA on it. -/
-def mPre (f : Func) : Bool :=
-  let T := domTree f
-  T.valid f && ssa f T
-
 end Fe.Sonatina.Cfg

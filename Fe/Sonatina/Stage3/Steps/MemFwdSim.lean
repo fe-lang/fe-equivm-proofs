@@ -243,12 +243,15 @@ theorem fwdWf_of {f' : HFunc} (hP : hPre f = true) (hL : LocatedDef f (fwdList f
   refine ⟨hL, fun v o hl => ?_⟩
   have hmL := Steps.mem_of_lookup hl
   simp only [fwdList] at hmL
-  obtain ⟨blk, hbm, hmB⟩ := List.mem_flatMap.mp hmL
-  obtain ⟨⟨v', w⟩, hmS, he⟩ := List.mem_map.mp hmB
-  obtain ⟨k, s, hs, hf⟩ := scanBody_mem blk.body _ hmS
-  simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
-  exact ⟨blk.id, k, blk, s, w, MemLeg.hblock?_of_mem hP hbm, hs, hf, rfl⟩
+  split at hmL
+  · cases hmL
+  · simp only [Steps.NatMap.find?_ofList] at hmL
+    obtain ⟨blk, hbm, hmB⟩ := List.mem_flatMap.mp hmL
+    obtain ⟨⟨v', w⟩, hmS, he⟩ := List.mem_map.mp hmB
+    obtain ⟨k, s, hs, hf⟩ := scanBody_mem blk.body _ hmS
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨blk.id, k, blk, s, w, MemLeg.hblock?_of_mem hP hbm, hs, hf, rfl⟩
 
 /-- The facts the scan has at each point hold. -/
 def bodyClient (hP : hPre f = true) (hW : FwdWf f R L) : BodyClientV f L c I (SimInv.eqSubV c I) where
@@ -257,7 +260,7 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf f R L) : BodyClientV f L c I (Si
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
     exact tr_inv hP hb hr hs (hK blk hb) hst hbv
-  stepCall {b k blk s e e₁ st st' g as vals} hb _ hs _ _ _ hsi _ _ _ := fun blk' hb' => by
+  stepCall {b k blk s e e₁ st st' g as vals} hb _ hs _ _ _ hsi _ _ _ _ := fun blk' hb' => by
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     rw [factsAt_succ hs]
     intro φ hφ
@@ -295,7 +298,7 @@ def client (hP : hPre f = true) (hR : hintOk f R = true) (hW : FwdWf f R L) : Cl
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
     have hbid : blk.id = b := by simpa using List.find?_some hb
     simp only [factsAt, List.take_zero, List.foldl_nil] at hφ
-    have hok := EntryHint.hintOk_ok hR (List.mem_of_find?_eq_some hb) φ hφ
+    have hok := EntryHint.hintOk_ok (hintOk_eq .. ▸ hR) (List.mem_of_find?_eq_some hb) φ hφ
     rw [hbid] at hφ
     have := entry_holds hP he hok (hpb blk hb φ hφ)
     rw [hbid] at this
@@ -305,12 +308,12 @@ def client (hP : hPre f = true) (hR : hintOk f R = true) (hW : FwdWf f R L) : Cl
     have hbid : blk.id = b := by simpa using List.find?_some hb
     have hp : blk ∈ RangeH.predsOf f dblk.id :=
       List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hb, by simpa [hdid] using stepTerm_goto hterm⟩
-    have hex := EntryHint.hintOk_pred hR (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
+    have hex := EntryHint.hintOk_pred (hintOk_eq .. ▸ hR) (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
       (by rw [hdid]; exact hφ)
     rw [exitOf_eq] at hex
     exact (hK blk hb φ hex).2
   init {blk args env st} hhead _ _ := fun dblk _ φ hφ => by
-    rw [EntryHint.hintOk_entry hR hhead] at hφ
+    rw [EntryHint.hintOk_entry (hintOk_eq .. ▸ hR) hhead] at hφ
     cases hφ
 
 /-- The aliases `L` of memory loads merged with an earlier load of the same address are a refinement at `Rel.eqSubV`. -/

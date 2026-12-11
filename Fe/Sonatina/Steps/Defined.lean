@@ -55,36 +55,16 @@ theorem DomTree.Anc.inv {T : DomTree} {d b : Nat} (h : T.Anc d b) :
 
 theorem DomTree.valid_entry {T : DomTree} {f : Func} (hv : T.valid f = true) {e : Block}
     (he : f.blocks.head? = some e) :
-    (T.reach.find? e.id).isSome = true ∧ T.idom.find? e.id = none := by
-  simp only [DomTree.valid, he, Bool.and_eq_true, Option.isNone_iff_eq_none] at hv
-  exact ⟨hv.1.1.1.1, hv.1.1.1.2⟩
+    (T.reach.find? e.id).isSome = true ∧ T.idom.find? e.id = none :=
+  DomTree.valid_entry_core hv he
 
 /-- An edge from a reachable block: its target is reachable, and the entry or a block whose
     immediate dominator is an ancestor-or-self of the edge's source. -/
 theorem DomTree.valid_edge {T : DomTree} {f : Func} (hv : T.valid f = true) {p b : Nat}
     (hp : (T.reach.find? p).isSome = true) (hedge : Edge f p b) :
     (T.reach.find? b).isSome = true ∧
-      (T.idom.find? b = none ∨ ∃ d, T.idom.find? b = some d ∧ T.Anc d p) := by
-  rcases hh : f.blocks.head? with _ | e
-  · simp [DomTree.valid, hh] at hv
-  have hroot := (DomTree.valid_entry hv hh).2
-  simp only [DomTree.valid, hh, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
-    Bool.not_eq_true', Option.isNone_iff_eq_none, decide_eq_true_eq] at hv
-  obtain ⟨⟨_, hblocks⟩, _⟩ := hv
-  obtain ⟨blk, hblk, hb⟩ := hedge
-  have hmem := List.mem_of_find?_eq_some hblk
-  have hid : blk.id = p := by simpa using List.find?_some hblk
-  rcases hblocks blk hmem with h | ⟨_, hs⟩
-  · rw [hid, hp] at h; cases h
-  have := hs b (by rw [hid, succMap_find f p hblk]; exact hb)
-  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at this
-  refine ⟨this.1, ?_⟩
-  rcases this.2 with hbe | hd
-  · subst hbe; exact Or.inl hroot
-  · right
-    cases hi : T.idom.find? b with
-    | none => rw [hi] at hd; simp at hd
-    | some d => rw [hi, hid] at hd; exact ⟨d, rfl, DomTree.anc_sound hd⟩
+      (T.idom.find? b = none ∨ ∃ d, T.idom.find? b = some d ∧ T.Anc d p) :=
+  DomTree.valid_edge_core hv hp hedge
 
 /-- An ancestor-or-self of the target of an edge from a reachable block is the target or an
     ancestor-or-self of the source. -/
@@ -312,7 +292,7 @@ theorem uses_defined (hwf : f.wf sig syms = true) (hs : ssa f T = true) {b : Nat
   · next s hks =>
     refine intVal_of_wf hpi.1 (hops s (List.mem_of_getElem? hks) op hop) fun v e => ?_
     subst e
-    have := useOk_sound hn (hbody k s hks _ hop)
+    have := useOkE_sound_of_check hn (ssa_euler hs) (hbody k s hks _ hop)
     rw [hid] at this
     exact hpi.2 v this
   · next hks =>
@@ -321,7 +301,7 @@ theorem uses_defined (hwf : f.wf sig syms = true) (hs : ssa f T = true) {b : Nat
     subst hkl
     refine intVal_of_wf hpi.1 (hterm op hop) fun v e => ?_
     subst e
-    have := useOk_sound hn (hterm' _ hop)
+    have := useOkE_sound_of_check hn (ssa_euler hs) (hterm' _ hop)
     rw [hid] at this
     exact hpi.2 v this
 
@@ -350,7 +330,7 @@ theorem phis_defined (hwf : f.wf sig syms = true) (hs : ssa f T = true) {env : E
   refine intVal_of_wf hw (hops phi hphi op hop) fun v e => ?_
   have hu := hphis phi hphi op hop hpr
   rw [e] at hu
-  rcases phiUseOk_sound (Func.wf_ids hwf) hu with hv | ⟨d, ha, hdef⟩
+  rcases phiUseOkE_sound_of_check (Func.wf_ids hwf) (ssa_euler hs) hu with hv | ⟨d, ha, hdef⟩
   · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hv
     exact hpar q hq
   · exact hdefs d v ha hdef

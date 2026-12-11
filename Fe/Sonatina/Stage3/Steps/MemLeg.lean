@@ -1,6 +1,8 @@
-import Fe.Sonatina.Stage3.Steps.S11a
-import Fe.Sonatina.Stage3.Steps.S13
-import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.Cfg.RenOp
+import Fe.Sonatina.H.Layout
+import Fe.Sonatina.H.Skel
+import Fe.Sonatina.Stage3.Steps.S11aCheck
+import Fe.Sonatina.Stage3.Steps.S13Check
 
 /-!
 # The memory legalization, tier 3 (`s3/memleg2a`, `s3/memleg2b`, `s3/memleg3`)
@@ -56,7 +58,7 @@ an `extract_value`.  The map `LegMap` has three parts: the slots, the slot of ea
 
 namespace Fe.Sonatina.Stage3.Place.MemLeg
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
 /-! ## The map -/
 
@@ -791,6 +793,839 @@ def whyWith (structs : List (String × List Ty)) (f f' : HFunc) (m : LegMap) : O
         some "a replaced id is named in the output"
       else none
 
+/-! ## Fast indexed checker (`whyWithF`) -/
+
+/-- Read-only `NatMap`-backed lookup tables for `whyWithF`. -/
+structure LegEnv where
+  structs : List (String × List Ty)
+  rn : Nat → Nat
+  findD : Nat → Option AggDef
+  findDecl : Nat → Option Ty
+  findSlot : Nat → Option Ty
+  findSlotOf : Nat → Option Nat
+  findRen : Nat → Option Nat
+  findView : Nat → Option Nat
+  findSnap : Nat → Option (List (Nat × Nat))
+  findBlock : Nat → Option HBlock
+
+/-- Build `LegEnv` with `NatMap` lookups for `(structs, decls, D, m, all)`. -/
+def LegEnv.ofData (structs : List (String × List Ty)) (decls : List (Nat × Ty))
+    (D : List (Nat × AggDef)) (m : LegMap) (all : List HBlock) : LegEnv :=
+  let renMap := Steps.NatMap.ofList (m.ren ++ m.views)
+  let dMap := Steps.NatMap.ofList D
+  let declMap := Steps.NatMap.ofList decls
+  let slotMap := Steps.NatMap.ofList m.slots
+  let slotOfMap := Steps.NatMap.ofList m.slotOf
+  let renOnlyMap := Steps.NatMap.ofList m.ren
+  let viewMap := Steps.NatMap.ofList m.views
+  let snapMap := Steps.NatMap.ofList m.snaps
+  let blkMap := Steps.NatMap.ofListBy (·.id) all
+  { structs
+    rn := fun x => (renMap.find? x).getD x
+    findD := fun x => dMap.find? x
+    findDecl := fun x => declMap.find? x
+    findSlot := fun x => slotMap.find? x
+    findSlotOf := fun x => slotOfMap.find? x
+    findRen := fun x => renOnlyMap.find? x
+    findView := fun x => viewMap.find? x
+    findSnap := fun x => snapMap.find? x
+    findBlock := fun x => blkMap.find? x }
+
+/-- Agreement of a `LegEnv` with the list-based tables of `whyWith`. -/
+structure LegEnv.Matches (e : LegEnv) (structs : List (String × List Ty)) (decls : List (Nat × Ty))
+    (D : List (Nat × AggDef)) (m : LegMap) (all : List HBlock) : Prop where
+  structs_eq : e.structs = structs
+  rn_eq : ∀ x, e.rn x = m.rn x
+  findD_eq : ∀ x, e.findD x = D.lookup x
+  findDecl_eq : ∀ x, e.findDecl x = decls.lookup x
+  findSlot_eq : ∀ x, e.findSlot x = m.slots.lookup x
+  findSlotOf_eq : ∀ x, e.findSlotOf x = m.slotOf.lookup x
+  findRen_eq : ∀ x, e.findRen x = m.ren.lookup x
+  findView_eq : ∀ x, e.findView x = m.views.lookup x
+  findSnap_eq : ∀ x, e.findSnap x = m.snaps.lookup x
+  findBlock_eq : ∀ x, e.findBlock x = all.find? (·.id == x)
+
+theorem LegEnv.ofData_matches (structs : List (String × List Ty)) (decls : List (Nat × Ty))
+    (D : List (Nat × AggDef)) (m : LegMap) (all : List HBlock) :
+    (LegEnv.ofData structs decls D m all).Matches structs decls D m all :=
+  { structs_eq := rfl
+    rn_eq := fun x => by
+      simp only [ofData, LegMap.rn, S11a.renId, Steps.NatMap.find?_ofList]
+    findD_eq := fun x => Steps.NatMap.find?_ofList D x
+    findDecl_eq := fun x => Steps.NatMap.find?_ofList decls x
+    findSlot_eq := fun x => Steps.NatMap.find?_ofList m.slots x
+    findSlotOf_eq := fun x => Steps.NatMap.find?_ofList m.slotOf x
+    findRen_eq := fun x => Steps.NatMap.find?_ofList m.ren x
+    findView_eq := fun x => Steps.NatMap.find?_ofList m.views x
+    findSnap_eq := fun x => Steps.NatMap.find?_ofList m.snaps x
+    findBlock_eq := fun x => Steps.NatMap.find?_ofListBy (fun b : HBlock => b.id) all x }
+
+/-- Fast `argOk` using `LegEnv.findDecl`. -/
+def argOkF (e : LegEnv) (τ : Ty) : Operand → Bool
+  | .var x => decide (e.findDecl x = some τ)
+  | .imm b v => (H.Val.int b v).fitsIn e.structs τ
+
+/-- Fast `valueOp` using `LegEnv.findDecl`. -/
+def valueOpF (e : LegEnv) : Operand → Bool
+  | .var x => (e.findDecl x).any Ty.value
+  | .imm _ _ => true
+
+/-- Fast `fieldSrcs` using `LegEnv`. -/
+def fieldSrcsF (e : LegEnv) (rec : Nat → Ty → Except String (List LeafSrc))
+    (arg : AggArg) (G : Ty) : Except String (List LeafSrc) :=
+  match arg with
+  | .zero zT =>
+    if zT = G && !Ty.value zT && Ty.hType e.structs sizeFuel zT then
+      match aggLeaves e.structs sizeFuel zT with
+      | some [] => .ok []
+      | some (l :: ls) =>
+        if sizeOf e.structs sizeFuel zT == some (32 * (ls.length + 1)) &&
+            decide (32 * (ls.length + 1) < 2 ^ 256) then
+          .ok (.zeroHead (ls.length + 1) l.ty :: ls.map fun l' => .zeroTail l'.ty)
+        else .error "a zero.T field is not of the tier"
+      | none => .error "a zero.T field is not of the tier"
+    else .error "a zero.T field is not of the tier"
+  | .op o =>
+    if Ty.value G then
+      if argOkF e G o then .ok [LeafSrc.op o]
+      else .error "agg.make is not of the tier"
+    else match o with
+      | .var y =>
+        if e.findDecl y = some G then rec y G
+        else .error "agg.make is not of the tier"
+      | .imm .. => .error "agg.make is not of the tier"
+
+/-- Fast `projView` using `LegEnv.findD`. -/
+def projViewF (e : LegEnv) : Nat → Nat → Option (Nat × Nat × Nat)
+  | 0, _ => none
+  | fuel + 1, a =>
+    match e.findD a with
+    | some (.load T _) => (aggLayout e.structs T).map fun ls => (a, 0, ls.length)
+    | some (.ext τ src j) =>
+      match projViewF e fuel src, e.findD src with
+      | some (r, fl, _), some d =>
+        match fieldOffset e.structs d.ty j, aggLayout e.structs τ with
+        | some off, some ls => some (r, fl + off, ls.length)
+        | _, _ => none
+      | _, _ => none
+    | _ => none
+
+/-- Fast `readSlot` using `LegEnv`. -/
+def readSlotF (e : LegEnv) (snap : Bool) (x : Nat) : Option Nat :=
+  if snap && (projViewF e sizeFuel x).isSome then none else e.findSlotOf x
+
+/-- Fast `slotSrcs` using `LegEnv`. -/
+def slotSrcsF (e : LegEnv) (x : Nat) (T : Ty) : Except String (List LeafSrc) :=
+  match e.findSlotOf x with
+  | none => .error "an aggregate that is not in a slot"
+  | some sl =>
+    if e.findSlot sl ≠ some T then .error "the slot has another type"
+    else match aggLayout e.structs T with
+      | none => .error "agg.make is not of the tier"
+      | some ls => .ok ((ls.zipIdx).map fun (l, k) => .slot sl T k l)
+
+/-- Fast `aggSrcs` using `LegEnv`. -/
+def aggSrcsF (e : LegEnv) (snap : Bool) : Nat → Nat → Ty → Except String (List LeafSrc)
+  | 0, _, _ => .error "aggregates nested too deeply"
+  | fuel + 1, x, F =>
+    match e.findD x with
+    | none => .error "an aggregate that is not an agg.make or an extract_value"
+    | some (.make T args) =>
+      if T ≠ F then .error "an aggregate field has another type"
+      else if !Ty.hType e.structs sizeFuel T then .error "agg.make is not of the tier"
+      else match T.fieldTys e.structs with
+        | none => .error "agg.make is not of the tier"
+        | some fs =>
+          if args.length ≠ fs.length then .error "agg.make is not of the tier"
+          else
+            ((args.zip fs).mapM fun (p : AggArg × Ty) =>
+              fieldSrcsF e (fun y G => aggSrcsF e snap fuel y G) p.1 p.2).map
+              List.flatten
+    | some (.ext T _ _) =>
+      if T ≠ F then .error "an aggregate field has another type"
+      else match readSlotF e snap x with
+        | some _ => slotSrcsF e x T
+        | none =>
+          match projViewF e sizeFuel x with
+          | some (r, fl, cnt) => snapSrcs (e.findSnap r) fl cnt
+          | none => .error "extract_value of an aggregate that is not in a slot"
+    | some (.load T _) =>
+      if T ≠ F then .error "an aggregate field has another type"
+      else match readSlotF e snap x with
+        | some _ => slotSrcsF e x T
+        | none =>
+          match projViewF e sizeFuel x with
+          | some (r, fl, cnt) => snapSrcs (e.findSnap r) fl cnt
+          | none => .error "agg.make is not of the tier"
+    | some (.phi T) =>
+      if T ≠ F then .error "an aggregate field has another type" else slotSrcsF e x T
+
+/-- Fast `copiesOf` using `LegEnv.findBlock`. -/
+def copiesOfF (e : LegEnv) (b : HBlock) : Except String (List (Nat × Ty × Operand)) :=
+  match b.term with
+  | .base (.jump t) =>
+    match e.findBlock t with
+    | none => .ok []
+    | some tb =>
+      (tb.phis.filter fun φ => !Ty.value φ.ty).mapM fun φ =>
+        match φ.incoming.find? (·.2 == b.id) with
+        | some (o, _) => .ok (φ.dst, φ.ty, o)
+        | none => .error "an aggregate phi takes nothing from a predecessor"
+  | _ => .ok []
+
+/-- Fast `edgeOk` using `LegEnv.findBlock`. -/
+def edgeOkF (e : LegEnv) (b : HBlock) : Bool :=
+  b.term.succs.all fun t => match e.findBlock t with
+    | some tb => (tb.phis.all fun φ => Ty.value φ.ty) || decide (b.term = .base (.jump t))
+    | none => true
+
+/-- Fast `phiOk` using `LegEnv`. -/
+def phiOkF (e : LegEnv) (φ : Phi) (sl : Nat) : Bool :=
+  decide (e.findD φ.dst = some (.phi φ.ty)) && decide (e.findSlot sl = some φ.ty) &&
+    φ.incoming.all fun q => match q.1 with
+      | .var _ => argOkF e φ.ty q.1
+      | .imm .. => false
+
+/-- Fast `phiSlots` using `LegEnv`. -/
+def phiSlotsF (e : LegEnv) : List Phi → Except String (List (Nat × Nat))
+  | [] => .ok []
+  | φ :: φs =>
+    match e.findSlotOf φ.dst, aggLayout e.structs φ.ty with
+    | some sl, some _ =>
+      if phiOkF e φ sl then (phiSlotsF e φs).map fun r => (φ.dst, sl) :: r
+      else .error "an aggregate phi is not of the tier"
+    | _, _ => .error "an aggregate phi has no slot"
+
+/-- Fast `copiesOk` using `LegEnv`. -/
+def copiesOkF (e : LegEnv) :
+    List Nat → List (Nat × Ty × Operand) → List HStmt → Except String Found
+  | _, [], [] => .ok .empty
+  | _, [], _ :: _ => .error "statements differ"
+  | written, (φ, T, o) :: cs, body' =>
+    match o, e.findSlotOf φ, aggLayout e.structs T with
+    | .var x, some sl, some ls =>
+      if e.findSlot sl ≠ some T then .error "the slot has another type"
+      else match aggSrcsF e false sizeFuel x T with
+        | .error err => .error err
+        | .ok srcs =>
+          if !copySrcsOk written sl srcs then
+            .error "a copy of an aggregate phi reads the slot of an earlier one"
+          else match copyWin T (.var sl) e.rn ls srcs body' with
+            | none => .error "the copies of an aggregate phi differ"
+            | some (gs, lds, body'') =>
+              (copiesOkF e (sl :: written) cs body'').map fun r =>
+                Found.cons gs lds [] [] r
+    | _, _, _ => .error "an aggregate phi has no slot"
+
+/-- Fast `bodyOk` using `LegEnv`. -/
+def bodyOkF (e : LegEnv) (cp : List (Nat × Ty × Operand)) :
+    List HStmt → List HStmt → Except String Found
+  | [], body' => copiesOkF e [] cp body'
+  | s :: rest, body' =>
+    match classify s with
+    | .make a T args =>
+      match e.findD a with
+      | some (.make T₀ args₀) =>
+        if T₀ ≠ T ∨ args₀ ≠ args then .error "agg.make is not in the table"
+        else match aggSrcsF e true sizeFuel a T with
+          | .error err => .error err
+          | .ok srcs =>
+            match e.findSlotOf a with
+            | none => bodyOkF e cp rest body'
+            | some sl =>
+              if e.findSlot sl ≠ some T then .error "the slot has another type"
+              else match aggLayout e.structs T with
+                | none => .error "agg.make is not of the tier"
+                | some ls =>
+                  match copyWin T (.var sl) e.rn ls srcs body' with
+                  | none => .error "the stores of an agg.make differ"
+                  | some (gs, lds, body'') =>
+                    (bodyOkF e cp rest body'').map fun r =>
+                      Found.cons gs lds [(a, sl)] [] r
+      | _ => .error "agg.make is not in the table"
+    | .load r T addr =>
+      match e.findD r with
+      | some (.load T₀ addr₀) =>
+        if T₀ ≠ T ∨ addr₀ ≠ addr then .error "mload is not in the table"
+        else if !valueOpF e addr then .error "the mload's address is not a value"
+        else match aggLayout e.structs T, e.findSnap r with
+          | some ls, some pairs =>
+            if !snapsOk ls.length 0 pairs then .error "the loads of an mload are not in leaf order"
+            else match loadWin T (renOp e.rn addr) ls pairs body' with
+              | none => .error "the loads of an mload differ"
+              | some (gs, ids, body'') =>
+                match e.findSlotOf r with
+                | none =>
+                  (bodyOkF e cp rest body'').map fun r' =>
+                    Found.consLoad r pairs gs ids r'
+                | some sl =>
+                  if e.findSlot sl ≠ some T || pairs.map (·.1) ≠ List.range ls.length then
+                    .error "the slot of a loaded aggregate is not filled from all its loads"
+                  else match snapSrcs (some pairs) 0 ls.length with
+                    | .error err => .error err
+                    | .ok srcs =>
+                      match copyWin T (.var sl) e.rn ls srcs body'' with
+                      | none => .error "the slot of a loaded aggregate is not filled"
+                      | some (gs₂, lds₂, body₃) =>
+                        (bodyOkF e cp rest body₃).map fun r' =>
+                          Found.consLoad r pairs gs ids (Found.cons gs₂ lds₂ [(r, sl)] [] r')
+          | _, _ => .error "mload is not of the tier"
+      | _ => .error "mload is not in the table"
+    | .extract v τ a j =>
+      match e.findD a with
+      | none => .error "extract_value of an aggregate that is not in the table"
+      | some d =>
+        match projViewF e sizeFuel a with
+        | some (r, fl, _) =>
+          if (d.ty.fieldTys e.structs).bind (·[j]?) ≠ some τ then .error "an extract_value window differs"
+          else if Ty.value τ then
+            match aggLayout e.structs d.ty, fieldOffset e.structs d.ty j, e.findSnap r, e.findD r with
+            | some ls, some off, some pairs, some (.load rT _) =>
+              match pairs.lookup (fl + off) with
+              | some l =>
+                if ls[off]? = some ⟨[j], τ⟩ ∧
+                    ((aggLayout e.structs rT).bind (·[fl + off]?)).map (·.ty) = some τ ∧
+                    e.findView v = some l then
+                  (bodyOkF e cp rest body').map (Found.consView v l)
+                else .error "an extract_value window differs"
+              | none => .error "a leaf of a loaded aggregate is not loaded"
+            | _, _, _, _ => .error "an extract_value window differs"
+          else
+            match e.findD v with
+            | some (.ext τ₀ a₀ j₀) =>
+              if τ₀ ≠ τ ∨ a₀ ≠ a ∨ j₀ ≠ j then .error "extract_value is not in the table"
+              else match projViewF e sizeFuel v, aggLayout e.structs τ with
+                | some (rt, fl, _), some ls =>
+                  match e.findSlotOf v with
+                  | none => bodyOkF e cp rest body'
+                  | some sl =>
+                    if e.findSlot sl ≠ some τ then .error "the slot has another type"
+                    else match snapSrcs (e.findSnap rt) fl ls.length with
+                      | .error err => .error err
+                      | .ok srcs =>
+                        match copyWin τ (.var sl) e.rn ls srcs body' with
+                        | none => .error "the slot of a view is not filled"
+                        | some (gs, lds, body'') =>
+                          (bodyOkF e cp rest body'').map fun r =>
+                            Found.cons gs lds [(v, sl)] [] r
+                | _, _ => .error "agg.make is not of the tier"
+            | _ => .error "extract_value is not in the table"
+        | none =>
+          match e.findSlotOf a with
+          | some sl =>
+            if Ty.value τ then
+              match body' with
+              | s₁ :: s₂ :: rest' =>
+                match s₁.dsts, s₂.dsts, aggLayout e.structs d.ty, fieldOffset e.structs d.ty j with
+                | [(g, _)], [(l, _)], some ls, some off =>
+                  if (d.ty.fieldTys e.structs).bind (·[j]?) = some τ ∧ ls[off]? = some ⟨[j], τ⟩ ∧
+                      e.findSlot sl = some d.ty ∧ e.findRen v = some l ∧
+                      [s₁, s₂] = loadStmts d.ty sl ⟨[j], τ⟩ g l then
+                    (bodyOkF e cp rest rest').map fun r =>
+                      Found.cons [g] [] [] [(v, l)] r
+                  else .error "an extract_value window differs"
+                | _, _, _, _ => .error "an extract_value window differs"
+              | _ => .error "an extract_value window differs"
+            else
+              match e.findD v, e.findSlotOf v with
+              | some (.ext τ₀ a₀ j₀), some dsl =>
+                if τ₀ ≠ τ ∨ a₀ ≠ a ∨ j₀ ≠ j then .error "extract_value is not in the table"
+                else if e.findSlot sl ≠ some d.ty ∨ e.findSlot dsl ≠ some τ then
+                  .error "the slot has another type"
+                else match extSrcs e.structs sl d.ty τ j with
+                  | .error err => .error err
+                  | .ok (ls, srcs) =>
+                    match copyWin τ (.var dsl) e.rn ls srcs body' with
+                    | none => .error "an extract_value window differs"
+                    | some (gs, lds, body'') =>
+                      (bodyOkF e cp rest body'').map fun r =>
+                        Found.cons gs lds [(v, dsl)] [] r
+              | _, _ => .error "extract_value of an aggregate that is not in a slot"
+          | none => .error "extract_value of an aggregate that is not in a slot"
+    | .store dst a T =>
+      match e.findD a with
+      | none => .error "an aggregate mstore of a value that is not an agg.make"
+      | some d =>
+        if d.ty ≠ T then .error "the mstore's type is not the agg.make's"
+        else if !valueOpF e dst then .error "the mstore's destination is not a value"
+        else match aggLayout e.structs T with
+          | none => .error "agg.make is not of the tier"
+          | some ls =>
+            match aggSrcsF e true sizeFuel a T with
+            | .error err => .error err
+            | .ok srcs =>
+              match copyWin T (renOp e.rn dst) e.rn ls srcs body' with
+              | none => .error "the stores of an mstore differ"
+              | some (gs, lds, body'') =>
+                (bodyOkF e cp rest body'').map fun r => Found.cons gs lds [] [] r
+    | .plain =>
+      match body' with
+      | [] => .error "statements differ"
+      | s' :: rest' =>
+        if plainOk e.rn s s' then bodyOkF e cp rest rest'
+        else .error "a statement differs"
+
+/-- Fast `blocksOk` using `LegEnv`. -/
+def blocksOkF (e : LegEnv) (slots : List (Nat × Ty)) :
+    Bool → List HBlock → List HBlock → Except String Found
+  | _, [], [] => .ok .empty
+  | first, b :: bs, b' :: bs' =>
+    if b'.id ≠ b.id then .error "block ids differ"
+    else if b'.phis ≠ (b.phis.filter fun φ => Ty.value φ.ty).map (mapPhi (renOp e.rn)) then
+      .error "phis differ"
+    else if b'.term ≠ b.term.mapOps (renOp e.rn) then .error "terminator differs"
+    else if !edgeOkF e b then .error "an edge into an aggregate phi is not a jump"
+    else if first && b'.body.take slots.length ≠ slotStmts slots then
+      .error "the entry block does not start with the slots"
+    else
+      match phiSlotsF e (b.phis.filter fun φ => !Ty.value φ.ty), copiesOfF e b with
+      | .error err, _ => .error err
+      | _, .error err => .error err
+      | .ok sp, .ok cp =>
+        match bodyOkF e cp b.body
+            (if first then b'.body.drop slots.length else b'.body) with
+        | .error err => .error err
+        | .ok r =>
+          match blocksOkF e slots false bs bs' with
+          | .error err => .error err
+          | .ok r' =>
+            .ok ⟨r.geps ++ r'.geps, r.lds ++ r'.lds, r.mloads ++ r'.mloads,
+              sp ++ r.slotOf ++ r'.slotOf, r.ren ++ r'.ren, r.snaps ++ r'.snaps,
+              r.views ++ r'.views⟩
+  | _, _, _ => .error "blocks differ"
+
+/-- Fast `whyWith` backed by `NatMap` tables in `LegEnv`. -/
+def whyWithF (structs : List (String × List Ty)) (f f' : HFunc) (m : LegMap) : Option String :=
+  if !hPre f then some "the input is not in strict SSA form"
+  else if f'.name ≠ f.name then some "function name"
+  else if f'.params ≠ f.params then some "parameters differ"
+  else if f'.rets ≠ f.rets then some "return types differ"
+  else if !f.params.all (fun p => Ty.value p.2) then some "an aggregate parameter"
+  else if !f.rets.all (fun t => (t.fieldTys structs).isNone) then some "an aggregate return"
+  else
+    let D := aggDefs f
+    let decls := f.decls
+    let e := LegEnv.ofData structs decls D m f.blocks
+    match blocksOkF e m.slots true f.blocks f'.blocks with
+    | .error err => some err
+    | .ok r =>
+      if r.ren ≠ m.ren then some "the renaming is not that of the extract_value windows"
+      else if r.views ≠ m.views then some "the renaming is not that of the extract_value windows"
+      else if r.slotOf ≠ m.slotOf then some "the slots are not those of the aggregate windows"
+      else if r.snaps ≠ m.snaps then some "the snapshots are not those of the aggregate loads"
+      else if !(m.slots.all fun p => (aggLayout structs p.2).isSome) then
+        some "a slot is not of an aggregate type of the tier"
+      else if !Steps.distinct (D.map (·.1) ++ m.ren.map (·.1) ++ m.views.map (·.1)) then
+        some "an aggregate or an extract_value result is defined twice"
+      else if !Steps.distinct (m.slots.map (·.1) ++ r.geps ++ r.lds ++ m.ren.map (·.2) ++ r.mloads) then
+        some "a new id is defined twice"
+      else if !Steps.distinct (m.slotOf.map (·.2)) then some "two aggregates share a slot"
+      else
+        let mlSet := Steps.NatMap.ofList (r.mloads.map fun x => (x, ()))
+        if !(m.views.all fun p => (mlSet.find? p.2).isSome) then
+          some "an extract_value is renamed to something that is not a snapshot load"
+        else
+          let K := idSet f
+          if !(m.slots.map (·.1) ++ r.geps ++ r.lds ++ m.ren.map (·.2) ++ r.mloads).all
+              (fun x => (K.find? x).isNone) then
+            some "a new id is in the input"
+          else
+            let K' := idSet f'
+            if !(D.map (·.1) ++ m.ren.map (·.1) ++ m.views.map (·.1)).all
+                (fun x => (K'.find? x).isNone) then
+              some "a replaced id is named in the output"
+            else none
+
+private theorem all_eq_of {α : Type} (l : List α) (f g : α → Bool) (h : ∀ a, f a = g a) :
+    l.all f = l.all g := by
+  induction l with
+  | nil => rfl
+  | cons a rest ih => simp only [List.all_cons, h a, ih]
+
+private theorem mapM_eq_of {α β ε : Type} (l : List α) (f g : α → Except ε β)
+    (h : ∀ a, f a = g a) : l.mapM f = l.mapM g := by
+  have : f = g := funext h
+  rw [this]
+
+private theorem argOkF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (τ : Ty) (o : Operand) : argOkF e τ o = argOk structs decls τ o := by
+  cases o <;> simp [argOkF, argOk, hm.findDecl_eq, hm.structs_eq]
+
+private theorem valueOpF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (o : Operand) : valueOpF e o = valueOp decls o := by
+  cases o <;> simp [valueOpF, valueOp, hm.findDecl_eq]
+
+private theorem fieldSrcsF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    {rec1 rec2 : Nat → Ty → Except String (List LeafSrc)} (hr : ∀ y G, rec1 y G = rec2 y G)
+    (arg : AggArg) (G : Ty) : fieldSrcsF e rec1 arg G = fieldSrcs structs decls rec2 arg G := by
+  cases arg with
+  | zero zT => simp only [fieldSrcsF, fieldSrcs, hm.structs_eq]
+  | op o =>
+    simp only [fieldSrcsF, fieldSrcs, argOkF_eq hm]
+    cases o <;> simp [hm.findDecl_eq, hr]
+
+private theorem projViewF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all) :
+    ∀ fuel a, projViewF e fuel a = projView structs D fuel a
+  | 0, _ => rfl
+  | fuel + 1, a => by
+    simp only [projViewF, projView, hm.findD_eq, hm.structs_eq, projViewF_eq hm fuel]
+
+private theorem readSlotF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (snap : Bool) (x : Nat) : readSlotF e snap x = readSlot structs D m snap x := by
+  simp only [readSlotF, readSlot, projViewF_eq hm, hm.findSlotOf_eq]
+
+private theorem slotSrcsF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (x : Nat) (T : Ty) : slotSrcsF e x T = slotSrcs structs m x T := by
+  simp only [slotSrcsF, slotSrcs, hm.findSlotOf_eq, hm.findSlot_eq, hm.structs_eq]
+
+private theorem aggSrcsF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (snap : Bool) : ∀ fuel x F, aggSrcsF e snap fuel x F = aggSrcs structs decls D m snap fuel x F
+  | 0, _, _ => rfl
+  | fuel + 1, x, F => by
+    simp only [aggSrcsF, aggSrcs, hm.findD_eq, hm.structs_eq, readSlotF_eq hm, slotSrcsF_eq hm,
+      projViewF_eq hm, hm.findSnap_eq]
+    cases D.lookup x with
+    | none => rfl
+    | some d =>
+      cases d with
+      | make T args =>
+        dsimp only
+        split; · rfl
+        split; · rfl
+        cases T.fieldTys structs with
+        | none => rfl
+        | some fs =>
+          dsimp only
+          split; · rfl
+          congr 1
+          exact mapM_eq_of _ _ _ fun p => fieldSrcsF_eq hm (aggSrcsF_eq hm snap fuel) p.1 p.2
+      | ext _ _ _ => rfl
+      | load _ _ => rfl
+      | phi _ => rfl
+
+private theorem copiesOfF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (b : HBlock) : copiesOfF e b = copiesOf all b := by
+  simp only [copiesOfF, copiesOf, hm.findBlock_eq]
+
+private theorem edgeOkF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (b : HBlock) : edgeOkF e b = edgeOk all b := by
+  simp only [edgeOkF, edgeOk]
+  exact all_eq_of _ _ _ fun t => by simp only [hm.findBlock_eq]
+
+private theorem phiOkF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (φ : Phi) (sl : Nat) : phiOkF e φ sl = phiOk structs decls D m φ sl := by
+  simp only [phiOkF, phiOk, hm.findD_eq, hm.findSlot_eq]
+  congr 1
+  exact all_eq_of _ _ _ fun q => by cases q.1 <;> simp [argOkF_eq hm]
+
+private theorem phiSlotsF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all) :
+    ∀ ps, phiSlotsF e ps = phiSlots structs decls D m ps
+  | [] => rfl
+  | φ :: ps => by
+    simp only [phiSlotsF, phiSlots, hm.findSlotOf_eq, hm.structs_eq, phiOkF_eq hm, phiSlotsF_eq hm ps]
+
+private theorem copiesOkF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all) :
+    ∀ written cs body', copiesOkF e written cs body' = copiesOk structs decls D m written cs body'
+  | _, [], [] => rfl
+  | _, [], _ :: _ => rfl
+  | written, (φ, T, o) :: cs, body' => by
+    have hrn : e.rn = m.rn := funext hm.rn_eq
+    simp only [copiesOkF, copiesOk, hm.findSlotOf_eq, hm.findSlot_eq, hm.structs_eq, hrn,
+      aggSrcsF_eq hm]
+    cases o with
+    | imm _ _ => rfl
+    | var x =>
+      cases m.slotOf.lookup φ with
+      | none => rfl
+      | some sl =>
+        cases aggLayout structs T with
+        | none => rfl
+        | some ls =>
+          dsimp only
+          split; · rfl
+          cases aggSrcs structs decls D m false sizeFuel x T with
+          | error _ => rfl
+          | ok srcs =>
+            dsimp only
+            split; · rfl
+            cases copyWin T (.var sl) m.rn ls srcs body' with
+            | none => rfl
+            | some p =>
+              dsimp only
+              rw [copiesOkF_eq hm]
+
+private theorem bodyOkF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all)
+    (cp : List (Nat × Ty × Operand)) :
+    ∀ body body', bodyOkF e cp body body' = bodyOk structs decls D m cp body body'
+  | [], body' => copiesOkF_eq hm [] cp body'
+  | s :: rest, body' => by
+    have hrn : e.rn = m.rn := funext hm.rn_eq
+    unfold bodyOkF bodyOk
+    cases classify s with
+    | make a T args =>
+      simp only [hm.findD_eq, hm.findSlotOf_eq, hm.findSlot_eq, hm.structs_eq, hrn, aggSrcsF_eq hm]
+      cases D.lookup a with
+      | none => rfl
+      | some d =>
+        cases d with
+        | make T₀ args₀ =>
+          dsimp only
+          split; · rfl
+          cases aggSrcs structs decls D m true sizeFuel a T with
+          | error _ => rfl
+          | ok srcs =>
+            dsimp only
+            cases m.slotOf.lookup a with
+            | none => exact bodyOkF_eq hm cp rest body'
+            | some sl =>
+              dsimp only
+              split; · rfl
+              cases aggLayout structs T with
+              | none => rfl
+              | some ls =>
+                dsimp only
+                cases copyWin T (.var sl) m.rn ls srcs body' with
+                | none => rfl
+                | some p => dsimp only; rw [bodyOkF_eq hm cp rest p.2.2]
+        | _ => rfl
+    | load r T addr =>
+      simp only [hm.findD_eq, hm.findSnap_eq, hm.findSlotOf_eq, hm.findSlot_eq, hm.structs_eq, hrn,
+        valueOpF_eq hm]
+      cases D.lookup r with
+      | none => rfl
+      | some d =>
+        cases d with
+        | load T₀ addr₀ =>
+          dsimp only
+          split; · rfl
+          split; · rfl
+          cases aggLayout structs T with
+          | none => rfl
+          | some ls =>
+            cases m.snaps.lookup r with
+            | none => rfl
+            | some pairs =>
+              dsimp only
+              split; · rfl
+              cases loadWin T (renOp m.rn addr) ls pairs body' with
+              | none => rfl
+              | some p =>
+                dsimp only
+                cases m.slotOf.lookup r with
+                | none => dsimp only; rw [bodyOkF_eq hm cp rest p.2.2]
+                | some sl =>
+                  dsimp only
+                  split; · rfl
+                  cases snapSrcs (some pairs) 0 ls.length with
+                  | error _ => rfl
+                  | ok srcs =>
+                    dsimp only
+                    cases copyWin T (.var sl) m.rn ls srcs p.2.2 with
+                    | none => rfl
+                    | some q => dsimp only; rw [bodyOkF_eq hm cp rest q.2.2]
+        | _ => rfl
+    | extract v τ a j =>
+      simp only [hm.findD_eq, hm.findSnap_eq, hm.findSlotOf_eq, hm.findSlot_eq, hm.findRen_eq,
+        hm.findView_eq, hm.structs_eq, hrn, projViewF_eq hm]
+      cases D.lookup a with
+      | none => rfl
+      | some d =>
+        dsimp only
+        cases projView structs D sizeFuel a with
+        | some pv =>
+          dsimp only
+          split; · rfl
+          split
+          · cases aggLayout structs d.ty with
+            | none => rfl
+            | some ls =>
+              cases fieldOffset structs d.ty j with
+              | none => rfl
+              | some off =>
+                cases m.snaps.lookup pv.1 with
+                | none => rfl
+                | some pairs =>
+                  cases D.lookup pv.1 with
+                  | none => rfl
+                  | some rd =>
+                    cases rd with
+                    | load rT _ =>
+                      dsimp only
+                      cases pairs.lookup (pv.2.1 + off) with
+                      | none => rfl
+                      | some l =>
+                        dsimp only
+                        split
+                        · rw [bodyOkF_eq hm cp rest body']
+                        · rfl
+                    | _ => rfl
+          · cases D.lookup v with
+            | none => rfl
+            | some dv =>
+              cases dv with
+              | ext τ₀ a₀ j₀ =>
+                dsimp only
+                split; · rfl
+                cases projView structs D sizeFuel v with
+                | none => rfl
+                | some pv2 =>
+                  cases aggLayout structs τ with
+                  | none => rfl
+                  | some ls =>
+                    dsimp only
+                    cases m.slotOf.lookup v with
+                    | none => exact bodyOkF_eq hm cp rest body'
+                    | some sl =>
+                      dsimp only
+                      split; · rfl
+                      cases snapSrcs (m.snaps.lookup pv2.1) pv2.2.1 ls.length with
+                      | error _ => rfl
+                      | ok srcs =>
+                        dsimp only
+                        cases copyWin τ (.var sl) m.rn ls srcs body' with
+                        | none => rfl
+                        | some p => dsimp only; rw [bodyOkF_eq hm cp rest p.2.2]
+              | _ => rfl
+        | none =>
+          dsimp only
+          cases m.slotOf.lookup a with
+          | none => rfl
+          | some sl =>
+            dsimp only
+            split
+            · cases body' with
+              | nil => rfl
+              | cons s₁ r1 =>
+                cases r1 with
+                | nil => rfl
+                | cons s₂ rest' =>
+                  dsimp only
+                  cases s₁.dsts with
+                  | nil => rfl
+                  | cons d1 ds1 =>
+                    cases ds1 with
+                    | cons _ _ => rfl
+                    | nil =>
+                      cases s₂.dsts with
+                      | nil => rfl
+                      | cons d2 ds2 =>
+                        cases ds2 with
+                        | cons _ _ => rfl
+                        | nil =>
+                          cases aggLayout structs d.ty with
+                          | none => rfl
+                          | some ls =>
+                            cases fieldOffset structs d.ty j with
+                            | none => rfl
+                            | some off =>
+                              dsimp only
+                              split
+                              · rw [bodyOkF_eq hm cp rest rest']
+                              · rfl
+            · cases D.lookup v with
+              | none => rfl
+              | some dv =>
+                cases dv with
+                | ext τ₀ a₀ j₀ =>
+                  cases m.slotOf.lookup v with
+                  | none => rfl
+                  | some dsl =>
+                    dsimp only
+                    split; · rfl
+                    split; · rfl
+                    cases extSrcs structs sl d.ty τ j with
+                    | error _ => rfl
+                    | ok es =>
+                      dsimp only
+                      cases copyWin τ (.var dsl) m.rn es.1 es.2 body' with
+                      | none => rfl
+                      | some p => dsimp only; rw [bodyOkF_eq hm cp rest p.2.2]
+                | _ => rfl
+    | store dst a T =>
+      simp only [hm.findD_eq, hm.structs_eq, hrn, valueOpF_eq hm, aggSrcsF_eq hm]
+      cases D.lookup a with
+      | none => rfl
+      | some d =>
+        dsimp only
+        split; · rfl
+        split; · rfl
+        cases aggLayout structs T with
+        | none => rfl
+        | some ls =>
+          dsimp only
+          cases aggSrcs structs decls D m true sizeFuel a T with
+          | error _ => rfl
+          | ok srcs =>
+            dsimp only
+            cases copyWin T (renOp m.rn dst) m.rn ls srcs body' with
+            | none => rfl
+            | some p => dsimp only; rw [bodyOkF_eq hm cp rest p.2.2]
+    | plain =>
+      simp only [hrn]
+      cases body' with
+      | nil => rfl
+      | cons s' rest' =>
+        dsimp only
+        split
+        · exact bodyOkF_eq hm cp rest rest'
+        · rfl
+
+private theorem blocksOkF_eq {e structs decls D m all} (hm : e.Matches structs decls D m all) :
+    ∀ first bs bs', blocksOkF e m.slots first bs bs' = blocksOk structs decls D m all first bs bs'
+  | _, [], [] => rfl
+  | _, [], _ :: _ => rfl
+  | _, _ :: _, [] => rfl
+  | first, b :: bs, b' :: bs' => by
+    have hrn : e.rn = m.rn := funext hm.rn_eq
+    unfold blocksOkF blocksOk
+    simp only [hrn, edgeOkF_eq hm, phiSlotsF_eq hm, copiesOfF_eq hm]
+    split; · rfl
+    split; · rfl
+    split; · rfl
+    split; · rfl
+    split; · rfl
+    cases phiSlots structs decls D m (b.phis.filter fun φ => !Ty.value φ.ty) with
+    | error _ => rfl
+    | ok sp =>
+      cases copiesOf all b with
+      | error _ => rfl
+      | ok cp =>
+        dsimp only
+        rw [bodyOkF_eq hm cp]
+        cases bodyOk structs decls D m cp b.body (if first then b'.body.drop m.slots.length else b'.body) with
+        | error _ => rfl
+        | ok r =>
+          dsimp only
+          rw [blocksOkF_eq hm false bs bs']
+
+private theorem natMap_mem_isSome (l : List Nat) (x : Nat) :
+    ((Steps.NatMap.ofList (l.map fun y => (y, ()))).find? x).isSome = l.contains x := by
+  rw [Steps.NatMap.find?_ofList]
+  induction l with
+  | nil => rfl
+  | cons y rest ih =>
+    simp only [List.map_cons, List.lookup, List.contains_cons]
+    cases h : (x == y) with
+    | true => simp
+    | false =>
+      simp only [Bool.false_or]
+      exact ih
+
+theorem whyWithF_eq (structs : List (String × List Ty)) (f f' : HFunc) (m : LegMap) :
+    whyWithF structs f f' m = whyWith structs f f' m := by
+  have hm := LegEnv.ofData_matches structs f.decls (aggDefs f) m f.blocks
+  unfold whyWithF whyWith
+  dsimp only
+  rw [blocksOkF_eq hm]
+  cases blocksOk structs f.decls (aggDefs f) m f.blocks true f.blocks f'.blocks with
+  | error _ => rfl
+  | ok r =>
+    dsimp only
+    have hml : (m.views.all fun p => ((Steps.NatMap.ofList (r.mloads.map fun x => (x, ()))).find? p.2).isSome) =
+        (m.views.all fun p => r.mloads.contains p.2) :=
+      all_eq_of _ _ _ fun p => natMap_mem_isSome r.mloads p.2
+    simp only [hml]
+
 /-! ## The map: reading it off a pair -/
 
 /-- The slots: the statements `v.*T = alloca T` the output's entry block starts with, whose `v` is
@@ -1032,6 +1867,200 @@ def walkBlocks (structs : List (String × List Ty)) (decls : List (Nat × Ty))
         (walkBlocks structs decls slots D strict m phiTab phiIncs all false bs bs'))
   | _, _, _ => Guess.empty
 
+/-- Fast `slotPrefix` using a `NatMap` set for `f.ids`. -/
+def slotPrefixF (fidsSet : Steps.NatMap Unit) : List HStmt → List (Nat × Ty)
+  | ⟨[(s, .ptr T)], .base (.alloca T')⟩ :: rest =>
+    if T = T' && (fidsSet.find? s).isNone then (s, T) :: slotPrefixF fidsSet rest else []
+  | _ => []
+
+/-- Fast `aggWin` using `LegEnv`. -/
+def aggWinF (e : LegEnv) (snap : Bool) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | fuel + 1, x =>
+    match e.findD x with
+    | some (.make T args) =>
+      match T.fieldTys e.structs with
+      | some fs =>
+        if args.length = fs.length then
+          ((args.zip fs).mapM fun ((arg, G) : AggArg × Ty) =>
+            match arg with
+            | .zero zT =>
+              match aggLeaves e.structs sizeFuel zT with
+              | some [] => some 0
+              | some _ => some 2
+              | none => none
+            | .op (.var y) => if Ty.value G then some 2 else aggWinF e snap fuel y
+            | .op (.imm ..) => some 2).map List.sum
+        else none
+      | none => none
+    | some (.ext T _ _) =>
+      match readSlotF e snap x with
+      | some _ => (aggLayout e.structs T).map fun ls => 4 * ls.length
+      | none =>
+        match projViewF e sizeFuel x with
+        | some (_, _, cnt) => some (2 * cnt)
+        | none => (aggLayout e.structs T).map fun ls => 4 * ls.length
+    | some (.load T _) =>
+      match readSlotF e snap x with
+      | some _ => (aggLayout e.structs T).map fun ls => 4 * ls.length
+      | none => (projViewF e sizeFuel x).map fun (_, _, cnt) => 2 * cnt
+    | some (.phi T) => (aggLayout e.structs T).map fun ls => 4 * ls.length
+    | none => none
+
+/-- Fast `peekSlot` using `LegEnv.findSlot`. -/
+def peekSlotF (e : LegEnv) (T : Ty) : List HStmt → Option Nat
+  | ⟨_, .gep _ (.var sl) _⟩ :: ⟨[], .base (.mstore ..)⟩ :: _ =>
+    if e.findSlot sl = some T then some sl else none
+  | ⟨_, .gep _ (.var sl) _⟩ :: ⟨[], .base (.memzero ..)⟩ :: _ =>
+    if e.findSlot sl = some T then some sl else none
+  | ⟨_, .gep _ (.var _) _⟩ :: ⟨_, .base (.mload ..)⟩ :: ⟨_, .gep _ (.var sl) _⟩ ::
+      ⟨[], .base (.mstore ..)⟩ :: _ =>
+    if e.findSlot sl = some T then some sl else none
+  | _ => none
+
+/-- Fast `tailSize` using `LegEnv`. -/
+def tailSizeF (e : LegEnv) (cp : List (Nat × Ty × Operand)) : Option Nat :=
+  (cp.mapM fun (c : Nat × Ty × Operand) => match c.2.2 with
+    | .var x => aggWinF e false sizeFuel x
+    | .imm .. => none).map List.sum
+
+/-- Fast `walkTail` using `LegEnv`. -/
+def walkTailF (e : LegEnv) : List (Nat × Ty × Operand) → List HStmt → List (Nat × Nat)
+  | (φ, T, o) :: cs, tail =>
+    match o, peekSlotF e T tail with
+    | .var x, some sl =>
+      (φ, sl) :: walkTailF e cs (tail.drop ((aggWinF e false sizeFuel x).getD 0))
+    | _, _ => []
+  | [], _ => []
+
+/-- Fast `tailPhis` using `LegEnv`. -/
+def tailPhisF (e : LegEnv) (slotsLen : Nat) : Bool → List HBlock → List HBlock → List (Nat × Nat)
+  | first, b :: bs, b' :: bs' =>
+    let body' := if first then b'.body.drop slotsLen else b'.body
+    (match copiesOfF e b with
+      | .ok cp =>
+        match tailSizeF e cp with
+        | some tl => walkTailF e cp (body'.drop (body'.length - tl))
+        | none => []
+      | .error _ => []) ++ tailPhisF e slotsLen false bs bs'
+  | _, _, _ => []
+
+/-- Fast `walkBody` using `LegEnv` and `NatMap` sets for `phiSet` and `phiIncs`. -/
+def walkBodyF (e : LegEnv) (strict : Bool)
+    (phiSet phiIncs : Steps.NatMap Unit) : List HStmt → List HStmt → Guess
+  | [], _ => Guess.empty
+  | s :: rest, body' =>
+    match classify s with
+    | .make a T _ =>
+      let slotted : Option Nat :=
+        match peekSlotF e T body' with
+        | some sl =>
+          if (phiSet.find? sl).isSome then none
+          else if strict then
+            match aggLayout e.structs T, aggSrcsF e true sizeFuel a T with
+            | some ls, .ok srcs =>
+              if (copyWin T (.var sl) e.rn ls srcs body').isSome then some sl else none
+            | _, _ => none
+          else some sl
+        | none => none
+      match slotted with
+      | some sl =>
+        let r := walkBodyF e strict phiSet phiIncs rest
+          (body'.drop ((aggWinF e true sizeFuel a).getD 0))
+        { r with slotOf := (a, sl) :: r.slotOf }
+      | none => walkBodyF e strict phiSet phiIncs rest body'
+    | .load r T addr =>
+      match aggLayout e.structs T with
+      | some ls =>
+        let pairs := peekLoads T ls (if strict then some (renOp e.rn addr) else none) 0 body'
+        let after := body'.drop (2 * pairs.length)
+        let slot : Option Nat :=
+          if (phiIncs.find? r).isSome && pairs.length = ls.length then
+            match peekSlotF e T after with
+            | some sl => if (phiSet.find? sl).isSome then none else some sl
+            | none => none
+          else none
+        match slot with
+        | some sl =>
+          let rr := walkBodyF e strict phiSet phiIncs rest (after.drop (2 * ls.length))
+          { rr with snaps := (r, pairs) :: rr.snaps, slotOf := (r, sl) :: rr.slotOf }
+        | none =>
+          let rr := walkBodyF e strict phiSet phiIncs rest after
+          { rr with snaps := (r, pairs) :: rr.snaps }
+      | none => walkBodyF e strict phiSet phiIncs rest body'
+    | .extract v τ a j =>
+      match projViewF e sizeFuel a with
+      | some (r, fl, _) =>
+        let slot : Option Nat :=
+          if (phiIncs.find? v).isSome && !Ty.value τ then
+            match peekSlotF e τ body' with
+            | some sl => if (phiSet.find? sl).isSome then none else some sl
+            | none => none
+          else none
+        let n := match slot, aggLayout e.structs τ with
+          | some _, some ls => 2 * ls.length
+          | _, _ => 0
+        let rr := walkBodyF e strict phiSet phiIncs rest (body'.drop n)
+        let rr := match slot with
+          | some sl => { rr with slotOf := (v, sl) :: rr.slotOf }
+          | none => rr
+        match e.findD a with
+        | some d =>
+          match Ty.value τ, fieldOffset e.structs d.ty j, e.findSnap r with
+          | true, some off, some pairs =>
+            match pairs.lookup (fl + off) with
+            | some l => { rr with views := (v, l) :: rr.views }
+            | none => rr
+          | _, _, _ => rr
+        | none => rr
+      | none =>
+        if Ty.value τ then
+          match body' with
+          | _ :: l :: rest' =>
+            match l.dsts with
+            | [(vl, _)] =>
+              let r := walkBodyF e strict phiSet phiIncs rest rest'
+              { r with ren := (v, vl) :: r.ren }
+            | _ => walkBodyF e strict phiSet phiIncs rest body'
+          | _ => walkBodyF e strict phiSet phiIncs rest body'
+        else
+          let n := (aggLayout e.structs τ).map (4 * ·.length)
+          match peekSlotF e τ body', n with
+          | some dsl, some n =>
+            if (phiSet.find? dsl).isSome then
+              walkBodyF e strict phiSet phiIncs rest body'
+            else
+              let r := walkBodyF e strict phiSet phiIncs rest (body'.drop n)
+              { r with slotOf := (v, dsl) :: r.slotOf }
+          | _, _ => walkBodyF e strict phiSet phiIncs rest body'
+    | .store _ a _ =>
+      walkBodyF e strict phiSet phiIncs rest
+        (body'.drop ((aggWinF e true sizeFuel a).getD 0))
+    | .plain => walkBodyF e strict phiSet phiIncs rest (body'.drop 1)
+
+/-- Fast `walkBlocks` using `LegEnv` and `NatMap` tables. -/
+def walkBlocksF (e : LegEnv) (slotsLen : Nat) (strict : Bool)
+    (phiTabMap : Steps.NatMap Nat) (phiSet phiIncs : Steps.NatMap Unit) :
+    Bool → List HBlock → List HBlock → Guess
+  | first, b :: bs, b' :: bs' =>
+    let body' := if first then b'.body.drop slotsLen else b'.body
+    let tl := match copiesOfF e b with
+      | .ok cp => (tailSizeF e cp).getD 0
+      | .error _ => 0
+    let pre := body'.take (body'.length - tl)
+    Guess.append
+      ⟨((b.phis.filter fun φ => !Ty.value φ.ty).filterMap fun φ =>
+        (phiTabMap.find? φ.dst).map fun sl => (φ.dst, sl)), [], [], []⟩
+      (Guess.append (walkBodyF e strict phiSet phiIncs b.body pre)
+        (walkBlocksF e slotsLen strict phiTabMap phiSet phiIncs false bs bs'))
+  | _, _, _ => Guess.empty
+
+/-- Collect leading matching `alloca` candidates from a block body before checking freshness. -/
+def rawSlotPrefix : List HStmt → List (Nat × Ty)
+  | ⟨[(s, .ptr T)], .base (.alloca T')⟩ :: rest =>
+    if T = T' then (s, T) :: rawSlotPrefix rest else []
+  | _ => []
+
 /-- The map of a pair: the slots at the top of the output's entry block; the renaming of the scalar
     `extract_value` windows, the slots of the aggregates (the phis' from the copies at the end of
     their predecessors) and the demanded leaves of the loaded aggregates, read in a first pass
@@ -1043,17 +2072,42 @@ def infer (structs : List (String × List Ty)) (f f' : HFunc) (strict : Bool) : 
   match f'.blocks.head? with
   | none => none
   | some b0 =>
-    let slots := slotPrefix f.ids b0.body
-    let D := aggDefs f
-    let decls := f.decls
+    let raw := rawSlotPrefix b0.body
+    let slots :=
+      if raw.isEmpty then []
+      else if raw.length ≤ 16 then slotPrefix f.ids b0.body
+      else slotPrefixF (idSet f) b0.body
+    let slotsLen := slots.length
+    let dMap := Steps.NatMap.ofList (aggDefs f)
+    let declMap := if strict && !slots.isEmpty then Steps.NatMap.ofList f.decls else .empty
+    let slotMap := Steps.NatMap.ofList slots
+    let blkMap := Steps.NatMap.ofListBy (·.id) f.blocks
     let phiIncs : List Nat := f.blocks.flatMap fun b => b.phis.flatMap fun φ =>
       if Ty.value φ.ty then [] else φ.incoming.filterMap fun q => match q.1 with
         | .var x => some x
         | .imm .. => none
+    let phiIncsSet := Steps.NatMap.ofList (phiIncs.map fun x => (x, ()))
     let step (strict : Bool) (g : Guess) :=
-      let m : LegMap := ⟨slots, g.slotOf, g.ren, g.snaps, g.views⟩
-      let phiTab := tailPhis structs slots m D f.blocks true f.blocks f'.blocks
-      walkBlocks structs decls slots D strict m phiTab phiIncs f.blocks true f.blocks f'.blocks
+      let renMap := Steps.NatMap.ofList (g.ren ++ g.views)
+      let slotOfMap := Steps.NatMap.ofList g.slotOf
+      let renOnlyMap := Steps.NatMap.ofList g.ren
+      let viewMap := Steps.NatMap.ofList g.views
+      let snapMap := Steps.NatMap.ofList g.snaps
+      let e : LegEnv :=
+        { structs
+          rn := fun x => (renMap.find? x).getD x
+          findD := fun x => dMap.find? x
+          findDecl := fun x => declMap.find? x
+          findSlot := fun x => slotMap.find? x
+          findSlotOf := fun x => slotOfMap.find? x
+          findRen := fun x => renOnlyMap.find? x
+          findView := fun x => viewMap.find? x
+          findSnap := fun x => snapMap.find? x
+          findBlock := fun x => blkMap.find? x }
+      let phiTab := tailPhisF e slotsLen true f.blocks f'.blocks
+      let phiTabMap := Steps.NatMap.ofList phiTab
+      let phiSet := Steps.NatMap.ofList (phiTab.map fun p => (p.2, ()))
+      walkBlocksF e slotsLen strict phiTabMap phiSet phiIncsSet true f.blocks f'.blocks
     let r₁ := step false Guess.empty
     let r₂ := step false r₁
     let r₃ := step strict r₂
@@ -1064,17 +2118,20 @@ def infer (structs : List (String × List Ty)) (f f' : HFunc) (strict : Bool) : 
     with the map that takes it to any slot of its type that the stores that follow write (its
     reason is then the more specific one for a pair whose stores are not an `agg.make`'s). -/
 def whyFunc (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
-  match infer structs f f' true with
-  | none => some "the output has no blocks"
-  | some m =>
-    match whyWith structs f f' m with
-    | none => none
-    | some r =>
-      match infer structs f f' false with
-      | some m' => match whyWith structs f f' m' with
-        | none => none
-        | some r' => some r'
-      | none => some r
+  if f'.blocks.isEmpty then some "the output has no blocks"
+  else if f.blocks.length != f'.blocks.length then some "blocks differ"
+  else
+    match infer structs f f' true with
+    | none => some "the output has no blocks"
+    | some m =>
+      match whyWithF structs f f' m with
+      | none => none
+      | some r =>
+        match infer structs f f' false with
+        | some m' => match whyWithF structs f f' m' with
+          | none => none
+          | some r' => some r'
+        | none => some r
 
 /-- `f'` is `f` legalized (tier 2b), in the module whose struct types are `structs`. -/
 def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=

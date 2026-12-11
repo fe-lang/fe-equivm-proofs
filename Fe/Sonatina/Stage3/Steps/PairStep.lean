@@ -1,5 +1,6 @@
 import Fe.Sonatina.Cfg.MergeH
 import Fe.Sonatina.Stage3.Place.Globals
+import Fe.Sonatina.Stage3.Steps.PipeData
 
 /-!
 # A step from a checker of function pairs (`s3/merge`)
@@ -19,18 +20,6 @@ a pass lists, each as it was before the pass, against the function of its name i
 namespace Fe.Sonatina.Stage3.Place.PairStep
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
-
-/-- Each function of `pre` is the function of its name in `S'`, or `chk` accepts the pair. -/
-def secCheckUpdateWith (chk : HSection → HFunc → HFunc → Bool) (S' : HSection) (pre : List HFunc) :
-    Bool :=
-  pre.all fun f => match S'.module.func? f.name with
-    | none => false
-    | some f' => decide (f' = f) || chk S' f f'
-
-/-- Both sections of `h'`, with the functions `init` and `runtime` put back, are checked. -/
-def checkUpdateWith (chk : HSection → HFunc → HFunc → Bool) (h' : H.Object) (init runtime : List HFunc) :
-    Bool :=
-  secCheckUpdateWith chk h'.init init && secCheckUpdateWith chk h'.runtime runtime
 
 /-- A pair-checker that is sound at the relation by equality of `E`, in the context of the section it
     checks, gives a step. -/

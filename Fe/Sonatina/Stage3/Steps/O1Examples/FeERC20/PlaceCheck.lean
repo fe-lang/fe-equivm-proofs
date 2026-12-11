@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Place.Deploy
+import Fe.Sonatina.Stage3.Place.SidecarCheck
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeERC20.Slice1Fixture
 
 /-!
