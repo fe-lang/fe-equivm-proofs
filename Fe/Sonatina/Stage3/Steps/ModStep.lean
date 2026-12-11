@@ -210,16 +210,18 @@ theorem modInline_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List
   have hR := (Inline.replay_sound (S := ⟨M₁, er, sr⟩) (fun _ hn => by simp at hn) hrep).1
   exact (ObjRefines.of_secs hI hR).toQ
 
-/-- Lift `SigOpt.secCheckUpdate` on `init` and `runtime` sections of `M₂` (with `M₁ = M₂.update pre`)
-    to `ObjRefinesQ`. -/
+/-- Lift `SigOpt.secCheckUpdate` (which does not inspect `symbols`) on `init` and `runtime`
+    sections of `M₂` (with `M₁ = M₂.update pre`) to `ObjRefinesQ`. -/
 theorem modSigOpt_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List (String × Nat × Nat))
     {M₂ : HModule} {pre : List HFunc}
-    (hI : SigOpt.secCheckUpdate ⟨M₂, ei, si⟩ pre = true)
-    (hR : SigOpt.secCheckUpdate ⟨M₂, er, sr⟩ pre = true) :
+    (hI : SigOpt.secCheckUpdate ⟨M₂, ei, []⟩ pre = true)
+    (hR : SigOpt.secCheckUpdate ⟨M₂, er, []⟩ pre = true) :
     ObjRefinesQ rc ic
       (Object.ofModule (M₂.update pre) ei er si sr)
       (Object.ofModule M₂ ei er si sr) :=
-  (ObjRefines.of_secs (SigOpt.secCheckUpdate_sound hI) (SigOpt.secCheckUpdate_sound hR)).toQ
+  (ObjRefines.of_secs
+    (SigOpt.secCheckUpdate_sound (S' := ⟨M₂, ei, si⟩) hI)
+    (SigOpt.secCheckUpdate_sound (S' := ⟨M₂, er, sr⟩) hR)).toQ
 
 /-- Lift a module-level `FuncsRel` of `Rel.injSub` proofs (e.g., `BrCanon`) to `ObjRefinesQ`. -/
 theorem modRel_injSub_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List (String × Nat × Nat))
