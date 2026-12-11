@@ -3,14 +3,17 @@ import Fe.Sonatina.Stage3.Steps.ModText
 import Fe.Sonatina.Stage3.Steps.S13Read
 
 /-!
-# Reading the compile's profile and the module optimizer's record (sidecar version 15, `s4/modsteps`)
+# Reading the compile's profile and the module optimizer's record (sidecar version 16, `s4/modsteps`)
 
-Version 14 of the sidecar added two top-level keys (`Parse.sidecarKeys`), and version 15 the profile's pass gates:
+Version 14 of the sidecar added two top-level keys (`Parse.sidecarKeys`), version 15 the profile's pass gates, and
+version 16 six more of them:
 
 - `profile`: the whole `Profile` the compile ran with (`s4/profile/HANDOFF.md`, item 5).  `readProfile` reads it strictly:
-  the switches a lint can compare with the records (`name`, `level`, the module schedule `module.steps`, the five gates
-  of `passes`: `return_data_size_bound`, `object_module_facts`, `scalarize_module_facts`, `sccp_removes_dead_calls` and
-  `gvn_merges_calls` (`s4/cutover/HANDOFF-RUST.md` §2), `late_cleanup` and the twelve switches) are typed and
+  the switches a lint can compare with the records (`name`, `level`, the module schedule `module.steps`, the eleven gates
+  of `passes`: `return_data_size_bound`, `object_module_facts`, `scalarize_module_facts`, `sccp_removes_dead_calls`,
+  `gvn_merges_calls`, `gvn_merges_object_reads`, `object_noalias_roots`, and the byte length bounds `calldata_size_bound`,
+  `code_size_bound`, `ext_code_size_bound` and `msize_bound`, each a `u64` or `null` (`s4/cutover/HANDOFF-RUST.md` §2,
+  `s4/passes/calldata-bound.md` §7), `late_cleanup` and the twelve switches) are typed and
   checked against the values the compiler writes; the configuration no checker reads (`module.inliner`,
   `module.keep_tail_callee_args`, `stackify_search`, `immediates`) is kept as uninterpreted JSON (`Profile.config`).
 - `module_steps`: the record of the module optimizer (`s4/modsteps/HANDOFF-RUST.md`, "The format"), one entry per pass of
@@ -62,6 +65,14 @@ structure Profile where
   scalarizeModuleFacts : Bool
   sccpRemovesDeadCalls : Bool
   gvnMergesCalls : Bool
+  gvnMergesObjectReads : Bool
+  objectNoaliasRoots : Bool
+  /-- The largest calldata size, running code size, other account's code size and memory size, in bytes, that the range
+      analysis assumes, or none. -/
+  calldataSizeBound : Option Nat
+  codeSizeBound : Option Nat
+  extCodeSizeBound : Option Nat
+  msizeBound : Option Nat
   lateCleanup : String
   /-- The twelve switches of `switchKeys`, by name, in that order. -/
   switches : List (String × Bool)
@@ -102,7 +113,12 @@ def readProfile (j : Json) : Except String Profile := (do
   let ps ← j.getObjVal? "passes"
   Schemas.exactKeys "passes"
     ["return_data_size_bound", "object_module_facts", "scalarize_module_facts", "sccp_removes_dead_calls",
-     "gvn_merges_calls"] ps
+     "gvn_merges_calls", "gvn_merges_object_reads", "object_noalias_roots", "calldata_size_bound", "code_size_bound",
+     "ext_code_size_bound", "msize_bound"] ps
+  let bound (k : String) : Except String (Option Nat) := do
+    let b ← ps.getObjValAs? (Option Nat) k
+    unless b.all (· < 2 ^ 64) do throw s!"the bound {k} is not below 2^64"
+    return b
   let lateCleanup ← j.getObjValAs? String "late_cleanup"
   unless Parse.profiles.contains lateCleanup do throw s!"the late cleanup {lateCleanup} is not one of {Parse.profiles}"
   let switches ← switchKeys.mapM fun k => return (k, ← j.getObjValAs? Bool k)
@@ -112,6 +128,12 @@ def readProfile (j : Json) : Except String Profile := (do
            scalarizeModuleFacts := ← ps.getObjValAs? Bool "scalarize_module_facts"
            sccpRemovesDeadCalls := ← ps.getObjValAs? Bool "sccp_removes_dead_calls"
            gvnMergesCalls := ← ps.getObjValAs? Bool "gvn_merges_calls"
+           gvnMergesObjectReads := ← ps.getObjValAs? Bool "gvn_merges_object_reads"
+           objectNoaliasRoots := ← ps.getObjValAs? Bool "object_noalias_roots"
+           calldataSizeBound := ← bound "calldata_size_bound"
+           codeSizeBound := ← bound "code_size_bound"
+           extCodeSizeBound := ← bound "ext_code_size_bound"
+           msizeBound := ← bound "msize_bound"
            config := [("module.inliner", ← m.getObjVal? "inliner"),
                       ("module.keep_tail_callee_args", ← m.getObjVal? "keep_tail_callee_args"),
                       ("stackify_search", ← j.getObjVal? "stackify_search"), ("immediates", ← j.getObjVal? "immediates")] }

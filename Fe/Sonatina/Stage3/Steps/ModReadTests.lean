@@ -2,9 +2,9 @@ import Fe.Sonatina.Stage3.Steps.ModRead
 import Fe.Sonatina.Stage3.Steps.SelectRead
 
 /-!
-# Tests of the version-15 reader: the profile and the module optimizer's record (`s4/modsteps`)
+# Tests of the version-16 reader: the profile and the module optimizer's record (`s4/modsteps`)
 
-On FeConstant's sidecar at the module schedule `cfg` (`ModTests/FeConstant.cfg.sidecar.json`, `s4/cutover/first15/cfg/FeConstant`) and edited copies:
+On FeConstant's sidecar at the module schedule `cfg` (`ModTests/FeConstant.cfg.sidecar.json`, `s4/v24/rungs/cfg/FeConstant`) and edited copies:
 
 - the profile is read (`-O1`'s: the experimental schedule replaced the module schedule, so the record's passes are not the
   profile's, which the scripts' lint reports); the record replays from `ir_unoptimized` to `ir` and is two passes,
@@ -46,6 +46,11 @@ def modArr (i : Nat) (f : Json → Json) (j : Json) : Json :=
   | .arr a => .arr (a.modify i f)
   | j => j
 
+/-- The JSON object without the key `k`. -/
+def dropKey (k : String) : Json → Json
+  | .obj kvs => Json.mkObj (kvs.toList.filter fun (k', _) => k' != k)
+  | j => j
+
 /-- The JSON of the record's pass `i`. -/
 def modPass (i : Nat) (f : Json → Json) : Json → Json := modKey "module_steps" (modKey "passes" (modArr i f))
 
@@ -56,7 +61,9 @@ def modPass (i : Nat) (f : Json → Json) : Json → Json := modKey "module_step
   let (profile, mo) ← IO.ofExcept (recordOf text)
   expect "the profile" (profile.name == "O1" && profile.level == "O1" && profile.lateCleanup == "speed" &&
     profile.returnDataSizeBound && profile.objectModuleFacts && profile.scalarizeModuleFacts &&
-    profile.sccpRemovesDeadCalls && profile.gvnMergesCalls && profile.switches.length == 12)
+    profile.sccpRemovesDeadCalls && profile.gvnMergesCalls && profile.gvnMergesObjectReads && profile.objectNoaliasRoots &&
+    [profile.calldataSizeBound, profile.codeSizeBound, profile.extCodeSizeBound, profile.msizeBound].all
+      (· == some (2 ^ 62 - 1)) && profile.switches.length == 12)
   expect "the record is not the profile's schedule" (profile.passKinds != mo.map (·.name))
   expect "two passes" (mo.map (·.name) == ["fold_fresh", "cfg_cleanup"])
   match mo with
@@ -120,10 +127,32 @@ def modFirstFunc (f : Json → Json) : Json → Json :=
   -- the profile: an unknown key, an unknown name, a module step with passes that is not `func_passes`
   refuses "a profile key" (← edit text (modKey "profile" fun j => j.setObjVal! "extra" (.bool true))) ["profile", "extra"]
   refuses "a profile name" (← edit text (modKey "profile" (modKey "name" fun _ => .str "fast"))) ["profile", "fast"]
+  -- the eleven keys of `passes`: one left out (version 15 had five), a gate that is no Boolean, a bound that is no
+  -- natural number or not below 2^64
+  let passes (f : Json → Json) := modKey "profile" (modKey "passes" f)
+  refuses "a gate left out" (← edit text (passes (dropKey "msize_bound"))) ["profile", "passes", "no key msize_bound"]
+  refuses "the five-key passes" (← edit text (passes fun _ => Json.mkObj
+    [("return_data_size_bound", .bool true), ("object_module_facts", .bool true), ("scalarize_module_facts", .bool true),
+     ("sccp_removes_dead_calls", .bool true), ("gvn_merges_calls", .bool true)])) ["profile", "passes", "no key"]
+  refuses "a gate that is no Boolean" (← edit text (passes (modKey "object_noalias_roots" fun _ => toJson 1))) ["profile"]
+  refuses "a bound that is a string" (← edit text (passes (modKey "calldata_size_bound" fun _ => .str "7"))) ["profile"]
+  refuses "a bound that is a fraction" (← edit text (passes (modKey "code_size_bound" fun _ => .num ⟨15, 1⟩))) ["profile"]
+  refuses "a bound past a u64" (← edit text (passes (modKey "ext_code_size_bound" fun _ => toJson (2 ^ 64))))
+    ["profile", "ext_code_size_bound", "2^64"]
   refuses "a module step's passes"
     (← edit text (modKey "profile" (modKey "module" (modKey "steps"
       (modArr 0 fun _ => Json.mkObj [("kind", .str "inline"), ("passes", toJson ["sccp"])])))))
     ["profile", "inline has passes"]
+
+-- The verified profile's bounds: `CalldataFits` and `CodeFits` are `2^64 - 1`, the other two assume nothing.
+#eval show IO Unit from do
+  let text ← IO.FS.readFile cfgPath
+  let verified ← edit text (modKey "profile" (modKey "passes" fun j =>
+    ((j.setObjVal! "calldata_size_bound" (toJson (2 ^ 64 - 1))).setObjVal! "code_size_bound" (toJson (2 ^ 64 - 1))
+      |>.setObjVal! "ext_code_size_bound" .null |>.setObjVal! "msize_bound" .null)))
+  let (profile, _) ← IO.ofExcept (recordOf verified)
+  expect "the bounds" (profile.calldataSizeBound == some (2 ^ 64 - 1) && profile.codeSizeBound == some (2 ^ 64 - 1) &&
+    profile.extCodeSizeBound.isNone && profile.msizeBound.isNone)
 
 /-! ## Texts -/
 

@@ -26,9 +26,10 @@ import Fe.Sonatina.Stage3.Steps.MemFwdSim
    load forwarded to another forwarded load's result gets that load's value) replaced by the fact's value in their uses
    (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
 2. the loads of hops 0m, 0 and 1 removed (`AdceH.checkFunc`, at `Rel.eqSub`);
-2b. the `memzero`s `f'` lacks that the statements after them in their block rewrite before memory can be read (the zero-fill of
-   a buffer the stores after it fill), and the `memzero`s of no bytes, removed (`LsCover.covOk`, at `Rel.eqSubV`:
-   `LsCover.covSim`);
+2b. the `memzero`s and `mstore`s `f'` lacks whose bytes the statements after them, in their block or the blocks after it,
+   rewrite before memory can be read, or that no run reads before an exit that reads no memory (the zero-fill of a buffer the
+   stores after it fill; windows carried over edges to the claims of the blocks they go to), and the `memzero`s of no bytes,
+   removed (`LsCover.covOk`, at `Rel.eqSubV`: `LsCover.covSim`);
 2c. the `evm_sstore`s and `evm_tstore`s `f'` lacks that a later store of the same kind and slot overwrites in their block before
    anything may read the slot or end the run (`StoDead.deadOk`, at `Rel.eqSub`: `StoDead.deadSim`);
 3. the stores into write-only roots, that `f'` lacks, removed (`LsDead.deadOk`, at the injection with private blocks `Rel.injW`);
@@ -88,7 +89,7 @@ def stage3 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
   dropStores (deadOf structs f f') (stage2 structs f f') f'
 
 theorem stage2_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage2 structs f f').name = f.name := by
-  simp only [stage2, StoDead.dropSto, stage2b, LsCover.dropCov, stage2With, dropDefs_name, mapFuncM_eq]
+  simp only [stage2, StoDead.dropSto, stage2b, LsCover.dropCov_name, stage2With, dropDefs_name, mapFuncM_eq]
   rfl
 
 theorem stage3_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage3 structs f f').name = f.name := by

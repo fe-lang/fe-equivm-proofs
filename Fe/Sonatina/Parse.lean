@@ -820,7 +820,7 @@ def parseStepKind (s : String) : P StepKind :=
   | none => throw s!"unknown step kind {s}"
 
 /-- The sidecar version the chain's Stage 3 reads (`sidecarVersions` has the machine IR's older ones as well). -/
-def chainVersion : Nat := 15
+def chainVersion : Nat := 16
 
 /-- The keys of a function step's facts in a sidecar of `version` (`SidecarStepFacts`): version 13 adds `hoists`
     (`licm`), `strength` (`loop_strength_reduce`) and `load_store` (`load_store`) to the six of version 5, empty
@@ -924,12 +924,13 @@ def parseSectionModule (text : String) : P Module := do
     optimizer (`ir_unoptimized`), and 13 adds `hoists`, `strength` and `load_store` to the facts of every function step
     (`factKeys`) and the `ranges` of the `range_branch_simplify` steps, and 14 adds the compile's profile (`profile`) and the
     record of the module optimizer (`module_steps`, `Stage3/Steps/ModRead.lean`), and 15 changes the profile's pass gates
-    (`ModRead.readProfile`).  Versions 6 to 14 are no longer read: the chain's Stage 3 reads version 15 only
+    (`ModRead.readProfile`), 16 adds six more (`gvn_merges_object_reads`, `object_noalias_roots` and the four byte length
+    bounds).  Versions 6 to 15 are no longer read: the chain's Stage 3 reads version 16 only
     (`chainVersion`); 4 and 5 are the machine IR's old test inputs. -/
 def sidecarVersions : List Nat := [4, 5, chainVersion]
 
 /-- The keys of a sidecar's JSON object in a sidecar of `version` (one of `sidecarVersions`), as `fe build --emit sidecar`
-    writes them (`sidecar.rs`): every sidecar of corpus v23 and every fixture has exactly these, and the readers reject
+    writes them (`sidecar.rs`): every sidecar of corpus v24 and every fixture has exactly these, and the readers reject
     any other (`Steps.Schemas.exactKeys`), as they do for the record of machine steps.  Version 12 adds `ir_unoptimized`,
     14 `profile` and `module_steps`. -/
 def sidecarKeys (version : Nat) : List String :=

@@ -29,7 +29,7 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
 set_option maxRecDepth 1000000
 
-/-- FeCodeScalar deployed by its `.bin` bytes: `slice3f_deployed` for corpus v23's `-O1` build. -/
+/-- FeCodeScalar deployed by its `.bin` bytes: `slice3f_deployed` for corpus v24's `-O1` build. -/
 theorem FeCodeScalar.deployed_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}
     {I : ExecutionEnv} {args : ByteArray} (hI : I.code = FeCodeScalar.initBin ++ args)
     (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)
