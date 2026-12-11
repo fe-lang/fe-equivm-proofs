@@ -292,7 +292,8 @@ def segsOkWhy (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : Fn
 def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Nat := do
   let f ← U.func? r.symbol
   let body ← (P.funcs[← r.func?]?).bind Func.body?
-  let bUid ← jump? (← f.blocks.head?).term
+  let pro ← f.blocks.head?
+  let bUid ← jump? pro.term
   let bU ← f.block? bUid
   let blkN ← body.blocks[body.entry]?
   let rec ranges : List Statement → Nat → Option Nat
@@ -307,7 +308,7 @@ def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : F
       | none => some st.id
   match segsOf r bUid bU.body blkN.statements.toList 0 with
   | none => ranges blkN.statements.toList 0
-  | some segs => stmts (entryAbs P body r f.params) segs
+  | some segs => stmts (proAbs P body r f ((deadObjs f pro.body).getD [])) segs
 
 /-- `segsOk` with `stmtOkT folds`. -/
 def segsOkT (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs →
@@ -380,6 +381,23 @@ def haltWhy (P : Program) (r : FnRec) (bs : BlockSh) : String :=
   | .fail (.assert none), .revertWord .., _ => "halt: fail, U not Panic(1)"
   | t, u, _ => s!"terminator: {termName t} against {uTermName u}"
 
+/-- `stopOk`'s refusal, then `haltOk`'s. -/
+def stopWhy (P : Program) (r : FnRec) (bs : BlockSh) : String :=
+  match bs.blkN.terminator, bs.bU.term, lastCall? bs.blkN with
+  | .unreachable, .returnWord o, some (g, args) =>
+    if !builtinIs P g .ReturnWord (fun ps => match ps.toList with
+        | [pty] => (wordTy? P pty).isSome
+        | _ => false) then "stop: returnWord, no ReturnWord call"
+    else match args.toList with
+      | [x] =>
+        if (match bs.exit.cls x.value with
+            | some (.word 256 _) => false
+            | _ => true) then "stop: ReturnWord, value class"
+        else if !valIs r x.value (some o) then "stop: ReturnWord, U value"
+        else "stop: ReturnWord"
+      | _ => "stop: ReturnWord, arguments"
+  | _, _, _ => haltWhy P r bs
+
 /-- `blkTermOk`'s refusal. -/
 def termWhy (P : Program) (U : HModule) (r : FnRec) (blks : List BlockSh) (bs : BlockSh) : String :=
   match bs.blkN.terminator, bs.bU.term with
@@ -391,7 +409,7 @@ def termWhy (P : Program) (U : HModule) (r : FnRec) (blks : List BlockSh) (bs : 
       | .imm _ x => if x != 0 then edgeWhy r blks bs t nz else edgeWhy r blks bs e z
       | .var _ => if !edgeOk r blks bs t nz then edgeWhy r blks bs t nz else edgeWhy r blks bs e z
   | .unreachable, .base .unreachable => "terminator: unreachable, U call may return"
-  | _, _ => haltWhy P r bs
+  | _, _ => stopWhy P r bs
 
 /-- `shapeOf`'s first refusal, `none` when it accepts; with `stmtOkT folds`. -/
 def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String := do
@@ -403,13 +421,13 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   let some u0 := jump? pro.term | return "prologue: no jump"
   if entryOk P body r f.params = false then return "entry"
   if pro.phis ≠ [] then return "prologue: phis"
-  if pro.body.isEmpty = false then return "prologue: instructions"
+  let some zs := deadObjs f pro.body | return "prologue: instructions"
   if r.prologue ≠ [] then return "prologue: slot objects"
   if r.helpers ≠ [] then return "helper blocks"
   if r.phis ≠ [] then return "phis"
   if r.edges ≠ [] then return "edge blocks"
   if r.sides ≠ [] then return "side blocks"
-  let a0 := entryAbs P body r f.params
+  let a0 := proAbs P body r f zs
   let blks ← match blocksWhy folds P f fns body r a0 with
     | .ok blks => pure blks
     | .error e => return e

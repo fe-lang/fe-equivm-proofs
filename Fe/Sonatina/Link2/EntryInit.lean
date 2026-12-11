@@ -595,7 +595,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
               cases hr''
             · cases ho'
               rw [← hsym] at hc
-              obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s w #[] _ [] (hargsRel hvs) hrel).2 _ rfl
+              obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s w #[] _ [] (hargsRel hvs) hrel).2 _ rfl quiet_nil
               refine ⟨fun vals st' h => (by cases h), fun out h => ?_⟩
               cases h
               exact ⟨e', exec_bind_exit (callFunc_exitsWith hex), hm⟩
