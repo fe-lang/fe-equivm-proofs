@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.CodeLoadCheck
 import Fe.Sonatina.Stage3.Steps.S11a
 import Fe.Sonatina.Cfg.AdceHEvm
 
@@ -25,17 +26,6 @@ declaration binds (`WB`, from `tyWB` of the declared types).
 namespace Fe.Sonatina.Stage3.Place.CodeLoad
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place.S11a
-
-/-! ## The statements -/
-
-/-- The window for the offset `off`: scratch block `vP`, result `vD`. -/
-def win (vP : Nat) (off : Operand) (vD : Nat) : List HStmt :=
-  [⟨[(vP, .ptr (.int 256))], .base (.alloca (.int 256))⟩,
-   ⟨[], .base (.evm .codeCopy [.var vP, off, .imm 256 32])⟩,
-   ⟨[(vD, .int 256)], .base (.mload (.var vP) (.int 256))⟩]
-
-/-- The statement the window replaces. -/
-def cl (vD : Nat) (off : Operand) : HStmt := ⟨[(vD, .int 256)], .base (.evm .codeLoad [off])⟩
 
 /-! ## What the code reads -/
 
@@ -257,16 +247,6 @@ def WordLt (v : H.Val) : Prop := ∀ bits n, v = .int bits n → n < 2 ^ 256
 
 /-- Every integer in the environment is below `2 ^ 256`. -/
 abbrev WB (e : HEnv) : Prop := ∀ (k : Nat) (v : H.Val), e[k]? = some v → WordLt v
-
-/-- An immediate offset below `2 ^ 256`; a variable's value is `WB`'s. -/
-def immOk : Operand → Bool
-  | .imm _ c => decide (c < 2 ^ 256)
-  | .var _ => true
-
-/-- A declared type that holds no integer above 256 bits. -/
-def tyWB : Ty → Bool
-  | .int k => decide (k ≤ 256)
-  | _ => true
 
 theorem WordLt.word_lt {v : H.Val} (h : WordLt v) (addr : Nat → Nat) : v.word addr < 2 ^ 256 := by
   cases v with

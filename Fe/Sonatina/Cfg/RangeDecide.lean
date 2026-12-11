@@ -392,4 +392,52 @@ private def checkFacts : Facts :=
 #guard checkFacts.decideIsZero (.var 1) == none
 #guard checkFacts.decideIsZero (.var 9) == none
 
+/-! ## Map-backed comparison decisions (`decidedByM`) -/
+
+/-- `Facts.decideCmp` reading operand intervals from `FactsM`. -/
+def FactsM.decideCmp (M : FactsM) (op : CmpOp) (a b : Operand) : Option Bool :=
+  match M.opIv a, M.opIv b with
+  | some ia, some ib => Iv.decideCmp op ia ib
+  | _, _ => none
+
+/-- `Facts.decideIsZero` reading operand intervals from `FactsM`. -/
+def FactsM.decideIsZero (M : FactsM) (a : Operand) : Option Bool :=
+  match M.opIv a with
+  | some i => if i.hi = 0 then some true else if 0 < i.lo then some false else none
+  | none => none
+
+/-- `decideCond` reading operand intervals from `FactsM`. -/
+def decideCondM (M : FactsM) : Cond → Option Bool
+  | .cmp _ op a b => M.decideCmp op a b
+  | .isZero _ a => M.decideIsZero a
+
+/-- Map-backed `decidedBy` (`decidedByM_eq`). -/
+def decidedByM (M : FactsM) (s : HStmt) (v : Nat) : Option Bool :=
+  match s.dsts, resultCondM M s with
+  | [(v', _)], some k => if v' == v then decideCondM (stepFactsM none M s) k else none
+  | _, _ => none
+
+theorem decideCondM_eq {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (k : Cond) :
+    decideCondM M k = decideCond F k := by
+  cases k with
+  | cmp _ op a b => simp only [decideCondM, decideCond, FactsM.decideCmp, Facts.decideCmp, h.opIv_eq]
+  | isZero _ a => simp only [decideCondM, decideCond, FactsM.decideIsZero, Facts.decideIsZero, h.opIv_eq]
+
+theorem decidedByM_eq {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (s : HStmt) (v : Nat) :
+    decidedByM M s v = decidedBy F s v := by
+  have hnone : M.Equiv none F := ⟨h.1, fun _ hc => by cases hc⟩
+  unfold decidedByM decidedBy
+  rw [resultCondM_eq h]
+  cases s.dsts with
+  | nil => rfl
+  | cons d ds =>
+    cases ds with
+    | cons _ _ => rfl
+    | nil =>
+      cases resultCond F s with
+      | none => rfl
+      | some k =>
+        dsimp only
+        rw [decideCondM_eq (stepFactsM_equiv hnone s) k]
+
 end Fe.Sonatina.Cfg.RangeH

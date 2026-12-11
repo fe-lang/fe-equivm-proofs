@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.ReuseWord
 # Tests of the `reuse_terminal_word_buffers` checker
 
 The step of the pass in the `-O1` sidecars `FalseNft` (an `evm_return_word`) and `RevertingNft` (an
-`evm_revert_bare_word`), as corpus v23 records them (`S13Tests/*.O1.sidecar.json`; FeConstant, the return's example before
+`evm_revert_bare_word`), as corpus v24 records them (`S13Tests/*.O1.sidecar.json`; FeConstant, the return's example before
 v23, now returns its word directly and has no step of the pass): `ReuseWord.checkUpdate` accepts it, each
 mutant of the recorded step or of the object after it is refused for the reason it should be (`passCheck.why`): a store of
 another address, a return of another length, a word of another type, an address that is not a 32-byte `evm_malloc`
@@ -15,7 +15,7 @@ The allocation in a block that dominates the store's (`s3/relvalid/PLAN-reuse.md
 allocates, casts and branches to a return and a revert block that store and return the word (the output `checkFunc`
 accepts, kernel decided, and `reuse_funcSimAt` follows), the same with the store's block not dominated by the allocation
 (refused: the input fails `hPre`), an allocation of another size, the cast of a pointer that is not an allocation of the
-function, an allocation id also defined by a phi (`winScan` refuses); and the real `Ripemd160.O1` pair of corpus v23, whose
+function, an allocation id also defined by a phi (`winScan` refuses); and the real `Ripemd160.O1` pair of corpus v24, whose
 allocation is in a block that dominates the store's.
 -/
 

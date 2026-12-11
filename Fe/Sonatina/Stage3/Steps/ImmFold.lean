@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.ImmFoldCheck
 import Fe.Sonatina.Cfg.HInst
 import Fe.Sonatina.Cfg.Rename
 
@@ -272,18 +273,6 @@ theorem hstep_fold {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State} 
     cases hf
 
 /-! ## The substitution -/
-
-/-- The operand through the aliases `L`: a value `v ↦ t` of `L` is `t`, a value or an immediate. -/
-def aliasOp (L : List (Nat × Operand)) : Operand → Operand
-  | .var v => (L.lookup v).getD (.var v)
-  | .imm w n => .imm w n
-
-def mapBlock (L : List (Nat × Operand)) (b : HBlock) : HBlock :=
-  { b with phis := b.phis.map (mapPhi (aliasOp L)), body := b.body.map (HStmt.mapOps (aliasOp L)),
-           term := b.term.mapOps (aliasOp L) }
-
-/-- `f` with each use of a value `v ↦ t` of `L` replaced by `t`. -/
-def mapFunc (L : List (Nat × Operand)) (f : HFunc) : HFunc := { f with blocks := f.blocks.map (mapBlock L) }
 
 /-- An operand reads the same through the aliases where each aliased value it names holds its alias's value. -/
 theorem evalOp_aliasOp {L : List (Nat × Operand)} {e : HEnv} {o : Operand}

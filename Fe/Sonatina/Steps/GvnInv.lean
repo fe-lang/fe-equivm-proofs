@@ -619,10 +619,10 @@ section enter
 variable {f : Func}
 
 /-- A phi's operand from a reachable predecessor dominates the predecessor's end. -/
-theorem domAt_phiUse (hwf : f.wf sig syms = true) {T : DomTree} {p : Nat} {pblk : Block}
-    (hpb : f.block? p = some pblk) {v : Nat} (h : phiUseOk (defsOf f) T p (.var v) = true) :
+theorem domAt_phiUse (hwf : f.wf sig syms = true) {T : DomTree} (he : T.eulerCheck = true) {p : Nat} {pblk : Block}
+    (hpb : f.block? p = some pblk) {v : Nat} (h : phiUseOkE (defsOf f) T p (.var v) = true) :
     DomAt f T p pblk.body.length v := by
-  rcases phiUseOk_sound (Func.wf_ids hwf) h with hp | ⟨d, ha, hdef⟩
+  rcases phiUseOkE_sound_of_check (Func.wf_ids hwf) he h with hp | ⟨d, ha, hdef⟩
   · exact Or.inl hp
   · by_cases hdp : d = p
     · subst hdp
@@ -769,7 +769,7 @@ theorem ginv_enter {f : Func} {X : StepCtx} (hB : X.inB = .ofListBy (·.id) f.bl
     have hin := inc_mem hinc
     have how := (Func.wf_operands hwf hmem).1 φ hφ _ hin
     have hoat : OpAt f q qblk.body.length o := fun w hw =>
-      domAt_phiUse hwf hqb (hw ▸ hssa φ hφ _ hin hqr)
+      domAt_phiUse hwf (ssa_euler hs) hqb (hw ▸ hssa φ hφ _ hin hqr)
     obtain ⟨n, hn1, _, _⟩ := G how hoat
     refine ⟨o, n, hin, hinc, how, hoat, hn1, ?_⟩
     rw [hget, ((Func.wf_words hwf).2 blk hmem).1 φ hφ, phi_val_word hwf hmem hφ hin hi.1 hov]
@@ -994,7 +994,7 @@ theorem enter_phi {env : Env} {q b : Nat} (hi : BlockInv f (domTree f) (env, som
   have hin := inc_mem hinc
   have how := (Func.wf_operands hwf hmem).1 φ hφ _ hin
   have hoat : OpAt f q qblk.body.length o := fun w hw =>
-    domAt_phiUse hwf hqb (hw ▸ hssa φ hφ _ hin hi.2.2.2.1)
+    domAt_phiUse hwf (ssa_euler hs) hqb (hw ▸ hssa φ hφ _ hin hi.2.2.2.1)
   have hword : ∃ n, opVal env o = some (.int 256 n) ∧ n < W := by
     cases o with
     | var u =>

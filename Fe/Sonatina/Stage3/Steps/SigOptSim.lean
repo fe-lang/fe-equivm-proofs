@@ -35,7 +35,7 @@ theorem calls_stmt (F : Facts P f) {b : HBlock} (hb : b ∈ f.blocks) {s : HStmt
     {as : List Operand} {p : Plan} (hcall : callOf s = some (g, as)) (hp : P.lookup g = some p) :
     argsCheck f (sigma P f) as p.params p.paramTys = true ∧ dstsCheck s.dsts p.lanes p.retTys = true := by
   have := List.all_eq_true.mp (List.all_eq_true.mp F.calls b hb) s hs
-  simp only [hcall, hp, Bool.and_eq_true] at this
+  simp only [hcall, hp, argsCheckM_eq, Bool.and_eq_true] at this
   exact ⟨this.1.1, this.1.2⟩
 
 /-- A dropped or forwarded result lane is a value the output never reads. -/
@@ -494,7 +494,7 @@ theorem term_sim (F : Facts P f) {bid : Nat} {blk : HBlock} (hbf : f.block? bid 
       have hvs' : vs' = selL p.lanes vs := Option.some.inj (hm.symm.trans (mapM_selL p.lanes hvs))
       have hck : retCheck f os p.lanes p.retTys = true := by
         have hown' := F.own
-        simp only [ownOk, hown, Bool.and_eq_true] at hown'
+        simp only [ownOk, hown, retCheckM_eq, Bool.and_eq_true] at hown'
         have := List.all_eq_true.mp hown'.2 blk hbm
         rwa [hos] at this
       have hfwd : ∀ (j i : Nat), p.lanes[j]? = some (.fwd i) → vs[j]? = args[i]? := by
@@ -747,7 +747,7 @@ theorem entry_sim (F : Facts P f) {cl : Call (HLang c I) (HLang c I)} {env' : HE
       simpa [K, hown, convOf, planConv] using hpre
     obtain ⟨hao, hargs', hst⟩ := hpre'
     have hown' := F.own
-    simp only [ownOk, hown, Bool.and_eq_true, beq_iff_eq] at hown'
+    simp only [ownOk, hown, paramsCheckM_eq, Bool.and_eq_true, beq_iff_eq] at hown'
     obtain ⟨⟨⟨⟨hty, -⟩, hck⟩, -⟩, -⟩ := hown'
     rw [hty] at hao
     have hlen : f.params.length = p.params.length := paramsCheck_length hck

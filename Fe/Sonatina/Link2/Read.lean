@@ -8,19 +8,21 @@ import Fe.IR.Load
 # Reading the compiler's lowering record (`<Contract>.link2.json`, tip T4a)
 
 `fe build --emit link2` writes, beside a contract's spec IR, one plan per function of the handover module U
-(`ir_unoptimized`), in module order (`s4/link2/HANDOFF-T1.md`, "The exact JSON shape", and its section "Version 2": the
-reader reads version 2 only).  `planOf P keyOf U text` reads each plan into a `FnRec`, strictly: every object has
-exactly the keys the writer writes, every number is a JSON natural number (an immediate's word a decimal string), every
-tag is one of the writer's.
+(`ir_unoptimized`), in module order (`s4/link2/HANDOFF-T1.md`, "The exact JSON shape", and its section "Version 2";
+version 3 adds the class shapes of `s4/link2/HANDOFF-CLASS.md`: the reader reads version 3 only).  `planOf P keyOf U text`
+reads each plan into a `FnRec`, strictly: every object has exactly the keys the writer writes, every number is a JSON
+natural number (an immediate's word a decimal string), every tag is one of the writer's.
 
 - Classes (tip T4b): the record writes the compiler's runtime class of each U parameter, of each argument of the body
-  and of the result; the classes it has no `Class` for it marks `{"unsupported": kind}`, with a `class` gap.  The
+  and of the result; the classes it has no `Class` for it marks `{"unsupported": kind}`, with a `class` gap, or, in
+  version 3, as a pointer `scalar`, a `providerRef` of code or of a storage lane, a `constRef` or an `objectRef`, which
+  the reader parses strictly and keeps as the kind (`RecClass.kind`), so that each is refused as before.  The
   reader takes each such class from the N type (`classOf`, as the checker does), and keeps it when the compiler's class
   is that class's (`agrees`: a view passed by value is what it reaches; `aggregate` an aggregate, `scalar` a fixed
   string, `providerRef` a reference to a zero-sized place); else the plan is not read, with the reason (a class that
   needs memory is T5's).  A class the record writes as one `Class` has is read as written (a view of a value of that
   class as the view's): the checker compares it with the value's (`valClass`) where it uses it.
-- Gaps the compiler locates in U (version 2: `unsited` code, an `unsitedBlock`, a `slotWithoutRoot` object, the
+- Gaps the compiler locates in U (`unsited` code, an `unsitedBlock`, a `slotWithoutRoot` object, the
   statements of a `projectionCall`) do not keep a plan from being read when they all lie in U blocks that no run
   reaches when a branch on an immediate takes its one side (`gapsWhy`).  A plan with a located gap in live code, or
   with a gap of another kind, is not read: its symbol and the reasons are kept, its record left out.
@@ -91,8 +93,24 @@ def RecClass.name : RecClass → String
   | .known c => reprStr c
   | .kind k => k
 
-/-- A class as the record writes it: `{"word": {"bits", "signed"}}`, `"erased"`, `{"stateRef": space}`, or
-    `{"unsupported": kind}`. -/
+/-- A view of a reference class as the record writes it: `"whole"`, `{"variant": n}` or `{"lane": {"offset", "width",
+    "shared"}}`.  Whether it is a lane. -/
+def viewIsLane (j : Json) : R Bool := do
+  if j == .str "whole" then return false
+  match ← tagged "a view" j with
+  | ("variant", n) => discard <| nat "a variant" n; return false
+  | ("lane", l) =>
+    exactKeys "a lane" ["offset", "width", "shared"] l
+    discard <| natAt l "offset"
+    discard <| natAt l "width"
+    discard <| l.getObjValAs? Bool "shared"
+    return true
+  | _ => throw s!"not a view: {j.compress}"
+
+/-- A class as the record writes it: `{"word": {"bits", "signed"}}`, `"erased"`, `{"stateRef": space}`,
+    `{"unsupported": kind}`, or one of the four shapes of version 3 the proof has no `Class` for, each read as its kind:
+    `{"scalar": {"role": "pointer", "space": "memory", "word": {"bits", "signed"}}}`, `{"providerRef": {"space",
+    "view"}}` (of `code`, or of a `storage` or `transient` lane), `{"constRef": {"view"}}` and `{"objectRef": {"view"}}`. -/
 def cls (j : Json) : R RecClass := do
   if j == .str "erased" then return .known .erased
   match ← tagged "a class" j with
@@ -105,7 +123,27 @@ def cls (j : Json) : R RecClass := do
     if ["aggregate", "objectRef", "providerRef", "nativeRef", "constRef", "rawAddr", "scalar"].contains k then
       return .kind k
     else throw s!"not a class kind: {k}"
-  | _ => throw s!"not a class: {j.compress}"
+  | ("scalar", s) =>
+    exactKeys "a pointer class" ["role", "space", "word"] s
+    unless (← s.getObjValAs? String "role") == "pointer" && (← s.getObjValAs? String "space") == "memory" do
+      throw s!"not a pointer class: {j.compress}"
+    let w ← s.getObjVal? "word"
+    exactKeys "a word class" ["bits", "signed"] w
+    discard <| natAt w "bits"
+    discard <| w.getObjValAs? Bool "signed"
+    return .kind "scalar"
+  | ("providerRef", p) =>
+    exactKeys "a provider reference class" ["space", "view"] p
+    let space ← p.getObjValAs? String "space"
+    let lane ← viewIsLane (← p.getObjVal? "view")
+    unless space == "code" || (lane && ["storage", "transient"].contains space) do
+      throw s!"not a provider reference class: {j.compress}"
+    return .kind "providerRef"
+  | (k, r) =>
+    unless k == "constRef" || k == "objectRef" do throw s!"not a class: {j.compress}"
+    exactKeys s!"a {k} class" ["view"] r
+    discard <| viewIsLane (← r.getObjVal? "view")
+    return .kind k
 
 /-- The compiler's class of kind `k` is that of the class `c`: a view passed by value is what it reaches (the compiler
     strips views); an aggregate is `aggregate`, a fixed string `scalar`, a reference to a zero-sized place
@@ -334,7 +372,7 @@ def readsVar (b : HBlock) (k : Nat) : Bool :=
   b.phis.any (·.incoming.any (·.1 == .var k)) || b.body.any (·.inst.args.contains (.var k)) ||
     b.term.skel.args.contains (.var k)
 
-/-- Why the gaps of the plan `p` of the U function `f` keep it from being read: each located gap (`version` 2) that
+/-- Why the gaps of the plan `p` of the U function `f` keep it from being read: each located gap that
     lies in a U block of `liveUBlocks f` (an `unsited` instruction range or terminator, an `unsitedBlock`, a use of a
     `slotWithoutRoot` object, a range of a `projectionCall` statement), as `live <kind>`, and the kind of every other gap
     but a class (read where it occurs).  None: the plan is read.  Nothing here is trusted: the checker verifies the
@@ -651,14 +689,14 @@ def fnRec (P : Program) (keyOf : String → Option FuncId) (resolve : Json → R
   if n2.body.blocks == b0.blocks then return r
   return rename P b0 (← align P b0 n2.body n2.corr) r
 
-/-- The plans of a lowering record (`version` 2, no spec-ir error) of the U module `U`, each with its symbol: its record,
+/-- The plans of a lowering record (`version` 3, no spec-ir error) of the U module `U`, each with its symbol: its record,
     or why it is not read; renamed into N0's numbering by the record's bodies (`fnRec`), unless `hints` is false. -/
 def planOf (P : Program) (keyOf : String → Option FuncId) (resolve : Json → R Json) (U : HModule) (text : String)
     (hints : Bool := true) : R (List (String × R FnRec)) := do
   let j ← Json.parse text
   exactKeys "a lowering record" ["version", "object", "specIrError", "bodies", "plans"] j
   let version ← natAt j "version"
-  unless version == 2 do throw s!"lowering record version {version}, this reader reads 2"
+  unless version == 3 do throw s!"lowering record version {version}, this reader reads 3"
   discard <| j.getObjValAs? String "object"
   unless j.getObjValD "specIrError" == .null do
     throw s!"the spec-ir export failed: {(j.getObjValD "specIrError").compress}"

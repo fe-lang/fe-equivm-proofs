@@ -49,6 +49,14 @@ def selfOf (s : HStmt) : Option (Nat × Nat × Nat) :=
 def foldA (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Nat × Nat) :=
   (foldOf (s.mapOps (aliasOp L))).or (selfOf s)
 
+/-- `foldA` reading aliases from a precomputed `NatMap` (`foldAM_eq`). -/
+def foldAM (LM : Steps.NatMap Operand) (s : HStmt) : Option (Nat × Nat × Nat) :=
+  (foldOf (s.mapOps (aliasOpM LM))).or (selfOf s)
+
+theorem foldAM_eq (L : List (Nat × Operand)) (s : HStmt) :
+    foldAM (Steps.NatMap.ofList L) s = foldA L s := by
+  simp only [foldAM, foldA, aliasOpM_eq]
+
 /-- The constant a statement computes, from immediates and the constants `K`. -/
 abbrev foldK (K : Konst) (s : HStmt) : Option (Nat × Nat × Nat) := foldA K.alias s
 

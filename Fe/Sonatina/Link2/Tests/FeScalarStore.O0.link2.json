@@ -29759,7 +29759,14 @@
       "phis": [],
       "prologue": [],
       "ret": {
-        "unsupported": "scalar"
+        "scalar": {
+          "role": "pointer",
+          "space": "memory",
+          "word": {
+            "bits": 256,
+            "signed": false
+          }
+        }
       },
       "roots": [],
       "sides": [],
@@ -30530,7 +30537,9 @@
           "key": "<std::abi::sol::SolDecoder as core::abi::AbiDecoder<std::abi::sol::Sol>>::base",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -30540,7 +30549,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -30623,7 +30634,14 @@
           "key": "core::ptr::cast<u8, u256>",
           "params": [
             {
-              "unsupported": "scalar"
+              "scalar": {
+                "role": "pointer",
+                "space": "memory",
+                "word": {
+                  "bits": 256,
+                  "signed": false
+                }
+              }
             }
           ],
           "unwinds": false
@@ -30633,7 +30651,14 @@
       "params": [
         {
           "class": {
-            "unsupported": "scalar"
+            "scalar": {
+              "role": "pointer",
+              "space": "memory",
+              "word": {
+                "bits": 256,
+                "signed": false
+              }
+            }
           },
           "input": {
             "param": 0
@@ -30643,7 +30668,14 @@
       "phis": [],
       "prologue": [],
       "ret": {
-        "unsupported": "scalar"
+        "scalar": {
+          "role": "pointer",
+          "space": "memory",
+          "word": {
+            "bits": 256,
+            "signed": false
+          }
+        }
       },
       "roots": [],
       "sides": [],
@@ -31646,10 +31678,14 @@
           "key": "core::abi::decode_field<std::abi::sol::Sol, u256, std::abi::sol::SolDecoder, core::ptr::MemSlice<u8>>",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             },
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -31659,7 +31695,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -31667,7 +31705,9 @@
         },
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 1
@@ -33787,10 +33827,14 @@
           "key": "<u256 as core::abi::Decode<std::abi::sol::Sol>>::decode_payload<std::abi::sol::SolDecoder, core::ptr::MemSlice<u8>>",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             },
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -33800,7 +33844,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -33808,7 +33854,9 @@
         },
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 1
@@ -33905,10 +33953,14 @@
           "key": "<(u256,) as core::abi::Decode<std::abi::sol::Sol>>::decode_payload<std::abi::sol::SolDecoder, core::ptr::MemSlice<u8>>",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             },
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -33918,7 +33970,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -33926,7 +33980,9 @@
         },
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 1
@@ -36962,7 +37018,14 @@
           "key": "core::abi::AbiFrame::from_raw_parts",
           "params": [
             {
-              "unsupported": "scalar"
+              "scalar": {
+                "role": "pointer",
+                "space": "memory",
+                "word": {
+                  "bits": 256,
+                  "signed": false
+                }
+              }
             },
             {
               "word": {
@@ -36978,7 +37041,14 @@
       "params": [
         {
           "class": {
-            "unsupported": "scalar"
+            "scalar": {
+              "role": "pointer",
+              "space": "memory",
+              "word": {
+                "bits": 256,
+                "signed": false
+              }
+            }
           },
           "input": {
             "param": 0
@@ -37417,7 +37487,9 @@
           "key": "<core::ptr::MemSlice<u8> as core::abi::ByteInput>::len",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -37427,7 +37499,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -37611,7 +37685,9 @@
           "key": "core::ptr::MemSlice<u8>::len",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -37621,7 +37697,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -38256,7 +38334,9 @@
           "key": "<std::abi::sol::SolDecoder as core::abi::AbiDecoder<std::abi::sol::Sol>>::pos",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -38266,7 +38346,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -38369,7 +38451,14 @@
       "phis": [],
       "prologue": [],
       "ret": {
-        "unsupported": "scalar"
+        "scalar": {
+          "role": "pointer",
+          "space": "memory",
+          "word": {
+            "bits": 256,
+            "signed": false
+          }
+        }
       },
       "roots": [],
       "sides": [],
@@ -38459,7 +38548,14 @@
       "phis": [],
       "prologue": [],
       "ret": {
-        "unsupported": "scalar"
+        "scalar": {
+          "role": "pointer",
+          "space": "memory",
+          "word": {
+            "bits": 256,
+            "signed": false
+          }
+        }
       },
       "roots": [],
       "sides": [],
@@ -38529,7 +38625,9 @@
           "key": "core::ptr::MemSlice<u8>::ptr",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -38539,7 +38637,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -38549,7 +38649,14 @@
       "phis": [],
       "prologue": [],
       "ret": {
-        "unsupported": "scalar"
+        "scalar": {
+          "role": "pointer",
+          "space": "memory",
+          "word": {
+            "bits": 256,
+            "signed": false
+          }
+        }
       },
       "roots": [],
       "sides": [],
@@ -38639,7 +38746,14 @@
       "phis": [],
       "prologue": [],
       "ret": {
-        "unsupported": "scalar"
+        "scalar": {
+          "role": "pointer",
+          "space": "memory",
+          "word": {
+            "bits": 256,
+            "signed": false
+          }
+        }
       },
       "roots": [],
       "sides": [],
@@ -38709,7 +38823,14 @@
           "key": "core::abi::ptr_offset",
           "params": [
             {
-              "unsupported": "scalar"
+              "scalar": {
+                "role": "pointer",
+                "space": "memory",
+                "word": {
+                  "bits": 256,
+                  "signed": false
+                }
+              }
             },
             {
               "word": {
@@ -38725,7 +38846,14 @@
       "params": [
         {
           "class": {
-            "unsupported": "scalar"
+            "scalar": {
+              "role": "pointer",
+              "space": "memory",
+              "word": {
+                "bits": 256,
+                "signed": false
+              }
+            }
           },
           "input": {
             "param": 0
@@ -38746,7 +38874,14 @@
       "phis": [],
       "prologue": [],
       "ret": {
-        "unsupported": "scalar"
+        "scalar": {
+          "role": "pointer",
+          "space": "memory",
+          "word": {
+            "bits": 256,
+            "signed": false
+          }
+        }
       },
       "roots": [],
       "sides": [],
@@ -38874,10 +39009,14 @@
           "key": "<std::abi::sol::SolDecoder as core::abi::AbiDecoder<std::abi::sol::Sol>>::read_word<core::ptr::MemSlice<u8>>",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             },
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -38887,7 +39026,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -38895,7 +39036,9 @@
         },
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 1
@@ -39226,7 +39369,9 @@
           "params": [
             "erased",
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -39236,7 +39381,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 1
@@ -39313,7 +39460,9 @@
           "params": [
             "erased",
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -39323,7 +39472,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 1
@@ -40960,7 +41111,9 @@
           "key": "<std::abi::sol::SolDecoder as core::abi::AbiDecoder<std::abi::sol::Sol>>::set_base",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             },
             {
               "word": {
@@ -40976,7 +41129,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -41091,7 +41246,9 @@
           "key": "<std::abi::sol::SolDecoder as core::abi::AbiDecoder<std::abi::sol::Sol>>::set_pos",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             },
             {
               "word": {
@@ -41107,7 +41264,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -41913,7 +42072,9 @@
           "key": "<core::ptr::MemSlice<u8> as core::abi::ByteSource>::size",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             }
           ],
           "unwinds": false
@@ -41923,7 +42084,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -42424,7 +42587,14 @@
           "key": "core::abi::store_word",
           "params": [
             {
-              "unsupported": "scalar"
+              "scalar": {
+                "role": "pointer",
+                "space": "memory",
+                "word": {
+                  "bits": 256,
+                  "signed": false
+                }
+              }
             },
             {
               "word": {
@@ -42440,7 +42610,14 @@
       "params": [
         {
           "class": {
-            "unsupported": "scalar"
+            "scalar": {
+              "role": "pointer",
+              "space": "memory",
+              "word": {
+                "bits": 256,
+                "signed": false
+              }
+            }
           },
           "input": {
             "param": 0
@@ -43984,7 +44161,9 @@
           "key": "<core::ptr::MemSlice<u8> as core::abi::ByteSource>::word_at",
           "params": [
             {
-              "unsupported": "objectRef"
+              "objectRef": {
+                "view": "whole"
+              }
             },
             {
               "word": {
@@ -44000,7 +44179,9 @@
       "params": [
         {
           "class": {
-            "unsupported": "objectRef"
+            "objectRef": {
+              "view": "whole"
+            }
           },
           "input": {
             "param": 0
@@ -44468,7 +44649,14 @@
           "key": "core::ptr::zero_bytes",
           "params": [
             {
-              "unsupported": "scalar"
+              "scalar": {
+                "role": "pointer",
+                "space": "memory",
+                "word": {
+                  "bits": 256,
+                  "signed": false
+                }
+              }
             },
             {
               "word": {
@@ -44484,7 +44672,14 @@
       "params": [
         {
           "class": {
-            "unsupported": "scalar"
+            "scalar": {
+              "role": "pointer",
+              "space": "memory",
+              "word": {
+                "bits": 256,
+                "signed": false
+              }
+            }
           },
           "input": {
             "param": 0
@@ -44547,5 +44742,5 @@
     }
   ],
   "specIrError": null,
-  "version": 2
+  "version": 3
 }

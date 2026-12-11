@@ -4,7 +4,7 @@ import Fe.Sonatina.Link2.FoldTests
 /-!
 # Comparisons and aggregates against hazards (tips T4c5, T4c6)
 
-C3 (`cmpOk`, `Link2/Ops.lean`) on Holder's program (corpus v23-l2 `top265-O0/WETH9/Holder`, `EntryTests.lean`'s
+C3 (`cmpOk`, `Link2/Ops.lean`) on Holder's program (corpus v24 `top265-O0/WETH9/Holder`, `EntryTests.lean`'s
 fixtures): `checked_frame_end`, whose statement 2 is `define 5 = binary (comp gt) 3 4` of two `u256`s, which the plan
 holds in U values 0 and 2, and which U computes as `v5 = cmp gt v0 v2`.  The body branches on it, so the checker refuses
 the whole plan (more than one block); the statement is decided alone, through the dispatcher (`stmtOk`), from the

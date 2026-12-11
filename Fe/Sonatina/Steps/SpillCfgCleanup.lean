@@ -139,7 +139,7 @@ theorem stmts_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
     have hsm : s.inst.machine = true :=
       Func.machine_block (Func.wf_machine hwf) hb s (List.mem_of_getElem? hs)
     have hcong : ∀ a ∈ s.inst.args, opVal e ((CCtx.of O f f').hat a) = opVal e a := fun a ha =>
-      hat_congr hwf F htp (hid ▸ (ssa_block F.ssa hmem (hid ▸ hr)).2.1 k s hs a ha)
+      hat_congrE hwf F htp (hid ▸ (ssa_block F.ssa hmem (hid ▸ hr)).2.1 k s hs a ha)
     simp only [List.map_cons] at D
     refine ExecSpBody.step_map hcall (fun _ _ => rfl) hes hpi.1.int hsm hmach hcong
       (fun vals w₂' w₂ out'' hiv hl _ _ hw₂ D'' => ?_) hw D
@@ -181,7 +181,7 @@ theorem term_sp {sig : Sigs} {syms : List String} (hwf : f.wf sig syms = true)
   have hmem := List.mem_of_find?_eq_some hcm
   have hid : cmb.id = cm := by simpa using List.find?_some hcm
   have hcong : ∀ a ∈ cmb.term.args, opVal e ((CCtx.of O f f').hat a) = opVal e a := fun a ha =>
-    hat_congr hwf F htp (hid ▸ (ssa_block F.ssa hmem (hid ▸ hr)).2.2 a ha)
+    hat_congrE hwf F htp (hid ▸ (ssa_block F.ssa hmem (hid ▸ hr)).2.2 a ha)
   have hdef : ∀ op ∈ (cmb.term.mapOps (CCtx.of O f f').hat).args, ∃ v, intVal e op = some v := by
     rw [Term.args_mapOps]
     intro op hop

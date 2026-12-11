@@ -1,6 +1,4 @@
-import Fe.Sonatina.H.Syntax
-import Fe.Sonatina.H.Value
-import Fe.Sonatina.H.Memory
+import Fe.Sonatina.H.Layout
 import Fe.Sonatina.Parse
 
 /-!
@@ -210,11 +208,6 @@ def statement (structs : List (String × List Ty)) (b : OpenBlock) (line : Strin
     if let some term ← parseTerm? name args then
       return .inr ⟨b.id, b.phis.reverse, b.body.reverse, term⟩
   return .inl { b with body := ⟨dsts, ← parseInst structs name args⟩ :: b.body }
-
-/-- The declared type of each value of the function: parameters, phis, statement results. -/
-def declTypes (params : List (Nat × Ty)) (blocks : List HBlock) : List (Nat × Ty) :=
-  params ++ blocks.flatMap fun b =>
-    b.phis.map (fun p => (p.dst, p.ty)) ++ b.body.flatMap (·.dsts)
 
 /-- The type an object operand points to: the `T` of its declared type `objref<T>`.  The text names
     the operand by its value only, and an operand that is not declared as an object reference is not
@@ -492,7 +485,7 @@ def objectOfSidecar (text : String) : P Object := do
   let some obj := objects.find? (·.name == objectName) | throw s!"no object {objectName}"
   let sectionOf (name : String) : P HSection := do
     let some sec := obj.sections.find? (·.name == name) | throw s!"no section {name}"
-    let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
+    let some s := sections.find? (fun s => match s.getObjValAs? String "name" with | .ok n => n == name | _ => false)
       | throw s!"no compiled section {name}"
     let symbols ← parseSymbols s
     let lowering ← s.getObjVal? "lowering"

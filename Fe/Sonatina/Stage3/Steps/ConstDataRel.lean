@@ -1,4 +1,8 @@
+import Ethereum.Theory.Modexp
+import Fe.Sonatina.Cfg.Scope
+import Fe.Sonatina.Stage3.Place.Globals
 import Fe.Sonatina.Stage3.Steps.ConstData
+import Fe.Sonatina.Stage3.Steps.EarlyHead
 
 /-!
 # What the code holds for a `constref`: the words, the relation, the bridge (`s3/constdata`, stage 2)
@@ -14,6 +18,17 @@ import Fe.Sonatina.Stage3.Steps.ConstData
 namespace Fe.Sonatina.Stage3.Place.ConstData
 
 open Fe.Sonatina Fe.Sonatina.H
+
+/-- `wordBytesL` agrees with `(H.wordBytes x).toList`. -/
+theorem wordBytesL_eq (x : Nat) : wordBytesL x = (wordBytes x).toList := by
+  have hlt : x % 2 ^ 256 < 2 ^ (8 * 32) := Nat.mod_lt _ (Nat.two_pow_pos 256)
+  have hpad := Ethereum.pad_BE 32 (x % 2 ^ 256) hlt
+  have htoNat : (Ethereum.UInt256.ofNat x).toNat = x % 2 ^ 256 := rfl
+  have hwb : wordBytes x = Ethereum.Modexp.toBytesBE 32 (x % 2 ^ 256) := by
+    rw [wordBytes, Ethereum.UInt256.toByteArray, htoNat]
+    exact hpad
+  rw [hwb, Reasoning.Theory.byteArray_toList_eq]
+  exact Array.toList_ofFn.symm
 
 /-! ## The words of a constant are the cells of its value -/
 
@@ -52,7 +67,7 @@ theorem int_cells (structs : List (String × List Ty)) (f bits : Nat) (n : Int) 
     simp only [Option.some.injEq] at h
     subst h
     refine ⟨(wordBytes (wrap bits n)).toList, ?_, ?_⟩
-    · rw [encodeConstWords, if_pos hc]
+    · rw [encodeConstWords, if_pos hc, wordBytesL_eq]
     · simp [H.Val.cells]
   · cases h
 
@@ -232,7 +247,7 @@ theorem encodeConstWords_zero (structs : List (String × List Ty)) :
         · simp only [Option.some.injEq] at h
           subst h
           have : wrap bits 0 = 0 := by simp [wrap]
-          rw [this, wordBytes_zero] at hb
+          rw [this, wordBytesL_eq, wordBytes_zero] at hb
           exact (List.eq_of_mem_replicate hb)
         · cases h
       | _ => simp [encodeConstWords] at h
@@ -250,7 +265,7 @@ theorem encodeConstWords_zero (structs : List (String × List Ty)) :
         · simp only [Option.some.injEq] at h
           subst h
           have : wrap bits 0 = 0 := by simp [wrap]
-          rw [this, wordBytes_zero] at hb
+          rw [this, wordBytesL_eq, wordBytes_zero] at hb
           exact (List.eq_of_mem_replicate hb)
         · cases h
       | _ => simp [encodeConstWords] at h

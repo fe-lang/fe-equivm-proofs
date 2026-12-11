@@ -195,6 +195,7 @@ theorem encodeConstWords_len (structs : List (String × List Ty)) :
           rw [this] at hw
           simp only [Option.some.injEq] at hw
           subst hw
+          rw [wordBytesL_eq]
           simp [toList_length, wordBytes_size]
         · cases h
       | _ => simp [encodeConstWords] at h
@@ -213,6 +214,7 @@ theorem encodeConstWords_len (structs : List (String × List Ty)) :
           subst h
           simp only [words, Option.some.injEq] at hw
           subst hw
+          rw [wordBytesL_eq]
           simp [toList_length, wordBytes_size]
         · cases h
       | _ => simp [encodeConstWords] at h

@@ -340,7 +340,7 @@ theorem phi_keys {f : HFunc} (hP : hPre f = true) {structs : List (String × Lis
   subst hp
   have hu := hphis φ hφ op hop hpr
   rw [hx] at hu
-  rcases Steps.phiUseOk_sound (hPre_ids hP) hu with hv | ⟨d, ha, hdef⟩
+  rcases Steps.phiUseOkE_sound_of_check (hPre_ids hP) (Steps.ssa_euler (hPre_ssa hP)) hu with hv | ⟨d, ha, hdef⟩
   · exact domAt_key (T := f.dom) (b := 0) (k := 0) (Or.inl hv)
   · exact definedIn_key hdef
 

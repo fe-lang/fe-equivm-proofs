@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.Early
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeCodeScalar.S13Fixture
 
 /-! # FeCodeScalar at `-O1`: the early passes after `evm_legalize` (`Early.check`), in the kernel -/

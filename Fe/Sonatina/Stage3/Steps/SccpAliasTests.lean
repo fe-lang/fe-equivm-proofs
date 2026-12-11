@@ -40,6 +40,11 @@ condition it has: `not` of an immediate (refused: of a value); a mask over a kno
 operation on immediates, without and with an overflow (refused: of a value; of immediates of different widths); the field of a
 make, a value and an immediate (refused: a field that is no operand, `zero.T`); a phi of one operand, directly and through the
 folds of its operands (refused: operands that differ).
+
+The identities at `i256` of a value of the integer class (`intIdR`, `StoFwd.intClass`): `mul x 1`, `mul 1 x`, `shl 0 x`, `shr 0 x`,
+`sar 0 x` and `evm_udiv x 1`, of an `evm_sload`, a `zext`, an `and` with a mask other than all ones, an `evm_umod` and an `or` of
+class values, each accepted under the mutations of its output.  Refused: of an `and` with all ones, an `or` with a parameter, a
+`bitcast` and a `ptr_to_int` of a pointer (each may hold a pointer, which the identities do not keep).
 -/
 
 namespace Fe.Sonatina.Stage3.Place.SccpAlias.Tests
@@ -767,5 +772,49 @@ func private %f(v0.i256) -> i256 {
 #guard (aliasesB (phiOne "32.i256" "32.i256") phiOneOut).map (fun p => (p.1.length, p.1.lookup 4, p.1.lookup 5, p.2)) ==
   some (5, some (.imm 256 64), some (.imm 256 7), true)
 #guard rejects "a statement the output lacks" (phiOne "32.i256" "33.i256") phiOneOut
+
+/-! ## Identities at `i256` of an integer (I256-local) -/
+
+/-- `v1 = d` of the parameter of type `pt`, then `v2 = rhs` (of `v1`), read by `v9 = add v2 v1`; the output reads `v1` for `v2`. -/
+def intIn (pt d rhs : String) : String := fnT pt "i256" s!"v1.i256 = {d};
+        v2.i256 = {rhs};
+        v9.i256 = add v2 v1;"
+def intOut (pt d : String) : String := fnT pt "i256" s!"v1.i256 = {d};
+        v9.i256 = add v1 v1;"
+/-- The pair of `intIn`, accepted under the mutations of its output. -/
+def intAcc (pt d rhs : String) : Bool :=
+  acceptsMut (intIn pt d rhs) (intOut pt d) "add v1 v1" "add v0 v1" "add v1 v1" "sub v1 v1"
+
+-- each identity, of each kind of the class
+#guard intAcc "i256" "evm_sload v0" "mul v1 1.i256"
+#guard intAcc "i8" "zext v0 i256" "mul 1.i256 v1"
+#guard intAcc "i256" "and v0 255.i256" "shl 0.i256 v1"
+#guard intAcc "i256" "evm_umod v0 7.i256" "shr 0.i256 v1"
+#guard intAcc "i256" "and 65535.i256 v0" "sar 0.i256 v1"
+#guard intAcc "i256" "evm_sload v0" "evm_udiv v1 1.i256"
+#guard aliasesB (intIn "i256" "evm_sload v0" "mul v1 1.i256") (intOut "i256" "evm_sload v0") == some ([(2, .var 1)], true)
+-- an `or` of class values
+def orIn : String := fnT "i8" "i256" "v1.i256 = zext v0 i256;
+        v3.i256 = evm_sload v1;
+        v4.i256 = or v1 v3;
+        v2.i256 = sar 0.i256 v4;
+        v9.i256 = add v2 v4;"
+def orOut : String := fnT "i8" "i256" "v1.i256 = zext v0 i256;
+        v3.i256 = evm_sload v1;
+        v4.i256 = or v1 v3;
+        v9.i256 = add v4 v4;"
+#guard acceptsMut orIn orOut "add v4 v4" "add v3 v4" "add v4 v4" "sub v4 v4"
+-- refused: of an `and` with all ones, an `or` with a parameter, a `bitcast` and a `ptr_to_int` of a pointer
+#guard rejects "a statement the output lacks" (intIn "i256" "and v0 -1.i256" "mul v1 1.i256") (intOut "i256" "and v0 -1.i256")
+#guard rejects "a statement the output lacks" (intIn "i256" "or v0 v0" "mul v1 1.i256") (intOut "i256" "or v0 v0")
+#guard rejects "a statement the output lacks" (fnT "i256" "i256" "v3.i256 = evm_sload v0;
+        v1.i256 = or v3 v0;
+        v2.i256 = mul v1 1.i256;
+        v9.i256 = add v2 v1;") (fnT "i256" "i256" "v3.i256 = evm_sload v0;
+        v1.i256 = or v3 v0;
+        v9.i256 = add v1 v1;")
+#guard rejects "a statement the output lacks" (intIn "*i256" "bitcast v0 i256" "mul v1 1.i256") (intOut "*i256" "bitcast v0 i256")
+#guard rejects "a statement the output lacks" (intIn "*i256" "ptr_to_int v0 i256" "evm_udiv v1 1.i256")
+  (intOut "*i256" "ptr_to_int v0 i256")
 
 end Fe.Sonatina.Stage3.Place.SccpAlias.Tests

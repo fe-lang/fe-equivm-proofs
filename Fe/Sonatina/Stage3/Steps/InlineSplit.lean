@@ -19,39 +19,6 @@ namespace Fe.Sonatina.Stage3.Place.Inline
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place.Early.Head Fe.Sonatina.Stage3.Place.Group
 open OptFacts (InlineSite)
 
-/-- `replay`, with the names `ensure` has accepted after the sites. -/
-def replayOk : HModule → List String → Nat → List InlineSite → Except String (HModule × List String)
-  | M, ok, _, [] => pure (M, ok)
-  | M, ok, i, s :: ss => do
-    let (M', ok') ← (site M ok s).mapError fun r => s!"site {i} ({s.caller} calls {s.callee}): {r}"
-    replayOk M' ok' (i + 1) ss
-
-theorem replay_of_replayOk : ∀ {M : HModule} {ok : List String} {i : Nat} {ss : List InlineSite} {M' : HModule}
-    {ok' : List String}, replayOk M ok i ss = .ok (M', ok') → replay M ok i ss = .ok M'
-  | M, ok, i, [], M', ok', h => by
-    simp only [replayOk, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    rfl
-  | M, ok, i, s :: ss, M', ok', h => by
-    simp only [replayOk] at h
-    obtain ⟨⟨M₁, ok₁⟩, h₁, h₂⟩ := bind_ok h
-    simp only [replay, h₁]
-    exact replay_of_replayOk h₂
-
-theorem replayOk_append : ∀ {M : HModule} {ok : List String} {i : Nat} {xs : List InlineSite} {M₁ : HModule}
-    {ok₁ : List String}, replayOk M ok i xs = .ok (M₁, ok₁) →
-      ∀ ys, replayOk M ok i (xs ++ ys) = replayOk M₁ ok₁ (i + xs.length) ys
-  | M, ok, i, [], M₁, ok₁, h, ys => by
-    simp only [replayOk, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    rfl
-  | M, ok, i, s :: xs, M₁, ok₁, h, ys => by
-    simp only [replayOk] at h
-    obtain ⟨⟨M₂, ok₂⟩, h₁, h₂⟩ := bind_ok h
-    simp only [List.cons_append, replayOk, h₁, List.length_cons]
-    show replayOk M₂ ok₂ (i + 1) (xs ++ ys) = replayOk M₁ ok₁ (i + (xs.length + 1)) ys
-    rw [replayOk_append h₂ ys, show i + 1 + xs.length = i + (xs.length + 1) by omega]
-
 /-- `secWhy` has nothing to say, given the replay's result and the checks around it. -/
 theorem secWhy_of_replay {S : HSection} {L D : List HFunc} {ss : List InlineSite} {Mf : HModule}
     (h₁ : Prune.secCheck S D = true) (h₂ : ss.find? (fun s => !(L ++ D).any (nameEq ·.name s.caller)) = none)

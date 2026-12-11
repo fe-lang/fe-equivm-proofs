@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.InlineInstance
 
 `FeConstant.modopt_check : ModOpt.check FeConstant.U FeConstant.M FeConstant.mo [] [] = true`, by `inline_instance`, for
 FeConstant compiled with the one-round module schedule `Inline, DeadFuncElim` (`inline1`, fixture
-`ModTests/FeConstant.inline1.sidecar.json` from `s4/cutover/first15/inline1/FeConstant`): the module optimizer's slice
+`ModTests/FeConstant.inline1.sidecar.json` from `s4/v24/rungs/inline1/FeConstant`): the module optimizer's slice
 alone, its record taking the module `ir_unoptimized` to `ir`, not `slice3g_sound` (the checks of the passes below the
 optimizer refuse at that schedule).  The record: `fold_fresh` changed nothing; the `inline` pass inlines 78 call sites (all
 `full`) into 6 callers that remain, each site rebuilt from its witness and the callee as the earlier sites left it, and

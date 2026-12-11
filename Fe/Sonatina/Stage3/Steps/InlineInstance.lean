@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.SelectExamples
 /-!
 # Kernel instances of `ModOpt.check` in parts (`s4/inline`)
 
-`inline_instance X "sidecar"` reads a sidecar of version 15 (`ModRead.recordOf`, `Select.moduleOfUnoptimized`,
+`inline_instance X "sidecar"` reads a sidecar of version 16 (`ModRead.recordOf`, `Select.moduleOfUnoptimized`,
 `Select.moduleOf`) and proves `X.modopt_check : ModOpt.check X.U X.M X.mo [] [] = true` from declarations the kernel checks one
 at a time, so that it frees its caches between them (`InlineSplit.lean`).  `X.modopt_check` is the module optimizer's
 slice alone (`ModOpt.check`, under the empty symbol tables, which it does not read), not `slice3g_sound`.  The parts:
@@ -34,7 +34,7 @@ open Lean Elab Command Meta Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
 deriving instance Lean.ToExpr for ModOpt.Pass
 
 private def defConst (name : Name) (ty val : Expr) : CommandElabM Unit :=
-  liftCoreM <| addAndCompile <| .defnDecl
+  liftCoreM <| addDecl <| .defnDecl
     { name, levelParams := [], type := ty, value := val, hints := .abbrev, safety := .safe }
 
 private def addThm (name : Name) (ty val : Expr) : CommandElabM Unit :=
@@ -107,7 +107,8 @@ elab "inline_instance " x:ident path:str : command => do
       (mkApp4 (mkConst ``Early.Head.Slot.apply) (mkConst ``Group.Changed) (mkConst ``Group.Changed.before)
         (mkApp (mkConst ``ModOpt.Pass.step) (mkConst (nm s!"p{j}"))) (mkConst (nm s!"h{j+1}")))
   -- each pass at the object after it
-  let mut fnames : Array (HFunc × Name) := #[]
+  let mut byName : Std.HashMap String (Array (HFunc × Name)) := {}
+  let mut fnCount : Nat := 0
   for j in (List.range n).reverse do
     let some (_, s, D) := inl.find? (·.1 == j) | do
       elabCmd `(theorem $(id s!"ok{j}") : ModOpt.passOk $(id s!"h{j+1}") $(id s!"p{j}") = true := by
@@ -135,12 +136,14 @@ elab "inline_instance " x:ident path:str : command => do
         ok := ok'
         let mut refs : Array Expr := #[]
         for f in M'.funcs do
-          match fnames.find? (·.1 == f) with
+          let bucket := byName.getD f.name #[]
+          match bucket.find? (·.1 == f) with
           | some (_, fn) => refs := refs.push (mkConst fn)
           | none =>
-            let fn := nm s!"fn{fnames.size}"
+            let fn := nm s!"fn{fnCount}"
+            fnCount := fnCount + 1
             defConst fn (mkConst ``HFunc) (toExpr f)
-            fnames := fnames.push (f, fn)
+            byName := byName.insert f.name (bucket.push (f, fn))
             refs := refs.push (mkConst fn)
         defConst (nm s!"M{j}_{k+1}") (mkConst ``HModule)
           (mkApp4 (mkConst ``HModule.mk) (toExpr M'.structs) (listOf (mkConst ``HFunc) refs.toList)

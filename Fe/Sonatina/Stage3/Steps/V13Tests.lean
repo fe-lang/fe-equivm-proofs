@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.EarlyTests
+import Fe.Sonatina.Stage3.Steps.EarlyHead
+import Fe.Sonatina.Stage3.Steps.EarlyFront
 import Fe.Sonatina.Stage3.Steps.S13Tests
 import Fe.Sonatina.Stage3.Steps.Unoptimized
 
@@ -6,7 +8,7 @@ import Fe.Sonatina.Stage3.Steps.Unoptimized
 # Tests of the sidecar version 13 reader (`s3/v13-reader`)
 
 What version 12 added to the frame (the seventy-one passes, the groups, the rounds, the word terminals, `ir_unoptimized`), on
-FeConstant's record (`S13Tests/FeConstant.O0.sidecar.json`, corpus v23) and on hand-written objects:
+FeConstant's record (`S13Tests/FeConstant.O0.sidecar.json`, corpus v24) and on hand-written objects:
 
 - the three split groups (`Group.constrefPasses`, `Group.aggregatePasses`, `Group.rawPasses`): the passes are those of the
   record in order, an empty group is accepted without the object, a pass that lists a function or drops one is refused with
@@ -729,17 +731,17 @@ partial def stripNew : Json → Json
     -- the sidecar of corpus v20: version 12, facts without the three keys
     let v12 := (stripNew json).setObjVal! "version" (toJson 12) |>.compress
     errorsWith s!"{n}: version 12 (objectsOf)" "sidecar version 12: no record of the 71 passes" (objectsOf v12)
-    errorsWith s!"{n}: version 12 (the machine IR's reader)" "sidecar version 12, not one of [4, 5, 15]"
+    errorsWith s!"{n}: version 12 (the machine IR's reader)" "sidecar version 12, not one of [4, 5, 16]"
       (Fe.Sonatina.Parse.parseSidecar v12)
-    errorsWith s!"{n}: version 12 (the handover reader)" "sidecar version 12, not one of [4, 5, 15]"
+    errorsWith s!"{n}: version 12 (the handover reader)" "sidecar version 12, not one of [4, 5, 16]"
       (H.Parse.objectOfSidecar v12)
-    errorsWith s!"{n}: version 12 (the module)" "sidecar version 12, not one of [4, 5, 15]" (Select.moduleOf v12)
+    errorsWith s!"{n}: version 12 (the module)" "sidecar version 12, not one of [4, 5, 16]" (Select.moduleOf v12)
     for sec in ["init", "runtime"] do
       errorsWith s!"{n}: version 12 (placementOf {sec})" "sidecar version 12 has no placement record" (placementOf v12 sec)
-    -- the facts of version 12 in a sidecar that says 15: every reader of facts refuses them
+    -- the facts of version 12 in a sidecar that says 16: every reader of facts refuses them
     let shape12 := (stripNew json).compress
-    errorsWith s!"{n}: version 15 with version 12's facts (objectsOf)" "facts: no key hoists" (objectsOf shape12)
-    errorsWith s!"{n}: version 15 with version 12's facts (the machine IR's reader)" "facts: no key hoists"
+    errorsWith s!"{n}: version 16 with version 12's facts (objectsOf)" "facts: no key hoists" (objectsOf shape12)
+    errorsWith s!"{n}: version 16 with version 12's facts (the machine IR's reader)" "facts: no key hoists"
       (Fe.Sonatina.Parse.parseSidecar shape12)
     -- and the sidecar itself reads
     unless (objectsOf text).isOk && (Fe.Sonatina.Parse.parseSidecar text).isOk do fail s!"{n}: not read"

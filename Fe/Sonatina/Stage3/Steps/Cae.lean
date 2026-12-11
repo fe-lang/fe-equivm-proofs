@@ -54,12 +54,12 @@ def twinOp (t p : HInst) : Bool :=
 /-- One block: the input's statements `ss` against the output's `ts`.  A checked statement whose flag the output does not name is
     eliminated: if the output has the plain operation in its place, a twin with the output's result and the input's operands is put
     before it, and its value is renamed to the twin's.  The statements, the renamings of values, and the flags. -/
-def planBody (ids ids' : List Nat) : List HStmt → List HStmt → List HStmt × List (Nat × Operand) × List Nat
+def planBody (ids ids' : Steps.NatMap Unit) : List HStmt → List HStmt → List HStmt × List (Nat × Operand) × List Nat
   | [], _ => ([], [], [])
   | s :: ss, ts =>
     match s.dsts, plainOf s.inst with
     | [(v, _), (o, _)], some p =>
-      if ids'.contains o then
+      if (ids'.find? o).isSome then
         let r := planBody ids ids' ss ts.tail
         (s :: r.1, r.2)
       else
@@ -67,7 +67,7 @@ def planBody (ids ids' : List Nat) : List HStmt → List HStmt → List HStmt ×
         | t :: ts' =>
           match t.dsts with
           | [(v', τ)] =>
-            if twinOp t.inst p && !ids.contains v' then
+            if twinOp t.inst p && (ids.find? v').isNone then
               let r := planBody ids ids' ss ts'
               (⟨[(v', τ)], p⟩ :: s :: r.1, (v, .var v') :: r.2.1, o :: r.2.2)
             else
@@ -92,8 +92,8 @@ structure Plan where
 
 /-- The plan of a pair, block by block (blocks in the same order). -/
 def plan (f f' : HFunc) : Plan :=
-  let ids := f.ids
-  let ids' := f'.ids
+  let ids : Steps.NatMap Unit := .ofList (f.ids.map (·, ()))
+  let ids' : Steps.NatMap Unit := .ofList (f'.ids.map (·, ()))
   let rs := (f.blocks.zip f'.blocks).map fun q => (q.1, planBody ids ids' q.1.body q.2.body)
   ⟨{ f with blocks := rs.map fun r => { r.1 with body := r.2.1 } }, rs.flatMap (·.2.2.1),
     rs.flatMap fun r => r.2.2.2.map fun o => (o, .imm 1 0)⟩
@@ -129,6 +129,44 @@ theorem twinOk_spec {s s' : HStmt} {v : Nat} {t : Operand} (h : twinOk s s' v t 
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨rfl, rfl⟩, hi⟩ := h
   exact ⟨ty, o, τ, p, v', τ', rfl, rfl, rfl, hi, rfl⟩
+
+/-- `TwinAt` of each entry, using precomputed `blockMap` and `defMap`. -/
+def twinsBM (bm : Steps.NatMap HBlock) (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) : Bool :=
+  L.all fun q => match dm.find? q.1 with
+    | some (bId, k + 1, s) => match bm.find? bId with
+      | some blk => match blk.body[k]? with
+        | some s' => twinOk s s' q.1 q.2
+        | none => false
+      | none => false
+    | _ => false
+
+theorem twinsBM_sound {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)}
+    (h : twinsBM f.blockMap f.defMap L = true) : ∀ v t, L.lookup v = some t → TwinAt f v t := by
+  intro v t hl
+  have he := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  cases hdm : f.defMap.find? v with
+  | none => simp [hdm] at he
+  | some p =>
+    obtain ⟨bId, k, s⟩ := p
+    cases k with
+    | zero => simp [hdm] at he
+    | succ k' =>
+      simp only [hdm] at he
+      cases hbm : f.blockMap.find? bId with
+      | none => simp [hbm] at he
+      | some blk =>
+        simp only [hbm] at he
+        cases hs' : blk.body[k']? with
+        | none => simp [hs'] at he
+        | some s' =>
+          simp only [hs'] at he
+          obtain ⟨ty, o, τ, p', v', τ', hsd, hp, hsd', hi, ht⟩ := twinOk_spec he
+          obtain ⟨blk', hbm', hbId, hs, -⟩ := HFunc.defMap_mem hdm
+          have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+          have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+          have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+          rw [hbk] at hs
+          exact ⟨bId, k', blk, s, s', v', τ', p', hfb, hs, ⟨ty, o, τ, hsd⟩, hp, hs', hsd', hi, ht⟩
 
 /-- `TwinAt` of each entry, as a check. -/
 def twinsB (f : HFunc) (L : List (Nat × Operand)) : Bool :=
@@ -175,32 +213,61 @@ def FlagAt (f : HFunc) (T : Transfer) (R RW RZ : Hint) (o : Nat) (t : Operand) :
   ∃ b k blk s p, f.block? b = some blk ∧ blk.body[k]? = some s ∧ (∃ v ty, s.dsts = [(v, ty), (o, .int 1)]) ∧
     plainOf s.inst = some p ∧ flagFalse f T R RW (wordZT f) RZ blk k s = true ∧ t = .imm 1 0
 
-/-- `FlagAt` of each entry, as a check (`flagFalse` is computed at the statement that defines the flag only). -/
-def flagsB (f : HFunc) (T : Transfer) (R RW RZ : Hint) (L : List (Nat × Operand)) : Bool :=
-  L.all fun q => q.2 == .imm 1 0 && f.blocks.any fun b => b.body.zipIdx.any fun r =>
-    (match r.1.dsts with
-      | [_, (o, .int 1)] => o == q.1
-      | _ => false) && (plainOf r.1.inst).isSome && flagFalse f T R RW (wordZT f) RZ b r.2 r.1
+/-- `FlagAt` of each entry, using precomputed maps (`flagFalseM`). -/
+def flagsBM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (T : Transfer) (R RW : Hint)
+    (TZ : Transfer) (RZ : Hint) (L : List (Nat × Operand)) : Bool :=
+  L.all fun q => q.2 == .imm 1 0 && match dm.find? q.1 with
+    | some (bId, k, s) => match bm.find? bId with
+      | some blk =>
+        (match s.dsts with
+          | [_, (o, .int 1)] => o == q.1
+          | _ => false) && (plainOf s.inst).isSome && flagFalseM f bm D TD tys dm T R RW TZ RZ blk k s
+      | none => false
+    | none => false
 
-theorem flagsB_sound {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
-    (h : flagsB f T R RW RZ L = true) : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t := by
+theorem flagsBM_sound {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
+    (h : flagsBM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap T R RW (wordZT f) RZ L = true) :
+    ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t := by
   intro o t hl
   have hm := Steps.mem_of_lookup hl
   have h1 := List.all_eq_true.mp h (o, t) hm
   simp only [Bool.and_eq_true, beq_iff_eq] at h1
-  obtain ⟨rfl, hb⟩ := h1
-  obtain ⟨b, hbm, hb⟩ := List.any_eq_true.mp hb
-  obtain ⟨⟨s, k⟩, hsk, hk⟩ := List.any_eq_true.mp hb
-  simp only [Bool.and_eq_true] at hk
-  obtain ⟨⟨hd, hp⟩, hf⟩ := hk
-  obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp hp
-  refine ⟨b.id, k, b, s, p, hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, ?_, hp, hf, rfl⟩
-  split at hd
-  · rename_i d o' hsd
-    simp only [beq_iff_eq] at hd
-    subst hd
-    exact ⟨d.1, d.2, hsd⟩
-  · cases hd
+  obtain ⟨rfl, hd⟩ := h1
+  cases hdm : f.defMap.find? o with
+  | none => simp [hdm] at hd
+  | some p =>
+    obtain ⟨bId, k, s⟩ := p
+    simp only [hdm] at hd
+    cases hbm : f.blockMap.find? bId with
+    | none => simp [hbm] at hd
+    | some blk =>
+      simp only [hbm, Bool.and_eq_true] at hd
+      obtain ⟨⟨hdst, hp⟩, hf⟩ := hd
+      obtain ⟨p', hp'⟩ := Option.isSome_iff_exists.mp hp
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+      have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs'
+      rw [flagFalseM_eq] at hf
+      refine ⟨bId, k, blk, s, p', hfb, hs', ?_, hp', hf, rfl⟩
+      split at hdst
+      · rename_i d o' hsd
+        simp only [beq_iff_eq] at hdst
+        subst hdst
+        exact ⟨d.1, d.2, hsd⟩
+      · cases hdst
+
+/-- `FlagAt` of each entry, as a check (`flagFalse` is computed at the statement that defines the flag only). -/
+def flagsB (f : HFunc) (T : Transfer) (R RW RZ : Hint) (L : List (Nat × Operand)) : Bool :=
+  let S := DomScope.of f
+  let tys := f.tyMap
+  flagsBM f f.blockMap S.defs S.dom tys f.defMap T R RW ⟨wzStep tys, wentry⟩ RZ L
+
+theorem flagsB_sound {f : HFunc} (hP : hPre f = true) {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
+    (h : flagsB f T R RW RZ L = true) : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t :=
+  flagsBM_sound hP h
 
 theorem FlagAt.locatedDef {f : HFunc} {T : Transfer} {R RW RZ : Hint} {L : List (Nat × Operand)}
     (hW : ∀ o t, L.lookup o = some t → FlagAt f T R RW RZ o t) : LocatedDef f L := fun o t hl => by
@@ -443,26 +510,356 @@ def claimsOf (P : Plan) : Claims :=
   let pre := hintPre f₂
   ⟨f₂, deriveHintT (zextT f₂) f₂ pre [], wordHint f₂ pre [], zHint f₂ pre⟩
 
+/-- Single-pass per-block walker for `flagsFast`, stepping map-backed `(FM, FWM, FZM)` once per statement
+    up to `maxK`. -/
+private def flagsWalk (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (RW : Hint) (blk : HBlock)
+    (atK : Steps.NatMap (List (Nat × Operand))) (maxK : Nat) :
+    Nat → List HStmt → RangeH.FactsM → RangeH.FactsM → RangeH.FactsM → Bool
+  | _, [], _, _, _ => true
+  | k, s :: ss, FM, FWM, FZM =>
+    if maxK < k then true
+    else
+      let okHere := match atK.find? k with
+        | none => true
+        | some qs => qs.all fun q =>
+            q.2 == .imm 1 0 &&
+            (match s.dsts with
+              | [_, (o, .int 1)] => o == q.1
+              | _ => false) && (plainOf s.inst).isSome &&
+            flagFalseFM f bm D TD tys dm RW FM FWM FZM blk s
+      okHere && flagsWalk f bm D TD tys dm RW blk atK maxK (k + 1) ss
+        (zextStepM tys none FM s) (wstepM none FWM s) (wzStepM tys none FZM s)
+
+private theorem flagsWalk_sound {f : HFunc} {R RW RZ : Hint} {blk : HBlock}
+    {atK : Steps.NatMap (List (Nat × Operand))} {maxK : Nat} :
+    ∀ {k : Nat} {ss : List HStmt} {FM FWM FZM : RangeH.FactsM},
+      blk.body.drop k = ss →
+      FM.Equiv none (factsTakeT (zextT f) R blk k) →
+      FWM.Equiv none (factsTakeW RW blk k) →
+      FZM.Equiv none (factsTakeT (wordZT f) RZ blk k) →
+      flagsWalk f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap RW blk atK maxK k ss FM FWM FZM = true →
+      ∀ {k' : Nat} {s : HStmt} {qs : List (Nat × Operand)} {q : Nat × Operand},
+        k ≤ k' → k' ≤ maxK → blk.body[k']? = some s → atK.find? k' = some qs → q ∈ qs →
+        (q.2 == .imm 1 0 &&
+          (match s.dsts with | [_, (o, .int 1)] => o == q.1 | _ => false) &&
+          (plainOf s.inst).isSome &&
+          flagFalse f (zextT f) R RW (wordZT f) RZ blk k' s) = true
+  | k, [], FM, FWM, FZM, hdrop, _, _, _, _, k', s, _, _, hk, _, hget, _, _ => by
+    have hle : blk.body.length ≤ k := List.drop_eq_nil_iff.mp hdrop
+    have hlt : k' < blk.body.length := (List.getElem?_eq_some_iff.mp hget).1
+    omega
+  | k, s₀ :: ss, FM, FWM, FZM, hdrop, h1, h2, h3, hw, k', s, qs, q, hk, hmax, hget, hat, hq => by
+    have hnot : ¬ (maxK < k) := by omega
+    unfold flagsWalk at hw
+    simp only [hnot, ↓reduceIte, Bool.and_eq_true] at hw
+    obtain ⟨hhere, hrest⟩ := hw
+    have hk0 : blk.body[k]? = some s₀ := by
+      have h1' := List.getElem?_drop (xs := blk.body) (i := k) (j := 0)
+      rw [hdrop, Nat.add_zero] at h1'
+      simpa using h1'.symm
+    by_cases heq : k' = k
+    · rw [heq] at hget hat
+      rw [hk0] at hget
+      obtain rfl := Option.some.inj hget
+      rw [hat] at hhere
+      have hq' := List.all_eq_true.mp hhere q hq
+      rw [heq]
+      rwa [flagFalseFM_eq f (zextT f) R RW (wordZT f) RZ blk k s₀ h1 h2 h3] at hq'
+    · have hdrop' : blk.body.drop (k + 1) = ss := by
+        have hlt := (List.getElem?_eq_some_iff.mp hk0).1
+        have := List.drop_eq_getElem_cons hlt
+        have hs0 : blk.body[k]'hlt = s₀ := by
+          have h := List.getElem?_eq_getElem hlt
+          rw [hk0] at h
+          exact Option.some.inj h.symm
+        rw [hs0, hdrop] at this
+        exact (List.cons.inj this).2.symm
+      have h1' : (zextStepM f.tyMap none FM s₀).Equiv none (factsTakeT (zextT f) R blk (k + 1)) := by
+        rw [factsTakeT_succ hk0]
+        exact zextStepM_sound f.tyMap none FM _ s₀ h1
+      have h2' : (wstepM none FWM s₀).Equiv none (factsTakeW RW blk (k + 1)) := by
+        rw [factsTakeW_succ hk0]
+        exact wstepM_sound none FWM _ s₀ h2
+      have h3' : (wzStepM f.tyMap none FZM s₀).Equiv none (factsTakeT (wordZT f) RZ blk (k + 1)) := by
+        rw [factsTakeT_succ hk0]
+        exact wzStepM_sound f.tyMap none FZM _ s₀ h3
+      exact flagsWalk_sound hdrop' h1' h2' h3' hrest (by omega) hmax hget hat hq
+
+/-- Insert a flag entry `(bId, k, q)` into the per-block grouping map `(blkIds, map of bId ↦ (maxK, k ↦ qs))`. -/
+def groupFlags (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) :
+    Option (List Nat × Steps.NatMap (Nat × Steps.NatMap (List (Nat × Operand)))) :=
+  L.foldlM (fun (bIds, acc) q =>
+    match dm.find? q.1 with
+    | none => none
+    | some (bId, k, _) =>
+      match acc.find? bId with
+      | none =>
+        some (bId :: bIds, acc.insert bId (k, (Steps.NatMap.empty).insert k [q]))
+      | some (mx, atK) =>
+        let qs := (atK.find? k).getD []
+        some (bIds, acc.insert bId (max mx k, atK.insert k (q :: qs)))
+  ) ([], .empty)
+
+theorem groupFlags_mem {dm : Steps.NatMap (Nat × Nat × HStmt)} :
+    ∀ (L : List (Nat × Operand)) {bIds₀ bIds : List Nat}
+      {acc₀ acc : Steps.NatMap (Nat × Steps.NatMap (List (Nat × Operand)))},
+      (∀ bId mx atK, acc₀.find? bId = some (mx, atK) → bId ∈ bIds₀) →
+      L.foldlM (fun (bIds, acc) q =>
+        match dm.find? q.1 with
+        | none => none
+        | some (bId, k, _) =>
+          match acc.find? bId with
+          | none =>
+            some (bId :: bIds, acc.insert bId (k, (Steps.NatMap.empty).insert k [q]))
+          | some (mx, atK) =>
+            let qs := (atK.find? k).getD []
+            some (bIds, acc.insert bId (max mx k, atK.insert k (q :: qs)))) (bIds₀, acc₀) = some (bIds, acc) →
+      (∀ bId mx atK, acc.find? bId = some (mx, atK) → bId ∈ bIds) ∧
+      (∀ bId mx₀ atK₀, acc₀.find? bId = some (mx₀, atK₀) →
+        ∃ mx atK, acc.find? bId = some (mx, atK) ∧ mx₀ ≤ mx ∧
+          ∀ k qs₀, atK₀.find? k = some qs₀ → ∃ qs, atK.find? k = some qs ∧ ∀ q ∈ qs₀, q ∈ qs) ∧
+      (∀ q ∈ L, ∃ bId k s mx atK qs,
+        dm.find? q.1 = some (bId, k, s) ∧ acc.find? bId = some (mx, atK) ∧ k ≤ mx ∧
+        atK.find? k = some qs ∧ q ∈ qs)
+  | [], bIds₀, bIds, acc₀, acc, hdom, h => by
+    simp only [List.foldlM_nil, pure, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨hdom, fun _ mx₀ atK₀ hf => ⟨mx₀, atK₀, hf, Nat.le_refl _, fun _ qs₀ hq => ⟨qs₀, hq, fun _ hm => hm⟩⟩,
+      fun _ hm => by cases hm⟩
+  | q :: L, bIds₀, bIds, acc₀, acc, hdom, h => by
+    simp only [List.foldlM_cons, Bind.bind, Option.bind_eq_bind] at h
+    cases hdm : dm.find? q.1 with
+    | none => rw [hdm] at h; cases h
+    | some d =>
+      obtain ⟨bId, k, s⟩ := d
+      rw [hdm] at h
+      dsimp only at h
+      cases hfind : acc₀.find? bId with
+      | none =>
+        rw [hfind] at h
+        simp only [Option.bind_some] at h
+        have hdom1 : ∀ b' mx' atK', (acc₀.insert bId (k, Steps.NatMap.empty.insert k [q])).find? b' = some (mx', atK') →
+            b' ∈ bId :: bIds₀ := by
+          intro b' mx' atK' hf
+          rw [Steps.NatMap.find?_insert] at hf
+          by_cases hb : b' = bId
+          · subst hb; exact List.mem_cons_self ..
+          · simp only [hb, ↓reduceIte] at hf; exact List.mem_cons_of_mem _ (hdom b' mx' atK' hf)
+        obtain ⟨hdom', hmono, hrest⟩ := groupFlags_mem L hdom1 h
+        have hqIn : (acc₀.insert bId (k, Steps.NatMap.empty.insert k [q])).find? bId =
+            some (k, Steps.NatMap.empty.insert k [q]) := by simp [Steps.NatMap.find?_insert]
+        refine ⟨hdom', fun b' mx₀ atK₀ hf => ?_, fun q' hq' => ?_⟩
+        · have hne : b' ≠ bId := fun heq => by subst heq; rw [hfind] at hf; cases hf
+          exact hmono b' mx₀ atK₀ (by rw [Steps.NatMap.find?_insert, ite_eq_right (fun h => hne h)]; exact hf)
+        · rcases List.mem_cons.mp hq' with hqq | hq'
+          · rw [hqq]
+            obtain ⟨mx, atK, haf, hle, hat⟩ := hmono bId k _ hqIn
+            obtain ⟨qs, hqs, hsub⟩ := hat k [q] (by simp [Steps.NatMap.find?_insert])
+            exact ⟨bId, k, s, mx, atK, qs, hdm, haf, hle, hqs, hsub q (List.mem_cons_self ..)⟩
+          · exact hrest q' hq'
+      | some p =>
+        obtain ⟨mx₀, atK₀⟩ := p
+        rw [hfind] at h
+        simp only [Option.bind_some] at h
+        let atK₁ := atK₀.insert k (q :: (atK₀.find? k).getD [])
+        have hdom1 : ∀ b' mx' atK', (acc₀.insert bId (max mx₀ k, atK₁)).find? b' = some (mx', atK') → b' ∈ bIds₀ := by
+          intro b' mx' atK' hf
+          rw [Steps.NatMap.find?_insert] at hf
+          by_cases hb : b' = bId
+          · rw [hb]; exact hdom bId mx₀ atK₀ hfind
+          · simp only [hb, ↓reduceIte] at hf; exact hdom b' mx' atK' hf
+        obtain ⟨hdom', hmono, hrest⟩ := groupFlags_mem L hdom1 h
+        have hqIn : (acc₀.insert bId (max mx₀ k, atK₁)).find? bId = some (max mx₀ k, atK₁) := by
+          simp [Steps.NatMap.find?_insert]
+        refine ⟨hdom', fun b' mx₁ atK' hf => ?_, fun q' hq' => ?_⟩
+        · by_cases hb : b' = bId
+          · rw [hb] at hf ⊢
+            rw [hfind] at hf
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hf)
+            obtain ⟨mx, atK, haf, hle, hat⟩ := hmono bId (max mx₀ k) atK₁ hqIn
+            refine ⟨mx, atK, haf, Nat.le_trans (Nat.le_max_left _ _) hle, fun k' qs₀ hq0 => ?_⟩
+            by_cases hk : k' = k
+            · rw [hk] at hq0 ⊢
+              obtain ⟨qs, hqs, hsub⟩ := hat k (q :: (atK₀.find? k).getD []) (by simp [atK₁, Steps.NatMap.find?_insert])
+              exact ⟨qs, hqs, fun x hx => hsub x (List.mem_cons_of_mem _ (by simpa [hq0] using hx))⟩
+            · exact hat k' qs₀ (by simp [atK₁, Steps.NatMap.find?_insert, hk, hq0])
+          · exact hmono b' mx₁ atK' (by rw [Steps.NatMap.find?_insert, ite_eq_right (fun h => hb h)]; exact hf)
+        · rcases List.mem_cons.mp hq' with hqq | hq'
+          · rw [hqq]
+            obtain ⟨mx, atK, haf, hle, hat⟩ := hmono bId (max mx₀ k) atK₁ hqIn
+            obtain ⟨qs, hqs, hsub⟩ := hat k (q :: (atK₀.find? k).getD []) (by simp [atK₁, Steps.NatMap.find?_insert])
+            exact ⟨bId, k, s, mx, atK, qs, hdm, haf, Nat.le_trans (Nat.le_max_right _ _) hle, hqs,
+              hsub q (List.mem_cons_self ..)⟩
+          · exact hrest q' hq'
+
+/-- Single-pass per-block `flagsBM`: groups entries of `L` by block and walks each block once up to its last
+    flag using map-backed `FactsM` (`flagsBM_of_flagsFast`). -/
+def flagsFast (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW RZ : Hint)
+    (L : List (Nat × Operand)) : Bool :=
+  match groupFlags dm L with
+  | none => false
+  | some (bIds, byBlk) =>
+    let RM := Steps.NatMap.ofList R
+    let RWM := Steps.NatMap.ofList RW
+    let RZM := Steps.NatMap.ofList RZ
+    bIds.all fun bId =>
+      match byBlk.find? bId, bm.find? bId with
+      | some (maxK, atK), some blk =>
+        flagsWalk f bm D TD tys dm RW blk atK maxK 0 blk.body
+          (RangeH.FactsM.ofList ((RM.find? bId).getD []))
+          (RangeH.FactsM.ofList ((RWM.find? bId).getD []))
+          (RangeH.FactsM.ofList ((RZM.find? bId).getD []))
+      | _, _ => false
+
+theorem flagsBM_of_flagsFast {f : HFunc} (hP : hPre f = true) {R RW RZ : Hint} {L : List (Nat × Operand)}
+    (h : flagsFast f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap R RW RZ L = true) :
+    flagsBM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap (zextT f) R RW (wordZT f) RZ L = true := by
+  unfold flagsFast at h
+  cases hg : groupFlags f.defMap L with
+  | none => rw [hg] at h; cases h
+  | some p =>
+    obtain ⟨bIds, byBlk⟩ := p
+    rw [hg] at h
+    dsimp only at h
+    obtain ⟨hdom, -, hmem⟩ := groupFlags_mem L (fun _ _ _ hf => by simp at hf) hg
+    refine List.all_eq_true.mpr fun q hq => ?_
+    obtain ⟨bId, k, s, mx, atK, qs, hdm, hby, hle, hat, hqin⟩ := hmem q hq
+    have hbIn := hdom bId mx atK hby
+    have hblk := List.all_eq_true.mp h bId hbIn
+    rw [hby] at hblk
+    cases hbm : f.blockMap.find? bId with
+    | none => rw [hbm] at hblk; cases hblk
+    | some blk =>
+      rw [hbm] at hblk
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+      have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs' hbId
+      have h1 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? bId).getD [])).Equiv none
+          (factsTakeT (zextT f) R blk 0) := by
+        rw [Steps.NatMap.find?_ofList, ← hbId]
+        exact RangeH.FactsM.ofList_equiv none (R.get blk.id)
+      have h2 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList RW).find? bId).getD [])).Equiv none
+          (factsTakeW RW blk 0) := by
+        rw [Steps.NatMap.find?_ofList, ← hbId]
+        exact RangeH.FactsM.ofList_equiv none (RW.get blk.id)
+      have h3 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList RZ).find? bId).getD [])).Equiv none
+          (factsTakeT (wordZT f) RZ blk 0) := by
+        rw [Steps.NatMap.find?_ofList, ← hbId]
+        exact RangeH.FactsM.ofList_equiv none (RZ.get blk.id)
+      have hw := flagsWalk_sound (blk := blk) (List.drop_zero) h1 h2 h3 hblk (Nat.zero_le k) hle hs' hat hqin
+      simp only [hdm, hbm, flagFalseM_eq, Bool.and_eq_true] at hw ⊢
+      exact ⟨hw.1.1.1, ⟨hw.1.1.2, hw.1.2⟩, hw.2⟩
+
+/-- Check `FlagAt` for all entries `L` with lazy hint escalation: empty hints first, then integer claims `R`, then word claims `RW`,
+    then `zext` word claims `RZ`, reusing precomputed maps (`flagsCheck_sound`). -/
+def flagsCheck (f₂ : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
+    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) : Bool :=
+  let okNil := f₂.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
+  if !okNil then false
+  else if L.isEmpty then true
+  else
+    let T : Transfer := ⟨zextStep tys, fun _ => []⟩
+    let smT := zextStepM tys
+    if flagsFast f₂ bm D TD tys dm [] [] [] L then true
+    else
+      let pre := hintPreWith f₂ bm TD.reach
+      let R := deriveHintTM smT T f₂ pre []
+      if !hintOkWithM smT T f₂ TD.reach pre.preds R then false
+      else if flagsFast f₂ bm D TD tys dm R [] [] L then true
+      else
+        let RW := wordHintWith f₂ pre []
+        if flagsFast f₂ bm D TD tys dm R RW [] L then true
+        else
+          let RZ := zHintWith f₂ tys pre
+          flagsFast f₂ bm D TD tys dm R RW RZ L
+
+theorem flagsCheck_sound {f₂ : HFunc} (hP : hPre f₂ = true) {L : List (Nat × Operand)}
+    (h : flagsCheck f₂ f₂.blockMap (Steps.defsOf f₂.skel) f₂.dom f₂.tyMap f₂.defMap L = true) :
+    ∃ R RW RZ, hintOkT (zextT f₂) f₂ R = true ∧ hintOkW f₂ RW = true ∧ hintOkT (wordZT f₂) f₂ RZ = true ∧
+      ∀ o t, L.lookup o = some t → FlagAt f₂ (zextT f₂) R RW RZ o t := by
+  unfold flagsCheck at h
+  dsimp only at h
+  split at h; · cases h
+  rename_i hnil
+  have hokNil : (f₂.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true := by simpa using hnil
+  split at h
+  · rename_i hemp
+    have hL : L = [] := List.isEmpty_iff.mp hemp
+    exact ⟨[], [], [], hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil,
+      fun _ _ hl => by rw [hL] at hl; cases hl⟩
+  split at h
+  · rename_i hf0
+    exact ⟨[], [], [], hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil, hintOkT_of_phis_nodup hokNil,
+      flagsBM_sound hP (flagsBM_of_flagsFast hP hf0)⟩
+  split at h; · cases h
+  rename_i hokR
+  have hokR0 : hintOkWithM (zextStepM f₂.tyMap) (zextT f₂) f₂ f₂.dom.reach (predMap f₂)
+      (deriveHintTM (zextStepM f₂.tyMap) ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂
+        (hintPreWith f₂ f₂.blockMap f₂.dom.reach) []) = true := by
+    have h1 : hintOkWithM (zextStepM f₂.tyMap) ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂ f₂.dom.reach
+        (hintPreWith f₂ f₂.blockMap f₂.dom.reach).preds
+        (deriveHintTM (zextStepM f₂.tyMap) ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂
+          (hintPreWith f₂ f₂.blockMap f₂.dom.reach) []) = true := by
+      simpa only [Bool.not_eq_true', Bool.not_eq_false] using hokR
+    exact h1
+  have hokR' : hintOkT (zextT f₂) f₂
+      (deriveHintTM (zextStepM f₂.tyMap) ⟨zextStep f₂.tyMap, fun _ => []⟩ f₂
+        (hintPreWith f₂ f₂.blockMap f₂.dom.reach) []) = true :=
+    hintOkT_of_hintOkWithM_hPre (zextStepM_sound f₂.tyMap) hP hokR0
+  split at h
+  · rename_i hf1
+    exact ⟨_, [], [], hokR', hintOkT_nil hokR', hintOkT_nil hokR', flagsBM_sound hP (flagsBM_of_flagsFast hP hf1)⟩
+  split at h
+  · rename_i hf2
+    exact ⟨_, _, [], hokR', wordHintWith_ok hP rfl rfl hokR', hintOkT_nil hokR',
+      flagsBM_sound hP (flagsBM_of_flagsFast hP hf2)⟩
+  · exact ⟨_, _, _, hokR', wordHintWith_ok hP rfl rfl hokR', zHintWith_ok hP rfl rfl hokR',
+      flagsBM_sound hP (flagsBM_of_flagsFast hP h)⟩
+
 /-- `f'` is `f` with each checked statement whose flag is false (`flagFalse`) replaced by its plain operation: the twins added, the
     values renamed to them, the flags made `0.i1`, the checked statements removed. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   let P := plan f f'
-  let C := claimsOf P
-  AddFresh.addOkWithB AddFresh.arithInst f P.mid && hPre P.mid && twinsB P.mid P.vals && hPre C.f₂ &&
-    hintOkT (zextT C.f₂) C.f₂ C.R && flagsB C.f₂ (zextT C.f₂) C.R C.RW C.RZ P.flags &&
-    AdceH.checkFunc structs globals (mapFunc P.flags C.f₂) f'
+  let f₂ := ImmFold.mapFuncM P.vals P.mid
+  AddFresh.addOkWithB AddFresh.arithInst f P.mid &&
+    (if P.vals.isEmpty then true else twinsBM P.mid.blockMap P.mid.defMap P.vals) &&
+    let S₁ := DomScope.of P.mid
+    hPreWith S₁.skel S₁.dom &&
+      AdceH.checkFuncWithDom structs globals S₁.dom (ImmFold.mapFuncM P.flags f₂) f' &&
+      let S₂ := DomScope.ofWithDom f₂ S₁.dom
+      hPreWith S₂.skel S₂.dom &&
+        flagsCheck f₂ f₂.blockMap S₂.defs S₂.dom f₂.tyMap f₂.defMap P.flags
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
-  simp only [checkFunc, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨hadd, hP₁⟩, htw⟩, hP₂⟩, hok⟩, hfl⟩, hA⟩ := h
-  have hokW := wordHint_ok (record := []) (pre := hintPre (claimsOf (plan f f')).f₂) hok
-  have hokZ := zHint_ok (pre := hintPre (claimsOf (plan f f')).f₂) hok
+  unfold checkFunc at h
+  generalize plan f f' = P at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.of, DomScope.ofWithDom, Bool.and_eq_true] at h
+  obtain ⟨⟨hadd, htw⟩, ⟨hP₁, hA⟩, hP₂, hfl⟩ := h
+  have hdom₂ : (mapFunc P.vals P.mid).dom = Steps.domTree P.mid.skel := ImmFold.dom_mapFunc P.vals P.mid
+  have hdom₃ : (mapFunc P.flags (mapFunc P.vals P.mid)).dom = Steps.domTree P.mid.skel :=
+    (ImmFold.dom_mapFunc P.flags _).trans hdom₂
+  rw [AdceH.checkFuncWithDom_eq hdom₃.symm] at hA
+  rw [← hdom₂] at hP₂ hfl
+  have hP₂' : hPre (mapFunc P.vals P.mid) = true := hP₂
+  have htw' : ∀ v t, P.vals.lookup v = some t → TwinAt P.mid v t := by
+    split at htw
+    · rename_i hemp
+      have hnil : P.vals = [] := List.isEmpty_iff.mp hemp
+      intro v t hl; rw [hnil] at hl; cases hl
+    · exact twinsBM_sound hP₁ htw
+  obtain ⟨R, RW, RZ, hok, hokW, hokZ, hflag⟩ := flagsCheck_sound hP₂' hfl
+  have hsim : FuncSimV c I (mapFunc P.flags (mapFunc P.vals P.mid)) (mapFunc P.vals P.mid) :=
+    flagSim hP₂' hflag hok hokW hokZ c I hcf (zextT_sound hcf _)
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg))
-    (FuncSimV.trans (flagSim hP₂ (flagsB_sound hP₂ hfl) hok hokW hokZ c I hcf (zextT_sound hcf _))
-      (FuncSimV.trans (twinSim hP₁ (twinsB_sound hP₁ htw) c I)
+    (FuncSimV.trans hsim
+      (FuncSimV.trans (twinSim hP₁ htw' c I)
         (FuncSim.ofEqSub (AddFresh.addFresh_sim
           (AddFresh.addOkWithB_sound (fun _ hs => AddFresh.pure_of_arithInst hs) hadd)))))
 

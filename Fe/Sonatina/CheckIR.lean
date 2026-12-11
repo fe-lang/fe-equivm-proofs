@@ -228,10 +228,50 @@ theorem flagNodes_valid {ee : ExecutionEnv} {ρ : Nat → UInt256} {id : Nat} {b
     exact notNot_eval (h hb)
   · cases hp
 
+private theorem addNode_valid {ee : ExecutionEnv} {ρ : Nat → UInt256}
+    {nodes : Steps.NatMap (List (Expr × Nat))} {p : Expr × Nat}
+    (hn : ∀ t bucket, nodes.find? t = some bucket → ∀ q ∈ bucket, q.1.eval ee ρ = some (ρ q.2))
+    (hp : p.1.eval ee ρ = some (ρ p.2)) :
+    ∀ t bucket, (Canon.addNode nodes p).find? t = some bucket → ∀ q ∈ bucket, q.1.eval ee ρ = some (ρ q.2) := by
+  intro t bucket hfind q hq
+  unfold Canon.addNode at hfind
+  rw [Steps.NatMap.find?_insert] at hfind
+  split_ifs at hfind with ht
+  · subst ht
+    simp only [Option.some.injEq] at hfind
+    subst hfind
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact hp
+    · cases h0 : nodes.find? p.1.tag with
+      | none => simp [h0] at hq
+      | some b0 => simp only [h0, Option.getD_some] at hq; exact hn _ _ h0 _ hq
+  · exact hn t bucket hfind q hq
+
+private theorem addNodes_valid {ee : ExecutionEnv} {ρ : Nat → UInt256}
+    {nodes : Steps.NatMap (List (Expr × Nat))} {ps : List (Expr × Nat)}
+    (hn : ∀ t bucket, nodes.find? t = some bucket → ∀ q ∈ bucket, q.1.eval ee ρ = some (ρ q.2))
+    (hps : ∀ p ∈ ps, p.1.eval ee ρ = some (ρ p.2)) :
+    ∀ t bucket, (Canon.addNodes nodes ps).find? t = some bucket → ∀ q ∈ bucket, q.1.eval ee ρ = some (ρ q.2) := by
+  induction ps generalizing nodes with
+  | nil => exact hn
+  | cons p ps ih =>
+    exact ih (addNode_valid hn (hps p List.mem_cons_self)) (fun q hq => hps q (List.mem_cons_of_mem _ hq))
+
+private theorem vals_insert_valid {ee : ExecutionEnv} {ρ : Nat → UInt256}
+    {vals : Steps.NatMap Expr} {id : Nat} {e : Expr}
+    (hv : ∀ i e', vals.find? i = some e' → e'.eval ee ρ = some (ρ i))
+    (he : e.eval ee ρ = some (ρ id)) :
+    ∀ i e', (vals.insert id e).find? i = some e' → e'.eval ee ρ = some (ρ i) := by
+  intro i e' hfind
+  rw [Steps.NatMap.find?_insert] at hfind
+  split_ifs at hfind with hi
+  · subst hi; simp only [Option.some.injEq] at hfind; subst hfind; exact he
+  · exact hv i e' hfind
+
 /-- Numbering a definition keeps the expressions valid, given its word if it is pure and new. -/
 theorem Canon.Valid.step {ee : ExecutionEnv} {ρ : Nat → UInt256} {k : Canon}
     {symbols : List (String × Nat × Nat)} {d : Nat × Inst} (hv : k.Valid ee ρ)
-    (he : k.vals.lookup d.1 = none → Eqn ee ρ symbols d.1 d.2) :
+    (he : k.vals.find? d.1 = none → Eqn ee ρ symbols d.1 d.2) :
     (Canon.step symbols k d).Valid ee ρ := by
   unfold Canon.step
   split
@@ -239,13 +279,7 @@ theorem Canon.Valid.step {ee : ExecutionEnv} {ρ : Nat → UInt256} {k : Canon}
   · next hn =>
     have he := he (lookup_eq_none hn)
     split
-    · refine ⟨fun p hp => ?_, fun p hp => ?_⟩
-      · rcases List.mem_cons.mp hp with rfl | hp
-        · rfl
-        · exact hv.1 p hp
-      · rcases List.mem_append.mp hp with hp | hp
-        · exact flagNodes_valid he.2 p hp
-        · exact hv.2 p hp
+    · exact ⟨vals_insert_valid hv.1 rfl, addNodes_valid hv.2 (flagNodes_valid he.2)⟩
     · next e hpe =>
       have hev : e.eval ee ρ = some (ρ d.1) := by
         rw [pureWith_eval (S := d.2.operands.filterMap Operand.var?) (fun _ _ _ h => hv.expand h)
@@ -253,44 +287,29 @@ theorem Canon.Valid.step {ee : ExecutionEnv} {ρ : Nat → UInt256} {k : Canon}
         exact he.1 _ _ hpe
       split
       · next w hw =>
-        have hw' := hv.2 _ (mem_of_lookup hw)
-        simp only at hw'
-        refine ⟨fun p hp => ?_, hv.2⟩
-        rcases List.mem_cons.mp hp with rfl | hp
-        · simp only [Expr.eval]; rw [← hw', hev]
-        · exact hv.1 p hp
+        have hw' := hv.findNode hw
+        exact ⟨vals_insert_valid hv.1 (by simp only [Expr.eval]; rw [← hw', hev]), hv.2⟩
       · split
-        · refine ⟨fun p hp => ?_, fun p hp => ?_⟩
-          · rcases List.mem_cons.mp hp with rfl | hp
-            · rfl
-            · exact hv.1 p hp
-          · rcases List.mem_cons.mp hp with rfl | hp
-            · exact hev
-            · rcases List.mem_append.mp hp with hp | hp
-              · exact flagNodes_valid (fun hc => isCmp_flag hc hev) p hp
-              · exact hv.2 p hp
-        · refine ⟨fun p hp => ?_, hv.2⟩
-          rcases List.mem_cons.mp hp with rfl | hp
-          · exact hev
-          · exact hv.1 p hp
+        · exact ⟨vals_insert_valid hv.1 rfl,
+            addNode_valid (addNodes_valid hv.2 (flagNodes_valid (fun hc => isCmp_flag hc hev))) hev⟩
+        · exact ⟨vals_insert_valid hv.1 hev, hv.2⟩
 
 /-- Numbering a definition keeps every value numbered before, and every other value but its
     own unnumbered. -/
 theorem Canon.step_lookup {symbols : List (String × Nat × Nat)} {k : Canon} {d : Nat × Inst}
-    {id : Nat} (h : k.vals.lookup id ≠ none ∨ id ≠ d.1) :
-    (Canon.step symbols k d).vals.lookup id = k.vals.lookup id := by
-  have hne : k.vals.lookup d.1 = none → id ≠ d.1 := fun hd he => by
+    {id : Nat} (h : k.vals.find? id ≠ none ∨ id ≠ d.1) :
+    (Canon.step symbols k d).vals.find? id = k.vals.find? id := by
+  have hne : k.vals.find? d.1 = none → id ≠ d.1 := fun hd he => by
     subst he; rcases h with h | h
     · exact h hd
     · exact h rfl
-  have hb : ∀ x, k.vals.lookup d.1 = none → ((d.1, x) :: k.vals).lookup id = k.vals.lookup id :=
-    fun x hd => by
-      simp [List.lookup, beq_false_of_ne (hne hd)]
+  have hb : ∀ x, k.vals.find? d.1 = none → (k.vals.insert d.1 x).find? id = k.vals.find? id :=
+    fun x hd => by simp [Steps.NatMap.find?_insert, hne hd]
   unfold Canon.step
   split
   · rfl
   · next hn =>
-    have hd : k.vals.lookup d.1 = none := lookup_eq_none hn
+    have hd : k.vals.find? d.1 = none := lookup_eq_none hn
     split
     · exact hb _ hd
     · split
@@ -300,23 +319,23 @@ theorem Canon.step_lookup {symbols : List (String × Nat × Nat)} {k : Canon} {d
         · exact hb _ hd
 
 theorem Canon.step_lookup_self {symbols : List (String × Nat × Nat)} {k : Canon}
-    {d : Nat × Inst} : (Canon.step symbols k d).vals.lookup d.1 ≠ none := by
+    {d : Nat × Inst} : (Canon.step symbols k d).vals.find? d.1 ≠ none := by
   unfold Canon.step
   split
-  · next h => simpa using h
+  · next h => cases h0 : k.vals.find? d.1 <;> simp_all
   · split
-    · simp [List.lookup]
+    · simp [Steps.NatMap.find?_insert]
     · split
-      · simp [List.lookup]
-      · split <;> simp [List.lookup]
+      · simp [Steps.NatMap.find?_insert]
+      · split <;> simp [Steps.NatMap.find?_insert]
 
 theorem Canon.foldl_lookup {symbols : List (String × Nat × Nat)} {id : Nat} :
-    ∀ (xs : List (Nat × Inst)) (k : Canon), (k.vals.lookup id ≠ none ∨ ∀ p ∈ xs, p.1 ≠ id) →
-      (xs.foldl (Canon.step symbols) k).vals.lookup id = k.vals.lookup id
+    ∀ (xs : List (Nat × Inst)) (k : Canon), (k.vals.find? id ≠ none ∨ ∀ p ∈ xs, p.1 ≠ id) →
+      (xs.foldl (Canon.step symbols) k).vals.find? id = k.vals.find? id
   | [], _, _ => rfl
   | d :: xs, k, h => by
     rw [List.foldl_cons]
-    have h1 : (Canon.step symbols k d).vals.lookup id = k.vals.lookup id :=
+    have h1 : (Canon.step symbols k d).vals.find? id = k.vals.find? id :=
       Canon.step_lookup (h.imp (fun h => h) fun h he => h d (by simp) he.symm)
     rw [Canon.foldl_lookup xs _ (by
       rcases h with h | h
@@ -326,7 +345,7 @@ theorem Canon.foldl_lookup {symbols : List (String × Nat × Nat)} {id : Nat} :
 theorem Canon.Valid.foldl {ee : ExecutionEnv} {ρ : Nat → UInt256}
     {symbols : List (String × Nat × Nat)} :
     ∀ (xs : List (Nat × Inst)) {k : Canon}, k.Valid ee ρ →
-      (∀ id inst, k.vals.lookup id = none → xs.lookup id = some inst → Eqn ee ρ symbols id inst) →
+      (∀ id inst, k.vals.find? id = none → xs.lookup id = some inst → Eqn ee ρ symbols id inst) →
       (xs.foldl (Canon.step symbols) k).Valid ee ρ
   | [], _, hv, _ => hv
   | (a, b) :: xs, k, hv, he => by
@@ -360,12 +379,12 @@ theorem expand_new {ee : ExecutionEnv} {ρ : Nat → UInt256} {c : Ctx}
     ∀ e, c.expand id = some e → e.eval ee ρ = some (ρ id) := by
   intro e hce
   set k := Canon.step c.symbols (Canon.ofDefs c.symbols xs) (id, inst)
-  have hx' : (Canon.ofDefs c.symbols xs).vals.lookup id = none := by
+  have hx' : (Canon.ofDefs c.symbols xs).vals.find? id = none := by
     simp only [Canon.ofDefs]
     rw [Canon.foldl_lookup _ _ (.inr fun p hp => ne_of_lookup_none hx hp)]
     rfl
   have hvk : k.Valid ee ρ := hv.step fun _ => he
-  have hK : c.canon.vals.lookup id = k.vals.lookup id := by
+  have hK : c.canon.vals.find? id = k.vals.find? id := by
     rw [hk, hdefs, Canon.ofDefs, List.foldl_append, List.foldl_cons]
     exact Canon.foldl_lookup _ _ (.inl (Canon.step_lookup_self (d := (id, inst))))
   apply hvk.expand

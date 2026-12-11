@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.S13ExamplesEarlyWETH9
+import Fe.Sonatina.Stage3.Steps.S13ExamplesIrWETH9Check
+import Fe.Sonatina.Stage3.Steps.S13ExamplesIrWETH9Front
 import Fe.Sonatina.Stage3.Steps.SelectExamples
 import Fe.Sonatina.Stage3.Steps.Slice3g
 
@@ -18,11 +20,6 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 -- The kernel checks the fixtures' terms, deep lists, by recursion.
 set_option maxRecDepth 1000000
 
-/-- The three passes `expand_abi`, `prune_funcs` and `evm_legalize` of WETH9, accepted by the kernel. -/
-theorem WETH9.head_check :
-    Early.Head.check WETH9.head (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before))) = true := by
-  decide +kernel
-
 /-! ## WETH9 -/
 
 select_fixture WETH9.ir "Fe/Sonatina/Stage3/Place/Tests/WETH9.O0.sidecar.json"
@@ -35,8 +32,8 @@ theorem WETH9.irU_eq : WETH9.irU = WETH9.ir := rfl
 /-- The eight passes `constref_specialize` to `obj_lower` of WETH9, accepted by the kernel: the first seven empty,
 `obj_lower` by `ObjLower.checkUpdate` on the functions it lists. -/
 theorem WETH9.front_check :
-    Early.Front.check WETH9.front (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before)))) = true := by
-  decide +kernel
+    Early.Front.check WETH9.front (WETH9.head.before (WETH9.early.before (WETH9.mem.before (WETH9.pre.before WETH9.before)))) = true :=
+  Early.Front.check_of_checkCore WETH9.front_core WETH9.front_cr_len WETH9.front_cr_empty
 
 /-- Each section of the object just before `constref_specialize` is a selection from the module `ir` of WETH9 for the
 entries of its object declaration, accepted by the kernel. -/

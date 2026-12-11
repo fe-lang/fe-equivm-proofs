@@ -32,7 +32,7 @@ slot is pending.  A removed store may come inside another's window (a chain of o
 
 namespace Fe.Sonatina.Stage3.Place.StoDead
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 open Fe.Sonatina.Stage3.Place.StoFwd (loadOf storeOf slotNe)
 
 /-- A pure instruction: a binary operation, a comparison, `is_zero`, `not`, `neg` or a cast.  Its run reads of the state only

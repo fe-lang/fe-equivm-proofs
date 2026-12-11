@@ -438,11 +438,16 @@ structure TCtx where
   D : Steps.NatMap Steps.Def
   dom : Steps.DomTree
 
-def ctxOf (f : HFunc) : TCtx :=
-  let decls := Cfg.declsOf f
-  ⟨condDefs f, fun x => decls.lookup x, f.blocks.foldl (fun n b => n + b.body.length) 1, Steps.defsOf f.skel, f.dom⟩
+/-- Build `TCtx` from `f` reusing precomputed `D` and `dom`, with a `NatMap`-backed type lookup. -/
+def ctxOfWith (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) : TCtx :=
+  let tm := Steps.NatMap.ofList (Cfg.declsOf f)
+  ⟨condDefs f, fun x => tm.find? x, f.blocks.foldl (fun n b => n + b.body.length) 1, D, dom⟩
 
-theorem ctxOf_tys (f : HFunc) : (ctxOf f).tys = tysOf f := rfl
+def ctxOf (f : HFunc) : TCtx := ctxOfWith f (Steps.defsOf f.skel) f.dom
+
+theorem ctxOf_tys (f : HFunc) : (ctxOf f).tys = tysOf f := by
+  funext x
+  simp [ctxOf, ctxOfWith, tysOf, Steps.NatMap.find?_ofList]
 
 theorem ctxOf_defs (f : HFunc) : (ctxOf f).defs = condDefs f := rfl
 
@@ -452,7 +457,7 @@ def termEqOk (X : TCtx) (b : HBlock) (t' : HTerm) : Bool :=
   decide (t' = b.term) ||
     match b.term, t' with
     | .base (.br c nz z), .base (.br c' nz' z') =>
-      Steps.useOk X.D X.dom b.id b.body.length c' &&
+      Steps.useOkE X.D X.dom b.id b.body.length c' &&
         let r₁ := normCond X.defs X.tys X.fuel c
         let r₂ := normCond X.defs X.tys X.fuel c'
         decide (r₁.2 = r₂.2) && ((nz' == nz && z' == z && r₁.1 == r₂.1) || (nz' == z && z' == nz && r₁.1 != r₂.1))
@@ -526,10 +531,10 @@ theorem termOk_sound (hP : hPre f = true) : TermEq.TermOk (client (c := c) (I :=
     obtain ⟨x', hx', hs', hr'⟩ := br_hTRes ht'
     rw [hr']
     have hid : blk.id = b := by simpa using List.find?_some hb
-    have hu' : Steps.useOk (Steps.defsOf f.skel) f.dom b blk.body.length c' = true := by rw [← hid]; exact hu
+    have hu' : Steps.useOkE (Steps.defsOf f.skel) f.dom b blk.body.length c' = true := by rw [← hid]; exact hu
     have hc'dom : ∀ y, c' = .var y → DomAt f.skel f.dom b blk.body.length y := fun y hy => by
       subst hy
-      exact Steps.useOk_sound (hPre_ids hP) hu'
+      exact Steps.useOkE_sound (hPre_ids hP) (hPre_valid hP) hu'
     have hcdom := term_ops_domAt hP hb hr cnd (by rw [hbt]; simp [HTerm.ops, Term.args])
     have h₂ := normCond_spec hP hb hr hd hfit (ctxOf f).fuel c' hc'dom
     have h₁ := normCond_spec hP hb hr hd hfit (ctxOf f).fuel cnd hcdom
@@ -575,16 +580,19 @@ def mids (f f' : HFunc) : HFunc × HFunc :=
     { b with body := addNew fids (b.body.length + b'.body.length + 1) b.body b'.body } }
   (f₁, { f₁ with blocks := (f₁.blocks.zip f'.blocks).map fun (b, b') => { b with term := b'.term } })
 
-/-- `f₂` is `f₁` with terminators `termEqOk` accepts. -/
-def termsOk (f₁ f₂ : HFunc) : Bool :=
-  let X := ctxOf f₁
+/-- `f₂` is `f₁` with terminators `termEqOk` accepts, reusing precomputed `D` and `dom`. -/
+def termsOkWith (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree) (f₁ f₂ : HFunc) : Bool :=
+  let X := ctxOfWith f₁ D dom
   decide (f₂.params = f₁.params) && f₂.blocks.length == f₁.blocks.length &&
     (f₂.blocks.zip f₁.blocks).all fun (b', b) =>
       b'.id == b.id && decide (b'.phis = b.phis) && decide (b'.body = b.body) && termEqOk X b b'.term
 
+/-- `f₂` is `f₁` with terminators `termEqOk` accepts. -/
+def termsOk (f₁ f₂ : HFunc) : Bool := termsOkWith (Steps.defsOf f₁.skel) f₁.dom f₁ f₂
+
 theorem termsOk_spec {f₁ f₂ : HFunc} (h : termsOk f₁ f₂ = true) :
     TermEq.Spec (fun b t' => termEqOk (ctxOf f₁) b t' = true) f₁ f₂ := by
-  simp only [termsOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
+  simp only [termsOk, termsOkWith, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
   obtain ⟨⟨hp, hlen⟩, hall⟩ := h
   refine ⟨hp, List.forall₂_iff_zip.mpr ⟨hlen, fun {b' b} hm => ?_⟩⟩
   have := hall (b', b) hm
@@ -627,14 +635,16 @@ theorem condInst_pure {c : H.Ctx} {I : ExecutionEnv} (s : HStmt) (h : condInst s
     added, the terminators replaced, the statements no longer needed removed.  `hPre`, the costliest, is checked last. -/
 def checkFunc (S : HSection) (f f' : HFunc) : Bool :=
   let p := mids f f'
-  AddFresh.addOkWithB condInst f p.1 && termsOk p.1 p.2 && AdceH.checkFunc S.module.structs S.module.globals p.2 f' &&
-    hPre p.1
+  AddFresh.addOkWithB condInst f p.1 &&
+    let Sc := DomScope.of p.1
+    termsOkWith Sc.defs Sc.dom p.1 p.2 && AdceH.checkFunc S.module.structs S.module.globals p.2 f' &&
+      hPreWith Sc.skel Sc.dom
 
 theorem checkFunc_sound {S : HSection} {f f' : HFunc} (h : checkFunc S f f' = true) (I : ExecutionEnv) :
     FuncSimV S.ctx I f' f := by
   unfold checkFunc at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hA, hT⟩, hD⟩, hP⟩ := h
+  simp only [DomScope.defs_of, DomScope.dom_of, DomScope.hPreWith_of, Bool.and_eq_true] at h
+  obtain ⟨hA, ⟨hT, hD⟩, hP⟩ := h
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hD S.ctx I rfl rfl))
     (FuncSimV.trans (TermEq.termSimV hP (client hP) (termsOk_spec hT) (termOk_sound hP))
       (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkWithB_sound (fun s hs => condInst_pure s hs) hA))))

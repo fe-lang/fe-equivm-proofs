@@ -1,7 +1,9 @@
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Compose
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Stage3.Steps.PairStep
+import Fe.Sonatina.Stage3.Steps.TrivPhiCheck
 
 /-!
 # Trivial phis: `TrivPhi` (`s3/adcex`, `s3/cfgphi`)
@@ -25,40 +27,20 @@ namespace Fe.Sonatina.Stage3.Place.TrivPhi
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 
-/-! ## The check -/
-
-/-- The phis of `f` that `f'` lacks. -/
-def lostPhis (f f' : HFunc) : List Phi :=
-  let ids := f'.ids
-  f.blocks.flatMap fun b => b.phis.filter fun φ => !ids.contains φ.dst
-
-/-- The entries `(v, o)` of the lost phis whose operands, read through the entries `L` and apart from the phi itself, are one operand
-    `o` (untrusted). -/
-def inferStep (lost : List Phi) (L : List (Nat × Operand)) : List (Nat × Operand) :=
-  lost.filterMap fun φ =>
-    match (φ.incoming.map fun q => ImmFold.aliasOp L q.1).filter (· != .var φ.dst) with
-    | o :: rest => if rest.all (· == o) then some (φ.dst, o) else none
-    | [] => none
-
-/-- The entries, from rounds of `inferStep` (a phi that takes another's alias has it once that is known). -/
-def infer (f f' : HFunc) : List (Nat × Operand) :=
-  let lost := lostPhis f f'
-  (List.range (lost.length + 1)).foldl (fun L _ => inferStep lost L) []
-
-/-- `f'` is `f` with the trivial phis aliased to their operands, located at their blocks' entries, and removed. -/
-def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
-  let L := infer f f'
-  hPre f && L.all (fun p => AliasGen.atEnterB f L p.1 p.2) && AdceH.checkFunc structs globals (ImmFold.mapFunc L f) f'
+/-! ## Soundness -/
 
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     (h : checkFunc structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
-  simp only [checkFunc, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨hP, hL⟩, hA⟩ := h
-  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
-    (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg)
-    (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_B hP (hL (v, o) (Steps.mem_of_lookup hl)))
+  unfold checkFunc at h
+  split at h
+  · cases h
+  · simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
+    obtain ⟨⟨hP, hL⟩, hA⟩ := h
+    exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
+      (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg)
+      (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_B hP (hL (v, o) (Steps.mem_of_lookup hl)))
 
 /-- Why a pair is refused (a diagnostic). -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Option String :=
@@ -66,20 +48,13 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   match hWhy f with
   | some (r, w) => some s!"the input fails hPre: {r} ({w})"
   | none =>
-    match L.find? fun p => !AliasGen.atEnterB f L p.1 p.2 with
+    let S := DomScope.of f
+    match L.find? fun p => !AliasGen.atEnterB f S.defs S.dom L p.1 p.2 with
     | some p =>
       some s!"phi v{p.1} is not aliased to an operand located at its block's entry (an immediate or a value in scope at the entry, and on every edge from a predecessor the phi's operand it or aliased to it)"
     | none => AdceH.whyFunc structs globals (ImmFold.mapFunc L f) f'
 
 /-! ## As a step -/
-
-/-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its trivial phis substituted and
-    removed (`checkFunc`). -/
-def secCheckUpdate (S' : HSection) (pre : List HFunc) : Bool :=
-  PairStep.secCheckUpdateWith (fun S => checkFunc S.module.structs S.module.globals) S' pre
-
-def checkUpdate (h' : H.Object) (init runtime : List HFunc) : Bool :=
-  PairStep.checkUpdateWith (fun S => checkFunc S.module.structs S.module.globals) h' init runtime
 
 theorem secCheckUpdate_sound {S' : HSection} {pre : List HFunc}
     (h : secCheckUpdate S' pre = true) : H.SecRefines (S'.update pre) S' :=

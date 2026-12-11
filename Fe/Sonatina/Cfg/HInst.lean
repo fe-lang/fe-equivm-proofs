@@ -32,25 +32,6 @@ open Ethereum Fe Fe.EVM Fe.Sonatina
 
 /-! ## The syntax and the semantics -/
 
-/-- H's control-flow syntax. -/
-def hSyn : Syn H.HFunc H.HBlock H.HStmt H.HTerm where
-  name := H.HFunc.name
-  params := H.HFunc.params
-  blocks := H.HFunc.blocks
-  bid := H.HBlock.id
-  phis := H.HBlock.phis
-  body := H.HBlock.body
-  term := H.HBlock.term
-  dsts := H.HStmt.dsts
-  call? := fun s => match s.inst with
-    | .base (.call g as) => some (g, as)
-    | _ => none
-  succs := H.HTerm.succs
-  jumpTo := fun t k => match t with
-    | .base (.jump d) => k d
-    | _ => false
-  termRel := H.termRelH
-
 /-- A statement of H that is not a call: `stepInst`'s results, and the rules of `H.ExecBody`
     for `alloca`, `obj.alloc` and `evm_malloc`. -/
 inductive HStep (c : H.Ctx) (I : ExecutionEnv) :
@@ -435,10 +416,6 @@ theorem gen_execFunc {g : String} {args : List H.Val} {st : H.State} {o : FOut H
 end bridge
 
 /-! ## Edge split on H -/
-
-/-- H's edge-split check: the generic check at H's syntax, which has no collapse
-    (`termRelH`), and nothing to check of the input alone. -/
-def checkEdgeSplitH (f f' : H.HFunc) : Bool := checkEdgeSplit hSyn (fun _ => true) f f'
 
 theorem esLangH (c : H.Ctx) (I : ExecutionEnv) : ESLang (HLang c I) where
   bindV_nil e := by simp [H.bindVals]

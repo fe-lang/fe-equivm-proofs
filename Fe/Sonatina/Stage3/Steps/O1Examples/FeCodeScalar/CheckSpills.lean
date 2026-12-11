@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Place.Deploy
+import Fe.Sonatina.CheckSpills
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeCodeScalar.Slice1Fixture
 
 /-! # FeCodeScalar at `-O1`: the byte checker `Check.checkSpills`, in the kernel -/

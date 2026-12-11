@@ -1,7 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.MemLeg
 import Fe.Sonatina.Stage3.Steps.UpdateF
 import Fe.Sonatina.Stage3.Steps.ObjLowerGen
-import Fe.Sonatina.Stage3.Steps.EarlyHead
+import Fe.Sonatina.Stage3.Steps.PipeData
 import Fe.Sonatina.Stage3.Steps.ConstData
 
 /-!

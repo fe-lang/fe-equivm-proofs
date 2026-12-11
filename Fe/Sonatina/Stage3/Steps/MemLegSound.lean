@@ -20,11 +20,15 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
     (h : checkFunc structs f f' = true) : ∃ m geps lds, Spec structs f f' m geps lds := by
   simp only [checkFunc, Option.isNone_iff_eq_none] at h
   unfold whyFunc at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
   rcases hi : infer structs f f' true with _ | m
   · rw [hi] at h
     simp at h
   · rw [hi] at h
-    simp only at h
+    simp only [whyWithF_eq] at h
     rcases hw : whyWith structs f f' m with _ | r
     · obtain ⟨geps, lds, hs⟩ := whyWith_spec hw
       exact ⟨m, geps, lds, hs⟩
@@ -34,7 +38,7 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {f f' : HFunc}
       · rw [hi'] at h
         simp at h
       · rw [hi'] at h
-        simp only at h
+        simp only [whyWithF_eq] at h
         rcases hw' : whyWith structs f f' m' with _ | r'
         · obtain ⟨geps, lds, hs⟩ := whyWith_spec hw'
           exact ⟨m', geps, lds, hs⟩

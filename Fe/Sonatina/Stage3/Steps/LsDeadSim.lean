@@ -209,7 +209,7 @@ structure DSpec (structs : List (String × List Ty)) (D : List Nat) (f f' : HFun
 
 theorem deadOk_spec {structs : List (String × List Ty)} {D : List Nat} {f f' : HFunc}
     (h : deadOk structs D f f' = true) : DSpec structs D f f' := by
-  simp only [deadOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
+  simp only [deadOk, rootsOkM_eq, usesOkM_eq, isDeadStoreM_eq, storeOkM_eq, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨hP, hR⟩, hU⟩, -⟩, hparams⟩, -⟩, hlen⟩, hall⟩ := h
   refine ⟨hP, hR, hU, hparams, ?_⟩
   rw [List.forall₂_iff_zip]

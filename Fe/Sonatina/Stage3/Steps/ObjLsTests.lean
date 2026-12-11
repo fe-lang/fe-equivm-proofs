@@ -312,8 +312,8 @@ def twoPre : String := fn ["v1.objref<@p> = obj.alloc @p;", "v2.objref<i256> = o
   "v4.objref<i256> = obj.proj v1 1.i256;", "obj.store v2 v0;", "obj.store v4 v8;", "return v0;"]
 
 #guard accepts twoPre (fn ["return v0;"])
--- one store left
-#guard rejects "stores: " twoPre
+-- one store left: the plan leaves the root out (the output keeps a store into it), and the store names the removed `obj.proj`
+#guard rejects "a result of a removed statement is named in the output" twoPre
   (fn ["v1.objref<@p> = obj.alloc @p;", "v4.objref<i256> = obj.proj v1 1.i256;", "obj.store v4 v8;", "return v0;"])
 -- a store removed that a kept load reads (the call ends the fact, so the load stays)
 #guard rejects "statements differ" (kPre ["call %h v8;"]) ((kPre ["call %h v8;"]).replace "        obj.store v2 v0;\n" "")

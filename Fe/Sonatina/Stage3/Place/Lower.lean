@@ -1,5 +1,4 @@
 import Fe.Sonatina.Stage3.Place.Record
-import Fe.Sonatina.H.Wf
 
 /-!
 # The translation of S14 (design §5.1)

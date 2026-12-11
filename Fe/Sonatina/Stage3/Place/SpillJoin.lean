@@ -162,21 +162,19 @@ theorem matches_spill {out : Outcome} {e e'' : Exit World}
         · exact Or.inr (Or.inr ⟨r', rfl, hend.trans (endsAs_of_exitRel h)⟩)
       · exact absurd (ExitRel.panic_eq h) hp
 
-/-- A section with spills: the instrumented machine IR's run that ends is matched by a run of H of
-    the section (S-1, S-2, S-3 and H's having no panic).  `hL`: the section's lowered module, in
-    a sidecar `placeSec` accepts; `hv`, `hfc`, `hpo`: its record validates, and the plan agrees
-    with the reserves and footprints. -/
-theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
-    {name : String} {rec : Record} {M : Module} (hL : LoweredAt s t name M)
+/-- Witness-passing version of `spilled_section_implements`, parameterized by an explicit
+    spill plan `sp : SpillPlan` rather than `s.spillPlan name`. -/
+theorem spilled_section_implements_with {s t : Sidecar} {hs : HSection}
+    {name : String} {rec : Record} {M : Module} {sp : SpillPlan} (hL : LoweredAt s t name M)
     (hM : M = (s.stepsOf name).module (s.machineOf name).structs)
     (hv : Steps.validate (s.symbolsOf name) (s.stepsOf name) (s.machineOf name) = true)
     (hp : placeSec t hs name rec = true)
     (hfc : fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) = true)
-    (hpo : spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (slotTable hs rec)
+    (hpo : spillPlanOk sp (s.machineOf name) (resTable hs rec) (slotTable hs rec)
       (fpTable hs rec) = true)
     {I : ExecutionEnv} {σ : AccountMap} {A : Substate} {feed : List Supply}
     {r : Except (Exit World) (ByteArray × World)} (hcd : I.calldata.size < 2 ^ 256)
-    (hr : (s.runSectionWith name .machine (s.spillPlan name).prepare).exec I
+    (hr : (s.runSectionWith name .machine sp.prepare).exec I
       (World.init σ A feed) = some r) :
     ∃ out, ExecFunc hs I hs.entry [] (State.init (World.init σ A feed)) (.halt out) ∧
       Matches out r := by
@@ -187,7 +185,7 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
   rw [hmach] at hv hfc hpo hM
   let E : SpEnv := ⟨low.machine, ⟨(code.symbols.lookup ·), low.machine.fixedEnd,
     low.machine.structs⟩, I, (resTable hs rec).get, (fpTable hs rec).get, (slotTable hs rec).get⟩
-  have H1 : BridgeHyp (s.spillPlan name) low.machine E (resTable hs rec) (slotTable hs rec)
+  have H1 : BridgeHyp sp low.machine E (resTable hs rec) (slotTable hs rec)
       (fpTable hs rec) :=
     ⟨rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, hpo, hfc⟩
   obtain ⟨r1, hr1, hr1'⟩ := spilled_run_execSp H1 (inh := []) (name := sec.entry) (args := [])
@@ -209,6 +207,26 @@ theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
     feed
     (.error e'') hcd ⟨w₁, hpre, e'', rfl, by rw [hentry]; exact hr3⟩
   exact ⟨out, hx, matches_spill (ExecFunc.np hx) hm hr1' hres⟩
+
+/-- A section with spills: the instrumented machine IR's run that ends is matched by a run of H of
+    the section (S-1, S-2, S-3 and H's having no panic).  `hL`: the section's lowered module, in
+    a sidecar `placeSec` accepts; `hv`, `hfc`, `hpo`: its record validates, and the plan agrees
+    with the reserves and footprints. -/
+theorem spilled_section_implements {s t : Sidecar} {hs : HSection}
+    {name : String} {rec : Record} {M : Module} (hL : LoweredAt s t name M)
+    (hM : M = (s.stepsOf name).module (s.machineOf name).structs)
+    (hv : Steps.validate (s.symbolsOf name) (s.stepsOf name) (s.machineOf name) = true)
+    (hp : placeSec t hs name rec = true)
+    (hfc : fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) = true)
+    (hpo : spillPlanOk (s.spillPlan name) (s.machineOf name) (resTable hs rec) (slotTable hs rec)
+      (fpTable hs rec) = true)
+    {I : ExecutionEnv} {σ : AccountMap} {A : Substate} {feed : List Supply}
+    {r : Except (Exit World) (ByteArray × World)} (hcd : I.calldata.size < 2 ^ 256)
+    (hr : (s.runSectionWith name .machine (s.spillPlan name).prepare).exec I
+      (World.init σ A feed) = some r) :
+    ∃ out, ExecFunc hs I hs.entry [] (State.init (World.init σ A feed)) (.halt out) ∧
+      Matches out r :=
+  spilled_section_implements_with hL hM hv hp hfc hpo hcd hr
 
 /-! ## A section without spills: through the lowered module, as before -/
 
@@ -252,13 +270,28 @@ theorem ImplementsDeployH.of_implementsDeployPSame {h : H.Object} {model ir : Co
     obtain ⟨out, hout, hmat⟩ := hI I σ A feed args r' hv hc ho hperm ha hm
     exact ⟨out, hout, Matches.of_endsAs hmat hend⟩
 
-theorem spilledModel_runtime_nil {s : Sidecar} (h : s.spillPlan "runtime" = []) :
-    (s.spilledModel s.spillPlan).runtime = (s.model .machine).runtime := by
+theorem spilledModel_runtime_nil_with {s : Sidecar} {plan : String → SpillPlan} (h : plan "runtime" = []) :
+    (s.spilledModel plan).runtime = (s.model .machine).runtime := by
   simp only [Sidecar.spilledModel, Sidecar.model, Sidecar.runSection, h, SpillPlan.prepare_nil]
 
-theorem spilledModel_init_nil {s : Sidecar} (h : s.spillPlan "init" = []) :
-    (s.spilledModel s.spillPlan).init = (s.model .machine).init := by
+theorem spilledModel_init_nil_with {s : Sidecar} {plan : String → SpillPlan} (h : plan "init" = []) :
+    (s.spilledModel plan).init = (s.model .machine).init := by
   simp only [Sidecar.spilledModel, Sidecar.model, Sidecar.runSection, h, SpillPlan.prepare_nil]
+
+theorem spilledModel_runtime_nil {s : Sidecar} (h : s.spillPlan "runtime" = []) :
+    (s.spilledModel s.spillPlan).runtime = (s.model .machine).runtime :=
+  spilledModel_runtime_nil_with h
+
+theorem spilledModel_init_nil {s : Sidecar} (h : s.spillPlan "init" = []) :
+    (s.spilledModel s.spillPlan).init = (s.model .machine).init :=
+  spilledModel_init_nil_with h
+
+theorem spillLinkSecWith_spec {plan : SpillPlan} {s : Sidecar} {hs : HSection} {name : String} {rec : Record}
+    (h : spillLinkSecWith plan s hs name rec = true) (hne : plan.isEmpty = false) :
+    fpClosed (s.machineOf name) (resTable hs rec) (slotTable hs rec) (fpTable hs rec) = true ∧
+      spillPlanOk plan (s.machineOf name) (resTable hs rec) (slotTable hs rec)
+        (fpTable hs rec) = true := by
+  simpa only [spillLinkSecWith, hne, Bool.false_or, Bool.and_eq_true] using h
 
 theorem spillLinkSec_spec {s : Sidecar} {hs : HSection} {name : String} {rec : Record}
     (h : spillLinkSec s hs name rec = true) (hns : s.secNoSpills name = false) :
@@ -272,63 +305,75 @@ theorem spillLinkSec_spec {s : Sidecar} {hs : HSection} {name : String} {rec : R
 theorem calldata_lt {I : ExecutionEnv} (hI : CalldataFits I) : I.calldata.size < 2 ^ 256 :=
   lt_of_lt_of_le hI (by norm_num)
 
-theorem implementsH_runtime {s : Sidecar}
+theorem implementsH_runtime_with {plan : String → SpillPlan} {s : Sidecar}
     {h : H.Object} {rr ri : Record} (hv : s.validate = true)
-    (hp : s.placeCheck h rr ri = true) :
-    ImplementsH h (s.spilledModel s.spillPlan) CalldataFits := by
+    (hp : s.placeCheckWith plan h rr ri = true) :
+    ImplementsH h (s.spilledModel plan) CalldataFits := by
   have hp0 := hp
-  simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp0
+  simp only [Sidecar.placeCheckWith, Bool.and_eq_true] at hp0
   obtain ⟨⟨hpr, hpi⟩, ⟨hlr, hli⟩, -⟩ := hp0
   simp only [Sidecar.validate, Bool.and_eq_true] at hv
-  by_cases hns : (s.spillPlan "runtime").isEmpty = true
-  · -- the plan names no word: the machine IR's run is the lowered module's
-    have hP := (machine_implementsP_same (allowed := StepKind.proved) StepKind.proved_sound
+  by_cases hns : (plan "runtime").isEmpty = true
+  · have hP := (machine_implementsP_same (allowed := StepKind.proved) StepKind.proved_sound
       (s := s) (rr := s.stepsOf "runtime") (ri := s.stepsOf "init") hv.1 hv.2).1
-    have hI := (place_sidecar_sound_of (fun hc hsym hentry => place_lower_sound hc hsym hentry)
+    have hI := (place_sidecar_sound_with_of (fun hc hsym hentry => place_lower_sound hc hsym hentry)
       hp).1
     have := ImplementsH.of_implementsPSame hP hI
     intro I σ A feed r ho ha hrun
-    rw [spilledModel_runtime_nil (List.isEmpty_iff.mp hns)] at hrun
+    rw [spilledModel_runtime_nil_with (List.isEmpty_iff.mp hns)] at hrun
     exact this I σ A feed r ho ha hrun
-  · have hne : (s.spillPlan "runtime").isEmpty = false := by simpa using hns
-    have hns' : s.secNoSpills "runtime" = false := by
-      cases h : s.secNoSpills "runtime"
-      · rfl
-      · rw [spillPlan_eq_nil_of_sec h] at hne; cases hne
-    obtain ⟨hfc, hpo⟩ := spillLinkSec_spec hlr hns'
+  · have hne : (plan "runtime").isEmpty = false := by simpa using hns
+    obtain ⟨hfc, hpo⟩ := spillLinkSecWith_spec hlr hne
     intro I σ A feed r _ hI hr
-    exact spilled_section_implements (lowered_runtime s (s.stepsOf "runtime") (s.stepsOf "init"))
+    exact spilled_section_implements_with (lowered_runtime s (s.stepsOf "runtime") (s.stepsOf "init"))
       rfl hv.1 hpr hfc hpo (calldata_lt hI) hr
+
+theorem implementsDeployH_init_with {plan : String → SpillPlan} {s : Sidecar}
+    {h : H.Object} {rr ri : Record} (hv : s.validate = true)
+    (hp : s.placeCheckWith plan h rr ri = true) :
+    ImplementsDeployH h (s.spilledModel plan) (s.code "init") .empty (fun _ => True)
+      CalldataFits := by
+  have hp0 := hp
+  simp only [Sidecar.placeCheckWith, Bool.and_eq_true] at hp0
+  obtain ⟨⟨hpr, hpi⟩, ⟨hlr, hli⟩, -⟩ := hp0
+  simp only [Sidecar.validate, Bool.and_eq_true] at hv
+  by_cases hns : (plan "init").isEmpty = true
+  · have hP := (machine_implementsP_same (allowed := StepKind.proved) StepKind.proved_sound
+      (s := s) (rr := s.stepsOf "runtime") (ri := s.stepsOf "init") hv.1 hv.2).2
+    have hI := (place_sidecar_sound_with_of (fun hc hsym hentry => place_lower_sound hc hsym hentry)
+      hp).2
+    have := ImplementsDeployH.of_implementsDeployPSame hP hI
+    intro I σ A feed args r hva hc ho hperm ha hrun
+    rw [spilledModel_init_nil_with (List.isEmpty_iff.mp hns)] at hrun
+    exact this I σ A feed args r hva hc ho hperm ha hrun
+  · have hne : (plan "init").isEmpty = false := by simpa using hns
+    obtain ⟨hfc, hpo⟩ := spillLinkSecWith_spec hli hne
+    intro I σ A feed args r _ _ _ _ hI hr
+    rcases exec_bind_some hr with ⟨ex, h1, rfl⟩ | ⟨v, w', h1, -⟩
+    · exact spilled_section_implements_with (lowered_init s (s.stepsOf "runtime") (s.stepsOf "init"))
+        rfl hv.2 hpi hfc hpo (calldata_lt hI) h1
+    · exact absurd h1 (Fe.Sonatina.Check.runSectionWith_not_ok s "init" .machine _ I _ v w')
+
+theorem implementsH_runtime {s : Sidecar}
+    {h : H.Object} {rr ri : Record} (hv : s.validate = true)
+    (hp : s.placeCheck h rr ri = true) :
+    ImplementsH h (s.spilledModel s.spillPlan) CalldataFits :=
+  implementsH_runtime_with hv (Sidecar.placeCheck_implies_with hp)
 
 theorem implementsDeployH_init {s : Sidecar}
     {h : H.Object} {rr ri : Record} (hv : s.validate = true)
     (hp : s.placeCheck h rr ri = true) :
     ImplementsDeployH h (s.spilledModel s.spillPlan) (s.code "init") .empty (fun _ => True)
-      CalldataFits := by
-  have hp0 := hp
-  simp only [Sidecar.placeCheck, Bool.and_eq_true] at hp0
-  obtain ⟨⟨hpr, hpi⟩, ⟨hlr, hli⟩, -⟩ := hp0
-  simp only [Sidecar.validate, Bool.and_eq_true] at hv
-  by_cases hns : (s.spillPlan "init").isEmpty = true
-  · have hP := (machine_implementsP_same (allowed := StepKind.proved) StepKind.proved_sound
-      (s := s) (rr := s.stepsOf "runtime") (ri := s.stepsOf "init") hv.1 hv.2).2
-    have hI := (place_sidecar_sound_of (fun hc hsym hentry => place_lower_sound hc hsym hentry)
-      hp).2
-    have := ImplementsDeployH.of_implementsDeployPSame hP hI
-    intro I σ A feed args r hva hc ho hperm ha hrun
-    rw [spilledModel_init_nil (List.isEmpty_iff.mp hns)] at hrun
-    exact this I σ A feed args r hva hc ho hperm ha hrun
-  · have hne : (s.spillPlan "init").isEmpty = false := by simpa using hns
-    have hns' : s.secNoSpills "init" = false := by
-      cases h : s.secNoSpills "init"
-      · rfl
-      · rw [spillPlan_eq_nil_of_sec h] at hne; cases hne
-    obtain ⟨hfc, hpo⟩ := spillLinkSec_spec hli hns'
-    intro I σ A feed args r _ _ _ _ hI hr
-    rcases exec_bind_some hr with ⟨ex, h1, rfl⟩ | ⟨v, w', h1, -⟩
-    · exact spilled_section_implements (lowered_init s (s.stepsOf "runtime") (s.stepsOf "init"))
-        rfl hv.2 hpi hfc hpo (calldata_lt hI) h1
-    · exact absurd h1 (Fe.Sonatina.Check.runSectionWith_not_ok s "init" .machine _ I _ v w')
+      CalldataFits :=
+  implementsDeployH_init_with hv (Sidecar.placeCheck_implies_with hp)
+
+theorem implementsH_spilled_with {plan : String → SpillPlan} {s : Sidecar}
+    {h : H.Object} {rr ri : Record} (hv : s.validate = true)
+    (hp : s.placeCheckWith plan h rr ri = true) :
+    ImplementsH h (s.spilledModel plan) CalldataFits ∧
+      ImplementsDeployH h (s.spilledModel plan) (s.code "init") .empty (fun _ => True)
+        CalldataFits :=
+  ⟨implementsH_runtime_with hv hp, implementsDeployH_init_with hv hp⟩
 
 /-- **S-4.**  The spilled model implements the handover object (S-3 and S14). -/
 theorem implementsH_spilled {s : Sidecar}
@@ -341,12 +386,10 @@ theorem implementsH_spilled {s : Sidecar}
 
 /-! ## The join: the bytes refine the handover object, with no new hypothesis -/
 
-/-- The runtime half: `ImplementsH` of the spilled model, and the checker.  Either H has a run
-    that is `ub` or `exhausted` under a real feed (then `RefinesOnH` holds by that run), or none
-    has, and then the spilled model's run never panics: a panic is matched by an H run that ends in
-    the same panic, which H has none of. -/
-theorem refinesOnH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills s = true)
-    (hi : ImplementsH h (s.spilledModel s.spillPlan) CalldataFits) :
+/-- The runtime half for an explicit witness spill plan `plan`. -/
+theorem refinesOnH_spilled_with {plan : String → SpillPlan} {s : Sidecar} {h : H.Object}
+    (hc : Check.checkWith plan s = true)
+    (hi : ImplementsH h (s.spilledModel plan) CalldataFits) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits := by
   intro σ σ₀ g A I tail hI ht ho ha
   classical
@@ -356,10 +399,9 @@ theorem refinesOnH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills 
     · exact .inr ⟨feed, hr, .ub, hx, .inl rfl⟩
     · exact .inr ⟨feed, hr, .exhausted, hx, .inr (.inl rfl)⟩
   · push Not at hE
-    have hc' := Check.checkSpills_checkWith hc
-    obtain ⟨-, -, hrt⟩ := Check.checkWith_ok hc'
+    obtain ⟨-, -, hrt⟩ := Check.checkWith_ok hc
     have hnp : ∀ feed, RealFeed σ σ₀ g A I feed →
-        Check.NoPanicAt ((s.runSectionWith "runtime" .machine (s.spillPlan "runtime").prepare).exec I
+        Check.NoPanicAt ((s.runSectionWith "runtime" .machine (plan "runtime").prepare).exec I
           (World.init σ A feed)) := by
       intro feed hr c hpan
       obtain ⟨out, hout, hm⟩ := hi I σ A feed _ ho ha hpan
@@ -370,9 +412,9 @@ theorem refinesOnH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills 
         rw [Option.some.injEq] at this
         subst this
         exact Object.runtime_noPanic h I _ c hout
-    rcases (Check.section_sound_fut hc' hrt hI hnp).1 with hx | ⟨feed, hr, hag⟩
+    rcases (Check.section_sound_fut hc hrt hI hnp).1 with hx | ⟨feed, hr, hag⟩
     · exact .inl hx
-    · cases hrun : (s.runSectionWith "runtime" .machine (s.spillPlan "runtime").prepare).exec I
+    · cases hrun : (s.runSectionWith "runtime" .machine (plan "runtime").prepare).exec I
           (World.init σ A feed) with
       | none => rw [hrun] at hag; exact hag.elim
       | some r =>
@@ -380,9 +422,10 @@ theorem refinesOnH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills 
         obtain ⟨out, hout, hmat⟩ := hi I σ A feed r ho ha hrun
         exact .inr ⟨feed, hr, out, hout, hmat.agrees hag⟩
 
-/-- The deployment half. -/
-theorem refinesDeployH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills s = true)
-    (hi : ImplementsDeployH h (s.spilledModel s.spillPlan) (s.code "init") .empty
+/-- The deployment half for an explicit witness spill plan `plan`. -/
+theorem refinesDeployH_spilled_with {plan : String → SpillPlan} {s : Sidecar} {h : H.Object}
+    (hc : Check.checkWith plan s = true)
+    (hi : ImplementsDeployH h (s.spilledModel plan) (s.code "init") .empty
       (fun _ => True) CalldataFits) :
     RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits := by
   intro σ σ₀ g A I args hv hI ho hperm ha
@@ -393,13 +436,12 @@ theorem refinesDeployH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpi
     · exact .inr ⟨feed, hr, .ub, hx, .inl rfl⟩
     · exact .inr ⟨feed, hr, .exhausted, hx, .inr (.inl rfl)⟩
   · push Not at hE
-    have hc' := Check.checkSpills_checkWith hc
-    obtain ⟨-, hinit, -⟩ := Check.checkWith_ok hc'
+    obtain ⟨-, hinit, -⟩ := Check.checkWith_ok hc
     have hnp : ∀ feed, RealFeed σ σ₀ g A I feed →
-        Check.NoPanicAt ((s.runSectionWith "init" .machine (s.spillPlan "init").prepare).exec I
+        Check.NoPanicAt ((s.runSectionWith "init" .machine (plan "init").prepare).exec I
           (World.init σ A feed)) := by
       intro feed hr c hpan
-      have hb : (((s.spilledModel s.spillPlan).init args >>= fun tail =>
+      have hb : (((s.spilledModel plan).init args >>= fun tail =>
           pure (ByteArray.empty ++ tail)).exec I (World.init σ A feed)) =
           some (.error (.panic c)) := by
         simp only [Sidecar.spilledModel]
@@ -412,16 +454,43 @@ theorem refinesDeployH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpi
         rw [Option.some.injEq] at this
         subst this
         exact Object.deploy_noPanic h args I _ c hout
-    rcases (Check.section_sound_fut hc' hinit hI hnp).1 with hx | ⟨feed, hr, hag⟩
+    rcases (Check.section_sound_fut hc hinit hI hnp).1 with hx | ⟨feed, hr, hag⟩
     · exact .inl hx
-    · have hag' := Check.init_agrees (s := s) (plan := s.spillPlan) (args := args) hag
-      cases hrun : ((s.spilledModel s.spillPlan).init args >>= fun tail =>
+    · have hag' := Check.init_agrees (s := s) (plan := plan) (args := args) hag
+      cases hrun : ((s.spilledModel plan).init args >>= fun tail =>
           pure (ByteArray.empty ++ tail)).exec I (World.init σ A feed) with
       | none => rw [hrun] at hag'; exact hag'.elim
       | some r =>
         rw [hrun] at hag'
         obtain ⟨out, hout, hmat⟩ := hi I σ A feed args r hv hI ho hperm ha hrun
         exact .inr ⟨feed, hr, out, hout, hmat.agrees hag'⟩
+
+/-- The runtime half: `ImplementsH` of the spilled model, and the checker.  Either H has a run
+    that is `ub` or `exhausted` under a real feed (then `RefinesOnH` holds by that run), or none
+    has, and then the spilled model's run never panics: a panic is matched by an H run that ends in
+    the same panic, which H has none of. -/
+theorem refinesOnH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills s = true)
+    (hi : ImplementsH h (s.spilledModel s.spillPlan) CalldataFits) :
+    RefinesOnH .P1 (s.code "runtime") h CalldataFits :=
+  refinesOnH_spilled_with (Check.checkSpills_checkWith hc) hi
+
+/-- The deployment half. -/
+theorem refinesDeployH_spilled {s : Sidecar} {h : H.Object} (hc : Check.checkSpills s = true)
+    (hi : ImplementsDeployH h (s.spilledModel s.spillPlan) (s.code "init") .empty
+      (fun _ => True) CalldataFits) :
+    RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits :=
+  refinesDeployH_spilled_with (Check.checkSpills_checkWith hc) hi
+
+/-- Witness-passing Slice 1: same refinement conclusion as `slice1_sound`, parameterized by an
+    explicit untrusted spill plan `plan` so neither `Check.checkWith` nor `Sidecar.placeCheckWith`
+    runs `walkBlock` inside the kernel. -/
+theorem slice1_sound_with {plan : String → SpillPlan} {s : Sidecar} {h : H.Object}
+    {rr ri : Record} (hv : s.validate = true) (hc : Check.checkWith plan s = true)
+    (hp : s.placeCheckWith plan h rr ri = true) :
+    RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
+      RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits :=
+  ⟨refinesOnH_spilled_with hc (implementsH_spilled_with hv hp).1,
+   refinesDeployH_spilled_with hc (implementsH_spilled_with hv hp).2⟩
 
 /-- **Slice 1 (PLAN §0)**: when the machine records validate, the byte checker accepts the
     sidecar (`Check.checkSpills`, which a sidecar without memory spills passes as `Check.check`
@@ -432,7 +501,6 @@ theorem slice1_sound {s : Sidecar} {h : H.Object}
     (hp : s.placeCheck h rr ri = true) :
     RefinesOnH .P1 (s.code "runtime") h CalldataFits ∧
       RefinesDeployH .P1 (s.code "init") h (fun _ => True) CalldataFits :=
-  ⟨refinesOnH_spilled hc (implementsH_spilled hv hp).1,
-   refinesDeployH_spilled hc (implementsH_spilled hv hp).2⟩
+  slice1_sound_with hv (Check.checkSpills_checkWith hc) (Sidecar.placeCheck_implies_with hp)
 
 end Fe.Sonatina.Stage3.Place

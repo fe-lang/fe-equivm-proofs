@@ -30,7 +30,7 @@ s13_fixture Response "Fe/Sonatina/Stage3/Steps/S13Tests/Response.O0.sidecar.json
 
 /-- The object after `legalize_edge_split`: the one before `fold_fresh`, with the functions the two
 later steps list put back as they were after it. -/
-def Response.afterSplit : H.Object :=
+noncomputable def Response.afterSplit : H.Object :=
   Response.mem.memLegalize.before (Response.mem.memCfgCleanup.before
     (Group.before Response.mem.rawMemoryCleanup (Response.pre.before Response.before)))
 
@@ -48,11 +48,11 @@ theorem Response.les_refines :
 s13_fixture ZeroOptionC "Fe/Sonatina/Stage3/Steps/S13Tests/ZeroOptionC.O0.sidecar.json"
 
 /-- The object after `mem_cfg_cleanup`: the one before `raw_memory_cleanup`. -/
-def ZeroOptionC.afterCfg : H.Object :=
+noncomputable def ZeroOptionC.afterCfg : H.Object :=
   Group.before ZeroOptionC.mem.rawMemoryCleanup (ZeroOptionC.pre.before ZeroOptionC.before)
 
 /-- The object after `legalize_edge_split`. -/
-def ZeroOptionC.afterSplit : H.Object :=
+noncomputable def ZeroOptionC.afterSplit : H.Object :=
   ZeroOptionC.mem.memLegalize.before (ZeroOptionC.mem.memCfgCleanup.before ZeroOptionC.afterCfg)
 
 /-- The two functions `mem_cfg_cleanup` lists are the functions of the object after it with their empty

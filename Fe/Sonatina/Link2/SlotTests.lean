@@ -4,7 +4,7 @@ import Fe.Sonatina.Link2.FoldTests
 # Local slots against hazards (tip T4c, slots 1)
 
 C8 (`slotOk`, `Link2/Slots.lean`) and the entry of a body whose local slots U holds in SSA values (`entryOk`,
-`Link2/Entry.lean`), on Reader's program (corpus v23-l2 `top265-O0/const_trait_provider_contract`, `RecordTests.lean`'s
+`Link2/Entry.lean`), on Reader's program (corpus v24 `top265-O0/const_trait_provider_contract`, `RecordTests.lean`'s
 fixtures): `decode_runtime_args<Evm, Sol, Runtime>` (`decode_runtime_args__gfd19`), whose root 0 is the local slot
 `input`, a `CallData` (one `u256`), that U promotes to SSA values.  Its statement 3 is `store (root 0) ← 3`, 3 the
 decoded `CallData` U holds in `v1`; statements 6 and 11 are `define 6 = makeView (root 0)` and `define 11 = makeView
@@ -22,6 +22,12 @@ decoded `CallData` U holds in `v1`; statements 6 and 11 are `define 6 = makeView
 - Block bases (`SlotAbs.le`, a base against an exit state): accepted, no slot, the same entries, fewer; refused, a slot
   of another U operand, of another class, a root the exit state does not name.  `SlotAbs.meet` keeps the entries two
   states have alike.
+- C6, loads through the view 6 (of the slot, class `snap CallData`, held in `v1`), a value 7 held in a fresh `v9`:
+  accepted, its field 0 against `v9 = extract_value v1 0`, the whole of it with no instruction (7 held in `v1`);
+  refused, each a change to one thing the check reads: a carrier not defined, of a class no view's, a view of no
+  aggregate, a field past the class's fields or the target type's; another U operand, another index, a U value the
+  state holds, a value held elsewhere, not of the body; a path of two steps, a whole load held elsewhere.  And the
+  snapshot condition: a load through the view after a store to the slot dropped it.
 -/
 
 namespace Fe.Link2.Reader
@@ -168,5 +174,72 @@ def exitSlots : SlotAbs := ⟨[(0, .var 1, callData), (2, .imm 8 1, .word 8 fals
 -- the meet: the entries both have alike
 #guard (SlotAbs.meet exitSlots ⟨[(0, .var 1, callData), (2, .imm 8 2, .word 8 false)]⟩).slots == stored.slots
 #guard (SlotAbs.meet exitSlots exitSlots).slots == exitSlots.slots
+
+/-! ## C6: loads through a view -/
+
+/-- The place of a load through the view `c` along `path`. -/
+def viewPlace (c : ValueId) (path : Path := #[.field 0]) : IR.Place := ⟨.capabilityTarget c, path, 15⟩
+
+/-- The state after the view 6 of the slot. -/
+def viewed : Abs := ⟨[(6, .snap callData)], [1], stored⟩
+
+/-- The plan with 7 held in `v9`. -/
+def draRec7 : FnRec := { draRec with values := (7, .value 9) :: draRec.values }
+
+/-- `v9 = extract_value o k`. -/
+def extract (o : Fe.Sonatina.Operand := .var 1) (k : Nat := 0) (u : Nat := 9) : HStmt :=
+  ⟨[(u, .int 256)], .extractConst o k⟩
+
+-- the fixture: 6 is a view whose target is the slot's type, a product of one field, held in `v1`
+#guard viewTarget? P draBody 6 == some 15
+#guard draRec.val 6 == some (.var 1)
+
+-- accepted: field 0 against `v9 = extract_value v1 0`; the whole, held in `v1` with no instruction
+#guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6) extract =
+  some ⟨[(7, .word 256 false), (6, .snap callData)], [9, 1], stored⟩
+#guard viewLoad0Ok P draBody { draRec with values := (7, .value 1) :: draRec.values } viewed 7 (viewPlace 6 #[]) =
+  some ⟨[(7, callData), (6, .snap callData)], [1], stored⟩
+
+-- refused: a carrier not defined, of a class no view's, a view of no aggregate
+#guard viewLoad1Ok P draBody draRec7 ⟨[], [1], stored⟩ 7 (viewPlace 6) extract = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[(6, callData)], [1], stored⟩ 7 (viewPlace 6) extract = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[(6, .snap (.word 256 false))], [1], stored⟩ 7 (viewPlace 6) extract = none
+
+-- refused: a field past the class's fields; past the target type's (a class of two fields)
+#guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6 #[.field 1]) (extract (k := 1)) = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[(6, .snap (.agg (.cons (.word 256 false) (.cons (.word 8 false) .nil))))], [1],
+  stored⟩ 7 (viewPlace 6 #[.field 1]) (extract (k := 1)) = none
+
+-- refused: another U operand, another index, a U value the state holds
+#guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6) (extract (o := .var 2)) = none
+#guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6) (extract (k := 1)) = none
+#guard viewLoad1Ok P draBody { draRec with values := (7, .value 1) :: draRec.values } viewed 7 (viewPlace 6)
+  (extract (u := 1)) = none
+
+-- refused: a value held elsewhere, not of the body
+#guard viewLoad1Ok P draBody draRec viewed 7 (viewPlace 6) extract = none
+#guard viewLoad1Ok P draBody { draRec with values := (100, .value 9) :: draRec.values } viewed 100 (viewPlace 6)
+  extract = none
+
+-- refused: a path of two steps; a carrier of a type that is no capability (the slot's root, value 3)
+#guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6 #[.field 0, .field 0]) extract = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[(3, .snap callData)], [1], stored⟩ 7 (viewPlace 3) extract = none
+
+-- refused: the view after a store to the slot, which drops it (the store itself accepted)
+#guard (slot ⟨[(6, .snap callData), (3, callData)], [1], stored⟩ (storeRoot 3)).isSome
+#guard ((slot ⟨[(6, .snap callData), (3, callData)], [1], stored⟩ (storeRoot 3)).bind fun a =>
+  viewLoad1Ok P draBody draRec7 a 7 (viewPlace 6) extract) = none
+#guard ((slot ⟨[(6, .snap callData), (3, callData)], [1], stored⟩ (storeRoot 3)).bind fun a =>
+  slot a ⟨7, .define 7 (.load (viewPlace 6) .copy)⟩ [extract] (r := draRec7)) = none
+
+-- the dispatcher takes both: field 0 with its instruction, the whole with none
+#guard slot viewed ⟨7, .define 7 (.load (viewPlace 6) .copy)⟩ [extract] (r := draRec7) =
+  some ⟨[(7, .word 256 false), (6, .snap callData)], [9, 1], stored⟩
+#guard slot viewed ⟨7, .define 7 (.load (viewPlace 6 #[]) .copy)⟩ (r := { draRec with values := (7, .value 1) ::
+  draRec.values }) = some ⟨[(7, callData), (6, .snap callData)], [1], stored⟩
+
+-- refused: the whole, held elsewhere, or with a path
+#guard viewLoad0Ok P draBody draRec7 viewed 7 (viewPlace 6 #[]) = none
+#guard viewLoad0Ok P draBody { draRec with values := (7, .value 1) :: draRec.values } viewed 7 (viewPlace 6) = none
 
 end Fe.Link2.Reader

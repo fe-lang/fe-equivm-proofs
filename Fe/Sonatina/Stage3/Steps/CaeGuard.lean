@@ -190,6 +190,22 @@ def guardDom (f : HFunc) (RW : Hint) (blk : HBlock) (a b : Nat) : Bool :=
     | some ublk => scopedGuard f RW ublk == some (a, b)
     | none => false
 
+/-- `scopedGuard` using precomputed definition map and dominator tree. -/
+def scopedGuardM (f : HFunc) (D : Steps.NatMap Def) (T : DomTree) (RW : Hint) (u : HBlock) : Option (Nat × Nat) :=
+  (guardOf f RW u).bind fun (x, y) =>
+    if Steps.useOk D T u.id 0 (.var x) && Steps.useOk D T u.id 0 (.var y) then some (x, y) else none
+
+/-- `guardDom` using precomputed block map, definition map and dominator tree. -/
+def guardDomM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Def) (T : DomTree) (RW : Hint)
+    (blk : HBlock) (a b : Nat) : Bool :=
+  (domChain T T.size blk.id).any fun u => match bm.find? u with
+    | some ublk => scopedGuardM f D T RW ublk == some (a, b)
+    | none => false
+
+theorem guardDomM_eq (f : HFunc) (RW : Hint) (blk : HBlock) (a b : Nat) :
+    guardDomM f f.blockMap (Steps.defsOf f.skel) f.dom RW blk a b = guardDom f RW blk a b := by
+  simp only [guardDomM, guardDom, scopedGuardM, scopedGuard, HFunc.blockMap_find?]
+
 /-- What `guardDom` says where `GuardPoint` holds: `word b ≤ word a`. -/
 theorem guardDom_sound {f : HFunc} {RW : Hint} {b₀ : Nat} {blk : HBlock} (hb : f.block? b₀ = some blk) {e : HEnv}
     {st : H.State} (hG : GuardPoint f RW b₀ e st) {a b : Nat} (h : guardDom f RW blk a b = true) : GRel e st a b := by

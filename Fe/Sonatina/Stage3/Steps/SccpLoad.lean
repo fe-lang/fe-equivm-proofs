@@ -49,9 +49,37 @@ def loadRw (structs : List (String × List Ty)) (globals : List HGlobal) (S : Li
 def rwBlock (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (f₂ : HFunc) (b : HBlock) : HBlock :=
   { b with body := b.body.map fun s => (loadRw structs globals S f₂ s).getD s }
 
+/-- Whether `f` contains any `const.load` statement. -/
+def hasConstLoad (f : HFunc) : Bool :=
+  f.blocks.any fun b => b.body.any fun s => match s.inst with | .constLoad .. => true | _ => false
+
 /-- `f` with each static load whose value `f₂` lacks rewritten to the `bitcast` of its immediate. -/
 def rewriteLoads (structs : List (String × List Ty)) (globals : List HGlobal) (f f₂ : HFunc) : HFunc :=
   { f with blocks := f.blocks.map (rwBlock structs globals (refsOf structs f) f₂) }
+
+/-- When `f` has no `const.load` statement, `rewriteLoads` leaves `f` unchanged. -/
+theorem rewriteLoads_of_noConstLoad {structs : List (String × List Ty)} {globals : List HGlobal} {f f₂ : HFunc}
+    (h : hasConstLoad f = false) : rewriteLoads structs globals f f₂ = f := by
+  have hnb : ∀ b ∈ f.blocks, rwBlock structs globals (refsOf structs f) f₂ b = b := by
+    intro b hbm
+    have hns : ∀ s ∈ b.body, loadRw structs globals (refsOf structs f) f₂ s = none := by
+      intro s hsm
+      have hnc : (match s.inst with | .constLoad .. => true | _ => false) = false := by
+        cases hc : (match s.inst with | .constLoad .. => true | _ => false)
+        · rfl
+        · have : hasConstLoad f = true := List.any_eq_true.mpr ⟨b, hbm, List.any_eq_true.mpr ⟨s, hsm, hc⟩⟩
+          rw [this] at h; cases h
+      cases s with | mk ds inst => cases inst <;> simp_all [loadRw]
+    cases b with | mk bid phis body term =>
+    simp only [rwBlock, HBlock.mk.injEq, true_and, and_true]
+    have : body.map (fun s => (loadRw structs globals (refsOf structs f) f₂ s).getD s) = body.map id :=
+      List.map_congr_left fun s hsm => by rw [hns s hsm]; rfl
+    simpa using this
+  cases f with | mk name params ret blocks =>
+  simp only [rewriteLoads, HFunc.mk.injEq, true_and]
+  have : blocks.map (rwBlock structs globals (refsOf structs ⟨name, params, ret, blocks⟩) f₂) = blocks.map id :=
+    List.map_congr_left fun b hbm => hnb b hbm
+  simpa using this
 
 theorem loadRw_eq {structs : List (String × List Ty)} {globals : List HGlobal} {S : List SEntry} {f₂ : HFunc} {s s' : HStmt}
     (h : loadRw structs globals S f₂ s = some s') :

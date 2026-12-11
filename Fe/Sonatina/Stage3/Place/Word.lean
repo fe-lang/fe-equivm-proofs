@@ -1,4 +1,6 @@
 import Fe.Sonatina.Stage3.Place.Check
+import Fe.Sonatina.H.Sem
+import Fe.Sonatina.H.Wf
 import Fe.Sonatina.Steps.SchemasPair
 import Reasoning.Memory
 

@@ -3,6 +3,7 @@ import Fe.Sonatina.Stage3.Steps.PureSpec
 import Fe.Sonatina.Stage3.Steps.AliasGenV
 import Fe.Sonatina.Cfg.PtrAgree
 import Fe.Sonatina.Cfg.IntVars
+import Fe.Sonatina.Cfg.Scope
 
 /-!
 # `gvn_rewrite`: the state-free classes (`s3/gvn`, stage G1), the pure instructions (G2), the identities and cancellations (G2c), the phis (G3)
@@ -373,6 +374,79 @@ theorem defInst_spec {f : HFunc} (hP : hPre f = true) {y : Nat} {i : HInst} (h :
   obtain ⟨ty, hty⟩ := dsts_single hd
   exact ⟨blk.id, k, blk, s, ty, MemLeg.hblock?_of_mem hP hbm, hk, hty, rfl⟩
 
+/-- The result and the instruction of a statement of one result. -/
+def instOf (s : HStmt) : Option (Nat × HInst) :=
+  match s.dsts with
+  | [(y, _)] => some (y, s.inst)
+  | _ => none
+
+/-- The results and instructions of the single-result statements of `f`, in order: `defInst f` as a list (`lookup_defInsts`). -/
+def defInsts (f : HFunc) : List (Nat × HInst) := f.blocks.flatMap fun b => b.body.filterMap instOf
+
+theorem lookup_body (y : Nat) : ∀ ss : List HStmt,
+    (ss.filterMap instOf).lookup y = (ss.find? fun s => s.dsts.map (·.1) == [y]).map (·.inst)
+  | [] => rfl
+  | ⟨ds, i⟩ :: ss => by
+    have ih := lookup_body y ss
+    rcases ds with _ | ⟨⟨y', ty⟩, _ | ⟨d, ds⟩⟩
+    · simpa [List.filterMap_cons, instOf] using ih
+    · by_cases h : y' = y
+      · subst h
+        simp [instOf]
+      · have h1 : (y == y') = false := by simp [Ne.symm h]
+        have h2 : ([y'] == [y]) = false := by simp [h]
+        simp only [List.filterMap_cons, instOf, List.find?_cons, List.lookup_cons, List.map_cons, List.map_nil, h1, h2]
+        exact ih
+    · simpa [List.filterMap_cons, instOf] using ih
+
+theorem lookup_blocks (y : Nat) : ∀ bs : List HBlock,
+    (bs.flatMap fun b => b.body.filterMap instOf).lookup y =
+      (bs.findSome? fun b => b.body.find? fun (s : HStmt) => s.dsts.map (·.1) == [y]).map (·.inst)
+  | [] => rfl
+  | b :: bs => by
+    rw [List.flatMap_cons, List.lookup_append, lookup_blocks y bs, lookup_body, List.findSome?_cons]
+    cases b.body.find? fun s => s.dsts.map (·.1) == [y] <;> rfl
+
+theorem lookup_defInsts (f : HFunc) (y : Nat) : (defInsts f).lookup y = defInst f y :=
+  lookup_blocks y f.blocks
+
+/-! ## What the rules read of a function
+
+The rules read the declared types of `f`, the integers of `intSrcs f`, the instructions of its single-result statements, its
+definitions and its dominator tree.  A check binds them once per function (`Scope.of`) and passes them down, so no whole-function
+analysis is redone per statement, entry or operand.  The proofs read the lookups as `tysOf` and `defInst` (`Scope.ty_of`,
+`Scope.inst_of`). -/
+
+/-- What the rules read of a function, bound once (`Scope.of`).  Every check binds it once per function and passes it to each call it
+    makes; the default `Scope.of f` of `targetOk` serves only the statements of the proofs (audited texts), never a check. -/
+structure Scope extends DomScope where
+  /-- The declared types, by value. -/
+  tys : NatMap Ty
+  /-- The integers of `intSrcs`. -/
+  ints : List Nat
+  /-- The instructions of the single-result statements, by result. -/
+  insts : NatMap HInst
+  /-- Every statement of `f`, indexed by each destination id. -/
+  stmtDefs : NatMap (Nat × Nat × HStmt)
+
+/-- What the rules read of `f`. -/
+def Scope.of (f : HFunc) : Scope :=
+  ⟨DomScope.of f, f.tyMap, intSrcs f, .ofList (defInsts f), f.defMap⟩
+
+/-- The declared type of `x`. -/
+def Scope.ty (S : Scope) (x : Nat) : Option Ty := S.tys.find? x
+
+/-- The instruction of the statement that defines `y` alone. -/
+def Scope.inst (S : Scope) (y : Nat) : Option HInst := S.insts.find? y
+
+theorem Scope.ty_of (f : HFunc) : (Scope.of f).ty = tysOf f :=
+  funext fun x => Steps.NatMap.find?_ofList (Cfg.declsOf f) x
+
+theorem Scope.inst_of (f : HFunc) : (Scope.of f).inst = defInst f :=
+  funext fun y => (Steps.NatMap.find?_ofList (defInsts f) y).trans (lookup_defInsts f y)
+
+theorem Scope.ints_of (f : HFunc) : (Scope.of f).ints = intSrcs f := rfl
+
 /-! ## The results of `evm_mload_bytes` are integers
 
 `IntVars (intSrcs f) e` holds along a run: in strict SSA form a member of `intSrcs f` is defined by its `evm_mload_bytes` statement
@@ -459,77 +533,89 @@ theorem intSrcs_init {structs : List (String × List Ty)} {f : HFunc} (hP : hPre
 def constOf (ds : List (Nat × Ty)) (m : HInst) : Option Operand :=
   ((foldOf ⟨ds, m⟩).or (BranchPrune.selfOf ⟨ds, m⟩)).map fun p => .imm p.2.1 p.2.2
 
-/-- `x` when the definition `i` of `y` is `add x k` or `add k x`, `k` the immediate `imm w k` and `x` declared. -/
-def addOf (f : HFunc) (i : HInst) (w k : Nat) : Option Operand :=
+/-- `x` when the definition `i` of `y` is `add x k` or `add k x`, `k` the immediate `imm w k` and `x` declared (`ty`, the declared
+    types). -/
+def addOf (ty : Nat → Option Ty) (i : HInst) (w k : Nat) : Option Operand :=
   match i with
-  | .base (.bin .add (.var x) (.imm w' k')) => if w' = w ∧ k' = k ∧ (tysOf f x).isSome then some (.var x) else none
-  | .base (.bin .add (.imm w' k') (.var x)) => if w' = w ∧ k' = k ∧ (tysOf f x).isSome then some (.var x) else none
+  | .base (.bin .add (.var x) (.imm w' k')) => if w' = w ∧ k' = k ∧ (ty x).isSome then some (.var x) else none
+  | .base (.bin .add (.imm w' k') (.var x)) => if w' = w ∧ k' = k ∧ (ty x).isSome then some (.var x) else none
   | _ => none
 
 /-- `x` when the definition `i` of `y` is `sub x k`, `k` the immediate `imm w k` and `x` declared. -/
-def subOf (f : HFunc) (i : HInst) (w k : Nat) : Option Operand :=
+def subOf (ty : Nat → Option Ty) (i : HInst) (w k : Nat) : Option Operand :=
   match i with
-  | .base (.bin .sub (.var x) (.imm w' k')) => if w' = w ∧ k' = k ∧ (tysOf f x).isSome then some (.var x) else none
+  | .base (.bin .sub (.var x) (.imm w' k')) => if w' = w ∧ k' = k ∧ (ty x).isSome then some (.var x) else none
   | _ => none
 
-/-- Cancellation by an immediate `k`: `sub y k` with `y = add x k` or `add k x`, and `add y k`, `add k y` with `y = sub x k`, are `x`. -/
-def cancelOf (f : HFunc) : HInst → Option Operand
-  | .base (.bin .sub (.var y) (.imm w k)) => (defInst f y).bind (addOf f · w k)
-  | .base (.bin .add (.var y) (.imm w k)) => (defInst f y).bind (subOf f · w k)
-  | .base (.bin .add (.imm w k) (.var y)) => (defInst f y).bind (subOf f · w k)
+/-- Cancellation by an immediate `k`: `sub y k` with `y = add x k` or `add k x`, and `add y k`, `add k y` with `y = sub x k`, are `x`
+    (`ins`, the instructions of the single-result statements). -/
+def cancelOf (ty : Nat → Option Ty) (ins : Nat → Option HInst) : HInst → Option Operand
+  | .base (.bin .sub (.var y) (.imm w k)) => (ins y).bind (addOf ty · w k)
+  | .base (.bin .add (.var y) (.imm w k)) => (ins y).bind (subOf ty · w k)
+  | .base (.bin .add (.imm w k) (.var y)) => (ins y).bind (subOf ty · w k)
   | _ => none
 
 /-- `k` wrapped to its width when the definition `i` of `y` is `add k x` or `add x k`, `x` declared. -/
-def addBackOf (f : HFunc) (i : HInst) (x : Nat) : Option Operand :=
+def addBackOf (ty : Nat → Option Ty) (i : HInst) (x : Nat) : Option Operand :=
   match i with
-  | .base (.bin .add (.imm w k) (.var x')) => if x' = x ∧ (tysOf f x).isSome then some (.imm w (k % 2 ^ w)) else none
-  | .base (.bin .add (.var x') (.imm w k)) => if x' = x ∧ (tysOf f x).isSome then some (.imm w (k % 2 ^ w)) else none
+  | .base (.bin .add (.imm w k) (.var x')) => if x' = x ∧ (ty x).isSome then some (.imm w (k % 2 ^ w)) else none
+  | .base (.bin .add (.var x') (.imm w k)) => if x' = x ∧ (ty x).isSome then some (.imm w (k % 2 ^ w)) else none
   | _ => none
 
 /-- `sub x x` is the zero of `x`'s declared width; `sub y x` with `y = add k x` or `add x k` is `k`. -/
-def subSelfOf (f : HFunc) : HInst → Option Operand
+def subSelfOf (ty : Nat → Option Ty) (ins : Nat → Option HInst) : HInst → Option Operand
   | .base (.bin .sub (.var y) (.var x)) =>
-    if y = x then ((tysOf f x).bind scalarBits).map (.imm · 0) else (defInst f y).bind (addBackOf f · x)
+    if y = x then ((ty x).bind scalarBits).map (.imm · 0) else (ins y).bind (addBackOf ty · x)
   | _ => none
 
 /-- `shr 0 x` and `shl 0 x` of an integer `x` of `X` (declared) are `x`. -/
-def shiftZeroOf (f : HFunc) (X : List Nat) : HInst → Option Operand
-  | .base (.bin .shr (.imm _ 0) (.var x)) => if X.contains x && (tysOf f x).isSome then some (.var x) else none
-  | .base (.bin .shl (.imm _ 0) (.var x)) => if X.contains x && (tysOf f x).isSome then some (.var x) else none
+def shiftZeroOf (ty : Nat → Option Ty) (X : List Nat) : HInst → Option Operand
+  | .base (.bin .shr (.imm _ 0) (.var x)) => if X.contains x && (ty x).isSome then some (.var x) else none
+  | .base (.bin .shl (.imm _ 0) (.var x)) => if X.contains x && (ty x).isSome then some (.var x) else none
   | _ => none
 
-/-- The operands the G2c rules say the statement `s` of `f` equals, its operands read through `L`. -/
-def ruleTargets (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) : List (Option Operand) :=
+/-- The operands the G2c rules say the statement `s` equals, its operands read through `L` (`S`, what they read of the function). -/
+def ruleTargets (S : Scope) (L : List (Nat × Operand)) (s : HStmt) : List (Option Operand) :=
   let m := s.inst.mapOps (aliasOp L)
-  [constOf s.dsts m, (identR (tysOf f) L s).map (·.2), cancelOf f m, subSelfOf f m, shiftZeroOf f (intSrcs f) m]
+  [constOf s.dsts m, (identR S.ty L s).map (·.2), cancelOf S.ty S.inst m, subSelfOf S.ty S.inst m, shiftZeroOf S.ty S.ints m]
+
+/-- `ruleTargets` of `f`, read with `tysOf`, `defInst` and `intSrcs`. -/
+theorem ruleTargets_of (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) : ruleTargets (Scope.of f) L s =
+    [constOf s.dsts (s.inst.mapOps (aliasOp L)), (identR (tysOf f) L s).map (·.2),
+      cancelOf (tysOf f) (defInst f) (s.inst.mapOps (aliasOp L)), subSelfOf (tysOf f) (defInst f) (s.inst.mapOps (aliasOp L)),
+      shiftZeroOf (tysOf f) (intSrcs f) (s.inst.mapOps (aliasOp L))] := by
+  simp only [ruleTargets, Scope.ty_of, Scope.inst_of, Scope.ints_of]
 
 /-- `s` is a `pureOne` statement that a G2c rule says equals `t`. -/
-def ruleOk (f : HFunc) (L : List (Nat × Operand)) (s : HStmt) (t : Operand) : Bool :=
-  pureOne s.inst && decide (some t ∈ ruleTargets f L s)
+def ruleOk (S : Scope) (L : List (Nat × Operand)) (s : HStmt) (t : Operand) : Bool :=
+  pureOne s.inst && decide (some t ∈ ruleTargets S L s)
 
 /-- The entry `w ↦ t` is a G2c rule at the statement of `f` that defines `w` alone, and the value of `t`, if it is one, is in scope
-    there. -/
-def ruleEntryOk (f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Bool :=
-  let D := Steps.defsOf f.skel
-  f.blocks.any fun b => b.body.zipIdx.any fun q =>
-    decide (q.1.dsts.map (·.1) = [w]) && ruleOk f L q.1 t && Steps.useOk D f.dom b.id q.2 t
+    there (`S`, what the rules read of `f`, `Scope.of f`). -/
+def ruleEntryOk (S : Scope) (_f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Bool :=
+  match S.stmtDefs.find? w with
+  | some (b, k, s) => decide (s.dsts.map (·.1) = [w]) && ruleOk S L s t && Steps.useOk S.defs S.dom b k t
+  | none => false
 
 /-- What `ruleEntryOk` says of an entry. -/
 def RuleWf (f : HFunc) (L : List (Nat × Operand)) (w : Nat) (t : Operand) : Prop :=
   ∃ (b k : Nat) (blk : HBlock) (s : HStmt) (ty : Ty), f.block? b = some blk ∧ blk.body[k]? = some s ∧ s.dsts = [(w, ty)] ∧
-    ruleOk f L s t = true ∧ ∀ x, t = .var x → DomAt f.skel f.dom b k x
+    ruleOk (Scope.of f) L s t = true ∧ ∀ x, t = .var x → DomAt f.skel f.dom b k x
 
 theorem ruleWf_of {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} {w : Nat} {t : Operand}
-    (h : ruleEntryOk f L w t = true) : RuleWf f L w t := by
+    (h : ruleEntryOk (Scope.of f) f L w t = true) : RuleWf f L w t := by
   unfold ruleEntryOk at h
-  obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
-  obtain ⟨⟨s, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
-  obtain ⟨⟨hd, hok⟩, hu⟩ := h2
-  obtain ⟨ty, hty⟩ := dsts_single hd
-  exact ⟨b.id, k, b, s, ty, MemLeg.hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, hty, hok, fun x hx => by
-    subst hx
-    exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
+  cases hdm : (Scope.of f).stmtDefs.find? w with
+  | none => simp [hdm] at h
+  | some p =>
+    obtain ⟨b, k, s⟩ := p
+    simp only [hdm, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hd, hok⟩, hu⟩ := h
+    obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+    obtain ⟨ty, hty⟩ := dsts_single hd
+    exact ⟨b, k, blk, s, ty, hbId ▸ MemLeg.hblock?_of_mem hP hbm, hs, hty, hok, fun x hx => by
+      subst hx
+      exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
 
 /-! ## The rules G3 adds, and the one judgement of an entry
 
@@ -540,49 +626,57 @@ a representative whose instruction is the same (`repOk`: as it is, or its own op
 same instruction (`Φ`, the phis' facts, `PhiFacts` along a run). -/
 
 /-- c4z: `sub x 0` is `x`, `x` declared (an integer of its width, or a pointer, whose origin `sub` with the pointer first keeps). -/
-def subZeroOf (f : HFunc) : HInst → Option Operand
-  | .base (.bin .sub (.var x) (.imm _ 0)) => if (tysOf f x).isSome then some (.var x) else none
+def subZeroOf (ty : Nat → Option Ty) : HInst → Option Operand
+  | .base (.bin .sub (.var x) (.imm _ 0)) => if (ty x).isSome then some (.var x) else none
   | _ => none
 
 /-- c6: a cast round trip, `trunc` or `bitcast` to `iN` of `y = zext x iW` or `y = bitcast x iW`, with `x` declared `iN`, `N ≤ W` and
     `N < 256`, is `x`.  Declared below 256 bits, `x` holds an integer of `N` bits; at 256 bits it may hold a pointer, which `zext` makes
     the integer of its word, so the round trip is not `x` and is refused. -/
-def castBackOf (f : HFunc) : HInst → Option Operand
+def castBackOf (ty : Nat → Option Ty) (ins : Nat → Option HInst) : HInst → Option Operand
   | .base (.cast .trunc (.var y) (.int N)) | .base (.cast .bitcast (.var y) (.int N)) =>
     if N < 256 then
-      match defInst f y with
+      match ins y with
       | some (.base (.cast .zext (.var x) (.int W))) | some (.base (.cast .bitcast (.var x) (.int W))) =>
-        if N ≤ W ∧ tysOf f x = some (.int N) then some (.var x) else none
+        if N ≤ W ∧ ty x = some (.int N) then some (.var x) else none
       | _ => none
     else none
   | _ => none
 
 /-- The operands the rules G3 adds give the instruction `m` (its operands read through the aliases). -/
-def moreTargets (f : HFunc) (m : HInst) : List (Option Operand) := [subZeroOf f m, castBackOf f m]
+def moreTargets (S : Scope) (m : HInst) : List (Option Operand) := [subZeroOf S.ty m, castBackOf S.ty S.inst m]
 
-/-- `r`, declared at `ty`, is defined alone by a `pureCls` statement of `f` whose instruction is `m`, or is `m` once its own operands
-    are read through `L`. -/
-def repOk (f : HFunc) (L : List (Nat × Operand)) (ty : Ty) (m : HInst) (r : Nat) : Bool :=
-  decide (tysOf f r = some ty) && match defInst f r with
+/-- `moreTargets` of `f`, read with `tysOf` and `defInst`. -/
+theorem moreTargets_of (f : HFunc) (m : HInst) :
+    moreTargets (Scope.of f) m = [subZeroOf (tysOf f) m, castBackOf (tysOf f) (defInst f) m] := by
+  simp only [moreTargets, Scope.ty_of, Scope.inst_of]
+
+/-- `r`, declared at `ty`, is defined alone by a `pureCls` statement whose instruction is `m`, or is `m` once its own operands are
+    read through `L`. -/
+def repOk (S : Scope) (L : List (Nat × Operand)) (ty : Ty) (m : HInst) (r : Nat) : Bool :=
+  decide (S.ty r = some ty) && match S.inst r with
     | some ir => pureCls ir && (decide (ir = m) || decide (ir.mapOps (aliasOp L) = m))
     | none => false
 
 /-- `t` is the value of the `pureCls` instruction `i` (of result type `ty`), its operands read through `L`: a G2c rule, a rule G3
-    adds, a representative, or a phi of `Φ` whose instruction read through `L` is `i`'s. -/
-def targetOk (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (ty : Ty) (i : HInst) (t : Operand) : Bool :=
-  pureCls i && (decide (some t ∈ ruleTargets f L ⟨[(0, ty)], i⟩) ||
-    decide (some t ∈ moreTargets f (i.mapOps (aliasOp L))) ||
+    adds, a representative, or a phi of `Φ` whose instruction read through `L` is `i`'s.  `S` is what the rules read of `f`, bound by
+    the caller once per function. -/
+def targetOk (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (ty : Ty) (i : HInst) (t : Operand)
+    (S : Scope := Scope.of f) : Bool :=
+  pureCls i && (decide (some t ∈ ruleTargets S L ⟨[(0, ty)], i⟩) ||
+    decide (some t ∈ moreTargets S (i.mapOps (aliasOp L))) ||
     match t with
-    | .var r => repOk f L ty (i.mapOps (aliasOp L)) r ||
+    | .var r => repOk S L ty (i.mapOps (aliasOp L)) r ||
         Φ.any fun p => p.1 == r && decide (p.2.mapOps (aliasOp L) = i.mapOps (aliasOp L))
     | .imm _ _ => false)
 
-/-- The entry `w ↦ t` is a target of the statement of `f` that defines `w` alone, in scope there. -/
-def stmtEntryOk (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w : Nat) (t : Operand) : Bool :=
-  let D := Steps.defsOf f.skel
-  f.blocks.any fun b => b.body.zipIdx.any fun q => match q.1.dsts with
-    | [(w', ty)] => w' == w && targetOk f L Φ ty q.1.inst t && Steps.useOk D f.dom b.id q.2 t
+/-- The entry `w ↦ t` is a target of the statement of `f` that defines `w` alone, in scope there (`S`, `Scope.of f`). -/
+def stmtEntryOk (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w : Nat) (t : Operand) : Bool :=
+  match S.stmtDefs.find? w with
+  | some (b, k, s) => match s.dsts with
+    | [(w', ty)] => w' == w && targetOk f L Φ ty s.inst t S && Steps.useOk S.defs S.dom b k t
     | _ => false
+  | none => false
 
 /-- What `stmtEntryOk` says of an entry. -/
 def StmtWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w : Nat) (t : Operand) : Prop :=
@@ -590,18 +684,22 @@ def StmtWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w
     targetOk f L Φ ty s.inst t = true ∧ ∀ x, t = .var x → DomAt f.skel f.dom b k x
 
 theorem stmtWf_of {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} {w : Nat} {t : Operand}
-    (h : stmtEntryOk f L Φ w t = true) : StmtWf f L Φ w t := by
+    (h : stmtEntryOk (Scope.of f) f L Φ w t = true) : StmtWf f L Φ w t := by
   unfold stmtEntryOk at h
-  obtain ⟨b, hbm, h1⟩ := List.any_eq_true.mp h
-  obtain ⟨⟨s, k⟩, hsk, h2⟩ := List.any_eq_true.mp h1
-  split at h2
-  · rename_i w' ty hd
-    simp only [Bool.and_eq_true, beq_iff_eq] at h2
-    obtain ⟨⟨rfl, hok⟩, hu⟩ := h2
-    exact ⟨b.id, k, b, s, ty, MemLeg.hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hsk, hd, hok, fun x hx => by
-      subst hx
-      exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
-  · cases h2
+  cases hdm : (Scope.of f).stmtDefs.find? w with
+  | none => simp [hdm] at h
+  | some p =>
+    obtain ⟨b, k, s⟩ := p
+    simp only [hdm] at h
+    obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+    split at h
+    · rename_i w' ty hd
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, hok⟩, hu⟩ := h
+      exact ⟨b, k, blk, s, ty, hbId ▸ MemLeg.hblock?_of_mem hP hbm, hs, hd, hok, fun x hx => by
+        subst hx
+        exact Steps.useOk_sound (DefinedH.hPre_ids hP) hu⟩
+    · cases h
 
 /-! ## The phis' facts (G3)
 
@@ -621,12 +719,11 @@ def transOp (blk : HBlock) (p : Nat) : Operand → Operand
   | .imm w n => .imm w n
 
 /-- `(x, i)` is a phi's fact as a check: `x` is a phi `ψ` of a block `Q`, `i` is `pureCls` with its operands in scope at `Q`'s entry,
-    and for each block that lists `Q`, each operand of `ψ` from it is a target of `i` translated to it. -/
-def phiOk (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (x : Nat) (i : HInst) : Bool :=
-  let D := Steps.defsOf f.skel
-  f.blocks.any fun b => b.phis.any fun ψ => ψ.dst == x && pureCls i && i.ops.all (Steps.useOk D f.dom b.id 0) &&
+    and for each block that lists `Q`, each operand of `ψ` from it is a target of `i` translated to it (`S`, `Scope.of f`). -/
+def phiOk (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (x : Nat) (i : HInst) : Bool :=
+  f.blocks.any fun b => b.phis.any fun ψ => ψ.dst == x && pureCls i && i.ops.all (Steps.useOk S.defs S.dom b.id 0) &&
     f.blocks.all fun pb => !pb.term.succs.contains b.id ||
-      ψ.incoming.all fun q => q.2 != pb.id || targetOk f L Φ ψ.ty (i.mapOps (transOp b pb.id)) q.1
+      ψ.incoming.all fun q => q.2 != pb.id || targetOk f L Φ ψ.ty (i.mapOps (transOp b pb.id)) q.1 S
 
 /-- What `phiOk` says of a fact. -/
 def PhiWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (x : Nat) (i : HInst) : Prop :=
@@ -636,7 +733,7 @@ def PhiWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (x 
       targetOk f L Φ ψ.ty (i.mapOps (transOp blk q.2)) q.1 = true
 
 theorem phiWf_of {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} {x : Nat} {i : HInst}
-    (h : phiOk f L Φ x i = true) : PhiWf f L Φ x i := by
+    (h : phiOk (Scope.of f) f L Φ x i = true) : PhiWf f L Φ x i := by
   unfold phiOk at h
   obtain ⟨b, hbm, h⟩ := List.any_eq_true.mp h
   obtain ⟨ψ, hψ, h⟩ := List.any_eq_true.mp h
@@ -679,11 +776,93 @@ def stmtPairs : List HStmt → List HStmt → List (HStmt × HStmt)
     if s.dsts.map (·.1) = s'.dsts.map (·.1) then (s, s') :: stmtPairs ss ss' else stmtPairs ss (s' :: ss')
   | _, _ => []
 
+/-- `SccpAlias.identR` using a precomputed `NatMap` for `L` (`identRM_eq`). -/
+def identRM (tys : Nat → Option Ty) (LM : NatMap Operand) (s : HStmt) : Option (Nat × Operand) :=
+  match s.dsts, s.inst with
+  | [(v, _)], .base (.bin op a b) => (FoldRules.identityBin tys op (ImmFold.aliasOpM LM a) (ImmFold.aliasOpM LM b)).map (v, ·)
+  | _, _ => none
+
+theorem identRM_eq (tys : Nat → Option Ty) (L : List (Nat × Operand)) (s : HStmt) :
+    identRM tys (.ofList L) s = identR tys L s := by
+  rcases s with ⟨ds, i⟩
+  cases ds with
+  | nil => rfl
+  | cons d ds =>
+    cases ds with
+    | cons _ _ => rfl
+    | nil =>
+      cases i with
+      | base bi =>
+        cases bi with
+        | bin op a b => simp [identRM, identR, ImmFold.aliasOpM_eq]
+        | _ => rfl
+      | _ => rfl
+
+/-- `ruleTargets` using a precomputed `NatMap` for `L` (`ruleTargetsM_eq`). -/
+def ruleTargetsM (S : Scope) (LM : NatMap Operand) (s : HStmt) : List (Option Operand) :=
+  let m := s.inst.mapOps (ImmFold.aliasOpM LM)
+  [constOf s.dsts m, (identRM S.ty LM s).map (·.2), cancelOf S.ty S.inst m, subSelfOf S.ty S.inst m, shiftZeroOf S.ty S.ints m]
+
+theorem ruleTargetsM_eq (S : Scope) (L : List (Nat × Operand)) (s : HStmt) :
+    ruleTargetsM S (.ofList L) s = ruleTargets S L s := by
+  simp only [ruleTargetsM, ruleTargets, identRM_eq, ImmFold.aliasOpM_eq]
+
+/-- `repOk` using a precomputed `NatMap` for `L` (`repOkM_eq`). -/
+def repOkM (S : Scope) (LM : NatMap Operand) (ty : Ty) (m : HInst) (r : Nat) : Bool :=
+  decide (S.ty r = some ty) && match S.inst r with
+    | some ir => pureCls ir && (decide (ir = m) || decide (ir.mapOps (ImmFold.aliasOpM LM) = m))
+    | none => false
+
+theorem repOkM_eq (S : Scope) (L : List (Nat × Operand)) (ty : Ty) (m : HInst) (r : Nat) :
+    repOkM S (.ofList L) ty m r = repOk S L ty m r := by
+  simp only [repOkM, repOk, ImmFold.aliasOpM_eq]
+
+/-- `targetOk` using a precomputed `NatMap` for `L` (`targetOkM_eq`). -/
+def targetOkM (S : Scope) (LM : NatMap Operand) (Φ : List (Nat × HInst)) (ty : Ty) (i : HInst) (t : Operand) : Bool :=
+  if !pureCls i then false
+  else
+    let m := i.mapOps (ImmFold.aliasOpM LM)
+    decide (some t ∈ ruleTargetsM S LM ⟨[(0, ty)], i⟩) ||
+      decide (some t ∈ moreTargets S m) ||
+      match t with
+      | .var r => repOkM S LM ty m r ||
+          Φ.any fun p => p.1 == r && decide (p.2.mapOps (ImmFold.aliasOpM LM) = m)
+      | .imm _ _ => false
+
+theorem targetOkM_eq (f : HFunc) (S : Scope) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (ty : Ty) (i : HInst) (t : Operand) :
+    targetOkM S (.ofList L) Φ ty i t = targetOk f L Φ ty i t S := by
+  unfold targetOkM targetOk
+  cases hp : pureCls i <;> simp [hp, ruleTargetsM_eq, repOkM_eq, ImmFold.aliasOpM_eq]
+
+/-- `stmtEntryOk` using a precomputed `NatMap` for `L` (`stmtEntryOkM_eq`). -/
+def stmtEntryOkM (S : Scope) (LM : NatMap Operand) (Φ : List (Nat × HInst)) (w : Nat) (t : Operand) : Bool :=
+  match S.stmtDefs.find? w with
+  | some (b, k, s) => match s.dsts with
+    | [(w', ty)] => w' == w && targetOkM S LM Φ ty s.inst t && Steps.useOk S.defs S.dom b k t
+    | _ => false
+  | none => false
+
+theorem stmtEntryOkM_eq (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (w : Nat) (t : Operand) :
+    stmtEntryOkM S (.ofList L) Φ w t = stmtEntryOk S f L Φ w t := by
+  unfold stmtEntryOkM stmtEntryOk
+  cases S.stmtDefs.find? w with
+  | none => rfl
+  | some p =>
+    obtain ⟨b, k, s⟩ := p
+    dsimp only
+    cases s.dsts with
+    | nil => rfl
+    | cons d ds =>
+      cases ds with
+      | cons _ _ => rfl
+      | nil => simp only [targetOkM_eq f]
+
 /-- The entries from the operands that `f'` replaced: the phis by destination, the statements by `stmtPairs`, the terminators. -/
 def useEntries (f f' : HFunc) : List (Nat × Operand) :=
   let lost := lostOf f f'
   (f.blocks.zip f'.blocks).flatMap fun p =>
-    p.1.phis.flatMap (fun φ => match p.2.phis.find? (·.dst == φ.dst) with
+    let phiM' : NatMap Phi := if p.1.phis.isEmpty then .empty else .ofListBy (·.dst) p.2.phis
+    p.1.phis.flatMap (fun φ => match phiM'.find? φ.dst with
       | some φ' => pairEntries lost (φ.incoming.map (·.1)) (φ'.incoming.map (·.1))
       | none => []) ++
     (stmtPairs p.1.body p.2.body).flatMap (fun q => pairEntries lost q.1.inst.ops q.2.inst.ops) ++
@@ -720,29 +899,30 @@ def firstEntries (L : List (Nat × Operand)) : List (Nat × Operand) :=
   (L.foldl (fun (acc : NatMap Unit × List (Nat × Operand)) p =>
     if (acc.1.find? p.1).isSome then acc else (acc.1.insert p.1 (), p :: acc.2)) (.empty, [])).2.reverse
 
-/-- The first operand a G2c rule gives the statement `s` at `(b, k)`, its operands read through `L`, in scope there. -/
-def ruleTarget (f : HFunc) (D : NatMap Steps.Def) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) : Option Operand :=
-  if pureOne s.inst then (ruleTargets f L s).findSome? fun o => o.filter (Steps.useOk D f.dom b k ·) else none
+/-- The first operand a G2c rule gives the statement `s` at `(b, k)`, its operands read through `L`, in scope there (`S`, what the
+    rules read of the function). -/
+def ruleTarget (S : Scope) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) : Option Operand :=
+  if pureOne s.inst then (ruleTargets S L s).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·) else none
 
-/-- A representative of the `pureCls` statement `s` at `(b, k)`: a statement of `f` that `f'` keeps, of one result of `s`'s type, whose
-    instruction is `s`'s read through `L`, in scope there. -/
-def sameTarget (f : HFunc) (D : NatMap Steps.Def) (lost : NatMap Unit) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) :
+/-- A representative of the `pureCls` statement `s` at `(b, k)`: a statement of `f` (its blocks `O` in the order of `orderOf`) that `f'`
+    keeps, of one result of `s`'s type, whose instruction is `s`'s read through `L`, in scope there. -/
+def sameTarget (O : List HBlock) (S : Scope) (lost : NatMap Unit) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) :
     Option Operand :=
   match s.dsts with
   | [(w, ty)] =>
     if !pureCls s.inst then none else
     let m := s.inst.mapOps (aliasOp L)
-    (orderOf f).findSome? fun b' => b'.body.findSome? fun sr => match sr.dsts with
+    O.findSome? fun b' => b'.body.findSome? fun sr => match sr.dsts with
       | [(r, ty')] =>
-        if r != w && decide (ty' = ty) && (lost.find? r).isNone && decide (sr.inst = m) && Steps.useOk D f.dom b k (.var r) then
+        if r != w && decide (ty' = ty) && (lost.find? r).isNone && decide (sr.inst = m) && Steps.useOk S.defs S.dom b k (.var r) then
           some (.var r)
         else none
       | _ => none
   | _ => none
 
 /-- The first operand a rule G3 adds gives the statement `s` at `(b, k)`, its operands read through `L`, in scope there. -/
-def moreTarget (f : HFunc) (D : NatMap Steps.Def) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) : Option Operand :=
-  if pureOne s.inst then (moreTargets f (s.inst.mapOps (aliasOp L))).findSome? fun o => o.filter (Steps.useOk D f.dom b k ·)
+def moreTarget (S : Scope) (L : List (Nat × Operand)) (b k : Nat) (s : HStmt) : Option Operand :=
+  if pureOne s.inst then (moreTargets S (s.inst.mapOps (aliasOp L))).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·)
   else none
 
 /-- The entries of the lost phis and of the lost statements of one result that have none, in the order of `orderOf`: for a phi,
@@ -750,17 +930,18 @@ def moreTarget (f : HFunc) (D : NatMap Steps.Def) (L : List (Nat × Operand)) (b
     gives, else a representative (a statement whose uses are all lost: `v1634 = sub v2145 1`, read only by
     `v1635 = sub v1634 v2407`). -/
 def fill (f : HFunc) (lost : NatMap Unit) (L : List (Nat × Operand)) : List (Nat × Operand) :=
-  let D := Steps.defsOf f.skel
-  (orderOf f).foldl (fun L b =>
+  let S := Scope.of f
+  let O := orderOf f
+  O.foldl (fun L b =>
     let L := b.phis.foldl (fun L φ =>
       if (lost.find? φ.dst).isNone || (L.lookup φ.dst).isSome then L
-      else match b.phis.find? fun ψ => ψ.dst != φ.dst && (lost.find? ψ.dst).isNone && AliasGen.atEnterB f L φ.dst (.var ψ.dst) with
+      else match b.phis.find? fun ψ => ψ.dst != φ.dst && (lost.find? ψ.dst).isNone && AliasGen.atEnterB f S.defs S.dom L φ.dst (.var ψ.dst) with
         | some ψ => L ++ [(φ.dst, .var ψ.dst)]
         | none => L) L
     b.body.zipIdx.foldl (fun L q => match q.1.dsts with
       | [(w, _)] =>
         if (lost.find? w).isNone || (L.lookup w).isSome then L
-        else match ruleTarget f D L b.id q.2 q.1 <|> moreTarget f D L b.id q.2 q.1 <|> sameTarget f D lost L b.id q.2 q.1 with
+        else match ruleTarget S L b.id q.2 q.1 <|> moreTarget S L b.id q.2 q.1 <|> sameTarget O S lost L b.id q.2 q.1 with
           | some t => L ++ [(w, t)]
           | none => L
       | _ => L) L) L
@@ -771,13 +952,123 @@ def aliasesOf (f f' : HFunc) : List (Nat × Operand) :=
   let lost := lostOf f f'
   fill f lost (firstEntries (propagate f lost (useEntries f f')))
 
+/-- `agreeOps` using a precomputed `NatMap` for `L`. -/
+def agreeOpsM (lost : NatMap Unit) (LM : NatMap Operand) (os os' : List Operand) : Bool :=
+  os.length == os'.length && (os.zip os').all fun p => match p.1 with
+    | .var v => (lost.find? v).isSome || ImmFold.aliasOpM LM p.1 == p.2
+    | .imm .. => p.1 == p.2
+
+/-- Map-backed `propagate` using `S.stmtDefs` and a `NatMap` for `L` (`O(S log |L|)` instead of `O(|L|²)`). -/
+def propagateWith (S : Scope) (O : List HBlock) (lost : NatMap Unit) (L : List (Nat × Operand)) : List (Nat × Operand) :=
+  let LM0 : NatMap Operand := .ofList L
+  let (LM, revExtra) := O.reverse.foldl (fun (LM, extra) b =>
+    b.body.reverse.foldl (fun (LM, extra) sw => match sw.dsts with
+      | [(w, _)] => match LM.find? w with
+        | some (.var r) => match S.stmtDefs.find? r with
+          | some (_, _, sv) =>
+            if decide (shape sw.inst = shape sv.inst) && agreeOpsM lost LM sw.inst.ops sv.inst.ops then
+              let pe := pairEntries lost sw.inst.ops sv.inst.ops
+              pe.foldl (fun (LM, extra) p =>
+                if (LM.find? p.1).isSome then (LM, extra) else (LM.insert p.1 p.2, p :: extra)) (LM, extra)
+            else (LM, extra)
+          | none => (LM, extra)
+        | _ => (LM, extra)
+      | _ => (LM, extra)) (LM, extra)) (LM0, [])
+  let _ := LM
+  L ++ revExtra.reverse
+
+/-- `ruleTarget` using a precomputed `NatMap` for `L`. -/
+def ruleTargetM (S : Scope) (LM : NatMap Operand) (b k : Nat) (s : HStmt) : Option Operand :=
+  if pureOne s.inst then (ruleTargetsM S LM s).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·) else none
+
+/-- `moreTarget` using a precomputed `NatMap` for `L`. -/
+def moreTargetM (S : Scope) (LM : NatMap Operand) (b k : Nat) (s : HStmt) : Option Operand :=
+  if pureOne s.inst then (moreTargets S (s.inst.mapOps (ImmFold.aliasOpM LM))).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·)
+  else none
+
+/-- Coarse numeric opcode tag of a `pureCls` instruction for bucketing `sameTargetM`. -/
+def instTag : HInst → Nat
+  | .base (.bin ..) => 1 | .base (.cmp ..) => 2 | .base (.isZero _) => 3
+  | .base (.not _) => 4 | .base (.neg _) => 5 | .base (.cast ..) => 6
+  | .base (.select ..) => 7 | .base (.sat ..) => 8 | .base (.blackBox _) => 9
+  | .base (.keccakWords _) => 10 | .bswap _ => 11 | .aggMake .. => 12
+  | .extractConst .. => 13 | .objProj .. => 14 | .objIndex .. => 15
+  | .constRef .. => 16 | .constIndex .. => 17 | _ => 0
+
+/-- `sameTarget` searching pre-bucketed kept `pureCls` statements (`O(bucket)` instead of scanning all statements). -/
+def sameTargetM (buckets : NatMap (List (Nat × Ty × HInst))) (S : Scope) (LM : NatMap Operand) (b k : Nat) (s : HStmt) :
+    Option Operand :=
+  match s.dsts with
+  | [(w, ty)] =>
+    if !pureCls s.inst then none else
+    let m := s.inst.mapOps (ImmFold.aliasOpM LM)
+    ((buckets.find? (instTag m)).getD []).findSome? fun (r, ty', inst) =>
+      if r != w && decide (ty' = ty) && decide (inst = m) && Steps.useOk S.defs S.dom b k (.var r) then
+        some (.var r)
+      else none
+  | _ => none
+
+/-- Map-backed `fill` reusing `S`, `O`, `bm`, `pm`, and `LM`, plus opcode-bucketed kept `pureCls` statements. -/
+def fillWith (f : HFunc) (S : Scope) (O : List HBlock) (bm : NatMap HBlock) (pm : NatMap (HBlock × Phi))
+    (lost : NatMap Unit) (L : List (Nat × Operand)) : List (Nat × Operand) :=
+  let buckets : NatMap (List (Nat × Ty × HInst)) :=
+    O.foldr (fun b m => b.body.foldr (fun sr m => match sr.dsts with
+      | [(r, ty)] =>
+        if (lost.find? r).isNone && pureCls sr.inst then
+          let tag := instTag sr.inst
+          m.insert tag ((r, ty, sr.inst) :: (m.find? tag).getD [])
+        else m
+      | _ => m) m) .empty
+  let LM0 : NatMap Operand := .ofList L
+  let (_, revExtra) := O.foldl (fun (LM, extra) b =>
+    let (LM, extra) := b.phis.foldl (fun (LM, extra) φ =>
+      if (lost.find? φ.dst).isNone || (LM.find? φ.dst).isSome then (LM, extra)
+      else match b.phis.find? fun ψ => ψ.dst != φ.dst && (lost.find? ψ.dst).isNone &&
+          AliasGen.atEnterBM bm pm S.defs S.dom LM φ.dst (.var ψ.dst) with
+        | some ψ => (LM.insert φ.dst (.var ψ.dst), (φ.dst, .var ψ.dst) :: extra)
+        | none => (LM, extra)) (LM, extra)
+    b.body.zipIdx.foldl (fun (LM, extra) q => match q.1.dsts with
+      | [(w, _)] =>
+        if (lost.find? w).isNone || (LM.find? w).isSome then (LM, extra)
+        else match ruleTargetM S LM b.id q.2 q.1 <|> moreTargetM S LM b.id q.2 q.1 <|>
+            sameTargetM buckets S LM b.id q.2 q.1 with
+          | some t => (LM.insert w t, (w, t) :: extra)
+          | none => (LM, extra)
+      | _ => (LM, extra)) (LM, extra)) (LM0, [])
+  L ++ revExtra.reverse
+
+/-- `aliasesOf` reusing precomputed `S`, `bm`, `pm`, and `D'` (the defs of `f'`). -/
+def aliasesOfWith (S : Scope) (bm : NatMap HBlock) (pm : NatMap (HBlock × Phi)) (D' : NatMap Unit) (f f' : HFunc) :
+    List (Nat × Operand) :=
+  let lost : NatMap Unit :=
+    .ofList (f.blocks.flatMap fun b =>
+      b.phis.filterMap (fun φ => if (D'.find? φ.dst).isNone then some (φ.dst, ()) else none) ++
+      b.body.flatMap fun s => s.dsts.filterMap fun d => if (D'.find? d.1).isNone then some (d.1, ()) else none)
+  let ue := (f.blocks.zip f'.blocks).flatMap fun p =>
+    let phiM' : NatMap Phi := if p.1.phis.isEmpty then .empty else .ofListBy (·.dst) p.2.phis
+    p.1.phis.flatMap (fun φ => match phiM'.find? φ.dst with
+      | some φ' => pairEntries lost (φ.incoming.map (·.1)) (φ'.incoming.map (·.1))
+      | none => []) ++
+    (stmtPairs p.1.body p.2.body).flatMap (fun q => pairEntries lost q.1.inst.ops q.2.inst.ops) ++
+    pairEntries lost p.1.term.ops p.2.term.ops
+  let O := orderOf f
+  fillWith f S O bm pm lost (firstEntries (propagateWith S O lost (firstEntries ue)))
+
 /-- `f` with the phis of `f'` that `f` does not define put in front of the phis of the block of the same id (where Sonatina's GVN
     inserts a phi): the input of the alias hop.  Untrusted: `AddFresh.addOkB f (withPhis f f')` checks it is `f` with fresh phis. -/
 def withPhis (f f' : HFunc) : HFunc :=
   let D := defMap f
-  { f with blocks := f.blocks.map fun b => match f'.blocks.find? (·.id == b.id) with
+  let bm' := f'.blockMap
+  { f with blocks := f.blocks.map fun b => match bm'.find? b.id with
       | some b' => { b with phis := b'.phis.filter (fun ψ => (D.find? ψ.dst).isNone) ++ b.phis }
       | none => b }
+
+/-- `phisOf` reusing `S.inst` (`O(log S)` instead of scanning all blocks). -/
+def phisOfWith (S : Scope) (f : HFunc) (L : List (Nat × Operand)) : List (Nat × HInst) :=
+  let D := defMap f
+  L.filterMap fun p => match p.2 with
+    | .var x => if (D.find? x).isNone then (S.inst p.1).map (x, ·) else none
+    | .imm _ _ => none
 
 /-- The phis' facts: `(x, i)` for each entry `v ↦ var x` of `L` with `x` a value `f` does not define (a phi the step inserts) and `i`
     the instruction of the statement of `f₁` that defines `v` alone.  Untrusted: `phiOk` checks each. -/
@@ -789,14 +1080,44 @@ def phisOf (f f₁ : HFunc) (L : List (Nat × Operand)) : List (Nat × HInst) :=
 
 /-! ## The entries -/
 
+/-- `phiOk` using precomputed `pm` and `LM` (`phiOk_of_phiOkM`). -/
+def phiOkM (S : Scope) (f : HFunc) (pm : NatMap (HBlock × Phi)) (LM : NatMap Operand)
+    (Φ : List (Nat × HInst)) (x : Nat) (i : HInst) : Bool :=
+  match pm.find? x with
+  | none => false
+  | some (b, ψ) =>
+    ψ.dst == x && pureCls i && i.ops.all (Steps.useOk S.defs S.dom b.id 0) &&
+      f.blocks.all fun pb => !pb.term.succs.contains b.id ||
+        ψ.incoming.all fun q => q.2 != pb.id || targetOkM S LM Φ ψ.ty (i.mapOps (transOp b pb.id)) q.1
+
+theorem phiOk_of_phiOkM {f : HFunc} {L : List (Nat × Operand)} {Φ : List (Nat × HInst)}
+    {x : Nat} {i : HInst}
+    (h : phiOkM (Scope.of f) f (AliasGen.phiMap f) (.ofList L) Φ x i = true) :
+    phiOk (Scope.of f) f L Φ x i = true := by
+  unfold phiOkM at h
+  cases hpm : (AliasGen.phiMap f).find? x with
+  | none => rw [hpm] at h; cases h
+  | some p =>
+    obtain ⟨b, ψ⟩ := p
+    rw [hpm] at h
+    obtain ⟨hbm, hψ, -⟩ := AliasGen.phiMap_mem hpm
+    refine List.any_eq_true.mpr ⟨b, hbm, List.any_eq_true.mpr ⟨ψ, hψ, ?_⟩⟩
+    simpa only [targetOkM_eq f] using h
+
+/-- Map-backed `aliasesOkSt` reusing precomputed `S`, `bm`, and `pm` (`gvnWf_of_aliasesOkStM`). -/
+def aliasesOkStM (S : Scope) (f : HFunc) (bm : NatMap HBlock) (pm : NatMap (HBlock × Phi))
+    (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : Bool :=
+  let LM : NatMap Operand := .ofList L
+  hPreWith S.skel S.dom && L.all (fun p => (match p.2 with
+    | .var r => LicmHoist.entryOkM S.stmtDefs S.defs S.dom S.tys LM p.1 r
+    | .imm .. => false) || stmtEntryOkM S LM Φ p.1 p.2 || AliasGen.atEnterBM bm pm S.defs S.dom LM p.1 p.2) &&
+    Φ.all fun p => phiOkM S f pm LM Φ p.1 p.2
+
 /-- The aliases `L` of `f`, with the phis' facts `Φ`: `f` is in strict SSA form; each entry is `v ↦ var r` well formed for the classes
     of G1 (`LicmHoist.entryOk`), or a target of the statement that defines `v` (`stmtEntryOk`), or located at the entry of a block
     one of whose phis is `v` (`AliasGen.atEnterB`); and each fact is well formed (`phiOk`). -/
 def aliasesOkSt (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : Bool :=
-  hPre f && L.all (fun p => (match p.2 with
-    | .var r => entryOk f L p.1 r
-    | .imm .. => false) || stmtEntryOk f L Φ p.1 p.2 || AliasGen.atEnterB f L p.1 p.2) &&
-    Φ.all fun p => phiOk f L Φ p.1 p.2
+  aliasesOkStM (Scope.of f) f f.blockMap (AliasGen.phiMap f) L Φ
 
 /-- What `aliasesOkSt` says of each entry and each fact. -/
 def GvnWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : Prop :=
@@ -804,19 +1125,29 @@ def GvnWf (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) : P
     (∃ r, o = .var r ∧ EntryWf f L w r) ∨ StmtWf f L Φ w o ∨ ∃ ba, AliasGen.AtEnter f L ba w o) ∧
   ∀ x i, (x, i) ∈ Φ → PhiWf f L Φ x i
 
-theorem gvnWf_of_aliasesOkSt {f : HFunc} {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} (h : aliasesOkSt f L Φ = true) :
+theorem gvnWf_of_aliasesOkStM {f : HFunc} {L : List (Nat × Operand)} {Φ : List (Nat × HInst)}
+    (h : aliasesOkStM (Scope.of f) f f.blockMap (AliasGen.phiMap f) L Φ = true) :
     hPre f = true ∧ GvnWf f L Φ := by
-  simp only [aliasesOkSt, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨hP, hL⟩, hΦ⟩ := h
-  refine ⟨hP, fun w o hl => ?_, fun x i hxi => phiWf_of hP (hΦ (x, i) hxi)⟩
+  simp only [aliasesOkStM, Bool.and_eq_true, List.all_eq_true] at h
+  have hP : hPre f = true := by simpa [Scope.of, DomScope.hPreWith_of] using h.1.1
+  obtain ⟨⟨-, hL⟩, hΦ⟩ := h
+  refine ⟨hP, fun w o hl => ?_, fun x i hxi => phiWf_of hP (phiOk_of_phiOkM (hΦ (x, i) hxi))⟩
   have hw := hL (w, o) (Steps.mem_of_lookup hl)
-  rcases Bool.or_eq_true_iff.mp hw with hw | hw
-  · rcases Bool.or_eq_true_iff.mp hw with hw | hw
-    · cases o with
-      | imm bits n => cases hw
-      | var r => exact .inl ⟨r, rfl, LicmHoist.entryWf_of_entryOk hP hw⟩
-    · exact .inr (.inl (stmtWf_of hP hw))
-  · exact .inr (.inr (AliasGen.atEnter_of_B hP hw))
+  simp only [Bool.or_eq_true] at hw
+  rcases hw with (hw | hw) | hw
+  · cases o with
+    | imm bits n => cases hw
+    | var r =>
+      dsimp only at hw
+      rw [LicmHoist.entryOkM_eq] at hw
+      exact .inl ⟨r, rfl, LicmHoist.entryWf_of_entryOk hP hw⟩
+  · rw [stmtEntryOkM_eq (Scope.of f) f L Φ w o] at hw
+    exact .inr (.inl (stmtWf_of hP hw))
+  · exact .inr (.inr (AliasGen.atEnter_of_BM hP hw))
+
+theorem gvnWf_of_aliasesOkSt {f : HFunc} {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} (h : aliasesOkSt f L Φ = true) :
+    hPre f = true ∧ GvnWf f L Φ :=
+  gvnWf_of_aliasesOkStM h
 
 /-- Each entry is located at the definition of its value or at the entry of the block one of whose phis it is. -/
 theorem GvnWf.mix {f : HFunc} {L : List (Nat × Operand)} {Φ : List (Nat × HInst)} (hW : GvnWf f L Φ) :
@@ -868,7 +1199,7 @@ theorem evalOp_imm {e : HEnv} {w k : Nat} {B : H.Val} (h : H.evalOp e (.imm w k)
   exact h.symm
 
 /-- The value of a definition `add x k` or `add k x` (an immediate `k`): `binVal` of `x`'s value, a scalar, and `k`. -/
-theorem addOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand} (ha : addOf f i w k = some t) {Y : H.Val}
+theorem addOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand} (ha : addOf (tysOf f) i w k = some t) {Y : H.Val}
     (hv : pureVal c e st i = some Y) :
     pureOne i = true ∧ ∃ x X, t = .var x ∧ (tysOf f x).isSome = true ∧ e[x]? = some X ∧ X.isScalar = true ∧
       (H.binVal st .add X (.int w k) = some Y ∨ H.binVal st .add (.int w k) X = some Y) := by
@@ -897,7 +1228,7 @@ theorem addOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand
   · cases ha
 
 /-- The value of a definition `sub x k` (an immediate `k`): `binVal` of `x`'s value, a scalar, and `k`. -/
-theorem subOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand} (ha : subOf f i w k = some t) {Y : H.Val}
+theorem subOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand} (ha : subOf (tysOf f) i w k = some t) {Y : H.Val}
     (hv : pureVal c e st i = some Y) :
     pureOne i = true ∧ ∃ x X, t = .var x ∧ (tysOf f x).isSome = true ∧ e[x]? = some X ∧ X.isScalar = true ∧
       H.binVal st .sub X (.int w k) = some Y := by
@@ -914,17 +1245,17 @@ theorem subOf_val {e : HEnv} {st : H.State} {i : HInst} {w k : Nat} {t : Operand
     · cases ha
   · cases ha
 
-theorem pureOne_of_addOf {i : HInst} {w k : Nat} {t : Operand} (ha : addOf f i w k = some t) : pureOne i = true := by
+theorem pureOne_of_addOf {i : HInst} {w k : Nat} {t : Operand} (ha : addOf (tysOf f) i w k = some t) : pureOne i = true := by
   unfold addOf at ha
   split at ha <;> first | rfl | cases ha
 
-theorem pureOne_of_subOf {i : HInst} {w k : Nat} {t : Operand} (ha : subOf f i w k = some t) : pureOne i = true := by
+theorem pureOne_of_subOf {i : HInst} {w k : Nat} {t : Operand} (ha : subOf (tysOf f) i w k = some t) : pureOne i = true := by
   unfold subOf at ha
   split at ha <;> first | rfl | cases ha
 
 /-- c1: a cancellation by an immediate gives the value of the operand it names. -/
 theorem cancel_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
-    (h : cancelOf f m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
+    (h : cancelOf (tysOf f) (defInst f) m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
     (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
   unfold cancelOf at h
   split at h
@@ -954,13 +1285,13 @@ theorem cancel_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals
     exact ⟨X, by rw [binVal_sub_add (normal_var hfit hx hX hXs) hbin (.inr hZ)], hX⟩
   · cases h
 
-theorem pureOne_of_addBackOf {i : HInst} {x : Nat} {t : Operand} (ha : addBackOf f i x = some t) : pureOne i = true := by
+theorem pureOne_of_addBackOf {i : HInst} {x : Nat} {t : Operand} (ha : addBackOf (tysOf f) i x = some t) : pureOne i = true := by
   unfold addBackOf at ha
   split at ha <;> first | rfl | cases ha
 
 /-- c2 and c3s: `sub y x` with `y = add k x` or `add x k` gives `k`, `sub x x` the zero of `x`'s width. -/
 theorem subSelf_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
-    (h : subSelfOf f m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
+    (h : subSelfOf (tysOf f) (defInst f) m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
     (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
   unfold subSelfOf at h
   split at h
@@ -1004,7 +1335,7 @@ theorem subSelf_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {val
 
 /-- c4s: a shift by zero of an integer of `X` (an `IntVars` set) gives the integer. -/
 theorem shift_val {X : List Nat} {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
-    (h : shiftZeroOf f X m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hX : IntVars X e)
+    (h : shiftZeroOf (tysOf f) X m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hX : IntVars X e)
     (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
   have key : ∀ op w x, (op = .shr ∨ op = .shl) → m = .base (.bin op (.imm w 0) (.var x)) →
       (X.contains x && (tysOf f x).isSome) = true → t = .var x → ∃ v, vals = [v] ∧ H.evalOp e t = some v := by
@@ -1034,7 +1365,7 @@ theorem shift_val {X : List Nat} {m : HInst} {t : Operand} {e : HEnv} {st st' : 
 /-- c4z: `sub x 0` gives `x`'s value: an integer of its width, or a pointer (`sub` with the pointer first keeps its origin, at an
     offset below `2 ^ 256`). -/
 theorem subZero_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
-    (h : subZeroOf f m = some t) (hm : H.stepInst c I e st m = .ok vals st')
+    (h : subZeroOf (tysOf f) m = some t) (hm : H.stepInst c I e st m = .ok vals st')
     (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
   unfold subZeroOf at h
   split at h
@@ -1057,7 +1388,7 @@ theorem subZero_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {val
   · cases h
 
 /-- What `castBackOf` reads: the cast, the definition of its operand, and the declared type. -/
-theorem castBackOf_spec {m : HInst} {t : Operand} (h : castBackOf f m = some t) :
+theorem castBackOf_spec {m : HInst} {t : Operand} (h : castBackOf (tysOf f) (defInst f) m = some t) :
     ∃ op₂ y N op₁ x W, m = .base (.cast op₂ (.var y) (.int N)) ∧ (op₂ = .trunc ∨ op₂ = .bitcast) ∧ N < 256 ∧
       defInst f y = some (.base (.cast op₁ (.var x) (.int W))) ∧ (op₁ = .zext ∨ op₁ = .bitcast) ∧ N ≤ W ∧
       tysOf f x = some (.int N) ∧ t = .var x := by
@@ -1095,7 +1426,7 @@ theorem castVal_int {st : H.State} {op : CastOp} (hop : op = .zext ∨ op = .bit
 /-- c6: the round trip gives `x`'s value: declared `iN` below 256 bits, `x` is an integer of `N` bits, which a cast to `iW`, `N ≤ W`,
     keeps, and the cast back gives. -/
 theorem castBack_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
-    (h : castBackOf f m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
+    (h : castBackOf (tysOf f) (defInst f) m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st)
     (hfit : FoldRules.FitAt (tysOf f) c.structs e) : ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
   obtain ⟨op₂, y, N, op₁, x, W, rfl, hop₂, hN, hdy, hop₁, hNW, hx, rfl⟩ := castBackOf_spec h
   obtain ⟨Y, V, hY, -, hV, rfl, -⟩ := FoldRules.stepInst_cast_ok.mp hm
@@ -1235,7 +1566,7 @@ theorem target_val (hP : hPre f = true) (hN : AliasGen.LocatedMix f L) (hΦ : �
   have one : ∀ {x : H.Val}, [w] = [x] → H.evalOp e t = some x → H.evalOp e t = some w := fun h hx => by
     rw [List.singleton_inj.mp h]; exact hx
   rcases ht with (hrule | hmore) | hvar
-  · simp only [ruleTargets, List.mem_cons, List.not_mem_nil, or_false] at hrule
+  · simp only [ruleTargets_of, List.mem_cons, List.not_mem_nil, or_false] at hrule
     rcases hrule with h | h | h | h | h
     · obtain ⟨x, hx, hxe⟩ := const_val h.symm hm; exact one hx hxe
     · obtain ⟨⟨v', o⟩, hid, he⟩ := Option.map_eq_some_iff.mp h.symm
@@ -1251,7 +1582,7 @@ theorem target_val (hP : hPre f = true) (hN : AliasGen.LocatedMix f L) (hΦ : �
     · obtain ⟨x, hx, hxe⟩ := cancel_val h.symm hm hD hft; exact one hx hxe
     · obtain ⟨x, hx, hxe⟩ := subSelf_val h.symm hm hD hft; exact one hx hxe
     · obtain ⟨x, hx, hxe⟩ := shift_val h.symm hm hX hft; exact one hx hxe
-  · simp only [moreTargets, List.mem_cons, List.not_mem_nil, or_false] at hmore
+  · simp only [moreTargets_of, List.mem_cons, List.not_mem_nil, or_false] at hmore
     rcases hmore with h | h
     · obtain ⟨x, hx, hxe⟩ := subZero_val h.symm hm hft; exact one hx hxe
     · obtain ⟨x, hx, hxe⟩ := castBack_val h.symm hm hD hft; exact one hx hxe
@@ -1262,7 +1593,7 @@ theorem target_val (hP : hPre f = true) (hN : AliasGen.LocatedMix f L) (hΦ : �
       simp only [Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hvar
       rcases hvar with hrep | ⟨⟨x, ix⟩, hmem, rfl, hix⟩
       · unfold repOk at hrep
-        rw [Bool.and_eq_true] at hrep
+        rw [Bool.and_eq_true, Scope.inst_of] at hrep
         replace hrep := hrep.2
         split at hrep
         · rename_i ir hdef
@@ -1533,15 +1864,30 @@ def lostOk (f f' : HFunc) : Bool :=
       | [_] => classOk decls s.inst || pureCls s.inst
       | _ => false
 
+/-- `lostOk` reusing precomputed `D' = defMap f'` and `S.tys` (`O(S log |decls|)`). -/
+def lostOkWith (D' : NatMap Unit) (tys : NatMap Ty) (f : HFunc) : Bool :=
+  f.blocks.all fun b => b.body.all fun s => s.dsts.all (fun d => (D'.find? d.1).isSome) ||
+      match s.dsts with
+      | [_] => LicmHoist.classOkM tys s.inst || pureCls s.inst
+      | _ => false
+
 /-- The check of a pair: `f₁` (`f` with the phis `f'` inserts) is `f` with fresh phis (`AddFresh`), the lost statements are of the
     classes, the entries `aliasesOf` infers and the phis' facts `phisOf` infers are well formed in `f₁` (hop A, with `f₁` in strict SSA
     form), and `f'` is `f₁` with the entries substituted and its dead statements and phis removed (hop B, with the symbols `syms` the
     section declares). -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String) (f f' : HFunc) : Bool :=
   let f₁ := withPhis f f'
-  let L := aliasesOf f₁ f'
-  AddFresh.addOkB f f₁ && lostOk f₁ f' && aliasesOkSt f₁ L (phisOf f f₁ L) &&
-    AdceH.checkFuncS structs globals syms (mapFunc L f₁) f'
+  if !AddFresh.addOkB f f₁ then false
+  else
+    let D' := defMap f'
+    let S := Scope.of f₁
+    if !lostOkWith D' S.tys f₁ then false
+    else
+      let bm := f₁.blockMap
+      let pm := AliasGen.phiMap f₁
+      let L := aliasesOfWith S bm pm D' f₁ f'
+      aliasesOkStM S f₁ bm pm L (phisOfWith S f L) &&
+        AdceH.checkFuncS structs globals syms (ImmFold.mapFuncM L f₁) f'
 
 /-- A pair `checkFunc` accepts is a refinement at `Rel.eqSubV`: the output refines the input, in every context that has the section's
     structs and globals and declares the symbols, for the calls that keep pointers valid. -/
@@ -1549,9 +1895,14 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     (h : checkFunc structs globals syms f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) (hsyms : AdceH.SymsDeclared c syms) : FuncSimV c I f' f := by
   unfold checkFunc at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hA, -⟩, hok⟩, hB⟩ := h
-  obtain ⟨hP, hW⟩ := gvnWf_of_aliasesOkSt hok
+  dsimp only at h
+  split at h; · cases h
+  rename_i hA'
+  have hA : AddFresh.addOkB f (withPhis f f') = true := by simpa using hA'
+  split at h; · cases h
+  simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+  obtain ⟨hok, hB⟩ := h
+  obtain ⟨hP, hW⟩ := gvnWf_of_aliasesOkStM hok
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncS_sound hB c I hc hg hsyms))
     (FuncSimV.trans (aliasSimV hP hW c I) (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA))))
 
@@ -1627,39 +1978,39 @@ def instKind : HInst → String
   | _ => "another instruction"
 
 
-/-- Why the entry `w ↦ o` of `L` is not well formed in `f` with the phis' facts `Φ` (`aliasesOkSt`), as a short reason. -/
-def whyEntry (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p : Nat × Operand) : Option String :=
-  let D := Cfg.declsOf f
+/-- Why the entry `w ↦ o` of `L` is not well formed in `f` with the phis' facts `Φ` (`aliasesOkSt`; `S`, `Scope.of f`), as a short
+    reason. -/
+def whyEntry (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p : Nat × Operand) : Option String :=
   let ok := (match p.2 with
-    | .var r => entryOk f L p.1 r
-    | .imm .. => false) || stmtEntryOk f L Φ p.1 p.2 || AliasGen.atEnterB f L p.1 p.2
+    | .var r => entryOk S.stmtDefs S.defs S.dom S.tys L p.1 r
+    | .imm .. => false) || stmtEntryOk S f L Φ p.1 p.2 || AliasGen.atEnterB f S.defs S.dom L p.1 p.2
   if ok then none else
   match locate f p.1 with
   | none => some s!"v{p.1}, a phi replaced by {repr p.2}, is not located at its block's entry: from some predecessor its operand is neither the one the replacement takes nor aliased to it, or the replacement is not in scope at the entry"
   | some (b, k, sw) =>
     match sw.dsts with
     | [_] =>
-      if !(classOk D sw.inst || pureCls sw.inst) then
+      if !(classOk (Cfg.declsOf f) sw.inst || pureCls sw.inst) then
         some s!"v{p.1}, replaced by {repr p.2}, is {instKind sw.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make, an extract_value with an immediate index, an obj.proj, an obj.index, a const.ref or a const.index"
-      else if !Steps.useOk (Steps.defsOf f.skel) f.dom b k p.2 then
+      else if !Steps.useOk S.defs S.dom b k p.2 then
         some s!"{repr p.2} is not in scope where v{p.1} is defined (it does not dominate it, or comes after it)"
       else match p.2 with
         | .imm .. => some s!"v{p.1} is replaced by {repr p.2}, which no fold of immediates, comparison of a value with itself, identity or cancellation gives"
         | .var v => some s!"v{v} is not the same instruction as v{p.1} (another operand, index, symbol or type, read through the aliases), nor what an identity, a cancellation by an immediate, a shift by 0 of an integer, `sub x 0` or a cast round trip gives, nor a phi inserted for that instruction, so it cannot replace it"
     | _ => some s!"v{p.1}, replaced by {repr p.2}, has not exactly one result"
 
-/-- Why the phi's fact `(x, i)` is not well formed (`phiOk`), as a short reason. -/
-def whyPhi (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p : Nat × HInst) : Option String :=
-  if phiOk f L Φ p.1 p.2 then none else
+/-- Why the phi's fact `(x, i)` is not well formed (`phiOk`; `S`, `Scope.of f`), as a short reason. -/
+def whyPhi (S : Scope) (f : HFunc) (L : List (Nat × Operand)) (Φ : List (Nat × HInst)) (p : Nat × HInst) : Option String :=
+  if phiOk S f L Φ p.1 p.2 then none else
   match f.blocks.findSome? fun b => (b.phis.find? (·.dst == p.1)).map (b, ·) with
   | none => some s!"v{p.1}, inserted for {instKind p.2}, is no phi"
   | some (b, ψ) =>
     if !pureCls p.2 then some s!"the phi v{p.1} is inserted for {instKind p.2}, not a pure instruction of one value, an agg.make, an extract_value with an immediate index, an obj.proj, an obj.index, a const.ref or a const.index"
-    else if !(p.2.ops.all (Steps.useOk (Steps.defsOf f.skel) f.dom b.id 0)) then
+    else if !(p.2.ops.all (Steps.useOk S.defs S.dom b.id 0)) then
       some s!"the phi v{p.1} is inserted for an instruction that reads a value not in scope at the entry of block{b.id}"
     else
       let bad := (f.blocks.filter (·.term.succs.contains b.id)).findSome? fun pb => ψ.incoming.findSome? fun q =>
-        if q.2 != pb.id || targetOk f L Φ ψ.ty (p.2.mapOps (transOp b pb.id)) q.1 then none else some (pb.id, q.1)
+        if q.2 != pb.id || targetOk f L Φ ψ.ty (p.2.mapOps (transOp b pb.id)) q.1 S then none else some (pb.id, q.1)
       match bad with
       | some (pb, a) => some s!"the operand {repr a} of the inserted phi v{p.1} from block{pb} is not the value of its instruction there ({repr (p.2.mapOps (transOp b pb))} read through the aliases)"
       | none => some s!"the phi v{p.1}: its fact is refused"
@@ -1669,6 +2020,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   let f₁ := withPhis f f'
   let L := aliasesOf f₁ f'
   let Φ := phisOf f f₁ L
+  let S := Scope.of f₁
   let D := defMap f'
   let D₀ := defMap f
   if !hPre f₁ then some "the input with the phis the output inserts is not in strict SSA form (the input is not, or an operand of an inserted phi is not in scope at the end of its predecessor)"
@@ -1683,7 +2035,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
       | [(w, _)] => if classOk (Cfg.declsOf f₁) s.inst || pureCls s.inst then none else
         some s!"v{w} is removed and is {instKind s.inst}, not a gep of a variable base with immediate indices, a sym_addr, an is_zero of a variable declared narrower than 256 bits, a pure instruction of one value, an agg.make, an extract_value with an immediate index, an obj.proj, an obj.index, a const.ref or a const.index"
       | _ => some "a removed statement has not exactly one result") <|>
-    L.findSome? (whyEntry f₁ L Φ) <|> Φ.findSome? (whyPhi f₁ L Φ) <|>
+    L.findSome? (whyEntry S f₁ L Φ) <|> Φ.findSome? (whyPhi S f₁ L Φ) <|>
     (AdceH.whyFuncS structs globals syms (mapFunc L f₁) f').map fun r =>
       s!"the output is not the input with the aliases substituted and the lost statements and phis removed (AdceH): {r}"
 
