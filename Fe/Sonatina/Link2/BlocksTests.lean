@@ -1,7 +1,7 @@
 import Fe.Sonatina.Link2.OpsTests
 
 /-!
-# Block graphs against hazards (tip T4c7, C11a)
+# Block graphs against hazards (tips T4c7, C11a; T4c8, `ReturnWord` and dead prologue objects)
 
 C11a (`Link2/Blocks.lean`) on Holder's program (`EntryTests.lean`'s fixtures):
 
@@ -18,6 +18,14 @@ Accepted: each plan alone (`checkFns`, so `FuncSim`).  Refused, each a change to
   condition as the immediate U takes, but N's condition is the constant `false` (its statement's template refuses);
 - point 3: a block's base that the edge into it does not provide (the base claims a value the source does not define);
 - a `goto` against a `jump` to another U block; `Panic` with another code or another selector; `evm_revert` of bytes.
+
+`ReturnWord` (`stopOk`, through `blkTermOk`) on `<Evm as ContractHost>::return_value<Sol, u256>`'s block 4,
+`define 7 = call encode_word(1)`, `define 8 = call return_word(7)`, `unreachable`, against U's `evm_return_word v11`
+(a hand plan: `7` held in `v11`): accepted; refused against `evm_return_word` of another operand, and with `7` a `u8`.
+
+Dead prologue objects (`deadObjs`) on `impl_trait_u64__from_word` (`OpsTests.lean`), its prologue given `obj.alloc`s:
+accepted, `v7 = obj.alloc` (the plan whole, so `FuncSim`); refused, an object a block reads (`v2`), one that is a U
+parameter (`v0`; and, alone, a parameter no operand reads), and the plan claiming the object for a slot root.
 -/
 
 namespace Fe.Link2.Holder
@@ -120,6 +128,70 @@ theorem reject_revertBytes :
 
 /-- `index_out_of_bounds` has no `ret`; `dynamic_payload_size` has. -/
 theorem noRet_ioob : noRet irU.module ioobRec.symbol = true ∧ noRet irU.module dpsRec.symbol = false := by
+  decide +kernel
+
+/-! ## `ReturnWord` -/
+
+/-- A hand plan: `7` held in `v11`. -/
+def rvRec : FnRec := { (default : FnRec) with values := [(7, .value 11)] }
+
+/-- `return_value<Sol, u256>`'s block 4 against a U block ending in `t` (by default `evm_return_word v11`), `7` of the
+    class `c` at its exit. -/
+def rvSh (t : HTerm := .returnWord (.var 11)) (c : Class := .word 256 false) : BlockSh :=
+  ⟨4, 4, lib.fn.«<std::evm::effects::Evm as core::contracts::ContractHost>::return_value<std::abi::sol::Sol, u256>».blk_4,
+    ⟨4, [], [], t⟩, ⟨[], [], {}⟩, [], ⟨[(7, c)], [11], {}⟩⟩
+
+/-- The block's terminator against U's, with `rvSh t c`. -/
+def rvOk (t : HTerm := .returnWord (.var 11)) (c : Class := .word 256 false) : Bool :=
+  blkTermOk P irU.module rvRec [rvSh t c] (rvSh t c)
+
+theorem accept_returnWord : rvOk = true := by
+  decide +kernel
+
+/-- `evm_return_word` of another operand (a U value, an immediate): refused. -/
+theorem reject_returnOther : rvOk (.returnWord (.var 12)) = false ∧ rvOk (.returnWord (.imm 256 0)) = false := by
+  decide +kernel
+
+/-- `ReturnWord` of a `u8`: refused. -/
+theorem reject_returnU8 : rvOk (c := .word 8 false) = false := by
+  decide +kernel
+
+/-! ## Dead prologue objects -/
+
+/-- `irU`'s module with the instructions `is` first in the prologue of the function `g`. -/
+def withPro (g : String) (is : List HStmt) : HModule :=
+  { irU.module with funcs := irU.module.funcs.map fun f =>
+      if f.name == g then
+        { f with blocks := f.blocks.map fun blk => if blk.id == 0 then { blk with body := is ++ blk.body } else blk }
+      else f }
+
+/-- `v{z} = obj.alloc i256`. -/
+def objAlloc (z : Nat) : HStmt := ⟨[(z, .objRef (.int 256))], .objAlloc (.int 256)⟩
+
+/-- `impl_trait_u64__from_word`'s U function: `v2 = trunc v0 i64`, `return v2`. -/
+def u64F : HFunc := (irU.module.func? u64Rec.symbol).getD default
+
+/-- A dead object: accepted, the whole plan. -/
+theorem accept_deadObj : deadObjs u64F [objAlloc 7] = some [7] ∧
+    checkFns P (withPro u64Rec.symbol [objAlloc 7]) [u64Rec] = true := by
+  decide +kernel
+
+theorem u64FromWordDead_sim : FuncSim P (withPro u64Rec.symbol [objAlloc 7]) u64Rec :=
+  checkFn_sound accept_deadObj.2 List.mem_cons_self
+
+/-- An object a block reads (`return v2`): refused. -/
+theorem reject_objRead : deadObjs u64F [objAlloc 2] = none ∧
+    checkFns P (withPro u64Rec.symbol [objAlloc 2]) [u64Rec] = false := by
+  decide +kernel
+
+/-- An object that is a U parameter (`v0`), and, alone, one that is a parameter no operand reads: refused. -/
+theorem reject_objParam : checkFns P (withPro u64Rec.symbol [objAlloc 0]) [u64Rec] = false ∧
+    deadObjs { u64F with params := u64F.params ++ [(9, .int 256)] } [objAlloc 9] = none := by
+  decide +kernel
+
+/-- The plan claims the object for a slot root: refused. -/
+theorem reject_proRoot :
+    checkFns P (withPro u64Rec.symbol [objAlloc 7]) [{ u64Rec with prologue := [(0, 7)] }] = false := by
   decide +kernel
 
 end Fe.Link2.Holder

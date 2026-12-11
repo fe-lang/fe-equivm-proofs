@@ -317,7 +317,9 @@ holds in SSA values and C6's loads through views passed by value, `Fe.Link2.slot
 `Fe.Link2.slot1_sound` (one), and the entry of a body with such slots, `Fe.Link2.enter_sound`; C11a's block graphs, an
 edge's base (`Fe.Link2.Inv.weaken`), a function with no `ret` (`Fe.Link2.noRet_sound`) and the halting builtins
 (`Fe.Link2.haltOk_sound`), with their kernel instances `Fe.Link2.Holder.dynamicPayloadSize_sim`,
-`indexOutOfBounds_sim` and `decodeError_sim`.  Run:
+`indexOutOfBounds_sim` and `decodeError_sim`; `ReturnWord`'s stop under quiet caller frames, `Fe.Link2.stopOk_sound`;
+C10's casts and dead prologue objects, by their kernel instances `Fe.Link2.Holder.u64FromWord_sim` and
+`u64FromWordDead_sim`.  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -373,7 +375,8 @@ open Lean
           ``Fe.Link2.slot0_sound, ``Fe.Link2.slot1_sound, ``Fe.Link2.enter_sound,
           ``Fe.Link2.Inv.weaken, ``Fe.Link2.noRet_sound, ``Fe.Link2.haltOk_sound,
           ``Fe.Link2.Holder.dynamicPayloadSize_sim, ``Fe.Link2.Holder.indexOutOfBounds_sim,
-          ``Fe.Link2.Holder.decodeError_sim,
+          ``Fe.Link2.Holder.decodeError_sim, ``Fe.Link2.stopOk_sound, ``Fe.Link2.Holder.u64FromWord_sim,
+          ``Fe.Link2.Holder.u64FromWordDead_sim,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,

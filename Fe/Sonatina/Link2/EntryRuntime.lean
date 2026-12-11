@@ -565,7 +565,7 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
           cases hr''
         · cases ho'
           rw [← hsym] at hc
-          obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s₁ wW #[] _ [] (hargsRel hvs) hrel₁).2 _ rfl
+          obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s₁ wW #[] _ [] (hargsRel hvs) hrel₁).2 _ rfl quiet_nil
           exact ⟨_, ho, e', exec_bind_exit (callFunc_exitsWith hex), hm⟩
   · cases hok
 
