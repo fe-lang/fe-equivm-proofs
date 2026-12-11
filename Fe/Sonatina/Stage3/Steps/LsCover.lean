@@ -45,9 +45,9 @@ At the end of a block (`termOk`) the open windows must be
   `l = 0` (`H.stepTerm`: these read the environment, the code and the accounts; an `evm_return` or `evm_revert` reads its bytes
   with `State.range` and `State.readBytes`, and a range of no bytes is `.empty`, of no cells); or
 - carried by a `jump`, `br` or `br_table` to each block it may go to (`edgeOk`), whose **claims** (`Claims`, the windows open
-  at its entry, after its phis) take them: each window it carries is in a claimed window that knows some of the values it
-  knows, at the same offsets, none of them a phi of the block, and pends all its pending bytes; each claimed window knows such
-  values of a window it carries.  Back edges are checked as any other.  The entry block claims none.
+  at its entry, after its phis) take them: each window it carries is in a claimed window that knows only values it knows, at
+  the same offsets, none of them a phi of the block, and pends all its pending bytes.  Back edges are checked as any other.
+  A claim only adds cells where the runs may differ, so an edge that carries no window, as the function's entry, takes any.
 
 Any other terminator (`ret`, an `evm_return` or `evm_revert` of other lengths, `evm_self_destruct`) needs no window open.
 The claims are found by `claims` (untrusted): only `covWith` of them counts.
@@ -172,8 +172,8 @@ def jumps : HTerm → Bool
 /-- The windows open at the entry of each block, after its phis (untrusted claims, checked by `edgeOk`). -/
 abbrev Claims := List (Nat × List Win)
 
-/-- The windows claimed at the entry of block `b`. -/
-def claimAt (R : Claims) (b : Nat) : List Win := (R.lookup b).getD []
+/-- The windows claimed at the entry of block `b`, from the claims indexed by block id (`NatMap.ofList` of the `Claims`). -/
+def claimAt (M : Steps.NatMap (List Win)) (b : Nat) : List Win := (M.find? b).getD []
 
 /-- The pending bytes `U` are pending in `V` too. -/
 def pendSub (U V : Pend) : Bool := (V.foldl (fun U p => U.sub p.1 p.2) U).isEmpty
@@ -184,31 +184,33 @@ def trackSub (T T' : Track) : Bool := T.all (T'.contains ·)
 /-- The windows `W` without the phis `ph` of the block they go to. -/
 def unPhi (ph : List Nat) (W : List Win) : List Win := W.map fun w => (w.1.filter fun p => !ph.contains p.1, w.2)
 
-/-- The windows `W` open at a terminator that may go to block `d`: `d`'s claims take them.  Each carried window is in a
-    claimed window that knows only values it knows (none a phi of `d`), at the same offsets, and pends its pending bytes; each
-    claimed window knows only such values of some carried window. -/
-def edgeOk (R : Claims) (f : HFunc) (W : List Win) (d : Nat) : Bool :=
-  match f.block? d with
-  | some blk =>
-    let W' := unPhi (blk.phis.map (·.dst)) W
-    let C := claimAt R d
-    C.all (fun c => W'.any fun w => trackSub c.1 w.1) && W'.all fun w => C.any fun c => trackSub c.1 w.1 && pendSub w.2 c.2
-  | none => W.isEmpty
+/-- The windows `W` open at a terminator that may go to block `d` of the blocks `B` (`HFunc.blockMap`): `d`'s claims (`M`) take
+    them.  Each carried window is in a claimed window that knows only values it knows (none a phi of `d`), at the same offsets,
+    and pends its pending bytes. -/
+def edgeOk (M : Steps.NatMap (List Win)) (B : Steps.NatMap HBlock) (W : List Win) (d : Nat) : Bool :=
+  (B.find? d).all fun blk =>
+    (unPhi (blk.phis.map (·.dst)) W).all fun w => (claimAt M d).any fun c => trackSub c.1 w.1 && pendSub w.2 c.2
 
 /-- The windows `W` open at the terminator `t`: an exit that reads no memory discharges them, a `jump`, `br` or `br_table`
-    carries them to each block it may go to, and any other terminator needs none. -/
-def termOk (R : Claims) (f : HFunc) (W : List Win) (t : HTerm) : Bool :=
-  quietExit t || if jumps t then t.succs.all (edgeOk R f W) else W.isEmpty
+    carries them to each block it may go to (`edgeOk`), and any other terminator needs none. -/
+def termOk (M : Steps.NatMap (List Win)) (B : Steps.NatMap HBlock) (W : List Win) (t : HTerm) : Bool :=
+  quietExit t || if jumps t then t.succs.all (edgeOk M B W) else W.isEmpty
+
+/-- The blocks of `f'` against `f`'s, given the claims `R`: as many; pairwise the same id, phis and terminator; each body
+    `f`'s with statements removed (`go`, from the block's claims), and the windows open at its end taken by its terminator
+    (`termOk`).  The claims and the blocks are indexed once (`NatMap`). -/
+def blocksOk (structs : List (String × List Ty)) (f f' : HFunc) (R : Claims) : Bool :=
+  let M := Steps.NatMap.ofList R
+  let B := f.blockMap
+  f'.blocks.length == f.blocks.length && (f'.blocks.zip f.blocks).all fun p =>
+    p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term) &&
+      match go structs f (claimAt M p.2.id) p.2.body p.1.body with
+      | some W => termOk M B W p.2.term
+      | none => false
 
 /-- `f'` is `f` with overwritten `memzero`s and `mstore`s, and `memzero`s of no bytes, removed, given the claims `R`. -/
 def covWith (structs : List (String × List Ty)) (f f' : HFunc) (R : Claims) : Bool :=
-  hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
-    f'.blocks.length == f.blocks.length && f.blocks.head?.all (fun e => (claimAt R e.id).isEmpty) &&
-    (f'.blocks.zip f.blocks).all fun p =>
-      p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term) &&
-        match go structs f (claimAt R p.2.id) p.2.body p.1.body with
-        | some W => termOk R f W p.2.term
-        | none => false
+  hPre f && f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) && blocksOk structs f f' R
 
 /-! ## The claims (untrusted) -/
 
@@ -219,29 +221,29 @@ def joinWin (C : List Win) (w : Win) : List Win :=
   | some i => C.modify i fun c => (c.1.filter (w.1.contains ·), if pendSub w.2 c.2 then c.2 else c.2 ++ w.2)
   | none => C ++ [w]
 
-/-- The claims with the windows `W` carried to block `d`. -/
-def carry (f : HFunc) (R : Claims) (W : List Win) (d : Nat) : Claims :=
-  match f.block? d with
+/-- The claims with the windows `W` carried to block `d` of the blocks `B`. -/
+def carry (B : Steps.NatMap HBlock) (R : Claims) (W : List Win) (d : Nat) : Claims :=
+  match B.find? d with
   | some blk =>
-    let C := (unPhi (blk.phis.map (·.dst)) W).foldl joinWin (claimAt R d)
+    let C := (unPhi (blk.phis.map (·.dst)) W).foldl joinWin ((R.lookup d).getD [])
     if R.any (·.1 == d) then R.map fun e => if e.1 == d then (d, C) else e else R ++ [(d, C)]
   | none => R
 
 /-- One pass over the blocks: each carries the windows open at its end to the blocks it may go to. -/
-def claimsStep (structs : List (String × List Ty)) (f f' : HFunc) (R : Claims) : Claims :=
+def claimsStep (structs : List (String × List Ty)) (f f' : HFunc) (B : Steps.NatMap HBlock) (R : Claims) : Claims :=
   (f'.blocks.zip f.blocks).foldl (fun R' p =>
-    match go structs f (claimAt R' p.2.id) p.2.body p.1.body with
-    | some (w :: W) => if quietExit p.2.term then R' else p.2.term.succs.foldl (fun R'' d => carry f R'' (w :: W) d) R'
+    match go structs f ((R'.lookup p.2.id).getD []) p.2.body p.1.body with
+    | some (w :: W) => if quietExit p.2.term then R' else p.2.term.succs.foldl (fun R'' d => carry B R'' (w :: W) d) R'
     | _ => R') R
 
 /-- Passes until the claims settle, at most `n`. -/
-def claimsIter (structs : List (String × List Ty)) (f f' : HFunc) : Nat → Claims → Claims
+def claimsIter (structs : List (String × List Ty)) (f f' : HFunc) (B : Steps.NatMap HBlock) : Nat → Claims → Claims
   | 0, R => R
-  | n + 1, R => let R' := claimsStep structs f f' R; if R' == R then R else claimsIter structs f f' n R'
+  | n + 1, R => let R' := claimsStep structs f f' B R; if R' == R then R else claimsIter structs f f' B n R'
 
 /-- The claims, found by passes from none (untrusted: only `covWith` of them counts). -/
 def claims (structs : List (String × List Ty)) (f f' : HFunc) : Claims :=
-  claimsIter structs f f' (f.blocks.length + 1) []
+  claimsIter structs f f' f.blockMap (f.blocks.length + 1) []
 
 /-- `f'` is `f` with overwritten `memzero`s and `mstore`s, and `memzero`s of no bytes, removed. -/
 def covOk (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
@@ -249,19 +251,19 @@ def covOk (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
 
 /-- Why `covOk` refuses (a diagnostic). -/
 def whyCov (structs : List (String × List Ty)) (f f' : HFunc) : Option String :=
-  let R := claims structs f f'
+  let M := Steps.NatMap.ofList (claims structs f f')
+  let B := f.blockMap
   if !hPre f then some "the input is not in strict SSA form"
   else if !(f'.name == f.name && decide (f'.params = f.params) && decide (f'.rets = f.rets) &&
       f'.blocks.length == f.blocks.length) then some "the signatures or the block counts differ"
-  else if !f.blocks.head?.all (fun e => (claimAt R e.id).isEmpty) then some "a window is open at the entry block"
   else (f'.blocks.zip f.blocks).findSome? fun p =>
     if !(p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.term = p.2.term)) then
       some s!"block {p.2.id}: the ids, phis or terminators differ"
-    else match go structs f (claimAt R p.2.id) p.2.body p.1.body with
+    else match go structs f (claimAt M p.2.id) p.2.body p.1.body with
       | none => some s!"block {p.2.id}: a removed statement is not a memzero of no bytes, or a memzero or mstore the \
           statements after it rewrite before a read"
       | some W =>
-        if termOk R f W p.2.term then none
+        if termOk M B W p.2.term then none
         else some s!"block {p.2.id}: a window is open at a terminator that may read it, or the claims of a block it goes to \
           do not take it"
 
@@ -275,39 +277,55 @@ def winOver (structs : List (String × List Ty)) (f : HFunc) : Win → List HStm
       if (pendAfter w.1 w.2 s).isEmpty then some none else winOver structs f (trackStep w.1 s, pendAfter w.1 w.2 s) ss
     else none
 
-/-- The window `w`, open at the terminator `t`, closes on every path within `k` more blocks, or meets an exit that reads no
-    memory. -/
-def reaches (structs : List (String × List Ty)) (f : HFunc) : Nat → Win → HTerm → Bool
+/-- The window `w`, open at the terminator `t`, closes on every path within `k` more blocks of the blocks `B`, or meets an exit
+    that reads no memory. -/
+def reaches (structs : List (String × List Ty)) (f : HFunc) (B : Steps.NatMap HBlock) : Nat → Win → HTerm → Bool
   | 0, _, t => quietExit t
-  | k + 1, w, t => quietExit t || jumps t && t.succs.all fun d => match f.block? d with
+  | k + 1, w, t => quietExit t || jumps t && t.succs.all fun d => match B.find? d with
     | some blk => match winOver structs f (w.1.filter fun p => !(blk.phis.map (·.dst)).contains p.1, w.2) blk.body with
       | some none => true
-      | some (some w') => reaches structs f k w' blk.term
+      | some (some w') => reaches structs f B k w' blk.term
       | none => false
     | none => false
 
 /-- The input may lack the statement `s` of a block that ends in `t`, followed by `ss`: a `dropOf` statement of no bytes, or
-    whose window closes or reaches an exit that reads no memory within 8 blocks. -/
-def droppable (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) (ss : List HStmt) (t : HTerm) : Bool :=
+    whose window closes or reaches an exit that reads no memory within 8 blocks of the blocks `B`. -/
+def droppable (structs : List (String × List Ty)) (f : HFunc) (B : Steps.NatMap HBlock) (s : HStmt) (ss : List HStmt)
+    (t : HTerm) : Bool :=
   match dropOf f.decls s with
   | some (a, n) => n == 0 || match winOver structs f ([(a, 0)], [(0, n)]) ss with
     | some none => true
-    | some (some w) => reaches structs f 8 w t
+    | some (some w) => reaches structs f B 8 w t
     | none => false
   | none => false
 
-/-- The statements of `f`'s block, which ends in `t`, without the droppable statements that the output's block lacks. -/
-def mergeCov (structs : List (String × List Ty)) (f : HFunc) (t : HTerm) : List HStmt → List HStmt → List HStmt
+/-- The statements of `f`'s block, which ends in `t`, without the statements the output's block lacks that `p` may drop. -/
+def mergeCov (p : HTerm → HStmt → List HStmt → Bool) (t : HTerm) : List HStmt → List HStmt → List HStmt
   | [], _ => []
-  | s :: ss, [] => if droppable structs f s ss t then mergeCov structs f t ss [] else s :: mergeCov structs f t ss []
+  | s :: ss, [] => if p t s ss then mergeCov p t ss [] else s :: mergeCov p t ss []
   | s :: ss, u :: us =>
-    if s = u then s :: mergeCov structs f t ss us
-    else if droppable structs f s ss t then mergeCov structs f t ss (u :: us)
-    else s :: mergeCov structs f t ss (u :: us)
+    if s = u then s :: mergeCov p t ss us
+    else if p t s ss then mergeCov p t ss (u :: us)
+    else s :: mergeCov p t ss (u :: us)
 
-/-- `f` without the droppable statements that `f'` lacks. -/
-def dropCov (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
+/-- `f` without the statements `f'` lacks that `p` may drop. -/
+def dropWith (f f' : HFunc) (p : HTerm → HStmt → List HStmt → Bool) : HFunc :=
   { f with blocks := f.blocks.map fun b =>
-    { b with body := mergeCov structs f b.term b.body ((f'.blocks.find? (·.id == b.id)).map (·.body) |>.getD []) } }
+    { b with body := mergeCov p b.term b.body ((f'.blocks.find? (·.id == b.id)).map (·.body) |>.getD []) } }
+
+/-- `f` without the statements `f'` lacks: every `dropOf` statement if there is none or `blocksOk` takes them all, with the
+    claims `claims` finds (the hop's check, `covOk`, also checks strict SSA form), else the droppable ones. -/
+def dropCov (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
+  let g := dropWith f f' fun _ s _ => (dropOf f.decls s).isSome
+  if decide (g = f) || blocksOk structs f g (claims structs f g) then g
+  else
+    let B := f.blockMap
+    dropWith f f' fun t s ss => droppable structs f B s ss t
+
+/-- `dropCov` keeps `f`'s name (`LoadStore.stage2_name`). -/
+theorem dropCov_name (structs : List (String × List Ty)) (f f' : HFunc) : (dropCov structs f f').name = f.name := by
+  unfold dropCov
+  dsimp only
+  split <;> rfl
 
 end Fe.Sonatina.Stage3.Place.LsCover

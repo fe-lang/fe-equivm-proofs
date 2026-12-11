@@ -8,12 +8,20 @@ import Fe.Sonatina.Stage3.Steps.LsFacts
 output's run comes from `FuncSim.refl`, and the input runs each of its blocks (`execBlocks_cov`): the same statements, but for
 the removed ones.  The input's run keeps `LsFacts.PointFacts` (`facts_step`, `facts_call`, `body_facts`,
 `oneBlock_facts`): an `evm_mcopy` of a window reads another root's block than its destination's (`mcopy_blocks`, from
-`LsAvail.norm_sound` and `LsAvail.RootInv`), where the two runs agree.  The input runs a removed one
-to `ub`, or to a state that differs from the output's only in the bytes it wrote (`drop_run`; `Agree`, `PendP`).  The statements
-of the window after it (`step`) run in both, the same instruction from the same environment: a binary operation, a cast, an
-`mstore` and a `memzero` depend on the state only through the address words and the blocks' sizes (`winStep`), and write the
-same cells in both; a write at a known offset (`TrackInv`) takes its bytes out of the pending ones.  When none is pending, the
-states are equal (`Agree.eq`).
+`LsAvail.norm_sound` and `LsAvail.RootInv`), where the two runs agree.
+
+The invariant (`WinsInv W env σs σo`): the input's state `σs` and the output's `σo` are equal but in the cells some open window
+of `W` may pend (`WinP`: at a block and an offset that its known values point at, `TrackInv`, the bytes it pends, `PendP`;
+`Agree`).  The input runs a removed statement to `ub`, or to a state that differs from the output's only in the bytes it wrote,
+which the window it opens pends (`drop_run`, `wins_drop`).  A statement the output keeps while windows are open runs in both, the
+same instruction from the same environment (`wins_next`): a binary operation, a comparison, a cast, a `gep`, an `agg.make`, an
+`mstore` and a `memzero` depend on the state only through the address words and the blocks' sizes (`winStep`, `winStep_congr`),
+and write the same cells in both; an allocation adds the same block to both; a write at a known offset takes its bytes out of the
+pending ones (`wins_after`).  With no window open, the states are equal (`winsInv_nil`, `Agree.eq`).  At the block's end an exit
+that reads no memory, a `jump`, a `br` or a `br_table` reads the state only through the address words and the accounts
+(`stepTerm_agree`); any other terminator runs with no window open.  Entering a block, the windows its claims name are open
+(`EdgeInv`): the edge's carried windows lie inside them (`wins_edge`, from `edgeOk`).  A claimed window only adds cells where the
+runs may differ, so the claims of the entry block, and of a block entered by an edge that carries no window, hold at once.
 -/
 
 namespace Fe.Sonatina.Stage3.Place.LsCover
@@ -40,12 +48,6 @@ theorem inPend_sub {U : Pend} {lo hi j : Nat} : InPend (U.sub lo hi) j ↔ InPen
     by_cases hj : j < lo
     · exact ⟨(p.1, min p.2 lo), ⟨p, hp, .inl rfl, by simp only; omega⟩, h1, by simp only; omega⟩
     · exact ⟨(max p.1 hi, p.2), ⟨p, hp, .inr rfl, by simp only; omega⟩, by simp only; omega, h2⟩
-
-theorem inPend_after {T : Track} {U : Pend} {s : HStmt} {j : Nat} (h : InPend (pendAfter T U s) j) : InPend U j := by
-  unfold pendAfter at h
-  split at h
-  · exact (inPend_sub.mp h).1
-  · exact h
 
 theorem lookup_mem : ∀ {T : Track} {x d : Nat}, T.lookup x = some d → (x, d) ∈ T
   | [], _, _, h => by cases h
@@ -246,17 +248,22 @@ def TrackInv (b o : Nat) (T : Track) (env : HEnv) : Prop :=
 /-- The cells the window `w` may pend: at a block `b`, from an offset `o` below `2 ^ 256`, that its known values point at. -/
 def WinP (env : HEnv) (w : Win) (x i : Nat) : Prop := ∃ b o, o < 2 ^ 256 ∧ TrackInv b o w.1 env ∧ PendP b o w.2 x i
 
-/-- The windows `W` open in the output's run at the environment `env`: each has a block and an offset its known values point
-    at, and the input's state `σs` differs from the output's `σo` only in cells a window may pend. -/
+/-- The windows `W` open in the output's run at the environment `env`: the input's state `σs` differs from the output's `σo` only
+    in cells a window may pend. -/
 def WinsInv (W : List Win) (env : HEnv) (σs σo : H.State) : Prop :=
-  (∀ w ∈ W, ∃ b o, o < 2 ^ 256 ∧ TrackInv b o w.1 env) ∧ Agree (fun x i => ∃ w ∈ W, WinP env w x i) σs σo
+  Agree (fun x i => ∃ w ∈ W, WinP env w x i) σs σo
 
+/-- A state agrees with itself under any windows. -/
+theorem winsInv_same (W : List Win) (env : HEnv) (σ : H.State) : WinsInv W env σ σ :=
+  (Agree.refl σ).mono fun _ _ h => h.elim
+
+/-- With no window open, the invariant is the equality of the states. -/
 theorem winsInv_nil {env : HEnv} {σs σo : H.State} : WinsInv [] env σs σo ↔ σs = σo := by
   constructor
   · intro h
-    exact (h.2.mono fun _ _ ⟨_, hw, _⟩ => by cases hw).eq
+    exact (h.mono fun _ _ ⟨_, hw, _⟩ => by cases hw).eq
   · rintro rfl
-    exact ⟨fun _ hw => by cases hw, (Agree.refl σs).mono fun _ _ h => h.elim⟩
+    exact winsInv_same [] env σs
 
 theorem offOf_eval {b o : Nat} {T : Track} {env : HEnv} (hT : TrackInv b o T env) {p : Operand} {d : Nat}
     (h : offOf T p = some d) : H.evalOp env p = some (.ptr b ((o + d) % 2 ^ 256)) := by
@@ -264,22 +271,16 @@ theorem offOf_eval {b o : Nat} {T : Track} {env : HEnv} (hT : TrackInv b o T env
   | var y => exact hT (y, d) (lookup_mem h)
   | imm _ _ => cases h
 
-/-- A cell a window may pend is in the block of each value it knows. -/
-theorem winP_block {env : HEnv} {w : Win} {x i : Nat} (h : WinP env w x i) {p : Operand} {d bd od : Nat}
-    (hd : offOf w.1 p = some d) (hp : H.evalOp env p = some (.ptr bd od)) : x = bd := by
-  obtain ⟨b, o, -, hT, hx, -⟩ := h
-  rw [offOf_eval hT hd, Option.some.injEq, H.Val.ptr.injEq] at hp
-  rw [hx, hp.1]
-
 /-- Byte `j` pending in `U` is pending in `V` when `pendSub U V`. -/
 theorem inPend_fold : ∀ (V U : Pend) (j : Nat),
     InPend (V.foldl (fun U p => U.sub p.1 p.2) U) j ↔ InPend U j ∧ ¬ InPend V j
   | [], U, j => by simp [InPend]
   | p :: V, U, j => by
     rw [List.foldl_cons, inPend_fold V, inPend_sub]
-    simp only [InPend, List.mem_cons, exists_eq_or_imp]
-    tauto
+    simp only [InPend, List.mem_cons, exists_eq_or_imp, not_or]
+    exact ⟨fun ⟨⟨a, b⟩, c⟩ => ⟨a, b, c⟩, fun ⟨a, b, c⟩ => ⟨⟨a, b⟩, c⟩⟩
 
+/-- `pendSub U V`: every cell pending in `U` is pending in `V`. -/
 theorem pendSub_spec {U V : Pend} (h : pendSub U V = true) {j : Nat} (hj : InPend U j) : InPend V j := by
   unfold pendSub at h
   rw [List.isEmpty_iff] at h
@@ -473,12 +474,13 @@ theorem stepInst_win {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × L
     cases H.evalOp env base <;> cases idxs.mapM (H.evalOp env) <;> dsimp only
     all_goals try rfl
     rename_i b is
-    cases b.isScalar && is.all H.Val.isScalar
-    · rfl
-    dsimp only [ite_true]
-    cases H.gepOffset c.structs st.word baseTy is <;> cases baseTy <;> dsimp only
-    all_goals try rfl
-    cases b <;> rfl
+    by_cases hs : (b.isScalar && is.all H.Val.isScalar) = true
+    · rw [if_pos hs, if_pos hs]
+      cases H.gepOffset c.structs st.word baseTy is <;> cases baseTy <;> dsimp only
+      all_goals try rfl
+      cases b <;> rfl
+    · rw [if_neg hs, if_neg hs]
+      rfl
   case aggMake ty args =>
     simp only [H.stepInst, winStep]
     cases args.mapM (H.evalAggArg c env) <;> dsimp only
@@ -810,40 +812,33 @@ theorem track_succ {c : H.Ctx} {b o : Nat} {T : Track} {env env₂ : HEnv} {s : 
 /-- The windows after a statement that writes `n` cells at `r` in both runs (none for `.empty`), whose writes at known offsets
     are the ones `written` credits, and whose known values `trackStep` gives. -/
 theorem wins_after {W : List Win} {s : HStmt} {env env₂ : HEnv} {σs' σo' : H.State} {r : H.Range} {n : Nat}
-    (hTs : ∀ w ∈ W, ∃ b o, o < 2 ^ 256 ∧ TrackInv b o w.1 env)
     (hA : Agree (fun x i => (∃ w ∈ W, WinP env w x i) ∧ ¬ WrAt r n x i) σs' σo')
     (hwr : ∀ w ∈ W, ∀ b o d m, TrackInv b o w.1 env → written w.1 s = some (d, m) →
       n = m ∧ (r = .at b ((o + d) % 2 ^ 256) ∨ (r = .empty ∧ m = 0)))
     (htr : ∀ w ∈ W, ∀ b o, TrackInv b o w.1 env → TrackInv b o (trackStep w.1 s) env₂) :
     WinsInv (winAfter W s) env₂ σs' σo' := by
-  refine ⟨fun w' hw' => ?_, hA.mono fun x i hp => ?_⟩
-  · obtain ⟨w, hw, hw'⟩ := List.mem_filterMap.mp hw'
-    split at hw'
-    · cases hw'
-    · cases hw'
-      obtain ⟨b, o, ho, hT⟩ := hTs w hw
-      exact ⟨b, o, ho, htr w hw b o hT⟩
-  · obtain ⟨⟨w, hw, b, o, ho, hT, hx, hoi, hi, hj⟩, hnw⟩ := hp
-    have hj' : InPend (pendAfter w.1 w.2 s) (i - o) := by
-      unfold pendAfter
-      split
-      · rename_i d m hwm
-        refine inPend_sub.mpr ⟨hj, fun ⟨h1, h2⟩ => hnw ?_⟩
-        obtain ⟨hn, hr⟩ := hwr w hw b o d m hT hwm
-        have hmod : (o + d) % 2 ^ 256 = o + d := Nat.mod_eq_of_lt (by omega)
-        rcases hr with rfl | ⟨rfl, rfl⟩
-        · simp only [WrAt, hmod, hn]
-          omega
-        · omega
-      · exact hj
-    refine ⟨(trackStep w.1 s, pendAfter w.1 w.2 s), List.mem_filterMap.mpr ⟨w, hw, ?_⟩, b, o, ho, htr w hw b o hT, hx,
-      hoi, hi, hj'⟩
-    rw [if_neg]
-    intro hE
-    rw [List.isEmpty_iff] at hE
-    rw [hE] at hj'
-    obtain ⟨p, hp, -⟩ := hj'
-    cases hp
+  refine hA.mono fun x i hp => ?_
+  obtain ⟨⟨w, hw, b, o, ho, hT, hx, hoi, hi, hj⟩, hnw⟩ := hp
+  have hj' : InPend (pendAfter w.1 w.2 s) (i - o) := by
+    unfold pendAfter
+    split
+    · rename_i d m hwm
+      refine inPend_sub.mpr ⟨hj, fun ⟨h1, h2⟩ => hnw ?_⟩
+      obtain ⟨hn, hr⟩ := hwr w hw b o d m hT hwm
+      have hmod : (o + d) % 2 ^ 256 = o + d := Nat.mod_eq_of_lt (by omega)
+      rcases hr with rfl | ⟨rfl, rfl⟩
+      · simp only [WrAt, hmod, hn]
+        omega
+      · omega
+    · exact hj
+  refine ⟨(trackStep w.1 s, pendAfter w.1 w.2 s), List.mem_filterMap.mpr ⟨w, hw, ?_⟩, b, o, ho, htr w hw b o hT, hx,
+    hoi, hi, hj'⟩
+  rw [if_neg]
+  intro hE
+  rw [List.isEmpty_iff] at hE
+  rw [hE] at hj'
+  obtain ⟨p, hp, -⟩ := hj'
+  cases hp
 
 /-- A statement of the windows, run by the output, is run by the input: the same `ub` or `exhausted`, or the same values, the
     windows' invariant holding after it.  Given that an `evm_mcopy`'s destination and source point into two blocks. -/
@@ -855,7 +850,7 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
     (∃ x, R = .halt x ∧ HStep c I env σs s (.halt x)) ∨
     ∃ vs σo' σs', R = .ok vs σo' ∧ HStep c I env σs s (.ok vs σs') ∧
       ∀ env₂, H.bindVals c.structs env s.dsts vs = some env₂ → WinsInv (winAfter W s) env₂ σs' σo' := by
-  obtain ⟨hTs, hA⟩ := hW
+  have hA := hW
   -- an `evm_mcopy` reads a block of the source, another than the destination's, which every window knows: the same cells
   have hcp : ∀ args vs x y l rs, s.inst = .base (.evm .mcopy args) → args.mapM (H.evalOp env) = some vs → vs = [x, y, l] →
       σo.range y (σo.word l) = some rs → σs.cells rs (σo.word l) = σo.cells rs (σo.word l) := by
@@ -891,7 +886,7 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
       simp only [WRes.run, H.IRes.ok.injEq] at hok
       obtain ⟨rfl, rfl⟩ := hok
       refine .inr ⟨vs₁, _, σs.write r cs, rfl, .ok (by rw [stepInst_win hwin, hcong, hWs]; rfl), fun env₂ hbind => ?_⟩
-      exact wins_after hTs (hA.write_both r cs) (fun w _ b o d m hT hwm => written_at hT hwm hWs)
+      exact wins_after (hA.write_both r cs) (fun w _ b o d m hT hwm => written_at hT hwm hWs)
         (fun w _ b o hT => track_succ hT hWs hbind)
     | ub => rw [hWs] at hok; simp [WRes.run] at hok
     | stuck m => rw [hWs] at hok; simp [WRes.run] at hok
@@ -908,7 +903,7 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
     rw [hA.size] at h'
     refine .inr ⟨_, _, _, rfl, h', fun env₂ hbind => ?_⟩
     have hr : ∀ T : Track, resOff T s.inst = none := fun T => by rw [hs]; rfl
-    exact wins_after (r := .empty) (n := 0) hTs ((hA.alloc _ _ _ _).mono hnoWr)
+    exact wins_after (r := .empty) (n := 0) ((hA.alloc _ _ _ _).mono hnoWr)
       (fun w _ b o d m _ hwm => by simp [written, hs] at hwm) (fun w _ b o hT => track_none hT (hr _) hbind)
   | objAlloc hs => rw [hs] at hwin; simp [winInst] at hwin
   | malloc hs hv hsc hbud ha hf =>
@@ -918,7 +913,7 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
     rw [hA.size, hw, hA.heap] at h'
     refine .inr ⟨_, _, _, rfl, h', fun env₂ hbind => ?_⟩
     have hr : ∀ T : Track, resOff T s.inst = none := fun T => by rw [hs]; rfl
-    exact wins_after (r := .empty) (n := 0) hTs (((hA.alloc _ _ _ _).heapSet _).mono hnoWr)
+    exact wins_after (r := .empty) (n := 0) (((hA.alloc _ _ _ _).heapSet _).mono hnoWr)
       (fun w _ b o d m _ hwm => by simp [written, hs] at hwm) (fun w _ b o hT => track_none hT (hr _) hbind)
   | exhausted hs hv hsc hbud =>
     exact .inl ⟨.exhausted, rfl, .exhausted hs hv hsc (by rw [hA.heap, hA.word]; exact hbud)⟩
@@ -1012,23 +1007,19 @@ theorem wins_drop {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : 
   · exact .inr ⟨σs, hst, by simpa [openWin] using hW⟩
   · refine .inr ⟨_, hst, ?_⟩
     simp only [openWin, hn, ite_false]
-    obtain ⟨hTs, hA⟩ := hW
     have hT : TrackInv b o [(a, 0)] env := by
       intro p hp
       simp only [List.mem_singleton] at hp
       subst hp
       simp only [Nat.add_zero, Nat.mod_eq_of_lt (show o < 2 ^ 256 by omega)]
       exact ha
-    refine ⟨fun w hw => ?_, (hA.write_left b o cs).mono fun x i hp => ?_⟩
-    · rcases List.mem_cons.mp hw with rfl | hw
-      · exact ⟨b, o, by omega, hT⟩
-      · exact hTs w hw
-    · rcases hp with ⟨w, hw, hp⟩ | ⟨rfl, h1, h2⟩
-      · exact ⟨w, List.mem_cons_of_mem _ hw, hp⟩
-      · refine ⟨_, List.mem_cons_self .., b, o, by omega, hT, rfl, h1, by omega,
-          ⟨(0, n), List.mem_singleton_self _, Nat.zero_le _, ?_⟩⟩
-        rw [hcs] at h2
-        omega
+    refine (hW.write_left b o cs).mono fun x i hp => ?_
+    rcases hp with ⟨w, hw, hp⟩ | ⟨hx, h1, h2⟩
+    · exact ⟨w, List.mem_cons_of_mem _ hw, hp⟩
+    · refine ⟨_, List.mem_cons_self .., b, o, by omega, hT, hx, h1, by omega,
+        ⟨(0, n), List.mem_singleton_self _, Nat.zero_le _, ?_⟩⟩
+      rw [hcs] at h2
+      omega
 
 /-! ## What the input's run keeps -/
 
@@ -1268,14 +1259,22 @@ theorem stepTerm_agree {P : Nat → Nat → Prop} {σs σo : H.State} (hA : Agre
       cases l with
       | imm bits v =>
         cases v with
-        | zero => simp [H.stepTerm, hw, hwo, State.range, State.readBytes, State.cells]
+        | zero =>
+          simp only [H.stepTerm]
+          cases H.evalOp env a with
+          | none => rfl
+          | some x => simp [H.evalOp, H.Val.word, State.word, State.range, State.readBytes, State.cells, hwo]
         | succ v => simp [quietExit, jumps] at ht
       | var _ => simp [quietExit, jumps] at ht
     | evmRevert a l =>
       cases l with
       | imm bits v =>
         cases v with
-        | zero => simp [H.stepTerm, hw, State.range, State.readBytes, State.cells]
+        | zero =>
+          simp only [H.stepTerm]
+          cases H.evalOp env a with
+          | none => rfl
+          | some x => simp [H.evalOp, H.Val.word, State.word, State.range, State.readBytes, State.cells]
         | succ v => simp [quietExit, jumps] at ht
       | var _ => simp [quietExit, jumps] at ht
     | ret _ => simp [quietExit, jumps] at ht
@@ -1300,6 +1299,7 @@ theorem jumps_of_succ {t : HTerm} {d : Nat} (h : d ∈ t.succs) : jumps t = true
     all_goals simp [HTerm.succs, Term.succs] at h
   all_goals simp [HTerm.succs] at h
 
+/-- A terminator that jumps is no quiet exit. -/
 theorem quiet_of_jumps {t : HTerm} (h : jumps t = true) : quietExit t = false := by
   cases t
   case base t =>
@@ -1324,59 +1324,45 @@ theorem ret_quiet {I : ExecutionEnv} {env : HEnv} {σ : H.State} {t : HTerm} {vs
     repeat' split at h
     all_goals cases h
 
-/-- The windows `W` open at the end of a block, after which the terminator goes to block `d`: entering `d`, its claims are open. -/
-def EdgeInv (c : H.Ctx) (I : ExecutionEnv) (f : HFunc) (R : Claims) (env : HEnv) (prev : Option Nat) (id : Nat)
-    (σs σo : H.State) : Prop :=
-  ∀ blk env₁, f.block? id = some blk → (HLang c I).enter env prev blk = some env₁ → WinsInv (claimAt R id) env₁ σs σo
+/-- Entering block `id` from `prev` at the environment `env`, the windows its claims `M` name are open. -/
+def EdgeInv (c : H.Ctx) (I : ExecutionEnv) (f : HFunc) (M : Steps.NatMap (List Win)) (env : HEnv) (prev : Option Nat)
+    (id : Nat) (σs σo : H.State) : Prop :=
+  ∀ blk env₁, f.block? id = some blk → (HLang c I).enter env prev blk = some env₁ → WinsInv (claimAt M id) env₁ σs σo
 
-theorem wins_edge {c : H.Ctx} {I : ExecutionEnv} {R : Claims} {f : HFunc} {W : List Win} {d p : Nat} {env : HEnv}
-    {σs σo : H.State} (h : edgeOk R f W d = true) (hW : WinsInv W env σs σo) : EdgeInv c I f R env (some p) d σs σo := by
+/-- The windows `W` open at the end of a block whose terminator goes to block `d`, which `edgeOk` takes: entering `d`, its
+    claims are open. -/
+theorem wins_edge {c : H.Ctx} {I : ExecutionEnv} {M : Steps.NatMap (List Win)} {f : HFunc} {W : List Win} {d p : Nat}
+    {env : HEnv} {σs σo : H.State} (h : edgeOk M f.blockMap W d = true) (hW : WinsInv W env σs σo) :
+    EdgeInv c I f M env (some p) d σs σo := by
   intro blk env₁ hb he
   rw [← enter_eq] at he
   simp only [H.enter, Option.bind_eq_bind, Option.bind_eq_some_iff] at he
   obtain ⟨vals, -, hbv⟩ := he
   have hkeep : ∀ x, x ∉ blk.phis.map (·.dst) → env₁[x]? = env[x]? := fun x hx =>
     (bindVals_get hbv).1 x (by simpa [List.map_map] using hx)
-  simp only [edgeOk, hb, Bool.and_eq_true, List.all_eq_true, List.any_eq_true] at h
-  obtain ⟨hC, hWc⟩ := h
-  obtain ⟨hTs, hA⟩ := hW
-  -- a window carried without the phis: its values keep their pointers
-  have hun : ∀ w ∈ unPhi (blk.phis.map (·.dst)) W, ∃ w₀ ∈ W, w = (w₀.1.filter fun p => !(blk.phis.map (·.dst)).contains p.1, w₀.2) :=
-    fun w hw => by
-      obtain ⟨w₀, hw₀, rfl⟩ := List.mem_map.mp hw
-      exact ⟨w₀, hw₀, rfl⟩
-  have htr : ∀ (T : Track) (w₀ : Win) b o, TrackInv b o w₀.1 env →
-      trackSub T (w₀.1.filter fun p => !(blk.phis.map (·.dst)).contains p.1) = true → TrackInv b o T env₁ := by
-    intro T w₀ b o hT hs q hq
-    obtain ⟨hq1, hq2⟩ : q ∈ w₀.1 ∧ q.1 ∉ blk.phis.map (·.dst) := by simpa using (List.all_eq_true.mp hs) q hq
-    rw [hkeep q.1 hq2]
-    exact hT q hq1
-  refine ⟨fun c' hc' => ?_, hA.mono fun x i ⟨w₀, hw₀, b, o, ho, hT, hp⟩ => ?_⟩
-  · obtain ⟨w, hw, hs⟩ := hC c' hc'
-    obtain ⟨w₀, hw₀, rfl⟩ := hun w hw
-    obtain ⟨b, o, ho, hT⟩ := hTs w₀ hw₀
-    exact ⟨b, o, ho, htr c'.1 w₀ b o hT hs⟩
-  · obtain ⟨c', hc', hs, hps⟩ := hWc _ (List.mem_map.mpr ⟨w₀, hw₀, rfl⟩)
-    obtain ⟨hx, hoi, hi, hj⟩ := hp
-    exact ⟨c', hc', b, o, ho, htr c'.1 w₀ b o hT hs, hx, hoi, hi, pendSub_spec hps hj⟩
+  simp only [edgeOk, HFunc.blockMap_find?, hb, Option.all_some, List.all_eq_true, List.any_eq_true, Bool.and_eq_true] at h
+  refine hW.mono fun x i ⟨w₀, hw₀, b, o, ho, hT, hx, hoi, hi, hj⟩ => ?_
+  obtain ⟨c', hc', hs, hps⟩ := h _ (List.mem_map.mpr ⟨w₀, hw₀, rfl⟩)
+  refine ⟨c', hc', b, o, ho, fun q hq => ?_, hx, hoi, hi, pendSub_spec hps hj⟩
+  obtain ⟨hq1, hq2⟩ : q ∈ w₀.1 ∧ q.1 ∉ blk.phis.map (·.dst) := by simpa using (List.all_eq_true.mp hs) q hq
+  rw [hkeep q.1 hq2]
+  exact hT q hq1
 
 /-! ## The function -/
 
-/-- What `covWith` checks, with the claims `R`. -/
-structure Spec (structs : List (String × List Ty)) (f f' : HFunc) (R : Claims) : Prop where
+/-- What `covWith` checks, with the claims indexed by block id `M`. -/
+structure Spec (structs : List (String × List Ty)) (f f' : HFunc) (M : Steps.NatMap (List Win)) : Prop where
   pre : hPre f = true
   params : f'.params = f.params
-  entry : ∀ e, f.blocks.head? = some e → claimAt R e.id = []
   blocks : List.Forall₂ (fun ob bb : HBlock => ob.id = bb.id ∧ ob.phis = bb.phis ∧ ob.term = bb.term ∧
-    ∃ W, go structs f (claimAt R bb.id) bb.body ob.body = some W ∧ termOk R f W bb.term = true) f'.blocks f.blocks
+    ∃ W, go structs f (claimAt M bb.id) bb.body ob.body = some W ∧ termOk M f.blockMap W bb.term = true) f'.blocks f.blocks
 
+/-- What `covWith` checks of the claims `R`, as a `Spec` over their map. -/
 theorem covWith_spec {structs : List (String × List Ty)} {f f' : HFunc} {R : Claims} (h : covWith structs f f' R = true) :
-    Spec structs f f' R := by
-  simp only [covWith, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨hP, -⟩, hpar⟩, -⟩, hlen⟩, hent⟩, hall⟩ := h
-  refine ⟨hP, hpar, fun e he => ?_, List.forall₂_iff_zip.mpr ⟨hlen, fun hm => ?_⟩⟩
-  · rw [he] at hent
-    simpa [List.isEmpty_iff] using hent
+    Spec structs f f' (Steps.NatMap.ofList R) := by
+  simp only [covWith, blocksOk, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨hP, -⟩, hpar⟩, -⟩, hlen, hall⟩ := h
+  refine ⟨hP, hpar, List.forall₂_iff_zip.mpr ⟨hlen, fun hm => ?_⟩⟩
   · have := hall _ hm
     simp only at this
     obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := this
@@ -1405,18 +1391,19 @@ section func
 
 variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
 
-theorem oneBlock_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (hC : CallValid C) {env : HEnv}
-    {prev : Option Nat} {id : Nat} {σs σo : H.State} {n : Next (HLang c I)} (hbi : BlockInv f c.structs env prev id)
-    (hF : BlkFacts c f env σs prev) (hE : EdgeInv c I f R env prev id σs σo)
+theorem oneBlock_cov {f f' : HFunc} {M : Steps.NatMap (List Win)} (hS : Spec c.structs f f' M) (hC : CallValid C)
+    {env : HEnv} {prev : Option Nat} {id : Nat} {σs σo : H.State} {n : Next (HLang c I)}
+    (hbi : BlockInv f c.structs env prev id) (hF : BlkFacts c f env σs prev) (hE : EdgeInv c I f M env prev id σs σo)
     (h : OneBlock (HLang c I) C f' (env, prev, id, σo) n) :
     (∃ x, (x = .ub ∨ x = .exhausted) ∧ OneBlock (HLang c I) C f (env, prev, id, σs) (.done (.halt x))) ∨
     (∃ o, n = .done o ∧ OneBlock (HLang c I) C f (env, prev, id, σs) (.done o)) ∨
     ∃ env' d σo' σs', n = .next (env', some id, d, σo') ∧
-      OneBlock (HLang c I) C f (env, prev, id, σs) (.next (env', some id, d, σs')) ∧ EdgeInv c I f R env' (some id) d σs' σo' := by
+      OneBlock (HLang c I) C f (env, prev, id, σs) (.next (env', some id, d, σs')) ∧
+        EdgeInv c I f M env' (some id) d σs' σo' := by
   have key : ∀ {ob : HBlock} {env₁ : HEnv} {bo : (HLang c I).BO}, hSyn.block? f' id = some ob →
       (HLang c I).enter env prev ob = some env₁ → ExecBodyO (HLang c I) C env₁ (hSyn.body ob) σo bo →
       ∃ bb W, hSyn.block? f id = some bb ∧ (HLang c I).enter env prev bb = some env₁ ∧ hSyn.term ob = hSyn.term bb ∧
-        termOk R f W bb.term = true ∧
+        termOk M f.blockMap W bb.term = true ∧
         ((∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBodyO (HLang c I) C env₁ (hSyn.body bb) σs (.halt x)) ∨
           (∃ x, bo = .halt x ∧ ExecBodyO (HLang c I) C env₁ (hSyn.body bb) σs (.halt x)) ∨
           ∃ env₂ σo₂ σs₂, bo = .cont env₂ σo₂ ∧ ExecBodyO (HLang c I) C env₁ (hSyn.body bb) σs (.cont env₂ σs₂) ∧
@@ -1433,7 +1420,7 @@ theorem oneBlock_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (h
     exact ⟨bb, W, hbb, he', hterm, hto, body_cov hS.pre hC hbb hbi.reach bb.body _ ob.body hgo (k := 0) (by simp)
       (pointFacts_zero hS.pre hbb hbi hF he') (hE bb env₁ hbb he') hbody⟩
   -- the terminator, from the windows open at the end of the body
-  have hterm : ∀ {W : List Win} {t : HTerm} {env₂ : HEnv} {σs₂ σo₂ : H.State}, termOk R f W t = true →
+  have hterm : ∀ {W : List Win} {t : HTerm} {env₂ : HEnv} {σs₂ σo₂ : H.State}, termOk M f.blockMap W t = true →
       WinsInv W env₂ σs₂ σo₂ → (H.stepTerm I env₂ σs₂ t = H.stepTerm I env₂ σo₂ t ∧ (quietExit t || jumps t) = true) ∨
         σs₂ = σo₂ := by
     intro W t env₂ σs₂ σo₂ ht hW
@@ -1446,7 +1433,7 @@ theorem oneBlock_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (h
       · simp only [hq.2, Bool.false_eq_true, ite_false, List.isEmpty_iff] at ht
         subst ht
         exact winsInv_nil.mp hW
-    · exact .inl ⟨stepTerm_agree hW.2 I env₂ hq, rfl⟩
+    · exact .inl ⟨stepTerm_agree hW I env₂ hq, rfl⟩
   cases h with
   | goto hb he hbody ht =>
     obtain ⟨bb, W, hbb, he', hto', hto, hr⟩ := key hb he hbody
@@ -1456,15 +1443,12 @@ theorem oneBlock_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (h
     · cases hbo
       obtain ⟨hg, rfl⟩ := hTRes_goto ht
       rw [hto'] at hg
-      have hg₀ : H.stepTerm I _ σo₂ bb.term = .goto _ := hg
+      have hg₀ : H.stepTerm I _ _ bb.term = .goto _ := hg
       have hj : jumps bb.term = true := jumps_of_succ (DefinedH.stepTerm_goto hg₀)
-      have hg' : H.stepTerm I _ σs₂ bb.term = .goto _ := by
-        rw [stepTerm_agree hW.2 I _ (by simp [hj])]
-        exact hg₀
-      have hed : edgeOk R f W _ = true := by
-        simp only [termOk, quiet_of_jumps hj, hj, ite_true, Bool.false_or, List.all_eq_true] at hto
-        exact hto _ (DefinedH.stepTerm_goto hg')
-      refine .inr (.inr ⟨_, _, σo₂, σs₂, rfl, .goto hbb he' h' ?_, wins_edge hed hW⟩)
+      have hg' := (stepTerm_agree hW I _ (by simp [hj])).trans hg₀
+      simp only [termOk, quiet_of_jumps hj, hj, ite_true, Bool.false_or, List.all_eq_true] at hto
+      have hed := hto _ (DefinedH.stepTerm_goto hg')
+      refine .inr (.inr ⟨_, _, _, σs₂, rfl, .goto hbb he' h' ?_, wins_edge hed hW⟩)
       show hTRes σs₂ (H.stepTerm I _ σs₂ bb.term) = some (.goto _ σs₂)
       rw [hg']
       rfl
@@ -1476,7 +1460,7 @@ theorem oneBlock_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (h
     · cases hbo
       obtain ⟨hg, rfl⟩ := hTRes_ret ht
       rw [hto'] at hg
-      have hg₀ : H.stepTerm I _ σo₂ bb.term = .ret _ := hg
+      have hg₀ : H.stepTerm I _ _ bb.term = .ret _ := hg
       rcases hterm hto hW with ⟨-, hq⟩ | rfl
       · rw [ret_quiet hg₀] at hq
         cases hq
@@ -1492,7 +1476,7 @@ theorem oneBlock_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (h
     · cases hbo
       have hg := hTRes_halt ht
       rw [hto'] at hg
-      have hg₀ : H.stepTerm I _ σo₂ bb.term = .halt _ := hg
+      have hg₀ : H.stepTerm I _ _ bb.term = .halt _ := hg
       refine .inr (.inl ⟨_, rfl, .halt hbb he' h' ?_⟩)
       show hTRes σs₂ (H.stepTerm I _ σs₂ bb.term) = some _
       rcases hterm hto hW with ⟨he₂, -⟩ | rfl
@@ -1502,15 +1486,16 @@ theorem oneBlock_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (h
         rfl
   | bodyHalt hb he hbody =>
     obtain ⟨bb, W, hbb, he', -, -, hr⟩ := key hb he hbody
-    rcases hr with ⟨x, hx, h'⟩ | ⟨x, rfl, h'⟩ | ⟨env₂, σo₂, σs₂, hbo, -, -⟩
+    rcases hr with ⟨x, hx, h'⟩ | ⟨x, hx, h'⟩ | ⟨env₂, σo₂, σs₂, hbo, -, -⟩
     · exact .inl ⟨x, hx, .bodyHalt hbb he' h'⟩
-    · exact .inr (.inl ⟨_, rfl, .bodyHalt hbb he' h'⟩)
+    · cases hx
+      exact .inr (.inl ⟨_, rfl, .bodyHalt hbb he' h'⟩)
     · cases hbo
 
-theorem execBlocks_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) (hC : CallValid C)
+theorem execBlocks_cov {f f' : HFunc} {M : Steps.NatMap (List Win)} (hS : Spec c.structs f f' M) (hC : CallValid C)
     {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C f' s o) :
     ∀ σs, BlockInv f c.structs s.1 s.2.1 s.2.2.1 → BlkFacts c f s.1 σs s.2.1 →
-      EdgeInv c I f R s.1 s.2.1 s.2.2.1 σs s.2.2.2 →
+      EdgeInv c I f M s.1 s.2.1 s.2.2.1 σs s.2.2.2 →
       (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBlocksO (HLang c I) C f (s.1, s.2.1, s.2.2.1, σs) (.halt x)) ∨
         ExecBlocksO (HLang c I) C f (s.1, s.2.1, s.2.2.1, σs) o := by
   induction h with
@@ -1522,7 +1507,9 @@ theorem execBlocks_cov {f f' : HFunc} {R : Claims} (hS : Spec c.structs f f' R) 
     · exact .inl ⟨x, hx, .done h₁'⟩
     · cases ho'
     · cases ht
-      rcases ih σs' (oneBlock_inv hS.pre hbi h₁') (oneBlock_facts hC hS.pre hbi hF h₁') hE' with ⟨x, hx, h₂⟩ | h₂
+      rcases ih σs' (oneBlock_inv (s := (env, prev, id, σs)) (t := (env', some id, d, σs')) hS.pre hbi h₁')
+        (oneBlock_facts (s := (env, prev, id, σs)) (t := (env', some id, d, σs')) hC hS.pre hbi hF h₁') hE' with
+        ⟨x, hx, h₂⟩ | h₂
       · exact .inl ⟨x, hx, .next h₁' h₂⟩
       · exact .inr (.next h₁' h₂)
   | done h₁ =>
@@ -1555,9 +1542,8 @@ theorem covSim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (h : covOk c.struct
   subst hsz
   have hF : BlkFacts c f env st none :=
     ⟨rootInv_init hS.pre hp₂, (fun p hp' => by cases hp'), bindVals_valid (EnvValid.empty _) hvs hp₂, hm⟩
-  have hE : EdgeInv c I f (claims c.structs f f') env none (hSyn.bid e₀) st st := fun blk env₁ _ _ => by
-    rw [show hSyn.bid e₀ = e₀.id from rfl, hS.entry e₀ he₀]
-    exact winsInv_nil.mpr rfl
+  have hE : EdgeInv c I f (Steps.NatMap.ofList (claims c.structs f f')) env none (hSyn.bid e₀) st st := fun _ env₁ _ _ =>
+    winsInv_same _ env₁ st
   rcases execBlocks_cov hS hC hr st (entry_inv hS.pre he₀ hp₂) hF hE with ⟨x, hx, hb⟩ | hb
   · exact ⟨.halt x, ⟨e₀, env, he₀, hp₂, hb⟩, .inl ⟨x, rfl, hx⟩⟩
   · exact ⟨og, ⟨e₀, env, he₀, hp₂, hb⟩, hog⟩
