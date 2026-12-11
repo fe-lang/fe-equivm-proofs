@@ -2,7 +2,7 @@ import Fe.Sonatina.Link2.EntryTests
 import Fe.Sonatina.Link2.FoldTests
 
 /-!
-# Comparisons and aggregates against hazards (tips T4c5, T4c6)
+# Comparisons, aggregates, arithmetic, casts and calldata reads against hazards (tips T4c5, T4c6, T4c8)
 
 C3 (`cmpOk`, `Link2/Ops.lean`) on Holder's program (corpus v24 `top265-O0/WETH9/Holder`, `EntryTests.lean`'s
 fixtures): `checked_frame_end`, whose statement 2 is `define 5 = binary (comp gt) 3 4` of two `u256`s, which the plan
@@ -28,6 +28,28 @@ evaluator computes; U calls the function, so the fold is a synthetic instruction
 - Accepted: the value defined, of its type's class.
 - Refused: another constant, an immediate of another width, a U value for the field, the aggregate in a U value already
   bound or one the plan does not hold it in.
+
+C4 (`arithOk`) on `checked_frame_end`'s statement 3 of block 4, `define 9 = binary (sub wrapping) 7 8` of two `u256`s
+held in U values 2 and 0, carried by U's `v12 = sub v2 v0`:
+
+- Accepted: the subtraction, of the operands' class, in the fresh `v12`.
+- Refused: operands of another class than their type's; U's `add` for N's `sub`; N's checked `sub` (C5's, not C4's).
+
+C10 (`castOk`): `<u64 as IntWord>::from_word`, `define 1 = call __bitcast<u256, u64>(0)`, carried by U's
+`v2 = trunc v0 i64`; `<usize as IntWord>::from_word` and `::to_word` (a `bitcast` and a `scalarCast` of the same width)
+carried by nothing; `<u64 as IntWord>::to_word`'s `define 2 = scalarCast 1 u256` (a hand plan: `1` held in `v3`, `2`
+in `v5`), against U's `v5 = zext v3 i256`, and with its source made an `i256`:
+
+- Accepted: the three plans whole (`checkFns`, so `FuncSim`); the truncation; `zext` of the `u64`, `sext` of the `i256`.
+- Refused: `sext` of an unsigned value, `zext` of a signed one, `trunc` to more bits; the `u256` to `u64` carried by
+  nothing (the plan holding the result where it holds the word).
+
+C2's builtins that read the call (`envOk`), on hand plans: `<CallData as ByteSource>::word_at`'s statement 3,
+`define 5 = call calldataload(4)`, `4` held in `v6`, carried by `v7 = evm_calldata_load v6`; `::size`'s statement 0,
+`define 2 = call calldatasize()`, carried by `v1 = evm_calldata_size`:
+
+- Accepted: both, the result a `u256` in the fresh U value.
+- Refused: `calldataload` of another operand (a U value, an immediate); `calldatasize` carried by a `calldataload`.
 -/
 
 namespace Fe.Link2.Holder
@@ -209,6 +231,147 @@ theorem reject_foldRebound : inFoldOk (a := ⟨[], [0], {}⟩) = none := by
 
 /-- The aggregate is bound to a U value the plan does not hold it in: refused. -/
 theorem reject_foldOtherResult : inFoldOk (i := cdnAgg (dst := 1)) = none := by
+  decide +kernel
+
+/-! ## C4: wrapping arithmetic -/
+
+/-- `checked_frame_end`'s statement 3 of block 4, `define 9 = binary (sub wrapping) 7 8`, its operator `op`. -/
+def cfeSub (op : Fe.IR.BinOp := .sub .wrapping) : Statement :=
+  match ((cfeBody.blocks[4]?).bind (·.statements[3]?)).getD ⟨0, .end 0⟩ with
+  | ⟨id, .define v (.binary _ x y)⟩ => ⟨id, .define v (.binary op x y)⟩
+  | st => st
+
+/-- U's binary instruction (by default the one U has: `v12 = sub v2 v0`). -/
+def cfeBin (op : Fe.Sonatina.BinOp := .sub) : HStmt := ⟨[(12, .int 256)], .base (.bin op (.var 2) (.var 0))⟩
+
+/-- The checker's state at the subtraction: its operands defined, of the classes `c` and `c'`, their U values bound. -/
+def atSub (c : Class := .word 256 false) (c' : Class := c) : Abs := ⟨[(7, c), (8, c')], [2, 0], {}⟩
+
+/-- The statement `st` from the state `a`, against `i`, through the dispatcher. -/
+def cfeSubOk (a : Abs := atSub) (st : Statement := cfeSub) (i : HStmt := cfeBin) : Option Abs :=
+  stmtOk P [] cfeBody cfeRec a st [i]
+
+/-- The subtraction: defined, a `u256`, its U value bound. -/
+theorem accept_sub :
+    cfeSubOk = some ⟨[(9, .word 256 false), (7, .word 256 false), (8, .word 256 false)], [12, 2, 0], {}⟩ := by
+  decide +kernel
+
+/-- An operand of another class than its type's (a `u128`'s; both signed): refused. -/
+theorem reject_arithClass :
+    cfeSubOk (a := atSub (.word 256 false) (.word 128 false)) = none ∧ cfeSubOk (a := atSub (.word 256 true)) = none := by
+  decide +kernel
+
+/-- U adds where N subtracts: refused. -/
+theorem reject_subAdd : cfeSubOk (i := cfeBin .add) = none := by
+  decide +kernel
+
+/-- N's subtraction checked: refused (its overflow reverts; U's `sub` wraps). -/
+theorem reject_checkedSub : cfeSubOk (st := cfeSub (.sub .checked)) = none := by
+  decide +kernel
+
+/-! ## C10: casts -/
+
+/-- `impl_trait_u64__from_word`'s plan: `define 1 = call __bitcast<u256, u64>(0)` in `v2 = trunc v0 i64`. -/
+def u64Rec : FnRec := records.impl_trait_u64__from_word
+
+/-- Its body. -/
+def u64Body : Body := Reader.bodyOf P (u64Rec.func?.getD 0)
+
+/-- U's cast of `v0` to `bits` bits in `v2` (by default the one U has). -/
+def u64Cast (op : Fe.Sonatina.CastOp := .trunc) (bits : Nat := 64) : HStmt :=
+  ⟨[(2, .int bits)], .base (.cast op (.var 0) (.int bits))⟩
+
+/-- The `bitcast` from the word defined, against `seg`, with the plan `r`, through the dispatcher. -/
+def u64Ok (seg : List HStmt := [u64Cast]) (r : FnRec := u64Rec) : Option Abs :=
+  stmtOk P [] u64Body r ⟨[(0, .word 256 false)], [0], {}⟩ (Reader.stmtAt u64Body 0) seg
+
+theorem accept_truncPlan : checkFns P irU.module [u64Rec] = true := by
+  decide +kernel
+
+theorem u64FromWord_sim : FuncSim P irU.module u64Rec :=
+  checkFn_sound accept_truncPlan List.mem_cons_self
+
+/-- `bitcast` and `scalarCast` of the same width, carried by nothing. -/
+theorem accept_cast0Plans :
+    checkFns P irU.module [records.impl_trait_usize__from_word] = true ∧
+      checkFns P irU.module [records.impl_trait_usize__to_word] = true := by
+  decide +kernel
+
+/-- The truncation: defined, a `u64`, its U value bound. -/
+theorem accept_trunc : u64Ok = some ⟨[(1, .word 64 false), (0, .word 256 false)], [2, 0], {}⟩ := by
+  decide +kernel
+
+/-- `sext` of the unsigned word: refused. -/
+theorem reject_sextUnsigned : u64Ok [u64Cast .sext] = none := by
+  decide +kernel
+
+/-- No instruction, the plan holding the `u64` where it holds the `u256`: refused, the widths differ. -/
+theorem reject_cast0Width :
+    u64Ok [] { u64Rec with values := u64Rec.values.map fun (v, src) => if v = 1 then (v, .value 0) else (v, src) } =
+      none := by
+  decide +kernel
+
+/-- `<u64 as IntWord>::to_word`'s body, the type of its value `1` (the cast's source) `src`. -/
+def toWordBody (src : TypeId := lib.ty.«u64».id) : Body :=
+  let b := lib.fn.«<u64 as core::num::IntWord>::to_word».body
+  { b with values := b.values.modify 1 fun info => { info with ty := src } }
+
+/-- A hand plan: `1` held in `v3`, `2` in `v5`. -/
+def toWordRec : FnRec := { (default : FnRec) with values := [(1, .value 3), (2, .value 5)] }
+
+/-- Statement 1, `define 2 = scalarCast 1 u256`, `1` of the class `c`, against U's `v5 = op v3 i256`. -/
+def toWordOk (op : Fe.Sonatina.CastOp) (src : TypeId := lib.ty.«u64».id) (c : Class := .word 64 false) :
+    Option Abs :=
+  stmtOk P [] (toWordBody src) toWordRec ⟨[(1, c)], [3], {}⟩ (Reader.stmtAt (toWordBody src) 1)
+    [⟨[(5, .int 256)], .base (.cast op (.var 3) (.int 256))⟩]
+
+/-- `zext` of the `u64`; `sext` of an `i256`: defined, a `u256`, the U value bound. -/
+theorem accept_ext :
+    toWordOk .zext = some ⟨[(2, .word 256 false), (1, .word 64 false)], [5, 3], {}⟩ ∧
+      toWordOk .sext lib.ty.«i256».id (.word 256 true) =
+        some ⟨[(2, .word 256 false), (1, .word 256 true)], [5, 3], {}⟩ := by
+  decide +kernel
+
+/-- `zext` of the signed `i256`: refused. -/
+theorem reject_zextSigned : toWordOk .zext lib.ty.«i256».id (.word 256 true) = none := by
+  decide +kernel
+
+/-- `trunc` of the `u64` to 256 bits, a widening: refused. -/
+theorem reject_truncWidening : toWordOk .trunc = none := by
+  decide +kernel
+
+/-! ## C2: builtins that read the call -/
+
+/-- `<CallData as ByteSource>::word_at`'s body. -/
+def wordAtBody : Body := lib.fn.«<std::evm::calldata::CallData as core::abi::ByteSource>::word_at».body
+
+/-- A hand plan: `4` held in `v6`, `5` in `v7`; and `size`'s `2` in `v1`. -/
+def envRec : FnRec := { (default : FnRec) with values := [(4, .value 6), (5, .value 7), (2, .value 1)] }
+
+/-- Statement 3, `define 5 = call calldataload(4)`, `4` a `u256`, against `i` (by default `v7 = evm_calldata_load v6`). -/
+def loadOk (i : HStmt := ⟨[(7, .int 256)], .base (.evm .calldataLoad [.var 6])⟩) : Option Abs :=
+  stmtOk P [] wordAtBody envRec ⟨[(4, .word 256 false)], [6], {}⟩ (Reader.stmtAt wordAtBody 3) [i]
+
+/-- `<CallData as ByteSource>::size`'s statement 0, `define 2 = call calldatasize()`, against `i` (by default
+    `v1 = evm_calldata_size`). -/
+def sizeOk (i : HStmt := ⟨[(1, .int 256)], .base (.evm .calldataSize [])⟩) : Option Abs :=
+  let b := lib.fn.«<std::evm::calldata::CallData as core::abi::ByteSource>::size».body
+  stmtOk P [] b envRec ⟨[], [], {}⟩ (Reader.stmtAt b 0) [i]
+
+/-- Both builtins: defined, a `u256`, the U value bound. -/
+theorem accept_env :
+    loadOk = some ⟨[(5, .word 256 false), (4, .word 256 false)], [7, 6], {}⟩ ∧
+      sizeOk = some ⟨[(2, .word 256 false)], [1], {}⟩ := by
+  decide +kernel
+
+/-- `calldataload` of another operand than N's offset (a U value, an immediate): refused. -/
+theorem reject_loadOther :
+    loadOk ⟨[(7, .int 256)], .base (.evm .calldataLoad [.var 3])⟩ = none ∧
+      loadOk ⟨[(7, .int 256)], .base (.evm .calldataLoad [.imm 256 0])⟩ = none := by
+  decide +kernel
+
+/-- `calldatasize` carried by a `calldataload`: refused. -/
+theorem reject_sizeAsLoad : sizeOk ⟨[(1, .int 256)], .base (.evm .calldataLoad [.imm 256 0])⟩ = none := by
   decide +kernel
 
 end Fe.Link2.Holder
