@@ -3219,11 +3219,15 @@ def blobMapOf (S S' : HSection) (added : List HGlobal) : List (String × String)
     let b ← added.find? fun b => (encodeGlobal S'.module.structs b.ty b.init).map (·.data.toList) == some w
     some (gl.name, b.name)
 
+/-- Whether a symbol name starts with `$` (kernel-reducible over UTF-8 bytes). -/
+def isDollarSym (s : String) : Bool :=
+  s.toUTF8.toList.head? == some 36
+
 /-- Each added global is a `$` byte array with a symbol of its size that fits the address space. -/
 def checkAdded (S' : HSection) : List HGlobal → Except String Unit
   | [] => pure ()
   | b :: rest =>
-    if !b.name.startsWith "$" then throw s!"the added global {b.name} is not a $ symbol"
+    if !isDollarSym b.name then throw s!"the added global {b.name} is not a $ symbol"
     else
       match b.ty, S'.symbols.lookup b.name, encodeGlobal S'.module.structs b.ty b.init with
       | .array (.int 8) n, some (off, size), some bs =>
@@ -3258,7 +3262,7 @@ def undeclaredSym (S : HSection) : Option (String × String) :=
   S.module.funcs.findSome? fun f => f.blocks.findSome? fun b => b.body.findSome? fun s =>
     match s.inst with
     | .base (.symAddr n) | .base (.symSize n) =>
-      if n.startsWith "$" && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
+      if isDollarSym n && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
     | _ => none
 
 /-- The globals the output adds to the input's. -/

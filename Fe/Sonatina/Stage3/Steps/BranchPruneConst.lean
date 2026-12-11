@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.BranchPruneConstCheck
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Stage3.Steps.ImmFold
 import Fe.Sonatina.Cfg.RangeStep
@@ -27,23 +28,6 @@ open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef AliasPoint same_stmt mem_of_i
 
 /-! ## The constants -/
 
-/-- The constants of a function: `(v, w, n)`, the value `v` is the integer `n` of `w` bits. -/
-abbrev Konst := List (Nat × Nat × Nat)
-
-/-- The aliases of the constants: each value to its immediate. -/
-def Konst.alias (K : Konst) : List (Nat × Operand) := K.map fun (v, w, n) => (v, .imm w n)
-
-/-- Whether a comparison of a value with itself is true. -/
-def selfCmp : CmpOp → Bool
-  | .eq | .le | .ge | .sle | .sge => true
-  | .lt | .gt | .slt | .sgt | .ne => false
-
-/-- `v = cmp op x x`: the `i1` the operator gives a value against itself. -/
-def selfOf (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cmp op (.var x) (.var y)) => if x == y then some (v, 1, if selfCmp op then 1 else 0) else none
-  | _, _ => none
-
 /-- The constant a statement computes once the aliases `L` are substituted for its operands: from immediates (`ImmFold.foldOf`), or a
     value against itself. -/
 def foldA (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Nat × Nat) :=
@@ -59,6 +43,72 @@ theorem foldAM_eq (L : List (Nat × Operand)) (s : HStmt) :
 
 /-- The constant a statement computes, from immediates and the constants `K`. -/
 abbrev foldK (K : Konst) (s : HStmt) : Option (Nat × Nat × Nat) := foldA K.alias s
+
+/-- Soundness of `foldOfPure`: every constant folded by `foldOfPure` is also folded by `ImmFold.foldOf`. -/
+theorem foldOfPure_sound {s : HStmt} {r : Nat × Nat × Nat} (h : foldOfPure s = some r) :
+    ImmFold.foldOf s = some r := by
+  rcases s with ⟨ds, i⟩
+  unfold foldOfPure at h
+  unfold ImmFold.foldOf
+  simp only at h ⊢
+  split at h
+  · rename_i v ty op w a w' b
+    split at h
+    · rename_i hc
+      simp only [hc, ↓reduceIte]
+      obtain ⟨res, hres, rfl⟩ := Option.map_eq_some_iff.mp h
+      have heq : res = op.eval w a b := by
+        cases op <;> simp [evalBinPure, BinOp.eval] at hres ⊢ <;> exact hres.symm
+      rw [heq]
+    · cases h
+  · rename_i v ty op w a w' b
+    split at h
+    · rename_i hc
+      simp only [hc, ↓reduceIte] at h ⊢
+      have heq : evalCmpPure op w a b = op.eval w a b := by cases op <;> rfl
+      rwa [← heq]
+    · cases h
+  · exact h
+  · rename_i v ty op w a tb
+    simp only
+    have hci : intCastPure op = intCast op := by cases op <;> rfl
+    have hce : evalCastPure op w a tb = op.eval w a tb := by cases op <;> rfl
+    rwa [← hci, ← hce]
+  · rename_i v ty op w a T
+    simp only
+    have hcp : ptrCastPure op = ptrCast op := by cases op <;> rfl
+    rwa [← hcp]
+  · cases h
+
+/-- Soundness of `foldKPure`: every constant folded by `foldKPure` is also folded by `foldK`. -/
+theorem foldKPure_sound {K : Konst} {s : HStmt} {r : Nat × Nat × Nat} (h : foldKPure K s = some r) :
+    foldK K s = some r := by
+  unfold foldKPure at h
+  unfold foldK foldA
+  cases hp : foldOfPure (s.mapOps (aliasOp K.alias)) with
+  | some x =>
+    rw [hp, Option.some_or] at h
+    rw [foldOfPure_sound hp, Option.some_or]
+    exact h
+  | none =>
+    rw [hp, Option.none_or] at h
+    cases hf : ImmFold.foldOf (s.mapOps (aliasOp K.alias)) with
+    | some x =>
+      exfalso
+      rcases s with ⟨ds, i⟩
+      unfold selfOf at h
+      simp only at h
+      split at h
+      · rename_i v ty op a b
+        cases ha : aliasOp K.alias (.var a) <;> cases hb : aliasOp K.alias (.var b) <;>
+          simp [HStmt.mapOps, HInst.mapOps, Inst.mapOps, ha, hb, ImmFold.foldOf] at hf hp
+        rename_i wa xa wb xb
+        simp [foldOfPure, HStmt.mapOps, HInst.mapOps, Inst.mapOps, ha, hb] at hp
+        by_cases hw : wa = wb
+        · subst hw; simp at hp
+        · simp [hw] at hf
+      · cases h
+    | none => exact h
 
 theorem selfOf_dsts {s : HStmt} {v w n : Nat} (h : selfOf s = some (v, w, n)) : ∃ ty, s.dsts = [(v, ty)] := by
   rcases s with ⟨ds, i⟩

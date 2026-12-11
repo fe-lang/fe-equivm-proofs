@@ -1,4 +1,4 @@
-import Fe.Sonatina.Cfg.HopRel
+import Fe.Sonatina.Cfg.HopData
 
 /-!
 # The check of a block duplication (`s4/passes/DESIGN-CFG.md` §2, tip T2)
@@ -35,7 +35,7 @@ simulation for any sound `kb`).  `whyFunc` is the diagnostic: the first block, e
 
 namespace Fe.Sonatina.Cfg.Hop
 
-open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 open Fe.Sonatina.Steps (NatMap)
 
 /-! ## What the check reads of a pair -/

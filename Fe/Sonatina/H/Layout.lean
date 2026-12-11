@@ -761,3 +761,14 @@ theorem refsOf_wf (structs : List (String × List Ty)) (f : HFunc) : StaticWf f 
     cases hq
 
 end Fe.Sonatina.Stage3.Place.SccpLoad
+
+namespace Fe.Sonatina.Cfg
+
+open Fe.Sonatina Fe.Sonatina.H
+
+/-- The declarations of a function: its parameters, then block by block the results of its phis and of its
+    statements. -/
+def declsOf (f : H.HFunc) : List (Nat × Ty) :=
+  f.params ++ f.blocks.flatMap fun b => b.phis.map (fun φ => (φ.dst, φ.ty)) ++ b.body.flatMap (·.dsts)
+
+end Fe.Sonatina.Cfg

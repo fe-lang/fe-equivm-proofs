@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.HopDecideCheck
 import Fe.Sonatina.Cfg.HopSim
 import Fe.Sonatina.Cfg.EnvFacts
 import Fe.Sonatina.Cfg.CollapseSim
@@ -32,81 +33,8 @@ at the end of `X`.
 namespace Fe.Sonatina.Stage3.Place.HopDecide
 
 open Ethereum Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.Hop
-open Fe.Sonatina.Stage3.Place.BranchPrune (Konst foldK foldK_dsts hstep_foldK lookup_alias)
+open Fe.Sonatina.Stage3.Place.BranchPrune (Konst foldK foldKPure foldKPure_sound foldK_dsts hstep_foldK lookup_alias)
 open Fe.Sonatina.Stage3.Place.ImmFold (aliasOp evalOp_aliasOp)
-
-/-- `v = gt 0 x` or `v = lt x 0`: false, whatever `x` is. -/
-def zeroCmp (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cmp .gt (.imm _ 0) _) => some (v, 1, 0)
-  | [(v, _)], .base (.cmp .lt _ (.imm _ 0)) => some (v, 1, 0)
-  | _, _ => none
-
-/-- The constant a copy computes from the constants `K` of the copies before it: a fold, or a comparison with zero that is
-    false once the constants are substituted. -/
-def knownOf (K : Konst) (s : HStmt) : Option (Nat × Nat × Nat) :=
-  (foldK K s).or (zeroCmp (s.mapOps (aliasOp K.alias)))
-
-/-- The constants of the copies, the last copy first. -/
-def poolConsts (pool : List HStmt) : Konst :=
-  pool.foldl (fun K s => (knownOf K s).toList ++ K) []
-
-/-- What the output block's own branch says of its condition on the slot `i` it takes. -/
-def pinOf (t' : HTerm) (i y : Nat) : Option Fact :=
-  match t' with
-  | .base (.br (.var r) _ _) => if r == y then some (if i == 0 then .nonzero else .word 0) else none
-  | _ => none
-
-/-- The variant `s` makes: `x = enum.make @E #k …`. -/
-def makeOf (s : HStmt) : List (Nat × Nat) :=
-  match s.inst, s.dsts with
-  | .enumMake _ k _, [(x, _)] => [(x, k)]
-  | _, _ => []
-
-/-- The variants of the enum values a block's statements make, at the block's end: each statement drops the names it binds,
-    then adds the one it makes. -/
-def variants (body : List HStmt) : List (Nat × Nat) :=
-  body.foldl (fun M s => makeOf s ++ M.filter fun e => !(s.dsts.map (·.1)).contains e.1) []
-
-/-- The word of `y` a copy `y = enum.tag x` or `y = enum.is_variant x #j` gives, `x` of a variant `M` lists. -/
-def variantOf (M : List (Nat × Nat)) (y : Nat) (s : HStmt) : Option Nat :=
-  match s.inst, s.dsts with
-  | .enumTag (.var x), [(y', _)] => if y' == y then (M.find? (·.1 == x)).map (·.2) else none
-  | .enumIsVariant (.var x) j, [(y', _)] =>
-    if y' == y then (M.find? (·.1 == x)).map fun e => if e.2 == j then 1 else 0 else none
-  | _, _ => none
-
-/-- `t` is `br r X z` with `z ≠ X` (`nz`), or `br r n X` with `n ≠ X` (not `nz`). -/
-def brOn (r X : Nat) (nz : Bool) : HTerm → Bool
-  | .base (.br (.var r') a b) => r' == r && if nz then a == X && b != X else b == X && a != X
-  | _ => false
-
-/-- An integer type narrower than a word: no pointer fits it (`Val.fitsIn`). -/
-def narrow : Ty → Bool
-  | .int n => n != 256
-  | _ => false
-
-/-- What the edges into the block `X` of `f'` say of `r`: `X` is not the entry, its phis and statements do not bind `r`, every
-    declaration of `r` is of a narrow integer type, and every block that goes to `X` branches on `r` to `X` on the same side
-    only. -/
-def edgePin (f' : HFunc) (X r : Nat) : Option Fact :=
-  match f'.blocks.head?, f'.block? X with
-  | some e, some blk =>
-    if e.id != X && blk.phis.all (·.dst != r) && (blk.body.flatMap (·.dsts)).all (·.1 != r) &&
-        (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) then
-      let ts := (f'.blocks.filter fun b => b.term.succs.contains X).map (·.term)
-      if ts.all (brOn r X true) then some .nonzero
-      else if ts.all (brOn r X false) then some (.word 0) else none
-    else none
-  | _, _ => none
-
-/-- Precompute incoming terminators for each block id in a single pass over `f'.blocks`. -/
-private def predTermsOf (f' : HFunc) : Steps.NatMap (List HTerm) :=
-  f'.blocks.foldl (fun m b => b.term.succs.foldl (fun m s => m.insert s (b.term :: (m.find? s).getD [])) m) .empty
-
-/-- Precompute the set of variables that have any non-narrow declaration in `f'`. -/
-private def nonNarrowOf (f' : HFunc) : Steps.NatMap Unit :=
-  (Cfg.declsOf f').foldl (fun m d => if narrow d.2 then m else m.insert d.1 ()) .empty
 
 private theorem mem_predTerms_succs (t : HTerm) : ∀ (ss : List Nat) (m : Steps.NatMap (List HTerm)) (X : Nat) (x : HTerm),
     x ∈ ((ss.foldl (fun m s => m.insert s (t :: (m.find? s).getD [])) m).find? X).getD [] ↔
@@ -178,25 +106,6 @@ private theorem nonNarrowOf_eq (f' : HFunc) (r : Nat) :
   rw [nonNarrowOf, nonNarrow_aux]
   simp [List.all_eq_true]
 
-/-- Fast `edgePin` using precomputed `headId`, `B'`, `predTerms`, and `nonNarrow`, checking the
-    incoming branch terminators first so non-pinned queries reject in O(1). -/
-private def edgePinFast (headId : Option Nat) (B' : Steps.NatMap HBlock)
-    (predTerms : Steps.NatMap (List HTerm)) (nonNarrow : Steps.NatMap Unit) (X r : Nat) : Option Fact :=
-  match headId, B'.find? X with
-  | some eid, some blk =>
-    if eid == X then none
-    else
-      let ts := (predTerms.find? X).getD []
-      let f? := if ts.all (brOn r X true) then some .nonzero
-        else if ts.all (brOn r X false) then some (.word 0) else none
-      match f? with
-      | none => none
-      | some fact =>
-        if (nonNarrow.find? r).isNone && blk.phis.all (·.dst != r) && (blk.body.flatMap (·.dsts)).all (·.1 != r) then
-          some fact
-        else none
-  | _, _ => none
-
 private theorem edgePinFast_eq (f' : HFunc) (X r : Nat) :
     edgePinFast (f'.blocks.head?.map (·.id)) f'.blockMap (predTermsOf f') (nonNarrowOf f') X r =
       edgePin f' X r := by
@@ -220,13 +129,6 @@ private theorem edgePinFast_eq (f' : HFunc) (X r : Nat) :
         cases h4 : (blk.body.flatMap (·.dsts)).all (·.1 != r) <;>
         cases h5 : (Cfg.declsOf f').all (fun d => d.1 != r || narrow d.2) <;>
         rfl
-
-/-- Whether `pool` contains an `enum.tag` or `enum.is_variant` defining `y`. -/
-private def poolHasVariant (pool : List HStmt) (y : Nat) : Bool :=
-  pool.any fun s => match s.inst, s.dsts with
-    | .enumTag (.var _), [(y', _)] => y' == y
-    | .enumIsVariant (.var _) _, [(y', _)] => y' == y
-    | _, _ => false
 
 private theorem variantOf_none_of_not_has {M : List (Nat × Nat)} {pool : List HStmt} {y : Nat}
     (h : poolHasVariant pool y = false) : pool.findSome? (variantOf M y) = none := by
@@ -261,39 +163,11 @@ private theorem variantOf_none_of_not_has {M : List (Nat × Nat)} {pool : List H
             simp [hne]
     rw [hnone, ih h.2]
 
-/-- Precomputed per-function tables for `hopKb`, stored in a structure so Lean evaluates `HopKbCtx.of f'`
-    once per function rather than re-running it on every branch query. -/
-structure HopKbCtx where
-  headId : Option Nat
-  B' : Steps.NatMap HBlock
-  predTerms : Steps.NatMap (List HTerm)
-  nonNarrow : Steps.NatMap Unit
-
-/-- Precompute the `HopKbCtx` tables for `f'` in a single pass over its blocks and declarations. -/
-def HopKbCtx.of (f' : HFunc) : HopKbCtx :=
-  ⟨f'.blocks.head?.map (·.id), f'.blockMap, predTermsOf f', nonNarrowOf f'⟩
-
-/-- Query branch knowledge using precomputed `HopKbCtx` and lazy fallback order. -/
-def HopKbCtx.query (ctx : HopKbCtx) (b : Nat) (pool : List HStmt) (t' : HTerm) (i : Nat) (o : Operand) :
-    Option Fact :=
-  match o with
-  | .imm _ n => some (.word n)
-  | .var y =>
-    (pinOf t' i y).orElse fun _ =>
-      (if pool.isEmpty then none else ((poolConsts pool).find? (·.1 == y)).map fun e => .word e.2.2).orElse fun _ =>
-        (if !poolHasVariant pool y then none else
-          ((ctx.B'.find? b).bind fun blk => pool.findSome? (variantOf (variants blk.body) y)).map .word).orElse fun _ =>
-            edgePinFast ctx.headId ctx.B' ctx.predTerms ctx.nonNarrow b y
-
 /-- Spec definition of `hopKb` (proved equal to the precomputed `hopKb` below). -/
 private def hopKbSpec : KB := fun f' b pool t' i o => match o with
   | .imm _ n => some (.word n)
   | .var y => (pinOf t' i y).or <| (((poolConsts pool).find? (·.1 == y)).map fun e => .word e.2.2).or <|
       (((f'.block? b).bind fun blk => pool.findSome? (variantOf (variants blk.body) y)).map .word).or (edgePin f' b y)
-
-/-- The knowledge of `jump_thread`'s branches: immediates, the constants of the copies, the output block's own branch, the
-    variants of the enum values the block makes, the edges into the block. -/
-def hopKb : KB := fun f' => (HopKbCtx.of f').query
 
 private theorem orElse_eq_or {α : Type} (a b : Option α) : a.orElse (fun _ => b) = a.or b := by
   cases a <;> rfl
@@ -342,11 +216,12 @@ theorem knownOf_holds {cx : H.Ctx} {I : ExecutionEnv} {env' : HEnv} {st : H.Stat
       exact ⟨_, hK _ hm, rfl⟩
   have hvs : vs = [.int w n] ∧ ∃ ty, s.dsts = [(v, ty)] := by
     unfold knownOf at h
-    cases hf : foldK K s with
+    cases hf : foldKPure K s with
     | some r =>
       rw [hf, Option.some_or, Option.some.injEq] at h
       subst h
-      exact ⟨hstep_foldK hs hf hag, foldK_dsts hf⟩
+      have hf' := foldKPure_sound hf
+      exact ⟨hstep_foldK hs hf' hag, foldK_dsts hf'⟩
     | none =>
       rw [hf, Option.none_or] at h
       obtain ⟨ty, b, a, hd, rfl, rfl, hi⟩ := zeroCmp_spec h
