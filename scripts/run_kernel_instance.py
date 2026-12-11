@@ -101,22 +101,18 @@ def parse_time_v(stderr_text: str) -> tuple[float | None, int | None, str]:
 
 
 def parse_audit_output(stdout_text: str) -> tuple[bool, dict[str, list[str]], list[str]]:
-    """Parse `#print axioms` output and verify only standard axioms are used."""
+    """Parse `#print axioms` output (including multi-line wrapped lists) and verify standard axioms."""
     axioms_by_thm: dict[str, list[str]] = {}
     errors: list[str] = []
-    for line in stdout_text.splitlines():
-        m1 = re.match(r"^'([^']+)'\s+depends on axioms:\s*\[([^\]]*)\]\s*$", line.strip())
-        if m1:
-            thm = m1.group(1)
-            axs = [a.strip() for a in m1.group(2).split(",") if a.strip()]
-            axioms_by_thm[thm] = axs
-            bad = [a for a in axs if a not in ALLOWED_AXIOMS]
-            if bad:
-                errors.append(f"{thm}: forbidden axioms {bad}")
-            continue
-        m2 = re.match(r"^'([^']+)'\s+does not depend on any axioms\s*$", line.strip())
-        if m2:
-            axioms_by_thm[m2.group(1)] = []
+    for m1 in re.finditer(r"'([^']+)'\s+depends on axioms:\s*\[([^\]]*)\]", stdout_text, re.DOTALL):
+        thm = m1.group(1)
+        axs = [a.strip() for a in m1.group(2).split(",") if a.strip()]
+        axioms_by_thm[thm] = axs
+        bad = [a for a in axs if a not in ALLOWED_AXIOMS]
+        if bad:
+            errors.append(f"{thm}: forbidden axioms {bad}")
+    for m2 in re.finditer(r"'([^']+)'\s+does not depend on any axioms", stdout_text):
+        axioms_by_thm[m2.group(1)] = []
     if not axioms_by_thm:
         errors.append("no `#print axioms` lines found in Audit output")
     return (len(errors) == 0), axioms_by_thm, errors
@@ -193,6 +189,7 @@ def build_instance(
     cond = threading.Condition(lock)
     running_light = 0
     running_heavy = 0
+    running_est_gb = 0.0
     done_count = 0
     total_count = len(entries)
     failed: list[dict[str, Any]] = []
@@ -200,23 +197,44 @@ def build_instance(
     audit_stdout = ""
     t0_all = time.monotonic()
 
-    def est_gb(tier: str) -> float:
-        return 4.5 if tier == "heavy" else 1.0
+    # Detect unusually large contracts (e.g. -O0 Modexp) so Layer 0/1 modules serialize cleanly.
+    total_src_mb = sum(
+        (instance_dir / f"{m}.lean").stat().st_size / (1024 * 1024)
+        for m in by_mod
+        if (instance_dir / f"{m}.lean").exists()
+    )
 
-    def can_launch(tier: str) -> bool:
-        cur_est = running_light * est_gb("light") + running_heavy * est_gb("heavy")
+    def est_gb(mod: str, tier: str) -> float:
+        src_path = instance_dir / f"{mod}.lean"
+        size_mb = src_path.stat().st_size / (1024 * 1024) if src_path.exists() else 0.0
+        if tier == "heavy":
+            base = 5.5
+        elif re.match(r"^Mod_Inl\d+_C\d+$", mod) or mod.startswith("Mod_CleanupX") or mod.startswith("Validate"):
+            base = 3.5
+        elif mod in ("Audit", "PlaceCheck", "CheckSpills") or mod.startswith("Slice1"):
+            base = 2.0
+        else:
+            base = 1.2
+        if size_mb > 0.6:
+            base = max(base, min(11.0, 2.0 + size_mb * 3.0))
+        if total_src_mb > 4.0 and (mod.endswith("Check") or mod in ("CheckSpills", "Refines", "Slice3gRefines")):
+            base = max(base, 6.5)
+        return base
+
+    def can_launch(mod: str, tier: str) -> bool:
         total_running = running_light + running_heavy
+        need = est_gb(mod, tier)
         if tier == "heavy":
             if running_heavy >= heavy_jobs:
                 return False
-            return total_running == 0 or (cur_est + est_gb("heavy") <= mem_budget_gb)
+            return total_running == 0 or (running_est_gb + need <= mem_budget_gb)
         else:
             if running_light >= light_jobs:
                 return False
-            return total_running == 0 or (cur_est + est_gb("light") <= mem_budget_gb)
+            return total_running == 0 or (running_est_gb + need <= mem_budget_gb)
 
-    def run_one(mod: str) -> None:
-        nonlocal running_light, running_heavy, done_count, audit_stdout
+    def run_one(mod: str, mod_est: float) -> None:
+        nonlocal running_light, running_heavy, running_est_gb, done_count, audit_stdout
         info = by_mod[mod]
         tier = info.get("tier", "light")
         layer = info.get("layer", 0)
@@ -271,6 +289,7 @@ def build_instance(
                 running_heavy -= 1
             else:
                 running_light -= 1
+            running_est_gb = max(0.0, running_est_gb - mod_est)
             results[mod] = rec
             if rc != 0:
                 failed.append({"module": mod, "rc": rc, "stdout": out_txt, "stderr": err_txt})
@@ -309,18 +328,22 @@ def build_instance(
             ready_heavy.sort(key=lambda m: (by_mod[m].get("layer", 0), -len(rdeps[m]), m))
             ready_light.sort(key=lambda m: (by_mod[m].get("layer", 0), -len(rdeps[m]), m))
 
-            while ready_heavy and can_launch("heavy"):
+            while ready_heavy and can_launch(ready_heavy[0], "heavy"):
                 m = ready_heavy.pop(0)
+                need = est_gb(m, "heavy")
                 running_heavy += 1
-                t = threading.Thread(target=run_one, args=(m,), daemon=True)
+                running_est_gb += need
+                t = threading.Thread(target=run_one, args=(m, need), daemon=True)
                 threads.append(t)
                 t.start()
                 launched = True
 
-            while ready_light and can_launch("light"):
+            while ready_light and can_launch(ready_light[0], "light"):
                 m = ready_light.pop(0)
+                need = est_gb(m, "light")
                 running_light += 1
-                t = threading.Thread(target=run_one, args=(m,), daemon=True)
+                running_est_gb += need
+                t = threading.Thread(target=run_one, args=(m, need), daemon=True)
                 threads.append(t)
                 t.start()
                 launched = True

@@ -79,6 +79,21 @@ def fmtByteArray (bs : ByteArray) : String :=
   let bytes := bs.data.toList.map fun b => toString b.toNat
   s!"ByteArray.mk (Array.mk {fmtList id bytes 64})"
 
+/-- Format a `ByteArray`, splitting arrays larger than 1024 bytes into 1024-byte `List UInt8`
+    `private noncomputable def` chunks so large `-O0` bytecode stays well within default heartbeats. -/
+def emitByteArrayDefs (pfx : String) (bs : ByteArray) : String × String := Id.run do
+  if bs.size ≤ 1024 then
+    return ("", fmtByteArray bs)
+  let bytes := bs.data.toList.map fun b => toString b.toNat
+  let chunks := chunksOf 1024 bytes
+  let mut defs := ""
+  let mut refs : Array String := #[]
+  for (c, idx) in chunks.zipIdx do
+    let nm := s!"{pfx}_l{idx}"
+    defs := defs ++ s!"private noncomputable def {nm} : List UInt8 :=\n  {fmtList id c 64}\n\n"
+    refs := refs.push nm
+  return (defs, s!"ByteArray.mk (Array.mk {balancedAppend refs 0 refs.size})")
+
 /-! ## Chunked AST formatters -/
 
 def fmtHBlock (b : HBlock) : String :=
@@ -237,7 +252,8 @@ def emitHModuleDefs (pfx : String) (m : HModule) : String × String := Id.run do
 def emitCodeSectionDefs (pfx : String) (cs : CodeSection) : String × String := Id.run do
   let mut defs := ""
   let bcNm := s!"{pfx}_bc"
-  defs := defs ++ s!"private noncomputable def {bcNm} : ByteArray :=\n  {fmtByteArray cs.bytecode}\n\n"
+  let (bcDefs, bcExpr) := emitByteArrayDefs bcNm cs.bytecode
+  defs := defs ++ bcDefs ++ s!"private noncomputable def {bcNm} : ByteArray :=\n  {bcExpr}\n\n"
   let lowExpr ←
     match cs.lowering with
     | none => pure "none"
@@ -274,26 +290,201 @@ def emitCodeSectionDefs (pfx : String) (cs : CodeSection) : String × String := 
   let expr := s!"\{ name := {fmtStr cs.name}, bytecode := {bcNm}, symbols := {fmtList rep cs.symbols}, lowering := {lowExpr} }"
   (defs, expr)
 
-/-- Format a `Early.Rec` using separate `private def`s for each step in `aggregateCleanup` and
-    `evmLegalizeAdce` so no single definition is huge during elaboration. -/
+/-- Format a `Record` using separate `private def`s for each `FuncRecord` and optional cert tables
+    so large `-O0` records stay well within default elaboration heartbeats. -/
+def emitRecordDefs (pfx : String) (r : Record) : String × String := Id.run do
+  if r.funcs.length ≤ 16 then
+    return ("", fmtRecord r)
+  let mut defs := ""
+  let mut fRefs : List String := []
+  for (fr, idx) in r.funcs.zipIdx do
+    let nm := s!"{pfx}_fr{idx}"
+    defs := defs ++ s!"private noncomputable def {nm} : FuncRec :=\n  {fmtFuncRec fr}\n\n"
+    fRefs := fRefs ++ [nm]
+  let flagsExpr ← match r.flagsCert with
+    | none => pure "none"
+    | some xs =>
+      let nm := s!"{pfx}_flagsCert"
+      defs := defs ++ s!"private noncomputable def {nm} : Option (List (Nat × List Nat)) :=\n  some ({fmtList (fmtPair rep (fmtList rep)) xs})\n\n"
+      pure nm
+  let fpExpr ← match r.fpCert with
+    | none => pure "none"
+    | some xs =>
+      let chunks := chunksOf 16 xs
+      let mut refs : Array String := #[]
+      for (c, idx) in chunks.zipIdx do
+        let cnm := s!"{pfx}_fp_{idx}"
+        defs := defs ++ s!"private noncomputable def {cnm} : List (Nat × List (Nat × Nat)) :=\n  {fmtList (fmtPair rep (fmtList rep)) c}\n\n"
+        refs := refs.push cnm
+      let nm := s!"{pfx}_fpCert"
+      let body := if refs.isEmpty then "[]" else balancedAppend refs 0 refs.size
+      defs := defs ++ s!"private noncomputable def {nm} : Option (List (Nat × List (Nat × Nat))) :=\n  some ({body})\n\n"
+      pure nm
+  let drvExpr ← match r.derivedCert with
+    | none => pure "none"
+    | some (a, b, c) =>
+      let mut aRefs : Array String := #[]
+      for (ch, idx) in (chunksOf 16 a).zipIdx do
+        let cnm := s!"{pfx}_da_{idx}"
+        defs := defs ++ s!"private noncomputable def {cnm} : List (Nat × List Nat) :=\n  {fmtList (fmtPair rep (fmtList rep)) ch}\n\n"
+        aRefs := aRefs.push cnm
+      let mut bRefs : Array String := #[]
+      for (ch, idx) in (chunksOf 16 b).zipIdx do
+        let cnm := s!"{pfx}_db_{idx}"
+        defs := defs ++ s!"private noncomputable def {cnm} : List (Nat × List Nat) :=\n  {fmtList (fmtPair rep (fmtList rep)) ch}\n\n"
+        bRefs := bRefs.push cnm
+      let aBody := if aRefs.isEmpty then "[]" else balancedAppend aRefs 0 aRefs.size
+      let bBody := if bRefs.isEmpty then "[]" else balancedAppend bRefs 0 bRefs.size
+      let nm := s!"{pfx}_derivedCert"
+      defs := defs ++ s!"private noncomputable def {nm} : Option (List (Nat × List Nat) × List (Nat × List Nat) × List Nat) :=\n  some ({aBody}, {bBody}, {fmtList rep c})\n\n"
+      pure nm
+  let expr := s!"\{ arenaBase := {r.arenaBase}, heapLo := {r.heapLo}, funcs := {fmtList id fRefs}, fixedSlots := {r.fixedSlots}, flagsCert := {flagsExpr}, fpCert := {fpExpr}, derivedCert := {drvExpr} }"
+  (defs, expr)
+
+/-- Format a list of `HFunc`s using separate `private def`s when there are multiple functions. -/
+def emitHFuncListDefs (pfx : String) (fs : List HFunc) : String × String := Id.run do
+  if fs.isEmpty then
+    return ("", "[]")
+  let mut defs := ""
+  let mut refs : List String := []
+  for (f, idx) in fs.zipIdx do
+    let nm := s!"{pfx}_f{idx}"
+    defs := defs ++ s!"private noncomputable def {nm} : HFunc :=\n  {fmtHFunc f}\n\n"
+    refs := refs ++ [nm]
+  (defs, fmtList id refs)
+
+/-- Format a `Pre.Changed` with one `private def` per `HFunc`. -/
+def emitPreChangedDefs (pfx : String) (c : Pre.Changed) : String × String :=
+  if c.init.isEmpty && c.runtime.isEmpty then ("", "{ init := [], runtime := [] }")
+  else
+    let (di, ei) := emitHFuncListDefs s!"{pfx}_i" c.init
+    let (dr, er) := emitHFuncListDefs s!"{pfx}_r" c.runtime
+    (di ++ dr, s!"\{ init := {ei}, runtime := {er} }")
+
+/-- Format a `Prune.Dropped` with one `private def` per `HFunc`. -/
+def emitPruneDroppedDefs (pfx : String) (d : Prune.Dropped) : String × String :=
+  if d.init.isEmpty && d.runtime.isEmpty then ("", "{ init := [], runtime := [] }")
+  else
+    let (di, ei) := emitHFuncListDefs s!"{pfx}_i" d.init
+    let (dr, er) := emitHFuncListDefs s!"{pfx}_r" d.runtime
+    (di ++ dr, s!"\{ init := {ei}, runtime := {er} }")
+
+/-- Format a `Early.Head.DChanged` with one `private def` per `HFunc`. -/
+def emitDChangedDefs (pfx : String) (c : Early.Head.DChanged) : String × String :=
+  let (dc, ec) := emitPreChangedDefs s!"{pfx}_c" c.changed
+  (dc, s!"\{ changed := {ec}, declsInit := {fmtOpt fmtDecls c.declsInit}, declsRuntime := {fmtOpt fmtDecls c.declsRuntime} }")
+
+/-- Format a `Early.Head.Slot` using a def-emitting formatter. -/
+def emitSlotDefs {α : Type} (f : α → String × String) : Early.Head.Slot α → String × String
+  | .step x =>
+    let (d, e) := f x
+    (d, s!"(.step ({e}))")
+  | .unread s => ("", s!"(.unread {fmtStr s})")
+
+/-- Format a `Group.Step` with per-`HFunc` `private def`s so giant `-O0` steps never timeout. -/
+def emitGroupStepDefs (pfx : String) (st : Group.Step) : String × String :=
+  if Group.emptyStep st then ("", fmtGroupStep st)
+  else
+    emitSlotDefs (fun gc => Id.run do
+      let mut defs := ""
+      let mut subRefs : List String := []
+      for (sub, idx) in gc.steps.zipIdx do
+        let (cd, ce) := emitPreChangedDefs s!"{pfx}_s{idx}" sub.changed
+        let nm := s!"{pfx}_sub{idx}"
+        defs := defs ++ cd ++
+          s!"private noncomputable def {nm} : Group.Sub :=\n  \{ kind := {fmtStr sub.kind}, changed := {ce}, facts := {fmtSubFacts sub.facts} }\n\n"
+        subRefs := subRefs ++ [nm]
+      let (dd, de) := emitPruneDroppedDefs s!"{pfx}_dr" gc.dropped
+      defs := defs ++ dd
+      (defs, s!"\{ steps := {fmtList id subRefs}, dropped := {de}, added := {fmtCloneAdded gc.added} }")
+    ) st
+
+/-- Format a `Pre.Rec` using per-`HFunc` `private def`s. -/
+def emitPreRecDefs (r : Pre.Rec) : String × String :=
+  let (d1, e1) := emitPreChangedDefs "pre_ff" r.foldFresh
+  let (d2, e2) := emitPreChangedDefs "pre_kw" r.keccakWords
+  let (d3, e3) := emitPreChangedDefs "pre_pm" r.promoteMallocs
+  let (d4, e4) := emitPreChangedDefs "pre_ue" r.unitErasure
+  (d1 ++ d2 ++ d3 ++ d4,
+   s!"\{ foldFresh := {e1}, keccakWords := {e2}, promoteMallocs := {e3}, unitErasure := {e4} }")
+
+/-- Format a `Mem.Rec` using per-`HFunc` `private def`s. -/
+def emitMemRecDefs (m : Mem.Rec) : String × String := Id.run do
+  let (d1, e1) := emitPreChangedDefs "mem_es" m.legalizeEdgeSplit
+  let (d2, e2) := emitPreChangedDefs "mem_ml" m.memLegalize
+  let (d3, e3) := emitPreChangedDefs "mem_cc" m.memCfgCleanup
+  let mut defs := d1 ++ d2 ++ d3
+  let mut rawRefs : List String := []
+  for (st, idx) in m.rawMemoryCleanup.zipIdx do
+    let (ds, es) := emitGroupStepDefs s!"mem_raw{idx}" st
+    defs := defs ++ ds
+    if ds.isEmpty then
+      rawRefs := rawRefs ++ [es]
+    else
+      let nm := s!"mraw_{idx}"
+      defs := defs ++ s!"private noncomputable def {nm} : Group.Step :=\n  {es}\n\n"
+      rawRefs := rawRefs ++ [nm]
+  (defs, s!"\{ legalizeEdgeSplit := {e1}, memLegalize := {e2}, memCfgCleanup := {e3}, rawMemoryCleanup := {fmtList id rawRefs} }")
+
+/-- Format a `Early.Rec` using per-`HFunc` `private def`s for each step in `aggregateCleanup`,
+    `evmLegalizeAdce`, and cleanup passes so no single definition is huge during elaboration. -/
 def emitEarlyRecDefs (e : Early.Rec) : String × String := Id.run do
   let mut defs := ""
   let mut adceRefs : List String := []
   for (c, idx) in e.evmLegalizeAdce.zipIdx do
+    let (dc, ec) := emitPreChangedDefs s!"eadce{idx}" c
     let nm := s!"eadce_{idx}"
-    defs := defs ++ s!"private noncomputable def {nm} : Pre.Changed :=\n  {fmtPreChanged c}\n\n"
+    defs := defs ++ dc ++ s!"private noncomputable def {nm} : Pre.Changed :=\n  {ec}\n\n"
     adceRefs := adceRefs ++ [nm]
+  let (dcc1, ecc1) := emitPreChangedDefs "ecc1" e.evmLegalizeCfgCleanup
+  let (dcc2, ecc2) := emitPreChangedDefs "ecc2" e.postEvmLegalizeCfgCleanup
+  defs := defs ++ dcc1 ++ dcc2
   let mut aggRefs : List String := []
   for (st, idx) in e.aggregateCleanup.zipIdx do
-    if Group.emptyStep st then
-      aggRefs := aggRefs ++ [fmtGroupStep st]
+    let (ds, es) := emitGroupStepDefs s!"eagg{idx}" st
+    defs := defs ++ ds
+    if ds.isEmpty then
+      aggRefs := aggRefs ++ [es]
     else
       let nm := s!"eagg_{idx}"
-      defs := defs ++ s!"private noncomputable def {nm} : Group.Step :=\n  {fmtGroupStep st}\n\n"
+      defs := defs ++ s!"private noncomputable def {nm} : Group.Step :=\n  {es}\n\n"
       aggRefs := aggRefs ++ [nm]
+  let (dp, ep) := emitPruneDroppedDefs "epvp" e.postValidatePrune
+  defs := defs ++ dp
   let expr :=
-    s!"\{ evmLegalizeAdce := {fmtList id adceRefs}, evmLegalizeCfgCleanup := {fmtPreChanged e.evmLegalizeCfgCleanup}, postEvmLegalizeCfgCleanup := {fmtPreChanged e.postEvmLegalizeCfgCleanup}, aggregateCleanup := {fmtList id aggRefs}, postValidatePrune := {fmtPruneDropped e.postValidatePrune} }"
+    s!"\{ evmLegalizeAdce := {fmtList id adceRefs}, evmLegalizeCfgCleanup := {ecc1}, postEvmLegalizeCfgCleanup := {ecc2}, aggregateCleanup := {fmtList id aggRefs}, postValidatePrune := {ep} }"
   (defs, expr)
+
+/-- Format an `Early.Head.Rec` using per-`HFunc` `private def`s. -/
+def emitEarlyHeadRecDefs (d : Early.Head.Rec) : String × String :=
+  let (d1, e1) := emitSlotDefs (emitPreChangedDefs "hd_ea") d.expandAbi
+  let (d2, e2) := emitSlotDefs (emitPruneDroppedDefs "hd_pf") d.pruneFuncs
+  let (d3, e3) := emitSlotDefs (emitDChangedDefs "hd_el") d.evmLegalize
+  (d1 ++ d2 ++ d3, s!"\{ expandAbi := {e1}, pruneFuncs := {e2}, evmLegalize := {e3} }")
+
+/-- Format an `Early.Front.Rec` using per-`HFunc` `private def`s. -/
+def emitEarlyFrontRecDefs (f : Early.Front.Rec) : String × String := Id.run do
+  let mut defs := ""
+  let mut crRefs : List String := []
+  for (st, idx) in f.constref.zipIdx do
+    let (ds, es) := emitGroupStepDefs s!"fcr{idx}" st
+    defs := defs ++ ds
+    if ds.isEmpty then
+      crRefs := crRefs ++ [es]
+    else
+      let nm := s!"fcr_{idx}"
+      defs := defs ++ s!"private noncomputable def {nm} : Group.Step :=\n  {es}\n\n"
+      crRefs := crRefs ++ [nm]
+  let (d1, e1) := emitSlotDefs (emitDChangedDefs "fr_cd") f.constData
+  let (d2, e2) := emitSlotDefs (emitPreChangedDefs "fr_oc") f.objectCombine
+  let (d3, e3) := emitSlotDefs (emitPreChangedDefs "fr_op") f.objOutParam
+  let (d4, e4) := emitSlotDefs (emitPreChangedDefs "fr_ba") f.objByvalAbi
+  let (d5, e5) := emitSlotDefs (emitPreChangedDefs "fr_ae") f.objAbiElide
+  let (d6, e6) := emitSlotDefs (emitPreChangedDefs "fr_ls") f.objLoadStore
+  let (d7, e7) := emitSlotDefs (emitDChangedDefs "fr_ol") f.objLower
+  defs := defs ++ d1 ++ d2 ++ d3 ++ d4 ++ d5 ++ d6 ++ d7
+  (defs,
+   s!"\{ constref := {fmtList id crRefs}, constData := {e1}, objectCombine := {e2}, objOutParam := {e3}, objByvalAbi := {e4}, objAbiElide := {e5}, objLoadStore := {e6}, objLower := {e7} }")
 
 /-! ## File emission helper -/
 
@@ -370,10 +561,13 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let imp (m : String) := s!"import {modPrefix}.{m}"
 
   -- Layer 0: Bin.lean (~0.80 GB)
+  let (initDefs, initExpr) := emitByteArrayDefs "initBin" initBin
+  let (rtDefs, rtExpr) := emitByteArrayDefs "runtimeBin" runtimeBin
   writeOut outDir "Bin.lean" <|
     s!"namespace {ns}\n\n" ++
-    s!"noncomputable def initBin : ByteArray :=\n  {fmtByteArray initBin}\n\n" ++
-    s!"noncomputable def runtimeBin : ByteArray :=\n  {fmtByteArray runtimeBin}\n\n" ++
+    initDefs ++ rtDefs ++
+    s!"noncomputable def initBin : ByteArray :=\n  {initExpr}\n\n" ++
+    s!"noncomputable def runtimeBin : ByteArray :=\n  {rtExpr}\n\n" ++
     s!"end {ns}\n"
 
   -- Layer 0: Sharded Slice1Data (Slice1Sec_i, Slice1H, optional Slice1Mod -> thin Slice1Data)
@@ -408,14 +602,18 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       pure "some s_mod"
   let (hInitDefs, hInitExpr) := emitHModuleDefs "hinit" h.init.module
   let (hRtDefs, hRtExpr) := emitHModuleDefs "hrt" h.runtime.module
+  let (rrDefs, rrExpr) := emitRecordDefs "rr" rr
+  let (riDefs, riExpr) := emitRecordDefs "ri" ri
   writeOut outDir "Slice1H.lean" <|
     "import Fe.Sonatina.Stage3.Place.SidecarCheck\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
     hInitDefs ++ hRtDefs ++
     s!"noncomputable def h : H.Object :=\n  \{ init := \{ entry := {fmtStr h.init.entry}, symbols := {fmtList rep h.init.symbols}, module := {hInitExpr} }, runtime := \{ entry := {fmtStr h.runtime.entry}, symbols := {fmtList rep h.runtime.symbols}, module := {hRtExpr} } }\n\n" ++
-    s!"noncomputable def rr : Record :=\n  {fmtRecord rr}\n\n" ++
-    s!"noncomputable def ri : Record :=\n  {fmtRecord ri}\n\n" ++
+    rrDefs ++
+    s!"noncomputable def rr : Record :=\n  {rrExpr}\n\n" ++
+    riDefs ++
+    s!"noncomputable def ri : Record :=\n  {riExpr}\n\n" ++
     s!"noncomputable def planRuntime : SpillPlan :=\n  {fmtSpillPlan planRuntime}\n\n" ++
     s!"noncomputable def planInit : SpillPlan :=\n  {fmtSpillPlan planInit}\n\n" ++
     "noncomputable def plan (sec : String) : SpillPlan :=\n" ++
@@ -433,19 +631,22 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   -- Layer 0: Sharded PipeData (6 parallel files -> thin PipeData.lean)
   let (bInitDefs, bInitExpr) := emitHModuleDefs "binit" before.init.module
   let (bRtDefs, bRtExpr) := emitHModuleDefs "brt" before.runtime.module
+  let (preDefs, preExpr) := emitPreRecDefs pre
   writeOut outDir "PipeBefore.lean" <|
     "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-    bInitDefs ++ bRtDefs ++
+    bInitDefs ++ bRtDefs ++ preDefs ++
     s!"noncomputable def before : H.Object :=\n  \{ init := \{ entry := {fmtStr before.init.entry}, symbols := {fmtList rep before.init.symbols}, module := {bInitExpr} }, runtime := \{ entry := {fmtStr before.runtime.entry}, symbols := {fmtList rep before.runtime.symbols}, module := {bRtExpr} } }\n\n" ++
-    s!"noncomputable def pre : Pre.Rec :=\n  {fmtPreRec pre}\n\n" ++
+    s!"noncomputable def pre : Pre.Rec :=\n  {preExpr}\n\n" ++
     s!"end {ns}\n"
+  let (memDefs, memExpr) := emitMemRecDefs mem
   writeOut outDir "PipeMem.lean" <|
     "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-    s!"noncomputable def mem : Mem.Rec :=\n  {fmtMemRec mem}\n\n" ++
+    memDefs ++
+    s!"noncomputable def mem : Mem.Rec :=\n  {memExpr}\n\n" ++
     s!"end {ns}\n"
   let (earlyDefs, earlyExpr) := emitEarlyRecDefs early
   writeOut outDir "PipeEarly.lean" <|
@@ -455,17 +656,21 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     earlyDefs ++
     s!"noncomputable def early : Early.Rec :=\n  {earlyExpr}\n\n" ++
     s!"end {ns}\n"
+  let (headDefs, headExpr) := emitEarlyHeadRecDefs head
   writeOut outDir "PipeHead.lean" <|
     "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-    s!"noncomputable def head : Early.Head.Rec :=\n  {fmtEarlyHeadRec head}\n\n" ++
+    headDefs ++
+    s!"noncomputable def head : Early.Head.Rec :=\n  {headExpr}\n\n" ++
     s!"end {ns}\n"
+  let (frontDefs, frontExpr) := emitEarlyFrontRecDefs front
   writeOut outDir "PipeFront.lean" <|
     "import Fe.Sonatina.Stage3.Steps.PipeData\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-    s!"noncomputable def front : Early.Front.Rec :=\n  {fmtEarlyFrontRec front}\n\n" ++
+    frontDefs ++
+    s!"noncomputable def front : Early.Front.Rec :=\n  {frontExpr}\n\n" ++
     s!"end {ns}\n"
   let (irDefs, irModExpr) := emitHModuleDefs "irmod" ir.module
   writeOut outDir "PipeIr.lean" <|
@@ -1287,9 +1492,9 @@ inductive PairArm where
   | adceNorm
   | merge
   | trivPhi
-  | cleanupX
+  | cleanupX (L : List (Nat × Operand)) (f2Id f3Id : Nat)
   | brCanon
-  | brCanonX
+  | brCanonX (f1Id f2Id : Nat)
   | aggAlias (L : List (Nat × Operand))
   | aggSplit
   | aggComb
@@ -1321,9 +1526,9 @@ def PairArm.bucket : PairArm → String
   | .adceNorm => "AdceNorm"
   | .merge => "Merge"
   | .trivPhi => "TrivPhi"
-  | .cleanupX => "CleanupX"
+  | .cleanupX .. => "CleanupX"
   | .brCanon => "BrCanon"
-  | .brCanonX => "BrCanonX"
+  | .brCanonX .. => "BrCanonX"
   | .aggAlias .. => "AggAlias"
   | .aggSplit => "AggSplit"
   | .aggComb => "AggComb"
@@ -1344,16 +1549,16 @@ def PairArm.bucket : PairArm → String
   | .kbAlias .. => "KbAlias"
 
 def PairArm.isLight : PairArm → Bool
-  | .adceNorm | .merge | .trivPhi | .brCanon | .aggAlias .. | .objLs .. => true
+  | .adceNorm | .merge | .trivPhi | .cleanupX .. | .brCanon | .brCanonX .. | .aggAlias .. | .objLs .. | .hop .. => true
   | _ => false
 
 def PairArm.leafImport : PairArm → String
   | .adceNorm => "Fe.Sonatina.Stage3.Steps.AdceNormCheck"
   | .merge => "Fe.Sonatina.Cfg.MergeCheck"
   | .trivPhi => "Fe.Sonatina.Stage3.Steps.TrivPhiCheck"
-  | .cleanupX => "Fe.Sonatina.Stage3.Steps.ModStep"
+  | .cleanupX .. => "Fe.Sonatina.Stage3.Steps.CleanupXCheck"
   | .brCanon => "Fe.Sonatina.Stage3.Steps.BrCanonCheck"
-  | .brCanonX => "Fe.Sonatina.Stage3.Steps.ModStep"
+  | .brCanonX .. => "Fe.Sonatina.Stage3.Steps.BrCanonXCheck"
   | .aggAlias .. => "Fe.Sonatina.Stage3.Steps.AggAliasCheck"
   | .aggSplit => "Fe.Sonatina.Stage3.Steps.AggSplit"
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggComb"
@@ -1361,7 +1566,7 @@ def PairArm.leafImport : PairArm → String
   | .objLs .. => "Fe.Sonatina.Stage3.Steps.ObjLsCheck"
   | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRange"
   | .cae .. => "Fe.Sonatina.Stage3.Steps.Cae"
-  | .hop .. => "Fe.Sonatina.Stage3.Steps.Hop"
+  | .hop .. => "Fe.Sonatina.Stage3.Steps.HopDecideCheck"
   | .sccp => "Fe.Sonatina.Stage3.Steps.SccpAlias"
   | .branchPrune => "Fe.Sonatina.Stage3.Steps.BranchPrune"
   | .branchPruneX => "Fe.Sonatina.Stage3.Steps.BranchPruneX"
@@ -1376,9 +1581,9 @@ def PairArm.soundImport : PairArm → String
   | .adceNorm => "Fe.Sonatina.Stage3.Steps.AdceNorm"
   | .merge => "Fe.Sonatina.Stage3.Steps.Merge"
   | .trivPhi => "Fe.Sonatina.Stage3.Steps.TrivPhi"
-  | .cleanupX => "Fe.Sonatina.Stage3.Steps.CleanupX"
+  | .cleanupX .. => "Fe.Sonatina.Stage3.Steps.CleanupX"
   | .brCanon => "Fe.Sonatina.Stage3.Steps.BrCanon"
-  | .brCanonX => "Fe.Sonatina.Stage3.Steps.BrCanonX"
+  | .brCanonX .. => "Fe.Sonatina.Stage3.Steps.BrCanonX"
   | .aggAlias .. => "Fe.Sonatina.Stage3.Steps.AggAlias"
   | .aggSplit => "Fe.Sonatina.Stage3.Steps.AggSplit"
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggComb"
@@ -1398,6 +1603,8 @@ def PairArm.soundImport : PairArm → String
   | .kbAlias .. => "Fe.Sonatina.Stage3.Steps.KbAlias"
 
 def PairArm.extraFnIds : PairArm → List Nat
+  | .cleanupX _ f2Id f3Id => [f2Id, f3Id]
+  | .brCanonX f1Id f2Id => [f1Id, f2Id]
   | .objLs kf1 kf2 kf3 kf4 _ _ _ _ _ => [kf1, kf2, kf3, kf4]
   | .cae midId _ _ _ _ _ => [midId]
   | _ => []
@@ -1520,8 +1727,16 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
   | "cfg_cleanup" =>
     if Cfg.checkMergeH f f' then return (.merge, st)
     else if TrivPhi.checkFunc structs globals f f' then return (.trivPhi, st)
-    else if CleanupX.checkFunc (ModStep.declsSec structs globals) f f' then return (.cleanupX, st)
-    else throw s!"cfg_cleanup needs CleanupCut on {f.name}"
+    else
+      let L := TrivPhi.infer f f'
+      let f₁ := CleanupX.aliased L f
+      let f₂ := CleanupX.dropDead f₁ f'
+      let f₃ := (CleanupX.collapseAll? f₂ f').getD f₂
+      if CleanupX.checkWitness structs globals f f' L f₂ f₃ then
+        let (id2, st) := st.intern f₂
+        let (id3, st) := st.intern f₃
+        return (.cleanupX L id2 id3, st)
+      else throw s!"cfg_cleanup needs CleanupCut on {f.name}"
   | "aggregate_combine" =>
     if AggAlias.checkFunc structs globals f f' then
       let L := AggAlias.aliases f f'
@@ -1539,8 +1754,13 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     else throw s!"aggregate_scalarize failed on {f.name}"
   | "branch_canonicalize" =>
     if BrCanon.checkFunc f f' then return (.brCanon, st)
-    else if BrCanonX.checkFunc (ModStep.declsSec structs globals) f f' then return (.brCanonX, st)
-    else throw s!"branch_canonicalize failed on {f.name}"
+    else
+      let (f₁, f₂) := BrCanonX.mids f f'
+      if BrCanonX.checkWitness structs globals f f' f₁ f₂ then
+        let (id1, st) := st.intern f₁
+        let (id2, st) := st.intern f₂
+        return (.brCanonX id1 id2, st)
+      else throw s!"branch_canonicalize failed on {f.name}"
   | "object_load_store" =>
     if Cfg.AdceNorm.checkFunc structs globals f f' then return (.adceNorm, st)
     else tryObjLs st
@@ -1694,15 +1914,48 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
 
   -- Fast path: -O0 (empty ModOpt record and U.module == M.module)
   if mo.all ModOpt.Pass.isEmpty && U.module == M.module then
+    let objUnopt0 :=
+      s!"Object.ofModule unopt.module unopt.initEntry unopt.runtimeEntry\n      {symExprI}\n      {symExprR}"
     writeOut outDir "Slice3gRefines.lean" <|
       "import Fe.Sonatina.Stage3.Steps.Slice3g\n" ++
       s!"{imp "Refines"}\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-      "theorem refines_bin_unopt :=\n  refines_bin_ir\n\n" ++
-      "theorem deploy_code_bin_unopt :=\n  @deploy_code_bin_ir\n\n" ++
-      "theorem deployed_bin_unopt :=\n  @deployed_bin_ir\n\n" ++
-      "theorem globalsRead_unopt :=\n  globalsRead_ir\n\n" ++
+      "noncomputable abbrev unopt : Select.Handover := ir\n\n" ++
+      "theorem refines_bin_unopt :\n" ++
+      s!"    RefinesOnH .P1 runtimeBin ({objUnopt0}) CalldataFits ∧\n" ++
+      s!"      RefinesDeployH .P1 initBin ({objUnopt0}) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=\n" ++
+      "  refines_bin_ir\n\n" ++
+      "theorem deploy_code_bin_unopt {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}\n" ++
+      "    {I : ExecutionEnv} {args : ByteArray} (hI : I.code = initBin ++ args)\n" ++
+      "    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)\n" ++
+      "    {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}\n" ++
+      "    (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :\n" ++
+      s!"    ({deployConcl}) ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧\n" ++
+      s!"      (({objUnopt0}).Deploy args I (World.init σ A feed) .ub ∨\n" ++
+      s!"        ({objUnopt0}).Deploy args I (World.init σ A feed) .exhausted) :=\n" ++
+      "  deploy_code_bin_ir hI ho hperm hcf hcs hx\n\n" ++
+      "theorem deployed_bin_unopt {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}\n" ++
+      "    {I : ExecutionEnv} {args : ByteArray} (hI : I.code = initBin ++ args)\n" ++
+      "    (ho : OwnerExists σ I) (hperm : I.perm = true) (hcf : CalldataFits I) (hcs : CodeFits I)\n" ++
+      "    {accounts : AccountMap} {g' : UInt256} {A' : Substate} {code : ByteArray}\n" ++
+      "    (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :\n" ++
+      "    ∃ feed, RealFeed σ σ₀ g A I feed ∧ ∃ out,\n" ++
+      s!"      ({objUnopt0}).Deploy args I (World.init σ A feed) out ∧\n" ++
+      "      (out = .ub ∨ out = .exhausted ∨\n" ++
+      "        (∃ r, out = .ends r ∧ Agrees .P1 (Ξ σ σ₀ g A I) (some r)) ∧\n" ++
+      s!"        (∃ tail, code = runtimeBin ++ tail ∧ tail.size = {s3f.tailK}) ∧\n" ++
+      "        ∀ σ₁ σ₁₀ g₁ A₁ I₁, I₁.code = code → OwnerExists σ₁ I₁ → CalldataFits I₁ →\n" ++
+      s!"          RefinesForH .P1 ({objUnopt0}) σ₁ σ₁₀ g₁ A₁ I₁) := by\n" ++
+      "  rw [← code_init] at hI\n" ++
+      "  rw [← code_runtime]\n" ++
+      "  exact slice3g_deployed_of_refines validate check_spills place_check s13_check\n" ++
+      "    pre_check mem_check early_check head_check front_check select_check\n" ++
+      "    (ObjRefinesQ.refl _ _ _) deploy_tail hI ho hperm hcf hcs hx\n\n" ++
+      "theorem globalsRead_unopt :\n" ++
+      s!"    ({objUnopt0}).runtime.GlobalsRead runtimeBin ∧\n" ++
+      s!"      ({objUnopt0}).init.GlobalsRead initBin :=\n" ++
+      "  globalsRead_ir\n\n" ++
       s!"end {ns}\n"
     writeOut outDir "Audit.lean" <|
       s!"{imp "Slice3gRefines"}\n\n" ++
@@ -1804,6 +2057,9 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
           if sub.changed.isEmpty then continue
           let preList := sub.changed.runtime
           if p.name == "dead_arg_elim" then
+            unless SigOpt.secCheckUpdate ⟨curM, M.initEntry, []⟩ preList &&
+                SigOpt.secCheckUpdate ⟨curM, M.runtimeEntry, []⟩ preList do
+              throw (IO.userError s!"pre-flight failed in {p.name}: SigOpt refused")
             let mPrev := curM.update preList
             let (preIds, st') := st.internList preList
             st := st'
@@ -1840,6 +2096,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
                 if sub.kind == "cfg_cleanup" then needCut := true
                 else throw (IO.userError s!"pre-flight failed in {p.name}/{sub.kind}: {msg}")
             if needCut then
+              unless CleanupCut.secCheckUpdate ⟨curM, M.runtimeEntry, []⟩ preList do
+                throw (IO.userError s!"pre-flight failed in {p.name}/cfg_cleanup: CleanupCut refused")
               let (preIds, st') := st.internList preList
               st := st'
               let (idxPrev, st', ms') := pushMod mPrev st modStates
@@ -1958,15 +2216,18 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     | .trivPhi =>
       (s!"theorem p_{id} : TrivPhi.checkFunc mStructs mGlobals {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun S I hs hg _ => FuncSim.ofEqSub (TrivPhi.checkFunc_sound p_{id} S.ctx I hs hg)")
-    | .cleanupX =>
-      (s!"theorem p_{id} : CleanupX.checkFunc (ModStep.declsSec mStructs mGlobals) {p} {q} = true := by\n  decide +kernel\n\n",
-       s!"fun S I hs hg _ => ModStep.cleanupX_funcSimV p_{id} S I hs hg")
+    | .cleanupX L f2Id f3Id =>
+      let f2 := s!"mfn_{f2Id}"; let f3 := s!"mfn_{f3Id}"
+      (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+       s!"theorem p_{id} : CleanupX.checkWitness mStructs mGlobals {p} {q} wL_{id} {f2} {f3} = true := by\n  decide +kernel\n\n",
+       s!"fun S I hs hg _ => FuncSim.ofEqSub (CleanupX.checkWitness_sound p_{id} S I hs hg)")
     | .brCanon =>
       (s!"theorem p_{id} : BrCanon.checkFunc {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun c I _ _ => BrCanon.checkFunc_sound p_{id} c I")
-    | .brCanonX =>
-      (s!"theorem p_{id} : BrCanonX.checkFunc (ModStep.declsSec mStructs mGlobals) {p} {q} = true := by\n  decide +kernel\n\n",
-       s!"fun S I hs hg _ => ModStep.brCanonX_funcSimV p_{id} S I hs hg")
+    | .brCanonX f1Id f2Id =>
+      let f1 := s!"mfn_{f1Id}"; let f2 := s!"mfn_{f2Id}"
+      (s!"theorem p_{id} : BrCanonX.checkWitness mStructs mGlobals {p} {q} {f1} {f2} = true := by\n  decide +kernel\n\n",
+       s!"fun S I hs hg _ => BrCanonX.checkWitness_sound p_{id} S.ctx I hs hg")
     | .aggAlias L =>
       let w := s!"wL_{id}"
       (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
@@ -2065,7 +2326,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
        s!"theorem p_{id} : KbAlias.checkFunc false mStructs mGlobals wRec_{id} {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun S I hs hg hcf => KbAlias.checkFunc_sound p_{id} S.ctx I hs hg hcf (fun h => by cases h)")
 
-  -- Emit batched leaf files per bucket (≤ 200 blocks & ≤ 12 items per batch)
+  -- Emit batched leaf files per bucket (≤ 180/150 blocks & ≤ 12/8 items per batch;
+  -- large ObjLs items > 120 blocks split into 11 parallel conjunct leaves)
   for (bName, items) in buckets.toList do
     if hItems : 0 < items.size then
     let firstArm := items[0].arm
@@ -2078,6 +2340,57 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     let mut curBatch : Array PairItem := #[]
     let mut curBlks : Nat := 0
     for it in items do
+      match it.arm with
+      | .objLs kf1 kf2 kf3 kf4 kX kR kL kAliasL kD =>
+        if it.blks > 120 then
+          let id := it.id
+          let p := s!"mfn_{it.preId}"; let q := s!"mfn_{it.postId}"
+          let f1 := s!"mfn_{kf1}"; let f2 := s!"mfn_{kf2}"; let f3 := s!"mfn_{kf3}"; let f4 := s!"mfn_{kf4}"
+          let dataMod := s!"Mod_ObjLs_S{id}_Data"
+          writeOut outDir s!"{dataMod}.lean" <|
+            "import Fe.Sonatina.Stage3.Steps.ObjLsCheck\n\n" ++
+            s!"namespace {ns}\n\n" ++
+            "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place\n\n" ++
+            s!"noncomputable def wX_{id} : List (Nat × Nat) :=\n  {fmtList rep kX}\n" ++
+            s!"noncomputable def wR_{id} : Cfg.MemAvail.Entry :=\n  {fmtObjLsEntry kR}\n" ++
+            s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep kL}\n" ++
+            s!"noncomputable def wAL_{id} : List (Nat × Operand) :=\n  {fmtList rep kAliasL}\n" ++
+            s!"noncomputable def wD_{id} : List Nat :=\n  {fmtList rep kD}\n\n" ++
+            s!"end {ns}\n"
+          manifestEntries := manifestEntries.push (fmtManifestEntry dataMod "0" "light" [])
+          let conjs : List (Nat × List Nat × String) := [
+            (1, [it.preId, kf1], s!"theorem p_{id}_1 : Cfg.AddFresh.addOkB {p} {f1} = true := by decide +kernel\n"),
+            (2, [kf1], s!"theorem p_{id}_2 : Cfg.hPre {f1} = true := by decide +kernel\n"),
+            (3, [kf1], s!"theorem p_{id}_3 : Cfg.MemAvail.hintOk mStructs {f1} wR_{id} = true := by decide +kernel\n"),
+            (4, [kf1, it.postId], s!"theorem p_{id}_4 : Cfg.MemAvail.fwdOf mStructs {f1} wX_{id} wR_{id} (fun y => !inSet (natSet ({q}).ids) y) = wL_{id} := by decide +kernel\n"),
+            (5, [kf1], s!"theorem p_{id}_5 : LoadStore.locatedB {f1} wL_{id} = true := by decide +kernel\n"),
+            (6, [kf1, kf2], s!"theorem p_{id}_6 : Cfg.AdceH.checkFunc mStructs mGlobals (ImmFold.mapFunc wL_{id} {f1}) {f2} = true := by decide +kernel\n"),
+            (7, [kf2], s!"theorem p_{id}_7 : Cfg.hPre {f2} = true := by decide +kernel\n"),
+            (8, [kf2], s!"theorem p_{id}_8 : AggAlias.aliasWfWith {f2} (Steps.defsOf ({f2}).skel) ({f2}).dom wAL_{id} = true := by decide +kernel\n"),
+            (9, [kf2, kf3], s!"theorem p_{id}_9 : Cfg.AdceH.checkFunc mStructs mGlobals (ImmFold.mapFunc wAL_{id} {f2}) {f3} = true := by decide +kernel\n"),
+            (10, [kf3, kf4], s!"theorem p_{id}_10 : LsDead.deadOk mStructs wD_{id} {f3} {f4} = true := by decide +kernel\n"),
+            (11, [kf4, it.postId], s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFunc mStructs mGlobals {f4} {q} = true := by decide +kernel\n")
+          ]
+          for (ci, fnIds, stmt) in conjs do
+            let cMod := s!"Mod_ObjLs_S{id}_C{ci}"
+            let (shNames, shImps) := emitShardsImp fnIds
+            writeOut outDir s!"{cMod}.lean" <|
+              "import Fe.Sonatina.Stage3.Steps.ObjLsCheck\n" ++
+              s!"{imp "ModDecls"}\n{imp dataMod}\n{shImps}\n\n" ++
+              s!"namespace {ns}\n\n" ++
+              "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place\n\n" ++
+              stmt ++ "\n" ++
+              s!"end {ns}\n"
+            manifestEntries := manifestEntries.push (fmtManifestEntry cMod "1" "light" ("ModDecls" :: dataMod :: shNames))
+            modChainDeps := modChainDeps.push cMod
+          let pf :=
+            s!"⟨{f3}, {f4}, rfl, rfl, " ++
+            s!"fun c I hc hg => (ObjLs.witnessHopV p_{id}_1 p_{id}_2 p_{id}_3 p_{id}_4 p_{id}_5 p_{id}_6 c I hc hg (AggAlias.checkWitness_sound p_{id}_7 p_{id}_8 p_{id}_9 c I hc hg)).toVO, " ++
+            s!"fun _ _ hc _ => LsDeadSim.deadOk_sound (hc.symm ▸ p_{id}_10), " ++
+            s!"fun c I hc hg => Cfg.AdceNorm.checkFunc_sound p_{id}_11 c I hc hg⟩"
+          pairProofExpr := pairProofExpr.insert id pf
+          continue
+      | _ => pure ()
       if !curBatch.isEmpty && (curBlks + it.blks > maxBlks || curBatch.size >= maxCnt) then
         batches := batches.push curBatch
         curBatch := #[it]
@@ -2469,6 +2782,32 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
   writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
   IO.println s!"generated slice3g instance in {outDir} ({manifestEntries.size} modules total)"
 
+/-- Batch mode for corpus sweeps: reads TSV rows `slug\tsidecar\toutDir\tmodPrefix\tname`,
+    runs `runSlice3g` on each in a single Lean startup, and prints `BATCH\t<slug>\t<status>\t<ms>\t<detail>`. -/
+def runSlice3gBatch (tsvPath : String) (chunkSize : Nat) : IO Unit := do
+  let content ← IO.FS.readFile tsvPath
+  for rawLine in content.splitOn "\n" do
+    let line := rawLine.replace "\r" ""
+    if line.isEmpty then continue
+    match line.splitOn "\t" with
+    | [slug, sidecar, outDir, modPrefix, name] =>
+      let t0 ← IO.monoMsNow
+      try
+        runSlice3g sidecar "-" "-" outDir modPrefix name chunkSize
+        let dt := (← IO.monoMsNow) - t0
+        IO.println s!"BATCH\t{slug}\tok\t{dt}\t"
+      catch e =>
+        let dt := (← IO.monoMsNow) - t0
+        let msg := (toString e).replace "\n" " " |>.replace "\t" " "
+        let hasSub (sub : String) : Bool := (msg.splitOn sub).length > 1
+        let status := if hasSub "pre-flight failed" || hasSub "unread ModOpt" ||
+            hasSub "unsupported added" || hasSub "slice3f pre-flight" then
+          "refused"
+        else "error"
+        IO.println s!"BATCH\t{slug}\t{status}\t{dt}\t{msg}"
+    | _ =>
+      IO.println s!"BATCH\t<bad-row>\terror\t0\t{line}"
+
 end GenInstance
 
 def main (args : List String) : IO Unit := do
@@ -2477,9 +2816,14 @@ def main (args : List String) : IO Unit := do
     GenInstance.runSlice3f sidecar initBin runtimeBin outDir modPrefix name
   | "slice3g" :: sidecar :: initBin :: runtimeBin :: outDir :: modPrefix :: name :: rest =>
     let chunkSize := match rest with
-      | ["--chunk", n] => n.toNat?.getD 25
-      | _ => 25
+      | ["--chunk", n] => n.toNat?.getD 10
+      | _ => 10
     GenInstance.runSlice3g sidecar initBin runtimeBin outDir modPrefix name chunkSize
+  | "slice3g-batch" :: tsvPath :: rest =>
+    let chunkSize := match rest with
+      | ["--chunk", n] => n.toNat?.getD 10
+      | _ => 10
+    GenInstance.runSlice3gBatch tsvPath chunkSize
   | "objls" :: sidecar :: func :: outDir :: modPrefix :: name :: rest =>
     GenInstance.runObjLs sidecar func outDir modPrefix name (rest.contains "--split")
   | "inline" :: sidecar :: outDir :: modPrefix :: name :: rest =>
