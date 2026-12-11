@@ -1147,7 +1147,7 @@ variable {c : H.Ctx} {I : ExecutionEnv} {C : CallRel (HLang c I)}
     `ub` or `exhausted`, or halts as the output, or goes on as it with the windows `go` gives open. -/
 theorem body_cov {f : HFunc} (hP : hPre f = true) (hC : CallValid C) {b : Nat} {bb : HBlock} (hbb : f.block? b = some bb)
     (hr : (f.dom.reach.find? b).isSome = true) :
-    ∀ (inp : List HStmt) (W : List Win) (out : List HStmt) {Wₑ : List Win}, go c.structs f W inp out = some Wₑ →
+    ∀ (inp : List HStmt) (W : List Win) (out : List HStmt) {Wₑ : List Win}, go c.structs f f.decls W inp out = some Wₑ →
     ∀ {k : Nat}, bb.body.drop k = inp → ∀ {env : (HLang c I).Env} {σs σo : (HLang c I).St} {bo : (HLang c I).BO},
     PointFacts c f b k env σs → WinsInv W env σs σo → ExecBodyO (HLang c I) C env out σo bo →
     (∃ x, (x = .ub ∨ x = .exhausted) ∧ ExecBodyO (HLang c I) C env inp σs (.halt x)) ∨
@@ -1355,7 +1355,17 @@ structure Spec (structs : List (String × List Ty)) (f f' : HFunc) (M : Steps.Na
   pre : hPre f = true
   params : f'.params = f.params
   blocks : List.Forall₂ (fun ob bb : HBlock => ob.id = bb.id ∧ ob.phis = bb.phis ∧ ob.term = bb.term ∧
-    ∃ W, go structs f (claimAt M bb.id) bb.body ob.body = some W ∧ termOk M f.blockMap W bb.term = true) f'.blocks f.blocks
+    ∃ W, go structs f f.decls (claimAt M bb.id) bb.body ob.body = some W ∧ termOk M f.blockMap W bb.term = true)
+    f'.blocks f.blocks
+
+/-- `covOk` is `covWith` of some claims: none, or those `claims` finds. -/
+theorem covOk_covWith {structs : List (String × List Ty)} {f f' : HFunc} (h : covOk structs f f' = true) :
+    ∃ R, covWith structs f f' R = true := by
+  unfold covOk at h
+  rw [Bool.and_eq_true, Bool.or_eq_true] at h
+  rcases h with ⟨hs, hb | hb⟩
+  · exact ⟨[], by unfold covWith; rw [Bool.and_eq_true]; exact ⟨hs, hb⟩⟩
+  · exact ⟨_, by unfold covWith; rw [Bool.and_eq_true]; exact ⟨hs, hb⟩⟩
 
 /-- What `covWith` checks of the claims `R`, as a `Spec` over their map. -/
 theorem covWith_spec {structs : List (String × List Ty)} {f f' : HFunc} {R : Claims} (h : covWith structs f f' R = true) :
@@ -1527,7 +1537,8 @@ end func
 /-- An accepted pair is a refinement at `Rel.eqSubV`: from the same valid arguments and state, under calls that keep pointers
     valid, the input's run halts `ub` or `exhausted`, or is the output's. -/
 theorem covSim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (h : covOk c.structs f f' = true) : FuncSimV c I f' f := by
-  have hS := covWith_spec h
+  obtain ⟨R, hR⟩ := covOk_covWith h
+  have hS := covWith_spec hR
   intro C hC C' hC' ρ args' args st' st o' ha hs hrun
   obtain ⟨og, ⟨e', env, he', hp, hr⟩, hog⟩ :=
     FuncSim.refl (Rel.eqSubV_fund c I) f' C C' hC' ρ args' args st' st o' ha hs hrun
@@ -1542,7 +1553,7 @@ theorem covSim {c : H.Ctx} {I : ExecutionEnv} {f f' : HFunc} (h : covOk c.struct
   subst hsz
   have hF : BlkFacts c f env st none :=
     ⟨rootInv_init hS.pre hp₂, (fun p hp' => by cases hp'), bindVals_valid (EnvValid.empty _) hvs hp₂, hm⟩
-  have hE : EdgeInv c I f (Steps.NatMap.ofList (claims c.structs f f')) env none (hSyn.bid e₀) st st := fun _ env₁ _ _ =>
+  have hE : EdgeInv c I f (Steps.NatMap.ofList R) env none (hSyn.bid e₀) st st := fun _ env₁ _ _ =>
     winsInv_same _ env₁ st
   rcases execBlocks_cov hS hC hr st (entry_inv hS.pre he₀ hp₂) hF hE with ⟨x, hx, hb⟩ | hb
   · exact ⟨.halt x, ⟨e₀, env, he₀, hp₂, hb⟩, .inl ⟨x, rfl, hx⟩⟩
