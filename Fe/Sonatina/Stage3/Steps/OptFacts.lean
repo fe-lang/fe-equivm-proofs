@@ -178,7 +178,7 @@ inductive InlineShape where
   | full
   deriving Repr, DecidableEq, Lean.ToExpr
 
-/-- One inlined call of the module optimizer's `inline` pass (sidecar version 15: a function step `{"func": FUNC, "inline":
+/-- One inlined call of the module optimizer's `inline` pass (sidecar version 16: a function step `{"func": FUNC, "inline":
     SITE}` of an `inline_trivial` or `inline_full` step), the compiler's claim of how it rebuilt the caller (`s4/modsteps`, the
     rebuild rule):
     - `caller`, `callee`: `FUNC`, `CALLEE`; the callee as the module had it when the site was inlined;

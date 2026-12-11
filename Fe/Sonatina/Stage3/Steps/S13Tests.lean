@@ -6,7 +6,7 @@ import Fe.Sonatina.Stage3.Steps.S13Why
 # Tests of S13 (`s3/slice2/PLAN.md` §6 step 5)
 
 At the interpreter: `S13.check` on the real record of FeConstant, FeScalarStore, FeERC20 and Aborter as
-corpus v23 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 15), both
+corpus v24 writes them at `-O0` (`S13Tests/*.O0.sidecar.json`, sidecar version 16), both
 sections, accepts, and so does `Pre.check` on the record of the four passes before the split (no
 step, and the object before `fold_fresh` is the one before the split); mutants made by editing the
 objects the reader builds from the record (the record's `lowered` functions, or the functions of
@@ -516,11 +516,11 @@ def modAt {α : Type} (i : Nat) (f : α → α) (l : List α) : List α :=
 
 #eval show IO Unit from do
   let text ← IO.FS.readFile (path "FeConstant")
-  -- version 15 only (the reader's own check: the sidecar readers reject 14 too, below), and the record
+  -- version 16 only (the reader's own check: the sidecar readers reject 15 too, below), and the record
   -- must be there
-  for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] do
+  for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] do
     errorsWith s!"version {v}" s!"sidecar version {v}: no record"
-      (objectsOf (text.replace "\"version\": 15" s!"\"version\": {v}"))
+      (objectsOf (text.replace "\"version\": 16" s!"\"version\": {v}"))
   errors "no record" (objectsOf (text.replace "\"pre_machine_steps\"" "\"pre_machine_steps_\""))
   let .ok (pre, S') := preOf text "runtime" | fail "FeConstant: no record"
   unless pre.beforeFold.length == 53 && pre.changed.map (·.length) == [0, 0, 0, 0, 5] do
@@ -959,18 +959,18 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
   let src (f : String → String) := obj (editLowering "init" "source_ir" (modStr f) json)
   let mach (f : String → String) := side (editLowering "init" "machine_ir" (modStr f) json)
   unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
-  -- version 14 (`profile.passes` with `storage_forwarding`) is not read by either reader, nor are 6, 7, 8, 9, 10, 11,
-  -- 12, 13 and 16
-  for v in [6, 7, 8, 9, 10, 11, 12, 13, 14, 16] do
-    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 15]"
+  -- version 15 (`profile.passes` with five keys) is not read by either reader, nor are 6, 7, 8, 9, 10, 11, 12, 13, 14
+  -- and 17
+  for v in [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17] do
+    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 16]"
       (obj (json.setObjVal! "version" (toJson v)))
-    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 15]"
+    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 16]"
       (side (json.setObjVal! "version" (toJson v)))
-  -- the placement record is read from version 15 only: both sections of this file's version 15 read,
-  -- and no other version does, version 14 (the one before) among them
+  -- the placement record is read from version 16 only: both sections of this file's version 16 read,
+  -- and no other version does, version 15 (the one before) among them
   for sec in ["init", "runtime"] do
     unless (placementOf text sec).isOk do fail s!"FeConstant: the placement record of {sec}"
-    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16] do
+    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17] do
       errorsWith s!"placementOf, version {v}, {sec}" s!"sidecar version {v} has no placement record"
         (placementOf (json.setObjVal! "version" (toJson v)).compress sec)
   let func := "\nfunc "

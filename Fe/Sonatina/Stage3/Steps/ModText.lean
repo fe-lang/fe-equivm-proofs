@@ -1,5 +1,5 @@
 /-!
-# The texts of the module optimizer's record (sidecar version 15, `s4/modsteps`)
+# The texts of the module optimizer's record (sidecar version 16, `s4/modsteps`)
 
 The record `module_steps` (`ModRead.lean`) is a replay of texts: from `ir_unoptimized`, each step changes the text of one
 function, by line edits or, for an inlined call, by a rebuild from the caller, the callee and the site the compiler
