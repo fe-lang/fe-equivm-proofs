@@ -511,6 +511,12 @@ structure Slice3fMeta where
   layer1HeavyMods : List (String × List String)
   refinesDeps : List String
 
+/-- Combine per-index `Group.checkPassIndices` theorems via `Group.checkPassIndices_cons`. -/
+def combineGroupHeavy (pfx : String) : List Nat → String
+  | [] => "rfl"
+  | [i] => s!"{pfx}_{i}"
+  | i :: rest => s!"(Group.checkPassIndices_cons {pfx}_{i} {combineGroupHeavy pfx rest})"
+
 def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String) : IO Slice3fMeta := do
   let text ← IO.FS.readFile sidecarPath
   let .ok (s, h, rr, ri) := slice1FixtureOf text
@@ -829,16 +835,18 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
   if !emptyRaw && !rawHeavy.isEmpty then
-    extraImports := extraImports ++ [imp "MemGroup"]
-    extraFiles := extraFiles + 1
-    writeOut outDir "MemGroup.lean" <|
-      "import Fe.Sonatina.Stage3.Steps.Group\n" ++
-      s!"{imp "PipeData"}\n\n" ++
-      s!"namespace {ns}\n\n" ++
-      "open Fe.Sonatina.Stage3.Place\n\n" ++
-      s!"theorem mem_raw_heavy : Group.checkPassIndices Group.rawPasses {fmtNatList rawHeavy} mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
-      "  decide +kernel\n\n" ++
-      s!"end {ns}\n"
+    for idx in rawHeavy do
+      let modNm := s!"MemGroup_{idx}"
+      extraImports := extraImports ++ [imp modNm]
+      extraFiles := extraFiles + 1
+      writeOut outDir s!"{modNm}.lean" <|
+        "import Fe.Sonatina.Stage3.Steps.Group\n" ++
+        s!"{imp "PipeData"}\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        "open Fe.Sonatina.Stage3.Place\n\n" ++
+        s!"theorem mem_raw_heavy_{idx} : Group.checkPassIndices Group.rawPasses [{idx}] mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
+        "  decide +kernel\n\n" ++
+        s!"end {ns}\n"
 
   -- EarlyCheck: always pure lightweight (~0.85 GB)
   writeOut outDir "EarlyCheck.lean" <|
@@ -879,16 +887,18 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
   if !emptyAgg && !aggHeavy.isEmpty then
-    extraImports := extraImports ++ [imp "EarlyGroup"]
-    extraFiles := extraFiles + 1
-    writeOut outDir "EarlyGroup.lean" <|
-      "import Fe.Sonatina.Stage3.Steps.Group\n" ++
-      s!"{imp "PipeData"}\n\n" ++
-      s!"namespace {ns}\n\n" ++
-      "open Fe.Sonatina.Stage3.Place\n\n" ++
-      s!"theorem early_agg_heavy : Group.checkPassIndices Group.aggregatePasses {fmtNatList aggHeavy} early.aggregateCleanup (early.postValidatePrune.before (mem.before (pre.before before))) = true := by\n" ++
-      "  decide +kernel\n\n" ++
-      s!"end {ns}\n"
+    for idx in aggHeavy do
+      let modNm := s!"EarlyGroup_{idx}"
+      extraImports := extraImports ++ [imp modNm]
+      extraFiles := extraFiles + 1
+      writeOut outDir s!"{modNm}.lean" <|
+        "import Fe.Sonatina.Stage3.Steps.Group\n" ++
+        s!"{imp "PipeData"}\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        "open Fe.Sonatina.Stage3.Place\n\n" ++
+        s!"theorem early_agg_heavy_{idx} : Group.checkPassIndices Group.aggregatePasses [{idx}] early.aggregateCleanup (early.postValidatePrune.before (mem.before (pre.before before))) = true := by\n" ++
+        "  decide +kernel\n\n" ++
+        s!"end {ns}\n"
 
   writeOut outDir "HeadCheck.lean" <|
     "import Fe.Sonatina.Stage3.Steps.EarlyHeadCheck\n" ++
@@ -939,17 +949,19 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
   if !emptyCr && !crHeavy.isEmpty then
-    extraImports := extraImports ++ [imp "FrontGroup"]
-    extraFiles := extraFiles + 1
-    writeOut outDir "FrontGroup.lean" <|
-      "import Fe.Sonatina.Stage3.Steps.Group\n" ++
-      "import Fe.Sonatina.Stage3.Steps.EarlyFrontCheck\n" ++
-      s!"{imp "PipeData"}\n\n" ++
-      s!"namespace {ns}\n\n" ++
-      "open Fe.Sonatina.Stage3.Place\n\n" ++
-      s!"theorem front_cr_heavy : Group.checkPassIndices Group.constrefPasses {fmtNatList crHeavy} front.constref (Early.Front.constrefAfter front (head.before (early.before (mem.before (pre.before before))))) = true := by\n" ++
-      "  decide +kernel\n\n" ++
-      s!"end {ns}\n"
+    for idx in crHeavy do
+      let modNm := s!"FrontGroup_{idx}"
+      extraImports := extraImports ++ [imp modNm]
+      extraFiles := extraFiles + 1
+      writeOut outDir s!"{modNm}.lean" <|
+        "import Fe.Sonatina.Stage3.Steps.Group\n" ++
+        "import Fe.Sonatina.Stage3.Steps.EarlyFrontCheck\n" ++
+        s!"{imp "PipeData"}\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        "open Fe.Sonatina.Stage3.Place\n\n" ++
+        s!"theorem front_cr_heavy_{idx} : Group.checkPassIndices Group.constrefPasses [{idx}] front.constref (Early.Front.constrefAfter front (head.before (early.before (mem.before (pre.before before))))) = true := by\n" ++
+        "  decide +kernel\n\n" ++
+        s!"end {ns}\n"
 
   writeOut outDir "SelectCheck.lean" <|
     "import Fe.Sonatina.Stage3.Steps.SelectCheck\n" ++
@@ -968,7 +980,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "  Mem.check_of_checkCore mem_check_core mem_raw_len mem_raw_empty\n\n"
     else
       let pArg := if rawPure.isEmpty then "rfl" else "mem_raw_pure"
-      let hArg := if rawHeavy.isEmpty then "rfl" else "mem_raw_heavy"
+      let hArg := combineGroupHeavy "mem_raw_heavy" rawHeavy
       "theorem mem_check : Mem.check mem (pre.before before) = true :=\n" ++
       s!"  Mem.check_of_parts mem_check_core (Group.check_raw_of_split mem_raw_len mem_raw_nonactive {pArg} {hArg})\n\n"
   let liftEarly :=
@@ -977,7 +989,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "  Early.check_of_checkCore early_check_core early_agg_len early_agg_empty\n\n"
     else
       let pArg := if aggPure.isEmpty then "rfl" else "early_agg_pure"
-      let hArg := if aggHeavy.isEmpty then "rfl" else "early_agg_heavy"
+      let hArg := combineGroupHeavy "early_agg_heavy" aggHeavy
       "theorem early_check : Early.check early (mem.before (pre.before before)) = true :=\n" ++
       s!"  Early.check_of_parts early_check_core (Group.check_aggregate_of_split early_agg_len early_agg_nonactive {pArg} {hArg})\n\n"
   let liftFront :=
@@ -986,7 +998,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "  Early.Front.check_of_checkCore front_check_core front_cr_len front_cr_empty\n\n"
     else
       let pArg := if crPure.isEmpty then "rfl" else "front_cr_pure"
-      let hArg := if crHeavy.isEmpty then "rfl" else "front_cr_heavy"
+      let hArg := combineGroupHeavy "front_cr_heavy" crHeavy
       "theorem front_check : Early.Front.check front (head.before (early.before (mem.before (pre.before before)))) = true :=\n" ++
       s!"  Early.Front.check_of_parts front_check_core (Group.check_constref_of_split front_cr_len front_cr_nonactive {pArg} {hArg})\n\n"
   let extraImpStr := if extraImports.isEmpty then "" else String.intercalate "\n" extraImports ++ "\n"
@@ -1070,20 +1082,26 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     layer1Light := layer1Light ++ [("MemPure", ["PipeData"])]
     extraNames := extraNames ++ ["MemPure"]
   if !emptyRaw && !rawHeavy.isEmpty then
-    layer1Heavy := layer1Heavy ++ [("MemGroup", ["PipeData"])]
-    extraNames := extraNames ++ ["MemGroup"]
+    for idx in rawHeavy do
+      let modNm := s!"MemGroup_{idx}"
+      layer1Heavy := layer1Heavy ++ [(modNm, ["PipeData"])]
+      extraNames := extraNames ++ [modNm]
   if !emptyAgg && !aggPure.isEmpty then
     layer1Light := layer1Light ++ [("EarlyPure", ["PipeData"])]
     extraNames := extraNames ++ ["EarlyPure"]
   if !emptyAgg && !aggHeavy.isEmpty then
-    layer1Heavy := layer1Heavy ++ [("EarlyGroup", ["PipeData"])]
-    extraNames := extraNames ++ ["EarlyGroup"]
+    for idx in aggHeavy do
+      let modNm := s!"EarlyGroup_{idx}"
+      layer1Heavy := layer1Heavy ++ [(modNm, ["PipeData"])]
+      extraNames := extraNames ++ [modNm]
   if !emptyCr && !crPure.isEmpty then
     layer1Light := layer1Light ++ [("FrontPure", ["PipeData"])]
     extraNames := extraNames ++ ["FrontPure"]
   if !emptyCr && !crHeavy.isEmpty then
-    layer1Heavy := layer1Heavy ++ [("FrontGroup", ["PipeData"])]
-    extraNames := extraNames ++ ["FrontGroup"]
+    for idx in crHeavy do
+      let modNm := s!"FrontGroup_{idx}"
+      layer1Heavy := layer1Heavy ++ [(modNm, ["PipeData"])]
+      extraNames := extraNames ++ [modNm]
   let refinesDeps := ["Code", "ValidateInit", "ValidateRuntime", "CheckSpills", "PlaceCheck",
     "DeployCheck", "S13Check", "PreCheck", "MemCheck", "EarlyCheck", "HeadCheck", "FrontCheck", "SelectCheck"] ++ extraNames
   return { s, h, front, head, early, mem, pre, before, ir, tailK, layer0Mods, layer1LightMods := layer1Light, layer1HeavyMods := layer1Heavy, refinesDeps }
@@ -1244,6 +1262,28 @@ def findInlinePass (mo : ModOpt.Rec) (M : Select.Handover) :
         else go ps hEnd
       | _ => go ps hEnd
   go mo (ModOpt.objOf M [] [])
+
+/-- Balanced tree combining variable-sized inline chunks given boundary site indices `bounds`. -/
+partial def combineChunkTreeBounds (bounds : Array Nat) (tag : String) (a b : Nat) :
+    String × String × String × Nat × Nat × List Nat :=
+  if b ≤ a + 1 then
+    let lo := bounds[a]!
+    let hi := bounds[a + 1]!
+    ("", s!"chunk_{a}", s!"chunkSites_{a}", lo, hi, [a])
+  else
+    let mid := (a + b) / 2
+    let (c1, n1, e1, lo1, hi1, cs1) := combineChunkTreeBounds bounds s!"{tag}L" a mid
+    let (c2, n2, e2, _lo2, hi2, cs2) := combineChunkTreeBounds bounds s!"{tag}R" mid b
+    let thm := s!"tree_{tag}"
+    let e := s!"({e1} ++ {e2})"
+    let lenLemmas := ", ".intercalate (cs1.map fun c => s!"len_chunkSites_{c}")
+    let simpArgs := if cs1.length == 1 then lenLemmas else s!"List.length_append, {lenLemmas}"
+    let step :=
+      s!"private theorem {thm} : Inline.replayOk M_{lo1} ok_{lo1} {lo1} {e} = .ok (M_{hi2}, ok_{hi2}) := by\n" ++
+      s!"  have h := Inline.replayOk_append {n1} {e2}\n" ++
+      s!"  rw [show {lo1} + ({e1}).length = {hi1} by simp only [{simpArgs}]] at h\n" ++
+      s!"  exact h.trans {n2}\n"
+    (c1 ++ c2 ++ step, thm, e, lo1, hi2, cs1 ++ cs2)
 
 partial def combineChunkTree (chunkSize numSites : Nat) (tag : String) (a b : Nat) :
     String × String × String × Nat × Nat × List Nat :=
@@ -2004,7 +2044,11 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       if let some s0 := inlOpt then
         let sites := s0.facts.sites
         let mBefore := (Prune.addFuncs ⟨curM, M.runtimeEntry, []⟩ ds).module.updateF s0.changed.runtime
-        -- Replay inline offline to get chunk boundaries and M_mid
+        -- Replay inline offline to get cost-weighted chunk boundaries and M_mid.
+        -- Cap each chunk by caller+callee block budget (default chunkSize=10 -> 650 blks) and ≤25 sites,
+        -- so huge late callers get 2–4 sites/chunk (~6 GB) while tiny early helpers pack up to 25 sites/chunk.
+        let blkBudget := Nat.max 200 (chunkSize * 65)
+        let maxSitesPerChunk := 25
         let mut curInl := mBefore
         let mut curOk : List String := []
         let mut bMods : Array (Nat × List Nat) := #[]
@@ -2013,18 +2057,31 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
         st := st'
         bMods := bMods.push (0, ids0)
         bOks := bOks.push (0, curOk)
+        let mut curChunkSites : Nat := 0
+        let mut curChunkBlks : Nat := 0
         for (site, k) in sites.zipIdx do
+          let callerBlks := match curInl.func? site.caller with | some f => f.blocks.length | none => 1
+          let calleeBlks := match curInl.func? site.callee with | some f => f.blocks.length | none => 1
+          let siteBlks := Nat.max 1 (callerBlks + calleeBlks)
+          if curChunkSites > 0 && (curChunkBlks + siteBlks > blkBudget || curChunkSites >= maxSitesPerChunk) then
+            let (idsK, st') := st.internList curInl.funcs
+            st := st'
+            bMods := bMods.push (k, idsK)
+            bOks := bOks.push (k, curOk)
+            curChunkSites := 0
+            curChunkBlks := 0
           match Inline.site curInl curOk site with
           | .error e => throw (IO.userError s!"inline pre-flight failed at site {k}: {e}")
           | .ok (m', ok') =>
             curInl := m'
             curOk := ok'
-            let nxt := k + 1
-            if nxt % chunkSize == 0 || nxt == sites.length then
-              let (idsK, st') := st.internList curInl.funcs
-              st := st'
-              bMods := bMods.push (nxt, idsK)
-              bOks := bOks.push (nxt, curOk)
+            curChunkSites := curChunkSites + 1
+            curChunkBlks := curChunkBlks + siteBlks
+        if sites.length > 0 then
+          let (idsEnd, st') := st.internList curInl.funcs
+          st := st'
+          bMods := bMods.push (sites.length, idsEnd)
+          bOks := bOks.push (sites.length, curOk)
         let mMid := curInl
         let mMidIdx ← do
           if mMid.funcs == curM.funcs then pure curMIdx
@@ -2151,8 +2208,9 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"end {ns}\n"
   manifestEntries := manifestEntries.push (fmtManifestEntry "ModDecls" "0" "light" [])
 
-  let fnShardSize := 25
-  let numFnShards := Nat.max 1 ((st.arr.size + fnShardSize - 1) / fnShardSize)
+  let fnShardSize := 75
+  let totalModBlks := st.arr.foldl (fun acc f => acc + f.blocks.length) 0
+  let numFnShards := Nat.max 1 (Nat.max ((st.arr.size + fnShardSize - 1) / fnShardSize) ((totalModBlks + 2499) / 2500))
   let shardOf (fnIdx : Nat) : Nat := fnIdx % numFnShards
   let mut modFnsNames : List String := []
   for sh in List.range numFnShards do
@@ -2326,23 +2384,29 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
        s!"theorem p_{id} : KbAlias.checkFunc false mStructs mGlobals wRec_{id} {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun S I hs hg hcf => KbAlias.checkFunc_sound p_{id} S.ctx I hs hg hcf (fun h => by cases h)")
 
-  -- Emit batched leaf files per bucket (≤ 180/150 blocks & ≤ 12/8 items per batch;
-  -- large ObjLs items > 120 blocks split into 11 parallel conjunct leaves)
+  -- Emit batched leaf files per bucket; large ObjLs items > 70 blocks split into 11 parallel conjunct leaves.
   for (bName, items) in buckets.toList do
     if hItems : 0 < items.size then
     let firstArm := items[0].arm
     usedSoundImports := usedSoundImports.insert firstArm.soundImport ()
     let leafImp := firstArm.leafImport
     let tier := if firstArm.isLight then "light" else "heavy"
-    let maxBlks := if firstArm.isLight then 180 else 150
-    let maxCnt := if firstArm.isLight then 12 else 8
+    let maxBlks :=
+      match firstArm with
+      | .merge => 500
+      | .objLs .. => 80
+      | _ => if firstArm.isLight then 180 else 150
+    let maxCnt :=
+      match firstArm with
+      | .merge => 40
+      | _ => if firstArm.isLight then 12 else 8
     let mut batches : Array (Array PairItem) := #[]
     let mut curBatch : Array PairItem := #[]
     let mut curBlks : Nat := 0
     for it in items do
       match it.arm with
       | .objLs kf1 kf2 kf3 kf4 kX kR kL kAliasL kD =>
-        if it.blks > 120 then
+        if it.blks > 70 then
           let id := it.id
           let p := s!"mfn_{it.preId}"; let q := s!"mfn_{it.postId}"
           let f1 := s!"mfn_{kf1}"; let f2 := s!"mfn_{kf2}"; let f3 := s!"mfn_{kf3}"; let f4 := s!"mfn_{kf4}"
@@ -2430,7 +2494,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     match tr with
     | .inline inlIdx mPre mPost sites bMods bOks =>
       let numSites := sites.length
-      let numChunks := (numSites + chunkSize - 1) / chunkSize
+      let bounds : Array Nat := bMods.map (·.1)
+      let numChunks := if bounds.size > 1 then bounds.size - 1 else 0
       let m0Ids := (bMods[0]!).2
       let m0Fns := m0Ids.map fun i => st.arr[i]!
       let mut seenN : Std.HashMap String Unit := {}
@@ -2450,8 +2515,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       let mut chunkMasks : Array (List Bool × List Nat × List Nat) := #[]
       if isNodup then
         for c in List.range numChunks do
-          let lo := c * chunkSize
-          let hi := Nat.min (lo + chunkSize) numSites
+          let lo := bounds[c]!
+          let hi := bounds[c + 1]!
           let cs := (sites.drop lo).take (hi - lo)
           let mut touched : Std.HashMap String Unit := {}
           for s in cs do
@@ -2473,8 +2538,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       for (site, k) in sites.zipIdx do
         defs := defs ++ s!"noncomputable def site_{k} : OptFacts.InlineSite :=\n  {fmtInlineSite site}\n\n"
       for c in List.range numChunks do
-        let lo := c * chunkSize
-        let hi := Nat.min (lo + chunkSize) numSites
+        let lo := bounds[c]!
+        let hi := bounds[c + 1]!
         let sRefs := fmtList (fun i => s!"site_{i}") ((List.range (hi - lo)).map (· + lo))
         defs := defs ++ s!"noncomputable def chunkSites_{c} : List OptFacts.InlineSite := {sRefs}\n"
       let allChunksExpr :=
@@ -2505,8 +2570,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
 
       let mut chunkModNames : List String := []
       for c in List.range numChunks do
-        let lo := c * chunkSize
-        let hi := Nat.min (lo + chunkSize) numSites
+        let lo := bounds[c]!
+        let hi := bounds[c + 1]!
         let cName := s!"Mod_{pfx}_C{c}"
         chunkModNames := chunkModNames ++ [cName]
         let thmDecl :=
@@ -2543,8 +2608,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
           "  rw [names_0]\n" ++
           "  exact (nodupN_iff _).mp (by decide +kernel)\n\n"
         for c in List.range numChunks do
-          let lo := c * chunkSize
-          let hi := Nat.min (lo + chunkSize) numSites
+          let lo := bounds[c]!
+          let hi := bounds[c + 1]!
           chain := chain ++
             s!"private theorem chunk_{c}_step :\n" ++
             s!"    Inline.replayOk M_{lo} ok_{lo} {lo} chunkSites_{c} = .ok (M_{hi}, ok_{hi}) ∧\n" ++
@@ -2558,8 +2623,8 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
               s!"private theorem nodup_{hi} : (M_{hi}.funcs.map (·.name)).Nodup :=\n" ++
               s!"  chunk_{c}_step.2.symm ▸ nodup_{lo}\n\n"
       for c in List.range numChunks do
-        let lo := c * chunkSize
-        let hi := Nat.min (lo + chunkSize) numSites
+        let lo := bounds[c]!
+        let hi := bounds[c + 1]!
         let lenProof :=
           if hi - lo ≤ 32 then s!"simp only [chunkSites_{c}, List.length_cons, List.length_nil]"
           else s!"simp only [chunkSites_{c}, List.length_append]; rfl"
@@ -2569,7 +2634,7 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       chain := chain ++ "\n"
       let (treeCode, rootThm, _, _, _, _) :=
         if numChunks == 0 then ("", "rfl", "[]", 0, 0, [])
-        else combineChunkTree chunkSize numSites "root" 0 numChunks
+        else combineChunkTreeBounds bounds "root" 0 numChunks
       chain := chain ++ treeCode ++
         s!"\ntheorem replay_ok : Inline.replayOk mmod_{mPre} [] 0 allSites = .ok (mmod_{mPost}, ok_{numSites}) :=\n" ++
         s!"  {rootThm}\n\n" ++
