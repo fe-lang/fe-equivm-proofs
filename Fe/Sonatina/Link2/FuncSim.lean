@@ -1019,7 +1019,7 @@ theorem stmt1_sound {regionLen : Nat} {creations : List (String × ByteArray)} {
     · next a₁ ho => cases hok; exact op1_sound ho hinv hat hrel hrun
     · split at hok
       · next a₁ hc =>
-        obtain ⟨i', g, ops, -, -, -, -, -, hseg, hinst, -⟩ := callOk_cases hc
+        obtain ⟨i', g, ops, -, -, -, -, -, -, hseg, hinst, -⟩ := callOk_cases hc
         cases hseg
         exact absurd hinst (hrun.noCall g ops)
       · exact slot1_sound hok hinv hat hrel hrun
@@ -1666,8 +1666,8 @@ theorem calleeRet {S : HSection} {g : String} {vs vals : List Fe.Sonatina.H.Val}
   have F := shapeFacts hsh
   obtain ⟨func, hfunc, hbody⟩ := F.body
   obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
-  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv rest hargs =>
-    (ih r' sh G s w argv #[] rest hsh (recOf_symbol hrec).symm hargs hrel).1 vals hs' rfl⟩
+  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv effects rest hargs =>
+    (ih r' sh G s w argv effects rest hsh (recOf_symbol hrec).symm hargs hrel).1 vals hs' rfl⟩
 
 /-- A callee's halt, by the induction's hypothesis for its run (`CalleeHalt`). -/
 theorem calleeHalt {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val} {hs : Fe.Sonatina.H.State}
@@ -1679,8 +1679,8 @@ theorem calleeHalt {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val} {hs
   have F := shapeFacts hsh
   obtain ⟨func, hfunc, hbody⟩ := F.body
   obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
-  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv rest hargs hq =>
-    (ih r' sh G s w argv #[] rest hsh (recOf_symbol hrec).symm hargs hrel).2 o rfl hq⟩
+  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv effects rest hargs hq =>
+    (ih r' sh G s w argv effects rest hsh (recOf_symbol hrec).symm hargs hrel).2 o rfl hq⟩
 
 /-- **`funcSim`, by mutual induction on H's derivations**: a run of a function `checkFn` accepts, a run of its blocks
     from its prologue or its one block, and a run of that block's statements from a statement boundary, each give the

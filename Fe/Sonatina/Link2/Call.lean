@@ -3,12 +3,15 @@ import Fe.Sonatina.Link2.Templates
 /-!
 # C1: calls of bodies (`s4/link2/POC-PLAN.md` §3.4; tip T4c3)
 
-`define v = call f(args)` of a body, with no effect argument, carried by one U instruction `call g ops`, where the
-record `r'` of `g` (`recOf fns`, the records the checker reads with the caller's) lowers `f`:
+`define v = call f(args) uses effs` of a body, carried by one U instruction `call g ops`, where the record `r'` of
+`g` (`recOf fns`, the records the checker reads with the caller's) lowers `f`:
 - the call passes as many arguments as `f` takes, each an N value defined before it (`a.cls`);
-- `r'`'s U parameters are as many as `ops`, and each carries a body argument (no effect argument): the argument the
-  parameter names, of the parameter's class (the class the caller's state gives it), which U holds as the parameter's
-  operand (`paramOk`); an argument U erases has no parameter;
+- each effect argument in `effs` resolves in the caller's state to a plain reference (`plainRef`, no entry lane and
+  no partial lane: a provider root in `r.root k`, at `[]` or field `i` at slot offset 0, an erased `rootProvider` root
+  at `[]`, or a `.capabilityTarget c` at `[]` of class `.stateRef sp`);
+- `r'`'s U parameters are as many as `ops`, and each carries either a body argument of `args` or an effect argument of
+  `effs` (`paramOk`), of the parameter's class, which U holds as the parameter's operand; an argument or effect U erases
+  has no parameter;
 - the result `v` is of `r'`'s return class (and its type's), held as nothing if `call g ops` defines nothing, or else as
   its one U value, bound fresh.
 
@@ -36,8 +39,94 @@ theorem recOf_mem {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g =
 
 /-! ## The check -/
 
-/-- C1: the callee's U parameter `p` takes the U operand `o`: it carries a body argument of `args` (no effect argument),
-    defined, of the parameter's class in the checker's state `a`, which U holds as `o`. -/
+/-- Whether field `i` of a storage/transient aggregate of type `ty` in space `sp` lies at slot offset 0, in no
+    newtype lane, in no partial lane (`wholeRef` drops a full one), and pinned to `sp`. -/
+def fieldZeroRef? (P : Program) (ty : TypeId) (sp : AddressSpace) (i : Nat) : Bool :=
+  if sp == .storage || sp == .transient then
+    match P.types[ty]? with
+    | some info =>
+      match (fieldTys info).bind (·[i]?), (info.storage.bind (·.fields)).bind (·[i]?) with
+      | some part, some p =>
+        (newtype? info).isNone && (placementLane p).all (!·.partial) &&
+          pinnedSpace P part sp == sp && p.slot == 0
+      | _, _ => false
+    | none => false
+  else false
+
+theorem fieldZeroRef?_some {P : Program} {ty : TypeId} {sp : AddressSpace} {i : Nat}
+    (h : fieldZeroRef? P ty sp i = true) :
+    (sp = .storage ∨ sp = .transient) ∧
+    ∃ info part pls p, P.types[ty]? = some info ∧ (fieldTys info).bind (·[i]?) = some part ∧
+      info.storage.bind (·.fields) = some pls ∧ pls[i]? = some p ∧
+      newtype? info = none ∧ (placementLane p).all (!·.partial) = true ∧
+      pinnedSpace P part sp = sp ∧ p.slot = 0 := by
+  unfold fieldZeroRef? at h
+  split at h
+  · next hsp =>
+    have hsp' : sp = .storage ∨ sp = .transient := by simpa [Bool.or_eq_true, beq_iff_eq] using hsp
+    refine ⟨hsp', ?_⟩
+    cases hT : P.types[ty]? with
+    | none => simp [hT] at h
+    | some info =>
+      cases hf : (fieldTys info).bind (·[i]?) with
+      | none => simp [hT, hf] at h
+      | some part =>
+        cases hp : (info.storage.bind (·.fields)).bind (·[i]?) with
+        | none => simp [hT, hf, hp] at h
+        | some p =>
+          rw [hT] at h
+          dsimp only at h
+          rw [hf, hp] at h
+          dsimp only at h
+          simp only [Bool.and_eq_true, beq_iff_eq] at h
+          obtain ⟨⟨⟨hnt, hlane⟩, hpin⟩, hslot⟩ := h
+          obtain ⟨pls, hpls, hpi⟩ := Option.bind_eq_some_iff.mp hp
+          have hnt' : newtype? info = none := by cases hnt' : newtype? info <;> simp_all
+          exact ⟨info, part, pls, p, rfl, hf, hpls, hpi, hnt', hlane, hpin, hslot⟩
+  · cases h
+
+/-- What an effect argument `e` of a body `b` resolves to in the checker's state `a` and plan `r`:
+    - `some (some (c, o))`: a plain reference of class `c` (`.stateRef sp`) that U holds as `o` (a parameter root
+      in `r.root k`, at `[]` or field `i` at slot offset 0, or a `.capabilityTarget c` at `[]` of class `.stateRef sp`);
+    - `some none`: an erased `rootProvider` root (`bd.source = .rootProvider`) at `[]`, which `RootsInv.rootProvs`
+      guarantees is a plain reference;
+    - `none`: not a supported plain effect forwarding. -/
+def effectArgSrc (P : Program) (b : Body) (r : FnRec) (a : Abs) (e : EffectArg) :
+    Option (Option (Class × Fe.Sonatina.Operand)) :=
+  match e.place.base with
+  | .root k =>
+    match b.roots[k]? with
+    | some info =>
+      match r.root k with
+      | some (.param vp) =>
+        let pathOk := match e.place.path.toList with
+          | [] => true
+          | [.field i] => fieldZeroRef? P info.ty info.space i
+          | _ => false
+        if pathOk && pinnedSpace P info.ty info.space == info.space then
+          some (some (.stateRef info.space, .var vp))
+        else none
+      | _ =>
+        if e.place.path.isEmpty then
+          match info.kind with
+          | .provider bd => match bd.source with | .rootProvider => some none | _ => none
+          | _ => none
+        else none
+    | none => none
+  | .capabilityTarget c =>
+    if e.place.path.isEmpty then
+      match a.cls c, r.val c, b.values[c]?.bind (fun vi => P.types[vi.ty]?) with
+      | some (.stateRef sp), some o, some tinfo =>
+        match tinfo.kind with
+        | .capability _ T =>
+          if pinnedSpace P T sp == sp then some (some (.stateRef sp, o)) else none
+        | _ => none
+      | _, _, _ => none
+    else none
+  | _ => none
+
+/-- C1: the callee's U parameter `p` takes the U operand `o` (no effect argument): a body argument of `args`,
+    defined, of the parameter's class in `a`, which U holds as `o`. -/
 def paramOk (r : FnRec) (a : Abs) (args : Array Operand) (p : ParamRec) (o : Fe.Sonatina.Operand) : Bool :=
   match p.input with
   | .param i =>
@@ -46,6 +135,21 @@ def paramOk (r : FnRec) (a : Abs) (args : Array Operand) (p : ParamRec) (o : Fe.
     | none => false
   | .effect _ => false
 
+/-- C1: the callee's U parameter `p` takes the U operand `o`: either a body argument of `args` (`paramOk`), or an
+    effect argument of `effs` matching `p`'s provider index, whose resolved class is `p.cls` and whose U operand is
+    `o`. -/
+def callParamOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (args : Array Operand) (effs : Array EffectArg)
+    (p : ParamRec) (o : Fe.Sonatina.Operand) : Bool :=
+  match p.input with
+  | .param _ => paramOk r a args p o
+  | .effect q =>
+    match effs.find? (·.bindingIdx == q) with
+    | some e =>
+      match effectArgSrc P b r a e with
+      | some (some (cls, op)) => cls == p.cls && opEq o op
+      | _ => false
+    | none => false
+
 /-- C1: the statement `st`, a call of a body, against the U instructions `seg` that carry it, from the checker's state
     `a`: the state after it, if `seg` is one `call g ops` that carries it (see the header). -/
 def callOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) :
@@ -53,9 +157,10 @@ def callOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st
   | [⟨dsts, .base (.call g ops)⟩] =>
     match st.kind, recOf fns g with
     | .define v (.call _ f args effs), some r' =>
-      if r'.func? = some f ∧ effs.isEmpty = true ∧ args.size = r'.arity ∧ ops.length = r'.params.length ∧
+      if r'.func? = some f ∧ args.size = r'.arity ∧ ops.length = r'.params.length ∧
           args.all (fun o => (a.cls o.value).isSome) = true ∧
-          (r'.params.zip ops).all (fun (p, o) => paramOk r a args p o) = true ∧
+          effs.all (fun e => (effectArgSrc P b r a e).isSome) = true ∧
+          (r'.params.zip ops).all (fun (p, o) => callParamOk P b r a args effs p o) = true ∧
           v < b.values.size ∧ valClass P b v = some r'.ret then
         match dsts with
         | [] => if valIs r v none = true then some ⟨(v, r'.ret) :: a.dN, a.dU, a.slots⟩ else none
@@ -69,10 +174,11 @@ def callOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st
 /-- What `callOk` accepts, as propositions. -/
 theorem callOk_cases {P : Program} {fns : List FnRec} {b : Body} {r : FnRec} {a a' : Abs} {st : Statement}
     {seg : List HStmt} (hok : callOk P fns b r a st seg = some a') :
-    ∃ i g ops r' v sp f args, seg = [i] ∧ i.inst = .base (.call g ops) ∧ recOf fns g = some r' ∧
-      st.kind = .define v (.call sp f args #[]) ∧ r'.func? = some f ∧ args.size = r'.arity ∧
+    ∃ i g ops r' v sp f args effs, seg = [i] ∧ i.inst = .base (.call g ops) ∧ recOf fns g = some r' ∧
+      st.kind = .define v (.call sp f args effs) ∧ r'.func? = some f ∧ args.size = r'.arity ∧
       ops.length = r'.params.length ∧ (∀ o ∈ args, (a.cls o.value).isSome) ∧
-      (∀ p o, (p, o) ∈ r'.params.zip ops → paramOk r a args p o = true) ∧ v < b.values.size ∧
+      (∀ e ∈ effs, (effectArgSrc P b r a e).isSome) ∧
+      (∀ p o, (p, o) ∈ r'.params.zip ops → callParamOk P b r a args effs p o = true) ∧ v < b.values.size ∧
       valClass P b v = some r'.ret ∧
       ((i.dsts = [] ∧ r.val v = none ∧ a' = ⟨(v, r'.ret) :: a.dN, a.dU, a.slots⟩) ∨
         (∃ y t, i.dsts = [(y, t)] ∧ y ∉ a.dU ∧ r.val v = some (.var y) ∧
@@ -84,11 +190,10 @@ theorem callOk_cases {P : Program} {fns : List FnRec} {b : Body} {r : FnRec} {a 
     · next v sp f args effs r' hk hr =>
       split at hok
       · next hc =>
-        obtain ⟨hf, he, hsz, hlen, hall, hps, hv, hcl⟩ := hc
-        have he' : effs = #[] := Array.isEmpty_iff.mp he
-        subst he'
-        refine ⟨_, g, ops, r', v, sp, f, args, rfl, rfl, hr, hk, hf, hsz, hlen,
+        obtain ⟨hf, hsz, hlen, hall, heffs, hps, hv, hcl⟩ := hc
+        refine ⟨_, g, ops, r', v, sp, f, args, effs, rfl, rfl, hr, hk, hf, hsz, hlen,
           fun o ho => by simpa using (Array.all_eq_true_iff_forall_mem.mp hall) o ho,
+          fun e he => by simpa using (Array.all_eq_true_iff_forall_mem.mp heffs) e he,
           fun p o hm => by simpa using (List.all_eq_true.mp hps) (p, o) hm, hv, hcl, ?_⟩
         split at hok
         · split at hok
@@ -157,31 +262,412 @@ theorem array_mapM_isSome {α β : Type} {f : α → Option β} {xs : Array α} 
   rw [Array.mapM_eq_mapM_toList, hl]
   rfl
 
-/-! ## Spec steps of a call -/
+/-! ## Spec steps of a call with effect arguments -/
+
+/-- An effect argument `e` that locates in `fr` without modifying `fr` (whatever `work` it holds), `s`, or `w`,
+    to a plain reference `ref` (`plainRef ref = true`): `placeBase` leaves `{ fr with work := w_fr }` unchanged,
+    `walkPlain` reaches `(r₁, ty₁, [])` with `r₁` no entry lane and `packedLane? r₁ = false`, and `wholeRef r₁ = ref`. -/
+def EffTarget (P : Program) (fr : Frame) (e : EffectArg) (ref : Ref) : Prop :=
+  plainRef ref = true ∧
+  ∃ r0 ty0 steps0 r1 ty1,
+    (∀ w_fr, (placeBase P { fr with work := w_fr } e.place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+      pure (r0, ty0, steps0, { fr with work := w_fr })) ∧
+    (∀ w_fr, (walkPlain P { fr with work := w_fr } r0 ty0 steps0 : InterpM Env World (Ref × TypeId × List Step)) =
+      pure (r1, ty1, [])) ∧
+    (∀ sp slot off get set ty p, r1 ≠ .entryLane sp slot off get set ty p) ∧
+    packedLane? r1 = false ∧
+    wholeRef r1 = ref
+
+private theorem pure_inj {α : Type} {a b : α} (h : (pure a : InterpM Env World α) = pure b) : a = b := by
+  have hrun := congrArg (fun m => (((m.run default).run).exec default { accounts := default, logs := default })) h
+  simp only [go_pure, Fe.M.exec_pure] at hrun
+  cases hrun
+  rfl
+
+theorem EffTarget.unique {P : Program} {fr : Frame} {e : EffectArg} {r₁ r₂ : Ref}
+    (h₁ : EffTarget P fr e r₁) (h₂ : EffTarget P fr e r₂) : r₁ = r₂ := by
+  obtain ⟨_, r0, ty0, s0, r1, ty1, hb1, hw1, _, _, hwh1⟩ := h₁
+  obtain ⟨_, r0', ty0', s0', r1', ty1', hb2, hw2, _, _, hwh2⟩ := h₂
+  have hb := pure_inj ((hb1 []).symm.trans (hb2 []))
+  cases hb
+  have hw := pure_inj ((hw1 []).symm.trans (hw2 []))
+  cases hw
+  exact hwh1.symm.trans hwh2
+
+private theorem plainRef_whole_pin {P : Program} {ty : TypeId} {r : Ref} (h : plainRef r = true) :
+    (∀ sp slot off get set ty' p, pinRef P ty r ≠ .entryLane sp slot off get set ty' p) ∧
+    packedLane? (pinRef P ty r) = false ∧
+    plainRef (wholeRef (pinRef P ty r)) = true := by
+  cases r with
+  | cell id path =>
+    simp [pinRef, packedLane?, wholeRef, plainRef]
+  | host sp addr lane =>
+    cases lane with
+    | none => simp [pinRef, packedLane?, wholeRef, plainRef]
+    | some l =>
+      simp only [plainRef, Bool.not_eq_true'] at h
+      cases hpin : pinnedSpace P ty sp <;> simp [pinRef, hpin, packedLane?, wholeRef, plainRef, h]
+  | entryLane sp slot off get set ty' p =>
+    simp [plainRef] at h
+
+private theorem rootProv_effTarget {P : Program} {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec}
+    {fr : Frame} {env : HEnv} {a : Abs} {e : EffectArg} {k : RootId} {info : RootInfo}
+    {src : Option (Class × Fe.Sonatina.Operand)}
+    (hinv : Inv G s base P b r fr env a) (hbase : e.place.base = .root k) (hk : b.roots[k]? = some info)
+    (h : (if e.place.path.isEmpty then
+        match info.kind with
+        | .provider bd => match bd.source with | .rootProvider => some none | _ => none
+        | _ => none
+      else none) = some src) :
+    src = none ∧ ∃ ref, EffTarget P fr e ref := by
+  cases hemp : e.place.path.isEmpty
+  · simp [hemp] at h
+  · simp only [hemp, ↓reduceIte] at h
+    cases hkind : info.kind with
+    | provider bd =>
+      rw [hkind] at h
+      dsimp only at h
+      cases hsrc' : bd.source with
+      | rootProvider =>
+        rw [hsrc'] at h
+        cases h
+        obtain ⟨ref₀, hfr, hplain⟩ := hinv.roots.rootProvs k info bd hk hkind hsrc'
+        obtain ⟨hne, hnp, hpl_out⟩ := plainRef_whole_pin (P := P) (ty := info.ty) hplain
+        have hfr_info : fr.body.roots[k]? = some info := hinv.body ▸ hk
+        have hemp' : e.place.path.toList = [] := by
+          simpa [Array.isEmpty_iff] using hemp
+        refine ⟨rfl, wholeRef (pinRef P info.ty ref₀), ⟨hpl_out, pinRef P info.ty ref₀, info.ty, [],
+          pinRef P info.ty ref₀, info.ty, ?_, fun _ => rfl, hne, hnp, rfl⟩⟩
+        intro w_fr; simp [placeBase, hbase, hfr_info, hfr, hemp']
+      | _ => rw [hsrc'] at h; cases h
+    | _ => rw [hkind] at h; cases h
+
+theorem effectArgSrc_effTarget {P : Program} {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec}
+    {fr : Frame} {env : HEnv} {a : Abs} {e : EffectArg} {src : Option (Class × Fe.Sonatina.Operand)}
+    (hinv : Inv G s base P b r fr env a) (hs : effectArgSrc P b r a e = some src) :
+    ∃ ref, EffTarget P fr e ref ∧
+      match src with
+      | none => True
+      | some (cls, op) => ValRel G s cls (.ref ref) (evalOp env op) := by
+  have hs0 := hs
+  unfold effectArgSrc at hs0
+  cases hbase : e.place.base with
+  | root k =>
+    rw [hbase] at hs0
+    dsimp only at hs0
+    cases hk : b.roots[k]? with
+    | none => rw [hk] at hs0; cases hs0
+    | some info =>
+      rw [hk] at hs0
+      dsimp only at hs0
+      cases hr : r.root k with
+      | none =>
+        rw [hr] at hs0
+        dsimp only at hs0
+        obtain ⟨rfl, ref, ht⟩ := rootProv_effTarget hinv hbase hk hs0
+        exact ⟨ref, ht, trivial⟩
+      | some rs =>
+        cases rs with
+        | param vp =>
+          rw [hr] at hs0
+          dsimp only at hs0
+          cases hc : ((match e.place.path.toList with
+            | [] => true
+            | [.field i] => fieldZeroRef? P info.ty info.space i
+            | _ => false) && pinnedSpace P info.ty info.space == info.space)
+          · simp [hc] at hs0
+          · simp only [hc, ↓reduceIte] at hs0
+            cases hs0
+            simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            obtain ⟨hpath, hpin⟩ := hc
+            obtain ⟨ref₀, hfr, hv⟩ := hinv.roots.param hk hr
+            cases ref₀ with
+            | cell _ _ => simp [ValRel] at hv
+            | entryLane _ _ _ _ _ _ _ => simp [ValRel] at hv
+            | host sp' ad lane =>
+              cases hvp : env[vp]? with
+              | none => simp [ValRel, hvp] at hv
+              | some hv' =>
+                cases hv' with
+                | int bits ad' =>
+                  rw [hvp] at hv
+                  obtain ⟨rfl, rfl, rfl, rfl⟩ := hv
+                  have had : ad' < wordMod := hinv.roots.paramsLt k vp ad' hr hvp
+                  have hfr_info : fr.body.roots[k]? = some info := hinv.body ▸ hk
+                  have hval : ValRel G s (.stateRef info.space) (.ref (.host info.space ad' none))
+                      (evalOp env (.var vp)) := by
+                    simp [evalOp, hvp, ValRel]
+                  have hpin_ref : pinRef P info.ty (.host info.space ad' none) = .host info.space ad' none := by
+                    simp [pinRef, hpin]
+                  cases hpl : e.place.path.toList with
+                  | nil =>
+                    refine ⟨.host info.space ad' none, ⟨rfl, .host info.space ad' none, info.ty, [],
+                      .host info.space ad' none, info.ty, ?_, fun _ => rfl, ?_, by cases info.space <;> rfl, rfl⟩, hval⟩
+                    · intro w_fr; simp [placeBase, hbase, hfr_info, hfr, hpl, hpin_ref]
+                    · intro _ _ _ _ _ _ _ hc'; cases hc'
+                  | cons step rest_p =>
+                    cases step with
+                    | field i =>
+                      cases rest_p with
+                      | nil =>
+                        rw [hpl] at hpath
+                        obtain ⟨hsp, tinfo, part, pls, pl, hT, hf, hpls, hpi, hnt, hlane, hpp, hslot⟩ :=
+                          fieldZeroRef?_some hpath
+                        refine ⟨.host info.space ad' none, ⟨rfl, .host info.space ad' none, info.ty, [.field i],
+                          .host info.space ad' (placementLane pl), part, ?_, ?_, ?_, ?_, ?_⟩, hval⟩
+                        · intro w_fr; simp [placeBase, hbase, hfr_info, hfr, hpl, hpin_ref]
+                        · intro w_fr
+                          have hmod : (ad' + pl.slot) % wordMod = ad' := by
+                            rw [hslot, Nat.add_zero]
+                            exact Nat.mod_eq_of_lt had
+                          have hpin_part : pinRef P part (.host info.space ad' (placementLane pl)) =
+                              .host info.space ad' (placementLane pl) := by
+                            simp [pinRef, hpp]
+                          have hrefStep : (refStep P { fr with work := w_fr } (.host info.space ad' none) info.ty
+                              (.field i) : InterpM Env World (Ref × TypeId)) =
+                              pure (.host info.space ad' (placementLane pl), part) := by
+                            rcases hsp with hsp' | hsp'
+                            · simp only [refStep, stepTy_field hT hf, Fold.typeInfo_eq hT, hnt, hpls, hpi,
+                                hsp', hmod, expectSome_some, pure_bind]; rw [← hsp', hpin_part]
+                            · simp only [refStep, stepTy_field hT hf, Fold.typeInfo_eq hT, hnt, hpls, hpi,
+                                hsp', hmod, expectSome_some, pure_bind]; rw [← hsp', hpin_part]
+                          simp only [walkPlain, hrefStep, pure_bind]
+                        · intro _ _ _ _ _ _ _ hc'; cases hc'
+                        · cases hpl_lane : placementLane pl with
+                          | none => simp [packedLane?]
+                          | some l =>
+                            rw [hpl_lane] at hlane
+                            simp only [Option.all_some, Bool.not_eq_true'] at hlane
+                            rcases hsp with hsp' | hsp' <;> simp [packedLane?, hsp', hlane]
+                        · cases hpl_lane : placementLane pl with
+                          | none => simp [wholeRef]
+                          | some l =>
+                            rw [hpl_lane] at hlane
+                            simp only [Option.all_some, Bool.not_eq_true'] at hlane
+                            simp [wholeRef, hlane]
+                      | cons _ _ => rw [hpl] at hpath; cases hpath
+                    | _ => rw [hpl] at hpath; cases hpath
+                | _ => simp [ValRel, hvp] at hv
+        | ssa | obj _ | erased =>
+          rw [hr] at hs0
+          dsimp only at hs0
+          obtain ⟨rfl, ref, ht⟩ := rootProv_effTarget hinv hbase hk hs0
+          exact ⟨ref, ht, trivial⟩
+  | capabilityTarget c =>
+    rw [hbase] at hs0
+    dsimp only at hs0
+    cases hemp : e.place.path.isEmpty
+    · simp [hemp] at hs0
+    · simp only [hemp, ↓reduceIte] at hs0
+      cases hc : a.cls c with
+      | none => rw [hc] at hs0; cases hs0
+      | some cls =>
+        cases cls with
+        | stateRef sp =>
+          cases ho : r.val c with
+          | none => rw [hc, ho] at hs0; cases hs0
+          | some o =>
+            cases hty : b.values[c]?.bind (fun vi => P.types[vi.ty]?) with
+            | none => rw [hc, ho, hty] at hs0; cases hs0
+            | some tinfo =>
+              rw [hc, ho, hty] at hs0
+              dsimp only at hs0
+              cases htk : tinfo.kind with
+              | capability kind T =>
+                rw [htk] at hs0
+                dsimp only at hs0
+                cases hpin : (pinnedSpace P T sp == sp)
+                · simp [hpin] at hs0
+                · simp only [hpin, ↓reduceIte] at hs0
+                  cases hs0
+                  have hpin' : pinnedSpace P T sp = sp := by simpa using hpin
+                  obtain ⟨vi, hvi, hti⟩ := Option.bind_eq_some_iff.mp hty
+                  obtain ⟨v, hv, hrel⟩ := hinv.vals c (.stateRef sp) hc
+                  rw [ho, Option.bind_some] at hrel
+                  cases v with
+                  | ref ref₀ =>
+                    cases ref₀ with
+                    | cell _ _ => simp [ValRel] at hrel
+                    | entryLane _ _ _ _ _ _ _ => simp [ValRel] at hrel
+                    | host sp' ad lane =>
+                      cases hev : evalOp env o with
+                      | none => simp [hev, ValRel] at hrel
+                      | some hv' =>
+                        cases hv' with
+                        | int bits ad' =>
+                          rw [hev] at hrel
+                          obtain ⟨rfl, rfl, rfl, rfl⟩ := hrel
+                          have hval : ValRel G s (.stateRef sp') (.ref (.host sp' ad' none)) (evalOp env o) := by
+                            simp [hev, ValRel]
+                          have hpin_ref : pinRef P T (.host sp' ad' none) = .host sp' ad' none := by
+                            simp [pinRef, hpin']
+                          have hemp' : e.place.path.toList = [] := by
+                            simpa [Array.isEmpty_iff] using hemp
+                          have hvi' : fr.body.values[c]? = some vi := hinv.body ▸ hvi
+                          refine ⟨.host sp' ad' none, ⟨rfl, .host sp' ad' none, T, [], .host sp' ad' none, T,
+                            ?_, fun _ => rfl, ?_, by cases sp' <;> rfl, rfl⟩, hval⟩
+                          · intro w_fr
+                            simp [placeBase, hbase, Frame.value, hv, Frame.valueTy, hvi', hemp',
+                              selectAccess, Fold.typeInfo_eq hti, htk, hpin_ref]
+                          · intro _ _ _ _ _ _ _ hc'; cases hc'
+                        | _ => simp [hev, ValRel] at hrel
+                  | _ => simp [ValRel] at hrel
+              | _ => rw [htk] at hs0; cases hs0
+        | _ => rw [hc] at hs0; cases hs0
+  | deref _ => rw [hbase] at hs0; cases hs0
+
+private theorem effectArgs_exists {P : Program} {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec}
+    {fr : Frame} {env : HEnv} {a : Abs} (hinv : Inv G s base P b r fr env a) :
+    ∀ {es : List EffectArg}, (∀ e ∈ es, (effectArgSrc P b r a e).isSome = true) →
+      ∃ refs : List Ref, List.Forall₂ (EffTarget P fr) es refs
+  | [], _ => ⟨[], .nil⟩
+  | e :: es, h => by
+    obtain ⟨src, hs⟩ := Option.isSome_iff_exists.mp (h e List.mem_cons_self)
+    obtain ⟨ref, ht, -⟩ := effectArgSrc_effTarget hinv hs
+    obtain ⟨refs, hrest⟩ := effectArgs_exists hinv (fun e' he' => h e' (List.mem_cons_of_mem _ he'))
+    exact ⟨ref :: refs, .cons ht hrest⟩
+
+private theorem effectLocated_plain {P : Program} {host : Fe.Host.Host Env World} {fr : Frame}
+    {call : CallInProgress} {r₁ ref : Ref}
+    (hne : ∀ sp slot off get set ty p, r₁ ≠ .entryLane sp slot off get set ty p)
+    (hnp : packedLane? r₁ = false) (hwh : wholeRef r₁ = ref) :
+    (effectLocated P host fr call r₁ : InterpM Env World (List Item × Frame)) =
+      nextEffect P fr call ref none := by
+  cases r₁ with
+  | cell _ _ => simp [effectLocated, hnp, hwh]
+  | host _ _ _ => simp [effectLocated, hnp, hwh]
+  | entryLane sp slot off get set ty p => exact absurd rfl (hne sp slot off get set ty p)
 
 section Steps
 
 variable {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv}
 
-/-- `define v = call g(args)` of a body, with no effect argument: the step to the call's work item. -/
-theorem stepTo_callWork {fr : Frame} {blk : Block} {id v : Nat} {sp : String} {g : FuncId} {args : Array Operand}
-    {f : Func} {owner : Owner} {proj dimpl : Bool} {res : TypeId} {b : Body} {argv : Array Value}
+private theorem steps_walkEffects {fr : Frame} {blk : Block} {v : ValueId} {g : FuncId} {argv : Array Value}
+    {e : EffectArg} {rest_eff : List EffectArg} {ref : Ref} {refs : List Ref}
+    {r0 r1 : Ref} {ty0 ty1 : TypeId} {steps0 : List Step} {acc : Array (Nat × Ref)}
     {rest : List Frame} {s : InterpState} {w : World}
-    (h : AtStmt fr blk ⟨id, .define v (.call sp g args #[])⟩) (hg : P.funcs[g]? = some f)
+    (hb : fr.body.blocks[fr.block]? = some blk)
+    (hp : ∀ w_fr, (placeBase P { fr with work := w_fr } e.place :
+      InterpM Env World (Ref × TypeId × List Step × Frame)) = pure (r0, ty0, steps0, { fr with work := w_fr }))
+    (hw : ∀ w_fr, (walkPlain P { fr with work := w_fr } r0 ty0 steps0 :
+      InterpM Env World (Ref × TypeId × List Step)) = pure (r1, ty1, []))
+    (hne : ∀ sp slot off get set ty p, r1 ≠ .entryLane sp slot off get set ty p)
+    (hnp : packedLane? r1 = false) (hwh : wholeRef r1 = ref)
+    (hrest : List.Forall₂ (EffTarget P fr) rest_eff refs) :
+    Steps P host I
+      ⟨{ fr with work := [.walk r0 ty0 steps0 (.effect ⟨v, g, argv, e, rest_eff, acc, #[]⟩)] } :: rest⟩ s w
+      ⟨{ fr with work := [.invoke v g argv (acc ++ ((e :: rest_eff).zip (ref :: refs) |>.map
+        fun (ea, rf) => (ea.bindingIdx, rf)).toArray) #[]] } :: rest⟩ s w := by
+  induction hrest generalizing e ref r0 ty0 steps0 r1 ty1 acc with
+  | nil =>
+    refine .single ?_
+    unfold StepTo
+    simp only [Sem.step, hb, expectSome_some, pure_bind, stepWork, hw, afterPlace]
+    rw [effectLocated_plain hne hnp hwh]
+    simp only [nextEffect, List.zip_cons_cons, List.zip_nil_right, List.map_cons, List.map_nil, pure_bind,
+      Array.map_empty, List.append_nil, Array.push_eq_append]
+    rfl
+  | @cons next ref' more refs' ht_next hrest' ih =>
+    obtain ⟨_, r0', ty0', steps0', r1', ty1', hp', hw', hne', hnp', hwh'⟩ := ht_next
+    have hstep1 : StepTo P host I
+        ⟨{ fr with work := [.walk r0 ty0 steps0 (.effect ⟨v, g, argv, e, next :: more, acc, #[]⟩)] } :: rest⟩ s w
+        ⟨{ fr with work := [.walk r0' ty0' steps0' (.effect ⟨v, g, argv, next, more,
+          acc.push (e.bindingIdx, ref), #[]⟩)] } :: rest⟩ s w := by
+      unfold StepTo
+      simp only [Sem.step, hb, expectSome_some, pure_bind, stepWork, hw, afterPlace]
+      rw [effectLocated_plain hne hnp hwh]
+      simp only [nextEffect, locateEffects, Array.find?_empty, hp', pure_bind]
+      rfl
+    have hih := ih hp' hw' hne' hnp' hwh' (acc := acc.push (e.bindingIdx, ref))
+    have heq : acc.push (e.bindingIdx, ref) ++ (((next :: more).zip (ref' :: refs')).map
+        fun (ea, rf) => (ea.bindingIdx, rf)).toArray =
+        acc ++ (((e :: next :: more).zip (ref :: ref' :: refs')).map
+        fun (ea, rf) => (ea.bindingIdx, rf)).toArray := by
+      apply Array.ext'
+      simp only [Array.toList_append, Array.toList_push, List.zip_cons_cons, List.map_cons,
+        List.append_assoc, List.cons_append, List.nil_append]
+    rw [heq] at hih
+    exact .step hstep1 hih
+
+/-- `define v = call g(args) uses effs` of a body, with every effect argument resolving to a plain reference:
+    the steps to the call's `.invoke` work item. -/
+theorem steps_toInvoke {fr : Frame} {blk : Block} {id v : Nat} {sp : String} {g : FuncId}
+    {args : Array Operand} {effs : Array EffectArg} {f : Func} {owner : Owner} {proj dimpl : Bool}
+    {res : TypeId} {b : Body} {argv : Array Value} {refs : List Ref}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id, .define v (.call sp g args effs)⟩) (hg : P.funcs[g]? = some f)
     (hk : f.kind = .body owner proj dimpl res b)
-    (ha : (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv) :
-    StepTo P host I ⟨fr :: rest⟩ s w ⟨{ fr with work := [.invoke v g argv #[] #[]] } :: rest⟩ s w := by
+    (ha : (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv)
+    (heffs : List.Forall₂ (EffTarget P fr) effs.toList refs) :
+    Steps P host I ⟨fr :: rest⟩ s w
+      ⟨{ fr with work := [.invoke v g argv ((effs.toList.zip refs |>.map
+        fun (ea, rf) => (ea.bindingIdx, rf)).toArray) #[]] } :: rest⟩ s w := by
+  cases hlist : effs.toList with
+  | nil =>
+    rw [hlist] at heffs
+    cases heffs
+    refine .single ?_
+    unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, ha, hk, hlist]
+    rfl
+  | cons e more =>
+    rw [hlist] at heffs
+    cases heffs with
+    | cons ht hrest =>
+      rename_i ref refs'
+      obtain ⟨_, r0, ty0, steps0, r1, ty1, hp, hw, hne, hnp, hwh⟩ := ht
+      have hstep1 : StepTo P host I ⟨fr :: rest⟩ s w
+          ⟨{ fr with work := [.walk r0 ty0 steps0 (.effect ⟨v, g, argv, e, more, #[], #[]⟩)] } :: rest⟩ s w := by
+        unfold StepTo
+        rw [step_atStmt P host h]
+        have hp0 : (placeBase P fr e.place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+            pure (r0, ty0, steps0, fr) := by
+          have h := hp fr.work
+          cases fr
+          exact h
+        simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, ha, hk, hlist,
+          locateEffects, Array.find?_empty, hp0]
+        rfl
+      have hwalk := steps_walkEffects (P := P) (host := host) (I := I) (v := v) (g := g) (argv := argv)
+        h.block hp hw hne hnp hwh hrest (acc := #[]) (rest := rest) (s := s) (w := w)
+      simp only [Array.empty_append] at hwalk ⊢
+      exact .step hstep1 hwalk
+
+/-- The call's work item, when `enter` makes the callee's frame: one step. -/
+theorem stepTo_invoke {fr fr₀ : Frame} {blk : Block} {v : Nat} {g : FuncId} {argv : Array Value}
+    {effects : Array (Nat × Ref)} {rest : List Frame} {s s₀ : InterpState} {w w₀ : World}
+    (hb : fr.body.blocks[fr.block]? = some blk)
+    (he : EnterOk P host I g argv effects s w fr₀ s₀ w₀) :
+    StepTo P host I ⟨{ fr with work := [.invoke v g argv effects #[]] } :: rest⟩ s w
+      ⟨fr₀ :: { fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest⟩ s₀ w₀ := by
   unfold StepTo
-  rw [step_atStmt P host h]
-  simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, ha, hk]
+  unfold EnterOk at he
+  simp only [Sem.step, hb, expectSome_some, pure_bind, stepWork, go_map, go_bind, Fe.M.exec_bind]
+  rw [he]
   rfl
+
+/-- `define v = call g(args) uses effs` of a body: the steps to the callee's frame. -/
+theorem steps_invoke {fr fr₀ : Frame} {blk : Block} {id v : Nat} {sp : String} {g : FuncId}
+    {args : Array Operand} {effs : Array EffectArg} {f : Func} {owner : Owner} {proj dimpl : Bool}
+    {res : TypeId} {b : Body} {argv : Array Value} {refs : List Ref}
+    {rest : List Frame} {s s₀ : InterpState} {w w₀ : World}
+    (h : AtStmt fr blk ⟨id, .define v (.call sp g args effs)⟩) (hg : P.funcs[g]? = some f)
+    (hk : f.kind = .body owner proj dimpl res b)
+    (ha : (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv)
+    (heffs : List.Forall₂ (EffTarget P fr) effs.toList refs)
+    (he : EnterOk P host I g argv ((effs.toList.zip refs |>.map fun (ea, rf) => (ea.bindingIdx, rf)).toArray)
+      s w fr₀ s₀ w₀) :
+    Steps P host I ⟨fr :: rest⟩ s w
+      ⟨fr₀ :: { fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest⟩ s₀ w₀ :=
+  (steps_toInvoke h hg hk ha heffs).trans (.single (stepTo_invoke h.block he))
 
 /-- The call's work item, when `enter` ends the run with `e`: the step exits so. -/
 theorem stepExits_invoke {fr : Frame} {blk : Block} {v : Nat} {g : FuncId} {argv : Array Value}
-    {rest : List Frame} {s : InterpState} {w : World} {e : Exit World}
+    {effects : Array (Nat × Ref)} {rest : List Frame} {s : InterpState} {w : World} {e : Exit World}
     (hb : fr.body.blocks[fr.block]? = some blk)
-    (he : (((enter P host g argv #[]).run s).run).exec I w = some (.error e)) :
-    StepExits P host I ⟨{ fr with work := [.invoke v g argv #[] #[]] } :: rest⟩ s w e := by
+    (he : (((enter P host g argv effects).run s).run).exec I w = some (.error e)) :
+    StepExits P host I ⟨{ fr with work := [.invoke v g argv effects #[]] } :: rest⟩ s w e := by
   unfold StepExits
   simp only [Sem.step, hb, expectSome_some, pure_bind, stepWork, go_map, go_bind, Fe.M.exec_bind]
   rw [he]
@@ -191,18 +677,18 @@ end Steps
 /-! ## Soundness -/
 
 /-- What a run of the callee `g` on the U values `vs`, from `G`, `s`, `w`, gives the spec, for the statement's
-    soundness: its record in `fns` lowers a body, and a call of that body on arguments `ArgsRel` relates to `vs`, with no
-    effect argument, under any caller frames, returns a value related to `vals`' first, in a ghost world as large and
+    soundness: its record in `fns` lowers a body, and a call of that body on arguments and effect arguments `ArgsRel`
+    relates to `vs`, under any caller frames, returns a value related to `vals`' first, in a ghost world as large and
     cells that keep the old ones, with `StRel` relating the world to `hs'`. -/
 def CalleeRet (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (fns : List FnRec) (g : String)
     (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World) (vals : List Fe.Sonatina.H.Val)
     (hs' : Fe.Sonatina.H.State) : Prop :=
   ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
     func.kind = .body owner proj dimpl res body ∧
-    ∀ argv rest, ArgsRel G s r' argv #[] vs → ∃ G' x s' w', G ≤ G' ∧ CellsKeep s.cells.size s s' ∧
-      ReturnsTo P host I f argv #[] rest s w x s' w' ∧ ValRel G' s' r'.ret x vals.head? ∧ StRel G' s' w' hs'
+    ∀ argv effects rest, ArgsRel G s r' argv effects vs → ∃ G' x s' w', G ≤ G' ∧ CellsKeep s.cells.size s s' ∧
+      ReturnsTo P host I f argv effects rest s w x s' w' ∧ ValRel G' s' r'.ret x vals.head? ∧ StRel G' s' w' hs'
 
-/-- The caller frames `rest` under a frame that halts are quiet: each has no work, holds no lane copies
+/-- The caller frames `rest` under a frame that halts are quiet: each has no work, holds no lane copy
     (`frameCopies`) and is at a block of its body.  The spec's `ReturnWord` unwinds through them (`unwind`, the
     `storeBacks` of `heldCopies`) to its `stop`; so each caller takes the unwind's two steps and stores nothing back.
     A revert does not unwind and needs none of this, but it is not exempted: one condition for every halt is simpler,
@@ -220,8 +706,8 @@ def CalleeHalt (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) 
     (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World) (o : Fe.Sonatina.H.Outcome) : Prop :=
   ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
     func.kind = .body owner proj dimpl res body ∧
-    ∀ argv rest, ArgsRel G s r' argv #[] vs → Quiet rest → ∃ e, ExitsWith P host I f argv #[] rest s w e ∧
-      OutMatches o e
+    ∀ argv effects rest, ArgsRel G s r' argv effects vs → Quiet rest → ∃ e,
+      ExitsWith P host I f argv effects rest s w e ∧ OutMatches o e
 
 section Sound
 
@@ -229,40 +715,113 @@ variable {P : Program} {fns : List FnRec} {G : W} {s : InterpState} {base : Nat}
   {env : HEnv} {a a' : Abs} {blk : Block} {st : Statement} {w : World} {i : HStmt} {g : String}
   {ops : List Fe.Sonatina.Operand} {vs : List Fe.Sonatina.H.Val}
 
-/-- The arguments of an accepted call: the spec's values, and `ArgsRel` relating them to the U call's. -/
-theorem callOk_args {r' : FnRec} {args : Array Operand} (hinv : Inv G s base P b r fr env a)
-    (hsz : args.size = r'.arity) (hlen : ops.length = r'.params.length) (hall : ∀ o ∈ args, (a.cls o.value).isSome)
-    (hps : ∀ p o, (p, o) ∈ r'.params.zip ops → paramOk r a args p o = true)
+private theorem forall₂_effects_mem {P : Program} {fr : Frame} :
+    ∀ {es : List EffectArg} {refs : List Ref}, List.Forall₂ (EffTarget P fr) es refs →
+      ∀ q ref, (q, ref) ∈ (es.zip refs |>.map fun (ea, rf) => (ea.bindingIdx, rf)) → plainRef ref = true
+  | [], [], .nil, _, _, h => by simp at h
+  | e :: es, rf :: refs, .cons ht hrest, q, ref, h => by
+    simp only [List.zip_cons_cons, List.map_cons, List.mem_cons] at h
+    rcases h with h0 | h1
+    · cases h0
+      exact ht.1
+    · exact forall₂_effects_mem hrest q ref h1
+
+private theorem forall₂_effects_find {P : Program} {fr : Frame} {q : Nat}
+    {es : List EffectArg} {refs : List Ref} (hfa : List.Forall₂ (EffTarget P fr) es refs) :
+    ∀ {e : EffectArg}, es.find? (·.bindingIdx == q) = some e →
+      ∃ rf, ((es.zip refs |>.map fun (ea, rf) => (ea.bindingIdx, rf)).find? (·.1 == q)).map (·.2) = some rf ∧
+        EffTarget P fr e rf := by
+  induction hfa with
+  | nil => intro e h; simp at h
+  | @cons x rf es refs ht hrest ih =>
+    intro e h
+    rw [List.find?_cons] at h
+    cases hq : (x.bindingIdx == q)
+    · rw [hq] at h
+      obtain ⟨rf', h1, h2⟩ := ih h
+      exact ⟨rf', by simp only [List.zip_cons_cons, List.map_cons, List.find?_cons, hq]; exact h1, h2⟩
+    · rw [hq] at h
+      cases h
+      exact ⟨rf, by simp only [List.zip_cons_cons, List.map_cons, List.find?_cons, hq, Option.map_some], ht⟩
+
+/-- The arguments and effect arguments of an accepted call: the spec's values, the effect targets, and `ArgsRel`
+    relating them to the U call's. -/
+theorem callOk_args {r' : FnRec} {args : Array Operand} {effs : Array EffectArg}
+    (hinv : Inv G s base P b r fr env a) (hsz : args.size = r'.arity) (hlen : ops.length = r'.params.length)
+    (hall : ∀ o ∈ args, (a.cls o.value).isSome) (heffs : ∀ e ∈ effs, (effectArgSrc P b r a e).isSome)
+    (hps : ∀ p o, (p, o) ∈ r'.params.zip ops → callParamOk P b r a args effs p o = true)
     (ha : ops.mapM (evalOp env) = some vs) :
-    ∃ argv, (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv ∧
-      ArgsRel G s r' argv #[] vs := by
+    ∃ argv refs, (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv ∧
+      List.Forall₂ (EffTarget P fr) effs.toList refs ∧
+      ArgsRel G s r' argv ((effs.toList.zip refs |>.map fun (ea, rf) => (ea.bindingIdx, rf)).toArray) vs := by
   obtain ⟨argv, hargv, hasz, hget⟩ := array_mapM_isSome (f := fun o : Operand => Fold.valP fr o.value) (xs := args)
     (fun o ho => by
       obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp (hall o ho)
       obtain ⟨y, hy, -⟩ := hinv.vals _ _ hc
       simp [Fold.valP, hy])
+  obtain ⟨refs, hrefs⟩ := effectArgs_exists hinv (es := effs.toList)
+    (fun e he => heffs e (Array.mem_toList_iff.mp he))
   obtain ⟨hvl, hvget⟩ := list_mapM_getElem? ha
-  refine ⟨argv, Fold.array_mapM_some (fun o y h => Fold.value_eq (Fold.valP_some h)) hargv,
-    by rw [hasz, hsz], by rw [hvl, hlen], fun j p x hp hx => ?_, fun _ _ h => by simp at h⟩
-  rw [hvget j] at hx
-  obtain ⟨o, hoj, hox⟩ := Option.bind_eq_some_iff.mp hx
-  have hpo := hps p o (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hp, hoj⟩))
-  unfold paramOk at hpo
-  unfold InputRel
-  split at hpo
-  · next k hin =>
-    rw [hin]
-    split at hpo
-    · next arg harg =>
-      simp only [Bool.and_eq_true, beq_iff_eq] at hpo
-      obtain ⟨hcl, hvi⟩ := hpo
-      obtain ⟨y, hy, hrel⟩ := hinv.vals _ _ hcl
-      rw [valIs_eq hvi, Option.bind_some, hox] at hrel
-      refine ⟨y, ?_, hrel⟩
-      rw [hget k, harg]
-      simp [Fold.valP, hy]
-    · cases hpo
-  · cases hpo
+  refine ⟨argv, refs, Fold.array_mapM_some (fun o y h => Fold.value_eq (Fold.valP_some h)) hargv, hrefs,
+    by rw [hasz, hsz], by rw [hvl, hlen], fun j p x hp hx => ?_, fun q ref hmem => ?_⟩
+  · rw [hvget j] at hx
+    obtain ⟨o, hoj, hox⟩ := Option.bind_eq_some_iff.mp hx
+    have hpo := hps p o (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hp, hoj⟩))
+    unfold callParamOk at hpo
+    unfold InputRel
+    cases hin : p.input with
+    | param k =>
+      rw [hin] at hpo
+      dsimp only at hpo
+      unfold paramOk at hpo
+      rw [hin] at hpo
+      dsimp only at hpo
+      cases harg : args[k]? with
+      | none => rw [harg] at hpo; cases hpo
+      | some arg =>
+        rw [harg] at hpo
+        dsimp only at hpo
+        simp only [Bool.and_eq_true, beq_iff_eq] at hpo
+        obtain ⟨hcl, hvi⟩ := hpo
+        obtain ⟨y, hy, hrel⟩ := hinv.vals _ _ hcl
+        rw [valIs_eq hvi, Option.bind_some, hox] at hrel
+        refine ⟨y, ?_, hrel⟩
+        rw [hget k, harg]
+        simp [Fold.valP, hy]
+    | effect q =>
+      rw [hin] at hpo
+      dsimp only at hpo
+
+      cases hfind : effs.find? (·.bindingIdx == q) with
+      | none => rw [hfind] at hpo; cases hpo
+      | some e =>
+        rw [hfind] at hpo
+        dsimp only at hpo
+        cases hsrc : effectArgSrc P b r a e with
+        | none => rw [hsrc] at hpo; cases hpo
+        | some opt =>
+          cases opt with
+          | none => rw [hsrc] at hpo; cases hpo
+          | some cp =>
+            rcases cp with ⟨cls, op⟩
+            rw [hsrc] at hpo
+            dsimp only at hpo
+            simp only [Bool.and_eq_true, beq_iff_eq] at hpo
+            obtain ⟨hcls, hop⟩ := hpo
+            have hfind_list : effs.toList.find? (·.bindingIdx == q) = some e := by
+              rw [← Array.find?_toList] at hfind; exact hfind
+            obtain ⟨rf, hrf_find, hrf_t⟩ := forall₂_effects_find hrefs hfind_list
+            obtain ⟨rf', hrf_t', hval⟩ := effectArgSrc_effTarget hinv hsrc
+            have hrf_eq := hrf_t'.unique hrf_t
+            subst hrf_eq
+            have hop_eq := opEq_eq hop
+            subst hop_eq
+            dsimp only at hval
+            rw [hox] at hval
+            refine ⟨rf', ?_, hcls ▸ hval⟩
+            rw [← Array.find?_toList]
+            exact hrf_find
+  · exact forall₂_effects_mem hrefs q ref (List.mem_toArray.mp hmem)
 
 /-- C1, a call that returns: `Sim` of the statement, from the callee's return (`CalleeRet`). -/
 theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv} {S : HSection}
@@ -272,8 +831,8 @@ theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
     (hc : CalleeRet P (specHost regionLen creations) I fns g vs G s w vals hs')
     (hb : bindVals S.module.structs env i.dsts vals = some env') :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.cont env' hs') := by
-  obtain ⟨i', g', ops', r', v, sp, f, args, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, hps, hv, -, hres⟩ :=
-    callOk_cases hok
+  obtain ⟨i', g', ops', r', v, sp, f, args, effs, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, heffs, hps,
+      hv, -, hres⟩ := callOk_cases hok
   cases hseg
   rw [hsi] at hinst
   cases hinst
@@ -283,12 +842,12 @@ theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
   obtain ⟨id, kind⟩ := st
   simp only at hkind
   subst hkind
-  obtain ⟨argv, hargv, hargs⟩ := callOk_args hinv hsz hlen hall hps ha
+  obtain ⟨argv, refs, hargv, hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
   obtain ⟨G', x, s', w', hG, hk, ⟨fr₀, s₀, w₀, frR, hent, hsteps, hatr⟩, hx, hrel'⟩ :=
-    hrun argv ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs
+    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs
   have hv' : v < fr.env.size := hinv.envSize ▸ hv
   refine ⟨G', s', w', (fr.setVal v x).succ, hG, hk.mono hinv.baseLe,
-    (Fold.steps_invoke hat hfunc hfk hargv hent).trans (hsteps.trans
+    (steps_invoke hat hfunc hfk hargv hrefs hent).trans (hsteps.trans
       (Fold.steps_return hatr hinv.frOk hat.block hat.stmt hv')), rfl, rfl, ?_, hrel'⟩
   have hinv' := hinv.mono hG hk
   rcases hres with ⟨hd, hvn, rfl⟩ | ⟨y, t, hd, hy, hvy, rfl⟩
@@ -331,7 +890,7 @@ theorem Inv.noCopies (hinv : Inv G s base P b r fr env a) : frameCopies fr = #[]
   cases fr
   simp_all [frameCopies, workCopies, sessionsCopies]
 
-/-- A caller parked at its call (`Fold.steps_invoke`'s frame) over quiet frames is quiet: it has no work (it has just
+/-- A caller parked at its call (`steps_invoke`'s frame) over quiet frames is quiet: it has no work (it has just
     made the call), and no lane copies, as `Inv` gives (the call's pending copies none, `sessions` and `borrows`
     empty); its block is the statement's (`AtStmt`). -/
 theorem quiet_park {rest : List Frame} {v : ValueId} (hinv : Inv G s base P b r fr env a) (hat : AtStmt fr blk st)
@@ -354,8 +913,8 @@ theorem callHalt_sound {regionLen : Nat} {creations : List (String × ByteArray)
     (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
     (hc : CalleeHalt P (specHost regionLen creations) I fns g vs G s w o) (hq : Quiet rest) :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.halt o) := by
-  obtain ⟨i', g', ops', r', v, sp, f, args, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, hps, -, -, -⟩ :=
-    callOk_cases hok
+  obtain ⟨i', g', ops', r', v, sp, f, args, effs, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, heffs, hps,
+      -, -, -⟩ := callOk_cases hok
   cases hseg
   rw [hsi] at hinst
   cases hinst
@@ -365,13 +924,13 @@ theorem callHalt_sound {regionLen : Nat} {creations : List (String × ByteArray)
   obtain ⟨id, kind⟩ := st
   simp only at hkind
   subst hkind
-  obtain ⟨argv, hargv, hargs⟩ := callOk_args hinv hsz hlen hall hps ha
+  obtain ⟨argv, refs, hargv, hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
   obtain ⟨e, hex, hm⟩ :=
-    hrun argv ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs (quiet_park hinv hat hq)
+    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs (quiet_park hinv hat hq)
   refine ⟨e, ?_, hm⟩
   rcases hex with he | ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩
-  · exact ⟨_, s, w, .single (stepTo_callWork hat hfunc hfk hargv), stepExits_invoke hat.block he⟩
-  · exact ⟨m, s', w', (Fold.steps_invoke hat hfunc hfk hargv hent).trans hsteps, hx⟩
+  · exact ⟨_, s, w, (steps_toInvoke hat hfunc hfk hargv hrefs), stepExits_invoke hat.block he⟩
+  · exact ⟨m, s', w', (steps_invoke hat hfunc hfk hargv hrefs hent).trans hsteps, hx⟩
 
 end Sound
 
