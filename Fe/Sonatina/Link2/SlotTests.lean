@@ -670,4 +670,76 @@ example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}
 example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5, 9], {}⟩
     (capBorrowStmt 3 1 #[.field 1] .mut) [addOff 5 1] = none := by decide +kernel
 
+
+-- accepted (`provBorrowOk` / `slotOk`): `rootProvider` root `makeView` and `borrow` (`ref` and `mut`), 0 instructions
+def rootProvProg : Program := stoProg
+
+def rootProvBody : Body :=
+  let rpBd : ProviderBinding := ⟨0, 2, true, .rootProvider, .rootObject, .memory, none⟩
+  let cfBd : ProviderBinding := ⟨1, 2, true, .contractField 0, .place, .storage, some 2⟩
+  let upBd : ProviderBinding := ⟨2, 2, true, .usesParam 0, .place, .storage, some 2⟩
+  { (default : Body) with
+    roots := #[
+      ⟨.provider rpBd, 2, .memory, true⟩,
+      ⟨.provider cfBd, 2, .storage, true⟩,
+      ⟨.provider upBd, 2, .storage, true⟩]
+    values := #[⟨4, false, .statement 0 0, none⟩] }
+
+def rootProvRec : FnRec :=
+  { draRec with roots := [(0, .erased), (1, .erased), (2, .erased)], values := [] }
+
+def viewRootStmt (v k : ValueId) (path : Path := #[]) : Statement :=
+  ⟨v, .define v (.makeView ⟨.root k, path, 4⟩ .read)⟩
+
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (viewRootStmt 0 0) [] =
+    some ⟨[(0, .erased)], [], {}⟩ := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (borrowStmt 0 0 #[] .ref) [] =
+    some ⟨[(0, .erased)], [], {}⟩ := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (borrowStmt 0 0 #[] .mut) [] =
+    some ⟨[(0, .erased)], [], {}⟩ := by decide +kernel
+
+-- refused (`rootProvider`): non-empty path, non-erased value, param root, non-`rootProvider` root, out-of-bounds, 1 inst
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (viewRootStmt 0 0 #[.field 0]) [] = none := by
+  decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (borrowStmt 0 0 #[.field 0] .mut) [] = none := by
+  decide +kernel
+example : slotOk rootProvProg rootProvBody { rootProvRec with values := [(0, .value 0)] }
+    ⟨[], [], {}⟩ (viewRootStmt 0 0) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody { rootProvRec with values := [(0, .value 0)] }
+    ⟨[], [], {}⟩ (borrowStmt 0 0 #[] .mut) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody { rootProvRec with roots := [(0, .param 3)] }
+    ⟨[], [3], {}⟩ (viewRootStmt 0 0) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (viewRootStmt 0 1) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (borrowStmt 0 2 #[] .mut) [] = none := by
+  decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (viewRootStmt 1 0) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}⟩ (viewRootStmt 0 0) [anInst] = none := by
+  decide +kernel
+
+-- accepted (`slotOk`): storage/transient provider `makeView` (0 and 1 insts) and `capabilityTarget` 1-inst `makeView`
+example : slotOk stoProg stoBody stoRec stoAbs (viewRootStmt 0 0 #[]) [] =
+    some ⟨[(0, .stateRef .storage)], [3, 4], {}⟩ := by decide +kernel
+example : slotOk stoProg stoBody stoRec stoAbs (viewRootStmt 0 0 #[.field 0]) [] =
+    some ⟨[(0, .stateRef .storage)], [3, 4], {}⟩ := by decide +kernel
+example : slotOk stoProg stoBody stoRec stoAbs (viewRootStmt 1 0 #[.field 1]) [addOff 3 1] =
+    some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(0, .value 6), (1, .value 9)] }
+    ⟨[], [6], {}⟩ (viewRootStmt 0 3 #[]) [] =
+    some ⟨[(0, .stateRef .transient)], [6], {}⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(0, .value 6), (1, .value 9)] }
+    ⟨[], [6], {}⟩ (viewRootStmt 1 3 #[.field 1]) [addOff 6 1] =
+    some ⟨[(1, .stateRef .transient)], [9, 6], {}⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}⟩
+    (capViewStmt 3 1 #[.field 1]) [addOff 5 1] =
+    some ⟨[(3, .stateRef .storage), (1, .stateRef .storage)], [9, 5], {}⟩ := by decide +kernel
+
+-- refused (`makeView` on storage/transient): nonzero offset at 0 insts, packed lane, wrong offset
+example : slotOk stoProg stoBody { stoRec with values := [(1, .value 3)] } stoAbs
+    (viewRootStmt 1 0 #[.field 1]) [] = none := by decide +kernel
+example : slotOk stoProg stoBody { stoRec with values := [(0, .value 4)] } stoAbs
+    (viewRootStmt 0 1 #[.field 0]) [] = none := by decide +kernel
+example : slotOk stoProg stoBody stoRec stoAbs
+    (viewRootStmt 1 0 #[.field 1]) [addOff 3 2] = none := by decide +kernel
+
 end Fe.Link2.Reader
+

@@ -569,6 +569,38 @@ theorem steps_stateStore {regionLen : Nat} {creations : List (String × ByteArra
       simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_tstore, Fe.EVM.tstore]
       simp [hp]
 
+private theorem steps_stateAccess1_walk {fr : Frame} {blk : Block} {st : Statement} {v ad i : Nat}
+    {pty : TypeId} {isMut : Bool} {sp : AddressSpace} {baseTy part : TypeId} {tinfo : TypeInfo} {p : Placement}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk st)
+    (hwalk0 : StepTo P host I ⟨fr :: rest⟩ s w
+      ⟨{ fr with work := [.walk (.host sp ad none) baseTy [.field i] (.borrow v pty isMut)] } :: rest⟩ s w)
+    (hsp : stateSpace sp = true) (hT : P.types[baseTy]? = some tinfo)
+    (hf : (fieldTys tinfo).bind (·[i]?) = some part) (hnt : newtype? tinfo = none)
+    (hpl : (tinfo.storage.bind (·.fields)).bind (·[i]?) = some p)
+    (hlane : (placementLane p).all (!·.partial) = true) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w
+      ⟨(fr.setVal v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))).succ :: rest⟩ s w := by
+  obtain ⟨pls, hpls, hpi⟩ := Option.bind_eq_some_iff.mp hpl
+  have hsp' : sp = .storage ∨ sp = .transient := by cases sp <;> simp [stateSpace] at hsp ⊢
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host sp ad none) baseTy [.field i] (.borrow v pty isMut)] } :: rest⟩)
+    (s₁ := s) (w₁ := w) hwalk0
+    (.step (m₁ := ⟨{ fr with work :=
+      [.define v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
+  · unfold StepTo
+    rcases hsp' with rfl | rfl
+    all_goals
+      simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, refStep, stepTy_field hT hf,
+        Fold.typeInfo_eq hT, hnt, hpls, hpi, pinRef, afterPlace]
+      cases hl : placementLane p with
+      | none => cases pinnedSpace P part _ <;> simp [packedLane?, wholeRef]
+      | some l =>
+        rw [hl] at hlane
+        simp only [Option.all_some, Bool.not_eq_true'] at hlane
+        cases pinnedSpace P part _ <;> simp [packedLane?, wholeRef, hlane]
+  · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
 /-- `define v = borrow place [.field i]` from a state slot `ad` in space `sp` (`.storage` or `.transient`),
     field `i` at slot offset `p.slot` in no partial lane: the place, the walk, and the definition of `v` as
     `.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none)`. -/
@@ -583,29 +615,47 @@ theorem steps_stateBorrow1 {fr : Frame} {blk : Block} {id' v ad i : Nat} {place 
     (hpl : (tinfo.storage.bind (·.fields)).bind (·[i]?) = some p)
     (hlane : (placementLane p).all (!·.partial) = true) (hv : v < fr.env.size) :
     Steps P host I ⟨fr :: rest⟩ s w
-      ⟨(fr.setVal v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))).succ :: rest⟩ s w := by
-  obtain ⟨pls, hpls, hpi⟩ := Option.bind_eq_some_iff.mp hpl
-  have hsp' : sp = .storage ∨ sp = .transient := by cases sp <;> simp [stateSpace] at hsp ⊢
-  refine .step (m₁ := ⟨{ fr with work := [.walk (.host sp ad none) baseTy [.field i]
-      (.borrow v place.ty (kind == .mut))] } :: rest⟩) (s₁ := s) (w₁ := w) ?_
-    (.step (m₁ := ⟨{ fr with work :=
-      [.define v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))] } :: rest⟩)
-      (s₁ := s) (w₁ := w) ?_ (.single ?_))
-  · unfold StepTo
+      ⟨(fr.setVal v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))).succ :: rest⟩ s w :=
+  steps_stateAccess1_walk P host I h (by
+    unfold StepTo
     rw [step_atStmt P host h]
     simp only [execStatement, statementWork, hbase, pure_bind]
-    rfl
+    rfl) hsp hT hf hnt hpl hlane hv
+
+/-- `define v = makeView place [.field i]` from a state slot `ad` in space `sp` (`.storage` or `.transient`),
+    field `i` at slot offset `p.slot` in no partial lane. -/
+theorem steps_stateView1 {fr : Frame} {blk : Block} {id' v ad i : Nat} {place : IR.Place} {acc : ViewAccess}
+    {sp : AddressSpace} {baseTy part : TypeId} {tinfo : TypeInfo} {p : Placement}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.makeView place acc)⟩)
+    (hbase : (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+      pure (.host sp ad none, baseTy, [.field i], fr))
+    (hsp : stateSpace sp = true) (hT : P.types[baseTy]? = some tinfo)
+    (hf : (fieldTys tinfo).bind (·[i]?) = some part) (hnt : newtype? tinfo = none)
+    (hpl : (tinfo.storage.bind (·.fields)).bind (·[i]?) = some p)
+    (hlane : (placementLane p).all (!·.partial) = true) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w
+      ⟨(fr.setVal v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))).succ :: rest⟩ s w :=
+  steps_stateAccess1_walk P host I h (by
+    unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, hbase, pure_bind]
+    rfl) hsp hT hf hnt hpl hlane hv
+
+private theorem steps_stateAccess0_walk {fr : Frame} {blk : Block} {st : Statement} {v ad : Nat}
+    {pty : TypeId} {isMut : Bool} {info : RootInfo} {sp : AddressSpace} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk st)
+    (hwalk0 : StepTo P host I ⟨fr :: rest⟩ s w
+      ⟨{ fr with work := [.walk (.host (pinnedSpace P info.ty sp) ad none) info.ty [] (.borrow v pty isMut)] } :: rest⟩ s w)
+    (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (.host (pinnedSpace P info.ty sp) ad none))).succ :: rest⟩ s w := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host (pinnedSpace P info.ty sp) ad none) info.ty []
+      (.borrow v pty isMut)] } :: rest⟩) (s₁ := s) (w₁ := w) hwalk0
+    (.step (m₁ := ⟨{ fr with work := [.define v (.ref (.host (pinnedSpace P info.ty sp) ad none))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
   · unfold StepTo
-    rcases hsp' with rfl | rfl
-    all_goals
-      simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, refStep, stepTy_field hT hf,
-        Fold.typeInfo_eq hT, hnt, hpls, hpi, pinRef, afterPlace]
-      cases hl : placementLane p with
-      | none => cases pinnedSpace P part _ <;> simp [packedLane?, wholeRef]
-      | some l =>
-        rw [hl] at hlane
-        simp only [Option.all_some, Bool.not_eq_true'] at hlane
-        cases pinnedSpace P part _ <;> simp [packedLane?, wholeRef, hlane]
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace]
+    cases pinnedSpace P info.ty sp <;> simp [packedLane?, wholeRef]
   · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
 /-- `define v = borrow (root k) []` of a state root `k` in space `sp` (`.storage` or `.transient`) at slot `ad` in no
@@ -615,19 +665,75 @@ theorem steps_stateBorrow0 {fr : Frame} {blk : Block} {id' v k ad : Nat} {pty : 
     (h : AtStmt fr blk ⟨id', .define v (.borrow ⟨.root k, #[], pty⟩ kind prov)⟩)
     (hk : fr.body.roots[k]? = some info) (hr : fr.roots[k]? = some (some (.host sp ad none)))
     (hv : v < fr.env.size) :
-    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (.host (pinnedSpace P info.ty sp) ad none))).succ :: rest⟩ s w := by
-  refine .step (m₁ := ⟨{ fr with work := [.walk (.host (pinnedSpace P info.ty sp) ad none) info.ty []
-      (.borrow v pty (kind == .mut))] } :: rest⟩) (s₁ := s) (w₁ := w) ?_
-    (.step (m₁ := ⟨{ fr with work := [.define v (.ref (.host (pinnedSpace P info.ty sp) ad none))] } :: rest⟩)
-      (s₁ := s) (w₁ := w) ?_ (.single ?_))
-  · unfold StepTo
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (.host (pinnedSpace P info.ty sp) ad none))).succ :: rest⟩ s w :=
+  steps_stateAccess0_walk P host I h (by
+    unfold StepTo
     rw [step_atStmt P host h]
     simp only [execStatement, statementWork, placeBase, hk, expectSome_some, pure_bind, hr, pinRef]
-    rfl
+    rfl) hv
+
+/-- `define v = makeView (root k) []` of a state root `k` in space `sp` (`.storage` or `.transient`) at slot `ad` in
+    no lane. -/
+theorem steps_stateView0 {fr : Frame} {blk : Block} {id' v k ad : Nat} {pty : TypeId} {acc : ViewAccess}
+    {info : RootInfo} {sp : AddressSpace} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.makeView ⟨.root k, #[], pty⟩ acc)⟩)
+    (hk : fr.body.roots[k]? = some info) (hr : fr.roots[k]? = some (some (.host sp ad none)))
+    (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (.host (pinnedSpace P info.ty sp) ad none))).succ :: rest⟩ s w :=
+  steps_stateAccess0_walk P host I h (by
+    unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, hk, expectSome_some, pure_bind, hr, pinRef]
+    rfl) hv
+
+private theorem steps_plainRoot0_walk {fr : Frame} {blk : Block} {st : Statement} {v : ValueId}
+    {pty ty : TypeId} {ref : Ref} {isMut : Bool} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk st)
+    (hwalk0 : StepTo P host I ⟨fr :: rest⟩ s w
+      ⟨{ fr with work := [.walk (pinRef P ty ref) ty [] (.borrow v pty isMut)] } :: rest⟩ s w)
+    (hpl : plainRef ref = true) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (wholeRef (pinRef P ty ref)))).succ :: rest⟩ s w := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (pinRef P ty ref) ty [] (.borrow v pty isMut)] } :: rest⟩)
+    (s₁ := s) (w₁ := w) hwalk0
+    (.step (m₁ := ⟨{ fr with work := [.define v (.ref (wholeRef (pinRef P ty ref)))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
   · unfold StepTo
     simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace]
-    cases pinnedSpace P info.ty sp <;> simp [packedLane?, wholeRef]
+    cases ref with
+    | entryLane _ _ _ _ _ _ _ => simp [plainRef] at hpl
+    | cell _ _ => simp [pinRef, packedLane?, wholeRef]
+    | host sp addr lane =>
+      cases lane with
+      | none => cases pinnedSpace P ty sp <;> cases isMut <;> simp [pinRef, packedLane?, wholeRef]
+      | some l =>
+        have hpf : l.partial = false := by simpa [plainRef] using hpl
+        cases hps : pinnedSpace P ty sp <;> cases isMut <;> simp [pinRef, packedLane?, wholeRef, hpf, hps]
   · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
+/-- `define v = borrow (root k) []` of a plain root `k` (`plainRef ref = true`): no codec call, no lane copy. -/
+theorem steps_plainRootBorrow0 {fr : Frame} {blk : Block} {id' v k : Nat} {pty : TypeId} {kind : BorrowKind}
+    {prov : Option AddressSpace} {info : RootInfo} {ref : Ref} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.borrow ⟨.root k, #[], pty⟩ kind prov)⟩)
+    (hk : fr.body.roots[k]? = some info) (hr : fr.roots[k]? = some (some ref))
+    (hpl : plainRef ref = true) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (wholeRef (pinRef P info.ty ref)))).succ :: rest⟩ s w :=
+  steps_plainRoot0_walk P host I h (by
+    unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, hk, expectSome_some, pure_bind, hr]
+    rfl) hpl hv
+
+/-- `define v = makeView (root k) []` of a plain root `k` (`plainRef ref = true`): no codec call, no lane copy. -/
+theorem steps_plainRootView0 {fr : Frame} {blk : Block} {id' v k : Nat} {pty : TypeId} {acc : ViewAccess}
+    {info : RootInfo} {ref : Ref} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.makeView ⟨.root k, #[], pty⟩ acc)⟩)
+    (hk : fr.body.roots[k]? = some info) (hr : fr.roots[k]? = some (some ref))
+    (hpl : plainRef ref = true) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (wholeRef (pinRef P info.ty ref)))).succ :: rest⟩ s w :=
+  steps_plainRoot0_walk P host I h (by
+    unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, hk, expectSome_some, pure_bind, hr]
+    rfl) hpl hv
 
 end Fe.Link2
