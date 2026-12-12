@@ -253,12 +253,11 @@ def callOkWhy (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) 
     match st.kind, recOf fns g with
     | .define v (.call _ f args effs), some r' =>
       if r'.func? ≠ some f then "callee: another body"
-      else if !effs.isEmpty then "effect arguments"
       else if args.size ≠ r'.arity then "arity"
       else if ops.length ≠ r'.params.length then "U arguments"
       else if !args.all (fun o => (a.cls o.value).isSome) then "argument undefined"
-      else if r'.params.any (fun p => p.input matches .effect _) then "callee: effect parameter"
-      else if !(r'.params.zip ops).all (fun (p, o) => paramOk r a args p o) then "argument not held"
+      else if !effs.all (fun e => (effectArgSrc P b r a e).isSome) then "effect arguments"
+      else if !(r'.params.zip ops).all (fun (p, o) => callParamOk P b r a args effs p o) then "argument not held"
       else if !(v < b.values.size) then "result"
       else if valClass P b v ≠ some r'.ret then "result class"
       else match dsts with
@@ -321,26 +320,159 @@ def uTermName : HTerm → String
   | .base t => ctorName t
   | t => ctorName t
 
-/-- `mkBlock`'s refusal, in its order, with `stmtOkT folds`. -/
-def mkBlockWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (n : BlockId)
-    (base : Abs) : Except String BlockSh := do
-  let some [u] := r.blocks.lookup n | throw "blocks: an N block on several U blocks"
-  let some bU := f.block? u | throw "blocks: no U block"
-  let some blkN := body.blocks[n]? | throw "blocks: no N block"
-  if !bU.phis.isEmpty then throw "block phis"
-  if !blkN.params.isEmpty then throw "block parameters"
-  if !(r.terms.lookup n).all List.isEmpty then throw "terminator instructions"
-  let sts := carried blkN bU.term
-  let some segs := segsOf r u bU.body sts 0 | throw ((segsWhy r u bU.body sts 0).getD "ranges")
-  let some exit := segsOkT folds P fns body r base segs | throw ((segsOkWhy folds P fns body r base segs).getD "statement")
-  pure ⟨n, u, blkN, bU, base, segs, exit⟩
+/-- `helpersOk`'s first refusal. -/
+def helpersWhy (f : HFunc) (helpers : List (Nat × Helper)) : Option String :=
+  helpers.findSome? fun (u, hk) =>
+    match f.block? u with
+    | none => some "helper blocks (missing block)"
+    | some bH =>
+      if !bH.phis.isEmpty then some "helper blocks (phis)"
+      else if !bH.body.isEmpty then some "helper blocks (instructions)"
+      else if !helperTermOk hk bH.term then some "helper blocks (terminator)"
+      else none
 
-/-- `blocksOf`'s refusal, with `stmtOkT folds`: the first block `mkBlock` refuses. -/
-def blocksWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
-    Except String (List BlockSh) :=
-  (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2.foldlM
-    (fun blks n => (mkBlockWhy folds P f fns body r n (baseOf blks n (if n = body.entry then some a0 else none))).map
-      (blks ++ [·])) []
+/-- `blockPhisOk`'s first refusal. -/
+def blockPhisWhy (b : Body) (r : FnRec) (n : BlockId) (u : Nat) (blkN : Fe.IR.Block) (bU : HBlock) (base : Abs) :
+    Option String :=
+  if blockPhisOk b r n u blkN bU base then none
+  else if bU.id != u then some "phis (U block id)"
+  else if !blkN.params.toList.Nodup || !blkN.params.all (· < b.values.size) then some "block parameters"
+  else if !(phiDsts bU).Nodup || !(phiSlotRoots r bU).Nodup then some "phis (duplicate)"
+  else if !(rootVars r base.slots).all base.dU.contains then some "phis (roots not closed)"
+  else match (bU.phis.zipIdx).findSome? (fun (phi, idx) =>
+    match r.phis.lookup (u, idx) with
+    | none => some "phis (unplanned phi)"
+    | some (.built _) => some "phis (built)"
+    | some (.blockParam blk param) =>
+      if blk != n then some "phis (blockParam block)"
+      else match blkN.params[param]? with
+      | some v =>
+        if valIs r v (some (.var phi.dst)) && (base.cls v).isSome && base.dU.contains phi.dst then none
+        else some "phis (blockParam state)"
+      | none => some "phis (blockParam index)"
+    | some (.slot root) =>
+      if ssaSlot b r root && base.dU.contains phi.dst &&
+          (match base.slots.slots.lookup root with
+          | some (.var k, c) => k == phi.dst && c.cellFree
+          | _ => false) then none
+      else some "phis (slot)") with
+  | some w => some w
+  | none => some "block parameters (unplanned)"
+
+/-- `takeStagePrefix`'s refusal, or `(preSegs, splitStmt, remSts)`. -/
+def takeStagePrefixWhy (r : FnRec) (bu : Nat) (body : List HStmt) :
+    List Statement → Nat → Except String (List (Statement × List HStmt) × Statement × List Statement)
+  | [], _ => throw "ranges: split stage reached end of statements"
+  | st :: rest, pos =>
+    match r.stmts.lookup st.id with
+    | some [⟨b', a, z⟩] =>
+      if b' = bu ∧ a = pos ∧ a ≤ z ∧ z ≤ a + 2 ∧ z < body.length then do
+        let (pre, sp, rem) ← takeStagePrefixWhy r bu body rest z
+        pure ((st, (body.drop a).take (z - a)) :: pre, sp, rem)
+      else if b' = bu ∧ a = pos ∧ a + 1 = body.length ∧ z = body.length then
+        pure ([], st, rest)
+      else if b' ≠ bu then throw "ranges: an entry-block statement in another U block"
+      else if a ≠ pos || z < a then throw "ranges: not in order"
+      else if z > a + 2 then throw "ranges: a statement of more than two instructions"
+      else throw "ranges: split stage boundary"
+    | some [⟨b', a, z⟩, _] =>
+      if b' = bu ∧ a = pos ∧ a + 1 = body.length ∧ z = body.length then
+        pure ([], st, rest)
+      else if b' ≠ bu then throw "ranges: an entry-block statement in another U block"
+      else if a ≠ pos then throw "ranges: not in order"
+      else throw "ranges: split stage boundary"
+    | some [] => throw "ranges: a statement with no range"
+    | some _ => throw "ranges: a statement over several ranges"
+    | none => throw "ranges: a statement the plan omits"
+
+/-- `readStage`'s refusal, or `(stage, remSts)`, with `stmtOkT folds`. -/
+def readStageWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body) (r : FnRec)
+    (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) (uNext : Nat) :
+    Except String (SplitStage × List Statement) := do
+  let (preSegs, sp, remSts) ← takeStagePrefixWhy r u bU.body sts pos
+  let preExit ← match segsOkT folds P fns b r a preSegs with
+    | some e => pure e
+    | none => throw ((segsOkWhy folds P fns b r a preSegs).getD "statement")
+  let some bUNext := f.block? uNext | throw "split: no next U block"
+  let some i1 := bU.body[bU.body.length - 1]? | throw "split: empty U block"
+  unless bUNext.phis.isEmpty do throw "split: next U block has phis"
+  match r.stmts.lookup sp.id with
+  | some [_] =>
+    let some (kind, postExit) := splitCheckedOk P b r bU uNext preExit sp i1
+      | throw s!"statement: {stmtName P sp} (split checked)"
+    pure (⟨u, bU, pos, a, preSegs, preExit, sp, kind, uNext, 0, postExit⟩, remSts)
+  | some [_, ⟨bu2, a2, z2⟩] =>
+    if bu2 = uNext ∧ a2 = 0 ∧ z2 = 1 then
+      let some i2 := bUNext.body[0]? | throw "split: next U block empty"
+      let some (kind, postExit) := splitDivRemOk P b r bU uNext preExit sp i1 i2
+        | throw s!"statement: {stmtName P sp} (split divRem)"
+      pure (⟨u, bU, pos, a, preSegs, preExit, sp, kind, uNext, 1, postExit⟩, remSts)
+    else if a2 = 0 ∧ z2 = 1 ∧ r.sides.lookup bu2 = some (.stmt sp.id) then
+      let some bMid := f.block? bu2 | throw "split: no side U block"
+      let some (kind, postExit) := splitDivCheckedOk P b r bU bu2 bMid uNext preExit sp i1
+        | throw s!"statement: {stmtName P sp} (split divChecked)"
+      pure (⟨u, bU, pos, a, preSegs, preExit, sp, kind, uNext, 0, postExit⟩, remSts)
+    else throw "split: second range not next or side block"
+  | _ => throw "split: unexpected ranges"
+
+/-- `readStages`'s refusal, with `stmtOkT folds`. -/
+def readStagesWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body) (r : FnRec)
+    (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) :
+    List Nat → Except String (List SplitStage × Nat × HBlock × Nat × Abs × List (Statement × List HStmt) × Abs)
+  | [] => do
+    let some tailSegs := segsOf r u bU.body sts pos | throw ((segsWhy r u bU.body sts pos).getD "ranges")
+    let some exit := segsOkT folds P fns b r a tailSegs | throw ((segsOkWhy folds P fns b r a tailSegs).getD "statement")
+    pure ([], u, bU, pos, a, tailSegs, exit)
+  | uNext :: rest => do
+    let (stg, remSts) ← readStageWhy folds P f fns b r u bU pos a sts uNext
+    let some bUNext := f.block? uNext | throw "split: no next U block"
+    let (stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit) ←
+      readStagesWhy folds P f fns b r uNext bUNext stg.nextPos stg.postExit remSts rest
+    pure (stg :: stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit)
+
+/-- `mkChain`'s refusal, with `stmtOkT folds`. -/
+def mkChainWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (n : BlockId)
+    (base : Abs) : Except String ChainSh := do
+  let some (u0 :: rest) := r.blocks.lookup n | throw "blocks: no U block for N block"
+  let some exitU := (u0 :: rest).getLast? | throw "blocks: no U block for N block"
+  let some entryBU := f.block? u0 | throw "blocks: no U block"
+  let some exitBU := f.block? exitU | throw "blocks: no U block"
+  let some blkN := body.blocks[n]? | throw "blocks: no N block"
+  if let some why := blockPhisWhy body r n u0 blkN entryBU base then throw why
+  if !(r.terms.lookup n).all List.isEmpty then throw "terminator instructions"
+  let (stages, exitU', exitBU', tailOffset, tailBase, tailSegs, exit) ←
+    readStagesWhy folds P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest
+  if exitU' != exitU then throw "blocks: exit block mismatch"
+  pure ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit⟩
+
+/-- `refineStep`'s refusal, with `stmtOkT folds`. -/
+def refineStepWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs)
+    (blks : List ChainSh) : Except String (List ChainSh × Bool) :=
+  (blks.map (·.n)).foldlM (fun (cur, changed) n => do
+    let init := if n = body.entry then some a0 else none
+    let base' := phiBaseOf P f body r cur n init
+    let some cs := cur.find? (·.n == n) | throw "blocks: missing chain"
+    if base' == cs.base then pure (cur, changed)
+    else do
+      let cs' ← mkChainWhy folds P f fns body r n base'
+      pure (cur.map (fun x => if x.n == n then cs' else x), true)) (blks, false)
+
+/-- `refineChains`'s refusal, with `stmtOkT folds`. -/
+def refineChainsWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
+    Nat → List ChainSh → Except String (List ChainSh)
+  | 0, blks => pure blks
+  | fuel + 1, blks => do
+    let (blks', changed) ← refineStepWhy folds P f fns body r a0 blks
+    if changed then refineChainsWhy folds P f fns body r a0 fuel blks' else pure blks'
+
+/-- `chainsOf`'s refusal, with `stmtOkT folds`. -/
+def chainsWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
+    Except String (List ChainSh) := do
+  let ns := (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2
+  let blks ← ns.foldlM
+    (fun blks n => (mkChainWhy folds P f fns body r n
+      (phiBaseOf P f body r blks n (if n = body.entry then some a0 else none))).map (blks ++ [·])) []
+  refineChainsWhy folds P f fns body r a0 (blks.length + 2) blks
 
 /-- `Abs.le`'s refusal. -/
 def leWhy (r : FnRec) (a a' : Abs) : String :=
@@ -351,13 +483,31 @@ def leWhy (r : FnRec) (a a' : Abs) : String :=
   else if !(rootVars r a.slots).all a.dU.contains then "roots not closed"
   else "slot states differ"
 
-/-- `edgeOk`'s refusal. -/
-def edgeWhy (r : FnRec) (blks : List BlockSh) (bs : BlockSh) (t : Successor) (d : Nat) : String :=
-  match blks.find? (·.n == t.block) with
+/-- `chainEdgeOk`'s refusal. -/
+def chainEdgeWhy (r : FnRec) (blks : List ChainSh) (cs : ChainSh) (t : Successor) (d : Nat) : String :=
+  let entryBlks := blks.map (·.entryBlockSh)
+  match entryBlks.find? (·.n == t.block) with
   | some bt =>
     if bt.u != d then "edge: another U block"
-    else if !t.args.isEmpty then "edge: arguments"
-    else s!"edge: base ({leWhy r (headAbs bt) bs.exit})"
+    else if bt.blkN.params.size != t.args.size then "edge: arguments"
+    else if !Abs.le r (preAbs r bt) cs.exit then s!"edge: base ({leWhy r (preAbs r bt) cs.exit})"
+    else if !(bt.blkN.params.toList.zip t.args.toList).all (fun (v, arg) =>
+        match bt.base.cls v with
+        | some c => cs.exit.cls arg.value == some c
+        | none => false) then "edge: argument class"
+    else if !(bt.bU.phis.zipIdx).all (fun (phi, idx) =>
+        match phi.incoming.find? (·.2 == cs.exitU), r.phis.lookup (bt.u, idx) with
+        | some (oInc, _), some (.blockParam blk param) =>
+          blk == bt.n &&
+          match t.args[param]? with
+          | some arg => valIs r arg.value (some oInc)
+          | none => false
+        | some (oInc, _), some (.slot root) =>
+          match bt.base.slots.slots.lookup root, cs.exit.slots.slots.lookup root with
+          | some (_, c), some (oSrc, cSrc) => opEq oSrc oInc && decide (cSrc = c)
+          | _, _ => false
+        | _, _ => false) then "edge: phi incoming"
+    else "edge"
   | none => "edge: target not read"
 
 /-- `haltOk`'s refusal. -/
@@ -398,18 +548,18 @@ def stopWhy (P : Program) (r : FnRec) (bs : BlockSh) : String :=
       | _ => "stop: ReturnWord, arguments"
   | _, _, _ => haltWhy P r bs
 
-/-- `blkTermOk`'s refusal. -/
-def termWhy (P : Program) (U : HModule) (r : FnRec) (blks : List BlockSh) (bs : BlockSh) : String :=
-  match bs.blkN.terminator, bs.bU.term with
+/-- `chainTermOk`'s refusal. -/
+def chainTermWhy (P : Program) (_U : HModule) (r : FnRec) (blks : List ChainSh) (cs : ChainSh) : String :=
+  match cs.blkN.terminator, cs.exitBU.term with
   | .return _, .base (.ret _) => "terminator: return"
-  | .goto t, .base (.jump d) => edgeWhy r blks bs t d
+  | .goto t, .base (.jump d) => chainEdgeWhy r blks cs t d
   | .branch c t e, .base (.br o nz z) =>
-    if !condOk r bs.exit c.value o then "terminator: branch condition"
+    if !condOk r cs.exit c.value o then "terminator: branch condition"
     else match o with
-      | .imm _ x => if x != 0 then edgeWhy r blks bs t nz else edgeWhy r blks bs e z
-      | .var _ => if !edgeOk r blks bs t nz then edgeWhy r blks bs t nz else edgeWhy r blks bs e z
+      | .imm _ x => if x != 0 then chainEdgeWhy r blks cs t nz else chainEdgeWhy r blks cs e z
+      | .var _ => if !chainEdgeOk r blks cs t nz then chainEdgeWhy r blks cs t nz else chainEdgeWhy r blks cs e z
   | .unreachable, .base .unreachable => "terminator: unreachable, U call may return"
-  | _, _ => stopWhy P r bs
+  | _, _ => stopWhy P r cs.exitBlockSh
 
 /-- `shapeOf`'s first refusal, `none` when it accepts; with `stmtOkT folds`. -/
 def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String := do
@@ -423,19 +573,20 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   if pro.phis ≠ [] then return "prologue: phis"
   let some zs := deadObjsIn f [] pro.body | return "prologue: instructions"
   if r.prologue ≠ [] then return "prologue: slot objects"
-  if r.helpers ≠ [] then return "helper blocks"
-  if r.phis ≠ [] then return "phis"
+  if let some why := helpersWhy f r.helpers then return why
   if r.edges ≠ [] then return "edge blocks"
-  if r.sides ≠ [] then return "side blocks"
   let a0 := proAbs P body r f zs
-  let blks ← match blocksWhy folds P f fns body r a0 with
-    | .ok blks => pure blks
+  let chains ← match chainsWhy folds P f fns body r a0 with
+    | .ok chains => pure chains
     | .error e => return e
-  if deadObjsIn f (blks.map (·.bU)) pro.body != some zs then return "prologue: instructions"
-  let some b0 := blks.find? (·.n == body.entry) | return "no entry block"
+  let some b0 := chains.find? (·.n == body.entry) | return "no entry block"
+  if !r.sides.all (fun s => (chains.flatMap (·.usedSides)).contains s) then return "side blocks"
+  if deadObjsIn f (liveUBlocks f r chains) pro.body != some zs then return "prologue: instructions"
   if b0.u ≠ u0 then return "prologue: jumps to another block"
-  if Abs.le r (headAbs b0) a0 = false then return s!"entry: base ({leWhy r (headAbs b0) a0})"
-  if let some bs := blks.find? (!blkTermOk P U r blks ·) then return termWhy P U r blks bs
+  if !b0.entryBU.phis.isEmpty then return "phis (entry)"
+  if !b0.blkN.params.isEmpty then return "block parameters (entry)"
+  if Abs.le r (headAbsChain b0) a0 = false then return s!"entry: base ({leWhy r (headAbsChain b0) a0})"
+  if let some cs := chains.find? (!chainTermOk P U r chains ·) then return chainTermWhy P U r chains cs
   none
 
 /-- `shapeOf`'s first refusal, `none` when it accepts. -/
