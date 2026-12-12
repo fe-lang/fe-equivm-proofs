@@ -45,8 +45,9 @@ theorem distinctAux_sound : ∀ (seen : NatMap Unit) (l : List Nat), distinctAux
   | _, [], _ => ⟨List.nodup_nil, fun _ h => nomatch h⟩
   | seen, x :: xs, h => by
     simp only [distinctAux, NatMap.insertNew_spec] at h
-    by_cases hnone : (seen.find? x).isNone = true
-    · simp only [hnone, ↓reduceIte] at h
+    cases hnone : (seen.find? x).isNone with
+    | true =>
+      simp only [hnone, ↓reduceIte] at h
       have hnone' : seen.find? x = none := Option.isNone_iff_eq_none.mp hnone
       obtain ⟨hx, hxs⟩ := distinctAux_sound _ xs h
       refine ⟨List.nodup_cons.mpr ⟨fun hm => ?_, hx⟩, fun y hy => ?_⟩
@@ -58,7 +59,7 @@ theorem distinctAux_sound : ∀ (seen : NatMap Unit) (l : List Nat), distinctAux
           split at this
           · cases this
           · exact this
-    · simp only [hnone] at h; cases h
+    | false => simp only [hnone, Bool.false_eq_true, ↓reduceIte] at h
 
 theorem distinct_nodup {l : List Nat} (h : distinct l = true) : l.Nodup :=
   (distinctAux_sound _ _ h).1
@@ -360,8 +361,9 @@ private theorem defsOfDistinctAux_some :
     exact ⟨List.nodup_nil, (fun _ hm => nomatch hm), fun _ => rfl⟩
   | (k, d) :: xs, m, D, h => by
     simp only [defsOfDistinctAux, NatMap.insertNew_spec] at h
-    by_cases hnone : (m.find? k).isNone = true
-    · simp only [hnone, ↓reduceIte] at h
+    cases hnone : (m.find? k).isNone with
+    | true =>
+      simp only [hnone, ↓reduceIte] at h
       have hnone' : m.find? k = none := Option.isNone_iff_eq_none.mp hnone
       obtain ⟨hnd, hxs_none, hfind⟩ := defsOfDistinctAux_some h
       have hnotmem : k ∉ xs.map (·.1) := by
@@ -380,13 +382,14 @@ private theorem defsOfDistinctAux_some :
           · exact this
       · rw [hfind x]
         simp only [List.lookup_cons]
-        by_cases hx : x = k
-        · subst hx
+        exact if hx : x = k then by
+          subst hx
           rw [lookup_none_of_not_mem_fst hnotmem]
-          simp
-        · have hbx : (x == k) = false := beq_false_of_ne hx
+          simp only [show (x == x) = true from Nat.beq_refl x, NatMap.find?_insert, ↓reduceIte]
+        else by
+          have hbx : (x == k) = false := beq_false_of_ne hx
           simp only [hbx, NatMap.find?_insert, hx, ↓reduceIte]
-    · simp only [hnone] at h; cases h
+    | false => simp only [hnone, Bool.false_eq_true, ↓reduceIte] at h; cases h
 
 private theorem defsOfDistinctAux_of_nodup :
     ∀ {l : List (Nat × Def)} {m : NatMap Def},
@@ -530,18 +533,20 @@ theorem useOk_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
     ⟨bb, hbb, j, s, hs, rfl, hv⟩
   · exact Or.inl hp
   · have hblk := block?_of_mem hn hbb
-    by_cases hdb : bb.id = b
-    · subst hdb
+    exact if hdb : bb.id = b then by
+      subst hdb
       exact Or.inr (Or.inl ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩)
-    · simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
       exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.anc_sound h,
         ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩⟩)
   · have hblk := block?_of_mem hn hbb
-    by_cases hdb : bb.id = b
-    · subst hdb
-      simp only [beq_self_eq_true, ↓reduceIte, Nat.blt_eq] at h
+    exact if hdb : bb.id = b then by
+      subst hdb
+      simp only [show (bb.id == bb.id) = true from Nat.beq_refl bb.id, ↓reduceIte, Nat.blt_eq] at h
       exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, h, s, hs, hv⟩⟩)
-    · simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
       exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.anc_sound h,
         ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩⟩)
 
@@ -554,18 +559,20 @@ theorem useOkE_sound_of_check {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T 
     ⟨bb, hbb, j, s, hs, rfl, hv'⟩
   · exact Or.inl hp
   · have hblk := block?_of_mem hn hbb
-    by_cases hdb : bb.id = b
-    · subst hdb
+    exact if hdb : bb.id = b then by
+      subst hdb
       exact Or.inr (Or.inl ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩)
-    · simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
       exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.ancE_sound_of_check he h,
         ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩⟩)
   · have hblk := block?_of_mem hn hbb
-    by_cases hdb : bb.id = b
-    · subst hdb
-      simp only [beq_self_eq_true, ↓reduceIte, Nat.blt_eq] at h
+    exact if hdb : bb.id = b then by
+      subst hdb
+      simp only [show (bb.id == bb.id) = true from Nat.beq_refl bb.id, ↓reduceIte, Nat.blt_eq] at h
       exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, h, s, hs, hv'⟩⟩)
-    · simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
       exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.ancE_sound_of_check he h,
         ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv'⟩⟩⟩)
 

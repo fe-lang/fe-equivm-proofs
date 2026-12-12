@@ -106,9 +106,10 @@ private theorem find?_node_eq (h : Option α) (z o : NatMap α) (k : Nat) :
   | succ n =>
     simp only [find?, Nat.succ_ne_zero, ↓reduceIte]
     change (match (n + 1) % 2 with | 0 => z.find? ((n + 1) / 2) | _ => o.find? ((n + 1) / 2)) = _
-    by_cases hm : (n + 1) % 2 = 0
-    · rw [hm]; simp only [↓reduceIte]
-    · rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
+    exact if hm : (n + 1) % 2 = 0 then by
+      rw [hm]; simp only [↓reduceIte]
+    else by
+      rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
 
 private theorem insertAux_empty_succ (v : α) (fuel k : Nat) :
     insertAux v (fuel + 1) .empty (k + 1) =
@@ -117,9 +118,10 @@ private theorem insertAux_empty_succ (v : α) (fuel k : Nat) :
   change (match (k + 1) % 2 with
     | 0 => NatMap.node none (insertAux v fuel .empty ((k + 1) / 2)) .empty
     | _ => NatMap.node none .empty (insertAux v fuel .empty ((k + 1) / 2))) = _
-  by_cases hm : (k + 1) % 2 = 0
-  · rw [hm]; simp only [↓reduceIte]
-  · rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
+  exact if hm : (k + 1) % 2 = 0 then by
+    rw [hm]; simp only [↓reduceIte]
+  else by
+    rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
 
 private theorem insertAux_node_succ (v : α) (fuel : Nat) (h : Option α) (z o : NatMap α) (k : Nat) :
     insertAux v (fuel + 1) (.node h z o) (k + 1) =
@@ -128,9 +130,10 @@ private theorem insertAux_node_succ (v : α) (fuel : Nat) (h : Option α) (z o :
   change (match (k + 1) % 2 with
     | 0 => NatMap.node h (insertAux v fuel z ((k + 1) / 2)) o
     | _ => NatMap.node h z (insertAux v fuel o ((k + 1) / 2))) = _
-  by_cases hm : (k + 1) % 2 = 0
-  · rw [hm]; simp only [↓reduceIte]
-  · rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
+  exact if hm : (k + 1) % 2 = 0 then by
+    rw [hm]; simp only [↓reduceIte]
+  else by
+    rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
 
 theorem find?_insertAux (v : α) :
     ∀ (fuel : Nat) (t : NatMap α) (k k' : Nat), k ≤ fuel →
@@ -242,9 +245,10 @@ theorem insertNewAux_spec (v : α) :
         | some o' => some (NatMap.node none .empty o')
         | none => none) = _
     rw [insertAux_empty_succ]
-    by_cases hm : (k + 1) % 2 = 0
-    · rw [hm, ih]; simp only [↓reduceIte]
-    · rw [mod_two_eq_one hm, ih]; simp only [Nat.one_ne_zero, ↓reduceIte]
+    exact if hm : (k + 1) % 2 = 0 then by
+      rw [hm, ih]; simp only [↓reduceIte]
+    else by
+      rw [mod_two_eq_one hm, ih]; simp only [Nat.one_ne_zero, ↓reduceIte]
   | fuel + 1, .node h z o, k + 1, hk => by
     have hf := div_lt_of_succ_le hk
     have hstep : insertNewAux v (fuel + 1) (.node h z o) (k + 1) =
@@ -258,12 +262,13 @@ theorem insertNewAux_spec (v : α) :
       cases h <;> rfl
     rw [hstep, find?_node_eq, insertAux_node_succ]
     simp only [Nat.succ_ne_zero, ↓reduceIte]
-    by_cases hm : (k + 1) % 2 = 0
-    · rw [hm]
+    exact if hm : (k + 1) % 2 = 0 then by
+      rw [hm]
       have ih := insertNewAux_spec v fuel z ((k + 1) / 2) hf
       rw [ih]
       cases z.find? ((k + 1) / 2) <;> simp
-    · rw [mod_two_eq_one hm]
+    else by
+      rw [mod_two_eq_one hm]
       have ih := insertNewAux_spec v fuel o ((k + 1) / 2) hf
       rw [ih]
       cases o.find? ((k + 1) / 2) <;> simp

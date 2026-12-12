@@ -166,7 +166,7 @@ theorem checkFuncSNoPre_spec {structs : List (String × List Ty)} {globals : Lis
   split at h
   · cases h
   · rename_i hguard
-    simp only [Bool.or_eq_true, bne_iff_ne, Bool.not_eq_true', beq_eq_false_iff_ne, not_or,
+    simp only [Bool.or_eq_true, bne_iff_ne, Bool.not_eq_true', decide_eq_false_iff_not, not_or,
       Decidable.not_not] at hguard
     obtain ⟨⟨⟨-, hlen⟩, hparams⟩, -⟩ := hguard
     cases hcb : collectBlocks (f'.blocks.zip f.blocks) [] [] with

@@ -20,14 +20,14 @@ inductive Merge {α : Type} (rm : α → Prop) : List α → List α → Prop
 
 /-- The check of `Merge`, the input first: an element the output has is the input's next one; an
     input element that is not is removed, if `rm` allows. -/
-def mergeOk {α : Type} [BEq α] (rm : α → Bool) : List α → List α → Bool
+def mergeOk {α : Type} [DecidableEq α] (rm : α → Bool) : List α → List α → Bool
   | [], [] => true
   | [], _ :: _ => false
   | a :: inp, [] => rm a && mergeOk rm inp []
   | a :: inp, o :: out =>
-    if a == o then mergeOk rm inp out else rm a && mergeOk rm inp (o :: out)
+    if a = o then mergeOk rm inp out else rm a && mergeOk rm inp (o :: out)
 
-theorem mergeOk_spec {α : Type} [BEq α] [LawfulBEq α] {rm : α → Bool} :
+theorem mergeOk_spec {α : Type} [DecidableEq α] {rm : α → Bool} :
     ∀ {inp out : List α}, mergeOk rm inp out = true → Merge (fun a => rm a = true) out inp
   | [], [], _ => .last (ds := []) (fun _ h => nomatch h)
   | [], _ :: _, h => by simp [mergeOk] at h
@@ -43,8 +43,7 @@ theorem mergeOk_spec {α : Type} [BEq α] [LawfulBEq α] {rm : α → Bool} :
     simp only [mergeOk] at h
     split at h
     · next hao =>
-      have heq := beq_iff_eq.mp hao
-      subst heq
+      subst hao
       exact .cons (ds := []) (fun _ h => nomatch h) (mergeOk_spec h)
     · simp only [Bool.and_eq_true] at h
       cases mergeOk_spec h.2 with
@@ -620,15 +619,15 @@ theorem blockOkM_eq (structs : List (String × List Ty)) (globals : List HGlobal
 
 /-- Collect elements of `inp` removed to obtain `out`, returning `none` if `out` is not an ordered
     subsequence of `inp`. -/
-def collectMerge {α : Type} [BEq α] : List α → List α → Option (List α)
+def collectMerge {α : Type} [DecidableEq α] : List α → List α → Option (List α)
   | [], [] => some []
   | [], _ :: _ => none
   | a :: inp, [] => (collectMerge inp []).map (a :: ·)
   | a :: inp, o :: out =>
-    if a == o then collectMerge inp out
+    if a = o then collectMerge inp out
     else (collectMerge inp (o :: out)).map (a :: ·)
 
-theorem collectMerge_spec {α : Type} [BEq α] [LawfulBEq α] :
+theorem collectMerge_spec {α : Type} [DecidableEq α] :
     ∀ {inp out rms : List α}, collectMerge inp out = some rms → Merge (· ∈ rms) out inp
   | [], [], _, h => by
     simp only [collectMerge, Option.some.injEq] at h
@@ -647,8 +646,7 @@ theorem collectMerge_spec {α : Type} [BEq α] [LawfulBEq α] :
     simp only [collectMerge] at h
     split at h
     · next hao =>
-      have heq := beq_iff_eq.mp hao
-      subst heq
+      subst hao
       exact .cons (ds := []) (fun _ hm => nomatch hm) (collectMerge_spec h)
     · simp only [Option.map_eq_some_iff] at h
       obtain ⟨rms', h', rfl⟩ := h
@@ -716,7 +714,7 @@ theorem funcDisjoint_spec {f' : HFunc} {S : Steps.NatMap Unit} (h : funcDisjoint
 def collectBlocks : List (HBlock × HBlock) → List Phi → List HStmt → Option (List Phi × List HStmt)
   | [], rps, rss => some (rps, rss)
   | (b', b) :: rest, rps, rss =>
-    if b'.id != b.id || !(b'.term == b.term) then none
+    if b'.id != b.id || !decide (b'.term = b.term) then none
     else match collectMerge b.phis b'.phis, collectMerge b.body b'.body with
       | some rp, some rs => collectBlocks rest (rp ++ rps) (rs ++ rss)
       | _, _ => none
@@ -736,7 +734,7 @@ theorem collectBlocks_spec :
     split at h
     · cases h
     · rename_i hbt
-      simp only [Bool.or_eq_true, bne_iff_ne, Bool.not_eq_true', beq_eq_false_iff_ne, not_or,
+      simp only [Bool.or_eq_true, bne_iff_ne, Bool.not_eq_true', decide_eq_false_iff_not, not_or,
         Decidable.not_not] at hbt
       cases hmp : collectMerge b.phis b'.phis with
       | none => simp [hmp] at h
@@ -759,7 +757,7 @@ theorem collectBlocks_spec :
 def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length ||
-      !(f'.params == f.params) || !(f'.rets == f.rets) then false
+      !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
   else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
     | none => false
     | some (rmPhis, rmStmts) =>
@@ -784,7 +782,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
 def checkFuncSNoPre (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length ||
-      !(f'.params == f.params) || !(f'.rets == f.rets) then false
+      !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
   else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
     | none => false
     | some (rmPhis, rmStmts) =>
@@ -809,7 +807,7 @@ def checkFuncNoPre (structs : List (String × List Ty)) (globals : List HGlobal)
 def checkFuncSWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (T : Steps.DomTree) (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length ||
-      !(f'.params == f.params) || !(f'.rets == f.rets) then false
+      !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
   else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
     | none => false
     | some (rmPhis, rmStmts) =>
