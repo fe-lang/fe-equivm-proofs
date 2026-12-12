@@ -3,7 +3,7 @@ import Fe.Sonatina.Link2.FoldTests
 /-!
 # Calls against hazards (tip T4c3)
 
-C1 (`callOk`, `Link2/Call.lean`) on Reader's program (corpus v24 `top265-O0/const_trait_provider_contract`,
+C1 (`callOk`, `Link2/Call.lean`) on Reader's program (corpus v25 `top265-O0/const_trait_provider_contract`,
 `RecordTests.lean`'s fixtures): `abi_payload_size`, whose body is `define 1 = call payload_size(0)`, `return 1`, and
 whose U function is `v2 = call payload_size [v0]`, `ret [v2]`.  The callee's record `payload_size` lowers body 37 from
 one parameter, its argument 0, a `u256`, and returns a `u256`.

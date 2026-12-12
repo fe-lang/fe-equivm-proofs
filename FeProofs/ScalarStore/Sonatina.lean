@@ -24,10 +24,10 @@ theorem sidecar_runtime : sidecar.code "runtime" = feScalarStoreBytecode := by d
 /-- The sidecar's init bytes are the pinned creation bytecode. -/
 theorem sidecar_init : sidecar.code "init" = feScalarStoreCreationBytecode := by decide +kernel
 
-/-- The creation bytecode holds the runtime bytecode at offset 53, as the init section's symbol
-    `&FeScalarStore_runtime` says, and is 133 bytes long, its symbol `.`. -/
-theorem creation_runtime : feScalarStoreCreationBytecode.extract 53 133 = feScalarStoreBytecode
-    ∧ feScalarStoreCreationBytecode.size = 133 := by decide +kernel
+/-- The creation bytecode holds the runtime bytecode at offset 47, as the init section's symbol
+    `&FeScalarStore_runtime` says, and is 127 bytes long, its symbol `.`. -/
+theorem creation_runtime : feScalarStoreCreationBytecode.extract 47 127 = feScalarStoreBytecode
+    ∧ feScalarStoreCreationBytecode.size = 127 := by decide +kernel
 
 set_option maxRecDepth 100000 in
 /-- The checker accepts the sidecar. -/

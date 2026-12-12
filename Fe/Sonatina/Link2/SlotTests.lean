@@ -4,7 +4,7 @@ import Fe.Sonatina.Link2.FoldTests
 # Local slots against hazards (tip T4c, slots 1)
 
 C8 (`slotOk`, `Link2/Slots.lean`) and the entry of a body whose local slots U holds in SSA values (`entryOk`,
-`Link2/Entry.lean`), on Reader's program (corpus v24 `top265-O0/const_trait_provider_contract`, `RecordTests.lean`'s
+`Link2/Entry.lean`), on Reader's program (corpus v25 `top265-O0/const_trait_provider_contract`, `RecordTests.lean`'s
 fixtures): `decode_runtime_args<Evm, Sol, Runtime>` (`decode_runtime_args__gfd19`), whose root 0 is the local slot
 `input`, a `CallData` (one `u256`), that U promotes to SSA values.  Its statement 3 is `store (root 0) ← 3`, 3 the
 decoded `CallData` U holds in `v1`; statements 6 and 11 are `define 6 = makeView (root 0)` and `define 11 = makeView

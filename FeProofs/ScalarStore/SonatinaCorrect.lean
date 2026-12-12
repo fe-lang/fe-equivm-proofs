@@ -113,33 +113,28 @@ theorem init_endsAs (v : UInt256) (hroom : w.memory.size + 32 < UInt256.size)
         pure (ByteArray.empty ++ tail)).exec I w) := by
   obtain ⟨hrt, hcs⟩ := creation_runtime
   have hts : (ctorTail v).size = 32 := Reasoning.Theory.word_toBytesBE_toByteArray_size v
-  have hsize : I.code.size = 165 := by rw [hcode, ByteArray.size_append, hcs, hts]
-  have harg : I.code.extract 133 165 = ctorTail v := by
+  have hsize : I.code.size = 159 := by rw [hcode, ByteArray.size_append, hcs, hts]
+  have harg : I.code.extract 127 159 = ctorTail v := by
     rw [hcode, Reasoning.Theory.extract_append_right_window _ _ _ _ (by omega), hcs]
     show (ctorTail v).extract 0 32 = _
     rw [← hts, Reasoning.Theory.byteArray_extract_self]
-  -- The prologue's world, whose memory reaches past address 96.
-  let w₀ := { w with memory := (UInt256.ofNat 96).toByteArray.write 0 w.memory 64 32 }
-  have hmem : 96 ≤ w₀.memory.size :=
-    Reasoning.Theory.toByteArray_write_size_ge_off_add32 _ _ 64
-      (lt_of_le_of_lt (Nat.sub_le _ _) (lt_of_lt_of_le (by decide) USize.le_size))
-  have hword : uInt256OfByteArray ((I.code.write 133 w₀.memory 96 32).readWithPadding 96 32) =
+  have hword : uInt256OfByteArray ((I.code.write 127 w.memory 0 32).readWithPadding 0 32) =
       v := by
     rw [write_window _ _ _ _ _ (by decide) (by omega), harg,
-      Reasoning.Theory.write32_read_back _ _ _ (by omega) hmem, ← hts,
+      Reasoning.Theory.write32_read_back _ _ 0 (by omega) (Nat.zero_le _), ← hts,
       Reasoning.Theory.byteArray_extract_self, Exported.ctorTail_eq,
       Reasoning.Theory.uInt256OfByteArray_toByteArray]
-  have hret : ∀ M, (I.code.write 53 M 0 80).readWithPadding 0 80 = feScalarStoreBytecode := by
+  have hret : ∀ M, (I.code.write 47 M 0 80).readWithPadding 0 80 = feScalarStoreBytecode := by
     intro M
     rw [Reasoning.Theory.write0_read_back_from_gen _ _ _ _ (by decide) (by omega) (by decide),
       hcode, Reasoning.Theory.extract_append_left _ _ _ _ (by omega), hrt]
   rw [deploy_bind_eq, Fe.M.exec_bind (m := (sidecar.model .machine).init (ctorTail v)),
     Fe.M.exec_bind, initEntry_exec I w.reserved v (reserveMemory_room hroom (by decide))]
   by_cases hwv : I.weiValue = ⟨0⟩
-  · rw [ir_init_run (fun m ic hs0 hs1 => ir_init m ic w₀ hs0 hs1 hwv hperm hsize hword), hret]
+  · rw [ir_init_run (fun m ic hs0 hs1 => ir_init m ic w hs0 hs1 hwv hperm hsize hword), hret]
     simp [hwv, hperm]
     exact .ok_stop rfl rfl rfl
-  · rw [ir_init_run (fun m ic _ _ => ir_init_value m ic w₀ hwv)]
+  · rw [ir_init_run (fun m ic _ _ => ir_init_value m ic w hwv)]
     simp [hwv]
     exact .exit _
 
