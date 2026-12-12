@@ -259,4 +259,30 @@ theorem steps_provBorrow1 {fr : Frame} {blk : Block} {id' v k ad i : Nat} {pty p
       simp [packedLane?, wholeRef, hlane]
   · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
+/-- `define v = makeView (capabilityTarget c) []`, `c` a reference `r` at no entry lane, of a capability type of target
+    `T`: the place, the walk, and the definition of `v` as `.ref (wholeRef (pinRef P T r))`. -/
+theorem steps_capView0 {fr : Frame} {blk : Block} {id' v c : Nat} {pty : TypeId} {acc : ViewAccess}
+    {cinfo : ValueInfo} {tinfo : TypeInfo} {kind : CapabilityKind} {T : TypeId} {r : Ref}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.makeView ⟨.capabilityTarget c, #[], pty⟩ acc)⟩)
+    (hc : fr.env[c]? = some (some (.ref r))) (hty : fr.body.values[c]? = some cinfo)
+    (hti : P.types[cinfo.ty]? = some tinfo) (hk : tinfo.kind = .capability kind T)
+    (hlane : ∀ sp slot off get set ty p, r ≠ .entryLane sp slot off get set ty p) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (wholeRef (pinRef P T r)))).succ :: rest⟩ s w := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (pinRef P T r) T [] (.borrow v pty false)] } :: rest⟩)
+    (s₁ := s) (w₁ := w) ?_ (.step (m₁ := ⟨{ fr with work := [.define v (.ref (wholeRef (pinRef P T r)))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, Frame.value, hc, Frame.valueTy, hty, expectSome_some,
+      map_pure, pure_bind, selectAccess, Fold.typeInfo_eq hti, hk]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace]
+    cases r with
+    | cell id path => simp [pinRef]
+    | host sp addr lane => simp [pinRef]
+    | entryLane sp slot off get set ty p => exact False.elim (hlane sp slot off get set ty p rfl)
+  · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
 end Fe.Link2

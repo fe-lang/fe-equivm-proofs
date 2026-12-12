@@ -389,4 +389,69 @@ def borrowStmt (v k : Nat) (path : Path := #[]) (kind : BorrowKind := .mut)
 #guard slotOk stoProg stoBody { stoRec with values := [(0, .value 4)] } stoAbs (borrowStmt 0 1 #[.field 0]) [] = none
 #guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 1 #[.field 0]) [addOff 4 0] = none
 
+/-! ## C9: `makeView (capabilityTarget c) []` -/
+
+/-- `define v = makeView (capabilityTarget c) path`. -/
+def capViewStmt (v c : ValueId) (path : Path := #[]) (pty : TypeId := 0) (id : Nat := v) : Statement :=
+  ⟨id, .define v (.makeView ⟨.capabilityTarget c, path, pty⟩ .read)⟩
+
+-- the fixture: `draBody`'s statement 0 is `define 1 = makeView (capabilityTarget 0) []`
+#guard stmtAt draBody 0 == capViewStmt 1 0 (pty := (viewTarget? P draBody 0).getD 0) (id := 0)
+
+-- accepted (C9): `zeroRef` carrier (`Evm`), erased view (`r.val 1 = none`)
+#guard slot ⟨[(0, .zeroRef)], [0], {}⟩ (stmtAt draBody 0) =
+  some ⟨[(1, .erased), (0, .zeroRef)], [0], {}⟩
+
+-- accepted (C9): `zeroRef` carrier, non-erased view held in the carrier's operand
+#guard slot ⟨[(0, .zeroRef)], [0], {}⟩ (stmtAt draBody 0)
+  (r := { draRec with values := (1, .value 0) :: draRec.values }) =
+  some ⟨[(1, .zeroRef), (0, .zeroRef)], [0], {}⟩
+
+-- accepted (C9): `snap C` carrier, held in the carrier's operand
+#guard slot viewed (capViewStmt 7 6)
+  (r := { draRec with values := (7, .value 1) :: draRec.values }) =
+  some ⟨[(7, .snap callData), (6, .snap callData)], [1], stored⟩
+
+-- accepted (C9): `stateRef .storage` carrier, target pinned to no other space, held in the carrier's operand
+#guard slotOk stoProg stoBody { stoRec with values := [(0, .value 3), (1, .value 3)] }
+  ⟨[(0, .stateRef .storage)], [3, 4], {}⟩ (capViewStmt 1 0) [] =
+  some ⟨[(1, .stateRef .storage), (0, .stateRef .storage)], [3, 4], {}⟩
+
+-- refused (C9): non-empty path
+#guard slot ⟨[(0, .zeroRef)], [0], {}⟩ (capViewStmt 1 0 #[.field 0]) = none
+#guard slot viewed (capViewStmt 7 6 #[.field 0])
+  (r := { draRec with values := (7, .value 1) :: draRec.values }) = none
+#guard slotOk stoProg stoBody { stoRec with values := [(0, .value 3), (1, .value 3)] }
+  ⟨[(0, .stateRef .storage)], [3, 4], {}⟩ (capViewStmt 1 0 #[.field 0]) [] = none
+
+-- refused (C9): missing `viewTarget?` (non-capability type or missing value)
+#guard slot ⟨[(3, .zeroRef)], [1], {}⟩ (capViewStmt 1 3) = none
+#guard slot ⟨[(99, .zeroRef)], [0], {}⟩ (capViewStmt 1 99) = none
+
+-- refused (C9): non-`zeroRef` carrier with `r.val v = none`
+#guard slot viewed (capViewStmt 7 6) (r := { draRec with values := draRec.values.filter (·.1 != 7) }) = none
+#guard slotOk stoProg stoBody { stoRec with values := [(0, .value 3)] }
+  ⟨[(0, .stateRef .storage)], [3, 4], {}⟩ (capViewStmt 1 0) [] = none
+
+-- refused (C9): wrong U value (different operand or immediate)
+#guard slot ⟨[(0, .zeroRef)], [0], {}⟩ (stmtAt draBody 0)
+  (r := { draRec with values := (1, .value 2) :: draRec.values }) = none
+#guard slot viewed (capViewStmt 7 6) (r := draRec7) = none
+#guard slotOk stoProg stoBody stoRec ⟨[(0, .stateRef .storage)], [3, 4], {}⟩ (capViewStmt 1 0) [] = none
+
+-- refused (C9): `stateRef` target pinned to another space
+#guard slotOk { stoProg with types := stoProg.types.modify 0 fun t => { t with pinned := some .transient } }
+  stoBody { stoRec with values := [(0, .value 3), (1, .value 3)] }
+  ⟨[(0, .stateRef .storage)], [3, 4], {}⟩ (capViewStmt 1 0) [] = none
+
+-- refused (C9): carrier not defined, or of unsupported class, or result out of bounds
+#guard slot ⟨[], [0], {}⟩ (stmtAt draBody 0) = none
+#guard slot ⟨[(0, .word 256 false)], [0], {}⟩ (stmtAt draBody 0) = none
+#guard slot ⟨[(0, .zeroRef)], [0], {}⟩ (capViewStmt 100 0) = none
+
+-- refused (C9): 1 U instruction
+#guard slot ⟨[(0, .zeroRef)], [0], {}⟩ (stmtAt draBody 0) [anInst] = none
+#guard slot viewed (capViewStmt 7 6) [extract]
+  (r := { draRec with values := (7, .value 1) :: draRec.values }) = none
+
 end Fe.Link2.Reader
