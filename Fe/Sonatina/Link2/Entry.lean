@@ -46,18 +46,38 @@ def plainTy (P : Program) (ty : TypeId) : Bool :=
   | some (TyKind.capability ..) | none => false
   | _ => true
 
+/-- The value `emptyValue` makes for a root object (`item`, `tuple`, `closure`, or `struct` of such), `none` when
+    `emptyValue` would fail or exhaust `fuel`. -/
+def emptyRootVal? (P : Program) : Nat → TypeId → Option Value
+  | fuel, ty => do
+    let info ← P.types[ty]?
+    match info.kind with
+    | .item => pure .item
+    | .tuple fields | .closure fields =>
+      match fuel with
+      | 0 => none
+      | fuel + 1 => .agg <$> fields.mapM (emptyRootVal? P fuel)
+    | .struct fields =>
+      match fuel with
+      | 0 => none
+      | fuel + 1 => .agg <$> fields.mapM (fun f => emptyRootVal? P fuel f.ty)
+    | _ => none
+
 /-- An input of the body, no session copy: argument `index` taken as a value of its class, the plan's (`inputClass`),
-    held as the plan says, the class of the value's type unless the plan erases the argument (then it is unread); or
-    written to a parameter's place U promotes to SSA values (`ssaSlot`), of a type that is no capability, the U
-    parameter that carries the argument of a class that reads no cell. -/
+    held as the plan says, the class of the value's type unless the plan erases the argument (then it is unread) or the
+    plan takes a capability value as a `stateRef` in storage/transient (`materialize` keeps a reference); or written to a
+    parameter's place U promotes to SSA values (`ssaSlot`), of a type that is no capability, the U parameter that carries
+    the argument of a class that reads no cell. -/
 def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (input : Input) : Bool :=
   match input.input, input.target with
   | .param index _ sc, .value v =>
     !sc && decide (v < b.values.size) && decide (index < r.arity) &&
-      match valClass P b v with
-      | some c => (c == inputClass r index || inputClass r index == .erased) &&
-          argHeld r params index v (inputClass r index)
-      | none => false
+      let ic := inputClass r index
+      argHeld r params index v ic &&
+      match ic with
+      | .stateRef _ => (b.values[v]?).any (fun info => capTy P info.ty)
+      | .erased => (valClass P b v).isSome
+      | _ => valClass P b v == some ic
   | .param index _ sc, .root k =>
     !sc && decide (index < r.arity) && ssaSlot b r k && (b.roots[k]?).any (fun info => plainTy P info.ty) &&
       (carrier? r params index).any (·.2.cellFree)
@@ -69,9 +89,10 @@ def targetKey : InputTarget → Nat × Nat
   | .root k => (1, k)
 
 /-- A root of the body: a provider root, of a `uses` parameter or a contract field, held by the U parameter that carries
-    the caller's effect argument of its provider, as a whole-slot place in the root's space; or a local slot U promotes
-    to SSA values (C8), or a parameter's place it promotes. -/
-def rootOk (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (k : RootId) (info : RootInfo) : Bool :=
+    the caller's effect argument of its provider, as a whole-slot place in the root's space; a root provider's root
+    erased in U whose type has an `emptyValue`; or a local slot U promotes to SSA values (C8), or a parameter's place
+    it promotes. -/
+def rootOk (P : Program) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (k : RootId) (info : RootInfo) : Bool :=
   match info.kind, r.root k with
   | .provider bd, some (.param p) =>
     (match bd.source with
@@ -79,6 +100,11 @@ def rootOk (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (k : RootId) (inf
       | .rootProvider => false) &&
     (List.range params.length).any fun j =>
       params[j]?.map (·.1) == some p && r.params[j]? == some ⟨.effect bd.provider, .stateRef info.space⟩
+  | .provider bd, some .erased =>
+    (match bd.source with
+      | .rootProvider => true
+      | _ => false) &&
+    (emptyRootVal? P (P.types.size + 1) info.ty).isSome
   | .localSlot _, some .ssa | .paramPlace _, some .ssa => true
   | _, _ => false
 
@@ -89,7 +115,7 @@ def entryOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonat
   b.paramCount == r.arity && r.params.length == params.length && decide (params.map (·.1)).Nodup &&
     b.drops.all (·.updates.isEmpty) &&
     (List.range b.roots.size).all (fun k => match b.roots[k]? with
-      | some info => rootOk r params k info
+      | some info => rootOk P r params k info
       | none => false) &&
     b.inputs.all (inputOk P b r params) && decide (b.inputs.toList.map (targetKey ·.target)).Nodup &&
     r.roots.all fun (_, src) => match src with
@@ -116,28 +142,60 @@ def entryAbs (_P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Son
 
 /-! ## The frame `enter` makes -/
 
-/-- Where a root is at the start of a call, `n` the next fresh cell: a provider's, its provider's effect argument; a
-    local slot or a parameter's place, the cell `n`. -/
+/-- Whether `enter` allocates a fresh cell for root `info` given `effects`: a local slot, a parameter's place, or a
+    root provider whose provider is absent from `effects`. -/
+def allocRoot (effects : Array (Nat × Ref)) (info : RootInfo) : Bool :=
+  match info.kind with
+  | .localSlot _ | .paramPlace _ => true
+  | .provider bd => match bd.source with
+    | .rootProvider => (effectOf effects bd.provider).isNone
+    | _ => false
+  | _ => false
+
+theorem slotRoot_allocRoot {effects : Array (Nat × Ref)} {info : RootInfo} (h : slotRoot info = true) :
+    allocRoot effects info = true := by
+  unfold slotRoot at h
+  unfold allocRoot
+  split at h <;> simp_all
+
+/-- Where a root is at the start of a call, `n` the next fresh cell: a `uses` or contract-field provider's, its
+    provider's effect argument; a root provider's, its effect argument or the fresh cell `n`; a local slot or a
+    parameter's place, the cell `n`. -/
 def rootRefAt (effects : Array (Nat × Ref)) (n : Nat) (info : RootInfo) : Option Ref :=
   match info.kind with
-  | .provider bd => effectOf effects bd.provider
+  | .provider bd =>
+    match bd.source with
+    | .rootProvider => (effectOf effects bd.provider).or (some (.cell n []))
+    | _ => effectOf effects bd.provider
   | .localSlot _ | .paramPlace _ => some (.cell n [])
   | _ => none
 
 /-- The roots' locations at the start of a call, `n` the next fresh cell. -/
 def rootsFrom (effects : Array (Nat × Ref)) : Nat → List RootInfo → List (Option Ref)
   | _, [] => []
-  | n, info :: L => rootRefAt effects n info :: rootsFrom effects (if slotRoot info then n + 1 else n) L
+  | n, info :: L => rootRefAt effects n info :: rootsFrom effects (if allocRoot effects info then n + 1 else n) L
 
-/-- The cells `s` with a fresh empty cell per local slot and parameter's place of `L`, in order: the cells `enter`
-    makes. -/
-def pushSlots (s : InterpState) : List RootInfo → InterpState
+/-- One step of `pushRoots`: pushes the fresh cell `enter` allocates for `info` if `allocRoot effects info`. -/
+def pushRootStep (P : Program) (effects : Array (Nat × Ref)) (s : InterpState) (info : RootInfo) : InterpState :=
+  match info.kind with
+  | .localSlot _ | .paramPlace _ => { s with cells := s.cells.push none, tys := s.tys.push info.ty }
+  | .provider bd =>
+    match bd.source with
+    | .rootProvider =>
+      match effectOf effects bd.provider with
+      | some _ => s
+      | none => { s with cells := s.cells.push (emptyRootVal? P (P.types.size + 1) info.ty), tys := s.tys.push info.ty }
+    | _ => s
+  | _ => s
+
+/-- The cells `s` with a fresh cell per allocated root of `L`, in order: the cells `enter` makes. -/
+def pushRoots (P : Program) (effects : Array (Nat × Ref)) (s : InterpState) : List RootInfo → InterpState
   | [] => s
-  | info :: L =>
-    pushSlots (if slotRoot info then { s with cells := s.cells.push none, tys := s.tys.push info.ty } else s) L
+  | info :: L => pushRoots P effects (pushRootStep P effects s info) L
 
-/-- The local slots of `L` before its root `k`. -/
-def slotsBefore (L : List RootInfo) (k : Nat) : Nat := ((L.take k).filter slotRoot).length
+/-- The allocated roots of `L` before its root `k`. -/
+def allocsBefore (effects : Array (Nat × Ref)) (L : List RootInfo) (k : Nat) : Nat :=
+  ((L.take k).filter (allocRoot effects)).length
 
 /-- The frame of a call of `func`, before its inputs, `n` the first fresh cell. -/
 def frame0 (func : FuncId) (b : Body) (effects : Array (Nat × Ref)) (n : Nat) : Frame :=
@@ -145,78 +203,200 @@ def frame0 (func : FuncId) (b : Body) (effects : Array (Nat × Ref)) (n : Nat) :
     roots := (rootsFrom effects n b.roots.toList).toArray, borrows := #[], pending := none, sessions := #[],
     flags := (b.drops.map (·.flags)).getD #[] }
 
-/-! ## The fresh cells of the local slots -/
+/-! ## The fresh cells of the roots -/
+
+theorem effectOf_mem {effects : Array (Nat × Ref)} {q : Nat} {ref : Ref} (h : effectOf effects q = some ref) :
+    (q, ref) ∈ effects := by
+  simp only [effectOf, Option.map_eq_some_iff] at h
+  obtain ⟨⟨q', ref'⟩, hf, rfl⟩ := h
+  have hmem := Array.mem_of_find?_eq_some hf
+  have hq := Array.find?_some hf
+  simp only [beq_iff_eq] at hq
+  subst hq
+  exact hmem
+
+theorem list_mapM_opt_run {α β : Type} {f : α → Option β} {g : α → InterpM Env World β} :
+    ∀ {xs : List α} {ys : List β} (s : InterpState),
+      (∀ x ∈ xs, ∀ y, f x = some y → (g x).run s = pure (y, s)) →
+      xs.mapM f = some ys → (xs.mapM g).run s = pure (ys, s)
+  | [], ys, s, _, h => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    cases h
+    rfl
+  | x :: xs, ys, s, hf, h => by
+    rw [List.mapM_cons] at h
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some y =>
+      cases hzs : xs.mapM f with
+      | none => simp [hx, hzs] at h
+      | some zs =>
+        simp only [hx, hzs, bind, Option.bind, pure, Option.some.injEq] at h
+        cases h
+        simp only [List.mapM_cons, StateT.run_bind, hf x List.mem_cons_self y hx, pure_bind]
+        rw [list_mapM_opt_run s (fun a ha => hf a (List.mem_cons_of_mem _ ha)) hzs]
+        rfl
+
+theorem array_mapM_opt_run {α β : Type} {f : α → Option β} {g : α → InterpM Env World β} {xs : Array α}
+    {ys : Array β} (s : InterpState)
+    (hf : ∀ x ∈ xs.toList, ∀ y, f x = some y → (g x).run s = pure (y, s))
+    (hm : xs.mapM f = some ys) : (xs.mapM g).run s = pure (ys, s) := by
+  rw [Array.mapM_eq_mapM_toList] at hm ⊢
+  cases hzs : xs.toList.mapM f with
+  | none => simp [hzs] at hm
+  | some zs =>
+    simp only [hzs, Functor.map, Option.map, Option.some.injEq] at hm
+    cases hm
+    rw [StateT.run_map, list_mapM_opt_run s hf hzs]
+    rfl
+
+theorem emptyValue_root_run {P : Program} : ∀ (fuel : Nat) (ty : TypeId) (v : Value) (s : InterpState),
+    emptyRootVal? P fuel ty = some v →
+    (emptyValue P fuel ty : InterpM Env World Value).run s = pure (v, s)
+  | 0, ty, v, s, h => by
+    unfold emptyRootVal? at h
+    cases ht : P.types[ty]? with
+    | none => simp [ht] at h
+    | some info =>
+      simp only [ht, bind, Option.bind] at h
+      unfold emptyValue
+      simp only [typeInfo, ht, expectSome_some, pure_bind]
+      cases hk : info.kind <;> simp [hk] at h
+      cases h; rfl
+  | fuel' + 1, ty, v, s, h => by
+    unfold emptyRootVal? at h
+    cases ht : P.types[ty]? with
+    | none => simp [ht] at h
+    | some info =>
+      simp only [ht, bind, Option.bind] at h
+      unfold emptyValue
+      simp only [typeInfo, ht, expectSome_some, pure_bind]
+      cases hk : info.kind with
+      | item => simp only [hk] at h; cases h; rfl
+      | tuple fields =>
+        simp only [hk] at h
+        cases hm : Array.mapM (emptyRootVal? P fuel') fields with
+        | none => simp [hm] at h
+        | some elems =>
+          simp only [hm] at h
+          cases h
+          rw [StateT.run_map, array_mapM_opt_run s (fun a _ y hy => emptyValue_root_run fuel' a y s hy) hm]
+          rfl
+      | closure fields =>
+        simp only [hk] at h
+        cases hm : Array.mapM (emptyRootVal? P fuel') fields with
+        | none => simp [hm] at h
+        | some elems =>
+          simp only [hm] at h
+          cases h
+          rw [StateT.run_map, array_mapM_opt_run s (fun a _ y hy => emptyValue_root_run fuel' a y s hy) hm]
+          rfl
+      | struct fields =>
+        simp only [hk] at h
+        cases hm : Array.mapM (fun f => emptyRootVal? P fuel' f.ty) fields with
+        | none => simp [hm] at h
+        | some elems =>
+          simp only [hm] at h
+          cases h
+          rw [StateT.run_map, array_mapM_opt_run s (fun f _ y hy => emptyValue_root_run fuel' f.ty y s hy) hm]
+          rfl
+      | _ => simp [hk] at h
+
+theorem pushRootStep_size (P : Program) (effects : Array (Nat × Ref)) (s : InterpState) (info : RootInfo) :
+    (pushRootStep P effects s info).cells.size = s.cells.size + (if allocRoot effects info then 1 else 0) := by
+  unfold pushRootStep allocRoot
+  cases info.kind with
+  | localSlot _ | paramPlace _ => simp
+  | provider bd =>
+    cases hsrc : bd.source with
+    | rootProvider =>
+      cases he : effectOf effects bd.provider <;> simp [hsrc, he]
+    | _ => simp [hsrc]
+  | _ => simp
+
+theorem pushRootStep_keep (P : Program) (effects : Array (Nat × Ref)) (s : InterpState) (info : RootInfo) :
+    CellsKeep s.cells.size s (pushRootStep P effects s info) := by
+  unfold pushRootStep
+  split
+  · refine ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
+  · refine ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
+  · split
+    · split
+      · exact CellsKeep.refl _ s
+      · refine ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
+    · exact CellsKeep.refl _ s
+  · exact CellsKeep.refl _ s
 
 theorem rootsFrom_get (effects : Array (Nat × Ref)) :
     ∀ (L : List RootInfo) (n k : Nat) {info : RootInfo}, L[k]? = some info →
-      (rootsFrom effects n L)[k]? = some (rootRefAt effects (n + slotsBefore L k) info)
+      (rootsFrom effects n L)[k]? = some (rootRefAt effects (n + allocsBefore effects L k) info)
   | [], _, _, _, h => by simp at h
   | i :: L, n, 0, _, h => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h
     subst h
-    simp [rootsFrom, slotsBefore]
+    simp [rootsFrom, allocsBefore]
   | i :: L, n, k + 1, _, h => by
     simp only [List.getElem?_cons_succ] at h
     simp only [rootsFrom, List.getElem?_cons_succ]
     rw [rootsFrom_get effects L _ k h]
     congr 2
-    simp only [slotsBefore, List.take_succ_cons, List.filter_cons]
+    simp only [allocsBefore, List.take_succ_cons, List.filter_cons]
     split <;> simp_all
     omega
 
-theorem slotsBefore_lt : ∀ (L : List RootInfo) (k : Nat) {info : RootInfo}, L[k]? = some info →
-    slotRoot info = true → slotsBefore L k < (L.filter slotRoot).length
+theorem allocsBefore_lt (effects : Array (Nat × Ref)) :
+    ∀ (L : List RootInfo) (k : Nat) {info : RootInfo}, L[k]? = some info →
+      allocRoot effects info = true → allocsBefore effects L k < (L.filter (allocRoot effects)).length
   | [], _, _, h, _ => by simp at h
   | i :: L, 0, _, h, hs => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h
     subst h
-    simp [slotsBefore, hs]
+    simp [allocsBefore, hs]
   | i :: L, k + 1, _, h, hs => by
-    have := slotsBefore_lt L k h hs
-    simp only [slotsBefore, List.take_succ_cons, List.filter_cons] at this ⊢
-    split <;> simp <;> omega
+    have := allocsBefore_lt effects L k h hs
+    simp only [allocsBefore, List.take_succ_cons, List.filter_cons] at this ⊢
+    split <;> simp_all
 
-theorem slotsBefore_strict : ∀ (L : List RootInfo) (k₁ k₂ : Nat) {info : RootInfo}, k₁ < k₂ →
-    L[k₁]? = some info → slotRoot info = true → slotsBefore L k₁ < slotsBefore L k₂
+theorem allocsBefore_strict (effects : Array (Nat × Ref)) :
+    ∀ (L : List RootInfo) (k₁ k₂ : Nat) {info : RootInfo}, k₁ < k₂ →
+      L[k₁]? = some info → allocRoot effects info = true → allocsBefore effects L k₁ < allocsBefore effects L k₂
   | [], _, _, _, _, h, _ => by simp at h
   | i :: L, 0, k₂ + 1, _, _, h, hs => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h
     subst h
-    simp [slotsBefore, hs]
+    simp [allocsBefore, hs]
   | i :: L, k₁ + 1, k₂ + 1, _, hlt, h, hs => by
-    have := slotsBefore_strict L k₁ k₂ (by omega) h hs
-    simp only [slotsBefore, List.take_succ_cons, List.filter_cons] at this ⊢
+    have := allocsBefore_strict effects L k₁ k₂ (by omega) h hs
+    simp only [allocsBefore, List.take_succ_cons, List.filter_cons] at this ⊢
     split <;> simp <;> omega
   | _ :: _, _, 0, _, hlt, _, _ => by omega
 
-/-- Two local slots of `L` before which as many lie are the same. -/
-theorem slotsBefore_inj {L : List RootInfo} {k₁ k₂ : Nat} {i₁ i₂ : RootInfo} (h₁ : L[k₁]? = some i₁)
-    (hs₁ : slotRoot i₁ = true) (h₂ : L[k₂]? = some i₂) (hs₂ : slotRoot i₂ = true)
-    (he : slotsBefore L k₁ = slotsBefore L k₂) : k₁ = k₂ := by
+/-- Two allocated roots of `L` before which as many lie are the same. -/
+theorem allocsBefore_inj {effects : Array (Nat × Ref)} {L : List RootInfo} {k₁ k₂ : Nat} {i₁ i₂ : RootInfo}
+    (h₁ : L[k₁]? = some i₁) (hs₁ : allocRoot effects i₁ = true) (h₂ : L[k₂]? = some i₂)
+    (hs₂ : allocRoot effects i₂ = true) (he : allocsBefore effects L k₁ = allocsBefore effects L k₂) : k₁ = k₂ := by
   rcases Nat.lt_trichotomy k₁ k₂ with hl | rfl | hl
-  · exact absurd he (Nat.ne_of_lt (slotsBefore_strict L _ _ hl h₁ hs₁))
+  · exact absurd he (Nat.ne_of_lt (allocsBefore_strict effects L _ _ hl h₁ hs₁))
   · rfl
-  · exact absurd he.symm (Nat.ne_of_lt (slotsBefore_strict L _ _ hl h₂ hs₂))
+  · exact absurd he.symm (Nat.ne_of_lt (allocsBefore_strict effects L _ _ hl h₂ hs₂))
 
-theorem pushSlots_size : ∀ (s : InterpState) (L : List RootInfo),
-    (pushSlots s L).cells.size = s.cells.size + (L.filter slotRoot).length
+theorem pushRoots_size (P : Program) (effects : Array (Nat × Ref)) :
+    ∀ (s : InterpState) (L : List RootInfo),
+      (pushRoots P effects s L).cells.size = s.cells.size + (L.filter (allocRoot effects)).length
   | _, [] => rfl
   | s, i :: L => by
-    simp only [pushSlots, List.filter_cons]
-    rw [pushSlots_size]
-    split <;> simp
-    omega
-
-theorem pushSlots_keep : ∀ (s : InterpState) (L : List RootInfo), CellsKeep s.cells.size s (pushSlots s L)
-  | s, [] => CellsKeep.refl _ s
-  | s, i :: L => by
-    simp only [pushSlots]
+    simp only [pushRoots, List.filter_cons]
+    rw [pushRoots_size, pushRootStep_size]
     split
-    · have h := pushSlots_keep { s with cells := s.cells.push none, tys := s.tys.push i.ty } L
-      refine ⟨by have := h.1; simp at this; omega, fun id hid => ?_⟩
-      rw [h.2 id (by simp; omega)]
-      simp [Array.getElem?_push, Nat.ne_of_lt hid]
-    · exact pushSlots_keep s L
+    · simp; omega
+    · simp
+
+theorem pushRoots_keep (P : Program) (effects : Array (Nat × Ref)) :
+    ∀ (s : InterpState) (L : List RootInfo), CellsKeep s.cells.size s (pushRoots P effects s L)
+  | s, [] => CellsKeep.refl _ s
+  | s, i :: L =>
+    CellsKeep.trans (pushRootStep_keep P effects s i)
+      ((pushRoots_keep P effects _ L).mono (by rw [pushRootStep_size]; omega))
 
 /-- A fresh cell. -/
 theorem newCell_run {ρ σ : Type} (s : InterpState) (ty : TypeId) (v : Option Value) :
@@ -224,17 +404,16 @@ theorem newCell_run {ρ σ : Type} (s : InterpState) (ty : TypeId) (v : Option V
   rfl
 
 /-- The roots' locations, each root's from the cells before it. -/
-theorem mapM_roots_run {ρ σ : Type} {effects : Array (Nat × Ref)} {F : RootInfo → InterpM ρ σ (Option Ref)} :
+theorem mapM_roots_run {P : Program} {effects : Array (Nat × Ref)} {F : RootInfo → InterpM Env World (Option Ref)} :
     ∀ (L : List RootInfo) (s : InterpState),
-      (∀ info ∈ L, ∀ s : InterpState, (F info).run s = pure (rootRefAt effects s.cells.size info,
-        if slotRoot info then { s with cells := s.cells.push none, tys := s.tys.push info.ty } else s)) →
-      (L.mapM F).run s = pure (rootsFrom effects s.cells.size L, pushSlots s L)
+      (∀ info ∈ L, ∀ s : InterpState, (F info).run s = pure (rootRefAt effects s.cells.size info, pushRootStep P effects s info)) →
+      (L.mapM F).run s = pure (rootsFrom effects s.cells.size L, pushRoots P effects s L)
   | [], _, _ => rfl
   | info :: L, s, h => by
     simp only [List.mapM_cons, StateT.run_bind, h info List.mem_cons_self s, pure_bind]
     rw [mapM_roots_run L _ (fun i hi => h i (List.mem_cons_of_mem _ hi))]
-    simp only [pure_bind, StateT.run_pure, rootsFrom, pushSlots]
-    split <;> simp_all
+    simp only [pure_bind, StateT.run_pure, rootsFrom, pushRoots, pushRootStep_size]
+    split <;> rfl
 
 /-- `materialize` of `x` at the type `ty` of `P`, against the cells `s`: a capability's argument that is no reference
     goes to a fresh cell. -/
@@ -396,9 +575,10 @@ theorem bindVals_empty_int_lt {structs : List (String × List Fe.Sonatina.Ty)} {
     erased); or written to a parameter's place `k` U promotes, the U parameter `p` carrying it at a class `c`. -/
 theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {input : Input}
     (h : inputOk P b r params input = true) :
-    (∃ index sp v c, input = ⟨.param index sp false, .value v⟩ ∧ v < b.values.size ∧ index < r.arity ∧
-      valClass P b v = some c ∧ (c = inputClass r index ∨ inputClass r index = .erased) ∧
-      argHeld r params index v (inputClass r index) = true) ∨
+    (∃ index sp v info tinfo, input = ⟨.param index sp false, .value v⟩ ∧ v < b.values.size ∧ index < r.arity ∧
+      b.values[v]? = some info ∧ P.types[info.ty]? = some tinfo ∧ argHeld r params index v (inputClass r index) = true ∧
+      ((∃ c, valClass P b v = some c ∧ (c = inputClass r index ∨ inputClass r index = .erased)) ∨
+        (∃ sp', inputClass r index = .stateRef sp' ∧ capTy P info.ty = true))) ∨
     (∃ index sp k info p c, input = ⟨.param index sp false, .root k⟩ ∧ index < r.arity ∧ ssaSlot b r k = true ∧
       b.roots[k]? = some info ∧ plainTy P info.ty = true ∧ carrier? r params index = some (p, c) ∧
       c.cellFree = true) := by
@@ -414,13 +594,32 @@ theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat �
       exact .inr ⟨index, sp, k, info, p, c, rfl, hi, hs, hk, hpl, hc, hcf⟩
     | value v =>
       simp only [inputOk, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-      obtain ⟨⟨⟨hsc, hv⟩, hi⟩, hc⟩ := h
+      obtain ⟨⟨⟨hsc, hv⟩, hi⟩, hheld, hc⟩ := h
       subst hsc
-      split at hc
-      · next c hcl =>
-        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hc
-        exact .inl ⟨index, sp, v, c, rfl, hv, hi, hcl, hc.1, hc.2⟩
-      · cases hc
+      obtain ⟨info, hinfo⟩ : ∃ info, b.values[v]? = some info := ⟨_, Array.getElem?_eq_getElem hv⟩
+      cases hic : inputClass r index with
+      | stateRef sp' =>
+        rw [hic] at hc
+        simp only [Option.any_eq_true, hinfo, Option.some.injEq, exists_eq_left'] at hc
+        obtain ⟨tinfo, _, _, hti, _⟩ := capTy_some hc
+        exact .inl ⟨index, sp, v, info, tinfo, rfl, hv, hi, hinfo, hti, hheld, .inr ⟨sp', hic, hc⟩⟩
+      | erased =>
+        rw [hic] at hc
+        obtain ⟨c, hvc⟩ := Option.isSome_iff_exists.mp hc
+        obtain ⟨tinfo, hti⟩ : ∃ tinfo, P.types[info.ty]? = some tinfo := by
+          cases ht : P.types[info.ty]? with
+          | none => simp [valClass, hinfo, classOf_none ht] at hvc
+          | some tinfo => exact ⟨tinfo, rfl⟩
+        exact .inl ⟨index, sp, v, info, tinfo, rfl, hv, hi, hinfo, hti, hheld, .inl ⟨c, hvc, .inr hic⟩⟩
+      | _ =>
+        all_goals
+          rw [hic] at hc
+          simp only [beq_iff_eq] at hc
+          obtain ⟨tinfo, hti⟩ : ∃ tinfo, P.types[info.ty]? = some tinfo := by
+            cases ht : P.types[info.ty]? with
+            | none => simp [valClass, hinfo, classOf_none ht] at hc
+            | some tinfo => exact ⟨tinfo, rfl⟩
+          exact .inl ⟨index, sp, v, info, tinfo, rfl, hv, hi, hinfo, hti, hheld, .inl ⟨_, hc, .inl hic.symm⟩⟩
 
 /-- The U parameter `carrier?` names, at the plan parameter that carries the argument. -/
 theorem carrier?_spec {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {index p : Nat} {c : Class}
@@ -447,7 +646,7 @@ structure EntryFacts (P : Program) (b : Body) (r : FnRec) (params : List (Nat ×
   plen : r.params.length = params.length
   nodup : (params.map (·.1)).Nodup
   flags : NoFlags b
-  roots : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → rootOk r params k info = true
+  roots : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → rootOk P r params k info = true
   inputs : ∀ input ∈ b.inputs.toList, inputOk P b r params input = true
   targets : (b.inputs.toList.map (targetKey ·.target)).Nodup
   rootsIn : ∀ (k p : Nat), (k, RootSrc.param p) ∈ r.roots → p ∈ params.map (·.1)
@@ -501,12 +700,13 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
       ∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRel W s args effects p x) :
     (enter P host fid args effects : InterpM Env World Frame).run s =
       pure (b.inputs.toList.foldl (stepInput P b args)
-        (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList)) := by
+        (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList)) := by
   have hpc : b.paramCount = args.size := he.arity.trans ha.1.symm
-  -- each root: a provider's, of a `uses` parameter or a contract field, whose effect argument the caller gives; or a
-  -- local slot or a parameter's place
+  -- each root: a provider's (`uses` or contract field, with an effect argument), a root provider's (whose type has an
+  -- `emptyValue`), or a local slot or a parameter's place
   have hroots : ∀ info ∈ b.roots, (∃ bd ref, info.kind = .provider bd ∧
       (bd.source matches .usesParam _ | .contractField _) ∧ effectOf effects bd.provider = some ref) ∨
+      (∃ bd, info.kind = .provider bd ∧ bd.source = .rootProvider ∧ (emptyRootVal? P (P.types.size + 1) info.ty).isSome) ∨
       slotRoot info = true := by
     intro info hin
     obtain ⟨k, hk', rfl⟩ := Array.getElem_of_mem hin
@@ -525,12 +725,17 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
       refine .inl ⟨bd, ref, hkind, ?_, href⟩
       revert hsrc
       cases bd.source <;> simp
-    · next name hkind _ => exact .inr (by simp [slotRoot, hkind])
-    · next name hkind _ => exact .inr (by simp [slotRoot, hkind])
+    · next bd hkind hrk =>
+      simp only [Bool.and_eq_true] at hro
+      refine .inr (.inl ⟨bd, hkind, ?_, hro.2⟩)
+      revert hro
+      cases bd.source <;> simp
+    · next name hkind _ => exact .inr (.inr (by simp [slotRoot, hkind]))
+    · next name hkind _ => exact .inr (.inr (by simp [slotRoot, hkind]))
     · cases hro
   unfold enter
   simp only [hf, expectSome_some, pure_bind, hk, hpc, bne_self_eq_false, Bool.false_eq_true, ite_false]
-  rw [StateT.run_bind, Array.mapM_eq_mapM_toList, StateT.run_map, mapM_roots_run (effects := effects)]
+  rw [StateT.run_bind, Array.mapM_eq_mapM_toList, StateT.run_map, mapM_roots_run (P := P) (effects := effects)]
   · simp only [map_pure, pure_bind]
     have hfl : ∀ fr : Frame, fr.body = b → (fr.applyFlags (.blockStart b.entry) : InterpM Env World Frame) = pure fr :=
       fun fr hb => applyFlags_eq (hb ▸ he.flags) _
@@ -538,21 +743,16 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
     -- through the inputs: the body, the values, each slot root at its fresh cell, those cells there
     rw [foldlM_run (g := stepInput P b args) (Q := fun q => q.1.body = b ∧ q.1.env.size = b.values.size ∧
       (∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → slotRoot info = true →
-        q.1.roots[k]? = some (some (.cell (s.cells.size + slotsBefore b.roots.toList k) []))) ∧
-      (pushSlots s b.roots.toList).cells.size ≤ q.2.cells.size) ?_ ⟨rfl, by simp, fun k info hk' hsr => by
+        q.1.roots[k]? = some (some (.cell (s.cells.size + allocsBefore effects b.roots.toList k) []))) ∧
+      (pushRoots P effects s b.roots.toList).cells.size ≤ q.2.cells.size) ?_ ⟨rfl, by simp, fun k info hk' hsr => by
         simp [rootsFrom_get effects _ _ _ (by simpa using hk' : b.roots.toList[k]? = some info), rootRefAt_slot hsr],
       Nat.le_refl _⟩]
     · rfl
     intro input hin fr s' hq
     simp only at hq
-    rcases inputOk_cases (he.inputs input hin) with ⟨index, sp, v, c, rfl, hv, hi, hcl, -, -⟩ |
+    rcases inputOk_cases (he.inputs input hin) with ⟨index, sp, v, info, tinfo, rfl, hv, hi, hinfo, hti, -, -⟩ |
       ⟨index, sp, k, info, p, c, rfl, hi, hss, hk', hpl, -, -⟩
     · -- a value: `materialize`d and defined
-      obtain ⟨info, hinfo⟩ : ∃ info, b.values[v]? = some info := ⟨_, Array.getElem?_eq_getElem hv⟩
-      obtain ⟨tinfo, hti⟩ : ∃ tinfo, P.types[info.ty]? = some tinfo := by
-        cases ht : P.types[info.ty]? with
-        | none => simp [valClass, hinfo, classOf_none ht] at hcl
-        | some tinfo => exact ⟨tinfo, rfl⟩
       obtain ⟨a, harg⟩ : ∃ a, args[index]? = some a :=
         ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hi)⟩
       have hv' : v < fr.env.size := hq.2.1 ▸ hv
@@ -582,10 +782,11 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
       have hmat : ∀ x s'', matRun P info.ty x s'' = (x, s'') :=
         fun x s'' => matRun_keep s'' fun h => by rw [hcap] at h; cases h
       have hroot := hq.2.2.1 k info hk' hsr
-      have hlt : s.cells.size + slotsBefore b.roots.toList k < s'.cells.size := by
-        have := slotsBefore_lt _ _ (by simpa using hk' : b.roots.toList[k]? = some info) hsr
+      have hlt : s.cells.size + allocsBefore effects b.roots.toList k < s'.cells.size := by
+        have := allocsBefore_lt effects _ _ (by simpa using hk' : b.roots.toList[k]? = some info)
+          (slotRoot_allocRoot hsr)
         have := hq.2.2.2
-        rw [pushSlots_size] at this
+        rw [pushRoots_size] at this
         omega
       refine ⟨?_, ?_⟩
       · simp only [hk', expectSome_some, map_pure, pure_bind, harg]
@@ -598,16 +799,26 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
       · simp only [stepInput, hroot, harg, Option.getD_some]
         exact ⟨hq.1, hq.2.1, hq.2.2.1, by rw [setCell_size]; exact hq.2.2.2⟩
   · intro info hin s'
-    rcases hroots info (by simpa using hin) with ⟨bd, ref, hkind, hsrc, href⟩ | hsr
-    · simp only [hkind, rootRefAt, href, slotRoot]
+    rcases hroots info (by simpa using hin) with ⟨bd, ref, hkind, hsrc, href⟩ | ⟨bd, hkind, hsrc, hev⟩ | hsr
+    · simp only [hkind, rootRefAt, pushRootStep]
       split at hsrc
       · next hs => simp only [hs, effectOf] at href ⊢; simp [href]
       · next hs => simp only [hs, effectOf] at href ⊢; simp [href]
       · simp at hsrc
+    · simp only [hkind, hsrc, rootRefAt, pushRootStep]
+      cases hf : effects.find? (·.1 == bd.provider) with
+      | some p =>
+        have href : effectOf effects bd.provider = some p.2 := by simp [effectOf, hf]
+        simp [href]
+      | none =>
+        have href : effectOf effects bd.provider = none := by simp [effectOf, hf]
+        obtain ⟨ev, hev'⟩ := Option.isSome_iff_exists.mp hev
+        simp only [href, hev', Option.or, StateT.run_map, StateT.run_bind, emptyValue_root_run _ _ _ _ hev',
+          pure_bind, newCell_run, map_pure]
     · unfold slotRoot at hsr
       split at hsr
-      · next name hkind => simp only [hkind, rootRefAt, slotRoot, ite_true, StateT.run_map, newCell_run, map_pure]
-      · next name hkind => simp only [hkind, rootRefAt, slotRoot, ite_true, StateT.run_map, newCell_run, map_pure]
+      · next name hkind => simp only [hkind, rootRefAt, pushRootStep, StateT.run_map, newCell_run, map_pure]
+      · next name hkind => simp only [hkind, rootRefAt, pushRootStep, StateT.run_map, newCell_run, map_pure]
       · cases hsr
 
 /-! ## The inputs' frame and cells -/
@@ -831,17 +1042,17 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   have he := entryFacts hok
   -- the frame and the cells after the inputs
   obtain ⟨fr, s₀, hfold⟩ : ∃ fr s₀, b.inputs.toList.foldl (stepInput P b args)
-      (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList) = (fr, s₀) := ⟨_, _, rfl⟩
+      (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) = (fr, s₀) := ⟨_, _, rfl⟩
   -- each local slot and parameter's place, at its fresh cell, before the inputs and after them
   have hslot0 : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → slotRoot info = true →
       (frame0 fid b effects s.cells.size).roots[k]? =
-        some (some (.cell (s.cells.size + slotsBefore b.roots.toList k) [])) := fun k info hk hsr => by
+        some (some (.cell (s.cells.size + allocsBefore effects b.roots.toList k) [])) := fun k info hk hsr => by
     simp [frame0, rootsFrom_get effects _ _ _ (by simpa using hk : b.roots.toList[k]? = some info),
       rootRefAt_slot hsr]
   have hslot : ∀ (k : Nat) (info : RootInfo), b.roots[k]? = some info → slotRoot info = true →
-      fr.roots[k]? = some (some (.cell (s.cells.size + slotsBefore b.roots.toList k) [])) := fun k info hk hsr => by
+      fr.roots[k]? = some (some (.cell (s.cells.size + allocsBefore effects b.roots.toList k) [])) := fun k info hk hsr => by
     have h := foldl_roots_keep (P := P) (b := b) (args := args) b.inputs.toList
-      (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList) (by simpa [frame0] using hk)
+      (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (by simpa [frame0] using hk)
       (slotRoot_kept hsr) (hslot0 k info hk hsr)
     rw [hfold] at h
     exact h
@@ -849,19 +1060,19 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   have hinRoot : ∀ index sp sc k, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
       ∃ info, b.roots[k]? = some info ∧ slotRoot info = true := by
     intro index sp sc k hm
-    rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, heq, -⟩ | ⟨_, _, k', _, _, _, heq, -, hss, -⟩
+    rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, _, heq, -⟩ | ⟨_, _, k', _, _, _, heq, -, hss, -⟩
     · simp at heq
     · simp only [Input.mk.injEq, InputKind.param.injEq, InputTarget.root.injEq] at heq
       obtain ⟨-, rfl⟩ := heq
       exact (ssaSlot_kind hss).2
   -- the cells: those of the call kept, the fresh ones there
-  have hsize : (pushSlots s b.roots.toList).cells.size ≤ s₀.cells.size := by
+  have hsize : (pushRoots P effects s b.roots.toList).cells.size ≤ s₀.cells.size := by
     have h := foldl_size (P := P) (b := b) (args := args) b.inputs.toList
-      (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList)
+      (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList)
     rw [hfold] at h
     exact h
   have hkeep₀ : CellsKeep s.cells.size s s₀ := by
-    have hpk := pushSlots_keep s b.roots.toList
+    have hpk := pushRoots_keep P effects s b.roots.toList
     refine ⟨Nat.le_trans hpk.1 hsize, fun id hid => ?_⟩
     have hne : ∀ index sp sc k, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
         (frame0 fid b effects s.cells.size).roots[k]? ≠ some (some (.cell id [])) := by
@@ -871,32 +1082,34 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hr
       omega
     have h := foldl_cell_other (P := P) (b := b) (args := args) b.inputs.toList
-      (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList) (Nat.lt_of_lt_of_le hid hpk.1) hne
+      (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (Nat.lt_of_lt_of_le hid hpk.1) hne
     rw [hfold] at h
     exact h.trans (hpk.2 id hid)
   -- the cell of a root an input writes holds its argument
   have hcell : ∀ index sp sc k info, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
       b.roots[k]? = some info → slotRoot info = true →
-      s₀.cells[s.cells.size + slotsBefore b.roots.toList k]? = some (some (args[index]?.getD default)) := by
+      s₀.cells[s.cells.size + allocsBefore effects b.roots.toList k]? = some (some (args[index]?.getD default)) := by
     intro index sp sc k info hm hk hsr
-    have hlt := slotsBefore_lt _ _ (by simpa using hk : b.roots.toList[k]? = some info) hsr
+    have hlt := allocsBefore_lt effects _ _ (by simpa using hk : b.roots.toList[k]? = some info)
+      (slotRoot_allocRoot hsr)
     have hoth : ∀ index' sp' sc' k', (⟨.param index' sp' sc', .root k'⟩ : Input) ∈ b.inputs.toList → k' ≠ k →
         (frame0 fid b effects s.cells.size).roots[k']? ≠
-          some (some (.cell (s.cells.size + slotsBefore b.roots.toList k) [])) := by
+          some (some (.cell (s.cells.size + allocsBefore effects b.roots.toList k) [])) := by
       intro index' sp' sc' k' hm' hne hr
       obtain ⟨info', hk', hsr'⟩ := hinRoot index' sp' sc' k' hm'
       rw [hslot0 k' info' hk' hsr'] at hr
       simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hr
-      exact hne (slotsBefore_inj (L := b.roots.toList) (by simpa using hk') hsr' (by simpa using hk) hsr (by omega))
+      exact hne (allocsBefore_inj (effects := effects) (L := b.roots.toList) (by simpa using hk') (slotRoot_allocRoot hsr') (by simpa using hk)
+        (slotRoot_allocRoot hsr) (by omega))
     have h := foldl_cell_input (P := P) (b := b) (args := args) b.inputs.toList
-      (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList) hm he.targets (by simpa [frame0] using hk) hsr
-      (hslot0 k info hk hsr) (by simp only [pushSlots_size]; omega) hoth
+      (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) hm he.targets
+      (by simpa [frame0] using hk) hsr (hslot0 k info hk hsr) (by simp only [pushRoots_size]; omega) hoth
     rw [hfold] at h
     exact h
   refine ⟨fr, W, s₀, w, by unfold EnterOk; rw [enter_run hf hk he ⟨ha.1, ha.2.1, ha.2.2.1⟩, hfold]; rfl, W.le_refl,
     hkeep₀, ?_⟩
   have hfields := foldl_fields (P := P) (b := b) (args := args) b.inputs.toList
-    (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList)
+    (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList)
   rw [hfold] at hfields
   simp only at hfields
   obtain ⟨hb, hbl, hst, hw, hpe, hbr, hss, hsz⟩ := hfields
@@ -948,23 +1161,24 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       refine ⟨bd, ref, hkind, href, ?_⟩
       rw [bindVals_get hp he.nodup hpj' hx]
       exact hrel
+    · next bd hkind hrk => rw [hrp] at hrk; cases hrk
     · next name hkind hrk => rw [hrp] at hrk; cases hrk
     · next name hkind hrk => rw [hrp] at hrk; cases hrk
     · cases hro
   refine ⟨hbl, hst, ⟨hw, hpe, hbr, hss, ?_, ?_, ?_, ?_, hb, he.flags, by rw [hsz]; simp [frame0],
-    by rw [pushSlots_size] at hsize; omega⟩, hrel⟩
+    by rw [pushRoots_size] at hsize; omega⟩, hrel⟩
   · -- the inputs' values: defined and related, of their arguments' classes
     intro v c hv
     have hv := Abs.mem_of_cls hv
     simp only [entryAbs, inputVals, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    rcases inputOk_cases (he.inputs _ hm) with ⟨index, sp, v', c', rfl, hvlt, hilt, hcl, hor, hh⟩ |
+    rcases inputOk_cases (he.inputs _ hm) with ⟨index, sp, v', info, tinfo, rfl, hvlt, hilt, hinfo, hti, hh, hcls_or⟩ |
       ⟨index, sp, k, -, -, -, rfl, -⟩
     · simp only [Option.some.injEq, Prod.mk.injEq] at htg
       obtain ⟨hvv, hcc⟩ := htg
       subst v c
       obtain ⟨y, hy⟩ := foldl_env_input (P := P) (b := b) (args := args) _
-        (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList) hm (by simp [frame0, hvlt])
+        (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) hm (by simp [frame0, hvlt])
       rcases foldl_env _ _ hy with ⟨index', sp', sc', s', hm', hx⟩ | h0
       · have hi := nodup_map_inj he.targets hm' hm rfl
         simp only [Input.mk.injEq, InputKind.param.injEq, and_true] at hi
@@ -972,7 +1186,6 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         subst index'
         rw [hfold] at hy
         refine ⟨y, hy, ?_⟩
-        obtain ⟨info, hinfo⟩ : ∃ info, b.values[v']? = some info := ⟨_, Array.getElem?_eq_getElem hvlt⟩
         obtain ⟨a, ha'⟩ : ∃ a, args[index]? = some a :=
           ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hilt)⟩
         rw [hinfo, ha'] at hx
@@ -985,12 +1198,20 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
           cases (r.val v').bind (evalOp env) <;> intro hrel
           · trivial
           · cases a <;> simp [ValRel] at hrel
-        · -- of the value's class: `materialize` keeps the argument
-          have hcls : classOf P info.ty = some (inputClass r index) := by
-            simp only [valClass, hinfo, Option.bind_some] at hcl
-            rw [hcl, hor.resolve_right hce]
-          rw [hx, matRun_keep s' fun hcap => ref_of_capTy hcls hcap hce hrel]
-          exact ValRel.mono W.le_refl hkeep₀ _ hrel
+        · -- of the value's class, or a capability value as a `stateRef`: `materialize` keeps the argument
+          rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨sp', hsr, _⟩
+          · have hcls : classOf P info.ty = some (inputClass r index) := by
+              simp only [valClass, hinfo, Option.bind_some] at hcl
+              rw [hcl, hor.resolve_right hce]
+            rw [hx, matRun_keep s' fun hcap => ref_of_capTy hcls hcap hce hrel]
+            exact ValRel.mono W.le_refl hkeep₀ _ hrel
+          · rw [hsr] at hrel ⊢
+            have href : ∃ ref, a = .ref ref := by
+              cases a with
+              | ref ref => exact ⟨ref, rfl⟩
+              | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrel
+            rw [hx, matRun_keep s' (fun _ => href)]
+            exact ValRel.mono W.le_refl hkeep₀ _ hrel
       · simp [frame0, Array.getElem?_replicate] at h0
     · simp at htg
   · -- each value held in a parameter
@@ -998,7 +1219,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     have hv := Abs.mem_of_cls hv
     simp only [entryAbs, inputVals, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
-    rcases inputOk_cases (he.inputs _ hm) with ⟨index, sp, v', c', rfl, -, -, -, -, hh⟩ |
+    rcases inputOk_cases (he.inputs _ hm) with ⟨index, sp, v', _, _, rfl, -, -, -, -, hh, -⟩ |
       ⟨index, sp, k', -, -, -, rfl, -⟩
     · simp only [Option.some.injEq, Prod.mk.injEq] at htg
       obtain ⟨hvv, -⟩ := htg
@@ -1015,26 +1236,35 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         · cases hjj
     · simp at htg
   · -- the roots: providers held by the U parameters, slots at their fresh cells, the parameters' places holding the
-    -- arguments
+    -- arguments, root providers at plain references
     refine ⟨fun k info p hk hrp => ?_, fun k hsl => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
       fun k info bd hk hkind hsrc => ?_, fun _ _ _ _ h => bindVals_empty_int_lt hp h⟩
     · obtain ⟨bd, ref, hkind, href, hrr⟩ := hroot k info p hk hrp
+      have hsrc : bd.source matches .usesParam _ | .contractField _ := by
+        have hro := he.roots k info hk
+        unfold rootOk at hro
+        rw [hkind, hrp] at hro
+        simp only [Bool.and_eq_true] at hro
+        revert hro
+        cases bd.source <;> simp
       have h := foldl_roots_keep (P := P) (b := b) (args := args) (ref := some ref) b.inputs.toList
-        (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList) (by simpa [frame0] using hk)
+        (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (by simpa [frame0] using hk)
         (fun src => by rw [hkind]; exact ⟨nofun, nofun⟩)
-        (by simp [frame0, rootsFrom_get effects _ _ _ (by simpa using hk : b.roots.toList[k]? = some info), rootRefAt,
-          hkind, href])
+        (by
+          simp [frame0, rootsFrom_get effects _ _ _ (by simpa using hk : b.roots.toList[k]? = some info)]
+          cases hs : bd.source <;> simp_all [rootRefAt])
       rw [hfold] at h
       exact ⟨bd, ref, hkind, h, ValRel.mono W.le_refl hkeep₀ _ hrr⟩
     · obtain ⟨-, info, hk, hsr⟩ := ssaSlot_kind hsl
-      have hlt := slotsBefore_lt _ _ (by simpa using hk : b.roots.toList[k]? = some info) hsr
-      refine ⟨_, hslot k info hk hsr, Nat.le_add_right _ _, by rw [pushSlots_size] at hsize; omega,
+      have hlt := allocsBefore_lt effects _ _ (by simpa using hk : b.roots.toList[k]? = some info)
+        (slotRoot_allocRoot hsr)
+      refine ⟨_, hslot k info hk hsr, Nat.le_add_right _ _, by rw [pushRoots_size] at hsize; omega,
         fun o c ho => ?_⟩
       -- the input that writes the root, and the U parameter that carries its argument
       have hm := mem_of_lookup ho
       simp only [entryAbs, inputSlots, List.mem_filterMap] at hm
       obtain ⟨input, hm, hin⟩ := hm
-      rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, rfl, -⟩ |
+      rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, _, rfl, -⟩ |
         ⟨index, sp, k', -, p, c', rfl, -, -, -, -, hcar, hcf⟩
       · simp at hin
       · simp only [hcar, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hin
@@ -1056,22 +1286,24 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       rw [hslot k₁ i₁ hk₁ hs₁] at hr₁
       rw [hslot k₂ i₂ hk₂ hs₂] at hr₂
       simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hr₁ hr₂
-      exact slotsBefore_inj (L := b.roots.toList) (by simpa using hk₁) hs₁ (by simpa using hk₂) hs₂ (by omega)
-    · -- no root of a root provider: `rootOk` refuses one
-      have hr := he.roots k info hk
-      unfold rootOk at hr
-      split at hr
-      · next bd' _ hkind' _ =>
-        rw [hkind] at hkind'
-        cases hkind'
-        simp [hsrc] at hr
-      · next _ hkind' _ =>
-        rw [hkind] at hkind'
-        cases hkind'
-      · next _ hkind' _ =>
-        rw [hkind] at hkind'
-        cases hkind'
-      · cases hr
+      exact allocsBefore_inj (effects := effects) (L := b.roots.toList) (by simpa using hk₁) (slotRoot_allocRoot hs₁) (by simpa using hk₂)
+        (slotRoot_allocRoot hs₂) (by omega)
+    · -- a root of a root provider: its effect argument (`EffectsOk` gives `plainRef`), or a fresh cell (`plainRef`)
+      have h0 : (frame0 fid b effects s.cells.size).roots[k]? =
+          some (rootRefAt effects (s.cells.size + allocsBefore effects b.roots.toList k) info) := by
+        simp [frame0, rootsFrom_get effects _ _ _ (by simpa using hk : b.roots.toList[k]? = some info)]
+      have h := foldl_roots_keep (P := P) (b := b) (args := args) b.inputs.toList
+        (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (by simpa [frame0] using hk)
+        (fun src => by rw [hkind]; exact ⟨nofun, nofun⟩) h0
+      rw [hfold] at h
+      simp only [rootRefAt, hkind, hsrc] at h
+      cases heff : effectOf effects bd.provider with
+      | some ref =>
+        rw [heff] at h
+        exact ⟨ref, h, ha.2.2.2 _ _ (effectOf_mem heff)⟩
+      | none =>
+        rw [heff] at h
+        exact ⟨_, h, rfl⟩
   · -- the U values the roots read: the parameters, those that carry the parameters' places' arguments
     intro j hj
     simp only [entryAbs, rootVars, List.mem_append, List.mem_filterMap] at hj
@@ -1084,7 +1316,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       | _ => simp at hsrc
     · simp only [inputSlots, List.mem_filterMap] at hm
       obtain ⟨input, hm, hin⟩ := hm
-      rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, rfl, -⟩ |
+      rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, _, rfl, -⟩ |
         ⟨index, sp, k', -, p, c', rfl, -, -, -, -, hcar, -⟩
       · simp at hin
       · simp only [hcar, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hin

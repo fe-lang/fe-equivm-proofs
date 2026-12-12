@@ -489,3 +489,167 @@ theorem reject_notAggRet :
   decide +kernel
 
 end Fe.Link2.EntryS6
+
+
+/-! ## Entry families (`ENTv`, `ENTr`, and boundary refusals) -/
+
+namespace Fe.Link2.EntryFamilies
+
+open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
+
+def tyInfo (name : String) (kind : TyKind) (pinned : Option AddressSpace := none) : TypeInfo :=
+  { name, kind, memory := none, storage := none, pinned, dynString := false,
+    dropGlue := false, needsDrop := false, dropImpl := none }
+
+/-- Synthetic types:
+    0: `Evm` (`struct #[]`, has `emptyValue`),
+    1: `u256`,
+    2: `StorageMap` (pinned empty struct: `fieldClass = agg []`),
+    3: `view StorageMap` (`valClass = some (.snap (.agg .nil))`),
+    4: `mut StorageMap` (`valClass = none`),
+    5: `ref Transient` (`valClass = none`),
+    6: `UnitItem` (`TyKind.item`, has `emptyValue`),
+    7: `WrapEvm` (`tuple #[0, 6]`, nested `emptyValue`),
+    8: `Store` (`struct #[⟨some "m", 2⟩]`). -/
+def prog : Program :=
+  { (default : Program) with
+    types := #[
+      tyInfo "Evm" (.struct #[]),
+      tyInfo "u256" (.int 256 false),
+      tyInfo "StorageMap" (.struct #[]) (some .storage),
+      tyInfo "ViewStorageMap" (.capability .view 2),
+      tyInfo "MutStorageMap" (.capability .mut 2),
+      tyInfo "RefTransient" (.capability .ref 1),
+      tyInfo "UnitItem" .item,
+      tyInfo "WrapEvm" (.tuple #[0, 6]),
+      tyInfo "Store" (.struct #[⟨some "m", 2⟩]) (some .storage)
+    ] }
+
+def mkRec (params : List ParamRec) (values : List (Nat × ValSrc)) (roots : List (Nat × RootSrc))
+    (arity : Nat := 1) : FnRec :=
+  { symbol := "f", origin := .body 0 (List.replicate arity .erased) false, params, ret := .erased,
+    prologue := [], blocks := [(0, [1])], helpers := [], values, roots, stmts := [],
+    phis := [], paramStores := [], edges := [], sides := [], terms := [] }
+
+def mkBody (paramCount : Nat) (inputs : Array Input) (values : Array ValueInfo) (roots : Array RootInfo) : Body :=
+  { paramCount, inputs, values, roots, blocks := #[⟨#[], #[], .return none⟩], entry := 0,
+    unsafeSplits := #[], drops := none, entries := #[], requirements := #[] }
+
+def u1 : List (Nat × Fe.Sonatina.Ty) := [(0, .int 256)]
+
+def provBd (q : Nat) (ty : TypeId) (sp : AddressSpace) (src : ProviderSource) : ProviderBinding :=
+  { provider := q, ty, «mutable» := true, source := src, kind := .rootObject, space := sp, target := none }
+
+/-! ### `ENTv`: capability value inputs as `.stateRef sp` -/
+
+def viewMapBody : Body :=
+  mkBody 1 #[⟨.param 0 .storage false, .value 0⟩] #[⟨3, false, .entryParam 0, none⟩] #[]
+
+def mutMapBody : Body :=
+  mkBody 1 #[⟨.param 0 .storage false, .value 0⟩] #[⟨4, false, .entryParam 0, none⟩] #[]
+
+def refTransBody : Body :=
+  mkBody 1 #[⟨.param 0 .transient false, .value 0⟩] #[⟨5, false, .entryParam 0, none⟩] #[]
+
+def u256Body : Body :=
+  mkBody 1 #[⟨.param 0 .storage false, .value 0⟩] #[⟨1, false, .entryParam 0, none⟩] #[]
+
+def stoRec : FnRec := mkRec [⟨.param 0, .stateRef .storage⟩] [(0, .value 0)] []
+def transRec : FnRec := mkRec [⟨.param 0, .stateRef .transient⟩] [(0, .value 0)] []
+
+-- Positive: `view` capability (whose `valClass` is `.snap _`) held as `.stateRef .storage`
+theorem accept_entv_view_storage : entryOk prog viewMapBody stoRec u1 = true := by decide +kernel
+theorem entv_abs_class : (entryAbs prog viewMapBody stoRec u1).cls 0 = some (.stateRef .storage) := by decide +kernel
+
+-- Positive: `mut` capability (whose `valClass` is `none`) held as `.stateRef .storage`
+theorem accept_entv_mut_storage : entryOk prog mutMapBody stoRec u1 = true := by decide +kernel
+
+-- Positive: `ref` capability in transient space held as `.stateRef .transient`
+theorem accept_entv_ref_transient : entryOk prog refTransBody transRec u1 = true := by decide +kernel
+
+-- Negative: non-capability value (`u256`) held as `.stateRef .storage` is refused
+theorem reject_entv_noncap : entryOk prog u256Body stoRec u1 = false := by decide +kernel
+
+-- Negative: capability value held as `.word 256 false` (not `.stateRef`) is refused
+theorem reject_entv_word_cls :
+    entryOk prog mutMapBody (mkRec [⟨.param 0, .word 256 false⟩] [(0, .value 0)] []) u1 = false := by
+  decide +kernel
+
+-- Negative: capability value with `sessionCopy = true` is refused
+theorem reject_entv_session_copy :
+    entryOk prog { viewMapBody with inputs := #[⟨.param 0 .storage true, .value 0⟩] } stoRec u1 = false := by
+  decide +kernel
+
+-- Negative: capability value as `.stateRef .storage` held nowhere (`r.val 0 = none`) is refused
+theorem reject_entv_unheld :
+    entryOk prog mutMapBody (mkRec [⟨.param 0, .stateRef .storage⟩] [] []) u1 = false := by
+  decide +kernel
+
+/-! ### `ENTr`: `rootProvider` roots -/
+
+def rootProvBody (ty : TypeId) (src : ProviderSource := .rootProvider) (sp : AddressSpace := .memory) : Body :=
+  mkBody 0 #[] #[] #[⟨.provider (provBd 0 ty sp src), ty, sp, true⟩]
+
+def rootProvRec : FnRec := mkRec [] [] [(0, .erased)] (arity := 0)
+
+-- Positive: `rootProvider` with empty `struct` (`Evm`), erased in U
+theorem accept_entr_evm : entryOk prog (rootProvBody 0) rootProvRec [] = true := by decide +kernel
+
+-- Positive: `rootProvider` with `.item` or nested `.tuple`, erased in U
+theorem accept_entr_item : entryOk prog (rootProvBody 6) rootProvRec [] = true := by decide +kernel
+theorem accept_entr_nested : entryOk prog (rootProvBody 7) rootProvRec [] = true := by decide +kernel
+
+-- Positive: mixed body with `rootProvider` (erased), `contractField` (param), and `localSlot` (ssa)
+def mixedBody : Body :=
+  mkBody 0 #[] #[] #[
+    ⟨.provider (provBd 0 0 .memory .rootProvider), 0, .memory, true⟩,
+    ⟨.provider (provBd 1 8 .storage (.contractField 0)), 8, .storage, true⟩,
+    ⟨.localSlot none, 1, .memory, true⟩
+  ]
+
+def mixedRec : FnRec :=
+  mkRec [⟨.effect 1, .stateRef .storage⟩] [] [(0, .erased), (1, .param 0), (2, .ssa)] (arity := 0)
+
+theorem accept_entr_mixed : entryOk prog mixedBody mixedRec u1 = true := by decide +kernel
+
+-- Negative: `rootProvider` whose type has no `emptyValue` (`u256`) is refused
+theorem reject_entr_nonempty : entryOk prog (rootProvBody 1) rootProvRec [] = false := by decide +kernel
+
+-- Negative: `rootProvider` held in a U parameter (even with `.zeroRef` or `.stateRef`) is refused
+theorem reject_entr_param_stateRef :
+    entryOk prog (rootProvBody 0) (mkRec [⟨.effect 0, .stateRef .memory⟩] [] [(0, .param 0)] (arity := 0)) u1 = false := by
+  decide +kernel
+theorem reject_entr_param_zeroRef :
+    entryOk prog (rootProvBody 0) (mkRec [⟨.effect 0, .zeroRef⟩] [] [(0, .param 0)] (arity := 0)) u1 = false := by
+  decide +kernel
+
+-- Negative: non-`rootProvider` (`contractField`, `usesParam`) marked `.erased` is refused
+theorem reject_entr_field_erased :
+    entryOk prog (rootProvBody 0 (.contractField 0) .storage) rootProvRec [] = false := by decide +kernel
+theorem reject_entr_uses_erased :
+    entryOk prog (rootProvBody 0 (.usesParam 0) .storage) rootProvRec [] = false := by decide +kernel
+
+-- Negative: `rootProvider` omitted from `r.roots` is refused
+theorem reject_entr_missing :
+    entryOk prog (rootProvBody 0) (mkRec [] [] [] (arity := 0)) [] = false := by decide +kernel
+
+/-! ### Unsupported entry families still refused (`ENTp`, `ENTf`) -/
+
+-- `ENTp`: `paramPlace` / `localSlot` held in a U parameter (`r.root 0 = some (.param 0)`) is refused
+theorem reject_entp_paramPlace :
+    entryOk prog (mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.paramPlace 0, 1, .memory, false⟩])
+      (mkRec [⟨.param 0, .word 256 false⟩] [] [(0, .param 0)]) u1 = false := by
+  decide +kernel
+
+theorem reject_entp_localSlot :
+    entryOk prog (mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.localSlot none, 1, .memory, false⟩])
+      (mkRec [⟨.param 0, .word 256 false⟩] [] [(0, .param 0)]) u1 = false := by
+  decide +kernel
+
+-- `ENTf`: effect input by value is refused
+theorem reject_entf_effect_val :
+    entryOk prog (mkBody 0 #[⟨.effect 0, .value 0⟩] #[⟨1, false, .entryParam 0, none⟩] #[])
+      (mkRec [⟨.effect 0, .word 256 false⟩] [(0, .value 0)] [] (arity := 0)) u1 = false := by
+  decide +kernel
+
+end Fe.Link2.EntryFamilies
