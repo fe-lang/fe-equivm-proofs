@@ -99,13 +99,16 @@ def effectArgSrc (P : Program) (b : Body) (r : FnRec) (a : Abs) (e : EffectArg) 
     | some info =>
       match r.root k with
       | some (.param vp) =>
-        let pathOk := match e.place.path.toList with
-          | [] => true
-          | [.field i] => fieldZeroRef? P info.ty info.space i
-          | _ => false
-        if pathOk && pinnedSpace P info.ty info.space == info.space then
-          some (some (.stateRef info.space, .var vp))
-        else none
+        match info.kind with
+        | .provider _ =>
+          let pathOk := match e.place.path.toList with
+            | [] => true
+            | [.field i] => fieldZeroRef? P info.ty info.space i
+            | _ => false
+          if pathOk && pinnedSpace P info.ty info.space == info.space then
+            some (some (.stateRef info.space, .var vp))
+          else none
+        | _ => none
       | _ =>
         if e.place.path.isEmpty then
           match info.kind with
@@ -371,6 +374,9 @@ theorem effectArgSrc_effTarget {P : Program} {G : W} {s : InterpState} {base : N
         | param vp =>
           rw [hr] at hs0
           dsimp only at hs0
+          cases hkind : info.kind <;> (rw [hkind] at hs0; dsimp only at hs0)
+          case localSlot | paramPlace | temporary | capabilityRepresentation => cases hs0
+          case provider bd =>
           cases hc : ((match e.place.path.toList with
             | [] => true
             | [.field i] => fieldZeroRef? P info.ty info.space i
@@ -380,7 +386,7 @@ theorem effectArgSrc_effTarget {P : Program} {G : W} {s : InterpState} {base : N
             cases hs0
             simp only [Bool.and_eq_true, beq_iff_eq] at hc
             obtain ⟨hpath, hpin⟩ := hc
-            obtain ⟨ref₀, hfr, hv⟩ := hinv.roots.param hk hr
+            obtain ⟨ref₀, hfr, hv⟩ := hinv.roots.param hk hr ⟨bd, hkind⟩
             cases ref₀ with
             | cell _ _ => simp [ValRel] at hv
             | entryLane _ _ _ _ _ _ _ => simp [ValRel] at hv

@@ -208,9 +208,12 @@ def statePlace0? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Plac
   | .root k =>
     match r.root k, b.roots[k]? with
     | some (.param p), some info =>
-      match walkState0? P (pinnedSpace P info.ty info.space) info.ty place.path.toList with
-      | some (sp', _) => some (sp', .var p)
-      | none => none
+      match info.kind with
+      | .provider _ =>
+        match walkState0? P (pinnedSpace P info.ty info.space) info.ty place.path.toList with
+        | some (sp', _) => some (sp', .var p)
+        | none => none
+      | _ => none
     | _, _ => none
   | .capabilityTarget c =>
     match a.cls c, r.val c, viewTarget? P b c with
@@ -269,7 +272,10 @@ def stateBorrowBase? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.
   | .root k =>
     match r.root k, b.roots[k]? with
     | some (.param vp), some info =>
-      if stateSpace info.space then some (pinnedSpace P info.ty info.space, info.ty, .var vp) else none
+      match info.kind with
+      | .provider _ =>
+        if stateSpace info.space then some (pinnedSpace P info.ty info.space, info.ty, .var vp) else none
+      | _ => none
     | _, _ => none
   | .capabilityTarget c =>
     match a.cls c, r.val c, viewTarget? P b c with
@@ -290,22 +296,25 @@ def provBorrowOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (p
     | .root k =>
       match r.root k, b.roots[k]? with
       | some (.param vp), some info =>
-        if stateSpace info.space then
-          let rootSp := pinnedSpace P info.ty info.space
-          let outSp? := match place.path.toList with
-            | [] => some rootSp
-            | [.field i] =>
-              match stateField? P rootSp info.ty i with
-              | some (0, sp') => some sp'
+        match info.kind with
+        | .provider _ =>
+          if stateSpace info.space then
+            let rootSp := pinnedSpace P info.ty info.space
+            let outSp? := match place.path.toList with
+              | [] => some rootSp
+              | [.field i] =>
+                match stateField? P rootSp info.ty i with
+                | some (0, sp') => some sp'
+                | _ => none
               | _ => none
-            | _ => none
-          match outSp? with
-          | some sp' =>
-            if v < b.values.size && valIs r v (some (.var vp)) = true then
-              some ⟨(v, .stateRef sp') :: a.dN, a.dU, a.slots⟩
-            else none
-          | none => none
-        else none
+            match outSp? with
+            | some sp' =>
+              if v < b.values.size && valIs r v (some (.var vp)) = true then
+                some ⟨(v, .stateRef sp') :: a.dN, a.dU, a.slots⟩
+              else none
+            | none => none
+          else none
+        | _ => none
       | some .erased, some info =>
         match info.kind with
         | .provider bd =>
@@ -620,6 +629,7 @@ theorem statePlace0?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {place 
     {sp' : AddressSpace} {addrOp : Fe.Sonatina.Operand}
     (h : statePlace0? P b r a place = some (sp', addrOp)) :
     (∃ k p info, place.base = .root k ∧ r.root k = some (.param p) ∧ b.roots[k]? = some info ∧
+      (∃ bd, info.kind = .provider bd) ∧
       (∃ leaf, walkState0? P (pinnedSpace P info.ty info.space) info.ty place.path.toList = some (sp', leaf)) ∧
       addrOp = .var p) ∨
     (∃ c sp T, place.base = .capabilityTarget c ∧ a.cls c = some (.stateRef sp) ∧ r.val c = some addrOp ∧
@@ -635,12 +645,15 @@ theorem statePlace0?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {place 
     next p =>
     cases hbk : b.roots[k]? <;> simp [hbk] at h
     next info =>
+    cases hkind : info.kind <;> (rw [hkind] at h; dsimp only at h)
+    case localSlot | paramPlace | temporary | capabilityRepresentation => cases h
+    case provider bd =>
     cases hw : walkState0? P (pinnedSpace P info.ty info.space) info.ty place.path.toList <;> simp [hw] at h
     next res =>
     rcases res with ⟨sp'', leaf⟩
     obtain ⟨h1, rfl⟩ := h
     subst h1
-    exact .inl ⟨k, p, info, rfl, hr, hbk, ⟨leaf, hw⟩, rfl⟩
+    exact .inl ⟨k, p, info, rfl, hr, hbk, ⟨bd, hkind⟩, ⟨leaf, hw⟩, rfl⟩
   | capabilityTarget c =>
     simp only [hbase] at h
     cases hcls : a.cls c <;> simp [hcls] at h
@@ -782,7 +795,7 @@ theorem stateStoreOk_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {pla
 theorem provBorrow0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
     {kind : BorrowKind} (h : provBorrowOk P b r a v place kind [] = some a') :
     (∃ k pty vp info sp', place.base = .root k ∧ place.ty = pty ∧ r.root k = some (.param vp) ∧
-      b.roots[k]? = some info ∧ stateSpace info.space = true ∧
+      b.roots[k]? = some info ∧ (∃ bd, info.kind = .provider bd) ∧ stateSpace info.space = true ∧
       ((place.path = #[] ∧ sp' = pinnedSpace P info.ty info.space) ∨
         ∃ i, place.path = #[.field i] ∧ stateField? P (pinnedSpace P info.ty info.space) info.ty i = some (0, sp')) ∧
       v < b.values.size ∧ r.val v = some (.var vp) ∧ a' = ⟨(v, .stateRef sp') :: a.dN, a.dU, a.slots⟩) ∨
@@ -802,6 +815,9 @@ theorem provBorrow0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v 
       · simp [hbk] at h
       next info =>
       simp only [hbk] at h
+      cases hkind : info.kind <;> (rw [hkind] at h; dsimp only at h)
+      case localSlot | paramPlace | temporary | capabilityRepresentation => cases h
+      case provider bd =>
       split at h
       · next hsp =>
         rcases place with ⟨base, path, pty⟩
@@ -815,7 +831,7 @@ theorem provBorrow0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v 
           · next hcond =>
             have ⟨hvs, hvi⟩ : v < b.values.size ∧ valIs r v (some (.var vp)) = true := by simpa using hcond
             cases h
-            exact .inl ⟨k, pty, vp, info, pinnedSpace P info.ty info.space, rfl, rfl, hr, hbk, hsp,
+            exact .inl ⟨k, pty, vp, info, pinnedSpace P info.ty info.space, rfl, rfl, hr, hbk, ⟨bd, hkind⟩, hsp,
               .inl ⟨rfl, rfl⟩, hvs, valIs_eq hvi, rfl⟩
           · cases h
         | cons step more =>
@@ -835,7 +851,7 @@ theorem provBorrow0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v 
                   · next hcond =>
                     have ⟨hvs, hvi⟩ : v < b.values.size ∧ valIs r v (some (.var vp)) = true := by simpa using hcond
                     cases h
-                    exact .inl ⟨k, pty, vp, info, sp', rfl, rfl, hr, hbk, hsp,
+                    exact .inl ⟨k, pty, vp, info, sp', rfl, rfl, hr, hbk, ⟨bd, hkind⟩, hsp,
                       .inr ⟨i, rfl, hsf⟩, hvs, valIs_eq hvi, rfl⟩
                   · cases h
                 | succ _ => simp [hsf] at h
@@ -862,7 +878,7 @@ theorem stateBorrowBase?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {pl
     {sp : AddressSpace} {baseTy : TypeId} {baseOp : Fe.Sonatina.Operand}
     (h : stateBorrowBase? P b r a place = some (sp, baseTy, baseOp)) :
     (∃ k vp info, place.base = .root k ∧ r.root k = some (.param vp) ∧ b.roots[k]? = some info ∧
-      stateSpace info.space = true ∧ sp = pinnedSpace P info.ty info.space ∧ baseTy = info.ty ∧
+      (∃ bd, info.kind = .provider bd) ∧ stateSpace info.space = true ∧ sp = pinnedSpace P info.ty info.space ∧ baseTy = info.ty ∧
       baseOp = .var vp) ∨
     (∃ c sp₀ T, place.base = .capabilityTarget c ∧ a.cls c = some (.stateRef sp₀) ∧ stateSpace sp₀ = true ∧
       r.val c = some baseOp ∧ viewTarget? P b c = some T ∧ sp = pinnedSpace P T sp₀ ∧ baseTy = T) := by
@@ -878,9 +894,10 @@ theorem stateBorrowBase?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {pl
     · simp [hbk] at h
     next info =>
     simp only [hbk] at h
-    split at h
-    · next hsp => cases h; exact .inl ⟨k, vp, info, rfl, hr, hbk, hsp, rfl, rfl, rfl⟩
-    · cases h
+    cases hkind : info.kind <;> simp [hkind] at h
+    next bd =>
+    obtain ⟨hsp, rfl, rfl, rfl⟩ := h
+    exact .inl ⟨k, vp, info, rfl, hr, hbk, ⟨bd, hkind⟩, hsp, rfl, rfl, rfl⟩
   | capabilityTarget c =>
     simp only [hbase] at h
     cases hcls : a.cls c <;> simp [hcls] at h
@@ -1351,9 +1368,9 @@ theorem statePlace0?_inv {G : W} {s : InterpState} {base : Nat} {P : Program} {b
     ∃ sp ad baseTy leaf, (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
       pure (.host sp ad none, baseTy, place.path.toList, fr) ∧
       walkState0? P sp baseTy place.path.toList = some (sp', leaf) ∧ evalOp env addrOp = some (.int 256 ad) := by
-  rcases statePlace0?_some h with ⟨k, p, info, hb, hr, hbk, ⟨leaf, hw⟩, rfl⟩ |
+  rcases statePlace0?_some h with ⟨k, p, info, hb, hr, hbk, hprov, ⟨leaf, hw⟩, rfl⟩ |
       ⟨c, sp₀, T, hb, hcls, hvc, hT, ⟨leaf, hw⟩⟩
-  · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr
+  · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr hprov
     obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
     refine ⟨pinnedSpace P info.ty info.space, ad, info.ty, leaf, ?_, hw, henv⟩
     simp only [placeBase, hb, hinv.body ▸ hbk, expectSome_some, pure_bind, hfr, pinRef]
@@ -1544,9 +1561,9 @@ private theorem provAccess0_sound {P : Program} {host : Fe.Host.Host Env World} 
       ((kind == .mut) = true → packedLane? (pinRef P T ref) = false) → v < fr.env.size →
       Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (wholeRef (pinRef P T ref)))).succ :: rest⟩ s w)
     (hrel : StRel G s w hs) : Sim P host I base b r rest G s w fr a' 1 (.cont env hs) := by
-  rcases provBorrow0Ok_some hok with ⟨k, pty, vp, info, sp', hbase, hpty, hr, hbk, hsp, hpath, hv, hvv, rfl⟩ |
+  rcases provBorrow0Ok_some hok with ⟨k, pty, vp, info, sp', hbase, hpty, hr, hbk, hprov, hsp, hpath, hv, hvv, rfl⟩ |
       ⟨k, pty, info, bd, rfl, hr, hbk, hkind, hsrc, hv, hvn, rfl⟩ | hcap
-  · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr
+  · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr hprov
     obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
     have had : ad < 2 ^ 256 := hinv.roots.paramsLt k vp ad hr henv
     have hv' : v < fr.env.size := hinv.envSize ▸ hv
@@ -1643,9 +1660,9 @@ private theorem provAccess1_sound {P : Program} {host : Fe.Host.Host Env World} 
   obtain ⟨hspPin, tinfo, part, p, hT, hft, hfp, hnt, hlane, rfl, rfl⟩ := stateField?_some hsf
   have hbaseInv : ∃ ad, (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
       pure (.host sp ad none, baseTy, [.field i], fr) ∧ evalOp env baseOp = some (.int 256 ad) := by
-    rcases stateBorrowBase?_some hbb with ⟨k, vp, info, hb, hr, hbk, _, rfl, rfl, rfl⟩ |
+    rcases stateBorrowBase?_some hbb with ⟨k, vp, info, hb, hr, hbk, hprov, _, rfl, rfl, rfl⟩ |
         ⟨c, sp₀, T, hb, hcls, _, hvc, hT', rfl, rfl⟩
-    · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr
+    · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr hprov
       obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
       refine ⟨ad, ?_, henv⟩
       simp only [placeBase, hb, hinv.body ▸ hbk, expectSome_some, pure_bind, hfr, pinRef, hpath]
@@ -1763,7 +1780,7 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       refine ⟨fun k' info' p hk' hr => ?_, fun k' hsl' => ?_, _hinv.roots.distinct,
         _hinv.roots.rootProvs, _hinv.roots.paramsLt⟩
       · obtain ⟨bd, ref, hkind, hfr', hv'⟩ := _hinv.roots.params k' info' p hk' hr
-        exact ⟨bd, ref, hkind, hfr', ValRel.cells _ rfl hv'⟩
+        exact ⟨bd, ref, hkind, hfr', fun hp => ValRel.cells _ rfl (hv' hp)⟩
       · obtain ⟨id', hfr', hbase', hid', hcont⟩ := _hinv.roots.slots k' hsl'
         refine ⟨id', hfr', hbase', by rw [setCell_size]; exact hid', fun o' c'' hl' => ?_⟩
         by_cases hkk : k' = k

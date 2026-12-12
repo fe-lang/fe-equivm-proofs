@@ -633,18 +633,84 @@ theorem reject_entr_uses_erased :
 theorem reject_entr_missing :
     entryOk prog (rootProvBody 0) (mkRec [] [] [] (arity := 0)) [] = false := by decide +kernel
 
-/-! ### Unsupported entry families still refused (`ENTp`, `ENTf`) -/
+/-! ### `ENTp`: `paramPlace` and `localSlot` roots held in a U parameter -/
 
--- `ENTp`: `paramPlace` / `localSlot` held in a U parameter (`r.root 0 = some (.param 0)`) is refused
-theorem reject_entp_paramPlace :
-    entryOk prog (mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.paramPlace 0, 1, .memory, false⟩])
-      (mkRec [⟨.param 0, .word 256 false⟩] [] [(0, .param 0)]) u1 = false := by
+def uAgg1 : List (Nat × Fe.Sonatina.Ty) := [(0, .struct "layout_0")]
+def aggCls1 : Class := .agg (.cons (.word 256 false) .nil)
+
+def entpParamWordBody : Body :=
+  mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.paramPlace 0, 1, .memory, false⟩]
+
+def entpLocalWordBody : Body :=
+  mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.localSlot none, 1, .memory, false⟩]
+
+def entpParamAggBody : Body :=
+  mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.paramPlace 0, 7, .memory, false⟩]
+
+def entpLocalAggBody : Body :=
+  mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.localSlot (some "x"), 7, .memory, false⟩]
+
+def entpWordRec : FnRec := mkRec [⟨.param 0, .word 256 false⟩] [] [(0, .param 0)]
+def entpAggRec : FnRec := mkRec [⟨.param 0, aggCls1⟩] [] [(0, .param 0)]
+
+-- Positive: `paramPlace` and `localSlot` held in a U parameter (word and aggregate carriers)
+theorem accept_entp_paramPlace_word : entryOk prog entpParamWordBody entpWordRec u1 = true := by decide +kernel
+theorem accept_entp_localSlot_word : entryOk prog entpLocalWordBody entpWordRec u1 = true := by decide +kernel
+theorem accept_entp_paramPlace_agg : entryOk prog entpParamAggBody entpAggRec uAgg1 = true := by decide +kernel
+theorem accept_entp_localSlot_agg : entryOk prog entpLocalAggBody entpAggRec uAgg1 = true := by decide +kernel
+
+theorem entp_ssaSlot_paramPlace : ssaSlot entpParamAggBody entpAggRec 0 = true := by decide +kernel
+theorem entp_ssaSlot_localSlot : ssaSlot entpLocalAggBody entpAggRec 0 = true := by decide +kernel
+
+theorem entp_entryAbs_slots :
+    (entryAbs prog entpParamAggBody entpAggRec uAgg1).slots.slots = [(0, .var 0, aggCls1)] := by
   decide +kernel
 
-theorem reject_entp_localSlot :
-    entryOk prog (mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.localSlot none, 1, .memory, false⟩])
-      (mkRec [⟨.param 0, .word 256 false⟩] [] [(0, .param 0)]) u1 = false := by
+-- Negative: mismatched U parameter (`r.root 0 = some (.param 0)` while `carrier?` gives `1`) is refused
+theorem reject_entp_mismatched_param :
+    entryOk prog entpParamWordBody (mkRec [⟨.param 0, .word 256 false⟩] [] [(0, .param 0)]) [(1, .int 256)] = false := by
   decide +kernel
+
+-- Negative: U parameter in `r.root 0` absent from `params` is refused
+theorem reject_entp_missing_param :
+    entryOk prog entpParamWordBody (mkRec [⟨.param 0, .word 256 false⟩] [] [(0, .param 99)]) u1 = false := by
+  decide +kernel
+
+-- Negative: non-`cellFree` carrier class (`.snap _`) is refused
+theorem reject_entp_non_cellFree :
+    entryOk prog entpParamWordBody (mkRec [⟨.param 0, .snap (.word 256 false)⟩] [] [(0, .param 0)]) u1 = false := by
+  decide +kernel
+
+-- Negative: non-plain root type (capability `ViewStorageMap`) is refused
+theorem reject_entp_non_plain_ty :
+    entryOk prog (mkBody 1 #[⟨.param 0 .memory false, .root 0⟩] #[] #[⟨.paramPlace 0, 3, .memory, false⟩])
+      entpWordRec u1 = false := by
+  decide +kernel
+
+-- Negative: `sessionCopy = true` on root input is refused
+theorem reject_entp_session_copy :
+    entryOk prog (mkBody 1 #[⟨.param 0 .memory true, .root 0⟩] #[] #[⟨.paramPlace 0, 1, .memory, false⟩])
+      entpWordRec u1 = false := by
+  decide +kernel
+
+-- Negative: `.localSlot` held in `.param 0` initialized by `.effect 0` is refused
+theorem reject_entp_effect_input :
+    entryOk prog (mkBody 0 #[⟨.effect 0, .root 0⟩] #[] #[⟨.localSlot none, 1, .memory, false⟩])
+      (mkRec [⟨.effect 0, .word 256 false⟩] [] [(0, .param 0)] (arity := 0)) u1 = false := by
+  decide +kernel
+
+-- Negative: provider root confusion (`provider` with `.param` input or `.ssa` root) is refused
+theorem reject_entp_provider_param_input :
+    entryOk prog (mkBody 1 #[⟨.param 0 .storage false, .root 0⟩] #[] #[⟨.provider (provBd 0 8 .storage (.contractField 0)), 8, .storage, true⟩])
+      (mkRec [⟨.param 0, .stateRef .storage⟩] [] [(0, .param 0)]) u1 = false := by
+  decide +kernel
+
+theorem reject_entp_provider_ssa :
+    entryOk prog (mkBody 0 #[] #[] #[⟨.provider (provBd 0 8 .storage (.contractField 0)), 8, .storage, true⟩])
+      (mkRec [] [] [(0, .ssa)] (arity := 0)) [] = false := by
+  decide +kernel
+
+/-! ### Unsupported entry families still refused (`ENTf`) -/
 
 -- `ENTf`: effect input by value is refused
 theorem reject_entf_effect_val :
