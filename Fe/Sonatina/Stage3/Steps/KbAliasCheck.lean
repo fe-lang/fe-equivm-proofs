@@ -299,4 +299,25 @@ def checkWitness (code : Bool) (structs : List (String × List Ty)) (globals : L
         aliasWfFastPure sm T f₁ bm S.defs S.dom dm R RW L &&
         AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
 
+/-- Witness-verified `KbAlias` check with a precomputed dominator tree `TD`
+    (`KbAlias.checkWitnessWithDom_sound`). -/
+def checkWitnessWithDom (code : Bool) (structs : List (String × List Ty)) (globals : List HGlobal)
+    (TD : Steps.DomTree) (f₁ f₂ : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Bool :=
+  let sm : StepM := if code then codeStepM else stepFactsM
+  let T : Transfer := if code then .code else .int
+  let S := DomScope.ofWithDom f₁ TD
+  if !hPreWith S.skel S.dom then false
+  else
+    let okNil := f₁.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
+    if !okNil then false
+    else
+      let bm := f₁.blockMap
+      let dm := f₁.defMap
+      let preds := if R.isEmpty && RW.isEmpty then .empty else predMap f₁
+      let okR := R.isEmpty || hintOkWithM sm T f₁ S.dom.reach preds R
+      let okRW := RW.isEmpty || hintOkWithM wstepM .word f₁ S.dom.reach preds RW
+      okR && okRW &&
+        aliasWfFastPure sm T f₁ bm S.defs S.dom dm R RW L &&
+        AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
+
 end Fe.Sonatina.Stage3.Place.KbAlias

@@ -250,8 +250,8 @@ theorem distinctAux_of : ∀ (seen : NatMap Unit) (l : List Nat), l.Nodup →
   | _, [], _, _ => rfl
   | seen, x :: xs, hn, hs => by
     obtain ⟨hx, hxs⟩ := List.nodup_cons.mp hn
-    simp only [distinctAux, Bool.and_eq_true, Option.isNone_iff_eq_none]
-    refine ⟨hs x (List.mem_cons_self ..), distinctAux_of _ xs hxs fun y hy => ?_⟩
+    simp only [distinctAux, NatMap.insertNew_spec, hs x (List.mem_cons_self ..), Option.isNone_none, ↓reduceIte]
+    refine distinctAux_of _ xs hxs fun y hy => ?_
     rw [NatMap.find?_insert]
     split
     · next h => subst h; exact absurd hy hx

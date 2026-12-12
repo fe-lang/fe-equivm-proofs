@@ -169,7 +169,7 @@ theorem nodup_fst_fun {α β : Type} : ∀ {l : List (α × β)}, (l.map (·.1))
 def UniqueDefs (f : Func) : Prop := ((defList f).map (·.1)).Nodup
 
 theorem UniqueDefs.of_ssa {f : Func} {T : DomTree} (h : ssa f T = true) : UniqueDefs f := by
-  unfold ssa at h
+  rw [ssa_eq_old] at h
   simp only [Bool.and_eq_true] at h
   exact distinct_nodup h.1.1
 

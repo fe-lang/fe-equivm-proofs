@@ -64,15 +64,23 @@ theorem stmt_dsts_nodup {f : HFunc} (hP : hPre f = true) {b : Nat} {blk : HBlock
     {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) : (s.dsts.map (·.1)).Nodup :=
   stmt_dsts_nodupW hP hb hs
 
+/-- Witness-parameterized `same_stmt`: two statements of `f` that define `v` are one. -/
+theorem same_stmtW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    {b k b' k' v : Nat} {blk blk' : HBlock} {s s' : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) (hv : v ∈ s.dsts.map (·.1))
+    (hb' : f.block? b' = some blk') (hs' : blk'.body[k']? = some s') (hv' : v ∈ s'.dsts.map (·.1)) :
+    b' = b ∧ k' = k ∧ blk' = blk ∧ s' = s := by
+  obtain ⟨rfl, rfl⟩ := (stmtAt_of_hblock hb' hs' hv').unique (uniqueDefs_ofW hP) (stmtAt_of_hblock hb hs hv)
+  obtain rfl : blk' = blk := Option.some.inj (hb'.symm.trans hb)
+  obtain rfl : s' = s := Option.some.inj (hs'.symm.trans hs)
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-- Two statements of `f` that define `v` are one. -/
 theorem same_stmt {f : HFunc} (hP : hPre f = true) {b k b' k' v : Nat} {blk blk' : HBlock} {s s' : HStmt}
     (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) (hv : v ∈ s.dsts.map (·.1))
     (hb' : f.block? b' = some blk') (hs' : blk'.body[k']? = some s') (hv' : v ∈ s'.dsts.map (·.1)) :
-    b' = b ∧ k' = k ∧ blk' = blk ∧ s' = s := by
-  obtain ⟨rfl, rfl⟩ := (stmtAt_of_hblock hb' hs' hv').unique (uniqueDefs_of hP) (stmtAt_of_hblock hb hs hv)
-  obtain rfl : blk' = blk := Option.some.inj (hb'.symm.trans hb)
-  obtain rfl : s' = s := Option.some.inj (hs'.symm.trans hs)
-  exact ⟨rfl, rfl, rfl, rfl⟩
+    b' = b ∧ k' = k ∧ blk' = blk ∧ s' = s :=
+  same_stmtW hP hb hs hv hb' hs' hv'
 
 theorem foldl_insert_other {k : Nat} :
     ∀ (zs : List ((Nat × Ty) × H.Val)) (e : HEnv), (∀ z ∈ zs, z.1.1 ≠ k) →
@@ -1407,6 +1415,240 @@ theorem enterSimW {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
   have hp' : H.bindVals c.structs {} f.params args = some env := hp
   exact ⟨og, ⟨b, env, hb, hp, execBlocks_map_enterW hP hE hC hr
     ⟨entry_invW hP hb hp', (fun p hp => by cases hp)⟩⟩, hog⟩
+
+/-- Witness-parameterized `BodyClientV`: uses an arbitrary validated dominator tree `T`. -/
+structure BodyClientVW (f : HFunc) (T : Steps.DomTree) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv)
+    (S : SimInv c I) where
+  P : Nat → Nat → HEnv → H.State → Prop
+  stepOk : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (T.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPointW f T L b k e →
+    S.V e st → P b k e st → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ →
+    S.V e₁ st' → S.adv st st' → P b (k + 1) e₁ st'
+  stepCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {g : String}
+    {as : List Operand} {vals : List H.Val}, f.block? b = some blk → (T.reach.find? b).isSome = true →
+    blk.body[k]? = some s → AliasPointW f T L b k e → S.V e st → P b k e st → s.inst = .base (.call g as) →
+    H.bindVals c.structs e s.dsts vals = some e₁ → S.V e₁ st' → S.adv st st' →
+    (∃ vs, as.mapM (H.evalOp e) = some vs ∧ S.CallF vs st vals st') → P b (k + 1) e₁ st'
+  hidStep : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (T.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPointW f T L b k e →
+    S.V e st → P b k e st → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ →
+    CompletesW f T L b k s e₁
+  hidCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st : H.State} {g : String} {as : List Operand}
+    {vals : List H.Val}, f.block? b = some blk → (T.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasPointW f T L b k e → S.V e st → P b k e st → s.inst = .base (.call g as) →
+    H.bindVals c.structs e s.dsts vals = some e₁ → CompletesW f T L b k s e₁
+
+/-- Witness-parameterized `ClientV`: uses an arbitrary validated dominator tree `T`. -/
+structure ClientVW (f : HFunc) (T : Steps.DomTree) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv)
+    (S : SimInv c I) extends BodyClientVW f T L c I S where
+  Pb : HEnv → H.State → Option Nat → Nat → Prop
+  zero : ∀ {env env₁ : HEnv} {st : H.State} {prev : Option Nat} {b : Nat} {blk : HBlock}, f.block? b = some blk →
+    BlockInvW f T c.structs env prev b → AliasBlkW f T L env prev → S.V env st → Pb env st prev b →
+    H.enter c.structs env prev blk = some env₁ → P b 0 env₁ st
+  edge : ∀ {b : Nat} {blk : HBlock} {e : HEnv} {st : H.State} {dest : Nat}, f.block? b = some blk →
+    (T.reach.find? b).isSome = true → AliasPointW f T L b blk.body.length e → S.V e st → P b blk.body.length e st →
+    H.stepTerm I e st blk.term = .goto dest → Pb e st (some b) dest
+  init : ∀ {blk : HBlock} {args : List H.Val} {env : HEnv} {st : H.State}, f.blocks.head? = some blk →
+    H.bindVals c.structs {} f.params args = some env → S.V env st → Pb env st none blk.id
+
+/-- Witness-parameterized state-free `BodyClient`: uses an arbitrary validated dominator tree `T`. -/
+structure BodyClientW (f : HFunc) (T : Steps.DomTree) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv) where
+  P : Nat → Nat → HEnv → Prop
+  stepOk : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (T.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPointW f T L b k e →
+    P b k e → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ → P b (k + 1) e₁
+  stepCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand}
+    {vals : List H.Val}, f.block? b = some blk → (T.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasPointW f T L b k e → P b k e → s.inst = .base (.call g as) → H.bindVals c.structs e s.dsts vals = some e₁ →
+    P b (k + 1) e₁
+  hidStep : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (T.reach.find? b).isSome = true → blk.body[k]? = some s → AliasPointW f T L b k e →
+    P b k e → HStep c I e st s (.ok vals st') → H.bindVals c.structs e s.dsts vals = some e₁ → CompletesW f T L b k s e₁
+  hidCall : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand}
+    {vals : List H.Val}, f.block? b = some blk → (T.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasPointW f T L b k e → P b k e → s.inst = .base (.call g as) → H.bindVals c.structs e s.dsts vals = some e₁ →
+    CompletesW f T L b k s e₁
+
+/-- Witness-parameterized state-free `Client`: uses an arbitrary validated dominator tree `T`. -/
+structure ClientW (f : HFunc) (T : Steps.DomTree) (L : List (Nat × Operand)) (c : H.Ctx) (I : ExecutionEnv)
+    extends BodyClientW f T L c I where
+  Pb : HEnv → Option Nat → Nat → Prop
+  zero : ∀ {env env₁ : HEnv} {prev : Option Nat} {b : Nat} {blk : HBlock}, f.block? b = some blk →
+    BlockInvW f T c.structs env prev b → AliasBlkW f T L env prev → Pb env prev b →
+    H.enter c.structs env prev blk = some env₁ → P b 0 env₁
+  edge : ∀ {b : Nat} {blk : HBlock} {e : HEnv} {st : H.State} {dest : Nat}, f.block? b = some blk →
+    (T.reach.find? b).isSome = true → AliasPointW f T L b blk.body.length e → P b blk.body.length e →
+    H.stepTerm I e st blk.term = .goto dest → Pb e (some b) dest
+  init : ∀ {blk : HBlock} {args : List H.Val} {env : HEnv}, f.blocks.head? = some blk →
+    H.bindVals c.structs {} f.params args = some env → Pb env none blk.id
+
+/-- Lift a state-free `BodyClientW` to any `SimInv`. -/
+def BodyClientW.toVAt {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    (S : SimInv c I) (K : BodyClientW f T L c I) : BodyClientVW f T L c I S where
+  P b k e _ := K.P b k e
+  stepOk hb hr hs hα _ hK h hbv _ _ := K.stepOk hb hr hs hα hK h hbv
+  stepCall hb hr hs hα _ hK hi hbv _ _ _ := K.stepCall hb hr hs hα hK hi hbv
+  hidStep hb hr hs hα _ hK h hbv := K.hidStep hb hr hs hα hK h hbv
+  hidCall hb hr hs hα _ hK hi hbv := K.hidCall hb hr hs hα hK hi hbv
+
+/-- Lift a state-free `ClientW` to any `SimInv`. -/
+def ClientW.toVAt {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    (S : SimInv c I) (K : ClientW f T L c I) : ClientVW f T L c I S where
+  toBodyClientVW := K.toBodyClientW.toVAt S
+  Pb e _ := K.Pb e
+  zero hb hi ha _ hpb he := K.zero hb hi ha hpb he
+  edge hb hr hα _ hK ht := K.edge hb hr hα hK ht
+  init hb hp _ := K.init hb hp
+
+/-- Witness-parameterized `body_mapV`. -/
+theorem body_mapVW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    {S : SimInv c I} {C : CallRel (HLang c I)} (hP : hPreWith f.skel T = true) (hC : CoveredW f T L)
+    (K : BodyClientVW f T L c I S) (hCk : S.CallOk C) {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (T.reach.find? b).isSome = true) :
+    ∀ (l : List HStmt) {k : Nat} {post : List HStmt} {e : HEnv} {st : H.State}
+      {o : BOut H.Val H.State H.Outcome},
+      blk.body.drop k = l ++ post → AliasPointW f T L b k e → S.V e st → K.P b k e st →
+      ExecBodyO (HLang c I) C e (l.map (HStmt.mapOps (aliasOp L))) st o →
+      ExecBodyO (HLang c I) C e l st o ∧ ∀ e₂ st₂, o = .cont e₂ st₂ →
+        AliasPointW f T L b (k + l.length) e₂ ∧ S.V e₂ st₂ ∧ K.P b (k + l.length) e₂ st₂
+  | [], k, post, e, st, o, hd, hα, hV, hK, h => by
+    simp only [List.map_nil] at h
+    obtain rfl := S11a.execBody_nil h
+    exact ⟨.nil, fun e₂ st₂ h' => by
+      obtain ⟨rfl, rfl⟩ := BOut.cont.inj h'
+      simpa using ⟨hα, hV, hK⟩⟩
+  | s :: rest, k, post, e, st, o, hd, hα, hV, hK, h => by
+    simp only [List.map_cons] at h
+    have hsk : blk.body[k]? = some s := by
+      have := congrArg (·[0]?) hd
+      simpa [List.getElem?_drop] using this
+    have hd' : blk.body.drop (k + 1) = rest ++ post := by
+      rw [← List.drop_drop, hd]; rfl
+    have hag := stmt_agreeW hP hC hb hr hsk hα
+    have hlen : k + 1 + rest.length = k + (s :: rest).length := by simp; omega
+    rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
+        ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
+    · have hs' : HStep c I e st s (.ok vs st₁) := hstep_mapOps hag hs
+      have hbv' : H.bindVals c.structs e s.dsts vs = some e₁ := hbv
+      obtain ⟨hV₁, hadv⟩ := S.step hV hs' hbv'
+      have hα₁ := alias_succW hb hsk hα hbv' (K.hidStep hb hr hsk hα hV hK hs' hbv')
+      obtain ⟨hr', hend⟩ :=
+        body_mapVW hP hC K hCk hb hr rest hd' hα₁ hV₁ (K.stepOk hb hr hsk hα hV hK hs' hbv' hV₁ hadv) hrr
+      exact ⟨.step hs' hbv' hr', fun e₂ st₂ h' => by rw [← hlen]; exact hend e₂ st₂ h'⟩
+    · exact ⟨.halt (hstep_mapOps hag hs), fun _ _ h' => by cases h'⟩
+    · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
+      have ha' : as₀.mapM (H.evalOp e) = some vs := by
+        rw [← mapM_agree (H.evalOp e) (H.evalOp e) (aliasOp L) as₀
+          (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
+        exact ha
+      have hbv' : H.bindVals c.structs e s.dsts rs = some e₁ := hbv
+      obtain ⟨hV₁, hadv⟩ := S.call hCk hV ha' hc hbv'
+      have hα₁ := alias_succW hb hsk hα hbv' (K.hidCall hb hr hsk hα hV hK hsi hbv')
+      obtain ⟨hr', hend⟩ :=
+        body_mapVW hP hC K hCk hb hr rest hd' hα₁ hV₁
+          (K.stepCall hb hr hsk hα hV hK hsi hbv' hV₁ hadv ⟨vs, ha', S.callF hCk hV ha' hc⟩) hrr
+      exact ⟨.call (hSyn_call.mpr hsi) ha' hc hbv' hr', fun e₂ st₂ h' => by rw [← hlen]; exact hend e₂ st₂ h'⟩
+    · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
+      have ha' : as₀.mapM (H.evalOp e) = some vs := by
+        rw [← mapM_agree (H.evalOp e) (H.evalOp e) (aliasOp L) as₀
+          (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
+        exact ha
+      exact ⟨.callHalt (hSyn_call.mpr hsi) ha' hc, fun _ _ h' => by cases h'⟩
+
+/-- Witness-parameterized `AInvV`. -/
+def AInvVW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    {S : SimInv c I} (K : ClientVW f T L c I S) (s : (HLang c I).BState) : Prop :=
+  BlockInvW f T c.structs s.1 s.2.1 s.2.2.1 ∧ AliasBlkW f T L s.1 s.2.1 ∧ S.V s.1 s.2.2.2 ∧ K.Pb s.1 s.2.2.2 s.2.1 s.2.2.1
+
+/-- Witness-parameterized `oneBlock_mapV`. -/
+theorem oneBlock_mapVW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    {S : SimInv c I} {C : CallRel (HLang c I)} (hP : hPreWith f.skel T = true) (hW : LocatedW f T L)
+    (hC : CoveredW f T L) (K : ClientVW f T L c I S) (hCk : S.CallOk C) {s : (HLang c I).BState} {n : Next (HLang c I)}
+    (hinv : AInvVW K s) (h : OneBlock (HLang c I) C (mapFunc L f) s n) :
+    OneBlock (HLang c I) C f s n ∧ ∀ t, n = .next t → AInvVW K t := by
+  obtain ⟨env, prev, id, st⟩ := s
+  obtain ⟨hbi, hal, hV, hpb⟩ := hinv
+  have core : ∀ {b' : HBlock} {env₁ : HEnv} {o : BOut H.Val H.State H.Outcome},
+      hSyn.block? (mapFunc L f) id = some b' → (HLang c I).enter env prev b' = some env₁ →
+      ExecBodyO (HLang c I) C env₁ b'.body st o →
+      ∃ b, f.block? id = some b ∧ b' = mapBlock L b ∧ (HLang c I).enter env prev b = some env₁ ∧
+        ExecBodyO (HLang c I) C env₁ b.body st o ∧ ∀ e₂ st₂, o = .cont e₂ st₂ →
+          AliasPointW f T L id b.body.length e₂ ∧ S.V e₂ st₂ ∧ K.P id b.body.length e₂ st₂ := by
+    intro b' env₁ o hb he hbody
+    obtain ⟨b, hb₀, rfl⟩ := block_mapFunc hb
+    have hb₀' : f.block? id = some b := hb₀
+    have he₀ : H.enter c.structs env prev b = some env₁ := by
+      rw [← enter_mapW hP hC hb₀' hbi hal, enter_eq c I]; exact he
+    obtain ⟨hbody', hend⟩ := body_mapVW hP hC K.toBodyClientVW hCk hb₀' hbi.reach b.body (k := 0) (post := [])
+      (by simp) (alias_zeroW hP hW hb₀' hbi hal he₀) (S.enter hV he₀) (K.zero hb₀' hbi hal hV hpb he₀) hbody
+    exact ⟨b, hb₀', rfl, by rw [← enter_eq c I]; exact he₀, hbody', fun e₂ st₂ h => by
+      simpa using hend e₂ st₂ h⟩
+  cases h with
+  | goto hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    obtain ⟨hα, hV₂, hK⟩ := hend _ _ rfl
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agreeW hP hC hb₀ hbi.reach hα)] at ht'
+    have hone : OneBlock (HLang c I) C f (env, prev, id, st) (.next (_, some id, _, _)) :=
+      .goto hb₀ he₀ hbody₀ ht'
+    obtain ⟨hgo, rfl⟩ := hTRes_goto ht'
+    exact ⟨hone, fun t ht => by
+      cases ht
+      exact ⟨oneBlock_invW hP hbi hone, alias_edgeW hb₀ hα, hV₂, K.edge hb₀ hbi.reach hα hV₂ hK hgo⟩⟩
+  | ret hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    have hα := (hend _ _ rfl).1
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agreeW hP hC hb₀ hbi.reach hα)] at ht'
+    exact ⟨.ret hb₀ he₀ hbody₀ ht', fun t ht => by cases ht⟩
+  | halt hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    have hα := (hend _ _ rfl).1
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agreeW hP hC hb₀ hbi.reach hα)] at ht'
+    exact ⟨.halt hb₀ he₀ hbody₀ ht', fun t ht => by cases ht⟩
+  | bodyHalt hb he hbody =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, -⟩ := core hb he hbody
+    exact ⟨.bodyHalt hb₀ he₀ hbody₀, fun t ht => by cases ht⟩
+
+/-- Witness-parameterized `execBlocks_mapV`. -/
+theorem execBlocks_mapVW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    {S : SimInv c I} {C : CallRel (HLang c I)} (hP : hPreWith f.skel T = true) (hW : LocatedW f T L)
+    (hC : CoveredW f T L) (K : ClientVW f T L c I S) (hCk : S.CallOk C) {s : (HLang c I).BState} {o : (HLang c I).FO}
+    (h : ExecBlocksO (HLang c I) C (mapFunc L f) s o) : AInvVW K s → ExecBlocksO (HLang c I) C f s o := by
+  induction h with
+  | next h₁ _ ih =>
+    intro hinv
+    obtain ⟨h₁', hnext⟩ := oneBlock_mapVW hP hW hC K hCk hinv h₁
+    exact .next h₁' (ih (hnext _ rfl))
+  | done h₁ =>
+    intro hinv
+    exact .done (oneBlock_mapVW hP hW hC K hCk hinv h₁).1
+
+/-- Witness-parameterized `aliasSim_genV`: aliases substituted using an explicit validated dominator tree `T`. -/
+theorem aliasSim_genVW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    (S : SimInv c I) (hP : hPreWith f.skel T = true) (hW : LocatedW f T L) (hC : CoveredW f T L)
+    (K : ClientVW f T L c I S) : ∀ C, S.CallOk C → FuncSimAt (HLang c I) S.R C (mapFunc L f) f := by
+  intro C hCk C' hCC ρ args' args st' st o' ha hs h
+  obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl S.fund (mapFunc L f) C C' hCC ρ args' args st' st
+    o' ha hs h
+  have he' : (f.blocks.map (mapBlock L)).head? = some e := he
+  obtain ⟨b, hb, rfl⟩ : ∃ b, f.blocks.head? = some b ∧ e = mapBlock L b := by
+    cases hf : f.blocks with
+    | nil => simp [hf] at he'
+    | cons b bs =>
+      simp only [hf, List.map_cons, List.head?_cons, Option.some.injEq] at he'
+      exact ⟨b, rfl, he'.symm⟩
+  have hp' : H.bindVals c.structs {} f.params args = some env := hp
+  have hV := S.init hs ha hp'
+  exact ⟨og, ⟨b, env, hb, hp, execBlocks_mapVW hP hW hC K hCk hr
+    ⟨entry_invW hP hb hp', (fun p hp => by cases hp), hV, K.init hb hp' hV⟩⟩, hog⟩
+
+/-- Witness-parameterized `aliasSim_gen` at `Rel.eqSub` for a state-free `ClientW`. -/
+theorem aliasSim_genW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel T = true) (hW : LocatedW f T L) (hC : CoveredW f T L) (K : ClientW f T L c I) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f :=
+  fun C => aliasSim_genVW (SimInv.eqSub c I) hP hW hC (K.toVAt (SimInv.eqSub c I)) C trivial
 
 end sim
 

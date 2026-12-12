@@ -111,7 +111,14 @@ def mergeSto (decls : List (Nat × Ty)) : List HStmt → List HStmt → List HSt
 
 /-- `f` without the removable stores `f'` lacks. -/
 def dropSto (f f' : HFunc) : HFunc :=
-  { f with blocks := f.blocks.map fun b =>
-    { b with body := mergeSto f.decls b.body ((f'.blocks.find? (·.id == b.id)).map (·.body) |>.getD []) } }
+  if !f.blocks.any (fun b => b.body.any fun s => (storeOf s.inst).isSome) then f
+  else
+    let D := f.decls
+    let B' := f'.blockMap
+    { f with blocks := f.blocks.map fun b =>
+      { b with body := mergeSto D b.body ((B'.find? b.id).map (·.body) |>.getD []) } }
+
+theorem dropSto_name (f f' : HFunc) : (dropSto f f').name = f.name := by
+  unfold dropSto; split <;> rfl
 
 end Fe.Sonatina.Stage3.Place.StoDead

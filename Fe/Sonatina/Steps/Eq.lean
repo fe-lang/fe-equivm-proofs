@@ -25,4 +25,14 @@ deriving instance DecidableEq for Block
 deriving instance DecidableEq for Func
 deriving instance DecidableEq for Module
 
+deriving instance ReflBEq, LawfulBEq for Operand
+deriving instance ReflBEq, LawfulBEq for Ty
+deriving instance ReflBEq, LawfulBEq for BinOp, CmpOp, OvfOp, SatOp, CastOp, EvmOp
+deriving instance ReflBEq, LawfulBEq for Inst
+deriving instance ReflBEq, LawfulBEq for Fe.Sonatina.Term
+deriving instance ReflBEq, LawfulBEq for Phi
+deriving instance ReflBEq, LawfulBEq for Stmt
+deriving instance ReflBEq, LawfulBEq for Block
+deriving instance ReflBEq, LawfulBEq for Func
+
 end Fe.Sonatina

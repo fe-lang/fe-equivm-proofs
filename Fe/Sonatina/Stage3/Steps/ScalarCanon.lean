@@ -1286,14 +1286,217 @@ end sim
 
 /-! ## The check -/
 
+private theorem nodup_of_nodupNatsGo :
+    ∀ (m : Steps.NatMap Unit) (xs : List Nat),
+      nodupNatsGo m xs = true → (∀ y ∈ xs, (m.find? y).isNone = true) ∧ xs.Nodup
+  | _, [], _ => ⟨(fun _ h => nomatch h), List.nodup_nil⟩
+  | m, x :: xs, h => by
+    simp only [nodupNatsGo, Bool.and_eq_true] at h
+    obtain ⟨hnone, hrest⟩ := nodup_of_nodupNatsGo (m.insert x ()) xs h.2
+    refine ⟨fun y hy => ?_, List.nodup_cons.mpr ⟨fun hmem => ?_, hrest⟩⟩
+    · rcases List.mem_cons.mp hy with rfl | hy'
+      · exact h.1
+      · have := hnone y hy'
+        rw [Steps.NatMap.find?_insert] at this
+        split at this
+        · cases this
+        · exact this
+    · have := hnone x hmem
+      simp [Steps.NatMap.find?_insert] at this
+
+private theorem declsNodup_of_fast {f : HFunc} (h : declsNodupFast f = true) : DeclsNodup f :=
+  (nodup_of_nodupNatsGo .empty _ h).2
+
+private theorem pow2FastGo_some :
+    ∀ (k n acc j : Nat), pow2FastGo k n acc = some j → acc ≤ j ∧ j < acc + k ∧ n = 2 ^ (j - acc)
+  | 0, _, _, _, h => by cases h
+  | k + 1, n, acc, j, h => by
+    unfold pow2FastGo at h
+    by_cases h1 : n = 1
+    · subst h1; simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at h
+      subst h; exact ⟨Nat.le_refl _, by omega, by simp⟩
+    · have hb1 : (n == 1) = false := beq_false_of_ne h1
+      simp only [hb1, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases h2 : n = 0 ∨ n % 2 = 1
+      · have hb2 : (n == 0 || n % 2 == 1) = true := by
+          rcases h2 with rfl | hm
+          · simp
+          · simp [hm]
+        simp [hb2] at h
+      · have hb2 : (n == 0 || n % 2 == 1) = false := by
+          simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]; omega
+        simp only [hb2, Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨hle, hlt, hpow⟩ := pow2FastGo_some k (n / 2) (acc + 1) j h
+        refine ⟨by omega, by omega, ?_⟩
+        have hmod : n % 2 = 0 := by omega
+        have heq : n = 2 * (n / 2) := by omega
+        have hexp : j - acc = (j - (acc + 1)) + 1 := by omega
+        rw [hexp, Nat.pow_succ, Nat.mul_comm, ← hpow, ← heq]
+
+private theorem pow2FastGo_none :
+    ∀ (k n acc j : Nat), pow2FastGo k n acc = none → acc ≤ j → j < acc + k → n ≠ 2 ^ (j - acc)
+  | 0, _, _, _, _, h1, h2 => by omega
+  | k + 1, n, acc, j, h, h1, h2 => by
+    unfold pow2FastGo at h
+    by_cases hn1 : n = 1
+    · subst hn1; simp at h
+    · have hb1 : (n == 1) = false := beq_false_of_ne hn1
+      simp only [hb1, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hn2 : n = 0 ∨ n % 2 = 1
+      · intro heq
+        rcases hn2 with rfl | hmod
+        · exact absurd heq.symm (Nat.ne_of_gt (Nat.two_pow_pos _))
+        · cases hd : j - acc with
+          | zero => rw [hd, Nat.pow_zero] at heq; exact hn1 heq
+          | succ m =>
+            rw [hd, Nat.pow_succ] at heq
+            omega
+      · have hb2 : (n == 0 || n % 2 == 1) = false := by
+          simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]; omega
+        simp only [hb2, Bool.false_eq_true, ↓reduceIte] at h
+        intro heq
+        by_cases hj : j = acc
+        · subst hj; simp at heq; exact hn1 heq
+        · have hexp : j - acc = (j - (acc + 1)) + 1 := by omega
+          rw [hexp, Nat.pow_succ] at heq
+          exact pow2FastGo_none k (n / 2) (acc + 1) j h (by omega) (by omega) (by omega)
+
+private theorem pow2_eq_some_iff (c j : Nat) : pow2? c = some j ↔ j < 256 ∧ 2 ^ j = c := by
+  constructor
+  · exact pow2?_spec
+  · rintro ⟨hlt, rfl⟩
+    unfold pow2?
+    cases hf : (List.range 256).find? fun i => 2 ^ i == 2 ^ j with
+    | none =>
+      have := List.find?_eq_none.mp hf j (List.mem_range.mpr hlt)
+      simp at this
+    | some k =>
+      have hk : 2 ^ k = 2 ^ j := by simpa using List.find?_some hf
+      have : k = j := Nat.pow_right_injective (by omega) hk
+      rw [this]
+
+private theorem pow2Fast?_eq (c : Nat) : pow2Fast? c = pow2? c := by
+  cases hf : pow2Fast? c with
+  | some j =>
+    obtain ⟨_, hlt, hpow⟩ := pow2FastGo_some 256 c 0 j hf
+    simp only [Nat.zero_add, Nat.sub_zero] at hlt hpow
+    exact ((pow2_eq_some_iff c j).mpr ⟨hlt, hpow.symm⟩).symm
+  | none =>
+    cases hp : pow2? c with
+    | none => rfl
+    | some j =>
+      obtain ⟨hlt, hpow⟩ := pow2?_spec hp
+      exact absurd hpow.symm (pow2FastGo_none 256 c 0 j hf (Nat.zero_le _) (by simpa using hlt))
+
+private theorem lookup_isSome_eq_any : ∀ (l : List (Nat × Ty)) (x : Nat),
+    (l.lookup x).isSome = l.any (·.1 == x)
+  | [], _ => rfl
+  | (a, b) :: ps, x => by
+    simp only [List.lookup, List.any_cons]
+    by_cases h : x = a
+    · subst h; simp
+    · simp [beq_false_of_ne h, beq_false_of_ne (Ne.symm h), lookup_isSome_eq_any ps x]
+
+private theorem tyMap_isSome_eq (f : HFunc) (x : Nat) :
+    (f.tyMap.find? x).isSome = (Cfg.declsOf f).any (·.1 == x) := by
+  rw [HFunc.tyMap, Steps.NatMap.find?_ofList]
+  exact lookup_isSome_eq_any (Cfg.declsOf f) x
+
+private theorem lookup_eq_mem_of_nodup :
+    ∀ {l : List (Nat × Ty)}, (l.map (·.1)).Nodup → ∀ (x : Nat) (t : Ty),
+      (l.lookup x == some t) = decide ((x, t) ∈ l)
+  | [], _, _, _ => rfl
+  | (a, b) :: ps, hnd, x, t => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    by_cases h : x = a
+    · subst h
+      have hnot : (x, t) ∉ ps := fun hm => hnd.1 (List.mem_map.mpr ⟨(x, t), hm, rfl⟩)
+      simp only [List.lookup, beq_self_eq_true, ↓reduceIte, List.mem_cons, Prod.mk.injEq, true_and,
+        hnot, or_false]
+      by_cases ht : b = t
+      · subst ht; simp
+      · simp [beq_false_of_ne ht, Ne.symm ht]
+    · have hne : (x == a) = false := beq_false_of_ne h
+      simp only [List.lookup, hne, Bool.false_eq_true, ↓reduceIte, List.mem_cons, Prod.mk.injEq, h,
+        false_and, false_or]
+      exact lookup_eq_mem_of_nodup hnd.2 x t
+
+private theorem tyMap_eq_mem_iff {f : HFunc} (hn : DeclsNodup f) (x : Nat) (t : Ty) :
+    (f.tyMap.find? x == some t) = decide ((x, t) ∈ Cfg.declsOf f) := by
+  rw [HFunc.tyMap, Steps.NatMap.find?_ofList]
+  exact lookup_eq_mem_of_nodup hn x t
+
+private theorem rwFuncFast_eq {f : HFunc} (hn : DeclsNodup f) : rwFuncFast f = rwFunc f := by
+  have hsh : ∀ o, shiftOfFast? o = shiftOf? o := fun o => by
+    cases o <;> simp [shiftOfFast?, shiftOf?, pow2Fast?_eq]
+  have hmul : ∀ a b, mulRwFast a b = mulRw a b := fun a b => by simp [mulRwFast, mulRw, hsh]
+  have hudiv : ∀ a b, udivRwFast a b = udivRw a b := fun a b => by simp [udivRwFast, udivRw, hsh]
+  have humod : ∀ a b, umodRwFast a b = umodRw a b := fun a b => by simp [umodRwFast, umodRw, hsh]
+  have hsar : ∀ b t p, sarRwM f.tyMap b t p = sarRw (Cfg.declsOf f) b t p := fun b t p => by
+    unfold sarRwM sarRw
+    cases binOf? p with
+    | none => rfl
+    | some q =>
+      rcases q with ⟨t', _, op, a, xo⟩
+      cases op <;> cases a <;> cases xo <;> simp only [tyMap_isSome_eq f]
+  have hbyte0 : ∀ b x, byte0RwM f.tyMap b x = byte0Rw (Cfg.declsOf f) b x := fun b x => by
+    simp only [byte0RwM, byte0Rw, tyMap_isSome_eq f]
+  have heqz : ∀ s, eqzRwM f.tyMap s = eqzRw (Cfg.declsOf f) s := fun s => by
+    unfold eqzRwM eqzRw
+    cases cmpOf? s with
+    | none => rfl
+    | some q =>
+      rcases q with ⟨_, _, op, a, b⟩
+      cases op <;> cases a <;> cases b <;> simp [tyMap_eq_mem_iff hn]
+  have hbin : ∀ prev s, rewriteBinM f.tyMap prev s = rewriteBin (Cfg.declsOf f) prev s := fun prev s => by
+    unfold rewriteBinM rewriteBin
+    cases binOf? s with
+    | none => rfl
+    | some q =>
+      rcases q with ⟨_, _, op, a, b⟩
+      cases op <;> cases a <;> cases b <;> simp [hmul, hudiv, humod, hsar, hbyte0]
+  have hinst : ∀ prev s, rewriteInstM f.tyMap prev s = rewriteInst (Cfg.declsOf f) prev s := fun prev s => by
+    simp [rewriteInstM, rewriteInst, hbin, heqz]
+  have hgo : ∀ prev ss, rwGoM f.tyMap prev ss = rwGo (Cfg.declsOf f) prev ss := by
+    intro prev ss
+    induction ss generalizing prev with
+    | nil => rfl
+    | cons s rest ih => simp [rwGoM, rwGo, hinst, ih]
+  unfold rwFuncFast rwFunc
+  dsimp only
+  congr 1
+  apply List.map_congr_left
+  intro b _
+  simp only [rwBlockM, rwBlock, hgo]
+
 theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f₁ f₂ : HFunc}
     (h : checkFunc structs globals f₁ f₂ = true) (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
-  simp only [checkFunc, Bool.and_eq_true, Bool.or_eq_true] at h
-  rcases h.2 with h₂ | h₂
-  · exact FuncSim.trans_eqWith (AdceH.checkFunc_sound h₂ c I hc hg) (rwSim (of_decide_eq_true h.1) c I)
-  · exact FuncSim.trans_eqWith (CastAlias.checkFunc_sound h₂ c I hc hg) (rwSim (of_decide_eq_true h.1) c I)
+  unfold checkFunc at h
+  cases hnd : declsNodupFast f₁ with
+  | false => simp [hnd] at h
+  | true =>
+    have hn : DeclsNodup f₁ := declsNodup_of_fast hnd
+    simp only [hnd, Bool.not_true, Bool.false_eq_true, ↓reduceIte, rwFuncFast_eq hn, Bool.or_eq_true] at h
+    rcases h with h₂ | h₂
+    · exact FuncSim.trans_eqWith (AdceH.checkFunc_sound h₂ c I hc hg) (rwSim hn c I)
+    · exact FuncSim.trans_eqWith (CastAlias.checkFunc_sound h₂ c I hc hg) (rwSim hn c I)
+
+/-- Soundness of witness-passing `ScalarCanon.checkFuncWithDom`. -/
+theorem checkFuncWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {TD : Steps.DomTree} {f₁ f₂ : HFunc} (h : checkFuncWithDom structs globals TD f₁ f₂ = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
+  unfold checkFuncWithDom at h
+  cases hnd : declsNodupFast f₁ with
+  | false => simp [hnd] at h
+  | true =>
+    have hn : DeclsNodup f₁ := declsNodup_of_fast hnd
+    simp only [hnd, Bool.not_true, Bool.false_eq_true, ↓reduceIte, rwFuncFast_eq hn, Bool.or_eq_true] at h
+    rcases h with h₂ | h₂
+    · exact FuncSim.trans_eqWith (AdceH.checkFuncWithDom_sound h₂ c I hc hg) (rwSim hn c I)
+    · exact FuncSim.trans_eqWith (CastAlias.checkFunc_sound h₂ c I hc hg) (rwSim hn c I)
 
 /-! ## As a step -/
 

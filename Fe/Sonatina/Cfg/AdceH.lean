@@ -169,12 +169,7 @@ theorem checkFuncSNoPre_spec {structs : List (String × List Ty)} {globals : Lis
     simp only [Bool.or_eq_true, bne_iff_ne, Bool.not_eq_true', decide_eq_false_iff_not, not_or,
       Decidable.not_not] at hguard
     obtain ⟨⟨⟨-, hlen⟩, hparams⟩, -⟩ := hguard
-    split at h
-    · rename_i heq
-      have hf : f' = f := of_decide_eq_true heq
-      subst hf
-      refine ⟨hpre, rfl, List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl, merge_refl _, merge_refl _⟩⟩
-    · cases hcb : collectBlocks (f'.blocks.zip f.blocks) [] [] with
+    cases hcb : collectBlocks (f'.blocks.zip f.blocks) [] [] with
       | none => simp [hcb] at h
       | some r =>
         obtain ⟨rmPhis, rmStmts⟩ := r
@@ -233,13 +228,11 @@ theorem checkFuncSWithDom_spec {structs : List (String × List Ty)} {globals : L
     split
     · rfl
     · split
-      · simp
+      · rfl
       · split
-        · rfl
-        · split
-          · simp
-          · dsimp only
-            split <;> rfl
+        · simp
+        · dsimp only
+          split <;> rfl
   rw [hEq, Bool.and_eq_true] at h
   exact checkFuncSNoPre_spec h.2 h.1
 

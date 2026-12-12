@@ -758,7 +758,6 @@ def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (sy
     (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length ||
       !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
-  else if decide (f' = f) then hPre f
   else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
     | none => false
     | some (rmPhis, rmStmts) =>
@@ -784,7 +783,6 @@ def checkFuncSNoPre (structs : List (String × List Ty)) (globals : List HGlobal
     (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length ||
       !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
-  else if decide (f' = f) then true
   else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
     | none => false
     | some (rmPhis, rmStmts) =>
@@ -810,7 +808,6 @@ def checkFuncSWithDom (structs : List (String × List Ty)) (globals : List HGlob
     (T : Steps.DomTree) (f f' : HFunc) : Bool :=
   if f'.name != f.name || f'.blocks.length != f.blocks.length ||
       !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
-  else if decide (f' = f) then hPreWith f.skel T
   else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
     | none => false
     | some (rmPhis, rmStmts) =>

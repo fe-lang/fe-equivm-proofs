@@ -359,4 +359,21 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (
           hintOkWithM (wzStepM tys) ⟨wzStep tys, wentry⟩ f₂ S₂.dom.reach preds RZ &&
             flagsFast f₂ f₂.blockMap S₂.defs S₂.dom tys f₂.defMap R RW RZ flags
 
+/-- Same as `checkWitness`, verifying an explicit dominator tree `TD` for `mid` instead of computing `mid.dom`. -/
+def checkWitnessWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (TD : Steps.DomTree)
+    (f f' mid : HFunc) (vals flags : List (Nat × Operand)) (R RW RZ : Hint) : Bool :=
+  let f₂ := ImmFold.mapFuncM vals mid
+  AddFresh.addOkWithB AddFresh.arithInst f mid &&
+    (if vals.isEmpty then true else twinsBM mid.blockMap mid.defMap vals) &&
+    let S₁ := DomScope.ofWithDom mid TD
+    hPreWith S₁.skel S₁.dom &&
+      AdceH.checkFuncNoPre structs globals (ImmFold.mapFuncM flags f₂) f' &&
+      let S₂ := DomScope.ofWithDom f₂ S₁.dom
+      let tys := f₂.tyMap
+      let preds := predMap f₂
+      hintOkWithM (zextStepM tys) ⟨zextStep tys, fun _ => []⟩ f₂ S₂.dom.reach preds R &&
+        hintOkWithM wstepM .word f₂ S₂.dom.reach preds RW &&
+          hintOkWithM (wzStepM tys) ⟨wzStep tys, wentry⟩ f₂ S₂.dom.reach preds RZ &&
+            flagsFast f₂ f₂.blockMap S₂.defs S₂.dom tys f₂.defMap R RW RZ flags
+
 end Fe.Sonatina.Stage3.Place.Cae

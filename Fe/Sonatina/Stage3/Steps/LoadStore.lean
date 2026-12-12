@@ -414,6 +414,219 @@ theorem secCheckUpdate_sound {Q : ExecutionEnv → Prop} {S' : HSection} {pre : 
     (stage2_name _) (stage3_name _) (fun _ _ hc I => hopV hc S'.ctx I rfl rfl) (fun _ _ hc I => hopInj hc S'.ctx I rfl)
     (fun _ _ hc => (checkFunc_spec hc).2.2.2.2.2.2.2) h
 
+private theorem secRefines_singleton_adceNorm {S' : HSection} {f₃ f' : HFunc}
+    (hfn : S'.module.func? f₃.name = some f')
+    (hsim : ∀ I, FuncSim (HLang (S'.update [f₃]).ctx I) (Rel.injLeSub (S'.update [f₃]).ctx I) f' f₃) :
+    H.SecRefines (S'.update [f₃]) S' := by
+  refine secRefinesH_of_funcSim (R := fun I => Rel.injLeSub (S'.update [f₃]).ctx I)
+    (fun _ _ => Inj.empty) (fun _ w => StRelH.init_le w)
+    (fun I _ _ hh => Rel.injLeSub_halt (S'.update [f₃]).ctx I hh) rfl rfl rfl rfl fun g g' hg => ?_
+  have hname : g'.name = g := by simpa using List.find?_some hg
+  have hup : (S'.update [f₃]).module.func? g = some (([f₃].find? (·.name == g)).getD g') := by
+    simp only [HSection.update, HModule.update_func?, hg, Option.map_some, hname]
+  by_cases heq : f₃.name = g
+  · subst heq
+    have hgg : g' = f' := Option.some.inj (hg.symm.trans hfn)
+    subst hgg
+    simp only [List.find?_cons, beq_self_eq_true, Option.getD_some] at hup
+    exact ⟨f₃, hup, fun I => hsim I _⟩
+  · have hbf : (f₃.name == g) = false := beq_false_of_ne heq
+    simp only [List.find?_cons, hbf, List.find?_nil, Option.getD_none] at hup
+    exact ⟨g', hup, fun I => FuncSim.refl (fundInjLeSub (S'.update [f₃]).ctx I) g' _⟩
+
+private theorem adceNorm_of_check {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f₃ f' : HFunc} {doms3 : List Steps.DomTree}
+    (h : (if doms3.isEmpty then Cfg.AdceNorm.checkFunc structs globals f₃ f'
+      else Cfg.AdceNorm.checkFuncWithDom structs globals doms3 f₃ f') = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.injLeSub c I) f' f₃ := by
+  cases doms3 with
+  | nil => exact Cfg.AdceNorm.checkFunc_sound h c I hc hg
+  | cons d ds => exact Cfg.AdceNorm.checkFuncWithDom_sound h c I hc hg
+
+private theorem secVO_singleton {Q : ExecutionEnv → Prop} {S' : HSection} {f g : HFunc}
+    (hname : g.name = f.name) (hsim : ∀ I, FuncSimVO S'.ctx I g f) :
+    H.SecRefinesQ Q (S'.update [f]) (S'.update [g]) := by
+  have h1 := secVO (Q := Q) (S' := S') (pre := [f]) (p := id)
+    (p' := fun x => if x.name = f.name then g else x)
+    (fun _ => rfl) (fun x => by split <;> simp_all)
+    (fun x hx I => by
+      simp only [List.mem_singleton] at hx; subst hx
+      simp only [↓reduceIte, id_eq]; exact hsim I)
+  simpa using h1
+
+private theorem secInj_singleton {S' : HSection} {f g : HFunc}
+    (hname : g.name = f.name) (hsim : ∀ I, FuncSim (HLang S'.ctx I) (Rel.injW S'.ctx I) g f) :
+    H.SecRefines (S'.update [f]) (S'.update [g]) := by
+  have h1 := secInj (S' := S') (pre := [f]) (p := id)
+    (p' := fun x => if x.name = f.name then g else x)
+    (fun _ => rfl) (fun x => by split <;> simp_all)
+    (fun x hx I => by
+      simp only [List.mem_singleton] at hx; subst hx
+      simp only [↓reduceIte, id_eq]; exact hsim I)
+  simpa using h1
+
+/-- Soundness of witness-verified `LoadStore.checkWitness` for a single function update `[f]` in section `S'`. -/
+theorem checkWitness_sound {Q : ExecutionEnv → Prop} {S' : HSection} {f f' : HFunc}
+    {RM : MemFwd.Entry} {RS : StoFwd.Entry} {R : Entry} {doms3 : List Steps.DomTree}
+    (hfn : S'.module.func? f.name = some f')
+    (h : checkWitness S'.module.structs S'.module.globals f f' RM RS R doms3 = true) :
+    H.SecRefinesQ Q (S'.update [f]) S' := by
+  unfold checkWitness at h
+  dsimp only at h
+  generalize hLm : MemFwd.fwdList f f' RM = Lm at h
+  generalize hf₀ : (if Lm.isEmpty then f else mapFuncM Lm f) = f₀ at h
+  have hLs_eq : (if StoFwd.hasStoLoad f₀ then
+      StoFwd.resolve ((StoFwd.fwdListBK true f₀ f'
+        (if StoFwd.hasStoLoad f₀ then f₀.tyMap else .empty)
+        (if StoFwd.hasStoLoad f₀ then
+          StoFwd.classFixM (if StoFwd.hasStoLoad f₀ then f₀.tyMap else .empty) f₀
+            (f₀.blocks.foldl (fun n b => n + b.body.length) 1) .empty
+        else .empty) RS).map fun p => (p.1, p.2.1)) else []) = StoFwd.fwdList true f₀ f' RS := by
+    cases hst : StoFwd.hasStoLoad f₀ with
+    | false => simp [StoFwd.fwdList, StoFwd.fwdListB, hst, StoFwd.resolve, StoFwd.chainOk]
+    | true => simp [StoFwd.fwdList, StoFwd.fwdListB, hst]
+  generalize hLs : (if StoFwd.hasStoLoad f₀ then
+      StoFwd.resolve ((StoFwd.fwdListBK true f₀ f'
+        (if StoFwd.hasStoLoad f₀ then f₀.tyMap else .empty)
+        (if StoFwd.hasStoLoad f₀ then
+          StoFwd.classFixM (if StoFwd.hasStoLoad f₀ then f₀.tyMap else .empty) f₀
+            (f₀.blocks.foldl (fun n b => n + b.body.length) 1) .empty
+        else .empty) RS).map fun p => (p.1, p.2.1)) else []) = Ls at h hLs_eq
+  generalize hg : (if Ls.isEmpty then f₀ else mapFuncM Ls f₀) = g at h
+  generalize hL : StoFwd.resolve (fwdListFrom S'.module.structs g f' R) = L at h
+  generalize hf₁ : stage2With L (Ls ++ Lm) g = f₁ at h
+  generalize hf₂ : LsCover.dropCov S'.module.structs f₁ f' = f₂ at h
+  generalize hf₂s : StoDead.dropSto f₂ f' = f₂s at h
+  generalize hD : deadVals S'.module.structs f₂s f' = D at h
+  generalize hf₃ : dropStores D f₂s f' = f₃ at h
+  have hf₀_eq : f₀ = mapFunc Lm f := by
+    rw [← hf₀, mapFuncM_eq]
+    cases Lm <;> simp [mapFunc_nil]
+  have hg_eq : g = mapFunc Ls f₀ := by
+    rw [← hg, mapFuncM_eq]
+    cases Ls <;> simp [mapFunc_nil]
+  have hf₀_name : f₀.name = f.name := by rw [hf₀_eq]; rfl
+  have hg_name : g.name = f.name := by rw [hg_eq]; exact hf₀_name
+  have hf₂s_name : f₂s.name = f.name := by
+    rw [← hf₂s, StoDead.dropSto_name, ← hf₂, LsCover.dropCov_name, ← hf₁, stage2With, dropDefs_name, mapFuncM_eq]
+    exact hg_name
+  have hf₃_name : f₃.name = f.name := by rw [← hf₃, dropStores_name, hf₂s_name]
+  cases hna : (if doms3.isEmpty then Cfg.AdceNorm.checkFunc S'.module.structs S'.module.globals f₃ f'
+      else Cfg.AdceNorm.checkFuncWithDom S'.module.structs S'.module.globals doms3 f₃ f') with
+  | false => rw [hna] at h; simp at h
+  | true =>
+    rw [hna] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    have href_adce : H.SecRefines (S'.update [f₃]) S' :=
+      secRefines_singleton_adceNorm (hf₃_name.symm ▸ hfn)
+        (fun I => adceNorm_of_check hna (S'.update [f₃]).ctx I rfl rfl)
+    have buildRef :
+        (∀ I, FuncSimVO S'.ctx I f₂s f) →
+        (D = [] ∨ deadOk S'.module.structs D f₂s f₃ = true) →
+        H.SecRefinesQ Q (S'.update [f]) S' := fun hvo hDok => by
+      have href1 : H.SecRefinesQ Q (S'.update [f]) (S'.update [f₂s]) :=
+        secVO_singleton hf₂s_name hvo
+      have href2 : H.SecRefines (S'.update [f₂s]) (S'.update [f₃]) := by
+        refine secInj_singleton (hf₃_name.trans hf₂s_name.symm) fun I => ?_
+        rcases hDok with hDe | hD1
+        · have : f₃ = f₂s := by rw [← hf₃, hDe, dropStores_nil]
+          rw [this]; exact FuncSim.refl (fundInjW S'.ctx I) _
+        · exact LsDeadSim.deadOk_sound hD1
+      exact href1.trans (href2.trans href_adce).toIf.toQ
+    by_cases hall : (Lm.isEmpty && Ls.isEmpty && L.isEmpty) = true
+    · simp only [hall, ↓reduceIte, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff, decide_eq_true_eq] at h
+      obtain ⟨⟨h2b, h2c⟩, h3⟩ := h
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hall
+      obtain ⟨⟨hLmE, hLsE⟩, hLE⟩ := hall
+      have hf₁_eq : f₁ = f := by
+        rw [← hf₁, stage2With, hLE, hLsE, hLmE, List.nil_append, List.nil_append, dropDefs_nil, mapFuncM_eq, mapFunc_nil, hg_eq, hLsE, mapFunc_nil, hf₀_eq, hLmE, mapFunc_nil]
+      refine buildRef (fun I => ?_) h3
+      have s2b : FuncSimVO S'.ctx I f₂ f₁ := by
+        rcases h2b with heq | hC
+        · rw [heq]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
+        · exact (LsCover.covSim hC).toVO
+      have s2c : FuncSimVO S'.ctx I f₂s f₂ := by
+        rcases h2c with heq | hS
+        · rw [heq]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
+        · exact (FuncSim.ofEqSub (StoDead.deadSim hS S'.ctx I)).toVO
+      rw [← hf₁_eq]
+      exact FuncSimVO.trans s2c s2b
+    · simp only [hall, Bool.false_eq_true, ↓reduceIte, DomScope.of, Bool.and_eq_true, Bool.or_eq_true,
+        List.isEmpty_iff, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨⟨h0m, h0⟩, h1⟩, h2⟩, h2b⟩, h2c⟩, h3⟩ := h
+      have hdom0m : f₀.dom = f.dom := by rw [hf₀_eq]; exact ImmFold.dom_mapFunc _ f
+      have hdom0 : g.dom = f.dom := by rw [hg_eq]; exact (ImmFold.dom_mapFunc _ _).trans hdom0m
+      have hdom2 : (mapFunc L g).dom = f.dom := (ImmFold.dom_mapFunc _ _).trans hdom0
+      have hS₀ : (if Lm = [] then (⟨f.skel, Steps.defsOf f.skel, Steps.domTree f.skel⟩ : DomScope)
+          else DomScope.ofWithDom f₀ (Steps.domTree f.skel)) = DomScope.of f₀ := by
+        cases Lm with
+        | nil =>
+          simp only [↓reduceIte]
+          have : f₀ = f := by simp [hf₀_eq, mapFunc_nil]
+          rw [this]; rfl
+        | cons _ _ =>
+          simp only [List.cons_ne_nil, ↓reduceIte, DomScope.ofWithDom, DomScope.of]
+          exact congrArg (DomScope.mk _ _) hdom0m.symm
+      have hSg : (if Ls = [] then (if Lm = [] then (⟨f.skel, Steps.defsOf f.skel, Steps.domTree f.skel⟩ : DomScope)
+          else DomScope.ofWithDom f₀ (Steps.domTree f.skel))
+          else DomScope.ofWithDom g (Steps.domTree f.skel)) = DomScope.of g := by
+        rw [hS₀]
+        cases Ls with
+        | nil =>
+          simp only [↓reduceIte]
+          have : g = f₀ := by simp [hg_eq, mapFunc_nil]
+          rw [this]
+        | cons _ _ =>
+          simp only [List.cons_ne_nil, ↓reduceIte, DomScope.ofWithDom, DomScope.of]
+          exact congrArg (DomScope.mk _ _) hdom0.symm
+      refine buildRef (fun I => ?_) h3
+      have s0m : FuncSimVO S'.ctx I f₀ f := by
+        rcases h0m with hem | ⟨⟨hP, hRM⟩, hLmOk⟩
+        · have : f₀ = f := by simp [hf₀_eq, hem, mapFunc_nil]
+          rw [this]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
+        · rw [hf₀_eq, ← hLm]
+          exact (MemFwd.fwdSim hP hRM (MemFwd.fwdWf_of hP (hLm ▸ locatedBM_sound hP hLmOk))).toVO
+      have s0 : FuncSimVO S'.ctx I g f₀ := by
+        by_cases hem : Ls = []
+        · have : g = f₀ := by simp [hg_eq, hem, mapFunc_nil]
+          rw [this]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
+        · rcases h0 with hem' | ⟨⟨hP0, hRS⟩, hLsOk⟩
+          · exact absurd hem' hem
+          · rw [hS₀] at hP0 hRS hLsOk
+            have hst : StoFwd.hasStoLoad f₀ = true := by
+              cases hst' : StoFwd.hasStoLoad f₀ with
+              | true => rfl
+              | false => simp [hst'] at hLs; exact absurd hLs hem
+            simp only [hst, ↓reduceIte] at hRS
+            have hRS' : StoFwd.hintOk true f₀ RS = true := hRS
+            rw [hg_eq, hLs_eq]
+            exact StoFwd.fwdSim hP0 hRS' (StoFwd.fwdWf_of hP0 (hLs_eq ▸ locatedBM_sound hP0 hLsOk))
+      have s1 : FuncSimVO S'.ctx I (mapFunc L g) g := by
+        rcases h1 with hem | ⟨⟨hPg, hROk⟩, hLOk⟩
+        · rw [hem, mapFunc_nil]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
+        · rw [hSg] at hPg hROk hLOk
+          dsimp only [DomScope.of] at hPg hROk hLOk
+          have hR' : hintOk S'.ctx.structs g R = true := hROk
+          have hLwf : FwdWf S'.ctx g [] R L := by
+            refine fwdWf_chain (c := S'.ctx) (X := []) (R := R) (rm := fun y => !f'.ids.contains y)
+              hPg (locatedBM_sound hPg hLOk) fun v o hl => ?_
+            rw [← hL] at hl ⊢
+            exact StoFwd.resolve_spec hl
+          exact (fwdSim hPg hR' hLwf).toVO
+      have s2 : FuncSimVO S'.ctx I f₁ (mapFunc L g) := by
+        rw [mapFuncM_eq, Cfg.AdceH.checkFuncWithDom_eq hdom2.symm] at h2
+        exact (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound h2 S'.ctx I rfl rfl)).toVO
+      have s2b : FuncSimVO S'.ctx I f₂ f₁ := by
+        rcases h2b with heq | hC
+        · rw [heq]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
+        · exact (LsCover.covSim hC).toVO
+      have s2c : FuncSimVO S'.ctx I f₂s f₂ := by
+        rcases h2c with heq | hS
+        · rw [heq]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
+        · exact (FuncSim.ofEqSub (StoDead.deadSim hS S'.ctx I)).toVO
+      exact FuncSimVO.trans s2c (FuncSimVO.trans s2b (FuncSimVO.trans s2 (FuncSimVO.trans s1 (FuncSimVO.trans s0 s0m))))
+
 /-- The object `h'`, with the functions `init` and `runtime` put back in its sections, is refined by `h'` under the conditions of
     the frame, when `checkUpdate` accepts them.  Of the conditions it uses only the code owner's account (a store's value
     forwarded to a load), no fact about the calldata or the code. -/

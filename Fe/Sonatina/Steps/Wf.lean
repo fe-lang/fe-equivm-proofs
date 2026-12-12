@@ -33,7 +33,9 @@ namespace Fe.Sonatina.Steps
 
 def distinctAux : NatMap Unit → List Nat → Bool
   | _, [] => true
-  | seen, x :: xs => (seen.find? x).isNone && distinctAux (seen.insert x ()) xs
+  | seen, x :: xs => match seen.insertNew x () with
+    | some seen' => distinctAux seen' xs
+    | none => false
 
 /-- The list has no element twice. -/
 def distinct (l : List Nat) : Bool := distinctAux .empty l
@@ -42,17 +44,22 @@ theorem distinctAux_sound : ∀ (seen : NatMap Unit) (l : List Nat), distinctAux
     l.Nodup ∧ ∀ x ∈ l, seen.find? x = none
   | _, [], _ => ⟨List.nodup_nil, fun _ h => nomatch h⟩
   | seen, x :: xs, h => by
-    simp only [distinctAux, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
-    obtain ⟨hx, hxs⟩ := distinctAux_sound _ xs h.2
-    refine ⟨List.nodup_cons.mpr ⟨fun hm => ?_, hx⟩, fun y hy => ?_⟩
-    · have := hxs x hm; simp at this
-    · rcases List.mem_cons.mp hy with rfl | hy
-      · exact h.1
-      · have := hxs y hy
-        rw [NatMap.find?_insert] at this
-        split at this
-        · cases this
-        · exact this
+    simp only [distinctAux, NatMap.insertNew_spec] at h
+    cases hnone : (seen.find? x).isNone with
+    | true =>
+      simp only [hnone, ↓reduceIte] at h
+      have hnone' : seen.find? x = none := Option.isNone_iff_eq_none.mp hnone
+      obtain ⟨hx, hxs⟩ := distinctAux_sound _ xs h
+      refine ⟨List.nodup_cons.mpr ⟨fun hm => ?_, hx⟩, fun y hy => ?_⟩
+      · have := hxs x hm; simp at this
+      · rcases List.mem_cons.mp hy with rfl | hy
+        · exact hnone'
+        · have := hxs y hy
+          rw [NatMap.find?_insert] at this
+          split at this
+          · cases this
+          · exact this
+    | false => simp only [hnone, Bool.false_eq_true, ↓reduceIte] at h
 
 theorem distinct_nodup {l : List Nat} (h : distinct l = true) : l.Nodup :=
   (distinctAux_sound _ _ h).1
@@ -262,8 +269,8 @@ def VFunc.inst? (V : VFunc) (i : Nat) : Option (Nat × Line) :=
 def useOk (D : NatMap Def) (T : DomTree) (b k : Nat) : Operand → Bool
   | .var v => match D.find? v with
     | some .param => true
-    | some (.phi d) => d == b || (d != b && T.anc d b)
-    | some (.stmt d j) => (d == b && decide (j < k)) || (d != b && T.anc d b)
+    | some (.phi d) => if d == b then true else T.anc d b
+    | some (.stmt d j) => if d == b then Nat.blt j k else T.anc d b
     | none => false
   | _ => true
 
@@ -271,8 +278,8 @@ def useOk (D : NatMap Def) (T : DomTree) (b k : Nat) : Operand → Bool
 def useOkE (D : NatMap Def) (T : DomTree) (b k : Nat) : Operand → Bool
   | .var v => match D.find? v with
     | some .param => true
-    | some (.phi d) => d == b || (d != b && T.ancE d b)
-    | some (.stmt d j) => (d == b && decide (j < k)) || (d != b && T.ancE d b)
+    | some (.phi d) => if d == b then true else T.ancE d b
+    | some (.stmt d j) => if d == b then Nat.blt j k else T.ancE d b
     | none => false
   | _ => true
 
@@ -295,14 +302,159 @@ def phiUseOkE (D : NatMap Def) (T : DomTree) (p : Nat) : Operand → Bool
     | none => false
   | _ => true
 
+/-- Build a `NatMap Def` from `l` while checking that all keys are distinct in a single traversal. -/
+def defsOfDistinctAux : List (Nat × Def) → NatMap Def → Option (NatMap Def)
+  | [], m => some m
+  | (k, d) :: xs, m => match m.insertNew k d with
+    | some m' => defsOfDistinctAux xs m'
+    | none => none
+
+/-- Single-pass `defsOf` and duplicate-id check for `f` (`defsOfDistinct_eq`). -/
+def defsOfDistinct (f : Func) : Option (NatMap Def) :=
+  defsOfDistinctAux (defList f) .empty
+
+/-- Check all statement operand uses in a block without allocating `b.body.zipIdx`. -/
+def bodyUsesOkE (D : NatMap Def) (T : DomTree) (bid : Nat) : Nat → List Stmt → Bool
+  | _, [] => true
+  | k, s :: rest => s.inst.args.all (useOkE D T bid k) && bodyUsesOkE D T bid (k + 1) rest
+
 /-- Strict SSA on the blocks `T` claims reachable (uses O(1) `ancE` when `T.euler` is present). -/
 def ssa (f : Func) (T : DomTree) : Bool :=
-  let D := defsOf f
-  distinct ((defList f).map (·.1)) && T.eulerCheck && f.blocks.all fun b => (T.reach.find? b.id).isNone ||
-    (b.phis.all fun phi => phi.incoming.all fun op =>
-      (T.reach.find? op.2).isNone || phiUseOkE D T op.2 op.1) &&
-    (b.body.zipIdx.all fun sk => sk.1.inst.args.all (useOkE D T b.id sk.2)) &&
-    b.term.args.all (useOkE D T b.id b.body.length)
+  match defsOfDistinct f with
+  | none => false
+  | some D =>
+    T.eulerCheck && f.blocks.all fun b => (T.reach.find? b.id).isNone ||
+      (b.phis.all fun phi => phi.incoming.all fun op =>
+        (T.reach.find? op.2).isNone || phiUseOkE D T op.2 op.1) &&
+      bodyUsesOkE D T b.id 0 b.body &&
+      b.term.args.all (useOkE D T b.id b.body.length)
+
+private theorem distinctAux_of_nodup : ∀ (seen : NatMap Unit) (l : List Nat),
+    l.Nodup → (∀ x ∈ l, seen.find? x = none) → distinctAux seen l = true
+  | _, [], _, _ => rfl
+  | seen, x :: xs, hnd, hnone => by
+    rw [List.nodup_cons] at hnd
+    simp only [distinctAux, NatMap.insertNew_spec, hnone x (List.mem_cons_self ..), Option.isNone_none, ↓reduceIte]
+    refine distinctAux_of_nodup _ xs hnd.2 fun y hy => ?_
+    rw [NatMap.find?_insert]
+    have hne : y ≠ x := fun h => hnd.1 (h ▸ hy)
+    simp only [hne, ↓reduceIte]
+    exact hnone y (List.mem_cons_of_mem x hy)
+
+private theorem lookup_none_of_not_mem_fst : ∀ {l : List (Nat × Def)} {k : Nat},
+    k ∉ l.map (·.1) → l.lookup k = none
+  | [], _, _ => rfl
+  | (a, b) :: xs, k, h => by
+    simp only [List.map_cons, List.mem_cons, not_or] at h
+    simp only [List.lookup_cons, beq_false_of_ne h.1]
+    exact lookup_none_of_not_mem_fst h.2
+
+private theorem defsOfDistinctAux_some :
+    ∀ {l : List (Nat × Def)} {m D : NatMap Def},
+      defsOfDistinctAux l m = some D →
+      (l.map (·.1)).Nodup ∧
+      (∀ p ∈ l, m.find? p.1 = none) ∧
+      (∀ x, D.find? x = match l.lookup x with | some d => some d | none => m.find? x)
+  | [], m, D, h => by
+    simp only [defsOfDistinctAux, Option.some.injEq] at h
+    subst h
+    exact ⟨List.nodup_nil, (fun _ hm => nomatch hm), fun _ => rfl⟩
+  | (k, d) :: xs, m, D, h => by
+    simp only [defsOfDistinctAux, NatMap.insertNew_spec] at h
+    cases hnone : (m.find? k).isNone with
+    | true =>
+      simp only [hnone, ↓reduceIte] at h
+      have hnone' : m.find? k = none := Option.isNone_iff_eq_none.mp hnone
+      obtain ⟨hnd, hxs_none, hfind⟩ := defsOfDistinctAux_some h
+      have hnotmem : k ∉ xs.map (·.1) := by
+        intro hm
+        obtain ⟨p, hpm, hpk⟩ := List.mem_map.mp hm
+        have := hxs_none p hpm
+        rw [NatMap.find?_insert, hpk, ite_eq_left rfl] at this
+        cases this
+      refine ⟨List.nodup_cons.mpr ⟨hnotmem, hnd⟩, ⟨fun p hp => ?_, fun x => ?_⟩⟩
+      · rcases List.mem_cons.mp hp with rfl | hp
+        · exact hnone'
+        · have := hxs_none p hp
+          rw [NatMap.find?_insert] at this
+          split at this
+          · cases this
+          · exact this
+      · rw [hfind x]
+        simp only [List.lookup_cons]
+        exact if hx : x = k then by
+          subst hx
+          rw [lookup_none_of_not_mem_fst hnotmem]
+          simp only [show (x == x) = true from Nat.beq_refl x, NatMap.find?_insert, ↓reduceIte]
+        else by
+          have hbx : (x == k) = false := beq_false_of_ne hx
+          simp only [hbx, NatMap.find?_insert, hx, ↓reduceIte]
+    | false => simp only [hnone, Bool.false_eq_true, ↓reduceIte] at h; cases h
+
+private theorem defsOfDistinctAux_of_nodup :
+    ∀ {l : List (Nat × Def)} {m : NatMap Def},
+      (l.map (·.1)).Nodup → (∀ p ∈ l, m.find? p.1 = none) →
+      ∃ D, defsOfDistinctAux l m = some D
+  | [], m, _, _ => ⟨m, rfl⟩
+  | (k, d) :: xs, m, hnd, hnone => by
+    rw [List.map_cons, List.nodup_cons] at hnd
+    simp only [defsOfDistinctAux, NatMap.insertNew_spec, hnone (k, d) (List.mem_cons_self ..), Option.isNone_none, ↓reduceIte]
+    refine defsOfDistinctAux_of_nodup hnd.2 fun p hp => ?_
+    rw [NatMap.find?_insert]
+    have hne : p.1 ≠ k := fun h => by
+      have hpm : p.1 ∈ xs.map (·.1) := List.mem_map_of_mem hp
+      exact hnd.1 (h ▸ hpm)
+    simp only [hne, ↓reduceIte]
+    exact hnone p (List.mem_cons_of_mem _ hp)
+
+private theorem bodyUsesOkE_eq_zipIdx (D : NatMap Def) (T : DomTree) (bid : Nat) :
+    ∀ (k : Nat) (l : List Stmt),
+      bodyUsesOkE D T bid k l = (l.zipIdx k).all fun sk => sk.1.inst.args.all (useOkE D T bid sk.2)
+  | _, [] => rfl
+  | k, s :: rest => by
+    simp only [bodyUsesOkE, List.zipIdx_cons, List.all_cons, bodyUsesOkE_eq_zipIdx D T bid (k + 1) rest]
+
+private theorem useOkE_congr {D₁ D₂ : NatMap Def} (hD : ∀ x, D₁.find? x = D₂.find? x)
+    (T : DomTree) (b k : Nat) (o : Operand) : useOkE D₁ T b k o = useOkE D₂ T b k o := by
+  cases o with
+  | imm _ _ => rfl
+  | var v => simp only [useOkE, hD v]
+
+private theorem phiUseOkE_congr {D₁ D₂ : NatMap Def} (hD : ∀ x, D₁.find? x = D₂.find? x)
+    (T : DomTree) (p : Nat) (o : Operand) : phiUseOkE D₁ T p o = phiUseOkE D₂ T p o := by
+  cases o with
+  | imm _ _ => rfl
+  | var v => simp only [phiUseOkE, hD v]
+
+/-- `ssa` agrees identically with the two-pass `distinct`/`defsOf` formulation. -/
+theorem ssa_eq_old (f : Func) (T : DomTree) :
+    ssa f T =
+      (let D := defsOf f
+       distinct ((defList f).map (·.1)) && T.eulerCheck && f.blocks.all fun b => (T.reach.find? b.id).isNone ||
+         (b.phis.all fun phi => phi.incoming.all fun op =>
+           (T.reach.find? op.2).isNone || phiUseOkE D T op.2 op.1) &&
+         (b.body.zipIdx.all fun sk => sk.1.inst.args.all (useOkE D T b.id sk.2)) &&
+         b.term.args.all (useOkE D T b.id b.body.length)) := by
+  unfold ssa defsOfDistinct
+  cases hdd : defsOfDistinctAux (defList f) .empty with
+  | none =>
+    cases hdist : distinct ((defList f).map (·.1)) with
+    | false => rfl
+    | true =>
+      obtain ⟨D, hD⟩ := defsOfDistinctAux_of_nodup (m := .empty) (distinct_nodup hdist) (fun _ _ => rfl)
+      rw [hD] at hdd; cases hdd
+  | some D =>
+    obtain ⟨hnd, _, hfind⟩ := defsOfDistinctAux_some hdd
+    have hdist : distinct ((defList f).map (·.1)) = true :=
+      distinctAux_of_nodup .empty _ hnd (fun _ _ => rfl)
+    have hDeq : ∀ x, D.find? x = (defsOf f).find? x := fun x => by
+      rw [hfind x, defsOf, NatMap.find?_ofList]
+      cases (defList f).lookup x <;> rfl
+    have huse : ∀ b k, useOkE D T b k = useOkE (defsOf f) T b k :=
+      fun b k => funext fun o => useOkE_congr hDeq T b k o
+    have hphi : ∀ p, phiUseOkE D T p = phiUseOkE (defsOf f) T p :=
+      fun p => funext fun o => phiUseOkE_congr hDeq T p o
+    simp only [hdist, Bool.true_and, bodyUsesOkE_eq_zipIdx, huse, hphi]
 
 /-! ## What the checks give -/
 
@@ -381,19 +533,21 @@ theorem useOk_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTree}
     ⟨bb, hbb, j, s, hs, rfl, hv⟩
   · exact Or.inl hp
   · have hblk := block?_of_mem hn hbb
-    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at h
-    rcases h with h | ⟨hne, ha⟩
-    · subst h
+    exact if hdb : bb.id = b then by
+      subst hdb
       exact Or.inr (Or.inl ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩)
-    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.anc_sound ha,
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+      exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.anc_sound h,
         ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩⟩)
   · have hblk := block?_of_mem hn hbb
-    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq,
-      decide_eq_true_eq] at h
-    rcases h with ⟨h, hj⟩ | ⟨hne, ha⟩
-    · subst h
-      exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, hj, s, hs, hv⟩⟩)
-    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.anc_sound ha,
+    exact if hdb : bb.id = b then by
+      subst hdb
+      simp only [show (bb.id == bb.id) = true from Nat.beq_refl bb.id, ↓reduceIte, Nat.blt_eq] at h
+      exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, h, s, hs, hv⟩⟩)
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+      exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.anc_sound h,
         ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv⟩⟩⟩)
 
 /-- A use `useOkE` accepts in a tree whose Euler trace checks is dominated by its definition. -/
@@ -405,19 +559,21 @@ theorem useOkE_sound_of_check {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T 
     ⟨bb, hbb, j, s, hs, rfl, hv'⟩
   · exact Or.inl hp
   · have hblk := block?_of_mem hn hbb
-    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at h
-    rcases h with h | ⟨hne, ha⟩
-    · subst h
+    exact if hdb : bb.id = b then by
+      subst hdb
       exact Or.inr (Or.inl ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩)
-    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.ancE_sound_of_check he ha,
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+      exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.ancE_sound_of_check he h,
         ⟨bb, hblk, Or.inl (List.mem_map_of_mem hphi)⟩⟩)
   · have hblk := block?_of_mem hn hbb
-    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq,
-      decide_eq_true_eq] at h
-    rcases h with ⟨h, hj⟩ | ⟨hne, ha⟩
-    · subst h
-      exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, hj, s, hs, hv'⟩⟩)
-    · exact Or.inr (Or.inr ⟨bb.id, hne, DomTree.ancE_sound_of_check he ha,
+    exact if hdb : bb.id = b then by
+      subst hdb
+      simp only [show (bb.id == bb.id) = true from Nat.beq_refl bb.id, ↓reduceIte, Nat.blt_eq] at h
+      exact Or.inr (Or.inl ⟨bb, hblk, Or.inr ⟨j, h, s, hs, hv'⟩⟩)
+    else by
+      simp only [beq_false_of_ne hdb, Bool.false_eq_true, ↓reduceIte] at h
+      exact Or.inr (Or.inr ⟨bb.id, hdb, DomTree.ancE_sound_of_check he h,
         ⟨bb, hblk, Or.inr ⟨s, List.mem_of_getElem? hs, hv'⟩⟩⟩)
 
 /-- A use `useOkE` accepts in a valid dominator tree is dominated by its definition. -/
@@ -455,7 +611,7 @@ theorem phiUseOk_sound {f : Func} (hn : (f.blocks.map (·.id)).Nodup) {T : DomTr
 
 /-- `ssa` checks `T.eulerCheck`. -/
 theorem ssa_euler {f : Func} {T : DomTree} (hs : ssa f T = true) : T.eulerCheck = true := by
-  unfold ssa at hs
+  rw [ssa_eq_old] at hs
   simp only [Bool.and_eq_true] at hs
   exact hs.1.2
 
@@ -466,7 +622,7 @@ theorem ssa_block {f : Func} {T : DomTree} (hs : ssa f T = true) {b : Block} (hb
       phiUseOkE (defsOf f) T op.2 op.1 = true) ∧
     (∀ k s, b.body[k]? = some s → ∀ o ∈ s.inst.args, useOkE (defsOf f) T b.id k o = true) ∧
     ∀ o ∈ b.term.args, useOkE (defsOf f) T b.id b.body.length o = true := by
-  unfold ssa at hs
+  rw [ssa_eq_old] at hs
   simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hs
   rcases hs.2 b hb with h | ⟨⟨hph, hbody⟩, hterm⟩
   · simp only [Option.isNone_iff_eq_none] at h; rw [h] at hr; cases hr

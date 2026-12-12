@@ -154,4 +154,9 @@ def checkPairHopKb (f f' : HFunc) (W : Witness) : Bool :=
   let ctx := HopDecide.HopKbCtx.of f'
   checkPairWith ctx.query f f' W
 
+/-- Same as `checkPairHopKb`, verifying an explicit dominator tree `T` instead of computing `f.dom`. -/
+def checkPairHopKbWithDom (T : Steps.DomTree) (f f' : HFunc) (W : Witness) : Bool :=
+  let ctx := HopDecide.HopKbCtx.of f'
+  checkPairWithDomF ctx.query T f f' W
+
 end Fe.Sonatina.Stage3.Place.Hop

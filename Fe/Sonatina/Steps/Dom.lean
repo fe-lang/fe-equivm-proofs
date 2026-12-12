@@ -88,7 +88,7 @@ def DomTree.ancE (T : DomTree) (d b : Nat) : Bool :=
   if T.euler.isEmpty then T.anc d b
   else b == d || match T.tin.find? d, T.tin.find? b, T.tout.find? d with
     | some td, some tb, some od =>
-      decide (td ≤ tb) && decide (tb < od) && decide (od < T.eulerLen) &&
+      Nat.ble td tb && Nat.blt tb od && Nat.blt od T.eulerLen &&
       (T.atTime.find? td == some (d, true)) &&
       (T.atTime.find? tb == some (b, true)) &&
       (T.atTime.find? od == some (d, false))
@@ -195,14 +195,14 @@ def DomTree.valid (T : DomTree) (f : Func) : Bool :=
   | none => false
   | some e =>
     let inR := fun b => (T.reach.find? b).isSome
-    inR e.id && (T.idom.find? e.id).isNone && T.size ≥ f.blocks.length && T.eulerCheck &&
+    inR e.id && (T.idom.find? e.id).isNone && Nat.ble f.blocks.length T.size && T.eulerCheck &&
     match T.post.find? e.id with
     | none => false
     | some pe =>
       f.blocks.all fun blk => !inR blk.id ||
         ((blk.id == e.id || match T.idom.find? blk.id, T.post.find? blk.id with
           | some d, some kb => inR d && (S.find? d).isSome && match T.post.find? d with
-            | some kd => decide (kb < kd) && decide (kd ≤ pe)
+            | some kd => Nat.blt kb kd && Nat.ble kd pe
             | none => false
           | _, _ => false) &&
          (succsOf S blk.id).all fun b => inR b && (b == e.id || match T.idom.find? b with
@@ -394,7 +394,7 @@ theorem DomTree.ancE_sound_of_check {T : DomTree} (he : T.eulerCheck = true) {d 
           | none => rw [htd, htb, hod] at h; cases h
           | some od =>
             rw [htd, htb, hod] at h
-            simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+            simp only [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq, beq_iff_eq] at h
             obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, hatd⟩, hatb⟩, haod⟩ := h
             by_cases heq : td = tb
             · rw [heq, hatb] at hatd; cases hatd; exact .refl
@@ -508,7 +508,7 @@ theorem DomTree.valid_root {T : DomTree} {f : Func} {e : Block} (hv : T.valid f 
             | none => rw [hkd] at hpar; cases hpar.2
             | some kd =>
               rw [hkd] at hpar
-              simp only [Bool.and_eq_true, decide_eq_true_eq] at hpar
+              simp only [Bool.and_eq_true, Nat.blt_eq, Nat.ble_eq] at hpar
               exact ⟨d, kb, kd, rfl, rfl, hpar.1.1, hpar.1.2, hkd, hpar.2.1, hpar.2.2⟩
     have go : ∀ gap (b : Block), b ∈ f.blocks → (T.reach.find? b.id).isSome = true →
         (∀ kb, T.post.find? b.id = some kb → pe - kb ≤ gap) → T.Anc e.id b.id := by

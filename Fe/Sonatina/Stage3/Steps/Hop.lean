@@ -76,6 +76,12 @@ theorem checkPairHopKb_sound {f f' : HFunc} {W : Witness} (h : checkPairHopKb f 
     (c : H.Ctx) (I : Ethereum.ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f :=
   checkPair_sound HopDecide.hopKb_ok h c I
 
+/-- Soundness of `checkPairHopKbWithDom`. -/
+theorem checkPairHopKbWithDom_sound {T : Steps.DomTree} {f f' : HFunc} {W : Witness}
+    (h : checkPairHopKbWithDom T f f' W = true)
+    (c : H.Ctx) (I : Ethereum.ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f :=
+  checkPairWithDom_sound HopDecide.hopKb_ok h c I
+
 /-- Diagnostic with `HopDecide.hopKb`, evaluating `HopKbCtx.of f'` once per function. -/
 private def whyFuncHopKb (f f' : HFunc) : Option String :=
   let ctx := HopDecide.HopKbCtx.of f'

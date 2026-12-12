@@ -132,7 +132,7 @@ private theorem valid_step {T : DomTree} {f : Func} (hv : T.valid f = true) {e :
           | none => rw [hkp] at hpar; cases hpar.2
           | some kp =>
             rw [hkp] at hpar
-            simp only [Bool.and_eq_true, decide_eq_true_eq] at hpar
+            simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.blt_eq] at hpar
             have hs : ∃ blkp ∈ f.blocks, blkp.id = p := by
               have hsp := hpar.1.2
               simp only [succMap, NatMap.find?_ofList] at hsp
@@ -195,7 +195,7 @@ theorem anc_complete {T : DomTree} {f : Func} (hv : T.valid f = true) {blk : Blo
     unfold DomTree.valid at hv
     rw [he] at hv
     dsimp only at hv
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hv
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Nat.ble_eq] at hv
     exact hv.1.1.2
   obtain ⟨l, hnd, hsub, _, haux⟩ := anc_chain hv he hanc ⟨blk, hb, rfl⟩ hr
   have hlen : l.length ≤ T.size := by
@@ -597,15 +597,15 @@ private theorem useOk_of_useOkE {D : NatMap Def} {T : DomTree} {f : Func}
       cases d with
       | param => rfl
       | phi d' =>
-        simp only [Bool.or_eq_true, Bool.and_eq_true] at h ⊢
-        rcases h with heq | ⟨hne, hance⟩
-        · exact Or.inl heq
-        · exact Or.inr ⟨hne, anc_complete hv hb hr (DomTree.ancE_sound hv hance)⟩
+        by_cases hdb : (d' == blk.id) = true
+        · simp [hdb]
+        · simp only [hdb, ↓reduceIte] at h ⊢
+          exact anc_complete hv hb hr (DomTree.ancE_sound hv h)
       | stmt d' j =>
-        simp only [Bool.or_eq_true, Bool.and_eq_true] at h ⊢
-        rcases h with heq | ⟨hne, hance⟩
-        · exact Or.inl heq
-        · exact Or.inr ⟨hne, anc_complete hv hb hr (DomTree.ancE_sound hv hance)⟩
+        by_cases hdb : (d' == blk.id) = true
+        · simp only [hdb, ↓reduceIte] at h ⊢; exact h
+        · simp only [hdb, ↓reduceIte] at h ⊢
+          exact anc_complete hv hb hr (DomTree.ancE_sound hv h)
 
 private theorem phiUseOk_of_phiUseOkE {D : NatMap Def} {T : DomTree} {f : Func}
     (hv : T.valid f = true) {pblk : Block} (hp : pblk ∈ f.blocks)
@@ -644,7 +644,7 @@ theorem hPreWith_mapFunc {f : HFunc} {T : DomTree} {L : List (Nat × Operand)}
     rw [mapFunc_skel_valid]; exact valid_restrictReach hcfg hv
   suffices hssa' : ssa (mapFunc L f).skel T₀ = true by
     simp [hPreWith, hcfg', hv', hssa']
-  unfold ssa at hssa ⊢
+  rw [ssa_eq_old] at hssa ⊢
   simp only [Bool.and_eq_true] at hssa ⊢
   obtain ⟨⟨hdist, _⟩, hblks⟩ := hssa
   rw [mapFunc_skel_defList, mapFunc_skel_defsOf]
@@ -803,7 +803,7 @@ theorem hPreWith_mapFunc_sameBlock {f : HFunc} {T : DomTree} {L : List (Nat × O
   have hcfg' : (mapFunc L f).skel.cfgOk = true := by rw [mapFunc_skel_cfgOk]; exact hcfg
   have hv' : T.valid (mapFunc L f).skel = true := by rw [mapFunc_skel_valid]; exact hv
   suffices hssa' : ssa (mapFunc L f).skel T = true by simp [hPreWith, hcfg', hv', hssa']
-  unfold ssa at hssa ⊢
+  rw [ssa_eq_old] at hssa ⊢
   simp only [Bool.and_eq_true] at hssa ⊢
   obtain ⟨⟨hdist, heul⟩, hblks⟩ := hssa
   rw [mapFunc_skel_defList, mapFunc_skel_defsOf]
@@ -824,10 +824,9 @@ theorem hPreWith_mapFunc_sameBlock {f : HFunc} {T : DomTree} {L : List (Nat × O
           obtain ⟨d, j, hdv, hdv'⟩ := hL v (.var v') hlk
           simp only [useOkE, hdv] at ho
           simp only [Option.getD_some, useOkE, hdv']
-          simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at ho ⊢
-          rcases ho with ⟨hdb, hlt⟩ | hanc
-          · exact Or.inl ⟨hdb, by omega⟩
-          · exact Or.inr hanc
+          by_cases hdb : (d == b) = true
+          · simp only [hdb, ↓reduceIte, Nat.blt_eq] at ho ⊢; omega
+          · simp only [hdb, ↓reduceIte] at ho ⊢; exact ho
   have hphi_step : ∀ p o, phiUseOkE (Steps.defsOf f.skel) T p o = true →
       phiUseOkE (Steps.defsOf f.skel) T p (aliasOp L o) = true := by
     intro p o ho

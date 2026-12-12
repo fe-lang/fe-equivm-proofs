@@ -17,12 +17,18 @@ namespace Fe.Sonatina.Stage3.Place.MemLeg
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.DefinedH
 open Fe.Sonatina.Steps (DomAt UniqueDefs)
 
-theorem hblock?_of_mem {f : HFunc} (hP : hPre f = true) {blk : HBlock} (hblk : blk ∈ f.blocks) :
+/-- Witness-parameterized `hblock?_of_mem` using an explicit validated dominator tree `T`. -/
+theorem hblock?_of_memW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    {blk : HBlock} (hblk : blk ∈ f.blocks) :
     f.block? blk.id = some blk := by
   have hn : (f.blocks.map (·.id)).Nodup := by
-    have := hPre_ids hP
+    have := hPreWith_ids hP
     simpa [skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using this
   exact find?_of_nodup_mem (fun b : HBlock => b.id) hn hblk
+
+theorem hblock?_of_mem {f : HFunc} (hP : hPre f = true) {blk : HBlock} (hblk : blk ∈ f.blocks) :
+    f.block? blk.id = some blk :=
+  hblock?_of_memW hP hblk
 
 theorem projView_lookup {structs : List (String × List Ty)} {D : List (Nat × AggDef)}
     {fuel a r fl cnt : Nat} (h : projView structs D fuel a = some (r, fl, cnt)) :

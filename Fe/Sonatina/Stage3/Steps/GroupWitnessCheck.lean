@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.GroupCheck
 import Fe.Sonatina.Stage3.Steps.KbDemandCheck
 import Fe.Sonatina.Stage3.Steps.GvnCheck
+import Fe.Sonatina.Stage3.Steps.GvnPruneCheck
 import Fe.Sonatina.Stage3.Steps.AggCombCheck
 import Fe.Sonatina.Stage3.Steps.CastAliasCheck
 
@@ -59,6 +60,24 @@ inductive FuncWitness where
   | rangeZ (L : List (Nat × Operand)) (RI RW RZ : RangeH.Hint)
   /-- `Gvn.checkWitnessPure` witness-verified GVN rewrite. -/
   | gvn (L : List (Nat × Operand)) (Φ : List (Nat × HInst))
+  /-- `AdceNorm` dead-code elimination with precomputed `DomTree` witnesses. -/
+  | adceNormW (doms : List Steps.DomTree)
+  /-- `LoadStore` load/store forwarding and dead-store elimination with precomputed entry-fact and `DomTree` witnesses. -/
+  | loadStoreW (RM : MemFwd.Entry) (RS : StoFwd.Entry) (R : Cfg.MemAvail.Entry) (doms3 : List Steps.DomTree)
+  /-- `AggAlias` aggregate-extract alias elimination with precomputed `DomTree` and alias witness. -/
+  | aggAliasW (dom : Steps.DomTree) (L : List (Nat × Operand))
+  /-- `KbAlias` witness-verified known-bits simplification with precomputed `DomTree`. -/
+  | kbAliasW (code : Bool) (dom : Steps.DomTree) (R RW : RangeH.Hint) (L : List (Nat × Operand))
+  /-- `SccpAlias` witness-verified SCCP alias simplification with precomputed `DomTree`. -/
+  | sccpAliasW (dom : Steps.DomTree) (useIntCls : Bool) (L : List (Nat × Operand))
+  /-- `BranchPrune.checkWitnessRWithDom` witness-verified range branch pruning with precomputed `DomTree`. -/
+  | rangeRW (dom : Steps.DomTree) (L : List (Nat × Operand)) (R RW : RangeH.Hint)
+  /-- `BranchPrune.checkWitnessZWithDom` witness-verified range+zext branch pruning with precomputed `DomTree`. -/
+  | rangeZW (dom : Steps.DomTree) (L : List (Nat × Operand)) (RI RW RZ : RangeH.Hint)
+  /-- `GvnPrune.checkWitnessPure` witness-verified GVN branch pruning. -/
+  | gvnPrune (L : List (Nat × Operand)) (L2s : List (List (Nat × Operand)))
+  /-- `ScalarCanon` scalar canonicalization with precomputed `DomTree`. -/
+  | scalarCanonW (dom : Steps.DomTree)
 
 /-- Verify one function pair `(f, f')` in a section against its `FuncWitness`.
     `allowCode` is `true` for the `init` section (where `CodeFits` holds) and `false` for `runtime`. -/
@@ -82,6 +101,15 @@ def checkFuncWitness (allowCode : Bool) (structs : List (String × List Ty)) (gl
   | .rangeR L R RW => BranchPrune.checkWitnessR structs globals f f' L R RW
   | .rangeZ L RI RW RZ => BranchPrune.checkWitnessZ structs globals f f' L RI RW RZ
   | .gvn L Φ => Gvn.checkWitnessPure structs globals syms f f' L Φ
+  | .adceNormW doms => Cfg.AdceNorm.checkFuncWithDom structs globals doms f f'
+  | .loadStoreW RM RS R doms3 => LoadStore.checkWitness structs globals f f' RM RS R doms3
+  | .aggAliasW dom L => AggAlias.checkWitnessWithDom structs globals dom f f' L
+  | .kbAliasW code dom R RW L => (!code || allowCode) && KbAlias.checkWitnessWithDom code structs globals dom f f' R RW L
+  | .sccpAliasW dom useIntCls L => SccpAlias.checkWitnessWithDom structs globals dom f f' useIntCls L
+  | .rangeRW dom L R RW => BranchPrune.checkWitnessRWithDom structs globals dom f f' L R RW
+  | .rangeZW dom L RI RW RZ => BranchPrune.checkWitnessZWithDom structs globals dom f f' L RI RW RZ
+  | .gvnPrune L L2s => GvnPrune.checkWitnessPure structs globals f f' L L2s
+  | .scalarCanonW dom => ScalarCanon.checkFuncWithDom structs globals dom f f'
 
 /-- Verify a section update `pre` against post-section `S'` using per-function witnesses `ws`,
     requiring distinct function names so each update acts independently on `S'`. -/

@@ -1130,7 +1130,7 @@ private theorem distinctAux_of_nodup : ∀ (seen : NatMap Unit) (l : List Nat),
   | seen, x :: xs, hn, hseen => by
     have ⟨hxn, hxs⟩ := List.nodup_cons.mp hn
     have hx0 : seen.find? x = none := hseen x (List.mem_cons_self ..)
-    simp only [Steps.distinctAux, hx0, Option.isNone_none, Bool.true_and]
+    simp only [Steps.distinctAux, NatMap.insertNew_spec, hx0, Option.isNone_none, ↓reduceIte]
     refine distinctAux_of_nodup (seen.insert x ()) xs hxs fun y hy => ?_
     have hne : y ≠ x := fun h => hxn (h ▸ hy)
     rw [NatMap.find?_insert]

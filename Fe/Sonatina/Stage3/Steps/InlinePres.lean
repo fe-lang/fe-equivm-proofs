@@ -20,8 +20,10 @@ theorem distinctAux_of_nodup : ∀ (seen : Steps.NatMap Unit) (l : List Nat),
   | _, [], _, _ => rfl
   | seen, x :: xs, hnd, hseen => by
     rw [List.nodup_cons] at hnd
-    simp only [Steps.distinctAux, Bool.and_eq_true, Option.isNone_iff_eq_none]
-    refine ⟨hseen x (List.mem_cons_self ..), distinctAux_of_nodup _ xs hnd.2 fun y hy => ?_⟩
+    simp only [Steps.distinctAux, Steps.NatMap.insertNew_spec]
+    have hx : (seen.find? x).isNone = true := Option.isNone_iff_eq_none.mpr (hseen x (List.mem_cons_self ..))
+    rw [hx]
+    refine distinctAux_of_nodup _ xs hnd.2 fun y hy => ?_
     have hne : y ≠ x := fun he => hnd.1 (he ▸ hy)
     rw [Steps.NatMap.find?_insert, if_neg hne]
     exact hseen y (List.mem_cons_of_mem _ hy)
@@ -1531,7 +1533,7 @@ theorem mkDomTree_valid {F : Func} {e : Block} (he : F.blocks.head? = some e)
   have hpost_e : T.post.find? e.id = some pe := by
     have hex : ∃ b ∈ F.blocks, b.id = e.id := ⟨e, hem, rfl⟩
     rw [mkDomTree_post hnd]; simp [hex, heR, pe]
-  have hsize : decide (T.size ≥ F.blocks.length) = true := by simp [T, mkDomTree]; omega
+  have hsize : Nat.ble F.blocks.length T.size = true := Nat.ble_eq.mpr (by simp [T, mkDomTree]; omega)
   have heuler : T.eulerCheck = true := rfl
   simp only [hre, hid_e, hsize, heuler, hpost_e, Bool.true_and, List.all_eq_true, Bool.or_eq_true,
     Bool.not_eq_true', Bool.and_eq_true, beq_iff_eq]
@@ -1555,7 +1557,7 @@ theorem mkDomTree_valid {F : Func} {e : Block} (he : F.blocks.head? = some e)
           obtain ⟨bd, hbd, rfl⟩ := hdm
           rw [Steps.succMap, Steps.NatMap.find?_ofList, Steps.lookup_succs (Steps.block?_of_mem hnd hbd)]
           rfl
-        simp [hid_b, hpb, hpd, hrd, hsd, hlt, hle]
+        simp [hid_b, hpb, hpd, hrd, hsd, Nat.blt_eq.mpr hlt, Nat.ble_eq.mpr hle]
     · intro b hb
       rw [Steps.succMap_find F blk.id (Steps.block?_of_mem hnd hblk)] at hb
       obtain ⟨hbm, hrb', hdom⟩ := hedge blk hblk hrb b hb
@@ -1610,7 +1612,7 @@ theorem valid_step_facts {F : Func} {T : Steps.DomTree} {e : Block} (hv : T.vali
         | none => rw [hkd] at hpar; cases hpar.2
         | some kd =>
           rw [hkd] at hpar
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hpar
+          simp only [Bool.and_eq_true, Nat.blt_eq, Nat.ble_eq] at hpar
           have hdm : ∃ bd ∈ F.blocks, bd.id = d := by
             have hsd := hpar.1.2
             rw [Steps.succMap, Steps.NatMap.find?_ofList] at hsd
@@ -1667,7 +1669,7 @@ theorem ssa_intro {F : Func} {T : Steps.DomTree}
       (∀ k s, b.body[k]? = some s → ∀ o ∈ s.inst.args, Steps.useOkE (Steps.defsOf F) T b.id k o = true) ∧
       (∀ o ∈ b.term.args, Steps.useOkE (Steps.defsOf F) T b.id b.body.length o = true)) :
     Steps.ssa F T = true := by
-  unfold Steps.ssa
+  rw [Steps.ssa_eq_old]
   simp only [Bool.and_eq_true, distinct_of_nodup hnd, heuler, true_and, List.all_eq_true, Bool.or_eq_true]
   intro b hb
   cases hr : T.reach.find? b.id with
@@ -2116,15 +2118,17 @@ theorem phiUseOkE_of_useOkE_end {F : Func} {T : Steps.DomTree} {b k : Nat}
       cases d with
       | param => rfl
       | phi d' =>
-        simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hu
-        rcases hu with rfl | ⟨-, ha⟩
-        · exact ancE_refl T d'
-        · exact ha
+        by_cases hdb : d' = b
+        · subst hdb; exact ancE_refl T d'
+        · have hne : (d' == b) = false := beq_false_of_ne hdb
+          simp only [hne, Bool.false_eq_true, ↓reduceIte] at hu
+          exact hu
       | stmt d' j =>
-        simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hu
-        rcases hu with ⟨rfl, -⟩ | ⟨-, ha⟩
-        · exact ancE_refl T d'
-        · exact ha
+        by_cases hdb : d' = b
+        · subst hdb; exact ancE_refl T d'
+        · have hne : (d' == b) = false := beq_false_of_ne hdb
+          simp only [hne, Bool.false_eq_true, ↓reduceIte] at hu
+          exact hu
 
 /-- Case 1 of `full_preserves_hPreWith`: `R.b.id` is NOT reachable from `e₀.id` in `f`. -/
 theorem full_pres_case1 {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : Steps.DomTree} {R : Raw}
@@ -4393,7 +4397,7 @@ theorem deleteBlocks_preserves_hPreWith {f₀ : HFunc} {T₀ : Steps.DomTree} {D
     rw [hfm, hfm₀]
     exact List.filter_sublist.flatMap _
   have hdef_nd₀ : ((Steps.defList F₀).map (·.1)).Nodup :=
-    Steps.distinct_nodup (by unfold Steps.ssa at hssa₀; simp only [Bool.and_eq_true] at hssa₀; exact hssa₀.1.1)
+    Steps.distinct_nodup (by rw [Steps.ssa_eq_old] at hssa₀; simp only [Bool.and_eq_true] at hssa₀; exact hssa₀.1.1)
   have hdef_nd' : ((Steps.defList F').map (·.1)).Nodup := hdef_nd₀.sublist (hdef_sub.map _)
   have hdef_agree : ∀ {v : Nat} {d : Steps.Def}, (Steps.defsOf F₀).find? v = some d →
       (match d with | .param => True | .phi b => inR b | .stmt b _ => inR b) →

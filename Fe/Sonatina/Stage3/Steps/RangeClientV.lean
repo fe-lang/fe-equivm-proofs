@@ -148,6 +148,93 @@ def claimsClientV (hP : hPre f = true) (hid : ClaimsHidV f R RW L c I) (hok : hi
     ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkW_entry hokW hb), fun _ _ hp => by cases hp⟩,
     BoundFit.empty.bindVals hp, fun _ hp => by cases hp⟩
 
+/-- Witness-parameterized `ClaimsHidV` using an explicit validated dominator tree `TD`. -/
+structure ClaimsHidVW (f : HFunc) (TD : Steps.DomTree) (R RW : Hint) (L : List (Nat × Operand))
+    (c : H.Ctx) (I : ExecutionEnv) where
+  step : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val},
+    f.block? b = some blk → (TD.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasGen.AliasPointW f TD L b k e →
+    EnvValid st.blocks.size e → (factsTake R blk k).Holds e → (factsTakeW RW blk k).WHolds st e → BoundFit e →
+    DefFacts.DefPointW (pureSpec c) f TD b k e st → HStep c I e st s (.ok vals st') →
+    H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.CompletesW f TD L b k s e₁
+  call : ∀ {b k : Nat} {blk : HBlock} {s : HStmt} {e e₁ : HEnv} {g : String} {as : List Operand} {vals : List H.Val},
+    f.block? b = some blk → (TD.reach.find? b).isSome = true → blk.body[k]? = some s →
+    AliasGen.AliasPointW f TD L b k e →
+    s.inst = .base (.call g as) → H.bindVals c.structs e s.dsts vals = some e₁ → AliasGen.CompletesW f TD L b k s e₁
+
+/-- Witness-parameterized `holds_enter_w` using an explicit validated dominator tree `TD`. -/
+theorem holds_enter_wW {TD : Steps.DomTree} (hok : hintOkTW .word f TD.reach RW = true)
+    {structs : List (String × List Ty)} {env env₁ : HEnv}
+    {st : H.State} {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hi : BlockInvW f TD structs env prev b) (hR : RBlkW f RW env st prev b) (he : H.enter structs env prev blk = some env₁) :
+    (factsTakeW RW blk 0).WHolds st env₁ := by
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have h0 : factsTakeW RW blk 0 = ⟨RW.get b, []⟩ := by simp [factsTakeW, factsTakeT, hid]
+  rw [h0]
+  cases prev with
+  | none =>
+    rw [enter_none he]
+    exact hR.1 rfl
+  | some p =>
+    obtain ⟨hpr, hedge, -⟩ := hi.2.2
+    obtain ⟨pb, hpb, hsucc⟩ := edge_skel.mp hedge
+    have hblm : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
+    have hpm : pb ∈ f.blocks := List.mem_of_find?_eq_some hpb
+    have hpid : pb.id = p := by simpa using List.find?_some hpb
+    have hpreds : pb ∈ predsOf f blk.id := by
+      simp only [predsOf, List.mem_filter, hid]
+      exact ⟨hpm, by simpa using hsucc⟩
+    have hG := hR.2 p pb rfl hpb
+    have hEF := enterFacts_wholds hG (hintOkTW_nodup hok hblm) he
+    have himp := hintOkTW_pred hok hblm hpreds (by rw [hpid]; exact hpr)
+    rw [hid, hpid] at himp
+    exact Facts.wholds_mono hEF himp
+
+/-- Witness-parameterized `claimsBodyV`. -/
+def claimsBodyVW {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true) (hid : ClaimsHidVW f TD R RW L c I)
+    (hcf : CalldataFits I) : AliasGen.BodyClientVW f TD L c I (AliasGen.SimInv.eqSubV c I) where
+  P b k e st := (∀ blk, f.block? b = some blk → (factsTake R blk k).Holds e ∧ (factsTakeW RW blk k).WHolds st e) ∧
+    BoundFit e ∧ DefFacts.DefPointW (pureSpec c) f TD b k e st
+  stepOk hb hr hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    rw [factsTake_succ hs, factsTakeW_succ hs]
+    exact ⟨stepFacts_holds hcf (hF.1 _ hb).1 hst hbv, wstep_wholds hcf hV.1 (hF.1 _ hb).2 hst hbv⟩), hF.2.1.bindVals hbv,
+    DefFacts.defPointW_succ hP hb hr hs (DefFacts.defPointW_stab hF.2.2 hV.1 hadv) hbv fun hsupp => by
+      obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
+      exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩⟩
+  stepCall hb hr hs _ hV hF hsi hbv _ hadv _ := ⟨fun _ hb' => (by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    rw [factsTake_succ hs, factsTakeW_succ hs]
+    refine ⟨?_, wstep_wholds_call hV.1 hadv (hF.1 _ hb).2 hsi hbv⟩
+    refine stepFacts_erase (hF.1 _ hb).1 hbv (resultIv_none (fun _ _ _ h => ?_) fun h => ?_)
+      (resultCond_none (fun _ _ _ h => ?_) fun _ h => ?_) <;> rw [hsi] at h <;> cases h), hF.2.1.bindVals hbv,
+    DefFacts.defPointW_succ hP hb hr hs (DefFacts.defPointW_stab hF.2.2 hV.1 hadv) hbv fun hsupp =>
+      (pureSpec_not_call hsi hsupp).elim⟩
+  hidStep hb hr hs hα hV hF hst hbv := hid.step hb hr hs hα hV.1 (hF.1 _ hb).1 (hF.1 _ hb).2 hF.2.1 hF.2.2 hst hbv
+  hidCall hb hr hs hα _ _ hsi hbv := hid.call hb hr hs hα hsi hbv
+
+/-- Witness-parameterized `claimsClientV`. -/
+def claimsClientVW {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true) (hid : ClaimsHidVW f TD R RW L c I)
+    (hok : hintOkTW .int f TD.reach R = true) (hokW : hintOkTW .word f TD.reach RW = true) (hcf : CalldataFits I) :
+    AliasGen.ClientVW f TD L c I (AliasGen.SimInv.eqSubV c I) where
+  toBodyClientVW := claimsBodyVW hP hid hcf
+  Pb env st prev b := RBlk f R env prev b ∧ RBlkW f RW env st prev b ∧ BoundFit env ∧
+    DefFacts.DefBlkW (pureSpec c) f TD env st prev
+  zero hb hi _ _ hR he := ⟨fun _ hb' => by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    exact ⟨KbAlias.holds_enterTW hok hb hi hR.1 he, holds_enter_wW hokW hb hi hR.2.1 he⟩, hR.2.2.1.enter he,
+    DefFacts.defPointW_zero hP hb hi hR.2.2.2 he⟩
+  edge hb _ _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
+    obtain rfl := Option.some.inj hp
+    obtain rfl := Option.some.inj (hb.symm.trans hpb)
+    exact edgeFacts_holds (hF.1 _ hb).1 ht⟩, ⟨(fun h => by cases h), fun p pb hp hpb => by
+    obtain rfl := Option.some.inj hp
+    obtain rfl := Option.some.inj (hb.symm.trans hpb)
+    exact edgeFacts_wholds (hF.1 _ hb).2 ht⟩, hF.2.1, DefFacts.defPointW_edge hb hF.2.2⟩
+  init hb hp _ := ⟨⟨fun _ => hintOkTW_entry_nil rfl hok hb, fun _ _ hp => by cases hp⟩,
+    ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkTW_entry hokW hb), fun _ _ hp => by cases hp⟩,
+    BoundFit.empty.bindVals hp, fun _ hp => by cases hp⟩
+
 end sim
 
 end Fe.Sonatina.Stage3.Place.RangeClientV

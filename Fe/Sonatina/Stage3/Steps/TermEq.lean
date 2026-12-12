@@ -165,6 +165,117 @@ theorem termSimV (hP : hPre f = true) (K : ClientV f [] c I (AliasGen.SimInv.eqS
     (hS : Spec ok f f₂) (hT : TermOk K ok) : FuncSimV c I f₂ f :=
   fun C hCk => termSim (AliasGen.SimInv.eqSubV c I) hP K hS hT C hCk
 
+/-- Witness-parameterized `covered_nil`. -/
+theorem coveredW_nil {T : Steps.DomTree} : AliasGen.CoveredW f T [] := fun _ _ hl => by simp at hl
+
+/-- Witness-parameterized `aliasPoint_nil`. -/
+theorem aliasPointW_nil {T : Steps.DomTree} {b k : Nat} {e : HEnv} : AliasGen.AliasPointW f T [] b k e :=
+  fun _ _ hl => by simp at hl
+
+/-- Witness-parameterized `aliasBlk_nil`. -/
+theorem aliasBlkW_nil {T : Steps.DomTree} {e : HEnv} {prev : Option Nat} : AliasGen.AliasBlkW f T [] e prev :=
+  fun _ _ _ _ => aliasPointW_nil
+
+/-- Witness-parameterized `TermOk` using an explicit validated dominator tree `T`. -/
+def TermOkW {T : Steps.DomTree} {S : AliasGen.SimInv c I} (K : ClientVW f T [] c I S) (ok : HBlock → HTerm → Prop) : Prop :=
+  ∀ {b : Nat} {blk : HBlock} {e : HEnv} {st : H.State} {t' : HTerm} {r : TRes H.Val H.State H.Outcome},
+    f.block? b = some blk → (T.reach.find? b).isSome = true → S.V e st → K.P b blk.body.length e st →
+    ok blk t' → hTRes st (H.stepTerm I e st t') = some r → hTRes st (H.stepTerm I e st blk.term) = some r
+
+/-- Witness-parameterized `TInv` using an explicit validated dominator tree `T`. -/
+def TInvW {T : Steps.DomTree} {S : AliasGen.SimInv c I} (K : ClientVW f T [] c I S) (s : (HLang c I).BState) : Prop :=
+  BlockInvW f T c.structs s.1 s.2.1 s.2.2.1 ∧ S.V s.1 s.2.2.2 ∧ K.Pb s.1 s.2.2.2 s.2.1 s.2.2.1
+
+/-- Witness-parameterized `oneBlock_term`. -/
+theorem oneBlock_termW {T : Steps.DomTree} {S : AliasGen.SimInv c I} {C : CallRel (HLang c I)}
+    (hP : hPreWith f.skel T = true) (K : ClientVW f T [] c I S)
+    (hCk : S.CallOk C) {ok : HBlock → HTerm → Prop} (hS : Spec ok f f₂) (hT : TermOkW K ok)
+    {s : (HLang c I).BState} {n : Next (HLang c I)} (hinv : TInvW K s) (h : OneBlock (HLang c I) C f₂ s n) :
+    OneBlock (HLang c I) C f s n ∧ ∀ t, n = .next t → TInvW K t := by
+  obtain ⟨env, prev, id, st⟩ := s
+  obtain ⟨hbi, hV, hpb⟩ := hinv
+  have core : ∀ {b' : HBlock} {env₁ : HEnv} {o : BOut H.Val H.State H.Outcome},
+      hSyn.block? f₂ id = some b' → (HLang c I).enter env prev b' = some env₁ →
+      ExecBodyO (HLang c I) C env₁ b'.body st o →
+      ∃ b, f.block? id = some b ∧ ok b b'.term ∧ (HLang c I).enter env prev b = some env₁ ∧
+        ExecBodyO (HLang c I) C env₁ b.body st o ∧ ∀ e₂ st₂, o = .cont e₂ st₂ →
+          S.V e₂ st₂ ∧ K.P id b.body.length e₂ st₂ := by
+    intro b' env₁ o hb he hbody
+    obtain ⟨b, hb₀, hid, hph, hbd, hok⟩ := blocks_find hS.blocks hb
+    have hb₀' : f.block? id = some b := hb₀
+    have he' : (HLang c I).enter env prev b = some env₁ := by
+      have h₁ : hSyn.phis b' = hSyn.phis b := hph
+      unfold Lang.enter at he ⊢
+      rw [h₁] at he
+      exact he
+    have he₀ : H.enter c.structs env prev b = some env₁ := by rw [enter_eq c I]; exact he'
+    rw [hbd] at hbody
+    rw [← body_map_nil b.body] at hbody
+    obtain ⟨hbody', hend⟩ := body_mapVW hP coveredW_nil K.toBodyClientVW hCk hb₀' hbi.reach b.body (k := 0) (post := [])
+      (by simp) aliasPointW_nil (S.enter hV he₀) (K.zero hb₀' hbi aliasBlkW_nil hV hpb he₀) hbody
+    exact ⟨b, hb₀', hok, he', hbody', fun e₂ st₂ h => by
+      obtain ⟨-, hV₂, hK⟩ := hend e₂ st₂ h
+      simpa using And.intro hV₂ hK⟩
+  cases h with
+  | goto hb he hbody ht =>
+    obtain ⟨b, hb₀, hok, he₀, hbody₀, hend⟩ := core hb he hbody
+    obtain ⟨hV₂, hK⟩ := hend _ _ rfl
+    have ht' := hT hb₀ hbi.reach hV₂ hK hok ht
+    have hone : OneBlock (HLang c I) C f (env, prev, id, st) (.next (_, some id, _, _)) := .goto hb₀ he₀ hbody₀ ht'
+    obtain ⟨hgo, rfl⟩ := hTRes_goto ht'
+    exact ⟨hone, fun t ht => by
+      cases ht
+      exact ⟨oneBlock_invW hP hbi hone, hV₂, K.edge hb₀ hbi.reach aliasPointW_nil hV₂ hK hgo⟩⟩
+  | ret hb he hbody ht =>
+    obtain ⟨b, hb₀, hok, he₀, hbody₀, hend⟩ := core hb he hbody
+    obtain ⟨hV₂, hK⟩ := hend _ _ rfl
+    exact ⟨.ret hb₀ he₀ hbody₀ (hT hb₀ hbi.reach hV₂ hK hok ht), fun t ht => by cases ht⟩
+  | halt hb he hbody ht =>
+    obtain ⟨b, hb₀, hok, he₀, hbody₀, hend⟩ := core hb he hbody
+    obtain ⟨hV₂, hK⟩ := hend _ _ rfl
+    exact ⟨.halt hb₀ he₀ hbody₀ (hT hb₀ hbi.reach hV₂ hK hok ht), fun t ht => by cases ht⟩
+  | bodyHalt hb he hbody =>
+    obtain ⟨b, hb₀, -, he₀, hbody₀, -⟩ := core hb he hbody
+    exact ⟨.bodyHalt hb₀ he₀ hbody₀, fun t ht => by cases ht⟩
+
+/-- Witness-parameterized `execBlocks_term`. -/
+theorem execBlocks_termW {T : Steps.DomTree} {S : AliasGen.SimInv c I} {C : CallRel (HLang c I)}
+    (hP : hPreWith f.skel T = true) (K : ClientVW f T [] c I S)
+    (hCk : S.CallOk C) {ok : HBlock → HTerm → Prop} (hS : Spec ok f f₂) (hT : TermOkW K ok)
+    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C f₂ s o) :
+    TInvW K s → ExecBlocksO (HLang c I) C f s o := by
+  induction h with
+  | next h₁ _ ih =>
+    intro hinv
+    obtain ⟨h₁', hnext⟩ := oneBlock_termW hP K hCk hS hT hinv h₁
+    exact .next h₁' (ih (hnext _ rfl))
+  | done h₁ =>
+    intro hinv
+    exact .done (oneBlock_termW hP K hCk hS hT hinv h₁).1
+
+/-- Witness-parameterized `termSim`. -/
+theorem termSimW {T : Steps.DomTree} (S : AliasGen.SimInv c I) (hP : hPreWith f.skel T = true)
+    (K : ClientVW f T [] c I S) {ok : HBlock → HTerm → Prop}
+    (hS : Spec ok f f₂) (hT : TermOkW K ok) : ∀ C, S.CallOk C → FuncSimAt (HLang c I) S.R C f₂ f := by
+  intro C hCk C' hCC ρ args' args st' st o' ha hs h
+  obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl S.fund f₂ C C' hCC ρ args' args st' st o' ha hs h
+  obtain ⟨b, hb, hid⟩ := blocks_head hS.blocks he
+  have hp' : H.bindVals c.structs {} f.params args = some env := by
+    have : H.bindVals c.structs {} f₂.params args = some env := hp
+    rwa [hS.params] at this
+  have hV := S.init hs ha hp'
+  refine ⟨og, ⟨b, env, hb, hp', ?_⟩, hog⟩
+  have hr' : ExecBlocksO (HLang c I) C f₂ (env, none, b.id, st) og := by
+    have : hSyn.bid e = b.id := hid
+    rw [← this]; exact hr
+  exact execBlocks_termW hP K hCk hS hT hr' ⟨entry_invW hP hb hp', hV, K.init hb hp' hV⟩
+
+/-- Witness-parameterized `termSimV` at `Rel.eqSubV`. -/
+theorem termSimVW {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    (K : ClientVW f T [] c I (AliasGen.SimInv.eqSubV c I)) {ok : HBlock → HTerm → Prop}
+    (hS : Spec ok f f₂) (hT : TermOkW K ok) : FuncSimV c I f₂ f :=
+  fun C hCk => termSimW (AliasGen.SimInv.eqSubV c I) hP K hS hT C hCk
+
 end sim
 
 end Fe.Sonatina.Stage3.Place.TermEq

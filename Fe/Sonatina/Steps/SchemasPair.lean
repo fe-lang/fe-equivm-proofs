@@ -15,18 +15,6 @@ of the output's lines into the input's (`Merge`), split by kind (`Merge.split`) 
 statements and terminator (`Sub`).
 -/
 
-namespace Fe.Sonatina
-
-deriving instance ReflBEq, LawfulBEq for Operand
-deriving instance ReflBEq, LawfulBEq for Ty
-deriving instance ReflBEq, LawfulBEq for BinOp, CmpOp, OvfOp, SatOp, CastOp, EvmOp
-deriving instance ReflBEq, LawfulBEq for Inst
-deriving instance ReflBEq, LawfulBEq for Fe.Sonatina.Term
-deriving instance ReflBEq, LawfulBEq for Phi
-deriving instance ReflBEq, LawfulBEq for Stmt
-
-end Fe.Sonatina
-
 namespace Fe.Sonatina.Steps.Schemas
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.Steps

@@ -62,6 +62,11 @@ theorem aliasSimV_gen (hP : hPre f = true) (hW : Located f L) (hC : Covered f L)
     (K : ClientV f L c I (SimInv.eqSubV c I)) : FuncSimV c I (mapFunc L f) f :=
   fun C hCk => aliasSim_genV (SimInv.eqSubV c I) hP hW hC K C hCk
 
+/-- Witness-parameterized `aliasSimV_gen`: uses an arbitrary validated dominator tree `T`. -/
+theorem aliasSimV_genW {T : Steps.DomTree} (hP : hPreWith f.skel T = true) (hW : LocatedW f T L) (hC : CoveredW f T L)
+    (K : ClientVW f T L c I (SimInv.eqSubV c I)) : FuncSimV c I (mapFunc L f) f :=
+  fun C hCk => aliasSim_genVW (SimInv.eqSubV c I) hP hW hC K C hCk
+
 end sim
 
 end Fe.Sonatina.Stage3.Place.AliasGen

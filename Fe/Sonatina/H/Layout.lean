@@ -21,6 +21,13 @@ deriving instance DecidableEq for HModule
 deriving instance DecidableEq for HSection
 deriving instance DecidableEq for Object
 
+deriving instance ReflBEq, LawfulBEq for DivOvfOp
+deriving instance ReflBEq, LawfulBEq for HInst
+deriving instance ReflBEq, LawfulBEq for HTerm
+deriving instance ReflBEq, LawfulBEq for HStmt
+deriving instance ReflBEq, LawfulBEq for HBlock
+deriving instance ReflBEq, LawfulBEq for HFunc
+
 /-- A request rounded up to whole words, in the naturals. -/
 def align32 (n : Nat) : Nat := (n + 31) / 32 * 32
 

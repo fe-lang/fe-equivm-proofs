@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.BranchPrune
+import Fe.Sonatina.Stage3.Steps.GvnPruneCheck
 
 /-!
 # `gvn_prune`: the branches the pass decides (`s3/gvn`, stage G4)
@@ -1286,6 +1287,170 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   obtain ⟨hdc, ht⟩ := h
   exact FuncSimV.trans (FuncSim.ofEqSub (BranchPrune.tail_sound ht c I hc hg))
     (aliasSimV hP' (decWf_of_decChecksFast hP' hdc) c I)
+
+private theorem constOfPure_imp {ds : List (Nat × Ty)} {m : HInst} {o : Operand}
+    (h : Gvn.constOfPure ds m = some o) : Gvn.constOf ds m = some o := by
+  unfold Gvn.constOfPure at h
+  unfold Gvn.constOf
+  obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp h
+  cases hf : BranchPrune.foldOfPure ⟨ds, m⟩ with
+  | some q =>
+    rw [hf] at hp; cases hp
+    rw [BranchPrune.foldOfPure_sound hf]; rfl
+  | none =>
+    rw [hf] at hp; simp only [Option.none_or] at hp
+    have hfn : ImmFold.foldOf ⟨ds, m⟩ = none := by
+      rcases ds with _ | ⟨⟨v, ty⟩, _ | ⟨_, _⟩⟩
+      · simp [BranchPrune.selfOf] at hp
+      · cases m with
+        | base bi =>
+          cases bi with
+          | cmp cop a b =>
+            cases a with
+            | var _ => simp [ImmFold.foldOf]
+            | imm _ _ => simp [BranchPrune.selfOf] at hp
+          | _ => simp [BranchPrune.selfOf] at hp
+        | _ => simp [BranchPrune.selfOf] at hp
+      · simp [BranchPrune.selfOf] at hp
+    rw [hfn, Option.none_or, hp]; rfl
+
+private theorem ruleEntryOk_of_pure {S : Gvn.Scope} {f : HFunc} {L : List (Nat × Operand)} {w : Nat} {t : Operand}
+    (h : ruleEntryOkPure S L w t = true) : Gvn.ruleEntryOk S f L w t = true := by
+  unfold ruleEntryOkPure at h
+  unfold Gvn.ruleEntryOk
+  cases hdm : S.stmtDefs.find? w with
+  | none => rw [hdm] at h; cases h
+  | some p =>
+    obtain ⟨b, k, s⟩ := p
+    rw [hdm] at h
+    simp only [Bool.and_eq_true] at h ⊢
+    obtain ⟨⟨⟨hdst, hp1⟩, hrt⟩, hu⟩ := h
+    refine ⟨⟨hdst, ?_⟩, hu⟩
+    simp only [Gvn.ruleOk, hp1, Bool.true_and, decide_eq_true_eq]
+    have hm := List.contains_iff_mem.mp hrt
+    simp only [Gvn.ruleTargetsPure, ImmFold.aliasOpM_eq, Gvn.identRM_eq, List.mem_cons,
+      List.not_mem_nil, or_false] at hm
+    simp only [Gvn.ruleTargets, List.mem_cons, List.not_mem_nil, or_false]
+    rcases hm with hc | hr
+    · exact Or.inl (constOfPure_imp hc.symm).symm
+    · exact Or.inr hr
+
+private theorem l2Ok_of_pure {f : HFunc} {G : Gvn.Scope} :
+    ∀ {L₂ : List (Nat × Operand)}, l2OkPure L₂ G = true → l2Ok f L₂ G = true
+  | [], _ => rfl
+  | p :: L, h => by
+    simp only [l2OkPure, Bool.and_eq_true, Bool.or_eq_true] at h
+    simp only [l2Ok, Bool.and_eq_true, Bool.or_eq_true]
+    refine ⟨l2Ok_of_pure h.1, ?_⟩
+    rcases h.2 with hl | hr
+    · exact Or.inl hl
+    · exact Or.inr (ruleEntryOk_of_pure hr)
+
+private theorem decSelf_of_pure {L₂ : List (Nat × Operand)} {s : HStmt} {t : Operand}
+    (h : decSelfPure L₂ s t = true) : decSelf L₂ s t = true := by
+  simp only [decSelfPure, Bool.and_eq_true, beq_iff_eq] at h
+  simp only [decSelf, h.1, Bool.true_and, beq_iff_eq, constOfPure_imp h.2]
+
+private theorem decEqM_of_pure {L₂ : List (Nat × Operand)} {B k : Nat} {s : HStmt} {t : Operand}
+    {G : Gvn.Scope} {pins : List (Nat × Nat × Nat)} (h : decEqPure L₂ B k s t G pins = true) :
+    decEqM L₂ B k s t G pins = true := by
+  unfold decEqPure at h
+  unfold decEqM
+  have hwr : wordReadPure s.inst = wordRead s.inst := by
+    cases s.inst with
+    | base bi => cases bi <;> rfl
+    | _ => rfl
+  rw [hwr] at h
+  cases hw : wordRead s.inst with
+  | false => rw [hw] at h; simp at h
+  | true =>
+    rw [hw] at h
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.any_eq_true, Bool.and_eq_true] at h ⊢
+    obtain ⟨p, hpm, hcond, hdef⟩ := h
+    refine ⟨p, hpm, hcond, ?_⟩
+    cases hdm : G.stmtDefs.find? p.2.1 with
+    | none => rw [hdm] at hdef; cases hdef
+    | some d =>
+      obtain ⟨bR, kR, sr⟩ := d
+      rw [hdm] at hdef
+      simp only [Bool.and_eq_true] at hdef ⊢
+      refine ⟨hdef.1, ?_⟩
+      have heqImm : eqImmOfPure (sr.inst.mapOps (ImmFold.aliasOpM (NatMap.ofList L₂))) =
+          eqImmOf (sr.inst.mapOps (ImmFold.aliasOpM (NatMap.ofList L₂))) := by
+        cases sr.inst.mapOps (ImmFold.aliasOpM (NatMap.ofList L₂)) with
+        | base bi =>
+          cases bi with
+          | cmp op a b =>
+            cases op <;> cases a <;> cases b <;> rfl
+          | _ => rfl
+        | _ => rfl
+      rw [heqImm] at hdef
+      cases heq : eqImmOf (sr.inst.mapOps (ImmFold.aliasOpM (NatMap.ofList L₂))) with
+      | none => rw [heq] at hdef; cases hdef.2
+      | some q =>
+        obtain ⟨a, w, n⟩ := q
+        rw [heq] at hdef
+        simp only [beq_iff_eq] at hdef ⊢
+        exact constOfPure_imp hdef.2
+
+private theorem pinsOfPure_eq (f : HFunc) (G : Gvn.Scope) : pinsOfPure f G = pinsOfFast f G := by
+  have hbr : ∀ t, brOfPure t = brOf t := fun t => by
+    cases t with
+    | base bt => cases bt with
+      | br c _ _ => cases c <;> rfl
+      | _ => rfl
+    | _ => rfl
+  have hop : onlyPredMapPure f = onlyPredMap f := rfl
+  simp only [pinsOfPure, pinsOfFast, hop, hbr]
+  rfl
+
+private theorem decWf_of_witnessPure {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)}
+    {L2s : List (List (Nat × Operand))}
+    (h : decChecksWitnessPure (Gvn.Scope.of f) (pinsOfPure f (Gvn.Scope.of f)) L L2s = true) :
+    DecWf f L := by
+  have hmem : ∀ p ∈ L, ∃ L₂, decOkWitnessPure (Gvn.Scope.of f) (pinsOfPure f (Gvn.Scope.of f)) p L₂ = true := by
+    induction L generalizing L2s with
+    | nil => intro _ hp; cases hp
+    | cons hd tl ih =>
+      cases L2s with
+      | nil => simp [decChecksWitnessPure] at h
+      | cons l2 l2s =>
+        simp only [decChecksWitnessPure, Bool.and_eq_true] at h
+        intro p hp
+        rcases List.mem_cons.mp hp with rfl | htl
+        · exact ⟨l2, h.1⟩
+        · exact ih h.2 p htl
+  intro v t hl
+  obtain ⟨L₂, h1⟩ := hmem (v, t) (Steps.mem_of_lookup hl)
+  unfold decOkWitnessPure at h1
+  cases hdm : (Gvn.Scope.of f).stmtDefs.find? v with
+  | none => rw [hdm] at h1; cases h1
+  | some d =>
+    obtain ⟨bId, k, s⟩ := d
+    rw [hdm] at h1
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h1
+    obtain ⟨⟨hdst, hL⟩, hdec⟩ := h1
+    obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+    have hpins : ∀ p ∈ pinsOfPure f (Gvn.Scope.of f), p ∈ pinsOf f (Gvn.Scope.of f) := by
+      rw [pinsOfPure_eq]; exact fun _ hp => pinsOfFast_mem hp
+    refine ⟨L₂, bId, k, blk, s, hbId ▸ hblock?_of_mem hP hbm, hs, hdst, l2Ok_of_pure hL, ?_⟩
+    rcases hdec with (hself | hpin) | heq
+    · exact .inl (.inl (decSelf_of_pure hself))
+    · exact .inl (.inr (decPin_of_decPinM hpins hpin))
+    · exact .inr (decEq_of_decEqM hpins (decEqM_of_pure heq))
+
+/-- Witness-verified pure Mathlib-free `GvnPrune.checkWitnessPure` is sound (`FuncSimV`). -/
+theorem checkWitnessPure_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' : HFunc} {L : List (Nat × Operand)} {L2s : List (List (Nat × Operand))}
+    (h : checkWitnessPure structs globals f f' L L2s = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) : FuncSimV c I f' f := by
+  unfold checkWitnessPure at h
+  dsimp only at h
+  simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+  obtain ⟨⟨hP, hdc⟩, ht⟩ := h
+  have hP' : hPre f = true := by simpa [Gvn.Scope.of, DomScope.hPreWith_of] using hP
+  exact FuncSimV.trans (FuncSim.ofEqSub (BranchPrune.tail_sound ht c I hc hg))
+    (aliasSimV hP' (decWf_of_witnessPure hP' hdc) c I)
 
 /-! ## As a step -/
 
