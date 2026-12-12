@@ -458,4 +458,306 @@ theorem reject_phiBuilt : checkFns bpProg (mkMod bpFunc) [builtRec] = false := b
 
 end C11b
 
+/-! ## C5: helper blocks and multi-U-block chains for checked arithmetic and division -/
+
+section C5
+
+private def c5Types : Array TypeInfo := #[
+  { name := "bool", kind := .bool, storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false },
+  { name := "u256", kind := .int 256 false, storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false },
+  { name := "i256", kind := .int 256 true, storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false },
+  { name := "u64", kind := .int 64 false, storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false },
+  { name := "i8", kind := .int 8 true, storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false }
+]
+
+private def mkC5Prog (name : String) (b : Body) : Program :=
+  { version := 1, target := default, types := c5Types,
+    funcs := #[{ name, mayReturn := true, kind := .body .func false false 1 b }],
+    contract := default }
+
+private def mkC5Rec (sym : String) (params : List ParamRec) (originPs : List Class) (retCls : Class)
+    (blocks : List (Nat × List Nat)) (helpers : List (Nat × Helper)) (values : List (Nat × ValSrc))
+    (stmts : List (Nat × List URange)) (phis : List ((Nat × Nat) × PhiSrc) := [])
+    (sides : List (Nat × SiteSrc) := []) : FnRec :=
+  { symbol := sym, origin := .body 0 originPs false, params, ret := retCls,
+    prologue := [], blocks, helpers, values, roots := [], stmts, phis,
+    paramStores := [], edges := [], sides, terms := [] }
+
+private def panic11Term : HTerm := .revertWord (.imm 32 1313373041) (.imm 256 17)
+private def panic12Term : HTerm := .revertWord (.imm 32 1313373041) (.imm 256 18)
+
+-- 1. Checked uaddo splitting an N block into [1, 2] with Panic(0x11) helper 9
+private def uaddBody : Body := mkBody 2
+  #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩]
+  #[mkVal 1 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.statement 0 0)]
+  #[]
+  #[⟨#[], #[⟨0, .define 2 (.binary (.add .checked) ⟨0, .copy⟩ ⟨1, .copy⟩)⟩], .«return» (some ⟨2, .copy⟩)⟩]
+
+private def uaddProg : Program := mkC5Prog "c5_uadd" uaddBody
+
+private def uaddFunc : HFunc :=
+  { name := "c5_uadd", params := [(0, .int 256), (1, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 256), (11, .int 1)], .base (.ovf .uaddo (.var 0) (.var 1))⟩],
+        .base (.br (.var 11) 9 2)⟩,
+      ⟨2, [], [], .base (.ret [.var 10])⟩,
+      ⟨9, [], [], panic11Term⟩
+    ] }
+
+private def uaddRec : FnRec := mkC5Rec "c5_uadd"
+  [⟨.param 0, .word 256 false⟩, ⟨.param 1, .word 256 false⟩]
+  [.word 256 false, .word 256 false] (.word 256 false)
+  [(0, [1, 2])] [(9, .panic 17)] [(0, .value 0), (1, .value 1), (2, .value 10)] [(0, [⟨1, 0, 1⟩])]
+
+theorem accept_checkedUaddo : checkFns uaddProg (mkMod uaddFunc) [uaddRec] = true := by
+  decide +kernel
+
+theorem checkedUaddo_sim : FuncSim uaddProg (mkMod uaddFunc) uaddRec :=
+  checkFn_sound accept_checkedUaddo List.mem_cons_self
+
+-- 2. Multiple checked ops (usubo + umulo) in one N block: chain [1, 2, 3]
+private def multiOvfBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩, ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 1 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 1 (.statement 0 0), mkVal 1 (.statement 0 1)]
+  #[]
+  #[⟨#[], #[⟨0, .define 3 (.binary (.sub .checked) ⟨0, .copy⟩ ⟨1, .copy⟩)⟩,
+            ⟨1, .define 4 (.binary (.mul .checked) ⟨3, .copy⟩ ⟨2, .copy⟩)⟩], .«return» (some ⟨4, .copy⟩)⟩]
+
+private def multiOvfProg : Program := mkC5Prog "c5_multi_ovf" multiOvfBody
+
+private def multiOvfFunc : HFunc :=
+  { name := "c5_multi_ovf", params := [(0, .int 256), (1, .int 256), (2, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 256), (11, .int 1)], .base (.ovf .usubo (.var 0) (.var 1))⟩],
+        .base (.br (.var 11) 9 2)⟩,
+      ⟨2, [], [⟨[(12, .int 256), (13, .int 1)], .base (.ovf .umulo (.var 10) (.var 2))⟩],
+        .base (.br (.var 13) 9 3)⟩,
+      ⟨3, [], [], .base (.ret [.var 12])⟩,
+      ⟨9, [], [], panic11Term⟩
+    ] }
+
+private def multiOvfRec : FnRec := mkC5Rec "c5_multi_ovf"
+  [⟨.param 0, .word 256 false⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word 256 false⟩]
+  [.word 256 false, .word 256 false, .word 256 false] (.word 256 false)
+  [(0, [1, 2, 3])] [(9, .panic 17)]
+  [(0, .value 0), (1, .value 1), (2, .value 2), (3, .value 10), (4, .value 12)]
+  [(0, [⟨1, 0, 1⟩]), (1, [⟨2, 0, 1⟩])]
+
+theorem accept_checkedUsuboUmulo : checkFns multiOvfProg (mkMod multiOvfFunc) [multiOvfRec] = true := by
+  decide +kernel
+
+theorem checkedUsuboUmulo_sim : FuncSim multiOvfProg (mkMod multiOvfFunc) multiOvfRec :=
+  checkFn_sound accept_checkedUsuboUmulo List.mem_cons_self
+
+-- 3. Signed checked arithmetic (saddo, ssubo, smulo at narrow i8)
+private def signedOvfBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩, ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 4 (.entryParam 0), mkVal 4 (.entryParam 1), mkVal 4 (.entryParam 2),
+    mkVal 4 (.statement 0 0), mkVal 4 (.statement 0 1), mkVal 4 (.statement 0 2)]
+  #[]
+  #[⟨#[], #[⟨0, .define 3 (.binary (.add .checked) ⟨0, .copy⟩ ⟨1, .copy⟩)⟩,
+            ⟨1, .define 4 (.binary (.sub .checked) ⟨3, .copy⟩ ⟨2, .copy⟩)⟩,
+            ⟨2, .define 5 (.binary (.mul .checked) ⟨4, .copy⟩ ⟨1, .copy⟩)⟩], .«return» (some ⟨5, .copy⟩)⟩]
+
+private def signedOvfProg : Program := mkC5Prog "c5_signed_ovf" signedOvfBody
+
+private def signedOvfFunc : HFunc :=
+  { name := "c5_signed_ovf", params := [(0, .int 8), (1, .int 8), (2, .int 8)], rets := [.int 8],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 8), (11, .int 1)], .base (.ovf .saddo (.var 0) (.var 1))⟩],
+        .base (.br (.var 11) 9 2)⟩,
+      ⟨2, [], [⟨[(12, .int 8), (13, .int 1)], .base (.ovf .ssubo (.var 10) (.var 2))⟩],
+        .base (.br (.var 13) 9 3)⟩,
+      ⟨3, [], [⟨[(14, .int 8), (15, .int 1)], .base (.ovf .smulo (.var 12) (.var 1))⟩],
+        .base (.br (.var 15) 9 4)⟩,
+      ⟨4, [], [], .base (.ret [.var 14])⟩,
+      ⟨9, [], [], panic11Term⟩
+    ] }
+
+private def signedOvfRec : FnRec := mkC5Rec "c5_signed_ovf"
+  [⟨.param 0, .word 8 true⟩, ⟨.param 1, .word 8 true⟩, ⟨.param 2, .word 8 true⟩]
+  [.word 8 true, .word 8 true, .word 8 true] (.word 8 true)
+  [(0, [1, 2, 3, 4])] [(9, .panic 17)]
+  [(0, .value 0), (1, .value 1), (2, .value 2), (3, .value 10), (4, .value 12), (5, .value 14)]
+  [(0, [⟨1, 0, 1⟩]), (1, [⟨2, 0, 1⟩]), (2, [⟨3, 0, 1⟩])]
+
+theorem accept_checkedSigned : checkFns signedOvfProg (mkMod signedOvfFunc) [signedOvfRec] = true := by
+  decide +kernel
+
+theorem checkedSigned_sim : FuncSim signedOvfProg (mkMod signedOvfFunc) signedOvfRec :=
+  checkFn_sound accept_checkedSigned List.mem_cons_self
+
+-- 4. Multi-U-block chain [2, 6] jumping into a C11b phi block (verifying prev = 6 = exitU)
+private def chainPhiBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩, ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 0 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 1 (.statement 1 0), mkVal 1 (.blockParam 3 0)]
+  #[]
+  #[⟨#[], #[], .branch ⟨0, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[⟨0, .define 3 (.binary (.sub .checked) ⟨1, .copy⟩ ⟨2, .copy⟩)⟩], .goto ⟨3, #[⟨3, .copy⟩]⟩⟩,
+    ⟨#[], #[], .goto ⟨3, #[⟨2, .copy⟩]⟩⟩,
+    ⟨#[4], #[], .«return» (some ⟨4, .copy⟩)⟩]
+
+private def chainPhiProg : Program := mkC5Prog "c5_chain_phi" chainPhiBody
+
+private def chainPhiFunc : HFunc :=
+  { name := "c5_chain_phi", params := [(0, .int 1), (1, .int 256), (2, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [], .base (.br (.var 0) 2 3)⟩,
+      ⟨2, [], [⟨[(10, .int 256), (11, .int 1)], .base (.ovf .usubo (.var 1) (.var 2))⟩],
+        .base (.br (.var 11) 9 6)⟩,
+      ⟨6, [], [], .base (.jump 4)⟩,
+      ⟨3, [], [], .base (.jump 4)⟩,
+      ⟨4, [⟨30, .int 256, [(.var 10, 6), (.var 2, 3)]⟩], [], .base (.ret [.var 30])⟩,
+      ⟨9, [], [], panic11Term⟩
+    ] }
+
+private def chainPhiRec : FnRec := mkC5Rec "c5_chain_phi"
+  [⟨.param 0, .word 1 false⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word 256 false⟩]
+  [.word 1 false, .word 256 false, .word 256 false] (.word 256 false)
+  [(0, [1]), (1, [2, 6]), (2, [3]), (3, [4])] [(9, .panic 17)]
+  [(0, .value 0), (1, .value 1), (2, .value 2), (3, .value 10), (4, .value 30)]
+  [(0, [⟨2, 0, 1⟩])] [((4, 0), .blockParam 3 0)]
+
+theorem accept_chainIntoPhi : checkFns chainPhiProg (mkMod chainPhiFunc) [chainPhiRec] = true := by
+  decide +kernel
+
+theorem chainIntoPhi_sim : FuncSim chainPhiProg (mkMod chainPhiFunc) chainPhiRec :=
+  checkFn_sound accept_chainIntoPhi List.mem_cons_self
+
+-- 5. Wrapping div and rem followed by uaddo in one N block: [1, 2, 3, 4]
+private def divRemBody : Body := mkBody 2
+  #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩]
+  #[mkVal 1 (.entryParam 0), mkVal 1 (.entryParam 1),
+    mkVal 1 (.statement 0 0), mkVal 1 (.statement 0 1), mkVal 1 (.statement 0 2)]
+  #[]
+  #[⟨#[], #[⟨0, .define 2 (.binary (.div .wrapping) ⟨0, .copy⟩ ⟨1, .copy⟩)⟩,
+            ⟨1, .define 3 (.binary .rem ⟨2, .copy⟩ ⟨1, .copy⟩)⟩,
+            ⟨2, .define 4 (.binary (.add .checked) ⟨3, .copy⟩ ⟨1, .copy⟩)⟩], .«return» (some ⟨4, .copy⟩)⟩]
+
+private def divRemProg : Program := mkC5Prog "c5_divrem" divRemBody
+
+private def divRemFunc : HFunc :=
+  { name := "c5_divrem", params := [(0, .int 256), (1, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 1)], .base (.cmp .eq (.var 1) (.imm 256 0))⟩], .base (.br (.var 10) 8 2)⟩,
+      ⟨2, [], [⟨[(11, .int 256)], .base (.bin .evmUdiv (.var 0) (.var 1))⟩,
+               ⟨[(12, .int 1)], .base (.cmp .eq (.var 1) (.imm 256 0))⟩], .base (.br (.var 12) 8 3)⟩,
+      ⟨3, [], [⟨[(13, .int 256)], .base (.bin .evmUmod (.var 11) (.var 1))⟩,
+               ⟨[(14, .int 256), (15, .int 1)], .base (.ovf .uaddo (.var 13) (.var 1))⟩],
+        .base (.br (.var 15) 9 4)⟩,
+      ⟨4, [], [], .base (.ret [.var 14])⟩,
+      ⟨8, [], [], panic12Term⟩,
+      ⟨9, [], [], panic11Term⟩
+    ] }
+
+private def divRemRec : FnRec := mkC5Rec "c5_divrem"
+  [⟨.param 0, .word 256 false⟩, ⟨.param 1, .word 256 false⟩]
+  [.word 256 false, .word 256 false] (.word 256 false)
+  [(0, [1, 2, 3, 4])] [(8, .panic 18), (9, .panic 17)]
+  [(0, .value 0), (1, .value 1), (2, .value 11), (3, .value 13), (4, .value 14)]
+  [(0, [⟨1, 0, 1⟩, ⟨2, 0, 1⟩]), (1, [⟨2, 1, 2⟩, ⟨3, 0, 1⟩]), (2, [⟨3, 1, 2⟩])]
+
+theorem accept_divRem : checkFns divRemProg (mkMod divRemFunc) [divRemRec] = true := by
+  decide +kernel
+
+theorem divRem_sim : FuncSim divRemProg (mkMod divRemFunc) divRemRec :=
+  checkFn_sound accept_divRem List.mem_cons_self
+
+-- 6. Checked signed division with r.sides middle block uMid = 5
+private def divChkBody : Body := mkBody 2
+  #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩]
+  #[mkVal 2 (.entryParam 0), mkVal 2 (.entryParam 1), mkVal 2 (.statement 0 0)]
+  #[]
+  #[⟨#[], #[⟨0, .define 2 (.binary (.div .checked) ⟨0, .copy⟩ ⟨1, .copy⟩)⟩], .«return» (some ⟨2, .copy⟩)⟩]
+
+private def divChkProg : Program := mkC5Prog "c5_divchk" divChkBody
+
+private def divChkFunc : HFunc :=
+  { name := "c5_divchk", params := [(0, .int 256), (1, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 1)], .base (.cmp .eq (.var 1) (.imm 256 0))⟩], .base (.br (.var 10) 8 5)⟩,
+      ⟨5, [], [⟨[(11, .int 256), (12, .int 1)], .divOvf .sdivo (.var 0) (.var 1)⟩],
+        .base (.br (.var 12) 9 2)⟩,
+      ⟨2, [], [], .base (.ret [.var 11])⟩,
+      ⟨8, [], [], panic12Term⟩,
+      ⟨9, [], [], panic11Term⟩
+    ] }
+
+private def divChkRec : FnRec := mkC5Rec "c5_divchk"
+  [⟨.param 0, .word 256 true⟩, ⟨.param 1, .word 256 true⟩]
+  [.word 256 true, .word 256 true] (.word 256 true)
+  [(0, [1, 2])] [(8, .panic 18), (9, .panic 17)]
+  [(0, .value 0), (1, .value 1), (2, .value 11)]
+  [(0, [⟨1, 0, 1⟩, ⟨5, 0, 1⟩])] [] [(5, .stmt 0)]
+
+theorem accept_divChecked : checkFns divChkProg (mkMod divChkFunc) [divChkRec] = true := by
+  decide +kernel
+
+theorem divChecked_sim : FuncSim divChkProg (mkMod divChkFunc) divChkRec :=
+  checkFn_sound accept_divChecked List.mem_cons_self
+
+-- 7. Negative tests
+theorem reject_wrongPanicCode :
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 9 then { b with term := panic12Term } else b }) [uaddRec] = false ∧
+    checkFns uaddProg (mkMod uaddFunc) [{ uaddRec with helpers := [(9, .panic 18)] }] = false := by
+  decide +kernel
+
+theorem reject_wrongPanicSel :
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 9 then { b with term := .revertWord (.imm 32 0xdeadbeef) (.imm 256 17) } else b })
+      [uaddRec] = false := by
+  decide +kernel
+
+theorem reject_swappedBranches :
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 1 then { b with term := .base (.br (.var 11) 2 9) } else b }) [uaddRec] = false := by
+  decide +kernel
+
+theorem reject_contOrHelperPhi :
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 2 then { b with phis := [⟨20, .int 256, []⟩] } else b }) [uaddRec] = false ∧
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 9 then { b with phis := [⟨20, .int 256, []⟩] } else b }) [uaddRec] = false := by
+  decide +kernel
+
+theorem reject_helperReturnsOrHasBody :
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 9 then { b with term := .base (.ret []) } else b }) [uaddRec] = false ∧
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 9 then { b with body := [⟨[(20, .int 256)], .base (.bin .add (.var 0) (.var 1))⟩] } else b })
+      [uaddRec] = false := by
+  decide +kernel
+
+theorem reject_signednessMismatch :
+    checkFns uaddProg (mkMod { uaddFunc with blocks := uaddFunc.blocks.map fun b =>
+      if b.id == 1 then { b with body := [⟨[(10, .int 256), (11, .int 1)], .base (.ovf .saddo (.var 0) (.var 1))⟩] }
+      else b }) [uaddRec] = false ∧
+    checkFns (mkC5Prog "c5_uadd" { uaddBody with
+      values := #[mkVal 2 (.entryParam 0), mkVal 2 (.entryParam 1), mkVal 2 (.statement 0 0)] })
+      (mkMod uaddFunc)
+      [mkC5Rec "c5_uadd" [⟨.param 0, .word 256 true⟩, ⟨.param 1, .word 256 true⟩]
+        [.word 256 true, .word 256 true] (.word 256 true)
+        [(0, [1, 2])] [(9, .panic 17)] [(0, .value 0), (1, .value 1), (2, .value 10)] [(0, [⟨1, 0, 1⟩])]] = false := by
+  decide +kernel
+
+theorem reject_unclaimedSide :
+    checkFns uaddProg (mkMod uaddFunc) [{ uaddRec with sides := [(99, .stmt 0)] }] = false := by
+  decide +kernel
+
+end C5
+
 end Fe.Link2.Holder
