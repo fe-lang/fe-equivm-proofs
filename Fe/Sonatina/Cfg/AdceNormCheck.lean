@@ -227,4 +227,24 @@ def go (structs : List (String × List Ty)) (globals : List HGlobal) (f' : HFunc
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   go structs globals f' (2 * f.blocks.length + 3) f
 
+/-- `go` using supplied witness dominator trees `doms` (one per `deadStep?` round; falls back to `AdceH.checkFunc` when exhausted). -/
+def goWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (f' : HFunc) :
+    List Steps.DomTree → Nat → HFunc → Bool
+  | _, 0, _ => false
+  | doms, n + 1, g =>
+    match collapseStep? g f' with
+    | some c => Collapse.checkFunc g c && goWithDom structs globals f' doms n c
+    | none =>
+      match deadStep? g f' with
+      | some d =>
+        match doms with
+        | T :: rest => AdceH.checkFuncWithDom structs globals T g d && goWithDom structs globals f' rest n d
+        | [] => AdceH.checkFunc structs globals g d && goWithDom structs globals f' [] n d
+      | none => finish structs f' g
+
+/-- Witness-passing `AdceNorm` check: supplies precomputed dominator trees `doms` for the `AdceH` rounds. -/
+def checkFuncWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (doms : List Steps.DomTree)
+    (f f' : HFunc) : Bool :=
+  goWithDom structs globals f' doms (2 * f.blocks.length + 3) f
+
 end Fe.Sonatina.Cfg.AdceNorm

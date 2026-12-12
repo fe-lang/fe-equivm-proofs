@@ -355,6 +355,11 @@ def callerWhy (f : HFunc) (s : InlineSite) (r : String) : String :=
     | none => r
   | none => r
 
+/-- Whether every terminator target in `f` names a block present in `f`. -/
+def noDanglingSuccs (f : HFunc) : Bool :=
+  let B := Steps.NatMap.ofListBy (·.id) f.blocks
+  f.blocks.all fun b => b.term.succs.all fun t => (B.find? t).isSome
+
 /-- One site on the running module `M`: the caller after it put in place of the caller, and the names of the functions
     whose current version `hPre` accepts (the caller's is dropped: it changed). -/
 def site (M : HModule) (ok : List String) (s : InlineSite) : Except String (HModule × List String) := do
@@ -363,7 +368,7 @@ def site (M : HModule) (ok : List String) (s : InlineSite) : Except String (HMod
   let ok ← ensure ok g
   let ok ← (ensure ok f).mapError (callerWhy f s)
   let f' ← rebuild M.structs f g s
-  let ok' := if s.shape != .full || s.cont.isSome then ok else ok.filter (!nameEq · f.name)
+  let ok' := if s.shape != .full || s.cont.isSome || noDanglingSuccs f' then ok else ok.filter (!nameEq · f.name)
   return (M.updateF [f'], ok')
 
 /-- The sites in order, on the running module; an error names the site's index, caller and callee. -/

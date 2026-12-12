@@ -156,7 +156,7 @@ def checkFunc (S : HSection) (f f' : HFunc) : Bool :=
   let p := mids f f'
   AddFresh.addOkWithB condInst f p.1 &&
     let Sc := DomScope.of p.1
-    termsOkWith Sc.defs Sc.dom p.1 p.2 && AdceH.checkFunc S.module.structs S.module.globals p.2 f' &&
+    termsOkWith Sc.defs Sc.dom p.1 p.2 && AdceH.checkFuncNoPre S.module.structs S.module.globals p.2 f' &&
       hPreWith Sc.skel Sc.dom
 
 /-- Witness-passing `BrCanonX` check: takes precomputed intermediate functions `f₁` and `f₂`,
@@ -164,7 +164,7 @@ def checkFunc (S : HSection) (f f' : HFunc) : Bool :=
 def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (f f' f₁ f₂ : HFunc) : Bool :=
   (decide (f₁ = f) || AddFresh.addOkWithB condInst f f₁) &&
     let Sc := DomScope.of f₁
-    termsOkWith Sc.defs Sc.dom f₁ f₂ && AdceH.checkFunc structs globals f₂ f' &&
+    termsOkWith Sc.defs Sc.dom f₁ f₂ && AdceH.checkFuncNoPre structs globals f₂ f' &&
       hPreWith Sc.skel Sc.dom
 
 end Fe.Sonatina.Stage3.Place.BrCanonX

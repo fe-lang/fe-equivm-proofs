@@ -388,6 +388,21 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
   FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg)
     (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
 
+/-- Soundness of the single-scope witness-passing `AggAlias.checkWitness`. -/
+theorem checkWitness_combined_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f₁ f₂ : HFunc} {L : List (Nat × Operand)}
+    (h : checkWitness structs globals f₁ f₂ L = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
+  unfold checkWitness at h
+  split at h
+  · exact AdceH.checkFunc_sound h c I hc hg
+  · simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, ImmFold.mapFuncM_eq,
+      Bool.and_eq_true] at h
+    obtain ⟨⟨hP, hW⟩, hA⟩ := h
+    exact FuncSim.trans_eqWith (AdceH.checkFuncWithDom_sound hA c I hc hg)
+      (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its extracts substituted. -/

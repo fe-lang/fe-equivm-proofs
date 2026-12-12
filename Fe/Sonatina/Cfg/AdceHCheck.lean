@@ -779,6 +779,32 @@ def checkFuncS (structs : List (String × List Ty)) (globals : List HGlobal) (sy
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   checkFuncS structs globals [] f f'
 
+/-- `checkFuncS` without the trailing `hPre` check (for callers that already hold `hPreWith f.skel T = true`). -/
+def checkFuncSNoPre (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (f f' : HFunc) : Bool :=
+  if f'.name != f.name || f'.blocks.length != f.blocks.length ||
+      !decide (f'.params = f.params) || !decide (f'.rets = f.rets) then false
+  else if decide (f' = f) then true
+  else match collectBlocks (f'.blocks.zip f.blocks) [] [] with
+    | none => false
+    | some (rmPhis, rmStmts) =>
+      if rmPhis.isEmpty && rmStmts.isEmpty then true
+      else
+        let rmIds := rmPhis.map (·.dst) ++ rmStmts.flatMap fun s => s.dsts.map (·.1)
+        let rmSet := natSet rmIds
+        if !funcDisjoint f' rmSet then false
+        else
+          let declsM := Steps.NatMap.ofList f.decls
+          let hasCL := rmStmts.any fun s => match s.inst with | .constLoad _ _ => true | _ => false
+          let S := if hasCL then SccpLoad.refsOf structs f else []
+          rmPhis.all (rmPhiM structs declsM) &&
+            rmStmts.all (fun s => rmInstSM structs globals syms declsM s || constLoadOk structs globals S s)
+
+/-- `checkFunc` without the trailing `hPre` check. -/
+def checkFuncNoPre (structs : List (String × List Ty)) (globals : List HGlobal)
+    (f f' : HFunc) : Bool :=
+  checkFuncSNoPre structs globals [] f f'
+
 /-- `checkFuncS` reusing a precomputed dominator tree `T` for `f` (`checkFuncSWithDom_eq`). -/
 def checkFuncSWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (T : Steps.DomTree) (f f' : HFunc) : Bool :=

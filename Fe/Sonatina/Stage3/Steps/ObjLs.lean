@@ -461,6 +461,29 @@ theorem witnessHopV {structs : List (String × List Ty)} {globals : List HGlobal
       (FuncSimV.trans hfwd
         (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA)))))
 
+/-- Witness-passing `ObjLs` hop using a precomputed dominator tree `T` for the `AdceH` check. -/
+theorem witnessHopVWithDom {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T : Steps.DomTree} {f f' f₁ f₂ f₃ : HFunc} {X : List (Nat × Nat)} {R : Entry} {L : List (Nat × Operand)}
+    (hA : AddFresh.addOkB f f₁ = true)
+    (hP : hPre f₁ = true)
+    (hR : hintOk structs f₁ R = true)
+    (hL : fwdOf structs f₁ X R (fun y => !inSet (natSet f'.ids) y) = L)
+    (hLoc : LoadStore.locatedB f₁ L = true)
+    (hD : Cfg.AdceH.checkFuncWithDom structs globals T (mapFunc L f₁) f₂ = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals)
+    (hG : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₃ f₂) :
+    FuncSimV c I f₃ f := by
+  subst hc
+  have hLoc' : LoadStore.locatedB f₁ (fwdOf c.structs f₁ X R (fun y => !inSet (natSet f'.ids) y)) = true := by
+    rw [hL]; exact hLoc
+  have hfwd : FuncSimV c I (mapFunc L f₁) f₁ := by
+    rw [← hL]
+    exact fwdSim hP hR (fwdWf_of hP (LoadStore.locatedB_sound hP hLoc'))
+  exact FuncSimV.trans (FuncSim.ofEqSub hG)
+    (FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFuncWithDom_sound hD c I rfl hg))
+      (FuncSimV.trans hfwd
+        (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA)))))
+
 /-- Witness-passing section refinement: proves `H.SecRefines (S'.update pre) S'` from explicit
     per-function intermediate stages `(p3, p4)` without invoking `ObjLs.plan`, `stage2`,
     `stage3`, `deadVals`, or `dropStores` inside the kernel. -/

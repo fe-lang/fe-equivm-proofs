@@ -161,4 +161,25 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (
     (decide (f₃ = f₂) || Collapse.checkFunc f₂ f₃) &&
     hopsAB ⟨⟨structs, [], none, globals⟩, "", []⟩ f f₂ L
 
+/-- `hopsAB` reusing a supplied witness dominator tree `T` for `f`. -/
+def hopsABWithDom (S : HSection) (T : Steps.DomTree) (f f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
+  decide (f₂ = f) ||
+    match L with
+    | [] => AdceH.checkFuncWithDom S.module.structs S.module.globals T f f₂
+    | _ =>
+      let sk := f.skel
+      let defs := Steps.defsOf sk
+      let bm := f.blockMap
+      let pm := AliasGen.phiMap f
+      let LM := Steps.NatMap.ofList L
+      L.all (fun p => AliasGen.atEnterBM bm pm defs T LM p.1 p.2) &&
+        AdceH.checkFuncWithDom S.module.structs S.module.globals T (ImmFold.mapFuncM L f) f₂ && hPreWith sk T
+
+/-- Witness-passing `CleanupX` check with a precomputed dominator tree `T` for `f`. -/
+def checkWitnessWithDom (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (f₂ f₃ : HFunc) : Bool :=
+  checkMergeH f₃ f' &&
+    (decide (f₃ = f₂) || Collapse.checkFunc f₂ f₃) &&
+    hopsABWithDom ⟨⟨structs, [], none, globals⟩, "", []⟩ T f f₂ L
+
 end Fe.Sonatina.Stage3.Place.CleanupX

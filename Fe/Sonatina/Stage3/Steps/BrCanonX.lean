@@ -499,12 +499,278 @@ theorem condInst_pure {c : H.Ctx} {I : ExecutionEnv} (s : HStmt) (h : condInst s
   | malloc hs' => rw [hs'] at h; simp [condInst] at h
   | exhausted hs' => rw [hs'] at h; simp [condInst] at h
 
+/-- Every block pair accepted by `termEqOk` preserves the set of successor targets, and
+    any rewritten branch condition satisfies `useOkE`. -/
+private theorem termEqOk_succs_and_args {D : Steps.NatMap Steps.Def} {T : Steps.DomTree} {f₁ : HFunc}
+    {b : HBlock} {t' : HTerm} (h : termEqOk (ctxOfWith f₁ D T) b t' = true) :
+    (∀ t, t ∈ t'.skel.succs ↔ t ∈ b.term.skel.succs) ∧
+    (t' = b.term ∨ ∀ o ∈ t'.skel.args, Steps.useOkE D T b.id b.body.length o = true) := by
+  unfold termEqOk at h
+  simp only [Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with rfl | h
+  · exact ⟨fun _ => Iff.rfl, .inl rfl⟩
+  · cases hbt : b.term with
+    | base tb =>
+      cases tb with
+      | br c nz z =>
+        cases ht' : t' with
+        | base tb' =>
+          cases tb' with
+          | br c' nz' z' =>
+            rw [hbt, ht'] at h
+            simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+            obtain ⟨hu, -, htg⟩ := h
+            refine ⟨fun t => ?_, .inr fun o ho => ?_⟩
+            · rcases htg with ⟨⟨rfl, rfl⟩, -⟩ | ⟨⟨rfl, rfl⟩, -⟩
+              · rfl
+              · simp [HTerm.skel, Term.succs, or_comm]
+            · simp only [HTerm.skel, Term.args, List.mem_singleton] at ho
+              subst ho
+              exact hu
+          | _ => rw [hbt, ht'] at h; cases h
+        | _ => rw [hbt, ht'] at h; cases h
+      | _ => rw [hbt] at h; cases h
+    | _ => rw [hbt] at h; cases h
+
+private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ {a : α}, a ∈ l₁ → ∃ b ∈ l₂, R a b
+  | _, _, .nil, _, h => nomatch h
+  | _ :: _, b :: _, .cons hr hl, _, ha => by
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact ⟨b, List.mem_cons_self .., hr⟩
+    · obtain ⟨b', hb', hrb⟩ := forall₂_mem_left hl ha
+      exact ⟨b', List.mem_cons_of_mem _ hb', hrb⟩
+
+private theorem predMap_fold_equiv {bs₂ bs₁ : List Block}
+    (hall : List.Forall₂ (fun b' b => b'.id = b.id ∧ ∀ t, t ∈ b'.term.succs ↔ t ∈ b.term.succs) bs₂ bs₁) :
+    ∀ {m₂ m₁ : Steps.NatMap (List Nat)},
+      (∀ k x, x ∈ (m₂.find? k).getD [] ↔ x ∈ (m₁.find? k).getD []) →
+      ∀ k x,
+        x ∈ ((bs₂.foldl (fun m b => b.term.succs.foldl (fun m s => m.insert s (b.id :: (m.find? s).getD [])) m) m₂).find? k).getD [] ↔
+        x ∈ ((bs₁.foldl (fun m b => b.term.succs.foldl (fun m s => m.insert s (b.id :: (m.find? s).getD [])) m) m₁).find? k).getD [] := by
+  induction hall with
+  | nil => intro m₂ m₁ hm; exact hm
+  | @cons b₂ b₁ bs₂ bs₁ hhd _ ih =>
+    intro m₂ m₁ hm
+    apply ih
+    intro k x
+    have step : ∀ (ss : List Nat) (m : Steps.NatMap (List Nat)) (bid k x : Nat),
+        x ∈ ((ss.foldl (fun m s => m.insert s (bid :: (m.find? s).getD [])) m).find? k).getD [] ↔
+        (k ∈ ss ∧ x = bid) ∨ x ∈ (m.find? k).getD [] := by
+      intro ss
+      induction ss with
+      | nil => intro m bid k x; simp
+      | cons s ss ihs =>
+        intro m bid k x
+        rw [List.foldl_cons, ihs, Steps.NatMap.find?_insert]
+        by_cases hks : k = s
+        · subst hks
+          simp only [↓reduceIte, Option.getD_some, List.mem_cons]
+          tauto
+        · simp only [↓reduceIte, List.mem_cons, hks, false_or]
+    rw [step, step, hhd.1, hhd.2 k, hm k x]
+
+private theorem ofListBy_isSome_of_map_eq {α β : Type} (f : α → Nat) (g : β → Nat)
+    {l₁ : List α} {l₂ : List β} (h : l₁.map f = l₂.map g) (k : Nat) :
+    ((Steps.NatMap.ofListBy f l₁).find? k).isSome = ((Steps.NatMap.ofListBy g l₂).find? k).isSome := by
+  have h1 : ∀ {γ : Type} (key : γ → Nat) (l : List γ) (k : Nat),
+      ((Steps.NatMap.ofListBy key l).find? k).isSome = (l.map key).contains k := by
+    intro γ key l k
+    rw [Steps.NatMap.find?_ofListBy]
+    induction l with
+    | nil => rfl
+    | cons a l ih =>
+      simp only [List.find?_cons, List.map_cons, List.contains_cons]
+      by_cases hk : key a = k
+      · subst hk; simp
+      · have h1 : (key a == k) = false := beq_false_of_ne hk
+        have h2 : (k == key a) = false := beq_false_of_ne (Ne.symm hk)
+        simp [h1, h2, ih]
+  rw [h1, h1, h]
+
+private theorem succMap_equiv {bs₂ bs₁ : List Block}
+    (hall : List.Forall₂ (fun b' b => b'.id = b.id ∧ ∀ t, t ∈ b'.term.succs ↔ t ∈ b.term.succs) bs₂ bs₁) (k : Nat) :
+    (((Steps.NatMap.ofList (bs₂.map fun b => (b.id, b.term.succs))).find? k).isSome =
+     ((Steps.NatMap.ofList (bs₁.map fun b => (b.id, b.term.succs))).find? k).isSome) ∧
+    (∀ t, t ∈ ((Steps.NatMap.ofList (bs₂.map fun b => (b.id, b.term.succs))).find? k).getD [] ↔
+          t ∈ ((Steps.NatMap.ofList (bs₁.map fun b => (b.id, b.term.succs))).find? k).getD []) := by
+  rw [Steps.NatMap.find?_ofList, Steps.NatMap.find?_ofList]
+  induction hall with
+  | nil => exact ⟨rfl, fun _ => Iff.rfl⟩
+  | @cons b₂ b₁ bs₂ bs₁ hhd _ ih =>
+    simp only [List.map_cons, List.lookup_cons, hhd.1]
+    cases (k == b₁.id) with
+    | true => exact ⟨rfl, hhd.2⟩
+    | false => exact ih
+
+/-- `termsOkWith` preserves `hPreWith` for any validated dominator tree `T`: swapping or rewriting
+    branch conditions keeps block ids, definitions, predecessor sets, successor sets, and terminator SSA. -/
+theorem termsOkWith_preserves_hPreWith {T : Steps.DomTree} {f₁ f₂ : HFunc}
+    (hP : hPreWith f₁.skel T = true)
+    (hT : termsOkWith (Steps.defsOf f₁.skel) T f₁ f₂ = true) :
+    hPreWith f₂.skel T = true := by
+  simp only [termsOkWith, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at hT
+  obtain ⟨⟨hp, hlen⟩, hall⟩ := hT
+  have hrel : List.Forall₂ (fun b' b => b'.id = b.id ∧ b'.phis = b.phis ∧ b'.body = b.body ∧
+      termEqOk (ctxOfWith f₁ (Steps.defsOf f₁.skel) T) b b'.term = true) f₂.blocks f₁.blocks := by
+    rw [List.forall₂_iff_zip]
+    refine ⟨hlen, fun {b' b} hm => ?_⟩
+    have := hall (b', b) hm
+    simp only at this
+    exact ⟨this.1.1.1, this.1.1.2, this.1.2, this.2⟩
+  have hskrel : List.Forall₂ (fun b' b => b'.id = b.id ∧ b'.phis = b.phis ∧ b'.body = b.body ∧
+      (∀ t, t ∈ b'.term.succs ↔ t ∈ b.term.succs) ∧
+      (b'.term = b.term ∨ ∀ o ∈ b'.term.args, Steps.useOkE (Steps.defsOf f₁.skel) T b.id b.body.length o = true))
+      f₂.skel.blocks f₁.skel.blocks := by
+    simp only [skel_blocks]
+    rw [List.forall₂_map_left_iff, List.forall₂_map_right_iff]
+    refine hrel.imp fun b' b hr => ?_
+    obtain ⟨hid, hph, hbd, hok⟩ := hr
+    obtain ⟨hsucc, hargs⟩ := termEqOk_succs_and_args hok
+    exact ⟨hid, hph, by simp [HBlock.skel, hbd], hsucc,
+      hargs.imp (fun heq => by simp [HBlock.skel, heq]) (fun h => by simpa [HBlock.skel] using h)⟩
+  have hsksucc : List.Forall₂ (fun b' b => b'.id = b.id ∧ ∀ t, t ∈ b'.term.succs ↔ t ∈ b.term.succs)
+      f₂.skel.blocks f₁.skel.blocks :=
+    hskrel.imp fun _ _ hr => ⟨hr.1, hr.2.2.2.1⟩
+  have hids : f₂.skel.blocks.map (·.id) = f₁.skel.blocks.map (·.id) := by
+    have go : ∀ {l₂ l₁ : List Block}, List.Forall₂ (fun b' b => b'.id = b.id ∧ ∀ t, t ∈ b'.term.succs ↔ t ∈ b.term.succs) l₂ l₁ →
+        l₂.map (·.id) = l₁.map (·.id) := by
+      intro l₂ l₁ h; induction h with
+      | nil => rfl
+      | cons hhd _ ih => simp [hhd.1, ih]
+    exact go hsksucc
+  have hlen_sk : f₂.skel.blocks.length = f₁.skel.blocks.length := by
+    simpa [skel_blocks] using hlen
+  have hcfg₁ := hPreWith_cfgOk hP
+  have hval₁ := hPreWith_valid hP
+  have hssa₁ := hPreWith_ssa hP
+  have hhead : match f₂.skel.blocks.head?, f₁.skel.blocks.head? with
+      | none, none => True
+      | some e₂, some e₁ => e₂.id = e₁.id ∧ e₂.phis = e₁.phis
+      | _, _ => False := by
+    cases hb₂ : f₂.skel.blocks with
+    | nil =>
+      rw [hb₂] at hskrel
+      cases hb₁ : f₁.skel.blocks with
+      | nil => trivial
+      | cons _ _ => rw [hb₁] at hskrel; cases hskrel
+    | cons e₂ bs₂ =>
+      rw [hb₂] at hskrel
+      cases hb₁ : f₁.skel.blocks with
+      | nil => rw [hb₁] at hskrel; cases hskrel
+      | cons e₁ bs₁ =>
+        rw [hb₁] at hskrel
+        cases hskrel with
+        | cons he _ => exact ⟨he.1, he.2.1⟩
+  have hcfg₂ : f₂.skel.cfgOk = true := by
+    unfold Func.cfgOk at hcfg₁ ⊢
+    cases hh₂ : f₂.skel.blocks.head? with
+    | none =>
+      cases hh₁ : f₁.skel.blocks.head? with
+      | none => rw [hh₁] at hcfg₁; cases hcfg₁
+      | some _ => rw [hh₂, hh₁] at hhead; exact hhead.elim
+    | some e₂ =>
+      cases hh₁ : f₁.skel.blocks.head? with
+      | none => rw [hh₂, hh₁] at hhead; exact hhead.elim
+      | some e₁ =>
+        rw [hh₂, hh₁] at hhead
+        rw [hh₁] at hcfg₁
+        simp only [Bool.and_eq_true, List.all_eq_true] at hcfg₁ ⊢
+        obtain ⟨⟨hephi, hdist⟩, hblks⟩ := hcfg₁
+        have hB : ∀ t, ((Steps.NatMap.ofListBy (·.id) f₂.skel.blocks).find? t).isSome =
+            ((Steps.NatMap.ofListBy (·.id) f₁.skel.blocks).find? t).isSome :=
+          ofListBy_isSome_of_map_eq (fun b : Block => b.id) (fun b : Block => b.id) hids
+        have hPeq : ∀ k x,
+            x ∈ ((Steps.predMap f₂.skel).find? k).getD [] ↔ x ∈ ((Steps.predMap f₁.skel).find? k).getD [] := by
+          unfold Steps.predMap
+          exact predMap_fold_equiv hsksucc (fun _ _ => Iff.rfl)
+        refine ⟨⟨by rw [hhead.2]; exact hephi, by rw [hids]; exact hdist⟩, ?_⟩
+        intro b₂ hb₂
+        obtain ⟨b₁, hb₁, hr⟩ := forall₂_mem_left hskrel hb₂
+        have h1 := hblks b₁ hb₁
+        refine ⟨fun t ht => ?_, fun phi hphi => ?_⟩
+        · have := h1.1 t ((hr.2.2.2.1 t).mp ht)
+          exact ⟨by rw [hhead.1]; exact this.1, by rw [hB t]; exact this.2⟩
+        · have hph1 := h1.2 phi (hr.2.1 ▸ hphi)
+          rw [hr.1]
+          simp only [List.contains_iff_mem] at hph1 ⊢
+          refine ⟨⟨hph1.1.1, fun x hx => (hPeq b₁.id x).mpr (hph1.1.2 x hx)⟩,
+            fun x hx => hph1.2 x ((hPeq b₁.id x).mp hx)⟩
+  have hval₂ : T.valid f₂.skel = true := by
+    unfold Steps.DomTree.valid at hval₁ ⊢
+    cases hh₂ : f₂.skel.blocks.head? with
+    | none =>
+      cases hh₁ : f₁.skel.blocks.head? with
+      | none => rw [hh₁] at hval₁; cases hval₁
+      | some _ => rw [hh₂, hh₁] at hhead; exact hhead.elim
+    | some e₂ =>
+      cases hh₁ : f₁.skel.blocks.head? with
+      | none => rw [hh₂, hh₁] at hhead; exact hhead.elim
+      | some e₁ =>
+        rw [hh₂, hh₁] at hhead
+        rw [hh₁] at hval₁
+        simp only [hhead.1, hlen_sk, Bool.and_eq_true] at hval₁ ⊢
+        obtain ⟨hcore, hpost⟩ := hval₁
+        refine ⟨hcore, ?_⟩
+        cases hpe : T.post.find? e₁.id with
+        | none => rw [hpe] at hpost; cases hpost
+        | some pe =>
+          rw [hpe] at hpost
+          simp only [List.all_eq_true] at hpost ⊢
+          intro b₂ hb₂
+          obtain ⟨b₁, hb₁, hr⟩ := forall₂_mem_left hskrel hb₂
+          have h1 := hpost b₁ hb₁
+          rw [hr.1]
+          simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true, List.all_eq_true] at h1 ⊢
+          rcases h1 with hnr | ⟨hdom, hsucc⟩
+          · exact .inl hnr
+          · refine .inr ⟨?_, fun t ht => ?_⟩
+            · rcases hdom with heq | hdom
+              · exact .inl heq
+              · right
+                cases hid : T.idom.find? b₁.id <;> cases hpk : T.post.find? b₁.id <;>
+                  rw [hid, hpk] at hdom
+                all_goals try exact hdom
+                simp only [Bool.and_eq_true] at hdom ⊢
+                exact ⟨⟨hdom.1.1, by unfold Steps.succMap at hdom ⊢; rw [(succMap_equiv hsksucc _).1]; exact hdom.1.2⟩, hdom.2⟩
+            · exact hsucc t (by unfold Steps.succsOf Steps.succMap at ht ⊢; exact ((succMap_equiv hsksucc b₁.id).2 t).mp ht)
+  have hdefs : Steps.defList f₂.skel = Steps.defList f₁.skel := by
+    unfold Steps.defList
+    have hpar : f₂.skel.params = f₁.skel.params := by simp [HFunc.skel, hp]
+    rw [hpar]
+    congr 1
+    have go : ∀ {l₂ l₁ : List Block},
+        List.Forall₂ (fun b' b => b'.id = b.id ∧ b'.phis = b.phis ∧ b'.body = b.body) l₂ l₁ →
+        l₂.flatMap (fun b => b.phis.map (fun phi => (phi.dst, Steps.Def.phi b.id)) ++
+          b.body.zipIdx.flatMap (fun p => p.1.dsts.map (fun d => (d.1, Steps.Def.stmt b.id p.2)))) =
+        l₁.flatMap (fun b => b.phis.map (fun phi => (phi.dst, Steps.Def.phi b.id)) ++
+          b.body.zipIdx.flatMap (fun p => p.1.dsts.map (fun d => (d.1, Steps.Def.stmt b.id p.2)))) := by
+      intro l₂ l₁ h; induction h with
+      | nil => rfl
+      | cons hhd _ ih => simp only [List.flatMap_cons, hhd.1, hhd.2.1, hhd.2.2, ih]
+    exact go (hskrel.imp fun _ _ hr => ⟨hr.1, hr.2.1, hr.2.2.1⟩)
+  have hssa₂ : Steps.ssa f₂.skel T = true := by
+    unfold Steps.ssa at hssa₁ ⊢
+    simp only [Steps.defsOf, hdefs, Bool.and_eq_true, List.all_eq_true] at hssa₁ ⊢
+    refine ⟨hssa₁.1, fun b₂ hb₂ => ?_⟩
+    obtain ⟨b₁, hb₁, hr⟩ := forall₂_mem_left hskrel hb₂
+    have h1 := hssa₁.2 b₁ hb₁
+    simp only [hr.1, hr.2.1, hr.2.2.1, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true] at h1 ⊢
+    rcases h1 with hnr | ⟨⟨hph, hbd⟩, htm⟩
+    · exact .inl hnr
+    · refine .inr ⟨⟨hph, hbd⟩, fun o ho => ?_⟩
+      rcases hr.2.2.2.2 with heq | hargs
+      · rw [heq] at ho; exact htm o ho
+      · exact hargs o ho
+  simp only [hPreWith, hcfg₂, hval₂, hssa₂, Bool.and_self]
+
 theorem checkFunc_sound {S : HSection} {f f' : HFunc} (h : checkFunc S f f' = true) (I : ExecutionEnv) :
     FuncSimV S.ctx I f' f := by
   unfold checkFunc at h
-  simp only [DomScope.defs_of, DomScope.dom_of, DomScope.hPreWith_of, Bool.and_eq_true] at h
+  simp only [DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true] at h
   obtain ⟨hA, ⟨hT, hD⟩, hP⟩ := h
-  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hD S.ctx I rfl rfl))
+  have hP₂ := termsOkWith_preserves_hPreWith hP hT
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncNoPre_sound hP₂ hD S.ctx I rfl rfl))
     (FuncSimV.trans (TermEq.termSimV hP (client hP) (termsOk_spec hT) (termOk_sound hP))
       (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkWithB_sound (fun s hs => condInst_pure s hs) hA))))
 
@@ -514,14 +780,15 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
     FuncSimV c I f' f := by
   unfold checkWitness at h
-  simp only [DomScope.defs_of, DomScope.dom_of, DomScope.hPreWith_of, Bool.and_eq_true,
+  simp only [DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true,
     Bool.or_eq_true, decide_eq_true_eq] at h
   obtain ⟨hA, ⟨hT, hD⟩, hP⟩ := h
+  have hP₂ := termsOkWith_preserves_hPreWith hP hT
   have h1 : FuncSimV c I f₁ f := by
     rcases hA with rfl | hA
     · exact FuncSim.ofEqSub (FuncSim.refl (fundH c I) f₁)
     · exact FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkWithB_sound (fun s hs => condInst_pure s hs) hA))
-  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hD c I hc hg))
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncNoPre_sound hP₂ hD c I hc hg))
     (FuncSimV.trans (TermEq.termSimV hP (client hP) (termsOk_spec hT) (termOk_sound hP)) h1)
 
 /-! ## As a step -/

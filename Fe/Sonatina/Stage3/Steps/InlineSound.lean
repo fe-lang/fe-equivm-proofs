@@ -124,7 +124,7 @@ theorem site_sound {S : HSection} {ok ok' : List String} {s : InlineSite} {M' : 
         · rw [if_neg (by simpa using hh)] at hn
           subst hn
           exact FuncSim.refl (Rel.eq_fund _) _ _
-  · by_cases hk : (s.shape != .full || s.cont.isSome) = true
+  · by_cases hk : (s.shape != .full || s.cont.isSome || noDanglingSuccs f') = true
     · simp only [hk, ↓reduceIte] at hn
       by_cases hnf : n = f.name
       · subst hnf

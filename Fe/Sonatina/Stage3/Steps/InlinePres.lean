@@ -533,8 +533,7 @@ theorem Raw.OkW.mem_copies_iff {structs : List (String × List Ty)} {f g : HFunc
   exact go hok.copies
 
 theorem full_cfgOk {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : Steps.DomTree} {R : Raw}
-    (hok : R.OkW structs f g Tf Tg) (hbd : runsSrcDisjoint R.blks = true) (hrnd : R.returns.Nodup)
-    (hcont : R.cont.isSome = true) :
+    (hok : R.OkW structs f g Tf Tg) (hbd : runsSrcDisjoint R.blks = true) (hrnd : R.returns.Nodup) :
     (fraw f R).skel.cfgOk = true := by
   obtain ⟨ef, hef, hefphi, hfnd, hfblk⟩ := cfgOk_spec (hPreWith_cfgOk hok.hpf)
   obtain ⟨eg, heg, hegphi, hgnd, hgblk⟩ := cfgOk_spec (hPreWith_cfgOk hok.hpg)
@@ -959,8 +958,8 @@ theorem full_cfgOk {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : S
           have := lt_nextBlock (succ_mem_blockLabels hok.mem hbs); omega
     · -- continuation `R.C`
       simp only [Raw.C] at hφ ⊢
-      rcases hok.cont with ⟨hcn, -⟩ | ⟨-, hco⟩
-      · rw [hcn] at hcont; cases hcont
+      rcases hok.cont with ⟨-, -, -, hcp⟩ | ⟨-, hco⟩
+      · rw [hcp] at hφ; cases hφ
       rcases hco.shape with ⟨_, _, _, _, hcp, -, -, -, -⟩ | ⟨ps, rets, -, -, -, hrets, hcp⟩
       · rw [hcp] at hφ; cases hφ
       rw [hcp, List.mem_reverse, List.mem_map] at hφ
@@ -2131,11 +2130,11 @@ theorem phiUseOkE_of_useOkE_end {F : Func} {T : Steps.DomTree} {b k : Nat}
 theorem full_pres_case1 {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : Steps.DomTree} {R : Raw}
     (hok : R.OkW structs f g Tf Tg) (hbd : runsSrcDisjoint R.blks = true)
     (hrnd : R.returns.Nodup) (hcnd : ∀ φ ∈ R.cphis, inDst R.vals φ.dst = false)
-    (hcont : R.cont.isSome = true) {e₀ : HBlock} (he₀ : f.blocks.head? = some e₀)
+    {e₀ : HBlock} (he₀ : f.blocks.head? = some e₀)
     (hunreach : ¬ ∃ bs, Steps.Path f.skel e₀.id R.b.id bs) :
     ∃ Tf', hPreWith (fraw f R).skel Tf' = true := by
   set F' := (fraw f R).skel
-  have hcfg' : F'.cfgOk = true := full_cfgOk hok hbd hrnd hcont
+  have hcfg' : F'.cfgOk = true := full_cfgOk hok hbd hrnd
   have hvf := hPreWith_valid hok.hpf
   have hfnd := hPreWith_ids hok.hpf
   have hnd' : (F'.blocks.map (·.id)).Nodup := by
@@ -2472,14 +2471,14 @@ theorem callee_path_copied {structs : List (String × List Ty)} {f g : HFunc} {T
 theorem full_pres_case2 {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : Steps.DomTree} {R : Raw}
     (hok : R.OkW structs f g Tf Tg) (hbd : runsSrcDisjoint R.blks = true)
     (hrnd : R.returns.Nodup) (hcnd : ∀ φ ∈ R.cphis, inDst R.vals φ.dst = false)
-    (hcont : R.cont.isSome = true) {e₀ eg₀ : HBlock} (he₀ : f.blocks.head? = some e₀)
+    {e₀ eg₀ : HBlock} (he₀ : f.blocks.head? = some e₀)
     (heg₀ : g.blocks.head? = some eg₀)
     (hreach_b : ∃ bs, Steps.Path f.skel e₀.id R.b.id bs)
     (hno_ret : ∀ u ∈ R.returns, ¬ ∃ bs, Steps.Path g.skel eg₀.id u bs) :
     ∃ Tf', hPreWith (fraw f R).skel Tf' = true := by
   classical
   set F' := (fraw f R).skel
-  have hcfg' : F'.cfgOk = true := full_cfgOk hok hbd hrnd hcont
+  have hcfg' : F'.cfgOk = true := full_cfgOk hok hbd hrnd
   have hvf := hPreWith_valid hok.hpf
   have hvg := hPreWith_valid hok.hpg
   have hfnd := hPreWith_ids hok.hpf
@@ -3186,7 +3185,7 @@ theorem full_pres_case3 {structs : List (String × List Ty)} {f g : HFunc} {Tf T
     ∃ Tf', hPreWith (fraw f R).skel Tf' = true := by
   classical
   set F' := (fraw f R).skel
-  have hcfg' : F'.cfgOk = true := full_cfgOk hok hbd hrnd hcont
+  have hcfg' : F'.cfgOk = true := full_cfgOk hok hbd hrnd
   have hvf := hPreWith_valid hok.hpf
   have hvg := hPreWith_valid hok.hpg
   have hfnd := hPreWith_ids hok.hpf
@@ -4180,26 +4179,372 @@ theorem full_pres_case3 {structs : List (String × List Ty)} {f g : HFunc} {Tf T
   have hv' : T'.valid F' = true := hvalid.1
   exact ⟨T', by simp [hPreWith, hcfg', hv', hssa']⟩
 
+/-- Deleting blocks `D` (not containing the entry) from `f₀` preserves `∃ T', hPreWith f'.skel T' = true`
+    whenever `f₀` has a valid `DomTree` and no surviving block jumps into `D` (`noDanglingSuccs f' = true`). -/
+theorem deleteBlocks_preserves_hPreWith {f₀ : HFunc} {T₀ : Steps.DomTree} {D : List Nat}
+    (hp₀ : hPreWith f₀.skel T₀ = true)
+    (heD : ∀ e, f₀.blocks.head? = some e → D.contains e.id = false)
+    (hndang : noDanglingSuccs { f₀ with blocks := deleteBlocks f₀.blocks D } = true) :
+    ∃ T', hPreWith { f₀ with blocks := deleteBlocks f₀.blocks D }.skel T' = true := by
+  classical
+  set f' : HFunc := { f₀ with blocks := deleteBlocks f₀.blocks D }
+  set F₀ : Func := f₀.skel
+  set F' : Func := f'.skel
+  obtain ⟨ef, hef, hefphi, hfnd, hfblk⟩ := cfgOk_spec (hPreWith_cfgOk hp₀)
+  rw [skel_blocks, List.head?_map] at hef
+  obtain ⟨e₀, he₀, rfl⟩ := Option.map_eq_some_iff.mp hef
+  have he₀phi : e₀.phis = [] := by simpa [H.HBlock.skel] using hefphi
+  have hvf := hPreWith_valid hp₀
+  have hssa₀ := hPreWith_ssa hp₀
+  have hfndB : (f₀.blocks.map (·.id)).Nodup := by
+    rw [skel_blocks, List.map_map] at hfnd
+    simpa [H.HBlock.skel, Function.comp_def] using hfnd
+  let keep : HBlock → Operand × Nat → Bool := fun B q =>
+    !(D.contains q.2 && (((f₀.blocks.find? (·.id == q.2)).map (·.term.succs)).getD []).contains B.id)
+  have hf'blks : f'.blocks = (f₀.blocks.filter fun B => !D.contains B.id).map (prune keep) := rfl
+  have hhead' : f'.blocks.head? = some (prune keep e₀) := by
+    cases hfb : f₀.blocks with
+    | nil => simp [hfb] at he₀
+    | cons b bs =>
+      simp only [hfb, List.head?_cons, Option.some.injEq] at he₀
+      subst he₀
+      have he0D : D.contains b.id = false := heD b (by simp [hfb])
+      rw [hf'blks, hfb, List.filter_cons_of_pos (by rw [he0D]; rfl)]
+      rfl
+  have hmem_f' : ∀ {B' : HBlock}, B' ∈ f'.blocks ↔
+      ∃ B ∈ f₀.blocks, D.contains B.id = false ∧ B' = prune keep B := by
+    intro B'
+    rw [hf'blks, List.mem_map]
+    constructor
+    · rintro ⟨B, hB, rfl⟩
+      obtain ⟨hBm, hBD⟩ := List.mem_filter.mp hB
+      exact ⟨B, hBm, by simpa using hBD, rfl⟩
+    · rintro ⟨B, hBm, hBD, rfl⟩
+      exact ⟨B, List.mem_filter.mpr ⟨hBm, by rw [hBD]; rfl⟩, rfl⟩
+  have hndB' : (f'.blocks.map (·.id)).Nodup := by
+    have hmap : f'.blocks.map (·.id) = (f₀.blocks.filter fun B => !D.contains B.id).map (·.id) := by
+      rw [hf'blks, List.map_map]; exact List.map_congr_left fun _ _ => rfl
+    rw [hmap]
+    exact hfndB.sublist ((List.filter_sublist).map _)
+  have hnd' : (F'.blocks.map (·.id)).Nodup := by
+    rw [skel_blocks, List.map_map]
+    simpa [H.HBlock.skel, Function.comp_def] using hndB'
+  have hfind₀ : ∀ {B : HBlock}, B ∈ f₀.blocks → f₀.blocks.find? (·.id == B.id) = some B := fun {B} hB =>
+    block_of_mem hp₀ hB
+  have hclosed : ∀ B ∈ f₀.blocks, D.contains B.id = false → ∀ t ∈ B.term.succs,
+      D.contains t = false ∧ ∃ Bt ∈ f'.blocks, Bt.id = t := by
+    intro B hB hBD t ht
+    have hB' : prune keep B ∈ f'.blocks := hmem_f'.mpr ⟨B, hB, hBD, rfl⟩
+    have hnd1 := List.all_eq_true.mp hndang (prune keep B) hB'
+    have hnd2 := List.all_eq_true.mp hnd1 t ht
+    obtain ⟨Bt, hBt, hBtid⟩ := (ofListBy_find?_isSome (·.id) f'.blocks t).mp hnd2
+    obtain ⟨Bt₀, -, hBtD, rfl⟩ := hmem_f'.mp hBt
+    have htid : Bt₀.id = t := hBtid
+    exact ⟨htid ▸ hBtD, prune keep Bt₀, hBt, hBtid⟩
+  have hcfg' : F'.cfgOk = true := by
+    refine cfgOk_intro (e := (prune keep e₀).skel) (by rw [skel_blocks, List.head?_map, hhead']; rfl)
+      (by simp [H.HBlock.skel, prune, he₀phi]) hnd' ?_ ?_
+    · intro b hb t ht
+      rw [skel_blocks, List.mem_map] at hb
+      obtain ⟨B', hB', rfl⟩ := hb
+      obtain ⟨B, hB, hBD, rfl⟩ := hmem_f'.mp hB'
+      have ht' : t ∈ B.term.succs := by simpa [H.HBlock.skel, prune, skel_succs] using ht
+      have hne := ((hfblk B.skel (List.mem_map_of_mem hB)).1 t (by simpa [H.HBlock.skel, skel_succs] using ht')).1
+      obtain ⟨-, Bt, hBt, hBtid⟩ := hclosed B hB hBD t ht'
+      exact ⟨hne, Bt.skel, List.mem_map_of_mem hBt, hBtid⟩
+    · intro b hb phi hφ
+      rw [skel_blocks, List.mem_map] at hb
+      obtain ⟨B', hB', rfl⟩ := hb
+      obtain ⟨B, hB, hBD, rfl⟩ := hmem_f'.mp hB'
+      simp only [H.HBlock.skel, prune, List.mem_map] at hφ
+      obtain ⟨φ₀, hφ₀, rfl⟩ := hφ
+      obtain ⟨hndφ, hiffφ⟩ := (hfblk B.skel (List.mem_map_of_mem hB)).2 φ₀ hφ₀
+      refine ⟨hndφ.sublist (List.filter_sublist.map _), fun p => ?_⟩
+      constructor
+      · intro hp
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+        obtain ⟨hqm, hqk⟩ := List.mem_filter.mp hq
+        obtain ⟨bp, hbp, hbpid, hbps⟩ := (hiffφ q.2).mp (List.mem_map_of_mem hqm)
+        rw [skel_blocks, List.mem_map] at hbp
+        obtain ⟨Bp, hBp, rfl⟩ := hbp
+        have hBpid : Bp.id = q.2 := hbpid
+        have hBps : B.id ∈ Bp.term.succs := by simpa [H.HBlock.skel, skel_succs] using hbps
+        have hfp : f₀.blocks.find? (·.id == q.2) = some Bp := hBpid ▸ hfind₀ hBp
+        have hnotD : D.contains q.2 = false := by
+          cases hDq : D.contains q.2 with
+          | false => rfl
+          | true =>
+            dsimp only [keep] at hqk
+            rw [hDq, hfp] at hqk
+            simp at hqk
+            exact absurd hBps hqk
+        exact ⟨(prune keep Bp).skel, List.mem_map_of_mem (hmem_f'.mpr ⟨Bp, hBp, hBpid ▸ hnotD, rfl⟩), hBpid,
+          by simpa [H.HBlock.skel, prune, skel_succs] using hBps⟩
+      · rintro ⟨bp, hbp, hbpid, hbps⟩
+        rw [skel_blocks, List.mem_map] at hbp
+        obtain ⟨Bp', hBp', rfl⟩ := hbp
+        obtain ⟨Bp, hBp, hBpD, rfl⟩ := hmem_f'.mp hBp'
+        have hBpid : Bp.id = p := hbpid
+        have hBps : B.id ∈ Bp.term.succs := by simpa [H.HBlock.skel, prune, skel_succs] using hbps
+        have hpm := (hiffφ p).mpr ⟨Bp.skel, List.mem_map_of_mem hBp, hBpid,
+          by simpa [H.HBlock.skel, skel_succs] using hBps⟩
+        obtain ⟨q, hqm, hq2⟩ := List.mem_map.mp hpm
+        refine List.mem_map.mpr ⟨q, List.mem_filter.mpr ⟨hqm, ?_⟩, hq2⟩
+        dsimp only [keep]
+        rw [hq2, ← hBpid, hBpD]; rfl
+  have hesk₀ : F₀.blocks.head? = some e₀.skel := skel_head f₀ he₀
+  have hesk' : F'.blocks.head? = some (prune keep e₀).skel := skel_head f' hhead'
+  let inR : Nat → Prop := fun x => ∃ bs, Steps.Path F₀ e₀.id x bs
+  have hinR_notD : ∀ {x bs}, Steps.Path F₀ e₀.id x bs → D.contains x = false := by
+    intro x bs hp
+    induction hp with
+    | start => exact heD e₀ he₀
+    | @edge u v _ _ hedge ih =>
+      obtain ⟨blk, hblk, hsucc⟩ := hedge
+      have hblm : blk ∈ F₀.blocks := List.mem_of_find?_eq_some hblk
+      have hblid : blk.id = u := by simpa using List.find?_some hblk
+      rw [skel_blocks, List.mem_map] at hblm
+      obtain ⟨B, hB, rfl⟩ := hblm
+      have hBid : B.id = u := hblid
+      have hBD : D.contains B.id = false := hBid ▸ ih
+      exact (hclosed B hB hBD v (by simpa [H.HBlock.skel, skel_succs] using hsucc)).1
+  have hinR_mem : ∀ x, inR x → ∃ blk ∈ F'.blocks, blk.id = x := by
+    intro x ⟨bs, hp⟩
+    have hnotD : D.contains x = false := hinR_notD hp
+    have hmem₀ : ∃ B ∈ f₀.blocks, B.id = x := by
+      cases hp with
+      | start => exact ⟨e₀, List.mem_of_mem_head? he₀, rfl⟩
+      | edge _ hedge =>
+        obtain ⟨blk, hblk, hsucc⟩ := hedge
+        obtain ⟨bt, hbt, hbtid⟩ := ((hfblk blk (List.mem_of_find?_eq_some hblk)).1 x hsucc).2
+        rw [skel_blocks, List.mem_map] at hbt
+        obtain ⟨Bt, hBt, rfl⟩ := hbt
+        exact ⟨Bt, hBt, hbtid⟩
+    obtain ⟨B, hB, hBid⟩ := hmem₀
+    exact ⟨(prune keep B).skel, List.mem_map_of_mem (hmem_f'.mpr ⟨B, hB, hBid ▸ hnotD, rfl⟩), hBid⟩
+  obtain ⟨pe₀, hpe₀, hst⟩ := valid_step_facts hvf hesk₀
+  have hpe₀' : T₀.post.find? e₀.id = some pe₀ := hpe₀
+  have hclosed_dom : ∀ u v, inR u → T₀.idom.find? u = some v → inR v := by
+    intro u v ⟨bs, hp⟩ huv
+    have hvmem : v ∈ bs := Steps.DomTree.dominates hvf hesk₀ hp (.step huv .refl)
+    obtain ⟨bs', hp', -⟩ := path_prefix hp hvmem
+    exact ⟨bs', hp'⟩
+  let T' := mkDomTree F' inR (fun x => T₀.idom.find? x) (fun x => (T₀.post.find? x).getD 0)
+    ((T₀.post.find? (prune keep e₀).skel.id).getD 0)
+  have hvalid := mkDomTree_valid hesk' hnd' inR (fun x => T₀.idom.find? x)
+    (fun x => (T₀.post.find? x).getD 0) ⟨[e₀.id], .start⟩ (Steps.DomTree.valid_entry_core hvf hesk₀).2
+    (fun blk hblk hrb hne => by
+      rw [skel_blocks, List.mem_map] at hblk
+      obtain ⟨B', hB', rfl⟩ := hblk
+      obtain ⟨B, hB, -, rfl⟩ := hmem_f'.mp hB'
+      have hrt := path_reach hvf hesk₀ hrb.choose_spec
+      obtain ⟨d, kb, kd, hid, hkb, hkd, -, hdm, hlt, hle⟩ :=
+        hst B.skel (List.mem_map_of_mem hB) hrt hne
+      have hd_inR : inR d := hclosed_dom B.id d hrb hid
+      obtain ⟨bd, hbd, hbdid⟩ := hinR_mem d hd_inR
+      have hkb' : T₀.post.find? B.id = some kb := hkb
+      have hkd' : T₀.post.find? d = some kd := hkd
+      exact ⟨d, hid, ⟨bd, hbd, hbdid⟩, hd_inR,
+        by show (T₀.post.find? B.id).getD 0 < (T₀.post.find? d).getD 0; rw [hkb', hkd']; exact hlt,
+        by show (T₀.post.find? d).getD 0 ≤ (T₀.post.find? e₀.id).getD 0; rw [hkd', hpe₀']; exact hle⟩)
+    (fun blk hblk hrb b hb => by
+      rw [skel_blocks, List.mem_map] at hblk
+      obtain ⟨B', hB', rfl⟩ := hblk
+      obtain ⟨B, hB, -, rfl⟩ := hmem_f'.mp hB'
+      have hedge : Steps.Edge F₀ B.id b :=
+        ⟨B.skel, Steps.block?_of_mem hfnd (List.mem_map_of_mem hB), by simpa [H.HBlock.skel, prune] using hb⟩
+      have hrb' : inR b := ⟨b :: hrb.choose, .edge hrb.choose_spec hedge⟩
+      refine ⟨hinR_mem b hrb', hrb', ?_⟩
+      by_cases hbe : b = e₀.id
+      · exact .inl hbe
+      · right
+        have hrt := path_reach hvf hesk₀ hrb.choose_spec
+        obtain ⟨d, hid, hanc⟩ := Steps.DomTree.valid_edge_ne hvf hesk₀ hrt hedge hbe
+        refine ⟨d, hid, .inr (anc_lift hclosed_dom (fun u v hu huv => ?_) hanc hrb)⟩
+        rw [mkDomTree_idom hnd']; simp [hinR_mem u hu, hu, huv])
+  have hanc' : ∀ {d x}, T₀.Anc d x → inR x → T'.anc d x = true := fun {d x} ha hx =>
+    hvalid.2 (anc_lift hclosed_dom (fun u v hu huv => by
+      rw [mkDomTree_idom hnd']; simp [hinR_mem u hu, hu, huv]) ha hx) (hinR_mem x hx) hx
+  have hdef_sub : (Steps.defList F').Sublist (Steps.defList F₀) := by
+    unfold Steps.defList
+    have hparams : F'.params = F₀.params := rfl
+    rw [hparams]
+    refine List.Sublist.append (List.Sublist.refl _) ?_
+    have hfm : ∀ bs : List HBlock,
+        ((bs.filter fun B => !D.contains B.id).map fun B => (prune keep B).skel).flatMap
+          (fun b => b.phis.map (fun phi => (phi.dst, Steps.Def.phi b.id)) ++
+            (b.body.zipIdx.flatMap fun p => p.1.dsts.map (fun d => (d.1, Steps.Def.stmt b.id p.2))))
+        = (bs.filter fun B => !D.contains B.id).flatMap
+          (fun B => B.skel.phis.map (fun phi => (phi.dst, Steps.Def.phi B.skel.id)) ++
+            (B.skel.body.zipIdx.flatMap fun p => p.1.dsts.map (fun d => (d.1, Steps.Def.stmt B.skel.id p.2)))) := by
+      intro bs
+      rw [List.flatMap_map]
+      congr 1; funext B
+      simp only [H.HBlock.skel, prune, List.map_map, Function.comp_def]
+    have hfm₀ : F₀.blocks.flatMap
+        (fun b => b.phis.map (fun phi => (phi.dst, Steps.Def.phi b.id)) ++
+          (b.body.zipIdx.flatMap fun p => p.1.dsts.map (fun d => (d.1, Steps.Def.stmt b.id p.2))))
+        = f₀.blocks.flatMap
+          (fun B => B.skel.phis.map (fun phi => (phi.dst, Steps.Def.phi B.skel.id)) ++
+            (B.skel.body.zipIdx.flatMap fun p => p.1.dsts.map (fun d => (d.1, Steps.Def.stmt B.skel.id p.2)))) := by
+      rw [skel_blocks, List.flatMap_map]
+    rw [show F'.blocks = (f₀.blocks.filter fun B => !D.contains B.id).map fun B => (prune keep B).skel by
+      rw [skel_blocks, hf'blks, List.map_map]; rfl]
+    rw [hfm, hfm₀]
+    exact List.filter_sublist.flatMap _
+  have hdef_nd₀ : ((Steps.defList F₀).map (·.1)).Nodup :=
+    Steps.distinct_nodup (by unfold Steps.ssa at hssa₀; simp only [Bool.and_eq_true] at hssa₀; exact hssa₀.1.1)
+  have hdef_nd' : ((Steps.defList F').map (·.1)).Nodup := hdef_nd₀.sublist (hdef_sub.map _)
+  have hdef_agree : ∀ {v : Nat} {d : Steps.Def}, (Steps.defsOf F₀).find? v = some d →
+      (match d with | .param => True | .phi b => inR b | .stmt b _ => inR b) →
+      (Steps.defsOf F').find? v = some d := by
+    intro v d hd hcond
+    rw [Steps.defsOf, Steps.NatMap.find?_ofList] at hd ⊢
+    have hmem₀ := Steps.mem_of_lookup hd
+    have hmem' : (v, d) ∈ Steps.defList F' := by
+      unfold Steps.defList at hmem₀ ⊢
+      rcases List.mem_append.mp hmem₀ with hp | hb
+      · exact List.mem_append_left _ hp
+      · apply List.mem_append_right
+        obtain ⟨blk, hblk, hbd⟩ := List.mem_flatMap.mp hb
+        rw [skel_blocks, List.mem_map] at hblk
+        obtain ⟨B, hB, rfl⟩ := hblk
+        have hBid_inR : inR B.id := by
+          rcases List.mem_append.mp hbd with hph | hst'
+          · obtain ⟨φ, -, hpeq⟩ := List.mem_map.mp hph
+            cases hpeq; exact hcond
+          · obtain ⟨p, -, hpeq⟩ := List.mem_flatMap.mp hst'
+            obtain ⟨dd, -, hddeq⟩ := List.mem_map.mp hpeq
+            cases hddeq; exact hcond
+        have hnotD : D.contains B.id = false := hinR_notD hBid_inR.choose_spec
+        refine List.mem_flatMap.mpr ⟨(prune keep B).skel,
+          List.mem_map_of_mem (hmem_f'.mpr ⟨B, hB, hnotD, rfl⟩), ?_⟩
+        rcases List.mem_append.mp hbd with hph | hst'
+        · apply List.mem_append_left
+          obtain ⟨φ, hφ, hpeq⟩ := List.mem_map.mp hph
+          exact List.mem_map.mpr ⟨{ φ with incoming := φ.incoming.filter (keep B) },
+            List.mem_map_of_mem hφ, hpeq⟩
+        · apply List.mem_append_right; simpa [H.HBlock.skel, prune] using hst'
+    exact lookup_of_nodup_map hdef_nd' hmem'
+  have hssa' : Steps.ssa F' T' = true := by
+    refine ssa_intro hdef_nd' rfl fun blk hblk hrb' => ?_
+    have hrb : inR blk.id := ((mkDomTree_reach hnd' ..).mp hrb').2
+    rw [skel_blocks, List.mem_map] at hblk
+    obtain ⟨B', hB', rfl⟩ := hblk
+    obtain ⟨B, hB, -, rfl⟩ := hmem_f'.mp hB'
+    have hrt₀ : (T₀.reach.find? B.id).isSome = true := path_reach hvf hesk₀ hrb.choose_spec
+    obtain ⟨hphis₀, hbody₀, hterm₀⟩ := Steps.ssa_block hssa₀ (List.mem_map_of_mem hB) hrt₀
+    have huse : ∀ {k : Nat} {o : Operand}, Steps.useOkE (Steps.defsOf F₀) T₀ B.id k o = true →
+        Steps.useOkE (Steps.defsOf F') T' B.id k o = true := fun {k o} hu => by
+      cases o with
+      | imm _ _ => rfl
+      | var x =>
+        unfold Steps.useOkE at hu ⊢
+        dsimp only at hu ⊢
+        cases hd : (Steps.defsOf F₀).find? x with
+        | none => rw [hd] at hu; cases hu
+        | some d =>
+          rw [hd] at hu
+          cases d with
+          | param => rw [hdef_agree hd trivial]
+          | phi b =>
+            by_cases hbb : b = B.id
+            · subst hbb
+              rw [hdef_agree hd hrb]
+              simp
+            · simp only [show (b == B.id) = false by simpa using hbb,
+                show (b != B.id) = true by simpa using hbb, Bool.false_or, Bool.true_and] at hu
+              have ha : T₀.Anc b B.id := Steps.DomTree.ancE_sound_of_check (Steps.ssa_euler hssa₀) hu
+              have hbinR : inR b := by
+                obtain ⟨bs, hp⟩ := hrb
+                obtain ⟨bs', hp', -⟩ := path_prefix hp (Steps.DomTree.dominates hvf hesk₀ hp ha)
+                exact ⟨bs', hp'⟩
+              rw [hdef_agree hd hbinR]
+              simp only [show (b == B.id) = false by simpa using hbb,
+                show (b != B.id) = true by simpa using hbb, Bool.false_or, Bool.true_and]
+              exact hanc' ha hrb
+          | stmt b j =>
+            by_cases hbb : b = B.id
+            · subst hbb
+              rw [hdef_agree hd hrb]
+              simpa using hu
+            · simp only [show (b == B.id) = false by simpa using hbb,
+                show (b != B.id) = true by simpa using hbb, Bool.false_and, Bool.false_or, Bool.true_and] at hu
+              have ha : T₀.Anc b B.id := Steps.DomTree.ancE_sound_of_check (Steps.ssa_euler hssa₀) hu
+              have hbinR : inR b := by
+                obtain ⟨bs, hp⟩ := hrb
+                obtain ⟨bs', hp', -⟩ := path_prefix hp (Steps.DomTree.dominates hvf hesk₀ hp ha)
+                exact ⟨bs', hp'⟩
+              rw [hdef_agree hd hbinR]
+              simp only [show (b == B.id) = false by simpa using hbb,
+                show (b != B.id) = true by simpa using hbb, Bool.false_and, Bool.false_or, Bool.true_and]
+              exact hanc' ha hrb
+    refine ⟨fun phi hφ op hop hrop' => ?_, fun k s hs o ho => huse (hbody₀ k s hs o ho),
+      fun o ho => huse (hterm₀ o ho)⟩
+    have hrp : inR op.2 := ((mkDomTree_reach hnd' ..).mp hrop').2
+    have hrp₀ : (T₀.reach.find? op.2).isSome = true := path_reach hvf hesk₀ hrp.choose_spec
+    simp only [H.HBlock.skel, prune, List.mem_map] at hφ
+    obtain ⟨φ₀, hφ₀, rfl⟩ := hφ
+    have hop₀ : op ∈ φ₀.incoming := (List.mem_filter.mp hop).1
+    have hu := hphis₀ φ₀ hφ₀ op hop₀ hrp₀
+    cases h1 : op.1 with
+    | imm _ _ => rfl
+    | var x =>
+      rw [h1] at hu
+      unfold Steps.phiUseOkE at hu ⊢
+      dsimp only at hu ⊢
+      cases hd : (Steps.defsOf F₀).find? x with
+      | none => rw [hd] at hu; cases hu
+      | some d =>
+        rw [hd] at hu
+        cases d with
+        | param => rw [hdef_agree hd trivial]
+        | phi b =>
+          have ha : T₀.Anc b op.2 := Steps.DomTree.ancE_sound_of_check (Steps.ssa_euler hssa₀) hu
+          have hbinR : inR b := by
+            obtain ⟨bs, hp⟩ := hrp
+            obtain ⟨bs', hp', -⟩ := path_prefix hp (Steps.DomTree.dominates hvf hesk₀ hp ha)
+            exact ⟨bs', hp'⟩
+          rw [hdef_agree hd hbinR]
+          exact hanc' ha hrp
+        | stmt b j =>
+          have ha : T₀.Anc b op.2 := Steps.DomTree.ancE_sound_of_check (Steps.ssa_euler hssa₀) hu
+          have hbinR : inR b := by
+            obtain ⟨bs, hp⟩ := hrp
+            obtain ⟨bs', hp', -⟩ := path_prefix hp (Steps.DomTree.dominates hvf hesk₀ hp ha)
+            exact ⟨bs', hp'⟩
+          rw [hdef_agree hd hbinR]
+          exact hanc' ha hrp
+  have hv' : T'.valid F' = true := hvalid.1
+  exact ⟨T', by simp [hPreWith, hcfg', hv', hssa']⟩
+
 /-- Preservation of `hPreWith` across any `full` site with a continuation (`s.cont.isSome = true`). -/
 theorem full_preserves_hPreWith {structs : List (String × List Ty)} {f g f' : HFunc}
     {Tf Tg : Steps.DomTree} {s : InlineSite}
     (hpf : hPreWith f.skel Tf = true) (hpg : hPreWith g.skel Tg = true)
-    (hcont : s.cont.isSome = true) (hf : full structs f g s = .ok f') :
+    (hcond : (s.cont.isSome || noDanglingSuccs f') = true) (hf : full structs f g s = .ok f') :
     ∃ Tf', hPreWith f'.skel Tf' = true := by
   classical
   obtain ⟨R, hok, -, hbd, hrnd, hcnd, -, hcases⟩ := full_rawW hpf hpg hf
-  rcases hcases with ⟨-, hRcont, rfl⟩ | ⟨hcn, -⟩
-  swap; · rw [hcn] at hcont; cases hcont
-  have hRc : R.cont.isSome = true := hRcont ▸ hcont
   obtain ⟨ef, hef, -, -, -⟩ := cfgOk_spec (hPreWith_cfgOk hpf)
   rw [skel_blocks, List.head?_map] at hef
   obtain ⟨e₀, he₀, -⟩ := Option.map_eq_some_iff.mp hef
   obtain ⟨eg₀, heg₀, -⟩ := hok.entry
-  by_cases hreach_b : ∃ bs, Steps.Path f.skel e₀.id R.b.id bs
-  · by_cases hsome_ret : ∃ u ∈ R.returns, ∃ bs, Steps.Path g.skel eg₀.id u bs
-    · exact full_pres_case3 hok hbd hrnd hcnd hRc he₀ heg₀ hreach_b hsome_ret
-    · exact full_pres_case2 hok hbd hrnd hcnd hRc he₀ heg₀ hreach_b (fun u hu hgu => hsome_ret ⟨u, hu, hgu⟩)
-  · exact full_pres_case1 hok hbd hrnd hcnd hRc he₀ hreach_b
+  have hraw : ∃ T₀, hPreWith (fraw f R).skel T₀ = true := by
+    by_cases hreach_b : ∃ bs, Steps.Path f.skel e₀.id R.b.id bs
+    · by_cases hsome_ret : ∃ u ∈ R.returns, ∃ bs, Steps.Path g.skel eg₀.id u bs
+      · have hRc : R.cont.isSome = true := by
+          rcases hok.cont with ⟨-, hrnil, -⟩ | ⟨hcs, -⟩
+          · obtain ⟨u, hu, -⟩ := hsome_ret; rw [hrnil] at hu; cases hu
+          · simp [hcs]
+        exact full_pres_case3 hok hbd hrnd hcnd hRc he₀ heg₀ hreach_b hsome_ret
+      · exact full_pres_case2 hok hbd hrnd hcnd he₀ heg₀ hreach_b (fun u hu hgu => hsome_ret ⟨u, hu, hgu⟩)
+    · exact full_pres_case1 hok hbd hrnd hcnd he₀ hreach_b
+  rcases hcases with ⟨-, -, rfl⟩ | ⟨hcn, D, hD, rfl⟩
+  · exact hraw
+  · simp only [hcn, Option.isSome_none, Bool.false_or] at hcond
+    obtain ⟨T₀, hT₀⟩ := hraw
+    exact deleteBlocks_preserves_hPreWith hT₀ hD hcond
 
 /-! ## Section 6: `simple` and `rebuild` preserve `hPreWith` -/
 
@@ -5773,15 +6118,21 @@ theorem simple_preserves_hPreWith {structs : List (String × List Ty)} {f g f' :
 theorem rebuild_preserves_hPreWith {structs : List (String × List Ty)} {f g f' : HFunc}
     {Tf Tg : Steps.DomTree} {s : InlineSite}
     (hpf : hPreWith f.skel Tf = true) (hpg : hPreWith g.skel Tg = true)
-    (hk : (s.shape != .full || s.cont.isSome) = true) (hr : rebuild structs f g s = .ok f') :
+    (hk : (s.shape != .full || s.cont.isSome || noDanglingSuccs f') = true) (hr : rebuild structs f g s = .ok f') :
     ∃ Tf', hPreWith f'.skel Tf' = true := by
   simp only [Bool.or_eq_true, bne_iff_ne, ne_eq] at hk
-  rcases hk with hns | hcont
+  rcases hk with (hns | hcont) | hndang
   · exact simple_preserves_hPreWith hpf hpg hns hr
   · cases hsh : s.shape with
     | full =>
       unfold rebuild at hr; rw [hsh] at hr
-      exact full_preserves_hPreWith hpf hpg hcont hr
+      exact full_preserves_hPreWith hpf hpg (by simp [hcont]) hr
+    | remove | splice | spliceTerm =>
+      exact simple_preserves_hPreWith hpf hpg (by simp [hsh]) hr
+  · cases hsh : s.shape with
+    | full =>
+      unfold rebuild at hr; rw [hsh] at hr
+      exact full_preserves_hPreWith hpf hpg (by simp [hndang]) hr
     | remove | splice | spliceTerm =>
       exact simple_preserves_hPreWith hpf hpg (by simp [hsh]) hr
 

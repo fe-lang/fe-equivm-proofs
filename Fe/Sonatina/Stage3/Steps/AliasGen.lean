@@ -818,10 +818,10 @@ theorem phi_agree (hP : hPre f = true) (hC : Covered f L) {structs : List (Strin
       H.evalOp env (aliasOp L q.1) = H.evalOp env q.1 :=
   phi_agreeW hP hC hb hi ha
 
-/-- Entering a block, its phis aliased take the values they took. -/
-theorem enter_map (hP : hPre f = true) (hC : Covered f L) {structs : List (String × List Ty)} {env : HEnv}
+/-- Entering a block, its phis aliased take the values they took (for any validated `T`). -/
+theorem enter_mapW (hP : hPreWith f.skel T = true) (hC : CoveredW f T L) {structs : List (String × List Ty)} {env : HEnv}
     {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
-    (hi : BlockInv f structs env prev b) (ha : AliasBlk f L env prev) :
+    (hi : BlockInvW f T structs env prev b) (ha : AliasBlkW f T L env prev) :
     H.enter structs env prev (mapBlock L blk) = H.enter structs env prev blk := by
   rw [enter_phiVals, enter_phiVals]
   have hphis : (mapBlock L blk).phis = blk.phis.map (mapPhi (aliasOp L)) := rfl
@@ -831,9 +831,16 @@ theorem enter_map (hP : hPre f = true) (hC : Covered f L) {structs : List (Strin
     intro φ hφ q hq hp
     cases prev with
     | none => cases hp
-    | some p => exact phi_agree hP hC hb hi ha φ hφ q hq hp
+    | some p => exact phi_agreeW hP hC hb hi ha φ hφ q hq hp
   rw [phiVals_mapOps' prev blk.phis hagree]
   simp [List.map_map, Function.comp_def, mapPhi]
+
+/-- Entering a block, its phis aliased take the values they took. -/
+theorem enter_map (hP : hPre f = true) (hC : Covered f L) {structs : List (String × List Ty)} {env : HEnv}
+    {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hi : BlockInv f structs env prev b) (ha : AliasBlk f L env prev) :
+    H.enter structs env prev (mapBlock L blk) = H.enter structs env prev blk :=
+  enter_mapW hP hC hb hi ha
 
 /-! ### `AtEnter` as a check -/
 
@@ -874,9 +881,10 @@ theorem atEnter_of_B (hP : hPre f = true) {v : Nat} {o : Operand}
       | imm _ _ => rw [hq1] at he; cases he
       | var y => rw [hq1] at he; exact ⟨y, rfl, by simpa using he⟩
 
-theorem atEnter_of_BM (hP : hPre f = true) {v : Nat} {o : Operand}
-    (h : atEnterBM f.blockMap (phiMap f) (Steps.defsOf f.skel) f.dom (Steps.NatMap.ofList L) v o = true) :
-    ∃ ba, AtEnter f L ba v o := by
+/-- `atEnterBM` implies `AtEnterW` for any validated dominator tree `T`. -/
+theorem atEnter_of_BMW (hP : hPreWith f.skel T = true) {v : Nat} {o : Operand}
+    (h : atEnterBM f.blockMap (phiMap f) (Steps.defsOf f.skel) T (Steps.NatMap.ofList L) v o = true) :
+    ∃ ba, AtEnterW f T L ba v o := by
   unfold atEnterBM at h
   cases hpm : (phiMap f).find? v with
   | none => simp [hpm] at h
@@ -885,9 +893,14 @@ theorem atEnter_of_BM (hP : hPre f = true) {v : Nat} {o : Operand}
     simp only [hpm, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨hdst, hsc⟩, hall⟩ := h
     obtain ⟨hbm, hφ, _⟩ := phiMap_mem hpm
-    refine ⟨b.id, b, φ, hblock?_of_mem hP hbm, hφ, hdst, fun x hx => ?_, fun q hq ⟨pblk, hpb, hsucc⟩ t ht => ?_⟩
+    have hblk : f.block? b.id = some b := by
+      have hn : (f.blocks.map (·.id)).Nodup := by
+        have := hPreWith_ids hP
+        simpa [skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using this
+      exact find?_of_nodup_mem (fun blk : HBlock => blk.id) hn hbm
+    refine ⟨b.id, b, φ, hblk, hφ, hdst, fun x hx => ?_, fun q hq ⟨pblk, hpb, hsucc⟩ t ht => ?_⟩
     · subst hx
-      exact Steps.useOk_sound (hPre_ids hP) hsc
+      exact Steps.useOk_sound (hPreWith_ids hP) hsc
     · have hq' := List.all_eq_true.mp hall q hq
       have hbmq : f.blockMap.find? q.2 = some pblk := (HFunc.blockMap_find? f q.2).trans hpb
       have hsc' : pblk.term.succs.contains b.id = true := List.contains_iff_mem.mpr hsucc
@@ -912,6 +925,11 @@ theorem atEnter_of_BM (hP : hPre f = true) {v : Nat} {o : Operand}
         cases hq1 : q.1 with
         | imm _ _ => rw [hq1] at he; cases he
         | var y => rw [hq1] at he; exact ⟨y, rfl, by simpa using he⟩
+
+theorem atEnter_of_BM (hP : hPre f = true) {v : Nat} {o : Operand}
+    (h : atEnterBM f.blockMap (phiMap f) (Steps.defsOf f.skel) f.dom (Steps.NatMap.ofList L) v o = true) :
+    ∃ ba, AtEnter f L ba v o :=
+  atEnter_of_BMW hP h
 
 end inv
 
@@ -1257,6 +1275,138 @@ theorem enterSim (hP : hPre f = true) (hE : ∀ v o, L.lookup v = some o → ∃
   aliasSim_gen hP (fun v o hl => .inr (hE v o hl))
     (covered_of hP fun v x hl _ _ _ hb hr hv => covered_entry hP (hE v (.var x) hl).choose_spec hb hr hv x rfl)
     (enterClient hP hE)
+
+/-- Body simulation for block-entry aliases with any validated dominator tree `T`. -/
+private theorem body_map_enterW {C : CallRel (HLang c I)} {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    (hE : ∀ v o, L.lookup v = some o → ∃ ba, AtEnterW f T L ba v o) (hC : CoveredW f T L)
+    {b : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hr : (T.reach.find? b).isSome = true) :
+    ∀ (l : List HStmt) {k : Nat} {post : List HStmt} {e : HEnv} {st : H.State}
+      {o : BOut H.Val H.State H.Outcome},
+      blk.body.drop k = l ++ post → AliasPointW f T L b k e →
+      ExecBodyO (HLang c I) C e (l.map (HStmt.mapOps (aliasOp L))) st o →
+      ExecBodyO (HLang c I) C e l st o ∧ ∀ e₂ st₂, o = .cont e₂ st₂ →
+        AliasPointW f T L b (k + l.length) e₂
+  | [], _, _, _, _, _, _, hα, h => by
+    simp only [List.map_nil] at h
+    obtain rfl := S11a.execBody_nil h
+    exact ⟨.nil, fun e₂ st₂ h' => by obtain ⟨rfl, rfl⟩ := BOut.cont.inj h'; simpa using hα⟩
+  | s :: rest, k, post, e, st, o, hd, hα, h => by
+    simp only [List.map_cons] at h
+    have hsk : blk.body[k]? = some s := by
+      have := congrArg (·[0]?) hd
+      simpa [List.getElem?_drop] using this
+    have hd' : blk.body.drop (k + 1) = rest ++ post := by
+      rw [← List.drop_drop, hd]; rfl
+    have hag := stmt_agreeW hP hC hb hr hsk hα
+    have hlen : k + 1 + rest.length = k + (s :: rest).length := by simp; omega
+    have hcomp : ∀ e₁, CompletesW f T L b k s e₁ := fun _ v o hl hd' hv _ =>
+      (entry_not_definedW hP (hE v o hl).choose_spec hb hr hsk hv hd').elim
+    rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
+        ⟨g, as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g, as, vs, x, hi, ha, hc, rfl⟩
+    · have hs' : HStep c I e st s (.ok vs st₁) := hstep_mapOps hag hs
+      have hbv' : H.bindVals c.structs e s.dsts vs = some e₁ := hbv
+      have hα₁ := alias_succW hb hsk hα hbv' (hcomp e₁)
+      obtain ⟨hr', hend⟩ := body_map_enterW hP hE hC hb hr rest hd' hα₁ hrr
+      exact ⟨.step hs' hbv' hr', fun e₂ st₂ h' => by rw [← hlen]; exact hend e₂ st₂ h'⟩
+    · exact ⟨.halt (hstep_mapOps hag hs), fun _ _ h' => by cases h'⟩
+    · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
+      have ha' : as₀.mapM (H.evalOp e) = some vs := by
+        rw [← mapM_agree (H.evalOp e) (H.evalOp e) (aliasOp L) as₀
+          (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
+        exact ha
+      have hbv' : H.bindVals c.structs e s.dsts rs = some e₁ := hbv
+      have hα₁ := alias_succW hb hsk hα hbv' (hcomp e₁)
+      obtain ⟨hr', hend⟩ := body_map_enterW hP hE hC hb hr rest hd' hα₁ hrr
+      exact ⟨.call (hSyn_call.mpr hsi) ha' hc hbv' hr', fun e₂ st₂ h' => by rw [← hlen]; exact hend e₂ st₂ h'⟩
+    · obtain ⟨as₀, hsi, rfl⟩ := S11a.HInst.mapOps_eq_call (g := aliasOp L) (i := s.inst) hi
+      have ha' : as₀.mapM (H.evalOp e) = some vs := by
+        rw [← mapM_agree (H.evalOp e) (H.evalOp e) (aliasOp L) as₀
+          (fun o ho => hag o (by simp [hsi, HInst.ops, Inst.args, ho]))]
+        exact ha
+      exact ⟨.callHalt (hSyn_call.mpr hsi) ha' hc, fun _ _ h' => by cases h'⟩
+
+/-- Single-block simulation for block-entry aliases with any validated dominator tree `T`. -/
+private theorem oneBlock_map_enterW {C : CallRel (HLang c I)} {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    (hE : ∀ v o, L.lookup v = some o → ∃ ba, AtEnterW f T L ba v o) (hC : CoveredW f T L)
+    {s : (HLang c I).BState} {n : Next (HLang c I)}
+    (hinv : BlockInvW f T c.structs s.1 s.2.1 s.2.2.1 ∧ AliasBlkW f T L s.1 s.2.1)
+    (h : OneBlock (HLang c I) C (mapFunc L f) s n) :
+    OneBlock (HLang c I) C f s n ∧
+      ∀ t, n = .next t → BlockInvW f T c.structs t.1 t.2.1 t.2.2.1 ∧ AliasBlkW f T L t.1 t.2.1 := by
+  obtain ⟨env, prev, id, st⟩ := s
+  obtain ⟨hbi, hal⟩ := hinv
+  have hW : LocatedW f T L := fun v o hl => .inr (hE v o hl)
+  have core : ∀ {b' : HBlock} {env₁ : HEnv} {o : BOut H.Val H.State H.Outcome},
+      hSyn.block? (mapFunc L f) id = some b' → (HLang c I).enter env prev b' = some env₁ →
+      ExecBodyO (HLang c I) C env₁ b'.body st o →
+      ∃ b, f.block? id = some b ∧ b' = mapBlock L b ∧ (HLang c I).enter env prev b = some env₁ ∧
+        ExecBodyO (HLang c I) C env₁ b.body st o ∧ ∀ e₂ st₂, o = .cont e₂ st₂ →
+          AliasPointW f T L id b.body.length e₂ := by
+    intro b' env₁ o hb he hbody
+    obtain ⟨b, hb₀, rfl⟩ := block_mapFunc hb
+    have hb₀' : f.block? id = some b := hb₀
+    have he₀ : H.enter c.structs env prev b = some env₁ := by
+      rw [← enter_mapW hP hC hb₀' hbi hal, enter_eq c I]; exact he
+    obtain ⟨hbody', hend⟩ := body_map_enterW hP hE hC hb₀' hbi.reach b.body (k := 0) (post := [])
+      (by simp) (alias_zeroW hP hW hb₀' hbi hal he₀) hbody
+    exact ⟨b, hb₀', rfl, by rw [← enter_eq c I]; exact he₀, hbody', fun e₂ st₂ h => by simpa using hend e₂ st₂ h⟩
+  cases h with
+  | goto hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    have hα := hend _ _ rfl
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agreeW hP hC hb₀ hbi.reach hα)] at ht'
+    have hone : OneBlock (HLang c I) C f (env, prev, id, st) (.next (_, some id, _, _)) :=
+      .goto hb₀ he₀ hbody₀ ht'
+    exact ⟨hone, fun t ht => by cases ht; exact ⟨oneBlock_invW hP hbi hone, alias_edgeW hb₀ hα⟩⟩
+  | ret hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    have hα := hend _ _ rfl
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agreeW hP hC hb₀ hbi.reach hα)] at ht'
+    exact ⟨.ret hb₀ he₀ hbody₀ ht', fun t ht => by cases ht⟩
+  | halt hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, he₀, hbody₀, hend⟩ := core hb he hbody
+    have hα := hend _ _ rfl
+    have ht' : hTRes _ (H.stepTerm I _ _ (b.term.mapOps (aliasOp L))) = some _ := ht
+    rw [stepTerm_mapOps I _ _ b.term (term_agreeW hP hC hb₀ hbi.reach hα)] at ht'
+    exact ⟨.halt hb₀ he₀ hbody₀ ht', fun t ht => by cases ht⟩
+  | bodyHalt hb he hbody =>
+    obtain ⟨b, hb₀, -, he₀, hbody₀, -⟩ := core hb he hbody
+    exact ⟨.bodyHalt hb₀ he₀ hbody₀, fun t ht => by cases ht⟩
+
+private theorem execBlocks_map_enterW {C : CallRel (HLang c I)} {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    (hE : ∀ v o, L.lookup v = some o → ∃ ba, AtEnterW f T L ba v o) (hC : CoveredW f T L)
+    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C (mapFunc L f) s o) :
+    (BlockInvW f T c.structs s.1 s.2.1 s.2.2.1 ∧ AliasBlkW f T L s.1 s.2.1) → ExecBlocksO (HLang c I) C f s o := by
+  induction h with
+  | next h₁ _ ih =>
+    intro hinv
+    obtain ⟨h₁', hnext⟩ := oneBlock_map_enterW hP hE hC hinv h₁
+    exact .next h₁' (ih (hnext _ rfl))
+  | done h₁ =>
+    intro hinv
+    exact .done (oneBlock_map_enterW hP hE hC hinv h₁).1
+
+/-- Entries all located at block entries: the same behaviour, for any calls and any validated dominator tree `T`. -/
+theorem enterSimW {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    (hE : ∀ v o, L.lookup v = some o → ∃ ba, AtEnterW f T L ba v o) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f := by
+  have hC : CoveredW f T L :=
+    covered_ofW hP fun v x hl _ _ _ hb hr hv => covered_entryW hP (hE v (.var x) hl).choose_spec hb hr hv x rfl
+  intro C C' hCC ρ args' args st' st o' ha hs h
+  obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl (fundH c I) (mapFunc L f) C C' hCC ρ args' args st' st
+    o' ha hs h
+  have he' : (f.blocks.map (mapBlock L)).head? = some e := he
+  obtain ⟨b, hb, rfl⟩ : ∃ b, f.blocks.head? = some b ∧ e = mapBlock L b := by
+    cases hf : f.blocks with
+    | nil => simp [hf] at he'
+    | cons b bs =>
+      simp only [hf, List.map_cons, List.head?_cons, Option.some.injEq] at he'
+      exact ⟨b, rfl, he'.symm⟩
+  have hp' : H.bindVals c.structs {} f.params args = some env := hp
+  exact ⟨og, ⟨b, env, hb, hp, execBlocks_map_enterW hP hE hC hr
+    ⟨entry_invW hP hb hp', (fun p hp => by cases hp)⟩⟩, hog⟩
 
 end sim
 

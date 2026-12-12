@@ -95,6 +95,48 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
       (E₃ := Rel.subEnv (HLang S.ctx I)) hCsim (hopsAB_sound hAB' I))
 
+/-- Soundness of `hopsABWithDom` for any supplied dominator tree `T`. -/
+theorem hopsABWithDom_sound {S : HSection} {T : Steps.DomTree} {f f₂ : HFunc} {L : List (Nat × Operand)}
+    (h : hopsABWithDom S T f f₂ L = true) (I : ExecutionEnv) :
+    FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f₂ f := by
+  unfold hopsABWithDom at h
+  simp only [Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with rfl | h
+  · exact FuncSim.refl (fundH S.ctx I) f₂
+  cases L with
+  | nil =>
+    dsimp only at h
+    exact AdceH.checkFuncWithDom_sound h S.ctx I rfl rfl
+  | cons p L =>
+    simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true, List.all_eq_true] at h
+    obtain ⟨⟨hL, hA⟩, hP⟩ := h
+    exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
+      (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFuncWithDom_sound hA S.ctx I rfl rfl)
+      (AliasGen.enterSimW hP fun v o hl => AliasGen.atEnter_of_BMW hP (hL (v, o) (Steps.mem_of_lookup hl)))
+
+/-- Soundness of `checkWitnessWithDom`. -/
+theorem checkWitnessWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T : Steps.DomTree} {f f' f₂ f₃ : HFunc} {L : List (Nat × Operand)}
+    (h : checkWitnessWithDom structs globals T f f' L f₂ f₃ = true) (S : HSection) (I : ExecutionEnv)
+    (hs : S.module.structs = structs) (hg : S.module.globals = globals) :
+    FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f' f := by
+  unfold checkWitnessWithDom at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hD, hC⟩, hAB⟩ := h
+  have hAB' : hopsABWithDom S T f f₂ L = true := by
+    unfold hopsABWithDom at hAB ⊢
+    rw [hs, hg]
+    exact hAB
+  have hCsim : FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f₃ f₂ := by
+    rcases hC with rfl | hC
+    · exact FuncSim.refl (fundH S.ctx I) f₃
+    · exact FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang S.ctx I))
+        (E₃ := Rel.subEnv (HLang S.ctx I)) (Collapse.collapse_funcSim hC S.ctx I) (FuncSim.refl (fundH S.ctx I) f₂)
+  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
+    (E₃ := Rel.subEnv (HLang S.ctx I)) (mergeH_funcSim hD S.ctx I)
+    (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
+      (E₃ := Rel.subEnv (HLang S.ctx I)) hCsim (hopsABWithDom_sound hAB' I))
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its cleanup (`checkFunc`). -/

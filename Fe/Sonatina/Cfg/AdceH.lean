@@ -131,6 +131,13 @@ def BlockRm (structs : List (String × List Ty)) (globals : List HGlobal) (syms 
   b'.id = b.id ∧ b'.term = b.term ∧ Merge (RmPhi structs f f') b'.phis b.phis ∧
     Merge (RmStmt structs globals syms f f') b'.body b.body
 
+/-- What `checkFuncSWithDom` accepting says, for any validated dominator tree `T` of `f`. -/
+structure SpecW (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
+    (T : Steps.DomTree) (f f' : HFunc) : Prop where
+  pre : hPreWith f.skel T = true
+  params : f'.params = f.params
+  blocks : List.Forall₂ (BlockRm structs globals syms f f') f'.blocks f.blocks
+
 /-- What `checkFuncS` accepting says. -/
 structure Spec (structs : List (String × List Ty)) (globals : List HGlobal) (syms : List String)
     (f f' : HFunc) : Prop where
@@ -150,10 +157,12 @@ private theorem merge_refl {α : Type} {rm : α → Prop} : ∀ (l : List α), M
   | [] => .last (ds := []) (fun _ h => nomatch h)
   | _ :: rest => .cons (ds := []) (fun _ h => nomatch h) (merge_refl rest)
 
-theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGlobal}
-    {syms : List String} {f f' : HFunc} (h : checkFuncS structs globals syms f f' = true) :
-    Spec structs globals syms f f' := by
-  unfold checkFuncS at h
+/-- `checkFuncSNoPre` together with `hPreWith f.skel T = true` yields `SpecW`. -/
+theorem checkFuncSNoPre_spec {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {T : Steps.DomTree} {f f' : HFunc}
+    (hpre : hPreWith f.skel T = true) (h : checkFuncSNoPre structs globals syms f f' = true) :
+    SpecW structs globals syms T f f' := by
+  unfold checkFuncSNoPre at h
   split at h
   · cases h
   · rename_i hguard
@@ -164,7 +173,7 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
     · rename_i heq
       have hf : f' = f := of_decide_eq_true heq
       subst hf
-      refine ⟨h, rfl, List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl, merge_refl _, merge_refl _⟩⟩
+      refine ⟨hpre, rfl, List.forall₂_same.mpr fun _ _ => ⟨rfl, rfl, merge_refl _, merge_refl _⟩⟩
     · cases hcb : collectBlocks (f'.blocks.zip f.blocks) [] [] with
       | none => simp [hcb] at h
       | some r =>
@@ -176,7 +185,7 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
           simp only [Bool.and_eq_true, List.isEmpty_iff] at hemp
           obtain ⟨hp0, hs0⟩ := hemp
           subst hp0; subst hs0
-          refine ⟨h, hparams, ?_⟩
+          refine ⟨hpre, hparams, ?_⟩
           rw [List.forall₂_iff_zip]
           refine ⟨hlen, fun {b' b} hm => ?_⟩
           obtain ⟨hid, hterm, hpm, hsm⟩ := hblks (b', b) hm
@@ -187,7 +196,7 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
             have hdisj : funcDisjoint f' (natSet (rmPhis.map (·.dst) ++ rmStmts.flatMap fun s => s.dsts.map (·.1))) = true := by
               simpa using hndisj
             simp only [Bool.and_eq_true, List.all_eq_true] at h
-            obtain ⟨⟨hphOk, hstOk⟩, hpre⟩ := h
+            obtain ⟨hphOk, hstOk⟩ := h
             have hnotmem : ∀ x ∈ rmPhis.map (·.dst) ++ rmStmts.flatMap (fun s => s.dsts.map (·.1)), x ∉ f'.ids := by
               intro x hx hmem
               have hn := funcDisjoint_spec hdisj x hmem
@@ -212,5 +221,32 @@ theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGl
               · split at hcl
                 · exact Or.inr hcl
                 · rw [constLoadOk_nil] at hcl; cases hcl
+
+/-- `checkFuncSWithDom` accepting yields `SpecW` for the supplied dominator tree `T`. -/
+theorem checkFuncSWithDom_spec {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {T : Steps.DomTree} {f f' : HFunc}
+    (h : checkFuncSWithDom structs globals syms T f f' = true) :
+    SpecW structs globals syms T f f' := by
+  have hEq : checkFuncSWithDom structs globals syms T f f' =
+      (checkFuncSNoPre structs globals syms f f' && hPreWith f.skel T) := by
+    unfold checkFuncSWithDom checkFuncSNoPre
+    split
+    · rfl
+    · split
+      · simp
+      · split
+        · rfl
+        · split
+          · simp
+          · dsimp only
+            split <;> rfl
+  rw [hEq, Bool.and_eq_true] at h
+  exact checkFuncSNoPre_spec h.2 h.1
+
+theorem checkFuncS_spec {structs : List (String × List Ty)} {globals : List HGlobal}
+    {syms : List String} {f f' : HFunc} (h : checkFuncS structs globals syms f f' = true) :
+    Spec structs globals syms f f' := by
+  have hs := checkFuncSWithDom_spec (T := f.dom) (by rwa [checkFuncSWithDom_eq rfl])
+  exact ⟨hs.pre, hs.params, hs.blocks⟩
 
 end Fe.Sonatina.Cfg.AdceH

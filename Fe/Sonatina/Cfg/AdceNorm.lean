@@ -78,4 +78,37 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
     FuncSim (HLang c I) (Rel.injLeSub c I) f' f :=
   go_sound c I hc hg _ _ h
 
+/-- Soundness of `goWithDom`. -/
+theorem goWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f' : HFunc}
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    ∀ (doms : List Steps.DomTree) (n : Nat) (g : HFunc),
+      goWithDom structs globals f' doms n g = true → FuncSim (HLang c I) (Rel.injLeSub c I) f' g
+  | _, 0, _, h => by simp [goWithDom] at h
+  | doms, n + 1, g, h => by
+    unfold goWithDom at h
+    rcases hcol : collapseStep? g f' with _ | c'
+    · rw [hcol] at h
+      simp only at h
+      rcases hd : deadStep? g f' with _ | d
+      · rw [hd] at h
+        exact finish_sound h c I hc
+      · rw [hd] at h
+        cases doms with
+        | nil =>
+          simp only [Bool.and_eq_true] at h
+          exact FuncSim.trans_inj_eq (goWithDom_sound c I hc hg [] n d h.2) (AdceH.checkFunc_sound h.1 c I hc hg)
+        | cons T rest =>
+          simp only [Bool.and_eq_true] at h
+          exact FuncSim.trans_inj_eq (goWithDom_sound c I hc hg rest n d h.2) (AdceH.checkFuncWithDom_sound h.1 c I hc hg)
+    · rw [hcol] at h
+      simp only [Bool.and_eq_true] at h
+      exact FuncSim.trans_inj_eq (goWithDom_sound c I hc hg doms n c' h.2) (Collapse.collapse_funcSim h.1 c I)
+
+/-- Soundness of `checkFuncWithDom`. -/
+theorem checkFuncWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {doms : List Steps.DomTree} {f f' : HFunc} (h : checkFuncWithDom structs globals doms f f' = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.injLeSub c I) f' f :=
+  goWithDom_sound c I hc hg doms _ _ h
+
 end Fe.Sonatina.Cfg.AdceNorm
