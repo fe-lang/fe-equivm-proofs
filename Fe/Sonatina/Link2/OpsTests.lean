@@ -374,4 +374,184 @@ theorem reject_loadOther :
 theorem reject_sizeAsLoad : sizeOk ⟨[(1, .int 256)], .base (.evm .calldataLoad [.imm 256 0])⟩ = none := by
   decide +kernel
 
+/-! ## Shifts, unary ops, numeric `comp` intrinsic, and EVM builtins -/
+
+private def tyInfo (name : String) (kind : TyKind) : TypeInfo :=
+  { (default : TypeInfo) with name, kind }
+
+/-- Synthetic program with `u256` (0), `i256` (1), `bool` (2), `()` (3), `view u256` (4), and intrinsics for
+    the newly supported EVM builtins and numeric `lt`. -/
+def synP : Program :=
+  let types : Array TypeInfo := #[
+    tyInfo "u256" (.int 256 false),
+    tyInfo "i256" (.int 256 true),
+    tyInfo "bool" .bool,
+    tyInfo "()" (.tuple #[]),
+    tyInfo "view u256" (.capability .view 0)
+  ]
+  let mkBuiltin (n : Builtin) (ps : Array TypeId) (res : TypeId) : Fe.IR.Func :=
+    { name := reprStr n, mayReturn := true, kind := .intrinsic (.builtin n) ps res #[] }
+  let funcs : Array Fe.IR.Func := #[
+    mkBuiltin .Address #[] 0,
+    mkBuiltin .Caller #[] 0,
+    mkBuiltin .CallValue #[] 0,
+    mkBuiltin .Origin #[] 0,
+    mkBuiltin .GasPrice #[] 0,
+    mkBuiltin .CoinBase #[] 0,
+    mkBuiltin .Timestamp #[] 0,
+    mkBuiltin .Number #[] 0,
+    mkBuiltin .PrevRandao #[] 0,
+    mkBuiltin .GasLimit #[] 0,
+    mkBuiltin .ChainId #[] 0,
+    mkBuiltin .BaseFee #[] 0,
+    mkBuiltin .BlobBaseFee #[] 0,
+    mkBuiltin .SelfBalance #[] 0,
+    mkBuiltin .Gas #[] 0,
+    mkBuiltin .CallDataSize #[] 0,
+    mkBuiltin .CodeSize #[] 0,
+    mkBuiltin .ReturnDataSize #[] 0,
+    mkBuiltin .CallDataLoad #[4] 0,
+    mkBuiltin .Sload #[4] 0,
+    mkBuiltin .Balance #[4] 0,
+    mkBuiltin .BlockHash #[4] 0,
+    mkBuiltin .BlobHash #[4] 0,
+    mkBuiltin .ExtCodeSize #[4] 0,
+    mkBuiltin .ExtCodeHash #[4] 0,
+    mkBuiltin .AddMod #[4, 4, 4] 0,
+    mkBuiltin .MulMod #[4, 4, 4] 0,
+    mkBuiltin .Sstore #[4, 4] 3,
+    { name := "__lt_u256", mayReturn := true, kind := .intrinsic (.numeric (.binary (.comp .lt))) #[4, 4] 2 #[] }
+  ]
+  { (default : Program) with types, funcs }
+
+private def synVal (ty : TypeId) : ValueInfo :=
+  { (default : ValueInfo) with ty }
+
+/-- Body with values `[0 : u256, 1 : u256, 2 : i256, 3 : bool, 4 : u256/i256/bool/()]`. -/
+def synBody (resTy : TypeId := 0) : Body :=
+  { (default : Body) with values := #[synVal 0, synVal 0, synVal 1, synVal 2, synVal resTy] }
+
+def synRec : FnRec :=
+  { (default : FnRec) with
+    values := [(0, .value 10), (1, .value 11), (2, .value 12), (3, .value 13), (4, .value 14)] }
+
+def synAbs : Abs :=
+  ⟨[(0, .word 256 false), (1, .word 256 false), (2, .word 256 true), (3, .word 1 false)], [10, 11, 12, 13], {}⟩
+
+def synOp (v : Nat) : Fe.IR.Operand := ⟨v, .copy⟩
+
+def synOk (resTy : TypeId) (kind : StatementKind) (i : HStmt) (r : FnRec := synRec) : Option Abs :=
+  stmtOk synP [] (synBody resTy) r synAbs ⟨0, kind⟩ [i]
+
+/-- Shifts (`shl`, unsigned `shr`, signed `sar` with reversed U operand order) are accepted. -/
+theorem accept_shifts :
+    synOk 0 (.define 4 (.binary .shl (synOp 0) (synOp 1)))
+        ⟨[(14, .int 256)], .base (.bin .shl (.var 11) (.var 10))⟩ =
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 0 (.define 4 (.binary .shr (synOp 0) (synOp 1)))
+        ⟨[(14, .int 256)], .base (.bin .shr (.var 11) (.var 10))⟩ =
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 1 (.define 4 (.binary .shr (synOp 2) (synOp 2)))
+        ⟨[(14, .int 256)], .base (.bin .sar (.var 12) (.var 12))⟩ =
+      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ := by
+  decide +kernel
+
+/-- Unswapped shift operands and signed/unsigned `shr`/`sar` mismatches are refused. -/
+theorem reject_shifts :
+    synOk 0 (.define 4 (.binary .shl (synOp 0) (synOp 1)))
+        ⟨[(14, .int 256)], .base (.bin .shl (.var 10) (.var 11))⟩ = none ∧
+    synOk 0 (.define 4 (.binary .shr (synOp 0) (synOp 1)))
+        ⟨[(14, .int 256)], .base (.bin .shr (.var 10) (.var 11))⟩ = none ∧
+    synOk 0 (.define 4 (.binary .shr (synOp 0) (synOp 1)))
+        ⟨[(14, .int 256)], .base (.bin .sar (.var 11) (.var 10))⟩ = none ∧
+    synOk 1 (.define 4 (.binary .shr (synOp 2) (synOp 2)))
+        ⟨[(14, .int 256)], .base (.bin .shr (.var 12) (.var 12))⟩ = none := by
+  decide +kernel
+
+/-- Unary `not`, `bitNot`, and wrapping `neg` (both `neg` and `sub 0`) are accepted. -/
+theorem accept_unary :
+    synOk 2 (.define 4 (.unary .not (synOp 3)))
+        ⟨[(14, .int 1)], .base (.isZero (.var 13))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 0 (.define 4 (.unary .bitNot (synOp 0)))
+        ⟨[(14, .int 256)], .base (.not (.var 10))⟩ =
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 1 (.define 4 (.unary (.neg .wrapping) (synOp 2)))
+        ⟨[(14, .int 256)], .base (.neg (.var 12))⟩ =
+      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 1 (.define 4 (.unary (.neg .wrapping) (synOp 2)))
+        ⟨[(14, .int 256)], .base (.bin .sub (.imm 256 0) (.var 12))⟩ =
+      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ := by
+  decide +kernel
+
+/-- Checked `neg`, non-zero `sub` for `neg`, and type/instruction mismatches for `not`/`bitNot` are refused. -/
+theorem reject_unary :
+    synOk 1 (.define 4 (.unary (.neg .checked) (synOp 2)))
+        ⟨[(14, .int 256)], .base (.neg (.var 12))⟩ = none ∧
+    synOk 1 (.define 4 (.unary (.neg .wrapping) (synOp 2)))
+        ⟨[(14, .int 256)], .base (.bin .sub (.imm 256 1) (.var 12))⟩ = none ∧
+    synOk 2 (.define 4 (.unary .not (synOp 3)))
+        ⟨[(14, .int 1)], .base (.not (.var 13))⟩ = none ∧
+    synOk 0 (.define 4 (.unary .bitNot (synOp 0)))
+        ⟨[(14, .int 1)], .base (.isZero (.var 10))⟩ = none ∧
+    synOk 2 (.define 4 (.unary .bitNot (synOp 3)))
+        ⟨[(14, .int 1)], .base (.not (.var 13))⟩ = none := by
+  decide +kernel
+
+/-- Numeric comparison intrinsic (`__lt_u256`): accepted when `cmp` matches, refused otherwise. -/
+theorem accept_reject_numCmp :
+    synOk 2 (.define 4 (.call "" 28 #[synOp 0, synOp 1] #[]))
+        ⟨[(14, .int 1)], .base (.cmp .lt (.var 10) (.var 11))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 2 (.define 4 (.call "" 28 #[synOp 0, synOp 1] #[]))
+        ⟨[(14, .int 1)], .base (.cmp .gt (.var 10) (.var 11))⟩ = none := by
+  decide +kernel
+
+private def ctxPairs : List (Nat × Fe.Sonatina.EvmOp) :=
+  [(0, .address), (1, .caller), (2, .callValue), (3, .origin), (4, .gasPrice), (5, .coinbase),
+   (6, .timestamp), (7, .number), (8, .prevRandao), (9, .gasLimit), (10, .chainId), (11, .baseFee),
+   (12, .blobBaseFee), (13, .selfBalance), (14, .gas), (15, .calldataSize), (16, .codeSize),
+   (17, .returnDataSize)]
+
+private def word1Pairs : List (Nat × Fe.Sonatina.EvmOp) :=
+  [(18, .calldataLoad), (19, .sload), (20, .balance), (21, .blockHash), (22, .blobHash),
+   (23, .extCodeSize), (24, .extCodeHash)]
+
+/-- All newly added EVM context, 1-arg, 3-arg, and `Sstore` builtins are accepted. -/
+theorem accept_evmBuiltins :
+    ctxPairs.all (fun (fid, eop) =>
+      synOk 0 (.define 4 (.call "" fid #[] #[])) ⟨[(14, .int 256)], .base (.evm eop [])⟩ ==
+        some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩) = true ∧
+    word1Pairs.all (fun (fid, eop) =>
+      synOk 0 (.define 4 (.call "" fid #[synOp 0] #[])) ⟨[(14, .int 256)], .base (.evm eop [.var 10])⟩ ==
+        some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩) = true ∧
+    synOk 0 (.define 4 (.call "" 25 #[synOp 0, synOp 1, synOp 0] #[]))
+        ⟨[(14, .int 256)], .base (.evm .addMod [.var 10, .var 11, .var 10])⟩ =
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 0 (.define 4 (.call "" 26 #[synOp 0, synOp 1, synOp 0] #[]))
+        ⟨[(14, .int 256)], .base (.evm .mulMod [.var 10, .var 11, .var 10])⟩ =
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+    synOk 3 (.define 4 (.call "" 27 #[synOp 0, synOp 1] #[]))
+        ⟨[], .base (.evm .sstore [.var 10, .var 11])⟩
+        { synRec with values := [(0, .value 10), (1, .value 11), (2, .value 12), (3, .value 13)] } =
+      some ⟨(4, .erased) :: synAbs.dN, synAbs.dU, {}⟩ := by
+  decide +kernel
+
+/-- Mismatched EVM ops, wrong `Sstore` dst/class, wrong arg count/class, and non-empty effects are refused. -/
+theorem reject_evmBuiltins :
+    synOk 0 (.define 4 (.call "" 0 #[] #[])) ⟨[(14, .int 256)], .base (.evm .caller [])⟩ = none ∧
+    synOk 0 (.define 4 (.call "" 19 #[synOp 0] #[])) ⟨[(14, .int 256)], .base (.evm .balance [.var 10])⟩ = none ∧
+    synOk 0 (.define 4 (.call "" 19 #[synOp 3] #[])) ⟨[(14, .int 256)], .base (.evm .sload [.var 13])⟩ = none ∧
+    synOk 0 (.define 4 (.call "" 25 #[synOp 0, synOp 1, synOp 0] #[]))
+        ⟨[(14, .int 256)], .base (.evm .mulMod [.var 10, .var 11, .var 10])⟩ = none ∧
+    synOk 3 (.define 4 (.call "" 27 #[synOp 0, synOp 1] #[]))
+        ⟨[(14, .int 256)], .base (.evm .sstore [.var 10, .var 11])⟩ = none ∧
+    synOk 3 (.define 4 (.call "" 27 #[synOp 0, synOp 1] #[]))
+        ⟨[], .base (.evm .sstore [.var 10, .var 11])⟩ = none ∧
+    synOk 0 (.define 4 (.call "" 27 #[synOp 0, synOp 1] #[]))
+        ⟨[], .base (.evm .sstore [.var 10, .var 11])⟩
+        { synRec with values := [(0, .value 10), (1, .value 11), (2, .value 12), (3, .value 13)] } = none ∧
+    synOk 0 (.define 4 (.call "" 14 #[] #[default])) ⟨[(14, .int 256)], .base (.evm .gas [])⟩ = none := by
+  decide +kernel
+
 end Fe.Link2.Holder

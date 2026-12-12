@@ -222,27 +222,86 @@ def bitcastOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (g : 
     | _, _ => none
   else none
 
-/-- C2's builtins that read the call: `define v = call g(args)`, no effect argument, `g` the builtin `CallDataSize` (no
-    parameter, no argument) or `CallDataLoad` (one parameter of a word type, `wordTy?`, its argument an offset of class
-    `word 256` held as `o`), carried by `z = evm_calldatasize` or `z = evm_calldataload o`; the builtin's result type
-    `u256` and `v` of its class, `word 256 false`, `z` fresh where the plan holds `v`. -/
+/-- Builtins that read the EVM context with no argument (`host.ctx`), paired with their EVM op. -/
+def ctxBuiltin? (name : Builtin) (eop : Fe.Sonatina.EvmOp) : Option Fe.Host.Ctx :=
+  match name with
+  | .Address => match eop with | .address => some .address | _ => none
+  | .Caller => match eop with | .caller => some .caller | _ => none
+  | .CallValue => match eop with | .callValue => some .callValue | _ => none
+  | .Origin => match eop with | .origin => some .origin | _ => none
+  | .GasPrice => match eop with | .gasPrice => some .gasPrice | _ => none
+  | .CoinBase => match eop with | .coinbase => some .coinBase | _ => none
+  | .Timestamp => match eop with | .timestamp => some .timestamp | _ => none
+  | .Number => match eop with | .number => some .number | _ => none
+  | .PrevRandao => match eop with | .prevRandao => some .prevRandao | _ => none
+  | .GasLimit => match eop with | .gasLimit => some .gasLimit | _ => none
+  | .ChainId => match eop with | .chainId => some .chainId | _ => none
+  | .BaseFee => match eop with | .baseFee => some .baseFee | _ => none
+  | .BlobBaseFee => match eop with | .blobBaseFee => some .blobBaseFee | _ => none
+  | .SelfBalance => match eop with | .selfBalance => some .selfBalance | _ => none
+  | .Gas => match eop with | .gas => some .gas | _ => none
+  | .CallDataSize => match eop with | .calldataSize => some .callDataSize | _ => none
+  | .CodeSize => match eop with | .codeSize => some .codeSize | _ => none
+  | .ReturnDataSize => match eop with | .returnDataSize => some .returnDataSize | _ => none
+  | _ => none
+
+/-- Builtins that take one 256-bit word argument and read a 256-bit EVM word, paired with their EVM op. -/
+def word1Builtin? (name : Builtin) (eop : Fe.Sonatina.EvmOp) : Bool :=
+  match name with
+  | .CallDataLoad => match eop with | .calldataLoad => true | _ => false
+  | .Sload => match eop with | .sload => true | _ => false
+  | .Balance => match eop with | .balance => true | _ => false
+  | .BlockHash => match eop with | .blockHash => true | _ => false
+  | .BlobHash => match eop with | .blobHash => true | _ => false
+  | .ExtCodeSize => match eop with | .extCodeSize => true | _ => false
+  | .ExtCodeHash => match eop with | .extCodeHash => true | _ => false
+  | _ => false
+
+/-- Builtins that take three 256-bit word arguments (`addmod`, `mulmod`), paired with their EVM op. -/
+def word3Builtin? (name : Builtin) (eop : Fe.Sonatina.EvmOp) : Bool :=
+  match name with
+  | .AddMod => match eop with | .addMod => true | _ => false
+  | .MulMod => match eop with | .mulMod => true | _ => false
+  | _ => false
+
+/-- A 256-bit word operand check for EVM builtins: parameter of a word type (`wordTy?`), argument of class
+    `word 256`, held as `o`. -/
+def evmWordArgOk (P : Program) (r : FnRec) (a : Abs) (p : TypeId) (x : Operand) (o : Fe.Sonatina.Operand) : Bool :=
+  (wordTy? P p).isSome && (match a.cls x.value with
+    | some (.word 256 _) => true
+    | _ => false) && valIs r x.value (some o)
+
+/-- One-instruction EVM builtins: 0-arg context readers (`ctxBuiltin?`), 1-arg readers (`word1Builtin?`),
+    3-arg modular arithmetic (`word3Builtin?`), and `Sstore` (`dsts = []`, `v` erased). -/
 def envOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (g : FuncId) (args : Array Operand)
     (effs : Array EffectArg) : List HStmt → Option Abs
   | [⟨[(z, _)], .base (.evm eop ops)⟩] =>
     match (P.funcs[g]?).map (·.kind) with
     | some (FuncKind.intrinsic (.builtin name) ps res _) =>
       if effs.isEmpty = true ∧
-          (match name, eop, ps.toList, args.toList, ops with
-            | .CallDataSize, .calldataSize, [], [], [] => true
-            | .CallDataLoad, .calldataLoad, [p], [x], [o] =>
-              (wordTy? P p).isSome && (match a.cls x.value with
-                | some (.word 256 _) => true
-                | _ => false) && valIs r x.value (some o)
-            | _, _, _, _, _ => false) = true ∧
+          (match ps.toList, args.toList, ops with
+            | [], [], [] => (ctxBuiltin? name eop).isSome
+            | [p], [x], [o] => word1Builtin? name eop && evmWordArgOk P r a p x o
+            | [p0, p1, p2], [x0, x1, x2], [o0, o1, o2] =>
+              word3Builtin? name eop && evmWordArgOk P r a p0 x0 o0 &&
+                evmWordArgOk P r a p1 x1 o1 && evmWordArgOk P r a p2 x2 o2
+            | _, _, _ => false) = true ∧
           intTy? P res = some ⟨256, false⟩ ∧ v < b.values.size ∧ valClass P b v = some (.word 256 false) ∧
           z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
         some ⟨(v, .word 256 false) :: a.dN, z :: a.dU, a.slots⟩
       else none
+    | _ => none
+  | [⟨[], .base (.evm .sstore [o0, o1])⟩] =>
+    match (P.funcs[g]?).map (·.kind) with
+    | some (FuncKind.intrinsic (.builtin .Sstore) ps _ _) =>
+      match ps.toList, args.toList with
+      | [p0, p1], [x0, x1] =>
+        if effs.isEmpty = true ∧ evmWordArgOk P r a p0 x0 o0 = true ∧
+            evmWordArgOk P r a p1 x1 o1 = true ∧ v < b.values.size ∧
+            valClass P b v = some .erased ∧ valIs r v none = true then
+          some ⟨(v, .erased) :: a.dN, a.dU, a.slots⟩
+        else none
+      | _, _ => none
     | _ => none
   | _ => none
 
@@ -470,6 +529,34 @@ theorem wordTy?_arg {P : Program} {p t : TypeId} {x : Value} (h : wordTy? P p = 
   rw [Array.mapM_eq_mapM_toList]
   simp only [List.mapM_cons, List.mapM_nil, hi]
   split <;> rename_i heq <;> simp_all
+
+theorem wordTy?_spec2_vals {P : Program} {p q t t' : TypeId} {x y : Value}
+    (h : wordTy? P p = some t) (h' : wordTy? P q = some t')
+    (hx : ∀ ref, x ≠ .ref ref) (hy : ∀ ref, y ≠ .ref ref) :
+    Fold.scalarArgsP P #[p, q] #[x, y] = some (#[t, t'], #[x, y]) := by
+  simp only [wordTy?, Option.filter_eq_some_iff, Option.map_eq_some_iff] at h h'
+  obtain ⟨⟨info, hi, rfl⟩, -⟩ := h
+  obtain ⟨⟨info', hi', rfl⟩, -⟩ := h'
+  have hz : (#[p, q].zip #[x, y]) = #[(p, x), (q, y)] := by simp
+  simp only [Fold.scalarArgsP, hz]
+  rw [Array.mapM_eq_mapM_toList]
+  simp only [List.mapM_cons, List.mapM_nil, hi, hi']
+  split <;> rename_i heq <;> split <;> rename_i heq' <;> simp_all
+
+theorem wordTy?_spec3 {P : Program} {p0 p1 p2 t0 t1 t2 : TypeId} {n0 n1 n2 : Int}
+    (h0 : wordTy? P p0 = some t0) (h1 : wordTy? P p1 = some t1) (h2 : wordTy? P p2 = some t2) :
+    scalarTy? P t0 = true ∧ scalarTy? P t1 = true ∧ scalarTy? P t2 = true ∧
+      Fold.scalarArgsP P #[p0, p1, p2] #[.int n0, .int n1, .int n2] = some (#[t0, t1, t2], #[.int n0, .int n1, .int n2]) := by
+  simp only [wordTy?, Option.filter_eq_some_iff, Option.map_eq_some_iff] at h0 h1 h2
+  obtain ⟨⟨info0, hi0, rfl⟩, hs0⟩ := h0
+  obtain ⟨⟨info1, hi1, rfl⟩, hs1⟩ := h1
+  obtain ⟨⟨info2, hi2, rfl⟩, hs2⟩ := h2
+  refine ⟨hs0, hs1, hs2, ?_⟩
+  have hz : (#[p0, p1, p2].zip #[Value.int n0, .int n1, .int n2]) = #[(p0, .int n0), (p1, .int n1), (p2, .int n2)] := by simp
+  simp only [Fold.scalarArgsP, hz]
+  rw [Array.mapM_eq_mapM_toList]
+  simp only [List.mapM_cons, List.mapM_nil, hi0, hi1, hi2]
+  split <;> rename_i hq0 <;> split <;> rename_i hq1 <;> split <;> rename_i hq2 <;> simp_all
 
 /-! ## Integer patterns -/
 
@@ -910,17 +997,50 @@ theorem tmpl0_steps {P : Program} {host : Fe.Host.Host Env World} {I : Execution
 
 /-! ## C2's builtins that read the call -/
 
+theorem evmWordArgOk_cases {P : Program} {r : FnRec} {a : Abs} {p : TypeId} {x : Operand} {o : Fe.Sonatina.Operand}
+    (h : evmWordArgOk P r a p x o = true) :
+    ∃ t sg, wordTy? P p = some t ∧ a.cls x.value = some (.word 256 sg) ∧ r.val x.value = some o := by
+  unfold evmWordArgOk at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hw, hcls⟩, hvo⟩ := h
+  cases hwt : wordTy? P p with
+  | none => simp [hwt] at hw
+  | some t =>
+    cases hc : a.cls x.value with
+    | none => simp [hc] at hcls
+    | some cl =>
+      cases cl with
+      | word bits sg =>
+        simp only [hc] at hcls
+        split at hcls
+        · next hb => cases hb; exact ⟨t, sg, rfl, rfl, valIs_eq hvo⟩
+        · cases hcls
+      | _ => simp [hc] at hcls
+
 /-- What `envOk` accepts, as propositions. -/
 theorem envOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {g : FuncId}
     {args : Array Operand} {effs : Array EffectArg} {seg : List HStmt}
     (hok : envOk P b r a v g args effs seg = some a') :
-    ∃ z zt eop ops f name ps res tyArgs, seg = [⟨[(z, zt)], .base (.evm eop ops)⟩] ∧ P.funcs[g]? = some f ∧
+    (∃ z zt eop ops f name ps res tyArgs, seg = [⟨[(z, zt)], .base (.evm eop ops)⟩] ∧ P.funcs[g]? = some f ∧
       f.kind = .intrinsic (.builtin name) ps res tyArgs ∧ effs = #[] ∧
-      ((name = .CallDataSize ∧ eop = .calldataSize ∧ ps = #[] ∧ args = #[] ∧ ops = []) ∨
-        (∃ p t x o sg, name = .CallDataLoad ∧ eop = .calldataLoad ∧ ps = #[p] ∧ args = #[x] ∧ ops = [o] ∧
-          wordTy? P p = some t ∧ a.cls x.value = some (.word 256 sg) ∧ r.val x.value = some o)) ∧
+      ((∃ cf, ctxBuiltin? name eop = some cf ∧ ps = #[] ∧ args = #[] ∧ ops = []) ∨
+        (∃ p t x o sg, word1Builtin? name eop = true ∧ ps = #[p] ∧ args = #[x] ∧ ops = [o] ∧
+          wordTy? P p = some t ∧ a.cls x.value = some (.word 256 sg) ∧ r.val x.value = some o) ∨
+        (∃ p0 p1 p2 t0 t1 t2 x0 x1 x2 o0 o1 o2 sg0 sg1 sg2,
+          word3Builtin? name eop = true ∧ ps = #[p0, p1, p2] ∧ args = #[x0, x1, x2] ∧ ops = [o0, o1, o2] ∧
+          wordTy? P p0 = some t0 ∧ wordTy? P p1 = some t1 ∧ wordTy? P p2 = some t2 ∧
+          a.cls x0.value = some (.word 256 sg0) ∧ a.cls x1.value = some (.word 256 sg1) ∧
+          a.cls x2.value = some (.word 256 sg2) ∧
+          r.val x0.value = some o0 ∧ r.val x1.value = some o1 ∧ r.val x2.value = some o2)) ∧
       intTy? P res = some ⟨256, false⟩ ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
-      a' = ⟨(v, .word 256 false) :: a.dN, z :: a.dU, a.slots⟩ := by
+      a' = ⟨(v, .word 256 false) :: a.dN, z :: a.dU, a.slots⟩) ∨
+    (∃ o0 o1 f p0 p1 t0 t1 res tyArgs x0 x1 sg0 sg1,
+      seg = [⟨[], .base (.evm .sstore [o0, o1])⟩] ∧ P.funcs[g]? = some f ∧
+      f.kind = .intrinsic (.builtin .Sstore) #[p0, p1] res tyArgs ∧ args = #[x0, x1] ∧ effs = #[] ∧
+      wordTy? P p0 = some t0 ∧ wordTy? P p1 = some t1 ∧
+      a.cls x0.value = some (.word 256 sg0) ∧ a.cls x1.value = some (.word 256 sg1) ∧
+      r.val x0.value = some o0 ∧ r.val x1.value = some o1 ∧
+      v < b.values.size ∧ r.val v = none ∧ a' = ⟨(v, .erased) :: a.dN, a.dU, a.slots⟩) := by
   unfold envOk at hok
   split at hok
   · next z zt eop ops =>
@@ -933,17 +1053,46 @@ theorem envOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Value
       have he' : effs = #[] := by simpa using he
       obtain ⟨ps⟩ := ps
       obtain ⟨args⟩ := args
-      refine ⟨z, zt, eop, ops, f, name, _, res, tyArgs, rfl, hf, hk, he', ?_, hres, hv, hz, valIs_eq hvz, rfl⟩
+      refine .inl ⟨z, zt, eop, ops, f, name, _, res, tyArgs, rfl, hf, hk, he', ?_, hres, hv, hz, valIs_eq hvz, rfl⟩
       simp only at hm
       split at hm
-      · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
+      · cases hc : ctxBuiltin? name eop with
+        | none => simp [hc] at hm
+        | some cf => exact .inl ⟨cf, rfl, rfl, rfl, rfl⟩
       · next p x o =>
-        simp only [Bool.and_eq_true, Option.isSome_iff_exists] at hm
-        obtain ⟨⟨⟨t, ht⟩, hcls⟩, hvo⟩ := hm
-        split at hcls
-        · next sg hc => exact .inr ⟨p, t, x, o, sg, rfl, rfl, rfl, rfl, rfl, ht, hc, valIs_eq hvo⟩
-        · cases hcls
+        simp only [Bool.and_eq_true] at hm
+        obtain ⟨hw, ha⟩ := hm
+        obtain ⟨t, sg, ht, hcls, hvo⟩ := evmWordArgOk_cases ha
+        exact .inr (.inl ⟨p, t, x, o, sg, hw, rfl, rfl, rfl, ht, hcls, hvo⟩)
+      · next p0 p1 p2 x0 x1 x2 o0 o1 o2 =>
+        simp only [Bool.and_eq_true] at hm
+        obtain ⟨⟨⟨hw, ha0⟩, ha1⟩, ha2⟩ := hm
+        obtain ⟨t0, sg0, ht0, hcls0, hvo0⟩ := evmWordArgOk_cases ha0
+        obtain ⟨t1, sg1, ht1, hcls1, hvo1⟩ := evmWordArgOk_cases ha1
+        obtain ⟨t2, sg2, ht2, hcls2, hvo2⟩ := evmWordArgOk_cases ha2
+        exact .inr (.inr ⟨p0, p1, p2, t0, t1, t2, x0, x1, x2, o0, o1, o2, sg0, sg1, sg2, hw, rfl, rfl, rfl,
+          ht0, ht1, ht2, hcls0, hcls1, hcls2, hvo0, hvo1, hvo2⟩)
       · cases hm
+    · cases hok
+  · next o0 o1 =>
+    split at hok
+    · next ps res tyArgs hk =>
+      simp only [Option.map_eq_some_iff] at hk
+      obtain ⟨f, hf, hk⟩ := hk
+      split at hok
+      · next p0 p1 x0 x1 hp ha =>
+        obtain ⟨⟨he, ha0, ha1, hv, -, hv0⟩, hok⟩ := Option.ite_none_right_eq_some.mp hok
+        cases hok
+        have he' : effs = #[] := by simpa using he
+        obtain ⟨ps⟩ := ps
+        obtain ⟨args⟩ := args
+        simp only at hp ha
+        subst hp ha
+        obtain ⟨t0, sg0, ht0, hcls0, hvo0⟩ := evmWordArgOk_cases ha0
+        obtain ⟨t1, sg1, ht1, hcls1, hvo1⟩ := evmWordArgOk_cases ha1
+        exact .inr ⟨o0, o1, f, p0, p1, t0, t1, res, tyArgs, x0, x1, sg0, sg1, rfl, hf, hk, rfl, he',
+          ht0, ht1, hcls0, hcls1, hvo0, hvo1, hv, valIs_eq hv0, rfl⟩
+      · cases hok
     · cases hok
   · cases hok
 
@@ -966,49 +1115,164 @@ theorem scalarArgsP_nil (P : Program) : Fold.scalarArgsP P #[] #[] = some (#[], 
     pure_bind, List.map_toArray, List.map_nil]
   rfl
 
-theorem intrinsic_callDataSize {host : Fe.Host.Host Env World} {P : Program} {res : TypeId}
-    {tyArgs : Array TypeId} {t : Sem.IntTy} (h : intTy? P res = some t) :
-    (intrinsic P host (.builtin .CallDataSize) #[] res tyArgs #[] : InterpM Env World Value) =
-      (do let n ← liftHost (host.ctx .callDataSize); pure (.int (t.ofPattern n))) := by
+theorem ctxBuiltin?_eq {name : Builtin} {eop : Fe.Sonatina.EvmOp} {cf : Fe.Host.Ctx}
+    (h : ctxBuiltin? name eop = some cf) :
+    (name = .Address ∧ eop = .address ∧ cf = .address) ∨
+    (name = .Caller ∧ eop = .caller ∧ cf = .caller) ∨
+    (name = .CallValue ∧ eop = .callValue ∧ cf = .callValue) ∨
+    (name = .Origin ∧ eop = .origin ∧ cf = .origin) ∨
+    (name = .GasPrice ∧ eop = .gasPrice ∧ cf = .gasPrice) ∨
+    (name = .CoinBase ∧ eop = .coinbase ∧ cf = .coinBase) ∨
+    (name = .Timestamp ∧ eop = .timestamp ∧ cf = .timestamp) ∨
+    (name = .Number ∧ eop = .number ∧ cf = .number) ∨
+    (name = .PrevRandao ∧ eop = .prevRandao ∧ cf = .prevRandao) ∨
+    (name = .GasLimit ∧ eop = .gasLimit ∧ cf = .gasLimit) ∨
+    (name = .ChainId ∧ eop = .chainId ∧ cf = .chainId) ∨
+    (name = .BaseFee ∧ eop = .baseFee ∧ cf = .baseFee) ∨
+    (name = .BlobBaseFee ∧ eop = .blobBaseFee ∧ cf = .blobBaseFee) ∨
+    (name = .SelfBalance ∧ eop = .selfBalance ∧ cf = .selfBalance) ∨
+    (name = .Gas ∧ eop = .gas ∧ cf = .gas) ∨
+    (name = .CallDataSize ∧ eop = .calldataSize ∧ cf = .callDataSize) ∨
+    (name = .CodeSize ∧ eop = .codeSize ∧ cf = .codeSize) ∨
+    (name = .ReturnDataSize ∧ eop = .returnDataSize ∧ cf = .returnDataSize) := by
+  cases name <;> simp only [ctxBuiltin?] at h
+  all_goals first
+    | cases h
+    | (split at h <;> [ (cases h; simp) ; cases h ])
+
+theorem word1Builtin?_eq {name : Builtin} {eop : Fe.Sonatina.EvmOp} (h : word1Builtin? name eop = true) :
+    (name = .CallDataLoad ∧ eop = .calldataLoad) ∨
+    (name = .Sload ∧ eop = .sload) ∨
+    (name = .Balance ∧ eop = .balance) ∨
+    (name = .BlockHash ∧ eop = .blockHash) ∨
+    (name = .BlobHash ∧ eop = .blobHash) ∨
+    (name = .ExtCodeSize ∧ eop = .extCodeSize) ∨
+    (name = .ExtCodeHash ∧ eop = .extCodeHash) := by
+  cases name <;> simp only [word1Builtin?] at h
+  all_goals first
+    | cases h
+    | (split at h <;> [ simp ; cases h ])
+
+theorem word3Builtin?_eq {name : Builtin} {eop : Fe.Sonatina.EvmOp} (h : word3Builtin? name eop = true) :
+    (name = .AddMod ∧ eop = .addMod) ∨ (name = .MulMod ∧ eop = .mulMod) := by
+  cases name <;> simp only [word3Builtin?] at h
+  all_goals first
+    | cases h
+    | (split at h <;> [ simp ; cases h ])
+
+theorem intrinsic_ctx {host : Fe.Host.Host Env World} {P : Program} {name : Builtin}
+    {cf : Fe.Host.Ctx} {eop : Fe.Sonatina.EvmOp} {res : TypeId} {tyArgs : Array TypeId} {t : Sem.IntTy}
+    (hc : ctxBuiltin? name eop = some cf) (h : intTy? P res = some t) :
+    (intrinsic P host (.builtin name) #[] res tyArgs #[] : InterpM Env World Value) =
+      (do let n ← liftHost (host.ctx cf); pure (.int (t.ofPattern n))) := by
   have hs := Fold.scalarArgsP_eq (ρ := Env) (σ := World) host false (scalarArgsP_nil P)
   have hne : ((#[] : Array TypeId).size != (#[] : Array Value).size) = false := rfl
   have h0 : ((#[] : Array TypeId)[0]? <|> some res) = some res := rfl
-  unfold intrinsic
-  simp only [hne, Bool.false_eq_true, ↓reduceIte, pure_bind, hs, h0, expectSome_some, ofWord_int _ _ h]
+  rcases ctxBuiltin?_eq hc with
+    ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
+    ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
+    ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
+  · unfold intrinsic
+    simp only [hne, Bool.false_eq_true, ↓reduceIte, pure_bind, hs, h0, expectSome_some, ofWord_int _ _ h]
 
-theorem intrinsic_callDataLoad {host : Fe.Host.Host Env World} {P : Program} {p t res : TypeId}
-    {tyArgs : Array TypeId} {tr : Sem.IntTy} {n : Int} (ht : wordTy? P p = some t) (h : intTy? P res = some tr) :
-    (intrinsic P host (.builtin .CallDataLoad) #[p] res tyArgs #[.int n] : InterpM Env World Value) =
-      (do let d ← liftHost (host.callDataRead (n % (wordMod : Int)).toNat 32); pure (.int (tr.ofPattern (bytesNat d)))) := by
+theorem intrinsic_word1 {host : Fe.Host.Host Env World} {P : Program} {name : Builtin}
+    {eop : Fe.Sonatina.EvmOp} {p t res : TypeId} {tyArgs : Array TypeId} {tr : Sem.IntTy} {n : Int}
+    (hw : word1Builtin? name eop = true) (ht : wordTy? P p = some t) (h : intTy? P res = some tr) :
+    (intrinsic P host (.builtin name) #[p] res tyArgs #[.int n] : InterpM Env World Value) =
+      (let q := (n % (wordMod : Int)).toNat
+       match name with
+       | .CallDataLoad => do let d ← liftHost (host.callDataRead q 32); pure (.int (tr.ofPattern (bytesNat d)))
+       | .Sload => do let v ← liftHost (host.sload q); pure (.int (tr.ofPattern v))
+       | .Balance => do let v ← liftHost (host.balance q); pure (.int (tr.ofPattern v))
+       | .BlockHash => do let v ← liftHost (host.blockHash q); pure (.int (tr.ofPattern v))
+       | .BlobHash => do let v ← liftHost (host.blobHash q); pure (.int (tr.ofPattern v))
+       | .ExtCodeSize => do let v ← liftHost (host.extCodeSize q); pure (.int (tr.ofPattern v))
+       | .ExtCodeHash => do let v ← liftHost (host.extCodeHash q); pure (.int (tr.ofPattern v))
+       | _ => pure unitValue) := by
   obtain ⟨hsc, hsp⟩ := wordTy?_spec (n := n) ht
   have hs := Fold.scalarArgsP_eq (ρ := Env) (σ := World) host false hsp
   have hpeel := peelScalar_scalar (ρ := Env) (σ := World) P (P.types.size + 1) t (.int n) hsc
-  have hne : ((#[p] : Array TypeId).size != (#[Value.int n] : Array Value).size) = false := rfl
-  have h0 : (some t <|> some res) = some t := rfl
-  unfold intrinsic
-  simp only [hne, Bool.false_eq_true, ↓reduceIte, pure_bind, hs, expectSome_some, toWord, hpeel,
-    Array.getElem?_singleton, h0, ofWord_int _ _ h]
+  rcases word1Builtin?_eq hw with
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+  · unfold intrinsic
+    simp [hs, toWord, hpeel, ofWord_int _ _ h]
 
-/-- `define v = call g(args)` of a builtin that does not halt (`CallDataSize`, `CallDataLoad`), whose run gives `x`,
-    the cells and the world unchanged: one step, `v` defined as `x`. -/
+theorem intrinsic_word3 {host : Fe.Host.Host Env World} {P : Program} {name : Builtin}
+    {eop : Fe.Sonatina.EvmOp} {p0 p1 p2 t0 t1 t2 res : TypeId} {tyArgs : Array TypeId} {tr : Sem.IntTy}
+    {n0 n1 n2 : Int} (hw : word3Builtin? name eop = true)
+    (ht0 : wordTy? P p0 = some t0) (ht1 : wordTy? P p1 = some t1) (ht2 : wordTy? P p2 = some t2)
+    (h : intTy? P res = some tr) :
+    (intrinsic P host (.builtin name) #[p0, p1, p2] res tyArgs #[.int n0, .int n1, .int n2] :
+        InterpM Env World Value) =
+      pure (.int (tr.ofPattern (let a := (n0 % (wordMod : Int)).toNat
+        let b := (n1 % (wordMod : Int)).toNat
+        let m := (n2 % (wordMod : Int)).toNat
+        if m = 0 then 0 else if name = .AddMod then (a + b) % m else (a * b) % m))) := by
+  obtain ⟨hsc0, hsc1, hsc2, hsp⟩ := wordTy?_spec3 (n0 := n0) (n1 := n1) (n2 := n2) ht0 ht1 ht2
+  have hs := Fold.scalarArgsP_eq (ρ := Env) (σ := World) host false hsp
+  have hp0 := peelScalar_scalar (ρ := Env) (σ := World) P (P.types.size + 1) t0 (.int n0) hsc0
+  have hp1 := peelScalar_scalar (ρ := Env) (σ := World) P (P.types.size + 1) t1 (.int n1) hsc1
+  have hp2 := peelScalar_scalar (ρ := Env) (σ := World) P (P.types.size + 1) t2 (.int n2) hsc2
+  rcases word3Builtin?_eq hw with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+  · unfold intrinsic
+    simp [hs, toWord, hp0, hp1, hp2, ofWord_int _ _ h]
+
+theorem intrinsic_sstore {host : Fe.Host.Host Env World} {P : Program} {p0 p1 t0 t1 res : TypeId}
+    {tyArgs : Array TypeId} {n0 n1 : Int} (ht0 : wordTy? P p0 = some t0) (ht1 : wordTy? P p1 = some t1) :
+    (intrinsic P host (.builtin .Sstore) #[p0, p1] res tyArgs #[.int n0, .int n1] : InterpM Env World Value) =
+      (do liftHost (host.sstore (n0 % (wordMod : Int)).toNat (n1 % (wordMod : Int)).toNat); pure unitValue) := by
+  obtain ⟨hsc0, -⟩ := wordTy?_spec (n := n0) ht0
+  obtain ⟨hsc1, -⟩ := wordTy?_spec (n := n1) ht1
+  have hsp := wordTy?_spec2 (n := n0) (m := n1) ht0 ht1
+  have hs := Fold.scalarArgsP_eq (ρ := Env) (σ := World) host false hsp
+  have hp0 := peelScalar_scalar (ρ := Env) (σ := World) P (P.types.size + 1) t0 (.int n0) hsc0
+  have hp1 := peelScalar_scalar (ρ := Env) (σ := World) P (P.types.size + 1) t1 (.int n1) hsc1
+  unfold intrinsic
+  simp [hs, toWord, hp0, hp1]
+
+def nonHaltBuiltin : Builtin → Bool
+  | .ReturnData | .ReturnWord | .Stop | .SelfDestruct => false
+  | _ => true
+
+/-- `define v = call g(args)` of a non-halting builtin, whose run gives `x` and world `w'`: one step, `v` defined as `x`. -/
 theorem stepTo_builtin {host : Fe.Host.Host Env World} {I : ExecutionEnv} {P : Program} {fr : Frame} {blk : Block}
-    {id v : Nat} {sp : String} {g : FuncId} {args : Array Operand} {f : Func} {name : Builtin} {ps : Array TypeId}
-    {res : TypeId} {tyArgs : Array TypeId} {argv : Array Value} {ps' : Array TypeId} {av' : Array Value} {x : Value}
-    {rest : List Frame} {s : InterpState} {w : World}
+    {id v : Nat} {sp : String} {g : FuncId} {args : Array Operand} {f : Func} {name : Builtin}
+    {ps : Array TypeId} {res : TypeId} {tyArgs : Array TypeId} {argv : Array Value}
+    {ps' : Array TypeId} {av' : Array Value} {x : Value}
+    {rest : List Frame} {s : InterpState} {w w' : World}
     (h : AtStmt fr blk ⟨id, .define v (.call sp g args #[])⟩) (hg : P.funcs[g]? = some f)
-    (hk : f.kind = .intrinsic (.builtin name) ps res tyArgs) (hn : name = .CallDataSize ∨ name = .CallDataLoad)
+    (hk : f.kind = .intrinsic (.builtin name) ps res tyArgs) (hn : nonHaltBuiltin name = true)
     (ha : (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv)
     (hs : (scalarArgs P host false ps argv : InterpM Env World (Array TypeId × Array Value)) = pure (ps', av'))
     (hx : (((intrinsic P host (.builtin name) ps res tyArgs argv : InterpM Env World Value).run s).run).exec I w =
-      some (.ok (.ok (x, s), w)))
+      some (.ok (.ok (x, s), w')))
     (hv : v < fr.env.size) :
-    StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v x).succ :: rest⟩ s w := by
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v x).succ :: rest⟩ s w' := by
   unfold StepTo
   rw [step_atStmt P host h]
-  rcases hn with rfl | rfl <;>
+  cases name <;> simp only [nonHaltBuiltin, Bool.false_eq_true] at hn <;>
   · simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, ha, hk, hs, define_eq hv]
     simp only [go_map, go_bind, Fe.M.exec_bind, hx]
     simp [next_eq (fr := fr.setVal v x) h.flags h.block h.stmt]
+
+/-- `define v = call g(args)` of a non-halting builtin that fails with exit `e`: `StepExits` with `e`. -/
+theorem stepExits_builtin {host : Fe.Host.Host Env World} {I : ExecutionEnv} {P : Program} {fr : Frame} {blk : Block}
+    {id v : Nat} {sp : String} {g : FuncId} {args : Array Operand} {f : Func} {name : Builtin}
+    {ps : Array TypeId} {res : TypeId} {tyArgs : Array TypeId} {argv : Array Value}
+    {ps' : Array TypeId} {av' : Array Value}
+    {rest : List Frame} {s : InterpState} {w : World} {e : Exit World}
+    (h : AtStmt fr blk ⟨id, .define v (.call sp g args #[])⟩) (hg : P.funcs[g]? = some f)
+    (hk : f.kind = .intrinsic (.builtin name) ps res tyArgs) (hn : nonHaltBuiltin name = true)
+    (ha : (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv)
+    (hs : (scalarArgs P host false ps argv : InterpM Env World (Array TypeId × Array Value)) = pure (ps', av'))
+    (hx : (((intrinsic P host (.builtin name) ps res tyArgs argv : InterpM Env World Value).run s).run).exec I w =
+      some (.error e)) :
+    StepExits P host I ⟨fr :: rest⟩ s w e := by
+  unfold StepExits
+  rw [step_atStmt P host h]
+  cases name <;> simp only [nonHaltBuiltin, Bool.false_eq_true] at hn <;>
+  · simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, ha, hk, hs]
+    simp only [go_map, go_bind, Fe.M.exec_bind, hx]
 
 /-- EVMLean's 32 bytes at `q` are the interpreter's. -/
 theorem readBytes_32 (cd : ByteArray) (q : Nat) : cd.readBytes q 32 = cd.readWithPadding q 32 := by
@@ -1036,78 +1300,479 @@ theorem uInt256OfByteArray_toNat (d : ByteArray) : (uInt256OfByteArray d).toNat 
   rw [Reasoning.Theory.uInt256OfByteArray_eq, Fe.EVM.bytesNat_eq]
   rfl
 
-theorem stepInst_calldataSize {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State} :
-    stepInst c I env st (.base (.evm .calldataSize [])) = .ok [.int 256 (UInt256.ofNat I.calldata.size).toNat] st :=
-  rfl
+theorem stepInst_evm0 {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {eop : Fe.Sonatina.EvmOp} {m : FeM UInt256} {u : UInt256}
+    (har : eop.arity = some (0, 1)) (hm : eop.memFree = true)
+    (hrun : eop.run [] = (do let v ← m; return [.int 256 v.toNat]))
+    (hx : m.exec I st.world = some (.ok (u, st.world))) :
+    stepInst c I env st (.base (.evm eop [])) = .ok [.int 256 u.toNat] st := by
+  simp [stepInst, Fe.Sonatina.H.evmH, har, hm, Fe.Sonatina.H.liftFe, hrun, hx,
+    Fe.Sonatina.H.ofSonatina]
 
-theorem stepInst_calldataLoad {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
-    {o : Fe.Sonatina.Operand} {q : Nat} (hq : q < 2 ^ 256) (ho : evalOp env o = some (.int 256 q)) :
-    stepInst c I env st (.base (.evm .calldataLoad [o])) =
-      .ok [.int 256 (uInt256OfByteArray (I.calldata.readBytes q 32)).toNat] st := by
-  simp [stepInst, ho, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity, Fe.Sonatina.EvmOp.memFree,
-    Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, Fe.EVM.calldataload, Fe.Sonatina.H.State.uword,
-    Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, Fe.Sonatina.word, Fe.Sonatina.H.ofSonatina,
-    UInt256.toNat_ofNat_of_lt hq]
+theorem stepInst_evm1 {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {eop : Fe.Sonatina.EvmOp} {o : Fe.Sonatina.Operand} {q : Nat} {m : UInt256 → FeM UInt256} {u : UInt256}
+    (har : eop.arity = some (1, 1)) (hm : eop.memFree = true)
+    (ho : evalOp env o = some (.int 256 q))
+    (hrun : ∀ x, eop.run [x] = (do let v ← m x; return [.int 256 v.toNat]))
+    (hx : (m (.ofNat q)).exec I st.world = some (.ok (u, st.world))) :
+    stepInst c I env st (.base (.evm eop [o])) = .ok [.int 256 u.toNat] st := by
+  simp [stepInst, ho, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.evmH, har, hm, Fe.Sonatina.H.liftFe,
+    hrun, hx, Fe.Sonatina.H.State.uword, Fe.Sonatina.H.State.word,
+    Fe.Sonatina.H.Val.word, Fe.Sonatina.H.ofSonatina]
 
-/-- C2's builtins that read the call: their instruction, an EVM operation, goes on and leaves the H state unchanged. -/
-theorem env_inst {W : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv}
+theorem stepInst_ctx_noGas {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {name : Builtin} {cf : Fe.Host.Ctx} {eop : Fe.Sonatina.EvmOp}
+    (hc : ctxBuiltin? name eop = some cf) (hng : name ≠ .Gas) :
+    ∃ (u : UInt256), stepInst c I env st (.base (.evm eop [])) = .ok [.int 256 u.toNat] st ∧
+      ∀ {regionLen creations w}, WorldRel w st →
+        ((specHost regionLen creations).ctx cf).exec I w = some (.ok (u.toNat, w)) := by
+  rcases ctxBuiltin?_eq hc with
+    ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
+    ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
+    ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
+  case inr.inr.inr.inr.inr.inr.inr.inr.inr.inr.inr.inr.inr.inr.inl => exact absurd rfl hng
+  all_goals
+    refine ⟨_, stepInst_evm0 rfl rfl rfl (by simp [Fe.EVM.selfAddress, Fe.EVM.caller, Fe.EVM.callvalue,
+      Fe.EVM.origin, Fe.EVM.gasprice, Fe.EVM.coinbase, Fe.EVM.timestamp, Fe.EVM.blockNumber, Fe.EVM.prevrandao,
+      Fe.EVM.gaslimit, Fe.EVM.chainid, Fe.EVM.basefee, Fe.EVM.blobbasefee, Fe.EVM.selfbalance,
+      Fe.EVM.calldatasize, Fe.EVM.codesize, Fe.EVM.returndatasize]; rfl), fun hrel => ?_⟩
+    obtain ⟨ha, -, hrd, -⟩ := hrel
+    unfold specHost
+    simp [Fe.EVM.selfAddress, Fe.EVM.caller, Fe.EVM.callvalue, Fe.EVM.origin, Fe.EVM.gasprice,
+      Fe.EVM.coinbase, Fe.EVM.timestamp, Fe.EVM.blockNumber, Fe.EVM.prevrandao, Fe.EVM.gaslimit,
+      Fe.EVM.chainid, Fe.EVM.basefee, Fe.EVM.blobbasefee, Fe.EVM.selfbalance, Fe.EVM.calldatasize,
+      Fe.EVM.codesize, Fe.EVM.returndatasize, ha, hrd]
+
+theorem ctxBuiltin_gas {eop : Fe.Sonatina.EvmOp} {cf : Fe.Host.Ctx} (h : ctxBuiltin? .Gas eop = some cf) :
+    eop = .gas ∧ cf = .gas := by
+  cases eop <;> simp only [ctxBuiltin?] at h <;> cases h; exact ⟨rfl, rfl⟩
+
+theorem stepInst_gas {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State} :
+    (∀ vals st', stepInst c I env st (.base (.evm .gas [])) = .ok vals st' →
+      ∃ sup rest, st.world.feed = sup :: rest ∧ vals = [.int 256 sup.gas.toNat] ∧
+        st' = { st with world := { st.world with feed := rest } }) ∧
+    (∀ e, stepInst c I env st (.base (.evm .gas [])) ≠ .exit e) ∧
+    stepInst c I env st (.base (.evm .gas [])) ≠ .ub := by
+  cases hf : st.world.feed with
+  | nil =>
+    simp [stepInst, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity, Fe.Sonatina.EvmOp.memFree,
+      Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, Fe.EVM.gas, Fe.EVM.next, hf]
+  | cons sup rest =>
+    simp [stepInst, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity, Fe.Sonatina.EvmOp.memFree,
+      Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, Fe.EVM.gas, Fe.EVM.next, hf,
+      Fe.Sonatina.word, Fe.Sonatina.H.ofSonatina]
+
+theorem stepInst_word1 {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {name : Builtin} {eop : Fe.Sonatina.EvmOp} {o : Fe.Sonatina.Operand} {q : Nat}
+    (hw : word1Builtin? name eop = true) (hq : q < 2 ^ 256) (ho : evalOp env o = some (.int 256 q)) :
+    ∃ u : UInt256, stepInst c I env st (.base (.evm eop [o])) = .ok [.int 256 u.toNat] st ∧
+      ∀ {regionLen creations w}, WorldRel w st →
+        let m : Fe.M Env World Nat := match name with
+          | .CallDataLoad => do let d ← (specHost regionLen creations).callDataRead q 32; pure (bytesNat d % 2 ^ 256)
+          | .Sload => (specHost regionLen creations).sload q
+          | .Balance => (specHost regionLen creations).balance q
+          | .BlockHash => (specHost regionLen creations).blockHash q
+          | .BlobHash => (specHost regionLen creations).blobHash q
+          | .ExtCodeSize => (specHost regionLen creations).extCodeSize q
+          | .ExtCodeHash => (specHost regionLen creations).extCodeHash q
+          | _ => pure 0
+        m.exec I w = some (.ok (u.toNat, w)) := by
+  rcases word1Builtin?_eq hw with
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  all_goals
+    refine ⟨_, stepInst_evm1 rfl rfl ho (fun _ => rfl) (by
+      simp [Fe.EVM.calldataload, Fe.EVM.sload, Fe.EVM.balance, Fe.EVM.blockhash,
+        Fe.EVM.blobhash, Fe.EVM.extcodesize, Fe.EVM.extcodehash]
+      try (rw [← apply_ite (pure : UInt256 → FeM UInt256)]; simp)
+      rfl),
+      fun hrel => ?_⟩
+    obtain ⟨ha, -⟩ := hrel
+    unfold specHost
+    try simp [ha, readBytes_32, uInt256OfByteArray_toNat, Fe.EVM.sload, Fe.EVM.balance,
+      Fe.EVM.blockhash, Fe.EVM.blobhash, Fe.EVM.extcodesize, Fe.EVM.extcodehash,
+      UInt256.toNat_ofNat_of_lt hq]
+    try (by_cases hbh : I.header.number ≤ q ∨ q + 256 < I.header.number <;> simp [hbh])
+
+theorem uInt256_addMod_toNat {a b n : Nat} (ha : a < 2 ^ 256) (hb : b < 2 ^ 256) (hn : n < 2 ^ 256) :
+    (UInt256.addMod (.ofNat a) (.ofNat b) (.ofNat n)).toNat = if n = 0 then 0 else (a + b) % n := by
+  have hua : (UInt256.ofNat a).toNat = a := UInt256.toNat_ofNat_of_lt ha
+  have hub : (UInt256.ofNat b).toNat = b := UInt256.toNat_ofNat_of_lt hb
+  have hun : (UInt256.ofNat n).toNat = n := UInt256.toNat_ofNat_of_lt hn
+  unfold UInt256.addMod UInt256.eq0
+  by_cases hn0 : n = 0
+  · subst hn0; simp [hun]; rfl
+  · have hne : (UInt256.ofNat n == ⟨0⟩) = false := Bool.eq_false_iff.mpr fun h => by
+      have hv : (UInt256.ofNat n).val = (0 : Fin UInt256.size) := eq_of_beq (by exact h)
+      exact hn0 (hun ▸ congrArg Fin.val hv)
+    have hmod : (a + b) % n < 2 ^ 256 := lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hn0)) hn
+    simp only [hne, Bool.false_eq_true, ↓reduceIte, hn0]
+    change (UInt256.ofNat (((UInt256.ofNat a).val.toNat + (UInt256.ofNat b).val.toNat) %
+      (UInt256.ofNat n).toNat)).toNat = (a + b) % n
+    have hvalA : (UInt256.ofNat a).val.toNat = a := hua
+    have hvalB : (UInt256.ofNat b).val.toNat = b := hub
+    rw [hvalA, hvalB, hun, UInt256.toNat_ofNat_of_lt hmod]
+
+theorem uInt256_mulMod_toNat {a b n : Nat} (ha : a < 2 ^ 256) (hb : b < 2 ^ 256) (hn : n < 2 ^ 256) :
+    (UInt256.mulMod (.ofNat a) (.ofNat b) (.ofNat n)).toNat = if n = 0 then 0 else (a * b) % n := by
+  have hua : (UInt256.ofNat a).toNat = a := UInt256.toNat_ofNat_of_lt ha
+  have hub : (UInt256.ofNat b).toNat = b := UInt256.toNat_ofNat_of_lt hb
+  have hun : (UInt256.ofNat n).toNat = n := UInt256.toNat_ofNat_of_lt hn
+  unfold UInt256.mulMod UInt256.eq0
+  by_cases hn0 : n = 0
+  · subst hn0; simp [hun]; rfl
+  · have hne : (UInt256.ofNat n == ⟨0⟩) = false := Bool.eq_false_iff.mpr fun h => by
+      have hv : (UInt256.ofNat n).val = (0 : Fin UInt256.size) := eq_of_beq (by exact h)
+      exact hn0 (hun ▸ congrArg Fin.val hv)
+    have hmod : (a * b) % n < 2 ^ 256 := lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hn0)) hn
+    simp only [hne, Bool.false_eq_true, ↓reduceIte, hn0]
+    change (UInt256.ofNat (((UInt256.ofNat a).val.toNat * (UInt256.ofNat b).val.toNat) %
+      (UInt256.ofNat n).toNat)).toNat = (a * b) % n
+    have hvalA : (UInt256.ofNat a).val.toNat = a := hua
+    have hvalB : (UInt256.ofNat b).val.toNat = b := hub
+    rw [hvalA, hvalB, hun, UInt256.toNat_ofNat_of_lt hmod]
+
+theorem stepInst_word3 {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {name : Builtin} {eop : Fe.Sonatina.EvmOp} {o0 o1 o2 : Fe.Sonatina.Operand} {q0 q1 q2 : Nat}
+    (hw : word3Builtin? name eop = true) (hq0 : q0 < 2 ^ 256) (hq1 : q1 < 2 ^ 256) (hq2 : q2 < 2 ^ 256)
+    (ho0 : evalOp env o0 = some (.int 256 q0)) (ho1 : evalOp env o1 = some (.int 256 q1))
+    (ho2 : evalOp env o2 = some (.int 256 q2)) :
+    let u := if q2 = 0 then 0 else if name = .AddMod then (q0 + q1) % q2 else (q0 * q1) % q2
+    u < 2 ^ 256 ∧ stepInst c I env st (.base (.evm eop [o0, o1, o2])) = .ok [.int 256 u] st := by
+  have hu : (if q2 = 0 then 0 else if name = .AddMod then (q0 + q1) % q2 else (q0 * q1) % q2) < 2 ^ 256 := by
+    split
+    · decide
+    · next hne =>
+      split
+      · exact lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hne)) hq2
+      · exact lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hne)) hq2
+  refine ⟨hu, ?_⟩
+  rcases word3Builtin?_eq hw with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  all_goals
+    simp [stepInst, ho0, ho1, ho2, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity,
+      Fe.Sonatina.EvmOp.memFree, Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, Fe.Sonatina.H.State.uword,
+      Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, Fe.Sonatina.word, Fe.Sonatina.H.ofSonatina,
+      uInt256_addMod_toNat hq0 hq1 hq2, uInt256_mulMod_toNat hq0 hq1 hq2]
+
+theorem stepInst_sstore_ops {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {o0 o1 : Fe.Sonatina.Operand} {a y : Nat}
+    (h0 : evalOp env o0 = some (.int 256 a)) (h1 : evalOp env o1 = some (.int 256 y)) :
+    stepInst c I env st (.base (.evm .sstore [o0, o1])) =
+      if I.perm then
+        .ok [] { st with world := { st.world with
+          accounts := storeWord I.codeOwner st.world.accounts (UInt256.ofNat a) (UInt256.ofNat y) } }
+      else .exit .static := by
+  have hm : [o0, o1].mapM (evalOp env) = some [.int 256 a, .int 256 y] := by
+    simp [List.mapM_cons, h0, h1]
+  simp only [stepInst, hm]
+  by_cases hperm : I.perm = true <;>
+  simp [hperm, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity,
+    Fe.Sonatina.EvmOp.memFree, Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, exec_sstore,
+    Fe.Sonatina.H.State.uword, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
+
+theorem env_inst_shape {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {g : FuncId}
+    {args : Array Operand} {effs : Array EffectArg} {i : HStmt}
+    (hok : envOk P b r a v g args effs [i] = some a') :
+    ∃ eop ops, i.inst = .base (.evm eop ops) := by
+  rcases envOk_cases hok with ⟨z, zt, eop, ops, -, -, -, -, -, hseg, -⟩ | ⟨o0, o1, -, -, -, -, -, -, -, -, -, -, -, hseg, -⟩
+  all_goals
+    simp only [List.cons.injEq, and_true] at hseg
+    subst hseg
+    exact ⟨_, _, rfl⟩
+
+theorem env_noUb {W : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv}
     {a a' : Abs} {v : ValueId} {g : FuncId} {args : Array Operand} {effs : Array EffectArg} {i : HStmt}
     {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {hs : Fe.Sonatina.H.State}
     (hok : envOk P b r a v g args effs [i] = some a') (hinv : Inv W s base P b r fr env a) :
-    ∃ z zt eop ops hz, i = ⟨[(z, zt)], .base (.evm eop ops)⟩ ∧ stepInst c I env hs i.inst = .ok [hz] hs := by
-  obtain ⟨z, zt, eop, ops, f, name, ps, res, tyArgs, hseg, -, -, -, hcase, -⟩ := envOk_cases hok
-  simp only [List.cons.injEq, and_true] at hseg
-  subst hseg
-  rcases hcase with ⟨rfl, rfl, rfl, rfl, rfl⟩ | ⟨p, t, x, o, sg, rfl, rfl, rfl, rfl, rfl, ht, hcl, hvo⟩
-  · exact ⟨z, zt, _, _, _, rfl, stepInst_calldataSize⟩
-  · obtain ⟨y, hy, hr⟩ := hinv.vals _ _ hcl
-    rw [hvo, Option.bind_some] at hr
-    obtain ⟨n, rfl, hev⟩ := valRel_word256 hr
-    exact ⟨z, zt, _, _, _, rfl, stepInst_calldataLoad (Sem.IntTy.pattern_lt ⟨256, sg⟩ n) hev⟩
+    stepInst c I env hs i.inst ≠ .ub := by
+  rcases envOk_cases hok with ⟨z, zt, eop, ops, f, name, ps, res, tyArgs, hseg, -, -, -, hcase, -⟩ |
+      ⟨o0, o1, f, p0, p1, t0, t1, res, tyArgs, x0, x1, sg0, sg1, hseg, -, -, -, -, _, _, hcl0, hcl1, hvo0, hvo1, -⟩ <;>
+    (simp only [List.cons.injEq, and_true] at hseg; subst hseg)
+  · rcases hcase with ⟨cf, hcf, rfl, rfl, rfl⟩ |
+        ⟨p, t, x, o, sg, hw, rfl, rfl, rfl, ht, hcl, hvo⟩ |
+        ⟨p0, p1, p2, t0, t1, t2, x0, x1, x2, o0, o1, o2, sg0, sg1, sg2, hw, rfl, rfl, rfl,
+          ht0, ht1, ht2, hcl0, hcl1, hcl2, hvo0, hvo1, hvo2⟩
+    · by_cases hng : name = .Gas
+      · subst hng
+        obtain ⟨rfl, rfl⟩ := ctxBuiltin_gas hcf
+        exact stepInst_gas.2.2
+      · obtain ⟨u, hi, -⟩ := stepInst_ctx_noGas (c := c) (I := I) (env := env) (st := hs) hcf hng
+        rw [hi]; simp
+    · obtain ⟨y, -, hr⟩ := hinv.vals _ _ hcl
+      rw [hvo, Option.bind_some] at hr
+      obtain ⟨n, rfl, hev⟩ := valRel_word256 hr
+      obtain ⟨u, hi, -⟩ := stepInst_word1 (c := c) (I := I) (st := hs) hw (Sem.IntTy.pattern_lt ⟨256, sg⟩ n) hev
+      rw [hi]; simp
+    · obtain ⟨y0, -, hr0⟩ := hinv.vals _ _ hcl0
+      obtain ⟨y1, -, hr1⟩ := hinv.vals _ _ hcl1
+      obtain ⟨y2, -, hr2⟩ := hinv.vals _ _ hcl2
+      rw [hvo0, Option.bind_some] at hr0
+      rw [hvo1, Option.bind_some] at hr1
+      rw [hvo2, Option.bind_some] at hr2
+      obtain ⟨n0, rfl, hev0⟩ := valRel_word256 hr0
+      obtain ⟨n1, rfl, hev1⟩ := valRel_word256 hr1
+      obtain ⟨n2, rfl, hev2⟩ := valRel_word256 hr2
+      obtain ⟨-, hi⟩ := stepInst_word3 (c := c) (I := I) (st := hs) hw
+        (Sem.IntTy.pattern_lt ⟨256, sg0⟩ n0) (Sem.IntTy.pattern_lt ⟨256, sg1⟩ n1) (Sem.IntTy.pattern_lt ⟨256, sg2⟩ n2)
+        hev0 hev1 hev2
+      rw [hi]; simp
+  · obtain ⟨y0, -, hr0⟩ := hinv.vals _ _ hcl0
+    obtain ⟨y1, -, hr1⟩ := hinv.vals _ _ hcl1
+    rw [hvo0, Option.bind_some] at hr0
+    rw [hvo1, Option.bind_some] at hr1
+    obtain ⟨n0, rfl, hev0⟩ := valRel_word256 hr0
+    obtain ⟨n1, rfl, hev1⟩ := valRel_word256 hr1
+    rw [stepInst_sstore_ops hev0 hev1]
+    split <;> simp
 
-/-- C2's builtins that read the call: their instruction, an EVM operation, goes on and leaves the H state unchanged, as
-    the spec's step does, `v` related to what `z` holds. -/
-theorem env_step {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
+theorem env_exit {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
     {W : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs}
     {blk : Block} {id v : Nat} {sp : String} {g : FuncId} {args : Array Operand} {effs : Array EffectArg} {i : HStmt}
-    {rest : List Frame} {w : World} {c : Fe.Sonatina.H.Ctx} {hs : Fe.Sonatina.H.State}
+    {rest : List Frame} {w : World} {c : Fe.Sonatina.H.Ctx} {hs : Fe.Sonatina.H.State} {e : Exit World}
     (hok : envOk P b r a v g args effs [i] = some a') (hinv : Inv W s base P b r fr env a)
-    (hat : AtStmt fr blk ⟨id, .define v (.call sp g args effs)⟩) :
-    ∃ z zt eop ops hz x, i = ⟨[(z, zt)], .base (.evm eop ops)⟩ ∧
-      stepInst c I env hs i.inst = .ok [hz] hs ∧ v < b.values.size ∧ z ∉ a.dU ∧
-      r.val v = some (.var z) ∧ a' = ⟨(v, .word 256 false) :: a.dN, z :: a.dU, a.slots⟩ ∧
-      ValRel W s (.word 256 false) x (some hz) ∧
-      StepTo P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨(fr.setVal v x).succ :: rest⟩ s w := by
-  obtain ⟨z, zt, eop, ops, f, name, ps, res, tyArgs, hseg, hf, hk, rfl, hcase, hres, hv, hz, hvz, rfl⟩ :=
-    envOk_cases hok
-  simp only [List.cons.injEq, and_true] at hseg
-  subst hseg
-  have hv' : v < fr.env.size := hinv.envSize ▸ hv
-  rcases hcase with ⟨rfl, rfl, rfl, rfl, rfl⟩ | ⟨p, t, x, o, sg, rfl, rfl, rfl, rfl, rfl, ht, hcl, hvo⟩
-  · have hsp := scalarArgsP_nil P
-    refine ⟨z, zt, _, _, _, .int ((Sem.IntTy.mk 256 false).ofPattern (UInt256.ofNat I.calldata.size).toNat), rfl,
-      stepInst_calldataSize, hv, hz, hvz, rfl, ?_, stepTo_builtin hat hf hk (.inl rfl) (by simp)
-      (Fold.scalarArgsP_eq _ false hsp) ?_ hv'⟩
-    · exact ⟨rfl, (pattern_ofPattern' _ (toNat_lt_pow _)).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
-    · rw [intrinsic_callDataSize hres, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
-      simp [Fe.EVM.calldatasize]
-  · obtain ⟨y, hy, hr⟩ := hinv.vals _ _ hcl
-    rw [hvo, Option.bind_some] at hr
-    obtain ⟨n, rfl, hev⟩ := valRel_word256 hr
-    have hpat : (Sem.IntTy.mk 256 sg).pattern n = (n % (wordMod : Int)).toNat := rfl
-    have hq : (n % (wordMod : Int)).toNat < 2 ^ 256 := by
-      rw [← hpat]
-      exact Sem.IntTy.pattern_lt ⟨256, sg⟩ n
-    rw [hpat] at hev
-    obtain ⟨hsc, hsp⟩ := wordTy?_spec (n := n) ht
-    refine ⟨z, zt, _, _, _,
-      .int ((Sem.IntTy.mk 256 false).ofPattern (bytesNat (I.calldata.readWithPadding (n % (wordMod : Int)).toNat 32))),
-      rfl, stepInst_calldataLoad hq hev, hv, hz, hvz, rfl, ?_, stepTo_builtin hat hf hk (.inr rfl)
-      (mapM_value_one hy) (Fold.scalarArgsP_eq _ false hsp) ?_ hv'⟩
-    · refine ⟨rfl, ?_, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
-      rw [pattern_ofPattern_mod, readBytes_32, uInt256OfByteArray_toNat]
-    · rw [intrinsic_callDataLoad ht hres, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
-      simp
+    (hat : AtStmt fr blk ⟨id, .define v (.call sp g args effs)⟩) (hi : stepInst c I env hs i.inst = .exit e) :
+    ∃ e', (∃ m s' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w m s' w' ∧
+      StepExits P (specHost regionLen creations) I m s' w' e') ∧ ExitRel e e' := by
+  rcases envOk_cases hok with ⟨z, zt, eop, ops, f, name, ps, res, tyArgs, hseg, -, -, -, hcase, -⟩ |
+      ⟨o0, o1, f, p0, p1, t0, t1, res, tyArgs, x0, x1, sg0, sg1, hseg, hf, hk, rfl, rfl, ht0, ht1,
+        hcl0, hcl1, hvo0, hvo1, -⟩ <;>
+    (simp only [List.cons.injEq, and_true] at hseg; subst hseg)
+  · rcases hcase with ⟨cf, hcf, rfl, rfl, rfl⟩ |
+        ⟨p, t, x, o, sg, hw, rfl, rfl, rfl, ht, hcl, hvo⟩ |
+        ⟨p0, p1, p2, t0, t1, t2, x0, x1, x2, o0, o1, o2, sg0, sg1, sg2, hw, rfl, rfl, rfl,
+          ht0, ht1, ht2, hcl0, hcl1, hcl2, hvo0, hvo1, hvo2⟩
+    · by_cases hng : name = .Gas
+      · subst hng
+        obtain ⟨rfl, rfl⟩ := ctxBuiltin_gas hcf
+        exact absurd hi (stepInst_gas.2.1 e)
+      · obtain ⟨u, hi', -⟩ := stepInst_ctx_noGas (c := c) (I := I) (env := env) (st := hs) hcf hng
+        rw [hi'] at hi; cases hi
+    · obtain ⟨y, -, hr⟩ := hinv.vals _ _ hcl
+      rw [hvo, Option.bind_some] at hr
+      obtain ⟨n, rfl, hev⟩ := valRel_word256 hr
+      obtain ⟨u, hi', -⟩ := stepInst_word1 (c := c) (I := I) (st := hs) hw (Sem.IntTy.pattern_lt ⟨256, sg⟩ n) hev
+      rw [hi'] at hi; cases hi
+    · obtain ⟨y0, -, hr0⟩ := hinv.vals _ _ hcl0
+      obtain ⟨y1, -, hr1⟩ := hinv.vals _ _ hcl1
+      obtain ⟨y2, -, hr2⟩ := hinv.vals _ _ hcl2
+      rw [hvo0, Option.bind_some] at hr0
+      rw [hvo1, Option.bind_some] at hr1
+      rw [hvo2, Option.bind_some] at hr2
+      obtain ⟨n0, rfl, hev0⟩ := valRel_word256 hr0
+      obtain ⟨n1, rfl, hev1⟩ := valRel_word256 hr1
+      obtain ⟨n2, rfl, hev2⟩ := valRel_word256 hr2
+      obtain ⟨-, hi'⟩ := stepInst_word3 (c := c) (I := I) (st := hs) hw
+        (Sem.IntTy.pattern_lt ⟨256, sg0⟩ n0) (Sem.IntTy.pattern_lt ⟨256, sg1⟩ n1) (Sem.IntTy.pattern_lt ⟨256, sg2⟩ n2)
+        hev0 hev1 hev2
+      rw [hi'] at hi; cases hi
+  · obtain ⟨y0, hy0, hr0⟩ := hinv.vals _ _ hcl0
+    obtain ⟨y1, hy1, hr1⟩ := hinv.vals _ _ hcl1
+    rw [hvo0, Option.bind_some] at hr0
+    rw [hvo1, Option.bind_some] at hr1
+    obtain ⟨n0, rfl, hev0⟩ := valRel_word256 hr0
+    obtain ⟨n1, rfl, hev1⟩ := valRel_word256 hr1
+    rw [stepInst_sstore_ops hev0 hev1] at hi
+    by_cases hperm : I.perm = true
+    · simp [hperm] at hi
+    · simp only [hperm, Bool.false_eq_true, ite_false, IRes.exit.injEq] at hi
+      subst hi
+      have ha : (#[x0, x1].mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure #[.int n0, .int n1] := by
+        rw [Array.mapM_eq_mapM_toList]
+        simp [Frame.value, hy0, hy1]
+      have hx : (((intrinsic P (specHost regionLen creations) (.builtin .Sstore) #[p0, p1] res tyArgs
+          #[.int n0, .int n1] : InterpM Env World Value).run s).run).exec I w = some (.error .static) := by
+        rw [intrinsic_sstore ht0 ht1, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
+        simp [specHost_sstore, exec_sstore, hperm]
+      exact ⟨.static, ⟨_, s, w, .refl _ _ _, stepExits_builtin hat hf hk rfl ha (Fold.scalarArgsP_eq _ false (wordTy?_spec2 ht0 ht1)) hx⟩, .static⟩
+
+theorem env_step {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
+    {W : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env env' : HEnv} {a a' : Abs}
+    {blk : Block} {id v : Nat} {sp : String} {g : FuncId} {args : Array Operand} {effs : Array EffectArg} {i : HStmt}
+    {rest : List Frame} {w : World} {c : Fe.Sonatina.H.Ctx} {structs : List (String × List Fe.Sonatina.Ty)}
+    {hs hs' : Fe.Sonatina.H.State} {vals : List Fe.Sonatina.H.Val}
+    (hok : envOk P b r a v g args effs [i] = some a') (hinv : Inv W s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.call sp g args effs)⟩) (hrel : StRel W s w hs)
+    (hi : stepInst c I env hs i.inst = .ok vals hs') (hb : bindVals structs env i.dsts vals = some env') :
+    ∃ fr' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w' ∧
+      fr'.block = fr.block ∧ fr'.stmt = fr.stmt + 1 ∧ Inv W s base P b r fr' env' a' ∧ StRel W s w' hs' := by
+  rcases envOk_cases hok with ⟨z, zt, eop, ops, f, name, ps, res, tyArgs, hseg, hf, hk, rfl, hcase, hres, hv, hz, hvz, rfl⟩ |
+      ⟨o0, o1, f, p0, p1, t0, t1, res, tyArgs, x0, x1, sg0, sg1, hseg, hf, hk, rfl, rfl, ht0, ht1,
+        hcl0, hcl1, hvo0, hvo1, hv, hv0, rfl⟩ <;>
+    (simp only [List.cons.injEq, and_true] at hseg; subst hseg)
+  · have hv' : v < fr.env.size := hinv.envSize ▸ hv
+    rcases hcase with ⟨cf, hcf, rfl, rfl, rfl⟩ |
+        ⟨p, t, x, o, sg, hw, rfl, rfl, rfl, ht, hcl, hvo⟩ |
+        ⟨p0, p1, p2, t0, t1, t2, x0, x1, x2, o0, o1, o2, sg0, sg1, sg2, hw, rfl, rfl, rfl,
+          ht0, ht1, ht2, hcl0, hcl1, hcl2, hvo0, hvo1, hvo2⟩
+    · by_cases hng : name = .Gas
+      · subst hng
+        obtain ⟨rfl, rfl⟩ := ctxBuiltin_gas hcf
+        obtain ⟨sup, frest, hfeed, rfl, rfl⟩ := stepInst_gas.1 vals hs' hi
+        have henv' := bindVals_one hb
+        subst henv'
+        have hwfeed : w.feed = sup :: frest := hrel.1.2.2.2.1.trans hfeed
+        let xval : Value := .int ((Sem.IntTy.mk 256 false).ofPattern sup.gas.toNat)
+        have hx : (((intrinsic P (specHost regionLen creations) (.builtin .Gas) #[] res tyArgs
+            #[] : InterpM Env World Value).run s).run).exec I w =
+            some (.ok (.ok (xval, s), { w with feed := frest })) := by
+          rw [intrinsic_ctx hcf hres, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
+          unfold specHost
+          simp [Fe.EVM.gas, Fe.EVM.next, hwfeed, xval]
+        refine ⟨_, { w with feed := frest },
+          .single (stepTo_builtin hat hf hk rfl (by simp) (Fold.scalarArgsP_eq _ false (scalarArgsP_nil P)) hx hv'), rfl, rfl, ?_, ?_⟩
+        · refine Inv.setVal hinv (fun j hj => insert_ne (fun he => hz (he ▸ hj)))
+            (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_
+          · rw [hvz]
+            simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+            exact ⟨rfl, (pattern_ofPattern' _ (toNat_lt_pow _)).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
+          · intro j hj; rw [hvz] at hj; cases hj; exact List.mem_cons_self
+        · obtain ⟨ha, hl, hrd, -, hca⟩ := hrel.1
+          exact ⟨⟨ha, hl, hrd, rfl, hca⟩, hrel.2⟩
+      · have hnh : nonHaltBuiltin name = true := by
+          cases name <;> simp only [ctxBuiltin?] at hcf <;> try contradiction
+          all_goals rfl
+        obtain ⟨u, hi', hspec⟩ := stepInst_ctx_noGas (c := c) (I := I) (env := env) (st := hs) hcf hng
+        rw [hi'] at hi
+        simp only [IRes.ok.injEq] at hi
+        obtain ⟨rfl, rfl⟩ := hi
+        have henv' := bindVals_one hb
+        subst henv'
+        let xval : Value := .int ((Sem.IntTy.mk 256 false).ofPattern u.toNat)
+        have hx : (((intrinsic P (specHost regionLen creations) (.builtin name) #[] res tyArgs
+            #[] : InterpM Env World Value).run s).run).exec I w = some (.ok (.ok (xval, s), w)) := by
+          rw [intrinsic_ctx hcf hres, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
+          simp [hspec hrel.1, xval]
+        refine ⟨_, w, .single (stepTo_builtin hat hf hk hnh (by simp) (Fold.scalarArgsP_eq _ false (scalarArgsP_nil P)) hx hv'), rfl, rfl, ?_, hrel⟩
+        · refine Inv.setVal hinv (fun j hj => insert_ne (fun he => hz (he ▸ hj)))
+            (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_
+          · rw [hvz]
+            simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+            exact ⟨rfl, (pattern_ofPattern' _ (toNat_lt_pow _)).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
+          · intro j hj; rw [hvz] at hj; cases hj; exact List.mem_cons_self
+    · have hnh : nonHaltBuiltin name = true := by
+        rcases word1Builtin?_eq hw with
+          ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> rfl
+      obtain ⟨y, hy, hr⟩ := hinv.vals _ _ hcl
+      rw [hvo, Option.bind_some] at hr
+      obtain ⟨n, rfl, hev⟩ := valRel_word256 hr
+      have hpat : (Sem.IntTy.mk 256 sg).pattern n = (n % (wordMod : Int)).toNat := rfl
+      have hq : (n % (wordMod : Int)).toNat < 2 ^ 256 := by
+        rw [← hpat]; exact Sem.IntTy.pattern_lt ⟨256, sg⟩ n
+      rw [hpat] at hev
+      obtain ⟨u, hi', hspec⟩ := stepInst_word1 (c := c) (I := I) (st := hs) hw hq hev
+      rw [hi'] at hi
+      simp only [IRes.ok.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      have henv' := bindVals_one hb
+      subst henv'
+      let xval : Value := .int ((Sem.IntTy.mk 256 false).ofPattern u.toNat)
+      have hx : (((intrinsic P (specHost regionLen creations) (.builtin name) #[p] res tyArgs
+          #[.int n] : InterpM Env World Value).run s).run).exec I w = some (.ok (.ok (xval, s), w)) := by
+        rw [intrinsic_word1 hw ht hres]
+        have hm := @hspec regionLen creations w hrel.1
+        rcases word1Builtin?_eq hw with
+          ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · dsimp only at hm
+          have hcd : ((specHost regionLen creations).callDataRead (n % (wordMod : Int)).toNat 32).exec I w =
+              some (.ok (I.calldata.readWithPadding (n % (wordMod : Int)).toNat 32, w)) := rfl
+          simp only [go_bind, Fe.M.exec_bind, go_liftHost, hcd] at hm ⊢
+          have hm' : bytesNat (I.calldata.readWithPadding (n % (wordMod : Int)).toNat 32) % 2 ^ 256 = u.toNat := by
+            simpa using hm
+          have hu : (Sem.IntTy.mk 256 false).ofPattern (bytesNat (I.calldata.readWithPadding (n % (wordMod : Int)).toNat 32)) =
+              (Sem.IntTy.mk 256 false).ofPattern u.toNat := by
+            simp only [Sem.IntTy.ofPattern]
+            rw [hm', Nat.mod_eq_of_lt (toNat_lt_pow u)]
+          simp [xval, hu]
+        all_goals
+          dsimp only at hm
+          simp only [go_bind, Fe.M.exec_bind, go_liftHost, hm, Fe.M.exec_pure]
+          rfl
+      refine ⟨_, w, .single (stepTo_builtin hat hf hk hnh (mapM_value_one hy) (Fold.scalarArgsP_eq _ false (wordTy?_spec ht).2) hx hv'), rfl, rfl, ?_, hrel⟩
+      · refine Inv.setVal hinv (fun j hj => insert_ne (fun he => hz (he ▸ hj)))
+          (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_
+        · rw [hvz]
+          simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+          exact ⟨rfl, (pattern_ofPattern' _ (toNat_lt_pow _)).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
+        · intro j hj; rw [hvz] at hj; cases hj; exact List.mem_cons_self
+    · have hnh : nonHaltBuiltin name = true := by
+        rcases word3Builtin?_eq hw with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> rfl
+      obtain ⟨y0, hy0, hr0⟩ := hinv.vals _ _ hcl0
+      obtain ⟨y1, hy1, hr1⟩ := hinv.vals _ _ hcl1
+      obtain ⟨y2, hy2, hr2⟩ := hinv.vals _ _ hcl2
+      rw [hvo0, Option.bind_some] at hr0
+      rw [hvo1, Option.bind_some] at hr1
+      rw [hvo2, Option.bind_some] at hr2
+      obtain ⟨n0, rfl, hev0⟩ := valRel_word256 hr0
+      obtain ⟨n1, rfl, hev1⟩ := valRel_word256 hr1
+      obtain ⟨n2, rfl, hev2⟩ := valRel_word256 hr2
+      have hq0 : (n0 % (wordMod : Int)).toNat < 2 ^ 256 := Sem.IntTy.pattern_lt ⟨256, sg0⟩ n0
+      have hq1 : (n1 % (wordMod : Int)).toNat < 2 ^ 256 := Sem.IntTy.pattern_lt ⟨256, sg1⟩ n1
+      have hq2 : (n2 % (wordMod : Int)).toNat < 2 ^ 256 := Sem.IntTy.pattern_lt ⟨256, sg2⟩ n2
+      have hp0 : (Sem.IntTy.mk 256 sg0).pattern n0 = (n0 % (wordMod : Int)).toNat := rfl
+      have hp1 : (Sem.IntTy.mk 256 sg1).pattern n1 = (n1 % (wordMod : Int)).toNat := rfl
+      have hp2 : (Sem.IntTy.mk 256 sg2).pattern n2 = (n2 % (wordMod : Int)).toNat := rfl
+      rw [hp0] at hev0
+      rw [hp1] at hev1
+      rw [hp2] at hev2
+      obtain ⟨hu, hi'⟩ := stepInst_word3 (c := c) (I := I) (st := hs) hw hq0 hq1 hq2 hev0 hev1 hev2
+      rw [hi'] at hi
+      simp only [IRes.ok.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      have henv' := bindVals_one hb
+      subst henv'
+      let q0 := (n0 % (wordMod : Int)).toNat
+      let q1 := (n1 % (wordMod : Int)).toNat
+      let q2 := (n2 % (wordMod : Int)).toNat
+      let u := if q2 = 0 then 0 else if name = .AddMod then (q0 + q1) % q2 else (q0 * q1) % q2
+      let xval : Value := .int ((Sem.IntTy.mk 256 false).ofPattern u)
+      have ha : (#[x0, x1, x2].mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) =
+          pure #[.int n0, .int n1, .int n2] := by
+        rw [Array.mapM_eq_mapM_toList]
+        simp [Frame.value, hy0, hy1, hy2]
+      have hx : (((intrinsic P (specHost regionLen creations) (.builtin name) #[p0, p1, p2] res tyArgs
+          #[.int n0, .int n1, .int n2] : InterpM Env World Value).run s).run).exec I w =
+          some (.ok (.ok (xval, s), w)) := by
+        rw [intrinsic_word3 hw ht0 ht1 ht2 hres]
+        rfl
+      refine ⟨_, w, .single (stepTo_builtin hat hf hk hnh ha (Fold.scalarArgsP_eq _ false (wordTy?_spec3 ht0 ht1 ht2).2.2.2) hx hv'), rfl, rfl, ?_, hrel⟩
+      · refine Inv.setVal hinv (fun j hj => insert_ne (fun he => hz (he ▸ hj)))
+          (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_
+        · rw [hvz]
+          simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+          exact ⟨rfl, (pattern_ofPattern' _ hu).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
+        · intro j hj; rw [hvz] at hj; cases hj; exact List.mem_cons_self
+  · have hv' : v < fr.env.size := hinv.envSize ▸ hv
+    obtain ⟨y0, hy0, hr0⟩ := hinv.vals _ _ hcl0
+    obtain ⟨y1, hy1, hr1⟩ := hinv.vals _ _ hcl1
+    rw [hvo0, Option.bind_some] at hr0
+    rw [hvo1, Option.bind_some] at hr1
+    obtain ⟨n0, rfl, hev0⟩ := valRel_word256 hr0
+    obtain ⟨n1, rfl, hev1⟩ := valRel_word256 hr1
+    rw [stepInst_sstore_ops hev0 hev1] at hi
+    by_cases hperm : I.perm = true
+    · simp only [hperm, ite_true, IRes.ok.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      have henv' := bindVals_nil hb
+      subst henv'
+      let q0 := (Sem.IntTy.mk 256 sg0).pattern n0
+      let q1 := (Sem.IntTy.mk 256 sg1).pattern n1
+      have ha : (#[x0, x1].mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure #[.int n0, .int n1] := by
+        rw [Array.mapM_eq_mapM_toList]
+        simp [Frame.value, hy0, hy1]
+      have hq0w : (n0 % (wordMod : Int)).toNat = q0 := rfl
+      have hq1w : (n1 % (wordMod : Int)).toNat = q1 := rfl
+      have hx : (((intrinsic P (specHost regionLen creations) (.builtin .Sstore) #[p0, p1] res tyArgs
+          #[.int n0, .int n1] : InterpM Env World Value).run s).run).exec I w =
+          some (.ok (.ok (unitValue, s), stored I w q0 q1)) := by
+        rw [intrinsic_sstore ht0 ht1, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
+        simp only [specHost_sstore, exec_sstore, hperm, ite_true, hq0w, hq1w]
+        rfl
+      refine ⟨_, stored I w q0 q1, .single (stepTo_builtin hat hf hk rfl ha (Fold.scalarArgsP_eq _ false (wordTy?_spec2 ht0 ht1)) hx hv'), rfl, rfl, ?_, ?_, hrel.2⟩
+      · refine Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv ?_ ?_
+        · rw [hv0]; trivial
+        · intro j hj; rw [hv0] at hj; cases hj
+      · obtain ⟨ha', hl, hrd, hfd, hc⟩ := hrel.1
+        exact ⟨by simp only [stored, ha']; rfl, hl, hrd, hfd, hc⟩
+    · simp [hperm] at hi
 
 /-- What a statement carried by one U instruction is (A1, A2, C2's builtins that read the call). -/
 theorem stmt1_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs}
@@ -1200,22 +1865,7 @@ theorem stmt1_step {P : Program} {regionLen : Nat} {creations : List (String × 
   rotate_left 2
   · simp only at hk
     subst hk
-    obtain ⟨z, zt, eop, ops, hz, x, rfl, hi', hv, hzd, hvz, rfl, hr, hstep⟩ :=
-      env_step (regionLen := regionLen) (creations := creations) (rest := rest) (w := w) (c := c) (hs := hs) henv
-        hinv hat
-    cases hi.symm.trans hi'
-    have henv' := bindVals_one hb
-    subst henv'
-    refine ⟨_, w, .single hstep, rfl, rfl, ?_, hrel⟩
-    refine Inv.setVal hinv (fun j hj => ?_) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_
-    · exact insert_ne (fun he => hzd (he ▸ hj))
-    · rw [hvz]
-      simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
-      exact hr
-    · intro j hj
-      rw [hvz] at hj
-      cases hj
-      exact List.mem_cons_self
+    exact env_step henv hinv hat hrel hi hb
   · simp only at hk
     subst hk
     obtain ⟨info, ad, hbk, hpin, hfr, ha⟩ := hinv.storageRoot hroot
@@ -1269,8 +1919,8 @@ theorem stmt1_exit {P : Program} {regionLen : Nat} {creations : List (String × 
   rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl⟩ |
     ⟨pty, op, p, o, k, sg, sg', hk, rfl, hsg, hcl, hvo, hroot, rfl⟩ | ⟨v, sp, g, args, effs, hk, henv⟩
   rotate_left 2
-  · obtain ⟨z, zt, eop, ops, hz, rfl, hi'⟩ := env_inst (c := c) (I := I) (hs := hs) henv hinv
-    cases hi.symm.trans hi'
+  · simp only at hk; subst hk
+    exact env_exit henv hinv hat hi
   · obtain ⟨info, ad, hbk, hpin, hfr, ha⟩ := hinv.storageRoot hroot
     rw [stepInst_sload ha] at hi
     cases hi
@@ -1301,9 +1951,7 @@ theorem stmt1_noUb {P : Program} {I : ExecutionEnv} {W : W} {s : InterpState} {b
   rcases stmt1_cases hok with ⟨v, pty, mode, x, p, k, sg, hk, rfl, hsg, hcl, hv, hx, hvx, hroot, rfl⟩ |
     ⟨pty, op, p, o, k, sg, sg', hk, rfl, hsg, hcl, hvo, hroot, rfl⟩ | ⟨v, sp, g, args, effs, hk, henv⟩
   rotate_left 2
-  · obtain ⟨z, zt, eop, ops, hz, rfl, hi'⟩ := env_inst (c := c) (I := I) (hs := hs) henv hinv
-    rw [hi']
-    simp
+  · exact env_noUb henv hinv
   · obtain ⟨info, ad, hbk, hpin, hfr, ha⟩ := hinv.storageRoot hroot
     rw [stepInst_sload ha]
     simp
@@ -1323,10 +1971,7 @@ theorem stmt1_inst {P : Program} {b : Body} {r : FnRec} {a a' : Abs}
     ⟨_, _, _, _, _, _, henv⟩
   · exact ⟨_, _, rfl⟩
   · exact ⟨_, _, rfl⟩
-  · obtain ⟨z, zt, eop, ops, f, name, ps, res, tyArgs, hseg, -⟩ := envOk_cases henv
-    simp only [List.cons.injEq, and_true] at hseg
-    subst hseg
-    exact ⟨_, _, rfl⟩
+  · exact env_inst_shape henv
 
 /-- A statement no U instruction carries (A3, A4, A5, a fold): `Sim`, the cells, the ghost world, the world and the H
     environment unchanged. -/
