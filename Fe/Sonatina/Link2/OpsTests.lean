@@ -671,4 +671,87 @@ theorem accept_cmp2_fn : checkFns cmp2Prog cmp2Mod [cmp2Rec] = true := by
 theorem cmp2_fn_sim : FuncSim cmp2Prog cmp2Mod cmp2Rec :=
   checkFn_sound accept_cmp2_fn List.mem_cons_self
 
+/-! ## Value projections (`projectValue` against `extract_value`) -/
+
+private def projFields : Fields := .cons (.word 256 false) (.cons (.word 1 false) .nil)
+
+private def projP : Program :=
+  let types : Array TypeInfo := #[
+    tyInfo "u256" (.int 256 false),
+    tyInfo "bool" .bool,
+    tyInfo "(u256, bool)" (.tuple #[0, 1])
+  ]
+  { (default : Program) with types }
+
+private def projBody : Body :=
+  { (default : Body) with
+    paramCount := 1,
+    inputs := #[⟨.param 0 .memory false, .value 0⟩],
+    values := #[synVal 2, synVal 0, synVal 1],
+    blocks := #[⟨#[], #[
+      ⟨0, .define 1 (.projectValue (synOp 0) #[.field 0])⟩,
+      ⟨1, .define 2 (.projectValue (synOp 0) #[.field 1])⟩
+    ], .«return» (some (synOp 1))⟩] }
+
+private def projProg : Program :=
+  { projP with
+    funcs := #[{ name := "proj_pair", mayReturn := true, kind := .body .func false false 0 projBody }] }
+
+private def projRec : FnRec :=
+  { symbol := "proj_pair", origin := .body 0 [.agg projFields] false,
+    params := [⟨.param 0, .agg projFields⟩],
+    ret := .word 256 false, prologue := [], blocks := [(0, [1])], helpers := [],
+    values := [(0, .value 10), (1, .value 11), (2, .value 12)], roots := [],
+    stmts := [(0, [⟨1, 0, 1⟩]), (1, [⟨1, 1, 2⟩])], phis := [], paramStores := [], edges := [], sides := [],
+    terms := [] }
+
+private def projFunc : HFunc :=
+  { name := "proj_pair", params := [(10, .struct "layout_pair")], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩,
+               ⟨[(12, .int 1)], .extractConst (.var 10) 1⟩], .base (.ret [.var 11])⟩
+    ] }
+
+private def projMod : HModule :=
+  { (default : HModule) with funcs := [projFunc] }
+
+private def projAbs : Abs := ⟨[(0, .agg projFields)], [10], {}⟩
+
+private def projStmtOk (path : Path) (seg : List HStmt) (a : Abs := projAbs) (r : FnRec := projRec)
+    (v : ValueId := 1) : Option Abs :=
+  stmtOk projP [] projBody r a ⟨0, .define v (.projectValue (synOp 0) path)⟩ seg
+
+/-- `projectValue` along `#[.field 0]` and `#[.field 1]` against `extract_value`: accepted with field classes, and
+    the full two-projection body passes `checkFns` and yields `FuncSim`. -/
+theorem accept_proj :
+    projStmtOk #[.field 0] [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩] =
+      some ⟨(1, .word 256 false) :: projAbs.dN, 11 :: projAbs.dU, {}⟩ ∧
+    projStmtOk #[.field 1] [⟨[(12, .int 1)], .extractConst (.var 10) 1⟩] (v := 2) =
+      some ⟨(2, .word 1 false) :: projAbs.dN, 12 :: projAbs.dU, {}⟩ ∧
+    checkFns projProg projMod [projRec] = true := by
+  decide +kernel
+
+theorem proj_fn_sim : FuncSim projProg projMod projRec :=
+  checkFn_sound (by decide +kernel : checkFns projProg projMod [projRec] = true) List.mem_cons_self
+
+/-- Mismatched field index, out-of-bounds field, wrong base operand, non-aggregate class, clobbered dst, wrong `r.val`,
+    multi-step or non-field path, wrong instruction, and 0/2-instruction segments are refused. -/
+theorem reject_proj :
+    projStmtOk #[.field 1] [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩] = none ∧
+    projStmtOk #[.field 2] [⟨[(11, .int 256)], .extractConst (.var 10) 2⟩] = none ∧
+    projStmtOk #[.field 0] [⟨[(11, .int 256)], .extractConst (.var 99) 0⟩] = none ∧
+    projStmtOk #[.field 0] [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩]
+      (a := ⟨[(0, .word 256 false)], [10], {}⟩) = none ∧
+    projStmtOk #[.field 0] [⟨[(10, .int 256)], .extractConst (.var 10) 0⟩]
+      (r := { projRec with values := [(0, .value 10), (1, .value 10)] }) = none ∧
+    projStmtOk #[.field 0] [⟨[(13, .int 256)], .extractConst (.var 10) 0⟩] = none ∧
+    projStmtOk #[.field 0, .field 0] [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩] = none ∧
+    projStmtOk #[.index (.const 0)] [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩] = none ∧
+    projStmtOk #[.field 0] [⟨[(11, .int 256)], .base (.neg (.var 10))⟩] = none ∧
+    projStmtOk #[.field 0] [] = none ∧
+    projStmtOk #[.field 0]
+      [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩, ⟨[(12, .int 1)], .extractConst (.var 10) 1⟩] = none := by
+  decide +kernel
+
 end Fe.Link2.Holder

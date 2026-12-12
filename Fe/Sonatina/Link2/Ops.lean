@@ -20,6 +20,8 @@ the checker state's (`Abs.cls`); the result's is its type's.
   `foldOk`, a call included) as an aggregate of `v`'s class, carried by `z = agg.make T args` of immediates, each the
   one `heldAs` would hold its field as (`immsIs`): what the compiler emits for a folded call of a body that returns a
   struct (`aggFoldOk`).
+- Value projections: `define v = projectValue op #[.field k]` of an aggregate of class `agg Cs`, carried by
+  `u = extract_value ρ(op) k`, `u` fresh where the plan holds `v` (`projOk`).
 - C10, casts: `define v = scalarCast u dst`, or `define v = call g(u)` of the `bitcast` intrinsic, of an integer or
   `bool` to an integer (`castTys`), carried by `z = zext`, `sext` or `trunc` of `ρ(u)` as the source's signedness and
   the widths allow (`castIs`), `z` fresh where the plan holds `v` (`castOk`).  A cast carried by nothing is
@@ -1277,10 +1279,149 @@ theorem intr_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionE
     exact cast1_sim hc hinv (fun x y hx hxr hy => Fold.stepTo_intrinsicP hat hf hk (mapM_value_one hx)
       (by simp [Fold.intrinsicP, wordTy?_arg ht hxr, hy]) (hinv.envSize ▸ hv)) hrel hrun
 
+/-! ## Value projections (`projectValue` against `extract_value`) -/
+
+/-- The class of field `k` of an aggregate's fields. -/
+private def aggField? : Fields → Nat → Option Class
+  | .nil, _ => none
+  | .cons c _, 0 => some c
+  | .cons _ cs, k + 1 => aggField? cs k
+
+/-- `define v = projectValue op #[.field k]` against U `u = extract_value o k`: `op` defined of an aggregate class
+    `agg Cs`, held in `r` as `o`, `Cs[k]` some class `Ck`, `v` valid, `u` fresh where the plan holds `v`. -/
+def projOk (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : Operand) (path : Path) :
+    List HStmt → Option Abs
+  | [⟨[(u, _)], .extractConst o' k'⟩] =>
+    match path.toList, a.cls op.value, r.val op.value with
+    | [.field k], some (.agg Cs), some o =>
+      match aggField? Cs k with
+      | some Ck =>
+        if opEq o' o = true ∧ k' = k ∧ v < b.values.size ∧ u ∉ a.dU ∧ valIs r v (some (.var u)) = true then
+          some ⟨(v, Ck) :: a.dN, u :: a.dU, a.slots⟩
+        else none
+      | none => none
+    | _, _, _ => none
+  | _ => none
+
+/-- What `projOk` accepts, as propositions. -/
+theorem projOk_cases {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {op : Operand} {path : Path}
+    {seg : List HStmt} (hok : projOk b r a v op path seg = some a') :
+    ∃ u uty o k Cs Ck, seg = [⟨[(u, uty)], .extractConst o k⟩] ∧ path = #[.field k] ∧
+      a.cls op.value = some (.agg Cs) ∧ r.val op.value = some o ∧ aggField? Cs k = some Ck ∧
+      v < b.values.size ∧ u ∉ a.dU ∧ r.val v = some (.var u) ∧
+      a' = ⟨(v, Ck) :: a.dN, u :: a.dU, a.slots⟩ := by
+  unfold projOk at hok
+  split at hok
+  · next u uty o' k' =>
+    split at hok
+    · next k Cs o hp hcls hval =>
+      cases path with | mk pl =>
+      simp only at hp
+      subst hp
+      split at hok
+      · next Ck hCk =>
+        split at hok
+        · next hc =>
+          obtain ⟨ho, hk, hv, hu, hvu⟩ := hc
+          cases hk
+          cases hok
+          exact ⟨u, uty, o, k', Cs, Ck, by rw [opEq_eq ho], rfl, hcls, hval, hCk, hv, hu, valIs_eq hvu, rfl⟩
+        · cases hok
+      · cases hok
+    · cases hok
+  · cases hok
+
+private theorem agg_inv {G : W} {s : InterpState} {Cs : Fields} {x : Value} {h : Option Fe.Sonatina.H.Val}
+    (hr : ValRel G s (.agg Cs) x h) :
+    ∃ xs hs, x = .agg xs ∧ h = some (.agg hs) ∧ FieldsRel G s Cs xs.toList hs := by
+  cases h with
+  | none => cases x with
+    | ref r => cases r <;> exact False.elim hr
+    | _ => exact False.elim hr
+  | some v => cases x with
+    | ref r => cases r <;> cases v <;> exact False.elim hr
+    | agg xs => cases v with
+      | agg hs => exact ⟨xs, hs, rfl, rfl, hr⟩
+      | _ => exact False.elim hr
+    | _ => cases v <;> exact False.elim hr
+
+private theorem fieldsRel_get {G : W} {s : InterpState} :
+    ∀ {cs : Fields} {xs : List Value} {hs : List Fe.Sonatina.H.Val} {i : Nat} {c : Class},
+      FieldsRel G s cs xs hs → aggField? cs i = some c →
+      ∃ x h, xs[i]? = some x ∧ hs[i]? = some h ∧ ValRel G s c x (some h)
+  | .nil, _, _, _, _, _, hc => by simp [aggField?] at hc
+  | .cons _ _, [], _, _, _, hr, _ => False.elim hr
+  | .cons _ _, _ :: _, [], _, _, hr, _ => False.elim hr
+  | .cons c cs, x :: xs, h :: hs, 0, c', hr, hc => by
+    simp only [aggField?, Option.some.injEq] at hc
+    subst hc
+    exact ⟨x, h, rfl, rfl, hr.1⟩
+  | .cons _ cs, _ :: xs, _ :: hs, i + 1, c', hr, hc => by
+    simp only [aggField?] at hc
+    exact fieldsRel_get (cs := cs) (xs := xs) (hs := hs) (i := i) hr.2 hc
+
+private theorem stepTo_projectValue {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame}
+    {blk : Block} {id v : Nat} {op : Operand} {idx : Nat} {xs : Array Value} {x : Value} {rest : List Frame}
+    {s : InterpState} {w : World} (h : AtStmt fr blk ⟨id, .define v (.projectValue op #[.field idx])⟩)
+    (hx : fr.env[op.value]? = some (some (.agg xs))) (hf : xs[idx]? = some x) (hv : v < fr.env.size) :
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v x).succ :: rest⟩ s w := by
+  unfold StepTo
+  rw [step_atStmt P host h]
+  have hfold : ((#[Step.field idx].foldlM (projectValue fr) (.agg xs) : InterpM Env World Value)) = pure x := by
+    rw [← Array.foldlM_toList]
+    simp only [List.foldlM_cons, List.foldlM_nil, projectValue, hf, expectSome_some, pure_bind]
+  simp only [execStatement, statementWork, evalExpr, Frame.value, hx, pure_bind, hfold, define_eq hv,
+    next_eq (fr := fr.setVal v x) h.flags h.block h.stmt]
+  rfl
+
+/-- `define v = projectValue op #[.field k]` against `u = extract_value o k`: `Sim` of the instruction's run. -/
+theorem proj_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
+    {id v : Nat} {op : Operand} {path : Path} {i : HStmt} {rest : List Frame} {w : World}
+    {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : projOk b r a v op path [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.projectValue op path)⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
+  obtain ⟨u, uty, oc, k, Cs, Ck, hi, rfl, hcls, hval, hCk, hv, hu, hvu, rfl⟩ := projOk_cases hok
+  simp only [List.cons.injEq, and_true] at hi
+  subst hi
+  obtain ⟨x, hx, hrx⟩ := hinv.vals op.value (.agg Cs) hcls
+  rw [hval, Option.bind_some] at hrx
+  obtain ⟨xs, hs', rfl, heo, hfr⟩ := agg_inv hrx
+  obtain ⟨xk, hvk, hxk, hhk, hrk⟩ := fieldsRel_get hfr hCk
+  have hxk' : xs[k]? = some xk := by simpa using hxk
+  have hstep : stepInst S.ctx I env hs (.extractConst oc k) = .ok [hvk] hs := by
+    simp only [stepInst, heo, hhk]
+  cases hrun with
+  | step hi' hbv =>
+    rw [hstep] at hi'
+    simp only [IRes.ok.injEq] at hi'
+    obtain ⟨rfl, rfl⟩ := hi'
+    have henv := bindVals_one hbv
+    subst henv
+    refine ⟨G, s, w, (fr.setVal v xk).succ, W.le_refl G, CellsKeep.refl _ s,
+      .single (stepTo_projectValue hat hx hxk' (hinv.envSize ▸ hv)), rfl, rfl,
+      Inv.setVal hinv (fun j hj => insert_ne (fun he => hu (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
+      hrel⟩
+    · rw [hvu]
+      simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+      exact hrk
+    · intro j hj
+      rw [hvu] at hj
+      cases hj
+      exact List.mem_cons_self
+  | exit hi' => rw [hstep] at hi'; cases hi'
+  | ub hi' => rw [hstep] at hi'; cases hi'
+  | alloca hi' => simp at hi'
+  | objAlloc hi' => simp at hi'
+  | malloc hi' => simp at hi'
+  | exhausted hi' => simp at hi'
+
 /-! ## The dispatcher -/
 
-/-- The templates of one pure U instruction (C3, C4, unary, C7, C10, the aggregate fold): the statement `st` against the U
-    instructions `seg` that carry it, from the checker's state `a`: the state after it. -/
+/-- The templates of one pure U instruction (C3, C4, unary, C7, `projectValue`, C10, the aggregate fold): the
+    statement `st` against the U instructions `seg` that carry it, from the checker's state `a`: the state after
+    it. -/
 def opOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) : Option Abs :=
   match st.kind with
   | .define v (.binary (.comp c) x y) =>
@@ -1291,6 +1432,10 @@ def opOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : 
     (b.values[x.value]?).bind fun info => arithOk P b r a v op info.ty x.value y.value seg
   | .define v (.unary op u) => unOk P b r a v op u.value seg
   | .define v (.aggregateMake _ fields) => aggOk P b r a v fields seg
+  | .define v (.projectValue op path) =>
+    match projOk b r a v op path seg with
+    | some a' => some a'
+    | none => aggFoldOk P b r a v (.projectValue op path) seg
   | .define v (.scalarCast u dst) =>
     if seg.isEmpty then none else (b.values[u.value]?).bind fun info => castOk P b r a v u.value info.ty dst seg
   | .define v (.call sp g args effs) =>
@@ -1343,6 +1488,12 @@ theorem op1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     simp only at hk
     subst hk
     exact agg_sound hok hinv hat hrel hrun
+  · next v op path hk =>
+    simp only at hk
+    subst hk
+    split at hok
+    · next a₁ hp => cases hok; exact proj_sound hp hinv hat hrel hrun
+    · exact aggFold_sound hok hinv hat hrel hrun
   · next v u dst hk =>
     simp only at hk
     subst hk
@@ -1391,6 +1542,16 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
     simp only [List.cons.injEq, and_true] at hi
     subst hi
     simp
+  · split at hok
+    · next a₁ hp =>
+      obtain ⟨u, uty, o, k, Cs, Ck, hi, -⟩ := projOk_cases hp
+      simp only [List.cons.injEq, and_true] at hi
+      subst hi
+      simp
+    · obtain ⟨z, ty, T, args, -, -, hi, -⟩ := aggFoldOk_cases hok
+      simp only [List.cons.injEq, and_true] at hi
+      subst hi
+      simp
   · split at hok
     · cases hok
     · simp only [Option.bind_eq_some_iff] at hok
@@ -1543,6 +1704,12 @@ private theorem opOk_two_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs}
     simp [unOk] at hok
   · next v ty fields hk =>
     simp [aggOk] at hok
+  · next v op path hk =>
+    simp only at hk
+    subst hk
+    split at hok
+    · next a₁ hp => obtain ⟨_, _, _, _, _, _, hseg, _⟩ := projOk_cases hp; cases hseg
+    · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := aggFoldOk_cases hok; cases hseg
   · next v u dst hk =>
     split at hok
     · cases hok

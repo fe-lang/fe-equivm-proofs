@@ -676,18 +676,68 @@ def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : 
       exactKeys "a terminator's code" ["n", "at"] x
       return (← natAt x "n", ← rangesAt x "at") }, kb)
 
+/-- Whether `sid` is carried by no U instruction in `r.stmts`. -/
+def zeroInstStmt (r : FnRec) (sid : Nat) : Bool :=
+  match r.stmts.lookup sid with
+  | some rs => rs.all fun u => u.start == u.stop
+  | none => false
+
+/-- Complete omitted 0-instruction `makeView` / `borrow` capability-target aliases in `r.values`: when a statement
+    `define v = makeView (capabilityTarget c) []` or `define v = borrow _ (capabilityTarget c) []` has 0 U
+    instructions, `v` is not yet in `r.values`, `c` has a non-erased `ValSrc` in `r.values`, and `v`'s capability
+    target type is not zero-sized (never filling `.erased` views such as `view Evm`), map `(v, src)` in `r.values`.
+    Iterated deterministically to a fixed point bounded by `b.values.size`. -/
+def completeCapAliases (P : Program) (b : Body) (r : FnRec) : FnRec := Id.run do
+  let nonZeroTarget := fun (v : ValueId) =>
+    match (b.values[v]?).bind (fun vi => P.types[vi.ty]?) with
+    | some ti =>
+      match ti.kind with
+      | .capability _ tgt => !zeroSized P P.types.size tgt
+      | _ => false
+    | none => false
+  let capAlias? := fun (st : Statement) =>
+    match st.kind with
+    | .define v (.makeView place _) | .define v (.borrow place _ _) =>
+      if place.path.isEmpty then
+        match place.base with
+        | .capabilityTarget c => some (v, c)
+        | _ => none
+      else none
+    | _ => none
+  -- Right-fold so earlier entries win, matching `List.lookup`.
+  let mut seen : Std.HashMap Nat ValSrc := r.values.foldr (fun (k, v) m => m.insert k v) {}
+  let mut added : List (Nat × ValSrc) := []
+  for _ in List.range b.values.size do
+    let mut changed := false
+    for blk in b.blocks do
+      for st in blk.statements do
+        if let some (v, c) := capAlias? st then
+          if !seen.contains v && zeroInstStmt r st.id && nonZeroTarget v then
+            match seen[c]? with
+            | some src@(.value _) | some src@(.imm _ _) =>
+              seen := seen.insert v src
+              added := (v, src) :: added
+              changed := true
+            | _ => pure ()
+    unless changed do break
+  return { r with values := r.values ++ added.reverse }
+
 /-- One plan of the U module `U`, a plan with no gap `gapsWhy` names, each class taken from its N type, in N0's
-    numbering: renamed (`rename`) by the alignment of N0 with the record's body of its key (`bodies`), if N2 is not N0;
-    if `hints` is false, read as written (in N2's numbering). -/
+    numbering: renamed (`rename`) by the alignment of N0 with the record's body of its key (`bodies`), if N2 is not N0,
+    and with omitted 0-instruction capability-target aliases completed (`completeCapAliases`); if `hints` is false, read
+    as written (in N2's numbering). -/
 def fnRec (P : Program) (keyOf : String → Option FuncId) (resolve : Json → R Json) (U : HModule)
     (bodies : String → Option Json) (hints : Bool) (p : Json) : R FnRec := do
   let (r, kb) ← fnRecN2 P keyOf U p
   let some (key, b0) := kb | return r
-  let some bj := bodies key | return r
   unless hints do return r
-  let n2 ← n2Body resolve bj
-  if n2.body.blocks == b0.blocks then return r
-  return rename P b0 (← align P b0 n2.body n2.corr) r
+  let r' ← match bodies key with
+    | some bj =>
+      let n2 ← n2Body resolve bj
+      if n2.body.blocks == b0.blocks then pure r
+      else pure (rename P b0 (← align P b0 n2.body n2.corr) r)
+    | none => pure r
+  return completeCapAliases P b0 r'
 
 /-- The plans of a lowering record (`version` 3, no spec-ir error) of the U module `U`, each with its symbol: its record,
     or why it is not read; renamed into N0's numbering by the record's bodies (`fnRec`), unless `hints` is false. -/
