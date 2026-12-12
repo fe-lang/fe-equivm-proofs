@@ -181,7 +181,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f�
   else
     let S := DomScope.of f₁
     hPreWith S.skel S.dom && aliasWfWith f₁ S.defs S.dom L &&
-      AdceH.checkFuncWithDom structs globals S.dom (mapFuncM L f₁) f₂
+      AdceH.checkFuncNoPre structs globals (mapFuncM L f₁) f₂
 
 /-- Witness-passing `AggAlias` check reusing a single `DomScope.of f₁` across `hPre`, `aliasWfWith`, and `AdceH`. -/
 def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc)
@@ -190,6 +190,6 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (
   else
     let S := DomScope.of f₁
     hPreWith S.skel S.dom && aliasWfWith f₁ S.defs S.dom L &&
-      AdceH.checkFuncWithDom structs globals S.dom (mapFuncM L f₁) f₂
+      AdceH.checkFuncNoPre structs globals (mapFuncM L f₁) f₂
 
 end Fe.Sonatina.Stage3.Place.AggAlias

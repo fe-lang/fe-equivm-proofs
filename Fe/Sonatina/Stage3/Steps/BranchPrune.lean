@@ -1,4 +1,6 @@
+import Fe.Sonatina.Stage3.Steps.BranchPruneCheck
 import Fe.Sonatina.Stage3.Steps.BranchPruneC
+import Fe.Sonatina.Stage3.Steps.BranchPruneCheck
 import Fe.Sonatina.Stage3.Steps.BranchPruneConst
 import Fe.Sonatina.Stage3.Steps.MemLegLoad
 import Fe.Sonatina.Stage3.Place.Globals
@@ -29,22 +31,7 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 open Fe.Sonatina.Stage3.Place.ImmFold
 open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem)
 
-/-! ## What the pair decided -/
-
-/-- The conditions the pass decided: `c ↦ imm 1 k` for each block where `f` has `br c nz z`, `nz ≠ z`, and `f'` has the `jump` to the
-    target the value `k` of `c` takes (`k = 1` for `nz`).  A condition decided both ways makes no list. -/
-def decideOf (f f' : HFunc) : Option (List (Nat × Operand)) :=
-  let bm' := f'.blockMap
-  f.blocks.foldlM (fun L b =>
-    match b.term, (bm'.find? b.id).map (·.term) with
-    | .base (.br (.var c) nz z), some (.base (.jump t)) =>
-      if nz != z && (t == nz || t == z) then
-        let k := if t == nz then 1 else 0
-        match L.lookup c with
-        | none => some ((c, .imm 1 k) :: L)
-        | some o => if o == .imm 1 k then some L else none
-      else some L
-    | _, _ => some L) []
+/-! ## Helper lemmas for `konstByVar` -/
 
 /-- The constants of `f`: each statement that folds, from immediates and the constants before it. -/
 def constsOf (f : HFunc) : Konst :=
@@ -55,10 +42,6 @@ def constsOf (f : HFunc) : Konst :=
         let km := if (acc.2.find? e.1).isNone then acc.2.insert e.1 (.imm e.2.1 e.2.2) else acc.2
         (e :: acc.1, km)
       | none => acc) acc) ([], .empty)).1.reverse
-
-/-- Group entries of `K` by variable id in a `NatMap` for O(1) lookup in `kOkB`. -/
-private def konstByVar (K : Konst) : Steps.NatMap (List (Nat × Nat × Nat)) :=
-  K.foldl (fun m e => m.insert e.1 (e :: (m.find? e.1).getD [])) .empty
 
 private theorem mem_konstByVar_aux : ∀ (K : Konst) (m : Steps.NatMap (List (Nat × Nat × Nat)))
     (e : Nat × Nat × Nat), (e ∈ (m.find? e.1).getD [] ∨ e ∈ K) →
@@ -108,6 +91,214 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
     | some L =>
       let K := constsOf f
       kOkB f K && wfDB f K L && tailOk structs globals (mapFuncM L f) f'
+
+private theorem foldOfPure_eq_of_safe {s : HStmt} (hs : foldPureSafe s = true) :
+    foldOfPure s = ImmFold.foldOf s := by
+  cases hp : foldOfPure s with
+  | some r => exact (foldOfPure_sound hp).symm
+  | none =>
+    rcases s with ⟨ds, i⟩
+    rcases ds with _ | ⟨⟨v, ty⟩, _ | ⟨_, _⟩⟩
+    · simp [ImmFold.foldOf]
+    · cases i with
+      | base bi =>
+        cases bi with
+        | bin op a b =>
+          cases a <;> cases b <;> try (simp [ImmFold.foldOf]; done)
+          rename_i w a w' b
+          simp only [foldPureSafe, Bool.not_eq_true', Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hs
+          simp only [foldOfPure] at hp
+          simp only [ImmFold.foldOf]
+          by_cases hcond : (w == w' && !op.generic) = true
+          · simp only [hcond, ↓reduceIte, Option.map_eq_none_iff] at hp
+            cases op <;> simp [evalBinPure] at hp <;> simp_all
+          · simp [hcond]
+        | cmp op a b =>
+          cases a <;> cases b <;> try (simp [ImmFold.foldOf]; done)
+          rename_i w a w' b
+          simp only [foldOfPure] at hp
+          by_cases hw : (w == w') = true
+          · simp [hw] at hp
+          · simp [ImmFold.foldOf, hw]
+        | isZero a =>
+          cases a <;> simp [foldOfPure, ImmFold.foldOf] at hp ⊢
+        | cast op a t =>
+          cases a <;> cases t <;> try (simp [ImmFold.foldOf]; done)
+          · rename_i w a tb
+            simp only [foldOfPure] at hp
+            simp only [ImmFold.foldOf]
+            have hic : intCastPure op = ImmFold.intCast op := by cases op <;> rfl
+            rw [← hic]
+            split at hp
+            · cases hp
+            · rename_i hne; simp [hne]
+          · rename_i w a pt
+            simp only [foldOfPure] at hp
+            simp only [ImmFold.foldOf]
+            have hpc : ptrCastPure op = ImmFold.ptrCast op := by cases op <;> rfl
+            rw [← hpc]
+            split at hp
+            · cases hp
+            · rename_i hne; simp [hne]
+        | keccakWords ws =>
+          simp only [foldPureSafe, Bool.not_eq_true', List.all_eq_false] at hs
+          simp only [ImmFold.foldOf]
+          obtain ⟨o, ho, hni⟩ := hs
+          have himm : ∀ (xs : List Operand) (l : List Nat),
+              xs.mapM ImmFold.immWord = some l → ∀ x ∈ xs, ∃ n, ImmFold.immWord x = some n := by
+            intro xs
+            induction xs with
+            | nil => intro _ _ _ h; cases h
+            | cons y ys ih =>
+              intro l hm x hx
+              simp only [List.mapM_cons] at hm
+              cases hy : ImmFold.immWord y with
+              | none => simp [hy] at hm
+              | some n =>
+                cases hys : ys.mapM ImmFold.immWord with
+                | none => simp [hy, hys] at hm
+                | some ls =>
+                  rcases List.mem_cons.mp hx with rfl | hxm
+                  · exact ⟨n, hy⟩
+                  · exact ih ls hys x hxm
+          cases hm : ws.mapM ImmFold.immWord with
+          | none => rfl
+          | some l =>
+            obtain ⟨n, hn⟩ := himm ws l hm o ho
+            cases o with
+            | var _ => simp [ImmFold.immWord] at hn
+            | imm _ _ => simp at hni
+        | _ => simp [ImmFold.foldOf]
+      | _ => simp [ImmFold.foldOf]
+    · simp [ImmFold.foldOf]
+
+private theorem foldAMPure_sound {LM : Steps.NatMap Operand} {s : HStmt} {r : Nat × Nat × Nat}
+    (h : foldAMPure LM s = some r) : foldAM LM s = some r := by
+  unfold foldAMPure at h
+  unfold foldAM
+  cases hp : foldOfPure (s.mapOps (aliasOpM LM)) with
+  | some q =>
+    rw [hp] at h; cases h
+    rw [foldOfPure_sound hp]; rfl
+  | none =>
+    rw [hp] at h; simp only [Option.none_or] at h
+    have hsafe : foldPureSafe (s.mapOps (aliasOpM LM)) = true := by
+      rcases s with ⟨ds, i⟩
+      rcases ds with _ | ⟨⟨v, ty⟩, _ | ⟨_, _⟩⟩
+      · simp [selfOf] at h
+      · cases i with
+        | base bi =>
+          cases bi <;> try (simp [selfOf] at h; done)
+          rfl
+        | _ => simp [selfOf] at h
+      · simp [selfOf] at h
+    rw [← foldOfPure_eq_of_safe hsafe, hp]; simpa using h
+
+private theorem constsOfPure_eq {f : HFunc} {K : Konst} (h : constsOfPure f = some K) :
+    K = constsOf f := by
+  unfold constsOfPure at h
+  obtain ⟨acc, hacc, rfl⟩ := Option.map_eq_some_iff.mp h
+  have hbody : ∀ (ss : List HStmt) (a a' : Konst × Steps.NatMap Operand),
+      ss.foldlM (fun acc s =>
+        if !foldPureSafe (s.mapOps (aliasOpM acc.2)) then none
+        else match foldAMPure acc.2 s with
+          | some e =>
+            let km := if (acc.2.find? e.1).isNone then acc.2.insert e.1 (.imm e.2.1 e.2.2) else acc.2
+            some (e :: acc.1, km)
+          | none => some acc) a = some a' →
+      a' = ss.foldl (fun acc s =>
+        match foldAM acc.2 s with
+        | some e =>
+          let km := if (acc.2.find? e.1).isNone then acc.2.insert e.1 (.imm e.2.1 e.2.2) else acc.2
+          (e :: acc.1, km)
+        | none => acc) a := by
+    intro ss
+    induction ss with
+    | nil => intro a a' hm; simpa using hm.symm
+    | cons s ss ih =>
+      intro a a' hm
+      simp only [List.foldlM_cons, List.foldl_cons] at hm ⊢
+      by_cases hs : foldPureSafe (s.mapOps (aliasOpM a.2)) = true
+      · simp only [hs, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hm
+        have heq : foldAMPure a.2 s = foldAM a.2 s := by
+          unfold foldAMPure foldAM; rw [foldOfPure_eq_of_safe hs]
+        rw [heq] at hm
+        cases hf : foldAM a.2 s with
+        | none => rw [hf] at hm; exact ih a a' hm
+        | some e => rw [hf] at hm; exact ih _ a' hm
+      · simp only [hs, Bool.not_false, ↓reduceIte] at hm; cases hm
+  have hblks : ∀ (bs : List HBlock) (a a' : Konst × Steps.NatMap Operand),
+      bs.foldlM (fun acc b => b.body.foldlM (fun acc s =>
+        if !foldPureSafe (s.mapOps (aliasOpM acc.2)) then none
+        else match foldAMPure acc.2 s with
+          | some e =>
+            let km := if (acc.2.find? e.1).isNone then acc.2.insert e.1 (.imm e.2.1 e.2.2) else acc.2
+            some (e :: acc.1, km)
+          | none => some acc) acc) a = some a' →
+      a' = bs.foldl (fun acc b => b.body.foldl (fun acc s =>
+        match foldAM acc.2 s with
+        | some e =>
+          let km := if (acc.2.find? e.1).isNone then acc.2.insert e.1 (.imm e.2.1 e.2.2) else acc.2
+          (e :: acc.1, km)
+        | none => acc) acc) a := by
+    intro bs
+    induction bs with
+    | nil => intro a a' hm; simpa using hm.symm
+    | cons b bs ih =>
+      intro a a' hm
+      simp only [List.foldlM_cons, List.foldl_cons] at hm ⊢
+      cases hmid : b.body.foldlM (fun acc s =>
+        if !foldPureSafe (s.mapOps (aliasOpM acc.2)) then none
+        else match foldAMPure acc.2 s with
+          | some e =>
+            let km := if (acc.2.find? e.1).isNone then acc.2.insert e.1 (.imm e.2.1 e.2.2) else acc.2
+            some (e :: acc.1, km)
+          | none => some acc) a with
+      | none => rw [hmid] at hm; cases hm
+      | some mid =>
+        rw [hmid] at hm
+        dsimp only [Bind.bind, Option.bind] at hm
+        rw [← hbody b.body a mid hmid]
+        exact ih mid a' hm
+  have := hblks f.blocks ([], .empty) acc hacc
+  rw [this]; rfl
+
+/-- `checkFuncPure` implies `checkFunc` (so every pair accepted by the pure Mathlib-free checker is
+    accepted by `BranchPrune.checkFunc`). -/
+theorem checkFunc_of_checkFuncPure {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' : HFunc} (h : checkFuncPure structs globals f f' = true) :
+    checkFunc structs globals f f' = true := by
+  unfold checkFuncPure at h
+  unfold checkFunc
+  simp only [Bool.and_eq_true] at h ⊢
+  refine ⟨h.1, ?_⟩
+  cases hd : decideOf f f' with
+  | none => rw [hd] at h; cases h.2
+  | some L =>
+    simp only [hd] at h ⊢
+    cases hk : constsOfPure f with
+    | none => rw [hk] at h; cases h.2
+    | some K =>
+      simp only [hk, Bool.and_eq_true] at h
+      have hK := constsOfPure_eq hk
+      subst hK
+      refine Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨?_, ?_⟩, h.2.2⟩
+      · have h1 := h.2.1.1
+        simp only [kOkBPure, kOkB, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h1 ⊢
+        refine ⟨⟨fun b hb s hs d hd' e he => foldAMPure_sound (h1.1.1 b hb s hs d hd' e he), h1.1.2⟩, h1.2⟩
+      · have h2 := h.2.1.2
+        simp only [wfDBPure, wfDB, List.all_eq_true] at h2 ⊢
+        intro p hp
+        have hp' := h2 p hp
+        cases hp2 : p.2 with
+        | var _ => simp [hp2] at hp'
+        | imm w n =>
+          simp only [hp2] at hp' ⊢
+          cases hdm : f.defMap.find? p.1 with
+          | none => simp [hdm] at hp'
+          | some q =>
+            simp only [hdm, beq_iff_eq] at hp' ⊢
+            exact foldAMPure_sound hp'
 
 /-! ## Soundness -/
 
@@ -160,6 +351,18 @@ theorem tail_sound {structs : List (String × List Ty)} {globals : List HGlobal}
   obtain ⟨⟨hb, ht⟩, hf⟩ := h
   exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
     (foldPhis_sound c I hc hg _ hf)
+    (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+      (tunnelH_funcSim ht c I) (BrConst.brConst_funcSim hb c I))
+
+/-- Soundness of `tailOkWithDom` for any supplied validated dominator tree `T₂`. -/
+theorem tailWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal} {T₂ : Steps.DomTree}
+    {f₁ f' : HFunc} (h : tailOkWithDom structs globals T₂ f₁ f' = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f₁ := by
+  unfold tailOkWithDom at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hb, ht⟩, hf⟩ := h
+  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+    (foldPhisWithDom_sound c I hc hg _ hf)
     (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
       (tunnelH_funcSim ht c I) (BrConst.brConst_funcSim hb c I))
 
@@ -255,5 +458,12 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
         else if !foldPhis structs globals (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f' then
           some "the output is not the input with the phis left with one operand folded into it (a statement or phi differs)"
         else none
+
+/-- Soundness of the pure Mathlib-free `BranchPrune.checkFuncPure`. -/
+theorem checkFuncPure_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' : HFunc} (h : checkFuncPure structs globals f f' = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f :=
+  checkFunc_sound (checkFunc_of_checkFuncPure h) c I hc hg
 
 end Fe.Sonatina.Stage3.Place.BranchPrune

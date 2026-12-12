@@ -207,7 +207,17 @@ def roundB (structs : List (String × List Ty)) (globals : List HGlobal) (f : HF
   let bm := f.blockMap
   let pm := phiMap f
   hPreWith S.skel S.dom && L.all (fun p => atEntryBM bm pm S.defs S.dom p.1 p.2) &&
-    AdceH.checkFunc structs globals (mapFunc L f) (nextOf f L)
+    AdceH.checkFuncNoPre structs globals (ImmFold.mapFuncM L f) (nextOf f L)
+
+/-- `roundB` reusing a supplied validated dominator tree `T` (e.g. Euler-stripped `f₂.dom`). -/
+def roundBWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (T : Steps.DomTree)
+    (f : HFunc) (L : List (Nat × Operand)) : Bool :=
+  let sk := f.skel
+  let defs := Steps.defsOf sk
+  let bm := f.blockMap
+  let pm := phiMap f
+  hPreWith sk T && L.all (fun p => atEntryBM bm pm defs T p.1 p.2) &&
+    AdceH.checkFuncNoPre structs globals (ImmFold.mapFuncM L f) (nextOf f L)
 
 /-- The rounds, at most `n`, from `f` to `f'`. -/
 def foldPhis (structs : List (String × List Ty)) (globals : List HGlobal) : Nat → HFunc → HFunc → Bool
@@ -216,6 +226,15 @@ def foldPhis (structs : List (String × List Ty)) (globals : List HGlobal) : Nat
     decide (f = f') ||
       (let L := entriesOf f f'
        !L.isEmpty && roundB structs globals f L && foldPhis structs globals n (nextOf f L) f')
+
+/-- `foldPhis` reusing a single supplied dominator tree `T` across all rounds (`nextOf` preserves CFG). -/
+def foldPhisWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (T : Steps.DomTree) :
+    Nat → HFunc → HFunc → Bool
+  | 0, f, f' => decide (f = f')
+  | n + 1, f, f' =>
+    decide (f = f') ||
+      (let L := entriesOf f f'
+       !L.isEmpty && roundBWithDom structs globals T f L && foldPhisWithDom structs globals T n (nextOf f L) f')
 
 /-! ## Tail check (`BranchPrune`) -/
 
@@ -249,6 +268,14 @@ def tailOk (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f
   let f₂ := restrictF f₁j f'
   BrConst.checkFunc f₁ f₁j && checkTunnelH f₁j f₂ &&
     foldPhis structs globals (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f'
+
+/-- `tailOk` reusing a supplied dominator tree `T₂` for `f₂` across all phi-folding rounds. -/
+def tailOkWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (T₂ : Steps.DomTree)
+    (f₁ f' : HFunc) : Bool :=
+  let f₁j := jumpsOf f₁ f'
+  let f₂ := restrictF f₁j f'
+  BrConst.checkFunc f₁ f₁j && checkTunnelH f₁j f₂ &&
+    foldPhisWithDom structs globals T₂ (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f'
 
 /-! ## CAE-claims arm (`BranchPruneZ`) -/
 
@@ -381,6 +408,30 @@ def checkWitnessR (structs : List (String × List Ty)) (globals : List HGlobal) 
 def checkWitnessZ (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc)
     (L : List (Nat × Operand)) (RI RW RZ : Hint) : Bool :=
   tailOk structs globals (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.of f
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      let tys := f.tyMap
+      hintOkWithM (Cae.zextStepM tys) ⟨Cae.zextStep tys, fun _ => []⟩ f S.dom.reach preds RI &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          hintOkWithM (Cae.wzStepM tys) ⟨Cae.wzStep tys, wentry⟩ f S.dom.reach preds RZ &&
+            wfZFast f f.blockMap S.defs S.dom tys f.defMap RI RW RZ L
+
+/-- Witness-passing `checkWitnessR` reusing a supplied dominator tree `T₂` for `tailOkWithDom`. -/
+def checkWitnessRWithTailDom (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T₂ : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (R RW : Hint) : Bool :=
+  tailOkWithDom structs globals T₂ (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.of f
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      hintOkWithM stepFactsM .int f S.dom.reach preds R &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          wfRFast f.blockMap f.defMap R RW L
+
+/-- Witness-passing `checkWitnessZ` reusing a supplied dominator tree `T₂` for `tailOkWithDom`. -/
+def checkWitnessZWithTailDom (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T₂ : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (RI RW RZ : Hint) : Bool :=
+  tailOkWithDom structs globals T₂ (ImmFold.mapFuncM L f) f' &&
     let S := DomScope.of f
     hPreWith S.skel S.dom &&
       let preds := predMap f

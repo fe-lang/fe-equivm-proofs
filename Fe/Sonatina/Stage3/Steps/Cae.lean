@@ -2,6 +2,7 @@ import Fe.Sonatina.Cfg.AddArith
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Stage3.Steps.CaeZext
 import Fe.Sonatina.Stage3.Steps.KbAlias
+import Fe.Sonatina.Stage3.Steps.MapFuncPre
 
 /-!
 # The checker of `checked_arith_elim` (`s4/passes`, DESIGN-DATA §3)
@@ -795,26 +796,35 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     FuncSimV c I f' f := by
   unfold checkWitness at h
   simp only [ImmFold.mapFuncM_eq, DomScope.of, DomScope.ofWithDom, Bool.and_eq_true] at h
-  obtain ⟨⟨hadd, htw⟩, ⟨hP₁, hA⟩, hP₂, ⟨⟨hokR, hokW⟩, hokZ⟩, hfl⟩ := h
+  obtain ⟨⟨hadd, htw⟩, ⟨hP₁, hA⟩, ⟨⟨hokR, hokW⟩, hokZ⟩, hfl⟩ := h
   have hdom₂ : (mapFunc vals mid).dom = Steps.domTree mid.skel := ImmFold.dom_mapFunc vals mid
-  have hdom₃ : (mapFunc flags (mapFunc vals mid)).dom = Steps.domTree mid.skel :=
-    (ImmFold.dom_mapFunc flags _).trans hdom₂
-  rw [AdceH.checkFuncWithDom_eq hdom₃.symm] at hA
-  rw [← hdom₂] at hP₂ hokR hokW hokZ hfl
-  have hP₂' : hPre (mapFunc vals mid) = true := hP₂
+  rw [← hdom₂] at hokR hokW hokZ hfl
   have htw' : ∀ v t, vals.lookup v = some t → TwinAt mid v t := by
     split at htw
     · rename_i hemp
       have hnil : vals = [] := List.isEmpty_iff.mp hemp
       intro v t hl; rw [hnil] at hl; cases hl
     · exact twinsBM_sound hP₁ htw
+  have hP₂' : hPre (mapFunc vals mid) = true := by
+    show hPreWith (mapFunc vals mid).skel (mapFunc vals mid).dom = true
+    rw [hdom₂]
+    refine MapFuncPre.hPreWith_mapFunc_sameBlock hP₁ fun v o hlk => ?_
+    obtain ⟨b, k, blk, s, s', v', τ', p, hb, hs, ⟨ty, o', τ, hsd⟩, -, hs', hsd', -, rfl⟩ := htw' v o hlk
+    exact ⟨b, k, MapFuncPre.defsOf_find?_stmt_of_hPreW hP₁ hb hs (by simp [hsd]),
+      MapFuncPre.defsOf_find?_stmt_of_hPreW hP₁ hb hs' (by simp [hsd'])⟩
+  have hfl_sound := flagsBM_sound hP₂' (flagsBM_of_flagsFast hP₂' hfl)
+  have hCovFlags : AliasGen.CoveredW (mapFunc vals mid) (mapFunc vals mid).dom flags := by
+    intro v x hlk
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, h0⟩ := hfl_sound v (.var x) hlk
+    cases h0
+  have hP₃' := MapFuncPre.hPreWith_mapFunc hP₂' hCovFlags
   have hsim : FuncSimV c I (mapFunc flags (mapFunc vals mid)) (mapFunc vals mid) :=
-    flagSim hP₂' (flagsBM_sound hP₂' (flagsBM_of_flagsFast hP₂' hfl))
+    flagSim hP₂' hfl_sound
       (hintOkT_of_hintOkWithM_hPre (zextStepM_sound (mapFunc vals mid).tyMap) hP₂' hokR)
       (hintOkT_of_hintOkWithM_hPre wstepM_sound hP₂' hokW)
       (hintOkT_of_hintOkWithM_hPre (wzStepM_sound (mapFunc vals mid).tyMap) hP₂' hokZ)
       c I hcf (zextT_sound hcf _)
-  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hA c I hc hg))
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncNoPre_sound hP₃' hA c I hc hg))
     (FuncSimV.trans hsim
       (FuncSimV.trans (twinSim hP₁ htw' c I)
         (FuncSim.ofEqSub (AddFresh.addFresh_sim

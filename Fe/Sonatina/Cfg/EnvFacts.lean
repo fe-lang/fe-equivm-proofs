@@ -14,11 +14,6 @@ namespace Fe.Sonatina.Cfg
 
 open Ethereum Fe Fe.EVM Fe.Sonatina
 
-/-- Each variable of the function is declared once. -/
-def DeclsNodup (f : H.HFunc) : Prop := ((declsOf f).map (·.1)).Nodup
-
-instance (f : H.HFunc) : Decidable (DeclsNodup f) := inferInstanceAs (Decidable (List.Nodup _))
-
 /-- Every variable the function declares that the environment binds holds a value of its declared type. -/
 def EnvFits (structs : List (String × List Ty)) (f : H.HFunc) (env : H.HEnv) : Prop :=
   ∀ x ty v, (x, ty) ∈ declsOf f → env[x]? = some v → v.fitsIn structs ty = true

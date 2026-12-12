@@ -460,6 +460,35 @@ theorem checkWitnessZ_sound {structs : List (String × List Ty)} {globals : List
       (hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokW)
       (hintOkT_of_hintOkWithM_hPre (Cae.wzStepM_sound f.tyMap) hP' hokZ) c I hcf)
 
+/-- Soundness of `checkWitnessRWithTailDom`. -/
+theorem checkWitnessRWithTailDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T₂ : Steps.DomTree} {f f' : HFunc} {L : List (Nat × Operand)} {R RW : Hint}
+    (h : checkWitnessRWithTailDom structs globals T₂ f f' L R RW = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessRWithTailDom at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.of, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨hokR, hokW⟩, hwf⟩ := h
+  have hP' : hPre f = true := hP
+  exact FuncSimV.trans (FuncSim.ofEqSub (tailWithDom_sound ht c I hc hg))
+    (rangeSim hP' (wfR_of_wfRFast hP' hwf)
+      (hintOkT_of_hintOkWithM_hPre stepFactsM_sound hP' hokR)
+      (hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokW) c I hcf)
+
+/-- Soundness of `checkWitnessZWithTailDom`. -/
+theorem checkWitnessZWithTailDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T₂ : Steps.DomTree} {f f' : HFunc} {L : List (Nat × Operand)} {RI RW RZ : Hint}
+    (h : checkWitnessZWithTailDom structs globals T₂ f f' L RI RW RZ = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessZWithTailDom at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.of, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨⟨hokI, hokW⟩, hokZ⟩, hwf⟩ := h
+  have hP' : hPre f = true := hP
+  exact FuncSimV.trans (FuncSim.ofEqSub (tailWithDom_sound ht c I hc hg))
+    (zSim hP' (wfZ_of_wfZFast hP' hwf)
+      (hintOkT_of_hintOkWithM_hPre (Cae.zextStepM_sound f.tyMap) hP' hokI)
+      (hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokW)
+      (hintOkT_of_hintOkWithM_hPre (Cae.wzStepM_sound f.tyMap) hP' hokZ) c I hcf)
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is the pair `checkFuncR` accepts.  `recs` has the

@@ -116,7 +116,7 @@ def hopsAB (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
       let pm := AliasGen.phiMap f
       let LM := Steps.NatMap.ofList L
       L.all (fun p => AliasGen.atEnterBM bm pm Sc.defs Sc.dom LM p.1 p.2) &&
-        AdceH.checkFuncWithDom S.module.structs S.module.globals Sc.dom (ImmFold.mapFuncM L f) f₂ && hPreWith Sc.skel Sc.dom
+        AdceH.checkFuncNoPre S.module.structs S.module.globals (ImmFold.mapFuncM L f) f₂ && hPreWith Sc.skel Sc.dom
 
 /-- Same as `hopsAB`, reusing already-computed `f₁ = aliased L f` to avoid mapping `f` twice. -/
 def hopsABWith (S : HSection) (f f₁ f₂ : HFunc) (L : List (Nat × Operand)) : Bool :=
@@ -129,7 +129,7 @@ def hopsABWith (S : HSection) (f f₁ f₂ : HFunc) (L : List (Nat × Operand)) 
       let pm := AliasGen.phiMap f
       let LM := Steps.NatMap.ofList L
       L.all (fun p => AliasGen.atEnterBM bm pm Sc.defs Sc.dom LM p.1 p.2) &&
-        AdceH.checkFuncWithDom S.module.structs S.module.globals Sc.dom f₁ f₂ && hPreWith Sc.skel Sc.dom
+        AdceH.checkFuncNoPre S.module.structs S.module.globals f₁ f₂ && hPreWith Sc.skel Sc.dom
 
 theorem hopsABWith_eq (S : HSection) (f f₂ : HFunc) (L : List (Nat × Operand)) :
     hopsABWith S f (aliased L f) f₂ L = hopsAB S f f₂ L := by
@@ -173,7 +173,7 @@ def hopsABWithDom (S : HSection) (T : Steps.DomTree) (f f₂ : HFunc) (L : List 
       let pm := AliasGen.phiMap f
       let LM := Steps.NatMap.ofList L
       L.all (fun p => AliasGen.atEnterBM bm pm defs T LM p.1 p.2) &&
-        AdceH.checkFuncWithDom S.module.structs S.module.globals T (ImmFold.mapFuncM L f) f₂ && hPreWith sk T
+        AdceH.checkFuncNoPre S.module.structs S.module.globals (ImmFold.mapFuncM L f) f₂ && hPreWith sk T
 
 /-- Witness-passing `CleanupX` check with a precomputed dominator tree `T` for `f`. -/
 def checkWitnessWithDom (structs : List (String × List Ty)) (globals : List HGlobal)

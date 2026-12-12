@@ -300,6 +300,18 @@ def intCls (f : HFunc) : Nat → Bool :=
   let C : Nat → Bool := fun x => (M.find? x).isSome
   if StoFwd.intOk C f then C else fun _ => false
 
+/-- The blocks of `f` in reverse postorder from the entry (`Steps.postAux`, as `Steps.domTree` walks them), then the blocks it does not
+    reach: a reachable statement comes after the definitions of the values it reads. -/
+def orderOf (f : HFunc) : List HBlock :=
+  match f.blocks.head? with
+  | none => []
+  | some e =>
+    let n := f.blocks.length
+    let rpo := Steps.postAux (Steps.succMapOnce f.skel) (4 * n * (n + 1) + 4) [(e.id, false)] .empty []
+    let B := Steps.NatMap.ofListBy (·.id) f.blocks
+    let R := natSet rpo
+    rpo.filterMap B.find? ++ f.blocks.filter fun b => !inSet R b.id
+
 /-- `g` without the statements that define a value of `ks`. -/
 def dropDefs (g : HFunc) (ks : List Nat) : HFunc :=
   { g with blocks := g.blocks.map fun b => { b with body := b.body.filter fun s => !(s.dsts.any fun d => ks.contains d.1) } }
@@ -417,6 +429,6 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal)
       okW &&
         let g := ImmFold.mapFuncM L f₁
         let fa := dropLost g f₂
-        AdceH.checkFuncWithDom structs globals Sc.dom g fa && GepFold.checkFunc structs fa f₂
+        AdceH.checkFuncNoPre structs globals g fa && GepFold.checkFunc structs fa f₂
 
 end Fe.Sonatina.Stage3.Place.SccpAlias

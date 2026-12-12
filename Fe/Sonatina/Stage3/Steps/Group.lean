@@ -1023,22 +1023,56 @@ private theorem pureCfgCleanup_sound {h : H.Object} {c : Step} (hc : pureCfgClea
     simp [cleanupAs, SubCheck.orElse, heq]
   · cases hp
 
+private theorem pureGepFold_implies {kind : String} {h : H.Object} {s : Sub}
+    (hc : (pureGepFold kind).check h s = true) : (sccpFoldAs kind).check h s = true := by
+  simp only [pureGepFold, pureStepsAfter_eq, purePerFunction_eq, List.all_eq_true] at hc
+  simp only [sccpFoldAs, SubCheck.orElse, gepFoldAs, SubCheck.ofUpdate, List.all_eq_true, Bool.or_eq_true]
+  exact fun p hp => .inl (hc p hp)
+
 private theorem pureSccp_sound {h : H.Object} {c : Step} (hc : pureSccp h c = true) :
     sccpPass.check h c = true := by
   refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
-  simp only [List.find?_cons, List.find?_nil, pureAdce, pureCleanup, PureSub.ofUpdate] at hp
+  simp only [List.find?_cons, List.find?_nil, pureAdce, pureCleanup, pureGepFold, pureBranchPrune,
+    PureSub.ofUpdate] at hp
   split at hp
   · next heq =>
     cases hp
     refine ⟨adceAs "adce", ?_, fun _ _ h' => h'⟩
     simp [adceAs, SubCheck.ofUpdate, heq]
-  · next hne =>
+  · next hne1 =>
     split at hp
     · next heq =>
       cases hp
       refine ⟨cleanupAs "cfg_cleanup", ?_, fun _ _ h' => pureCleanup_implies_cleanupAs h'⟩
-      simp [adceAs, cleanupAs, SubCheck.ofUpdate, SubCheck.orElse, hne, heq]
-    · cases hp
+      simp [adceAs, cleanupAs, SubCheck.ofUpdate, SubCheck.orElse, hne1, heq]
+    · next hne2 =>
+      split at hp
+      · next heq =>
+        cases hp
+        refine ⟨sccpFoldAs "sccp_fold", ?_, fun _ _ h' => pureGepFold_implies h'⟩
+        simp [adceAs, cleanupAs, sccpFoldAs, SubCheck.ofUpdate, SubCheck.orElse, hne1, hne2, heq]
+      · next hne3 =>
+        split at hp
+        · next heq =>
+          cases hp
+          refine ⟨branchPruneAs "sccp_prune", ?_, fun h' u hu => ?_⟩
+          · simp [adceAs, cleanupAs, sccpFoldAs, branchPruneAs, SubCheck.ofUpdate, SubCheck.orElse, hne1, hne2, hne3, heq]
+          · simp only [PureSub.ofUpdate, purePairUpdate, purePairSec, BranchPrune.checkUpdate,
+              BranchPrune.secCheckUpdate, branchPruneAs, SubCheck.ofUpdate, Bool.and_eq_true, List.all_eq_true] at hu ⊢
+            refine ⟨fun f hf => ?_, fun f hf => ?_⟩
+            · have hf' := hu.1 f hf
+              cases hq : h'.init.module.func? f.name with
+              | none => simp [hq] at hf'
+              | some f' =>
+                simp only [hq, Bool.or_eq_true] at hf' ⊢
+                exact hf'.imp id BranchPrune.checkFunc_of_checkFuncPure
+            · have hf' := hu.2 f hf
+              cases hq : h'.runtime.module.func? f.name with
+              | none => simp [hq] at hf'
+              | some f' =>
+                simp only [hq, Bool.or_eq_true] at hf' ⊢
+                exact hf'.imp id BranchPrune.checkFunc_of_checkFuncPure
+        · cases hp
 
 private theorem pureSigOptPass_sound (name : String) {h : H.Object} {c : Step}
     (hc : pureSigOptPass name h c = true) : (sigOptPass name).check h c = true := by
@@ -1066,7 +1100,7 @@ private theorem pureBrCanonPass_sound {h : H.Object} {c : Step} (hc : pureBrCano
     simp [brCanonAs, SubCheck.ofUpdate, heq]
   · cases hp
 
-private theorem pureAggregateCheckAt_sound : ∀ (i : Nat) (hi : i < aggregatePasses.length) (h : H.Object) (c : Step),
+theorem pureAggregateCheckAt_sound : ∀ (i : Nat) (hi : i < aggregatePasses.length) (h : H.Object) (c : Step),
     pureAggregateCheckAt i h c = true → (aggregatePasses[i]'hi).check h c = true := by
   intro i hi h c hc
   match i with
@@ -1091,6 +1125,16 @@ private theorem pureAggregateCheckAt_sound : ∀ (i : Nat) (hi : i < aggregatePa
       simp [SubCheck.orElse, heq]
     · cases hp
   | 3 => exact pureCfgCleanup_sound hc
+  | 4 | 16 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureScalarCanon, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨scalarAs "scalar_canonicalize", ?_, fun _ _ h' => h'⟩
+      simp [scalarAs, SubCheck.ofUpdate, heq]
+    · cases hp
+  | 5 | 17 => simp [pureAggregateCheckAt] at hc
   | 6 => exact pureSccp_sound hc
   | 7 => exact pureCfgCleanup_sound hc
   | 8 => exact pureSigOptPass_sound "uniform_const_arg" hc
@@ -1100,18 +1144,35 @@ private theorem pureAggregateCheckAt_sound : ∀ (i : Nat) (hi : i < aggregatePa
   | 12 => exact pureSigOptPass_sound "dead_arg_elim" hc
   | 13 => exact pureCfgCleanup_sound hc
   | 14 => exact pureBrCanonPass_sound hc
+  | 15 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureLoadStore, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨loadStoreAs "load_store", ?_, fun _ _ h' => h'⟩
+      simp [loadStoreAs, SubCheck.ofUpdateIf, heq]
+    · cases hp
   | 18 => exact pureSccp_sound hc
   | 19 => exact pureBrCanonPass_sound hc
   | 20 => exact pureCfgCleanup_sound hc
-  | 4 | 5 | 15 | 16 | 17 => simp [pureAggregateCheckAt] at hc
   | n + 21 => simp [aggregatePasses] at hi
 
-private theorem pureRawCheckAt_sound : ∀ (i : Nat) (hi : i < rawPasses.length) (h : H.Object) (c : Step),
+theorem pureRawCheckAt_sound : ∀ (i : Nat) (hi : i < rawPasses.length) (h : H.Object) (c : Step),
     pureRawCheckAt i h c = true → (rawPasses[i]'hi).check h c = true := by
   intro i hi h c hc
   match i with
   | 0 => exact pureCfgCleanup_sound hc
   | 1 => exact pureBrCanonPass_sound hc
+  | 2 | 13 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureScalarCanon, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨scalarAs "scalar_canonicalize", ?_, fun _ _ h' => h'⟩
+      simp [scalarAs, SubCheck.ofUpdate, heq]
+    · cases hp
   | 4 =>
     refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
     simp only [List.find?_cons, List.find?_nil, pureCleanup] at hp
@@ -1126,6 +1187,15 @@ private theorem pureRawCheckAt_sound : ∀ (i : Nat) (hi : i < rawPasses.length)
     · cases hp
   | 5 => exact pureCfgCleanup_sound hc
   | 6 => exact pureBrCanonPass_sound hc
+  | 7 | 14 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureLoadStore, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨loadStoreAs "load_store", ?_, fun _ _ h' => h'⟩
+      simp [loadStoreAs, SubCheck.ofUpdateIf, heq]
+    · cases hp
   | 11 => exact pureSccp_sound hc
   | 15 => exact pureSccp_sound hc
   | 16 => exact pureBrCanonPass_sound hc
@@ -1155,7 +1225,7 @@ private theorem pureRawCheckAt_sound : ∀ (i : Nat) (hi : i < rawPasses.length)
       refine ⟨adceAs "load_store", ?_, fun _ _ h' => h'⟩
       simp [adceAs, SubCheck.ofUpdate, heq]
     · cases hp
-  | 2 | 3 | 7 | 8 | 9 | 10 | 12 | 13 | 14 | 19 => simp [pureRawCheckAt] at hc
+  | 3 | 8 | 9 | 10 | 12 | 19 => simp [pureRawCheckAt] at hc
   | n + 22 => simp [rawPasses] at hi
 
 private theorem pureConstrefCheckAt_sound : ∀ (i : Nat) (hi : i < constrefPasses.length) (h : H.Object) (c : Step),

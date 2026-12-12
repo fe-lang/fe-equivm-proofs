@@ -1,8 +1,15 @@
 import Fe.Sonatina.Stage3.Steps.AdceNormCheck
 import Fe.Sonatina.Stage3.Steps.AggAliasCheck
+import Fe.Sonatina.Stage3.Steps.BranchPruneCheck
+import Fe.Sonatina.Stage3.Steps.BranchPruneRangeCheck
 import Fe.Sonatina.Stage3.Steps.BrCanonCheck
+import Fe.Sonatina.Stage3.Steps.KbAliasCheck
+import Fe.Sonatina.Stage3.Steps.LoadStoreCheck
 import Fe.Sonatina.Stage3.Steps.MergeCheck
 import Fe.Sonatina.Stage3.Steps.PipeData
+import Fe.Sonatina.Stage3.Steps.RangeRecord
+import Fe.Sonatina.Stage3.Steps.ScalarCanonCheck
+import Fe.Sonatina.Stage3.Steps.SccpAliasCheck
 import Fe.Sonatina.Stage3.Steps.SigOpt
 import Fe.Sonatina.Stage3.Steps.TrivPhiCheck
 
@@ -34,6 +41,15 @@ def nonActiveEmpty (active : List Nat) (cs : List Step) : Bool :=
 /-- Check a list of pass indices using a per-index checker `chk`. -/
 def checkIndices (chk : Nat → H.Object → Step → Bool) (idxs : List Nat) (cs : List Step) (h : H.Object) : Bool :=
   idxs.all fun i => chk i (stepBefore cs i h) (stepAt cs i)
+
+/-- Combine a single pure pass-index check with the remaining pure pass-index checks. -/
+theorem checkIndices_cons {chk : Nat → H.Object → Step → Bool} {i : Nat} {rest : List Nat}
+    {cs : List Step} {h : H.Object}
+    (h1 : checkIndices chk [i] cs h = true)
+    (h2 : checkIndices chk rest cs h = true) :
+    checkIndices chk (i :: rest) cs h = true := by
+  simp only [checkIndices, List.all_cons, List.all_nil, Bool.and_true] at h1 h2 ⊢
+  exact Bool.and_eq_true_iff.mpr ⟨h1, h2⟩
 
 /-- Lightweight executable sub-step checker (no soundness proof field). -/
 structure PureSub where
@@ -119,13 +135,29 @@ def pureCleanup (kind : String) : PureSub where
     Merge.checkUpdate p.2 p.1.changed.init p.1.changed.runtime ||
       TrivPhi.checkUpdate p.2 p.1.changed.init p.1.changed.runtime
 
+/-- Pure `ScalarCanon` sub-step checker. -/
+def pureScalarCanon (kind : String) : PureSub := .ofUpdate kind ScalarCanon.checkUpdate
+
+/-- Pure `LoadStore` sub-step checker. -/
+def pureLoadStore (kind : String) : PureSub := .ofUpdate kind (purePairUpdate LoadStore.checkFunc)
+
+/-- Pure `BranchPrune` sub-step checker (pure mirror of `BranchPrune.checkFunc`). -/
+def pureBranchPrune (kind : String) : PureSub := .ofUpdate kind (purePairUpdate BranchPrune.checkFuncPure)
+
+/-- Pure `GepFold` sub-step checker evaluated per function (matching the first arm of `sccpFoldAs`). -/
+def pureGepFold (kind : String) : PureSub where
+  kind := kind
+  check h s := (pureStepsAfter (purePerFunction s) h).2.all fun p =>
+    purePairUpdate (fun structs _ => GepFold.checkFunc structs) p.2 p.1.changed.init p.1.changed.runtime
+
 /-- Pure checker for `branch_canonicalize`. -/
 def pureBrCanonPass (h : H.Object) (c : Step) : Bool :=
   pureSubsCheck [pureBrCanon "branch_canonicalize"] false h c
 
 /-- Pure subset of `sccpPass`: handles `adce` and `cfg_cleanup` (`Merge`). -/
+-- Also covers `sccp_fold` (`GepFold`) and `sccp_prune` (`BranchPrune.checkFuncPure`).
 def pureSccp (h : H.Object) (c : Step) : Bool :=
-  pureSubsCheck [pureAdce "adce", pureCleanup "cfg_cleanup"] false h c
+  pureSubsCheck [pureAdce "adce", pureCleanup "cfg_cleanup", pureGepFold "sccp_fold", pureBranchPrune "sccp_prune"] false h c
 
 /-- Pure subset of `cfgCleanupPass`: handles `Merge`. -/
 def pureCfgCleanup (h : H.Object) (c : Step) : Bool :=
@@ -145,6 +177,7 @@ def pureAggregateCheckAt : Nat → H.Object → Step → Bool
   | 1 => pureSubsCheck [pureAggAlias "aggregate_combine"] false
   | 2 => pureSubsCheck [.orElse "aggregate_scalarize" (pureAggAlias "aggregate_scalarize") (pureAdce "aggregate_scalarize")] false
   | 3 => pureCfgCleanup
+  | 4 => pureSubsCheck [pureScalarCanon "scalar_canonicalize"] false
   | 6 => pureSccp
   | 7 => pureCfgCleanup
   | 8 => pureSigOptPass "uniform_const_arg"
@@ -154,6 +187,8 @@ def pureAggregateCheckAt : Nat → H.Object → Step → Bool
   | 12 => pureSigOptPass "dead_arg_elim"
   | 13 => pureCfgCleanup
   | 14 => pureBrCanonPass
+  | 15 => pureSubsCheck [pureLoadStore "load_store"] false
+  | 16 => pureSubsCheck [pureScalarCanon "scalar_canonicalize"] false
   | 18 => pureSccp
   | 19 => pureBrCanonPass
   | 20 => pureCfgCleanup
@@ -163,10 +198,14 @@ def pureAggregateCheckAt : Nat → H.Object → Step → Bool
 def pureRawCheckAt : Nat → H.Object → Step → Bool
   | 0 => pureCfgCleanup
   | 1 => pureBrCanonPass
+  | 2 => pureSubsCheck [pureScalarCanon "scalar_canonicalize"] false
   | 4 => pureSubsCheck [pureCleanup "cfg_cleanup"] false
   | 5 => pureCfgCleanup
   | 6 => pureBrCanonPass
+  | 7 => pureSubsCheck [pureLoadStore "load_store"] false
   | 11 => pureSccp
+  | 13 => pureSubsCheck [pureScalarCanon "scalar_canonicalize"] false
+  | 14 => pureSubsCheck [pureLoadStore "load_store"] false
   | 15 => pureSccp
   | 16 => pureBrCanonPass
   | 17 => pureCfgCleanup

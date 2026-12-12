@@ -306,18 +306,6 @@ end rule
 
 /-! ## The aliases of a pair -/
 
-/-- The blocks of `f` in reverse postorder from the entry (`Steps.postAux`, as `Steps.domTree` walks them), then the blocks it does not
-    reach: a reachable statement comes after the definitions of the values it reads. -/
-def orderOf (f : HFunc) : List HBlock :=
-  match f.blocks.head? with
-  | none => []
-  | some e =>
-    let n := f.blocks.length
-    let rpo := Steps.postAux (Steps.succMapOnce f.skel) (4 * n * (n + 1) + 4) [(e.id, false)] .empty []
-    let B := Steps.NatMap.ofListBy (·.id) f.blocks
-    let R := natSet rpo
-    rpo.filterMap B.find? ++ f.blocks.filter fun b => !inSet R b.id
-
 /-- The alias the statement `s` of one result gives by the first rule that applies: a fold, an identity, `trunc (zext y)`,
     `trunc (sext y)`, `not` of an immediate, a mask over a known width, an identity at 256 bits of a variable of the class `C`. -/
 def ruleOf (tys : Nat → Option Ty) (zdefs sdefs : Nat → Option (Nat × Nat)) (C : Nat → Bool) (L : List (Nat × Operand))
@@ -1240,21 +1228,21 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     have hPf₁ : hPre (SccpLoad.rewriteLoads c.structs c.globals f f₂) = true := by
       simpa [DomScope.hPreWith_of] using hP₁
     have hwf := hWf_of (SccpLoad.rewriteLoads c.structs c.globals f f₂) hPf₁ hW
-    rw [DomScope.dom_of, AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
+    have hP' := MapFuncPre.hPreWith_mapFunc hPf₁ (hwf.locatedMix.covered hPf₁)
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
       (GepFold.checkFunc_sound hG c I rfl)
       (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-        (AdceH.checkFunc_sound hA c I rfl rfl)
+        (AdceH.checkFuncNoPre_sound hP' hA c I rfl rfl)
         (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
           (foldSimX hPf₁ hwf I) (SccpLoad.loadSim hPf f₂ c I)))
   · have hclf : SccpLoad.hasConstLoad f = false := Bool.eq_false_iff.mpr hcl
     simp only [hclf, Bool.false_eq_true, ↓reduceIte] at hW hA hG
     have hwf := hWf_of f hPf hW
-    rw [DomScope.dom_of, AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
+    have hP' := MapFuncPre.hPreWith_mapFunc hPf (hwf.locatedMix.covered hPf)
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
       (GepFold.checkFunc_sound hG c I rfl)
       (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-        (AdceH.checkFunc_sound hA c I rfl rfl)
+        (AdceH.checkFuncNoPre_sound hP' hA c I rfl rfl)
         (foldSimX hPf hwf I))
 
 /-- The check of a pair: the static loads made `bitcast`s of their immediates (hop L), hop A, the dead statements removed, and the
@@ -1300,7 +1288,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
         (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
           (foldSimX hPf₁ hwf I) (SccpLoad.loadSim hPf f₂ c I)))
   · have hclf : SccpLoad.hasConstLoad f = false := Bool.eq_false_iff.mpr hcl
-    simp only [hclf, Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.true_or] at hw hA hG
+    simp only [hclf, Bool.false_eq_true, ↓reduceIte] at hw hA hG
     have hwf : WfAX f _ := wfAX_of_wfAXBM hPf hw
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
       (GepFold.checkFunc_sound hG c I rfl)

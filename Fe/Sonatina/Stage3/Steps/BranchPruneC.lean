@@ -1,6 +1,7 @@
 import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Stage3.Steps.BranchPruneRangeCheck
+import Fe.Sonatina.Stage3.Steps.MapFuncPre
 import Fe.Sonatina.Cfg.AdceHSim
 import Fe.Sonatina.Cfg.Compose
 
@@ -118,11 +119,97 @@ theorem atEntry_of_BM {f : HFunc} (hP : hPre f = true) {v : Nat} {o : Operand}
 theorem roundSim {structs : List (String × List Ty)} {globals : List HGlobal} {f : HFunc} {L : List (Nat × Operand)}
     (h : roundB structs globals f L = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
     (hg : c.globals = globals) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (nextOf f L) f := by
-  simp only [roundB, DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [roundB, DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, ImmFold.mapFuncM_eq,
+    Bool.and_eq_true, List.all_eq_true] at h
   obtain ⟨⟨hP, hL⟩, hA⟩ := h
-  refine FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
-    (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFunc_sound hA c I hc hg) (entrySim hP (fun v o hl => ?_) c I)
-  exact atEntry_of_BM hP (hL (v, o) (Steps.mem_of_lookup hl))
+  have hE : ∀ v o, L.lookup v = some o → ∃ ba, AtEntry f ba v o :=
+    fun v o hl => atEntry_of_BM hP (hL (v, o) (Steps.mem_of_lookup hl))
+  have hP' := MapFuncPre.hPreWith_mapFunc hP (AliasGen.LocatedMixW.covered hP fun v o hl =>
+    .inr ((hE v o hl).imp fun _ ha => ha.enter))
+  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
+    (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFuncNoPre_sound hP' hA c I hc hg) (entrySim hP hE c I)
+
+private theorem find?_block_of_mem_nodup :
+    ∀ {bs : List HBlock}, (bs.map (·.id)).Nodup → ∀ {blk : HBlock},
+      blk ∈ bs → bs.find? (·.id == blk.id) = some blk
+  | [], _, _, h => absurd h List.not_mem_nil
+  | b :: bs, hids, blk, hb => by
+    obtain ⟨hnb, hnd'⟩ := List.nodup_cons.mp hids
+    simp only [List.find?_cons]
+    rcases List.mem_cons.mp hb with rfl | hrest
+    · simp
+    · have hne : b.id ≠ blk.id := fun h => hnb (List.mem_map.mpr ⟨blk, hrest, h.symm⟩)
+      simp [beq_false_of_ne hne]
+      exact find?_block_of_mem_nodup hnd' hrest
+
+private theorem atEnterW_of_atEntryBM {f : HFunc} {T : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel T = true) {v : Nat} {o : Operand}
+    (h : atEntryBM f.blockMap (phiMap f) (Steps.defsOf f.skel) T v o = true) :
+    ∃ ba, AliasGen.AtEnterW f T L ba v o := by
+  unfold atEntryBM at h
+  cases hpm : (phiMap f).find? v with
+  | none => simp [hpm] at h
+  | some p =>
+    obtain ⟨b, φ⟩ := p
+    simp only [hpm, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hdst, hinc⟩, hop⟩ := h
+    obtain ⟨hbm, hφ, _⟩ := phiMap_mem hpm
+    have hids_sk : (f.skel.blocks.map (·.id)).Nodup := DefinedH.hPreWith_ids hP
+    have hids : (f.blocks.map (·.id)).Nodup := by
+      simpa [HFunc.skel, List.map_map, Function.comp_def] using hids_sk
+    refine ⟨b.id, b, φ, find?_block_of_mem_nodup hids hbm, hφ, hdst, fun x hx => ?_, fun q hq ⟨pblk, hpb, hsucc⟩ t ht => ?_⟩
+    · subst hx
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hop
+      exact Steps.useOk_sound hids_sk hop.2
+    · have hq' := List.all_eq_true.mp hinc q hq
+      have hbmq : f.blockMap.find? q.2 = some pblk := (HFunc.blockMap_find? f q.2).trans hpb
+      have hsc : pblk.term.succs.contains b.id = true := List.contains_iff_mem.mpr hsucc
+      simp only [hbmq, hsc, Bool.not_true, Bool.false_or, beq_iff_eq] at hq'
+      have hto : t = o := by
+        cases ho : o with
+        | imm _ _ =>
+          rw [ho] at ht
+          rcases ht with ⟨_, _, heq, _⟩ | ⟨_, hEq⟩
+          · cases heq
+          · exact hEq
+        | var x =>
+          rw [ho] at ht hop
+          simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hop
+          rcases ht with ⟨φ', hφ', hdst', _⟩ | ⟨_, hEq⟩
+          · cases hdst'; exact absurd rfl (hop.1 φ' hφ')
+          · exact hEq
+      exact Or.inl (hq'.trans hto.symm)
+
+/-- Soundness of `roundBWithDom` for any supplied validated dominator tree `T`. -/
+theorem roundSimWithDom {structs : List (String × List Ty)} {globals : List HGlobal} {T : Steps.DomTree}
+    {f : HFunc} {L : List (Nat × Operand)}
+    (h : roundBWithDom structs globals T f L = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs)
+    (hg : c.globals = globals) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (nextOf f L) f := by
+  simp only [roundBWithDom, ImmFold.mapFuncM_eq, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨hP, hL⟩, hA⟩ := h
+  have hE : ∀ v o, L.lookup v = some o → ∃ ba, AliasGen.AtEnterW f T L ba v o :=
+    fun v o hl => atEnterW_of_atEntryBM hP (hL (v, o) (Steps.mem_of_lookup hl))
+  have hP' := MapFuncPre.hPreWith_mapFunc hP (AliasGen.LocatedMixW.covered hP fun v o hl => .inr (hE v o hl))
+  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
+    (E₃ := Rel.subEnv (HLang c I)) (AdceH.checkFuncNoPre_sound hP' hA c I hc hg) (AliasGen.enterSimW hP hE)
+
+/-- Soundness of `foldPhisWithDom` for any supplied validated dominator tree `T`. -/
+theorem foldPhisWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal} {T : Steps.DomTree}
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    ∀ (n : Nat) {f f' : HFunc}, foldPhisWithDom structs globals T n f f' = true →
+      FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f
+  | 0, f, f', h => by
+    have := of_decide_eq_true h
+    subst this
+    exact FuncSim.refl (fundH c I) _
+  | n + 1, f, f', h => by
+    simp only [foldPhisWithDom, Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with h | ⟨⟨-, hr⟩, hn⟩
+    · have := of_decide_eq_true h
+      subst this
+      exact FuncSim.refl (fundH c I) _
+    · exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I))
+        (E₃ := Rel.subEnv (HLang c I)) (foldPhisWithDom_sound c I hc hg n hn) (roundSimWithDom hr c I hc hg)
 
 theorem foldPhis_sound {structs : List (String × List Ty)} {globals : List HGlobal} (c : H.Ctx) (I : ExecutionEnv)
     (hc : c.structs = structs) (hg : c.globals = globals) :

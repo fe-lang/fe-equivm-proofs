@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Steps.AggAliasCheck
 import Fe.Sonatina.Cfg.Compose
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Stage3.Steps.DefFacts
+import Fe.Sonatina.Stage3.Steps.MapFuncPre
 
 /-!
 # The fields `aggregate_combine` reads off an `agg.make` (`s3/aggcomb`)
@@ -371,9 +372,9 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   · exact AdceH.checkFunc_sound h c I hc hg
   · simp only [DomScope.of, ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
     obtain ⟨⟨hP, hW⟩, hA⟩ := h
-    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
-    exact FuncSim.trans_eqWith (AdceH.checkFunc_sound hA c I hc hg)
-      (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
+    have hwf := wf_of_aliasWf hP (aliasWfWith_sound hW)
+    have hP' := MapFuncPre.hPreWith_mapFunc hP (hwf.locatedDef.covered hP)
+    exact FuncSim.trans_eqWith (AdceH.checkFuncNoPre_sound hP' hA c I hc hg) (aliasSim hP hwf c I)
 
 /-- Witness-passing soundness for `AggAlias`: takes an explicit alias list `L` and separate
     `hPre`, `aliasWfWith`, and `AdceH` proofs, avoiding running untrusted `inferAux`/`makesOf`
@@ -400,8 +401,9 @@ theorem checkWitness_combined_sound {structs : List (String × List Ty)} {global
   · simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, ImmFold.mapFuncM_eq,
       Bool.and_eq_true] at h
     obtain ⟨⟨hP, hW⟩, hA⟩ := h
-    exact FuncSim.trans_eqWith (AdceH.checkFuncWithDom_sound hA c I hc hg)
-      (aliasSim hP (wf_of_aliasWf hP (aliasWfWith_sound hW)) c I)
+    have hwf := wf_of_aliasWf hP (aliasWfWith_sound hW)
+    have hP' := MapFuncPre.hPreWith_mapFunc hP (hwf.locatedDef.covered hP)
+    exact FuncSim.trans_eqWith (AdceH.checkFuncNoPre_sound hP' hA c I hc hg) (aliasSim hP hwf c I)
 
 /-! ## As a step -/
 

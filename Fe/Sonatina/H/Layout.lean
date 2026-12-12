@@ -771,4 +771,9 @@ open Fe.Sonatina Fe.Sonatina.H
 def declsOf (f : H.HFunc) : List (Nat × Ty) :=
   f.params ++ f.blocks.flatMap fun b => b.phis.map (fun φ => (φ.dst, φ.ty)) ++ b.body.flatMap (·.dsts)
 
+/-- Each variable of the function is declared once. -/
+def DeclsNodup (f : H.HFunc) : Prop := ((declsOf f).map (·.1)).Nodup
+
+instance (f : H.HFunc) : Decidable (DeclsNodup f) := inferInstanceAs (Decidable (List.Nodup _))
+
 end Fe.Sonatina.Cfg

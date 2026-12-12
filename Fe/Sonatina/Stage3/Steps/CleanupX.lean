@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.CleanupXCheck
 import Fe.Sonatina.Stage3.Steps.TrivPhi
 import Fe.Sonatina.Stage3.Steps.Merge
+import Fe.Sonatina.Stage3.Steps.MapFuncPre
 import Fe.Sonatina.Cfg.AdceNorm
 
 /-!
@@ -46,10 +47,13 @@ theorem hopsAB_sound {S : HSection} {f f₂ : HFunc} {L : List (Nat × Operand)}
     simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, ImmFold.mapFuncM_eq,
       Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨hL, hA⟩, hP⟩ := h
-    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
+    have hEnt : ∀ v o, (p :: L).lookup v = some o → ∃ ba, AliasGen.AtEnter f (p :: L) ba v o :=
+      fun v o hl => AliasGen.atEnter_of_BM hP (hL (v, o) (Steps.mem_of_lookup hl))
+    have hP' := MapFuncPre.hPreWith_mapFunc hP (AliasGen.LocatedMixW.covered hP fun v o hl =>
+      .inr (hEnt v o hl))
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
-      (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFunc_sound hA S.ctx I rfl rfl)
-      (AliasGen.enterSim hP fun v o hl => AliasGen.atEnter_of_BM hP (hL (v, o) (Steps.mem_of_lookup hl)))
+      (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFuncNoPre_sound hP' hA S.ctx I rfl rfl)
+      (AliasGen.enterSim hP hEnt)
 
 theorem collapse_sound {f₂ : HFunc} {c₃ : Option HFunc} (h : c₃.all (Collapse.checkFunc f₂) = true) (c : H.Ctx)
     (I : ExecutionEnv) : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (c₃.getD f₂) f₂ := by
@@ -110,9 +114,12 @@ theorem hopsABWithDom_sound {S : HSection} {T : Steps.DomTree} {f f₂ : HFunc} 
   | cons p L =>
     simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true, List.all_eq_true] at h
     obtain ⟨⟨hL, hA⟩, hP⟩ := h
+    have hEnt : ∀ v o, (p :: L).lookup v = some o → ∃ ba, AliasGen.AtEnterW f T (p :: L) ba v o :=
+      fun v o hl => AliasGen.atEnter_of_BMW hP (hL (v, o) (Steps.mem_of_lookup hl))
+    have hP' := MapFuncPre.hPreWith_mapFunc hP (AliasGen.LocatedMixW.covered hP fun v o hl => .inr (hEnt v o hl))
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
-      (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFuncWithDom_sound hA S.ctx I rfl rfl)
-      (AliasGen.enterSimW hP fun v o hl => AliasGen.atEnter_of_BMW hP (hL (v, o) (Steps.mem_of_lookup hl)))
+      (E₃ := Rel.subEnv (HLang S.ctx I)) (AdceH.checkFuncNoPre_sound hP' hA S.ctx I rfl rfl)
+      (AliasGen.enterSimW hP hEnt)
 
 /-- Soundness of `checkWitnessWithDom`. -/
 theorem checkWitnessWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}

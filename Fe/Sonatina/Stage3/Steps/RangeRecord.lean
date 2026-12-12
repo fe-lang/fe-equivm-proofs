@@ -1,5 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.OptFacts
-import Fe.Sonatina.Cfg.RangeHint
+import Fe.Sonatina.Cfg.RangeCheck
 
 /-!
 # The compiler's range claims as the seed of the range checker's (`s3/kb3`, `s3/prune`)
