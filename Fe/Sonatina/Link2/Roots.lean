@@ -193,6 +193,8 @@ structure RootsInv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Bod
       borrow reaches with no codec call and no lane copy. -/
   rootProvs : ∀ (k : Nat) (info : RootInfo) (bd : ProviderBinding), b.roots[k]? = some info →
     info.kind = .provider bd → bd.source = .rootProvider → ∃ ref, fr.roots[k]? = some (some ref) ∧ plainRef ref = true
+  /-- Every U parameter holding a root holds a 256-bit word below `2 ^ 256`. -/
+  paramsLt : ∀ k p ad, r.root k = some (.param p) → env[p]? = some (.int 256 ad) → ad < 2 ^ 256
 
 /-! ## The interface -/
 
@@ -217,7 +219,7 @@ theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r f
     RootsInv G s base P b r (fr.setVal v y) x env := by
   obtain ⟨hp, hs⟩ := h.roots_setVal (v := v) (y := y) hb
   refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
-    fun k info bd hi hk hsrc => ?_⟩
+    fun k info bd hi hk hsrc => ?_, h.paramsLt⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hp k info p hi hr ref hfr, hv⟩
   · obtain ⟨id, hfr, hrest⟩ := h.slots k hk
@@ -234,12 +236,13 @@ theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r f
 
 /-- `RootsInv` at the next statement. -/
 theorem RootsInv.succ (h : RootsInv G s base P b r fr x env) : RootsInv G s base P b r fr.succ x env :=
-  ⟨h.params, h.slots, h.distinct, h.rootProvs⟩
+  ⟨h.params, h.slots, h.distinct, h.rootProvs, h.paramsLt⟩
 
 /-- `RootsInv` reads only the U values `rootVars` names. -/
 theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ rootVars r x, env'[j]? = env[j]?) :
     RootsInv G s base P b r fr x env' := by
-  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, h.distinct, h.rootProvs⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, h.distinct, h.rootProvs,
+    fun k p ad hr he => h.paramsLt k p ad hr (by rwa [← hag p (param_mem_rootVars hr)])⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, by rw [hag p (param_mem_rootVars hr)]; exact hv⟩
   · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hk
@@ -253,7 +256,7 @@ theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ r
 /-- `RootsInv` in a larger ghost world and in cells that keep the old ones (after a call). -/
 theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G') (hk : CellsKeep s.cells.size s s') :
     RootsInv G' s' base P b r fr x env := by
-  refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct, h.rootProvs⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct, h.rootProvs, h.paramsLt⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, ValRel.mono hW hk _ hv⟩
   · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hsl
