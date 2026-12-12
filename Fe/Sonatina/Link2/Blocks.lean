@@ -483,29 +483,32 @@ def blockPhisOk (b : Body) (r : FnRec) (n : BlockId) (u : Nat) (blkN : Block) (b
     `d`, `preAbs r bt` is weaker than `bs.exit`, `t.args` matches `bt.blkN.params` in count and classes, and every U
     phi of `bt.bU` has an incoming operand for `bs.u` matching the edge's argument (`blockParam`) or source slot state
     (`slot`). -/
-def edgeOk (r : FnRec) (blks : List BlockSh) (bs : BlockSh) (t : Successor) (d : Nat) : Bool :=
+def edgeOkFrom (r : FnRec) (srcU : Nat) (srcExit : Abs) (blks : List BlockSh) (t : Successor) (d : Nat) : Bool :=
   match blks.find? (·.n == t.block) with
   | some bt =>
     bt.u == d &&
     bt.blkN.params.size == t.args.size &&
-    Abs.le r (preAbs r bt) bs.exit &&
+    Abs.le r (preAbs r bt) srcExit &&
     (bt.blkN.params.toList.zip t.args.toList).all (fun (v, arg) =>
       match bt.base.cls v with
-      | some c => bs.exit.cls arg.value == some c
+      | some c => srcExit.cls arg.value == some c
       | none => false) &&
     (bt.bU.phis.zipIdx).all (fun (phi, idx) =>
-      match phi.incoming.find? (·.2 == bs.u), r.phis.lookup (bt.u, idx) with
+      match phi.incoming.find? (·.2 == srcU), r.phis.lookup (bt.u, idx) with
       | some (oInc, _), some (.blockParam blk param) =>
         blk == bt.n &&
         match t.args[param]? with
         | some arg => valIs r arg.value (some oInc)
         | none => false
       | some (oInc, _), some (.slot root) =>
-        match bt.base.slots.slots.lookup root, bs.exit.slots.slots.lookup root with
+        match bt.base.slots.slots.lookup root, srcExit.slots.slots.lookup root with
         | some (_, c), some (oSrc, cSrc) => opEq oSrc oInc && decide (cSrc = c)
         | _, _ => false
       | _, _ => false)
   | none => false
+
+def edgeOk (r : FnRec) (blks : List BlockSh) (bs : BlockSh) (t : Successor) (d : Nat) : Bool :=
+  edgeOkFrom r bs.u bs.exit blks t d
 
 /-- The N condition `c` of a `branch`, in the state `a`: a `bool` (class `.word 1 _`), held as U's operand `o`. -/
 def condOk (r : FnRec) (a : Abs) (c : ValueId) (o : Fe.Sonatina.Operand) : Bool :=
@@ -604,21 +607,21 @@ def blkTermOk (P : Program) (U : HModule) (r : FnRec) (blks : List BlockSh) (bs 
 
 /-! ## Soundness -/
 
-theorem edgeOk_spec {r : FnRec} {blks : List BlockSh} {bs : BlockSh} {t : Successor} {d : Nat}
-    (h : edgeOk r blks bs t d = true) :
+theorem edgeOk_spec_from {r : FnRec} {srcU : Nat} {srcExit : Abs} {blks : List BlockSh}
+    {t : Successor} {d : Nat} (h : edgeOkFrom r srcU srcExit blks t d = true) :
     ∃ bt ∈ blks, bt.n = t.block ∧ bt.u = d ∧ bt.blkN.params.size = t.args.size ∧
-      Abs.le r (preAbs r bt) bs.exit = true ∧
+      Abs.le r (preAbs r bt) srcExit = true ∧
       (∀ v arg, (v, arg) ∈ bt.blkN.params.toList.zip t.args.toList →
-        ∃ c, bt.base.cls v = some c ∧ bs.exit.cls arg.value = some c) ∧
+        ∃ c, bt.base.cls v = some c ∧ srcExit.cls arg.value = some c) ∧
       (∀ phi idx, (phi, idx) ∈ bt.bU.phis.zipIdx →
         (∃ param oInc arg, r.phis.lookup (bt.u, idx) = some (.blockParam bt.n param) ∧
-          phi.incoming.find? (·.2 == bs.u) = some (oInc, bs.u) ∧
+          phi.incoming.find? (·.2 == srcU) = some (oInc, srcU) ∧
           t.args[param]? = some arg ∧ r.val arg.value = some oInc) ∨
         (∃ root oInc oBt c, r.phis.lookup (bt.u, idx) = some (.slot root) ∧
-          phi.incoming.find? (·.2 == bs.u) = some (oInc, bs.u) ∧
+          phi.incoming.find? (·.2 == srcU) = some (oInc, srcU) ∧
           bt.base.slots.slots.lookup root = some (oBt, c) ∧
-          bs.exit.slots.slots.lookup root = some (oInc, c))) := by
-  unfold edgeOk at h
+          srcExit.slots.slots.lookup root = some (oInc, c))) := by
+  unfold edgeOkFrom at h
   split at h
   · next bt hf =>
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
@@ -633,10 +636,10 @@ theorem edgeOk_spec {r : FnRec} {blks : List BlockSh} {bs : BlockSh} {t : Succes
         exact ⟨c, rfl, hc⟩
     · intro phi idx hm
       have hp := hphis _ hm
-      cases hinc : phi.incoming.find? (·.2 == bs.u) with
+      cases hinc : phi.incoming.find? (·.2 == srcU) with
       | none => simp [hinc] at hp
       | some inc =>
-        have heq : inc.2 = bs.u := by simpa using List.find?_some hinc
+        have heq : inc.2 = srcU := by simpa using List.find?_some hinc
         cases hsrc : r.phis.lookup (bt.u, idx) with
         | none => simp [hinc, hsrc] at hp
         | some src =>
@@ -656,7 +659,7 @@ theorem edgeOk_spec {r : FnRec} {blks : List BlockSh} {bs : BlockSh} {t : Succes
             | none => simp [hbt] at hp
             | some ebt =>
               rcases ebt with ⟨oBt, c⟩
-              cases hbs : bs.exit.slots.slots.lookup root with
+              cases hbs : srcExit.slots.slots.lookup root with
               | none => simp [hbt, hbs] at hp
               | some ebs =>
                 rcases ebs with ⟨oSrc, cSrc⟩
@@ -665,6 +668,22 @@ theorem edgeOk_spec {r : FnRec} {blks : List BlockSh} {bs : BlockSh} {t : Succes
                 rw [opEq_eq ho, hcEq] at hbs
                 exact .inr ⟨root, inc.1, oBt, c, rfl, by rw [← heq], hbt, hbs⟩
   · cases h
+
+theorem edgeOk_spec {r : FnRec} {blks : List BlockSh} {bs : BlockSh} {t : Successor} {d : Nat}
+    (h : edgeOk r blks bs t d = true) :
+    ∃ bt ∈ blks, bt.n = t.block ∧ bt.u = d ∧ bt.blkN.params.size = t.args.size ∧
+      Abs.le r (preAbs r bt) bs.exit = true ∧
+      (∀ v arg, (v, arg) ∈ bt.blkN.params.toList.zip t.args.toList →
+        ∃ c, bt.base.cls v = some c ∧ bs.exit.cls arg.value = some c) ∧
+      (∀ phi idx, (phi, idx) ∈ bt.bU.phis.zipIdx →
+        (∃ param oInc arg, r.phis.lookup (bt.u, idx) = some (.blockParam bt.n param) ∧
+          phi.incoming.find? (·.2 == bs.u) = some (oInc, bs.u) ∧
+          t.args[param]? = some arg ∧ r.val arg.value = some oInc) ∨
+        (∃ root oInc oBt c, r.phis.lookup (bt.u, idx) = some (.slot root) ∧
+          phi.incoming.find? (·.2 == bs.u) = some (oInc, bs.u) ∧
+          bt.base.slots.slots.lookup root = some (oBt, c) ∧
+          bs.exit.slots.slots.lookup root = some (oInc, c))) :=
+  edgeOk_spec_from h
 
 private theorem bindVals_agree {structs : List (String × List Fe.Sonatina.Ty)} :
     ∀ {dsts : List (Nat × Fe.Sonatina.Ty)} {vals : List Fe.Sonatina.H.Val} {env env' : HEnv} {k : Nat},
@@ -1087,9 +1106,9 @@ private theorem getElem?_of_mem_zipIdx {α : Type} :
       rw [hd]
       exact hl
 
-private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
-    {fr : Frame} {env : HEnv} {blks : List BlockSh} {bs : BlockSh} {t : Successor} {d : Nat}
-    (hinv : Inv G s base P b r fr env bs.exit) (hed : edgeOk r blks bs t d = true)
+theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
+    {fr : Frame} {env : HEnv} {srcU : Nat} {srcExit : Abs} {blks : List BlockSh} {t : Successor} {d : Nat}
+    (hinv : Inv G s base P b r fr env srcExit) (hed : edgeOkFrom r srcU srcExit blks t d = true)
     (hblks : ∀ bt ∈ blks, b.blocks[bt.n]? = some bt.blkN ∧
       blockPhisOk b r bt.n bt.u bt.blkN bt.bU bt.base = true) :
     ∃ bt ∈ blks, ∃ vs, bt.n = t.block ∧ bt.u = d ∧ bt.blkN.params.size = t.args.size ∧
@@ -1097,9 +1116,9 @@ private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Progr
       (∀ (j : Nat) (o : Operand) (v : Value), t.args[j]? = some o → vs[j]? = some v →
         fr.env[o.value]? = some (some v)) ∧
       (∀ v ∈ bt.blkN.params, v < fr.env.size) ∧
-      (∀ structs env₁, Fe.Sonatina.H.enter structs env (some bs.u) bt.bU = some env₁ →
+      (∀ structs env₁, Fe.Sonatina.H.enter structs env (some srcU) bt.bU = some env₁ →
         Inv G s base P b r (fr.jumpArgs bt.n bt.blkN.params.toList vs) env₁ (headAbs bt)) := by
-  obtain ⟨bt, hbt, hn, hu, hsz, hle, hcls, hphis⟩ := edgeOk_spec hed
+  obtain ⟨bt, hbt, hn, hu, hsz, hle, hcls, hphis⟩ := edgeOk_spec_from hed
   obtain ⟨hblkN, hpbok⟩ := hblks bt hbt
   -- Unpack blockPhisOk
   have hpbok' := hpbok
@@ -1141,7 +1160,7 @@ private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Progr
     exact hbounds i hi
   · intro structs env₁ he
     obtain ⟨henvAgree, henvGet⟩ := enter_spec he hndD
-    -- Facts from Abs.le r (preAbs r bt) bs.exit
+    -- Facts from Abs.le r (preAbs r bt) srcExit
     have hle' := hle
     simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, List.contains_iff_mem] at hle'
     obtain ⟨⟨⟨hleCls, hleRho⟩, hleVars⟩, hleSlots⟩ := hle'
@@ -1231,7 +1250,7 @@ private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Progr
           rw [lookup_filter_key (fun u => !bt.blkN.params.toList.contains u) v]
           have hvc' : bt.base.dN.lookup v = some c := hvc
           simp [hvMem, hvc']
-        have hbsCls : bs.exit.cls v = some c := (hleCls _ (Abs.mem_of_cls hpreCls)).trans hpreCls
+        have hbsCls : srcExit.cls v = some c := (hleCls _ (Abs.mem_of_cls hpreCls)).trans hpreCls
         obtain ⟨x, hxEnv, hrel⟩ := hinv.vals _ _ hbsCls
         have hfrEnv : (fr.jumpArgs bt.n bt.blkN.params.toList vsArr.toList).env[v]? = fr.env[v]? :=
           foldl_setVal_env_ne _ _ (by rw [List.map_fst_zip (by omega)]; exact hvMem)
@@ -1282,7 +1301,7 @@ private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Progr
           simpa [preAbs] using (List.mem_filter.mp hjMem).2
         exact henvAgree j hjNot
       have hrJump : RootsInv G s base P b r (fr.jumpArgs bt.n bt.blkN.params.toList vsArr.toList)
-          bs.exit.slots env := hfrRoots.jump
+          srcExit.slots env := hfrRoots.jump
       refine ⟨fun k info p hbi hrk => ?_, fun k hkSsa => ?_, hrJump.distinct, hrJump.rootProvs, fun k p ad hrk he1 => ?_⟩
       · obtain ⟨bd, ref, hkind, hfr, hv⟩ := hrJump.params k info p hbi hrk
         rw [← hpreAgr p (param_mem_rootVars hrk)] at hv
@@ -1346,6 +1365,21 @@ private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Progr
             have hjRV : j ∈ rootVars r (preAbs r bt).slots := slot_mem_rootVars hpreL
             simpa [evalOp, hpreAgr j hjRV] using hrel
       · exact hrJump.paramsLt k p ad hrk (by rwa [← hpreAgr p (param_mem_rootVars hrk)])
+
+
+private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
+    {fr : Frame} {env : HEnv} {blks : List BlockSh} {bs : BlockSh} {t : Successor} {d : Nat}
+    (hinv : Inv G s base P b r fr env bs.exit) (hed : edgeOk r blks bs t d = true)
+    (hblks : ∀ bt ∈ blks, b.blocks[bt.n]? = some bt.blkN ∧
+      blockPhisOk b r bt.n bt.u bt.blkN bt.bU bt.base = true) :
+    ∃ bt ∈ blks, ∃ vs, bt.n = t.block ∧ bt.u = d ∧ bt.blkN.params.size = t.args.size ∧
+      vs.length = t.args.size ∧
+      (∀ (j : Nat) (o : Operand) (v : Value), t.args[j]? = some o → vs[j]? = some v →
+        fr.env[o.value]? = some (some v)) ∧
+      (∀ v ∈ bt.blkN.params, v < fr.env.size) ∧
+      (∀ structs env₁, Fe.Sonatina.H.enter structs env (some bs.u) bt.bU = some env₁ →
+        Inv G s base P b r (fr.jumpArgs bt.n bt.blkN.params.toList vs) env₁ (headAbs bt)) :=
+  edge_jump_data_from hinv hed hblks
 
 /-- The edge a block's U terminator takes, when it goes to a block: N takes the edge to the block of `blks` it is
     carried by, in one step, binding `bt.blkN.params` to `t.args`, and `Inv` holds there after `H.enter`. -/
@@ -1470,5 +1504,1632 @@ theorem term_halt {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {
     · obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh ht hinv hbl hseg hst
       exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
     · exact stopOk_sound hh ht hinv hbl hseg hst hq hrel
+
+
+/-! ## C5: helper blocks, checked arithmetic, division/remainder, and multi-U-block chains -/
+
+private theorem lookup_mem_pair {α β : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List (α × β)} {k : α} {v : β}, l.lookup k = some v → (k, v) ∈ l
+  | [], _, _, h => by simp at h
+  | (k', v') :: rest, k, v, h => by
+    simp only [List.lookup] at h
+    split at h
+    · next heq =>
+      cases h
+      have hkk : k = k' := beq_iff_eq.mp heq
+      subst hkk
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (lookup_mem_pair h)
+
+/-- A helper block's terminator against its kind in the plan (`r.helpers`): `Panic(code)` against `evm_revert_word`
+    of `Panic`'s selector and `code`; `emptyRevert` against `evm_revert _ 0`. -/
+def helperTermOk : Helper → HTerm → Bool
+  | .panic code, .revertWord (.imm _ sel) (.imm _ c) => sel == panicSel && c == code
+  | .emptyRevert, .base (.evmRevert (.imm _ _) (.imm _ 0)) => true
+  | _, _ => false
+
+/-- Every helper block named in `r.helpers` exists in `f` with no phi, no instruction, and the expected terminator. -/
+def helpersOk (f : HFunc) (helpers : List (Nat × Helper)) : Bool :=
+  helpers.all fun (u, hk) =>
+    match f.block? u with
+    | some bH => bH.phis.isEmpty && bH.body.isEmpty && helperTermOk hk bH.term
+    | none => false
+
+theorem helpersOk_lookup {f : HFunc} {helpers : List (Nat × Helper)} (hok : helpersOk f helpers = true)
+    {u : Nat} {hk : Helper} (hl : helpers.lookup u = some hk) :
+    ∃ bH, f.block? u = some bH ∧ bH.phis = [] ∧ bH.body = [] ∧ helperTermOk hk bH.term = true := by
+  have hmem := lookup_mem_pair hl
+  have hall := List.all_eq_true.mp hok (u, hk) hmem
+  cases hb : f.block? u with
+  | none => simp [hb] at hall
+  | some bH =>
+    simp only [hb, Bool.and_eq_true, List.isEmpty_iff] at hall
+    exact ⟨bH, rfl, hall.1.1, hall.1.2, hall.2⟩
+
+/-- The spec exit corresponding to a helper block's kind. -/
+def Helper.specExit : Helper → Exit World
+  | .panic code => .panic code
+  | .emptyRevert => .revert .empty
+
+def HelperExit (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (m : Machine) (s : InterpState)
+    (w : World) (hk : Helper) : Prop :=
+  StepExits P host I m s w hk.specExit
+
+theorem helper_stepTerm {I : ExecutionEnv} {env : HEnv} {hs : Fe.Sonatina.H.State} {hk : Helper} {t : HTerm}
+    (ht : helperTermOk hk t = true) :
+    ∃ o, stepTerm I env hs t = .halt o ∧ OutMatches o hk.specExit := by
+  cases hk with
+  | panic code =>
+    cases t with
+    | revertWord s w =>
+      cases s with
+      | var _ => simp [helperTermOk] at ht
+      | imm bits sel =>
+        cases w with
+        | var _ => simp [helperTermOk] at ht
+        | imm bits' c =>
+          simp only [helperTermOk, Bool.and_eq_true, beq_iff_eq] at ht
+          obtain ⟨rfl, rfl⟩ := ht
+          have ho : stepTerm I env hs (.revertWord (.imm bits panicSel) (.imm bits' c)) =
+              .halt (.ends (.error (.revert (Fe.Sonatina.H.revertWordData panicSel c)))) := by
+            simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
+          refine ⟨_, ho, .revert _, rfl, ?_⟩
+          rw [revertWordData_panic]
+          exact .panic _
+    | _ => simp [helperTermOk] at ht
+  | emptyRevert =>
+    cases t with
+    | base bt =>
+      cases bt with
+      | evmRevert a l =>
+        cases a with
+        | var _ => simp [helperTermOk] at ht
+        | imm bits a0 =>
+          cases l with
+          | var _ => simp [helperTermOk] at ht
+          | imm bits' l0 =>
+            cases l0
+            · have ho : stepTerm I env hs (.base (.evmRevert (.imm bits a0) (.imm bits' 0))) =
+                  .halt (.ends (.error (.revert ByteArray.empty))) := by
+                simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
+                  Fe.Sonatina.H.Val.word, Fe.Sonatina.H.State.range, Fe.Sonatina.H.State.readBytes,
+                  Fe.Sonatina.H.State.cells]
+                rfl
+              exact ⟨_, ho, .revert .empty, rfl, .revert _⟩
+            · simp [helperTermOk] at ht
+      | _ => simp [helperTermOk] at ht
+    | _ => simp [helperTermOk] at ht
+
+theorem helperTerm_noGoto {I : ExecutionEnv} {env : HEnv} {hs : Fe.Sonatina.H.State} {hk : Helper} {t : HTerm}
+    (ht : helperTermOk hk t = true) :
+    (∀ dest, stepTerm I env hs t ≠ .goto dest) ∧ (∀ vals, stepTerm I env hs t ≠ .ret vals) := by
+  obtain ⟨o, ho, _⟩ := helper_stepTerm (I := I) (env := env) (hs := hs) ht
+  exact ⟨fun d h => (by rw [ho] at h; cases h), fun v h => (by rw [ho] at h; cases h)⟩
+
+/-! ### Checked arithmetic and division/remainder relations -/
+
+/-- `oop` is U's overflow-reporting instruction for the checked operator `op` at signedness `sg`. -/
+def ovfOpIs : BinOp → Bool → Fe.Sonatina.OvfOp → Bool
+  | .add .checked, false, .uaddo => true
+  | .add .checked, true, .saddo => true
+  | .sub .checked, false, .usubo => true
+  | .sub .checked, true, .ssubo => true
+  | .mul .checked, false, .umulo => true
+  | .mul .checked, true, .smulo => true
+  | _, _, _ => false
+
+/-- `bop` is U's division/remainder instruction for `op` at signedness `sg`. -/
+def divBinIs : BinOp → Bool → Fe.Sonatina.BinOp → Bool
+  | .div .wrapping, false, .evmUdiv => true
+  | .div .wrapping, true, .evmSdiv => true
+  | .rem, false, .evmUmod => true
+  | .rem, true, .evmSmod => true
+  | _, _, _ => false
+
+theorem divBinIs_generic {op : BinOp} {sg : Bool} {bop : Fe.Sonatina.BinOp} (h : divBinIs op sg bop = true) :
+    bop.generic = false := by
+  cases op <;> cases sg <;> cases bop <;> simp_all [divBinIs, Fe.Sonatina.BinOp.generic]
+
+/-- `a` and `b` compare `oy` against `0.i{bits}` (in either order). -/
+def eqZeroOperands (bits : Nat) (oy a b : Fe.Sonatina.Operand) : Bool :=
+  (opEq a oy && opEq b (.imm bits 0)) || (opEq b oy && opEq a (.imm bits 0))
+
+theorem eqZeroOperands_eval {env : HEnv} {bits q : Nat} {oy a b : Fe.Sonatina.Operand}
+    (heq : eqZeroOperands bits oy a b = true) (hy : evalOp env oy = some (.int bits q)) :
+    ∃ pa pb, evalOp env a = some (.int bits pa) ∧ evalOp env b = some (.int bits pb) ∧
+      Fe.Sonatina.CmpOp.eval .eq bits pa pb = (q == 0) := by
+  simp only [eqZeroOperands, Bool.or_eq_true, Bool.and_eq_true] at heq
+  rcases heq with ⟨ha, hb⟩ | ⟨hb, ha⟩
+  · rw [opEq_eq ha, opEq_eq hb]
+    exact ⟨q, 0, hy, rfl, rfl⟩
+  · rw [opEq_eq ha, opEq_eq hb]
+    refine ⟨0, q, rfl, hy, ?_⟩
+    simp only [Fe.Sonatina.CmpOp.eval]
+    by_cases h : q = 0 <;> simp [h, eq_comm]
+
+private theorem signed_emod (bits x : Nat) :
+    Fe.Sonatina.signed bits x % (2 ^ bits : Int) = (x : Int) % (2 ^ bits : Int) := by
+  unfold Fe.Sonatina.signed
+  split
+  · rfl
+  · rw [Int.sub_emod, Int.emod_self, Int.sub_zero, Int.emod_emod]
+
+theorem stepInst_ovf {ctx : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {oop : Fe.Sonatina.OvfOp} {ox oy : Fe.Sonatina.Operand} {bits p q : Nat}
+    (hx : evalOp env ox = some (.int bits p)) (hy : evalOp env oy = some (.int bits q)) :
+    stepInst ctx I env st (.base (.ovf oop ox oy)) =
+      .ok [.int bits (oop.eval bits p q).1, .int 1 (if (oop.eval bits p q).2 then 1 else 0)] st := by
+  have hsum : (match oop with
+      | .uaddo | .saddo => Fe.Sonatina.H.binVal st .add (.int bits p) (.int bits q)
+      | .usubo | .ssubo => Fe.Sonatina.H.binVal st .sub (.int bits p) (.int bits q)
+      | _ => some (.int bits (oop.eval bits p q).1)) = some (.int bits (oop.eval bits p q).1) := by
+    cases oop <;>
+      simp [Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic, Fe.Sonatina.H.Val.bits, Fe.Sonatina.H.Val.isScalar,
+        Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, Fe.Sonatina.BinOp.eval, Fe.Sonatina.OvfOp.eval]
+    all_goals try rfl
+    · have hw : Fe.Sonatina.wrap bits (p + q : Int) =
+          Fe.Sonatina.wrap bits (Fe.Sonatina.signed bits p + Fe.Sonatina.signed bits q) :=
+        wrap_congr (by rw [Int.add_emod, ← signed_emod bits p, ← signed_emod bits q, ← Int.add_emod])
+      rw [hw]
+    · have hw : Fe.Sonatina.wrap bits (p - q : Int) =
+          Fe.Sonatina.wrap bits (Fe.Sonatina.signed bits p - Fe.Sonatina.signed bits q) :=
+        wrap_congr (by rw [Int.sub_emod, ← signed_emod bits p, ← signed_emod bits q, ← Int.sub_emod])
+      rw [hw]
+  have hbits : ((Fe.Sonatina.H.Val.int bits p).bits == (Fe.Sonatina.H.Val.int bits q).bits) = true :=
+    beq_self_eq_true bits
+  simp only [stepInst, hx, hy, Fe.Sonatina.H.Val.isScalar, hbits, ↓reduceIte]
+  change (match (match oop with
+      | .uaddo | .saddo => Fe.Sonatina.H.binVal st .add (.int bits p) (.int bits q)
+      | .usubo | .ssubo => Fe.Sonatina.H.binVal st .sub (.int bits p) (.int bits q)
+      | _ => some (.int bits (oop.eval bits p q).1)) with
+    | some s => Fe.Sonatina.H.IRes.ok [s, .int 1 (if (oop.eval bits p q).2 then 1 else 0)] st
+    | none => Fe.Sonatina.H.IRes.stuck "ill-typed operands") = _
+  rw [hsum]
+
+theorem stepInst_divOvf {ctx : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {dop : Fe.Sonatina.H.DivOvfOp} {ox oy : Fe.Sonatina.Operand} {bits p q : Nat}
+    (hx : evalOp env ox = some (.int bits p)) (hy : evalOp env oy = some (.int bits q)) :
+    stepInst ctx I env st (.divOvf dop ox oy) =
+      .ok [.int bits (dop.eval bits p q).1, .int 1 (if (dop.eval bits p q).2 then 1 else 0)] st := by
+  simp [stepInst, hx, hy, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.Val.bits,
+    Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
+  rfl
+
+private theorem fitsSigned_eq_fits (bits : Nat) (n : Int) :
+    Fe.Sonatina.fitsSigned bits n = (Sem.IntTy.mk bits true).fits n := by
+  simp only [Fe.Sonatina.fitsSigned, Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, ite_true]
+  by_cases h1 : -(2 ^ (bits - 1) : Int) ≤ n <;> by_cases h2 : n < (2 : Int) ^ (bits - 1) <;>
+    simp [h1, h2]
+
+private theorem pattern_of_nat_lt {bits : Nat} {sg : Bool} {k : Nat} (hk : k < 2 ^ bits) :
+    (Sem.IntTy.mk bits sg).pattern (k : Int) = k := by
+  simp only [Sem.IntTy.pattern]
+  rw [Int.emod_eq_of_lt (by omega) (by exact_mod_cast hk)]
+  simp
+
+/-- Checked `add`/`sub`/`mul` on bit patterns agrees with `IntTy.arith` both on success and on overflow. -/
+theorem ovfOpIs_rel {W : W} {s : InterpState} {op : BinOp} {sg : Bool} {oop : Fe.Sonatina.OvfOp}
+    {bits : Nat} {n m : Int} (hop : ovfOpIs op sg oop = true) (hb : 1 < bits)
+    (hn : (Sem.IntTy.mk bits sg).fits n = true) (hm : (Sem.IntTy.mk bits sg).fits m = true) :
+    let p := (Sem.IntTy.mk bits sg).pattern n
+    let q := (Sem.IntTy.mk bits sg).pattern m
+    let (res, ovf) := oop.eval bits p q
+    if ovf = false then
+      ∃ z, (Sem.IntTy.mk bits sg).arith op n m = .ok z ∧ (Sem.IntTy.mk bits sg).fits z = true ∧
+        ValRel W s (.word bits sg) (.int z) (some (.int bits res))
+    else
+      (Sem.IntTy.mk bits sg).arith op n m = .error (.panic 0x11) := by
+  have hb0 : 0 < bits := by omega
+  have hpat := int_of_pattern hb0 hn
+  have hqat := int_of_pattern hb0 hm
+  have hplt : (Sem.IntTy.mk bits sg).pattern n < 2 ^ bits := Sem.IntTy.pattern_lt ⟨bits, sg⟩ n
+  have hqlt : (Sem.IntTy.mk bits sg).pattern m < 2 ^ bits := Sem.IntTy.pattern_lt ⟨bits, sg⟩ m
+  have h2I : ((2 ^ bits : Nat) : Int) = (2 : Int) ^ bits := by push_cast; rfl
+  cases sg <;> cases op <;> cases oop <;> simp only [ovfOpIs, Bool.false_eq_true] at hop
+  all_goals try (rename_i ov; cases ov <;> simp only [ovfOpIs, Bool.false_eq_true] at hop)
+  · simp only [Bool.false_eq_true, ite_false] at hpat hqat
+    simp only [Fe.Sonatina.OvfOp.eval, Sem.IntTy.arith, Sem.IntTy.checked, Sem.IntTy.fits, Sem.IntTy.min,
+      Sem.IntTy.max, Bool.false_eq_true, ite_false]
+    have hpI : ((Sem.IntTy.mk bits false).pattern n : Int) = n := hpat
+    have hqI : ((Sem.IntTy.mk bits false).pattern m : Int) = m := hqat
+    have hsum : n + m = (((Sem.IntTy.mk bits false).pattern n + (Sem.IntTy.mk bits false).pattern m : Nat) : Int) := by
+      conv_lhs => rw [← hpI, ← hqI]
+      push_cast; rfl
+    by_cases hovf : (Sem.IntTy.mk bits false).pattern n + (Sem.IntTy.mk bits false).pattern m ≥ 2 ^ bits
+    · have hovfI : (2 : Int) ^ bits ≤ n + m := by rw [hsum]; exact_mod_cast hovf
+      simp [hovf]
+      exact fun _ => hovfI
+    · have hltI : n + m < (2 : Int) ^ bits := by rw [hsum]; exact_mod_cast (Nat.lt_of_not_le hovf)
+      have hnn : (0 : Int) ≤ n + m := by rw [hsum]; exact Int.natCast_nonneg _
+      have hf : decide ((0 : Int) ≤ n + m ∧ n + m ≤ (2 : Int) ^ bits - 1) = true := by
+        apply decide_eq_true; omega
+      have hres : Fe.Sonatina.wrap bits ((Sem.IntTy.mk bits false).pattern n + (Sem.IntTy.mk bits false).pattern m) =
+          (Sem.IntTy.mk bits false).pattern (n + m) := by
+        rw [wrap_pattern _ false, hsum]; simp [Nat.cast_add]
+      simp only [hovf, decide_false, ↓reduceIte, hf, pure, Except.pure]
+      exact ⟨n + m, rfl, hf, rfl, hres, by omega, hf⟩
+  · simp only [Bool.false_eq_true, ite_false] at hpat hqat
+    simp only [Fe.Sonatina.OvfOp.eval, Sem.IntTy.arith, Sem.IntTy.checked, Sem.IntTy.fits, Sem.IntTy.min,
+      Sem.IntTy.max, Bool.false_eq_true, ite_false]
+    have hpI : ((Sem.IntTy.mk bits false).pattern n : Int) = n := hpat
+    have hqI : ((Sem.IntTy.mk bits false).pattern m : Int) = m := hqat
+    have hpltI : ((Sem.IntTy.mk bits false).pattern n : Int) < (2 : Int) ^ bits := by exact_mod_cast hplt
+    have hqltI : ((Sem.IntTy.mk bits false).pattern m : Int) < (2 : Int) ^ bits := by exact_mod_cast hqlt
+    by_cases hovf : (Sem.IntTy.mk bits false).pattern n < (Sem.IntTy.mk bits false).pattern m
+    · have hovfI : ((Sem.IntTy.mk bits false).pattern n : Int) < (Sem.IntTy.mk bits false).pattern m := by
+        exact_mod_cast hovf
+      simp [hovf]
+      intro hle; rw [← hpI, ← hqI] at hle; omega
+    · have hgeI : ((Sem.IntTy.mk bits false).pattern m : Int) ≤ (Sem.IntTy.mk bits false).pattern n := by
+        exact_mod_cast Nat.le_of_not_lt hovf
+      have hf : decide ((0 : Int) ≤ n - m ∧ n - m ≤ (2 : Int) ^ bits - 1) = true := by
+        apply decide_eq_true; rw [← hpI, ← hqI]; omega
+      have hres : Fe.Sonatina.wrap bits (((Sem.IntTy.mk bits false).pattern n : Int) -
+          (Sem.IntTy.mk bits false).pattern m) = (Sem.IntTy.mk bits false).pattern (n - m) := by
+        rw [wrap_pattern _ false, hpI, hqI]
+      simp only [hovf, decide_false, ↓reduceIte, hf, pure, Except.pure]
+      exact ⟨n - m, rfl, hf, rfl, hres, by omega, hf⟩
+  · simp only [Bool.false_eq_true, ite_false] at hpat hqat
+    simp only [Fe.Sonatina.OvfOp.eval, Sem.IntTy.arith, Sem.IntTy.checked, Sem.IntTy.fits, Sem.IntTy.min,
+      Sem.IntTy.max, Bool.false_eq_true, ite_false]
+    have hnm : n * m = (((Sem.IntTy.mk bits false).pattern n * (Sem.IntTy.mk bits false).pattern m : Nat) : Int) := by
+      conv_lhs => rw [← hpat, ← hqat]
+      push_cast; rfl
+    by_cases hovf : (Sem.IntTy.mk bits false).pattern n * (Sem.IntTy.mk bits false).pattern m ≥ 2 ^ bits
+    · have hovfI : (2 : Int) ^ bits ≤ n * m := by rw [hnm]; exact_mod_cast hovf
+      simp [hovf]
+      exact fun _ => hovfI
+    · have hltI : n * m < (2 : Int) ^ bits := by rw [hnm]; exact_mod_cast (Nat.lt_of_not_le hovf)
+      have hnn : (0 : Int) ≤ n * m := by rw [hnm]; exact Int.natCast_nonneg _
+      have hf : decide ((0 : Int) ≤ n * m ∧ n * m ≤ (2 : Int) ^ bits - 1) = true := by
+        apply decide_eq_true; omega
+      have hres : Fe.Sonatina.wrap bits ((Sem.IntTy.mk bits false).pattern n * (Sem.IntTy.mk bits false).pattern m) =
+          (Sem.IntTy.mk bits false).pattern (n * m) := by
+        rw [wrap_pattern _ false]; simp [hnm, Nat.cast_mul]
+      simp only [hovf, decide_false, ↓reduceIte, hf, pure, Except.pure]
+      exact ⟨n * m, rfl, hf, rfl, hres, by omega, hf⟩
+  · simp only [ite_true] at hpat hqat
+    simp only [Fe.Sonatina.OvfOp.eval, Sem.IntTy.arith, Sem.IntTy.checked, hpat, hqat, fitsSigned_eq_fits]
+    cases hf : (Sem.IntTy.mk bits true).fits (n + m)
+    · simp
+    · simp only [↓reduceIte, pure, Except.pure]
+      exact ⟨n + m, rfl, hf, rfl, wrap_pattern bits true (n + m), by omega, hf⟩
+  · simp only [ite_true] at hpat hqat
+    simp only [Fe.Sonatina.OvfOp.eval, Sem.IntTy.arith, Sem.IntTy.checked, hpat, hqat, fitsSigned_eq_fits]
+    cases hf : (Sem.IntTy.mk bits true).fits (n - m)
+    · simp
+    · simp only [↓reduceIte, pure, Except.pure]
+      exact ⟨n - m, rfl, hf, rfl, wrap_pattern bits true (n - m), by omega, hf⟩
+  · simp only [ite_true] at hpat hqat
+    simp only [Fe.Sonatina.OvfOp.eval, Sem.IntTy.arith, Sem.IntTy.checked, hpat, hqat, fitsSigned_eq_fits]
+    cases hf : (Sem.IntTy.mk bits true).fits (n * m)
+    · simp
+    · simp only [↓reduceIte, pure, Except.pure]
+      exact ⟨n * m, rfl, hf, rfl, wrap_pattern bits true (n * m), by omega, hf⟩
+
+theorem pattern_eq_zero_iff {bits : Nat} {sg : Bool} {m : Int} (hb : 0 < bits)
+    (hm : (Sem.IntTy.mk bits sg).fits m = true) :
+    (Sem.IntTy.mk bits sg).pattern m = 0 ↔ m = 0 := by
+  have hq := int_of_pattern hb hm
+  constructor
+  · intro hp
+    rw [hp] at hq
+    cases sg <;> simp [Fe.Sonatina.signed] at hq <;> exact hq.symm
+  · rintro rfl
+    simp [Sem.IntTy.pattern]
+
+private theorem natAbs_tmod_lt {a b : Int} (hb : b ≠ 0) : (a.tmod b).natAbs < b.natAbs := by
+  have h : (a.tmod b).natAbs = a.natAbs % b.natAbs := by
+    cases a with
+    | ofNat x =>
+      cases b with
+      | ofNat y => simp only [Int.ofNat_eq_natCast, ← Int.ofNat_tmod, Int.natAbs_natCast]
+      | negSucc y =>
+        rw [Int.negSucc_eq, Int.tmod_neg]
+        simp only [Int.ofNat_eq_natCast, ← Int.natCast_succ, ← Int.ofNat_tmod, Int.natAbs_neg, Int.natAbs_natCast]
+    | negSucc x =>
+      cases b with
+      | ofNat y =>
+        rw [Int.negSucc_eq, Int.neg_tmod]
+        simp only [Int.ofNat_eq_natCast, ← Int.natCast_succ, ← Int.ofNat_tmod, Int.natAbs_neg, Int.natAbs_natCast]
+      | negSucc y =>
+        rw [Int.negSucc_eq, Int.negSucc_eq, Int.neg_tmod, Int.tmod_neg]
+        simp only [Int.ofNat_eq_natCast, ← Int.natCast_succ, ← Int.ofNat_tmod, Int.natAbs_neg, Int.natAbs_natCast]
+  rw [h]
+  exact Nat.mod_lt _ (Int.natAbs_pos.mpr hb)
+
+private theorem natAbs_tdiv_eq (a b : Int) : (a.tdiv b).natAbs = a.natAbs / b.natAbs := by
+  cases a with
+  | ofNat x =>
+    cases b with
+    | ofNat y => simp only [Int.ofNat_eq_natCast, ← Int.ofNat_tdiv, Int.natAbs_natCast]
+    | negSucc y =>
+      rw [Int.negSucc_eq, Int.tdiv_neg]
+      simp only [Int.ofNat_eq_natCast, ← Int.natCast_succ, ← Int.ofNat_tdiv, Int.natAbs_neg, Int.natAbs_natCast]
+  | negSucc x =>
+    cases b with
+    | ofNat y =>
+      rw [Int.negSucc_eq, Int.neg_tdiv]
+      simp only [Int.ofNat_eq_natCast, ← Int.natCast_succ, ← Int.ofNat_tdiv, Int.natAbs_neg, Int.natAbs_natCast]
+    | negSucc y =>
+      rw [Int.negSucc_eq, Int.negSucc_eq, Int.neg_tdiv, Int.tdiv_neg, Int.neg_neg]
+      simp only [Int.ofNat_eq_natCast, ← Int.natCast_succ, ← Int.ofNat_tdiv, Int.natAbs_neg, Int.natAbs_natCast]
+
+/-- Wrapping division / remainder on non-zero bit patterns agrees with `IntTy.arith`. -/
+theorem divBinIs_rel {W : W} {s : InterpState} {op : BinOp} {sg : Bool} {bop : Fe.Sonatina.BinOp}
+    {bits : Nat} {n m : Int} (hop : divBinIs op sg bop = true) (hb : 1 < bits)
+    (hn : (Sem.IntTy.mk bits sg).fits n = true) (hm : (Sem.IntTy.mk bits sg).fits m = true)
+    (hq0 : (Sem.IntTy.mk bits sg).pattern m ≠ 0) :
+    let p := (Sem.IntTy.mk bits sg).pattern n
+    let q := (Sem.IntTy.mk bits sg).pattern m
+    ∃ z, (Sem.IntTy.mk bits sg).arith op n m = .ok z ∧ (Sem.IntTy.mk bits sg).fits z = true ∧
+      ValRel W s (.word bits sg) (.int z) (some (.int bits (bop.eval bits p q))) := by
+  have hb0 : 0 < bits := by omega
+  have hm0 : m ≠ 0 := fun h => hq0 ((pattern_eq_zero_iff hb0 hm).mpr h)
+  have hpat := int_of_pattern hb0 hn
+  have hqat := int_of_pattern hb0 hm
+  have hplt : (Sem.IntTy.mk bits sg).pattern n < 2 ^ bits := Sem.IntTy.pattern_lt ⟨bits, sg⟩ n
+  have hqlt : (Sem.IntTy.mk bits sg).pattern m < 2 ^ bits := Sem.IntTy.pattern_lt ⟨bits, sg⟩ m
+  have h2I : ((2 ^ bits : Nat) : Int) = (2 : Int) ^ bits := by push_cast; rfl
+  have h2s : ((2 ^ (bits - 1) : Nat) : Int) = (2 : Int) ^ (bits - 1) := by push_cast; rfl
+  cases sg <;> cases op <;> cases bop <;> simp only [divBinIs, Bool.false_eq_true] at hop
+  all_goals try (rename_i ov; cases ov <;> simp only [divBinIs, Bool.false_eq_true] at hop)
+  · simp only [Bool.false_eq_true, ite_false] at hpat hqat
+    simp only [Sem.IntTy.arith, hm0, ↓reduceIte, pure, Except.pure, Fe.Sonatina.BinOp.eval, hq0]
+    have hres : n.tdiv m = (((Sem.IntTy.mk bits false).pattern n / (Sem.IntTy.mk bits false).pattern m : Nat) : Int) := by
+      conv_lhs => rw [← hpat, ← hqat]
+      rw [Int.ofNat_tdiv]
+    have hlt : (Sem.IntTy.mk bits false).pattern n / (Sem.IntTy.mk bits false).pattern m < 2 ^ bits :=
+      Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hplt
+    have hf : (Sem.IntTy.mk bits false).fits ((Sem.IntTy.mk bits false).wrap (n.tdiv m)) = true :=
+      fits_wrap _ hb0 _
+    have hwrap : (Sem.IntTy.mk bits false).wrap (n.tdiv m) = n.tdiv m := by
+      rw [hres, Sem.IntTy.wrap, pattern_of_nat_lt hlt]
+      simp [Sem.IntTy.ofPattern, Nat.mod_eq_of_lt hlt]
+    refine ⟨_, rfl, hf, rfl, ?_, by omega, hf⟩
+    rw [hwrap, hres, pattern_of_nat_lt hlt]
+  · simp only [Bool.false_eq_true, ite_false] at hpat hqat
+    simp only [Sem.IntTy.arith, hm0, ↓reduceIte, pure, Except.pure, Fe.Sonatina.BinOp.eval, hq0]
+    have hres : n.tmod m = (((Sem.IntTy.mk bits false).pattern n % (Sem.IntTy.mk bits false).pattern m : Nat) : Int) := by
+      conv_lhs => rw [← hpat, ← hqat]
+      rw [Int.ofNat_tmod]
+    have hlt : (Sem.IntTy.mk bits false).pattern n % (Sem.IntTy.mk bits false).pattern m < 2 ^ bits :=
+      Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hq0)) hqlt
+    have hf : (Sem.IntTy.mk bits false).fits (n.tmod m) = true := by
+      simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, Bool.false_eq_true, ite_false, decide_eq_true_eq]
+      have hltI : (((Sem.IntTy.mk bits false).pattern n % (Sem.IntTy.mk bits false).pattern m : Nat) : Int) < (2 : Int) ^ bits := by
+        exact_mod_cast hlt
+      rw [hres]; omega
+    refine ⟨n.tmod m, rfl, hf, rfl, ?_, by omega, hf⟩
+    rw [hres, pattern_of_nat_lt hlt]
+  · simp only [ite_true] at hpat hqat
+    simp only [Sem.IntTy.arith, hm0, ↓reduceIte, pure, Except.pure, Fe.Sonatina.BinOp.eval, hq0, hpat, hqat]
+    have hf : (Sem.IntTy.mk bits true).fits ((Sem.IntTy.mk bits true).wrap (n.tdiv m)) = true :=
+      fits_wrap _ hb0 _
+    refine ⟨_, rfl, hf, rfl, ?_, by omega, hf⟩
+    rw [pattern_wrap, wrap_pattern bits true (n.tdiv m)]
+  · simp only [ite_true] at hpat hqat
+    simp only [Sem.IntTy.arith, hm0, ↓reduceIte, pure, Except.pure, Fe.Sonatina.BinOp.eval, hq0, hpat, hqat]
+    have hm_abs : m.natAbs ≤ 2 ^ (bits - 1) := by
+      simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, ite_true, decide_eq_true_eq] at hm
+      rw [← h2s] at hm; omega
+    have hmod_lt : (n.tmod m).natAbs < 2 ^ (bits - 1) :=
+      Nat.lt_of_lt_of_le (natAbs_tmod_lt hm0) hm_abs
+    have hf : (Sem.IntTy.mk bits true).fits (n.tmod m) = true := by
+      simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, ite_true, decide_eq_true_eq]
+      rw [← h2s]; omega
+    exact ⟨n.tmod m, rfl, hf, rfl, wrap_pattern bits true (n.tmod m), by omega, hf⟩
+
+/-- Checked division (`evm_udivo` / `evm_sdivo`) on non-zero bit patterns agrees with `IntTy.arith (.div .checked)`. -/
+theorem divOvf_rel {W : W} {s : InterpState} {sg : Bool} {bits : Nat} {n m : Int} (hb : 1 < bits)
+    (hn : (Sem.IntTy.mk bits sg).fits n = true) (hm : (Sem.IntTy.mk bits sg).fits m = true)
+    (hq0 : (Sem.IntTy.mk bits sg).pattern m ≠ 0) :
+    let dop := if sg then Fe.Sonatina.H.DivOvfOp.sdivo else Fe.Sonatina.H.DivOvfOp.udivo
+    let p := (Sem.IntTy.mk bits sg).pattern n
+    let q := (Sem.IntTy.mk bits sg).pattern m
+    let (res, ovf) := dop.eval bits p q
+    if ovf = false then
+      ∃ z, (Sem.IntTy.mk bits sg).arith (.div .checked) n m = .ok z ∧ (Sem.IntTy.mk bits sg).fits z = true ∧
+        ValRel W s (.word bits sg) (.int z) (some (.int bits res))
+    else
+      (Sem.IntTy.mk bits sg).arith (.div .checked) n m = .error (.panic 0x11) := by
+  have hb0 : 0 < bits := by omega
+  have hm0 : m ≠ 0 := fun h => hq0 ((pattern_eq_zero_iff hb0 hm).mpr h)
+  have hpat := int_of_pattern hb0 hn
+  have hqat := int_of_pattern hb0 hm
+  have hplt : (Sem.IntTy.mk bits sg).pattern n < 2 ^ bits := Sem.IntTy.pattern_lt ⟨bits, sg⟩ n
+  have hqlt : (Sem.IntTy.mk bits sg).pattern m < 2 ^ bits := Sem.IntTy.pattern_lt ⟨bits, sg⟩ m
+  have h2I : ((2 ^ bits : Nat) : Int) = (2 : Int) ^ bits := by push_cast; rfl
+  have h2s : ((2 ^ (bits - 1) : Nat) : Int) = (2 : Int) ^ (bits - 1) := by push_cast; rfl
+  cases sg
+  · simp only [Bool.false_eq_true, ite_false] at hpat hqat
+    simp only [Fe.Sonatina.H.DivOvfOp.eval, Fe.Sonatina.BinOp.eval, hq0, beq_false_of_ne hq0, Bool.false_eq_true,
+      ↓reduceIte, Sem.IntTy.arith, hm0, Sem.IntTy.checked, ite_false]
+    have hres : n.tdiv m = (((Sem.IntTy.mk bits false).pattern n / (Sem.IntTy.mk bits false).pattern m : Nat) : Int) := by
+      conv_lhs => rw [← hpat, ← hqat]
+      rw [Int.ofNat_tdiv]
+    have hlt : (Sem.IntTy.mk bits false).pattern n / (Sem.IntTy.mk bits false).pattern m < 2 ^ bits :=
+      Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hplt
+    have hf : (Sem.IntTy.mk bits false).fits (n.tdiv m) = true := by
+      simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, Bool.false_eq_true, ite_false, decide_eq_true_eq]
+      have hltI : n.tdiv m < (2 : Int) ^ bits := by rw [hres]; exact_mod_cast hlt
+      have hnn : (0 : Int) ≤ n.tdiv m := by rw [hres]; exact Int.natCast_nonneg _
+      omega
+    simp only [hf, ↓reduceIte, pure, Except.pure]
+    refine ⟨n.tdiv m, rfl, hf, rfl, ?_, by omega, hf⟩
+    rw [hres, pattern_of_nat_lt hlt]
+  · simp only [ite_true] at hpat hqat
+    simp only [Fe.Sonatina.H.DivOvfOp.eval, Fe.Sonatina.BinOp.eval, hq0, beq_false_of_ne hq0, Bool.false_or,
+      Sem.IntTy.arith, hm0, ↓reduceIte, Sem.IntTy.checked, hpat, hqat, ite_true]
+    have h2pow : 2 ^ bits = 2 * 2 ^ (bits - 1) := by rw [← Nat.pow_succ']; congr 1; omega
+    have h2pos : 2 ≤ 2 ^ (bits - 1) := by
+      have := Nat.pow_le_pow_right (by omega : 1 ≤ 2) (by omega : 1 ≤ bits - 1)
+      simpa using this
+    have hf_min : n = -(2 ^ (bits - 1) : Int) ∧ m = -1 ↔
+        (Sem.IntTy.mk bits true).pattern n = 2 ^ (bits - 1) ∧
+          (Sem.IntTy.mk bits true).pattern m = 2 ^ bits - 1 := by
+      simp only [Fe.Sonatina.signed] at hpat hqat
+      constructor
+      · rintro ⟨rfl, rfl⟩
+        constructor
+        · split at hpat <;> omega
+        · split at hqat <;> omega
+      · rintro ⟨hp1, hq1⟩
+        constructor
+        · rw [hp1] at hpat; simp only [Nat.lt_irrefl, ↓reduceIte] at hpat; rw [← hpat, ← h2s, ← h2I]; omega
+        · rw [hq1] at hqat
+          have hnot : ¬ 2 ^ bits - 1 < 2 ^ (bits - 1) := by omega
+          simp only [hnot, ↓reduceIte] at hqat; rw [← hqat, ← h2I]; omega
+    have hn_bd : -(2 ^ (bits - 1) : Int) ≤ n ∧ n ≤ 2 ^ (bits - 1) - 1 := by
+      simpa [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max] using hn
+    have hm_bd : -(2 ^ (bits - 1) : Int) ≤ m ∧ m ≤ 2 ^ (bits - 1) - 1 := by
+      simpa [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max] using hm
+    have hfits_iff : (Sem.IntTy.mk bits true).fits (n.tdiv m) = false ↔
+        n = -(2 ^ (bits - 1) : Int) ∧ m = -1 := by
+      simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, ite_true, decide_eq_false_iff_not,
+        not_and, not_le]
+      constructor
+      · intro h
+        have hpos_m : m ≠ 1 := by
+          rintro rfl; rw [Int.tdiv_one] at h; exact absurd hn_bd.2 (by have := h hn_bd.1; omega)
+        have hm1 : m = -1 ∨ 2 ≤ m.natAbs := by omega
+        rcases hm1 with rfl | hm2
+        · refine ⟨?_, rfl⟩
+          rw [Int.tdiv_neg, Int.tdiv_one] at h
+          by_contra hne
+          have := h (by omega)
+          omega
+        · exfalso
+          have hdiv_abs : (n.tdiv m).natAbs ≤ n.natAbs / 2 := by
+            rw [natAbs_tdiv_eq]
+            exact Nat.div_le_div_left hm2 (by omega)
+          have hn_abs : n.natAbs ≤ 2 ^ (bits - 1) := by rw [← h2s] at hn_bd; omega
+          have hhalf : n.natAbs / 2 ≤ 2 ^ (bits - 1) / 2 := Nat.div_le_div_right hn_abs
+          have hhalf_lt : 2 ^ (bits - 1) / 2 ≤ 2 ^ (bits - 1) - 1 := by omega
+          have hbd1 : -(2 ^ (bits - 1) : Int) ≤ n.tdiv m := by rw [← h2s]; omega
+          have hbd2 := h hbd1
+          rw [← h2s] at hbd2
+          omega
+      · rintro ⟨rfl, rfl⟩
+        intro _
+        rw [Int.tdiv_neg, Int.tdiv_one, Int.neg_neg]
+        omega
+    by_cases hovf : ((Sem.IntTy.mk bits true).pattern n == 2 ^ (bits - 1) &&
+        (Sem.IntTy.mk bits true).pattern m == 2 ^ bits - 1) = true
+    · simp only [Bool.and_eq_true, beq_iff_eq] at hovf
+      have hmin := hf_min.mpr hovf
+      have hf : (Sem.IntTy.mk bits true).fits (n.tdiv m) = false := hfits_iff.mpr hmin
+      simp [hovf, hf]
+    · have hnot : ¬ (n = -(2 ^ (bits - 1) : Int) ∧ m = -1) := fun h => by
+        have := hf_min.mp h
+        apply hovf; simp [this.1, this.2]
+      have hf : (Sem.IntTy.mk bits true).fits (n.tdiv m) = true := by
+        cases hc : (Sem.IntTy.mk bits true).fits (n.tdiv m)
+        · exact absurd (hfits_iff.mp hc) hnot
+        · rfl
+      have hbf : ((Sem.IntTy.mk bits true).pattern n == 2 ^ (bits - 1) &&
+          (Sem.IntTy.mk bits true).pattern m == 2 ^ bits - 1) = false := by
+        cases hb' : ((Sem.IntTy.mk bits true).pattern n == 2 ^ (bits - 1) &&
+            (Sem.IntTy.mk bits true).pattern m == 2 ^ bits - 1) <;> simp_all
+      simp only [hbf, ↓reduceIte, hf, pure, Except.pure]
+      exact ⟨n.tdiv m, rfl, hf, rfl, wrap_pattern bits true (n.tdiv m), by omega, hf⟩
+
+theorem stepExits_binary_panic {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame} {blk : Block}
+    {id v : Nat} {op : BinOp} {x y : Operand} {b : Body} {info : ValueInfo} {t : Sem.IntTy} {n m : Int}
+    {code : Nat} {rest : List Frame} {s : InterpState} {w : World}
+    (hat : AtStmt fr blk ⟨id, .define v (.binary op x y)⟩) (hb : fr.body = b)
+    (hinfo : b.values[x.value]? = some info) (hty : intTy? P info.ty = some t)
+    (hfx : fr.env[x.value]? = some (some (.int n))) (hfy : fr.env[y.value]? = some (some (.int m)))
+    (hfail : t.arith op n m = .error (.panic code)) :
+    StepExits P host I ⟨fr :: rest⟩ s w (.panic code) := by
+  unfold StepExits
+  rw [step_atStmt P host hat]
+  have hvt : (fr.valueTy x.value : InterpM Env World TypeId) = pure info.ty :=
+    Fold.valueTy_eq (hb ▸ hinfo)
+  have hvx : (fr.value x.value : InterpM Env World Value) = pure (.int n) := Fold.value_eq hfx
+  have hvy : (fr.value y.value : InterpM Env World Value) = pure (.int m) := Fold.value_eq hfy
+  have hbv : (binaryValue P info.ty op (.int n) (.int m) : InterpM Env World Value) =
+      Value.int <$> liftHost (Fe.M.panic code) := by
+    cases op
+    case comp c => simp [Sem.IntTy.arith] at hfail
+    all_goals simp [binaryValue, Fold.intTyOf_eq hty, hfail, liftOp]
+  simp only [execStatement, statementWork, evalExpr, pure_bind, hvt, hvx, hvy, hbv,
+    go_map, go_bind, go_liftHost, Fe.M.exec_bind, Fe.M.exec_panic]
+
+/-! ### Split stages and multi-U-block chains -/
+
+/-- The kind of split transition ending an intermediate U block `u` of an N block's chain. -/
+inductive SplitKind where
+  | checkedArith (op : BinOp) (oop : Fe.Sonatina.OvfOp) (bits : Nat) (sg : Bool)
+      (x y : ValueId) (ox oy : Fe.Sonatina.Operand) (v z ovf : Nat) (zt ovft : Fe.Sonatina.Ty)
+      (panicU : Nat)
+  | divRem (op : BinOp) (bop : Fe.Sonatina.BinOp) (bits : Nat) (sg : Bool)
+      (x y : ValueId) (ox oy : Fe.Sonatina.Operand) (v fz z : Nat) (fzt zt : Fe.Sonatina.Ty)
+      (a0 b0 : Fe.Sonatina.Operand) (panicU : Nat)
+  | divChecked (bits : Nat) (sg : Bool) (x y : ValueId) (ox oy : Fe.Sonatina.Operand)
+      (v fz z ovf : Nat) (fzt zt ovft : Fe.Sonatina.Ty) (a0 b0 : Fe.Sonatina.Operand)
+      (panicZeroU midU panicOvfU : Nat) (bMid : HBlock)
+
+/-- One intermediate split stage of an N block's U-block chain. -/
+structure SplitStage where
+  u : Nat
+  bU : HBlock
+  startPos : Nat
+  base : Abs
+  preSegs : List (Statement × List HStmt)
+  preExit : Abs
+  splitStmt : Statement
+  kind : SplitKind
+  nextU : Nat
+  nextPos : Nat
+  postExit : Abs
+
+/-- The U instruction at the end of `stg.u` that executes the split check. -/
+def SplitStage.tailInst (stg : SplitStage) : HStmt :=
+  match stg.kind with
+  | .checkedArith _ oop _ _ _ _ ox oy _ z ovf zt ovft _ =>
+    ⟨[(z, zt), (ovf, ovft)], .base (.ovf oop ox oy)⟩
+  | .divRem _ _ _ _ _ _ _ _ _ fz _ fzt _ a0 b0 _ =>
+    ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩
+  | .divChecked _ _ _ _ _ _ _ fz _ _ fzt _ _ a0 b0 _ _ _ _ =>
+    ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩
+
+/-- For `divChecked`, the side block `(midU, .stmt splitStmt.id)` it uses. -/
+def SplitStage.sideUsed? (stg : SplitStage) : Option (Nat × SiteSrc) :=
+  match stg.kind with
+  | .divChecked _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ midU _ _ => some (midU, .stmt stg.splitStmt.id)
+  | _ => none
+
+/-- For `divRem`, the head instruction at `nextU[0]` completing the division/remainder. -/
+def SplitStage.nextHeadInst? (stg : SplitStage) : Option HStmt :=
+  match stg.kind with
+  | .divRem _ bop _ _ _ _ ox oy _ _ z _ zt _ _ _ => some ⟨[(z, zt)], .base (.bin bop ox oy)⟩
+  | _ => none
+
+/-- A chain of U blocks carrying one N block `n`: entry U block `u`, exit U block `exitU`, intermediate split stages
+    `stages`, and the remaining statements `tailSegs` from `tailOffset` of `exitBU`. -/
+structure ChainSh where
+  n : BlockId
+  u : Nat
+  exitU : Nat
+  blkN : Block
+  entryBU : HBlock
+  exitBU : HBlock
+  base : Abs
+  stages : List SplitStage
+  tailOffset : Nat
+  tailBase : Abs
+  tailSegs : List (Statement × List HStmt)
+  exit : Abs
+
+def ChainSh.entryBlockSh (cs : ChainSh) : BlockSh :=
+  ⟨cs.n, cs.u, cs.blkN, cs.entryBU, cs.base, [], cs.exit⟩
+
+def ChainSh.stmtList (cs : ChainSh) : List Statement :=
+  (cs.stages.flatMap fun s => s.preSegs.map (·.1) ++ [s.splitStmt]) ++ cs.tailSegs.map (·.1)
+
+def ChainSh.exitBlockSh (cs : ChainSh) : BlockSh :=
+  ⟨cs.n, cs.exitU, cs.blkN, cs.exitBU, cs.base, cs.stmtList.map (·, []), cs.exit⟩
+
+def ChainSh.usedSides (cs : ChainSh) : List (Nat × SiteSrc) :=
+  cs.stages.filterMap (·.sideUsed?)
+
+def headAbsChain (cs : ChainSh) : Abs := cs.base
+
+def preAbsChain (r : FnRec) (cs : ChainSh) : Abs := preAbs r cs.entryBlockSh
+
+def chainEdgeOk (r : FnRec) (blks : List ChainSh) (cs : ChainSh) (t : Successor) (d : Nat) : Bool :=
+  edgeOkFrom r cs.exitU cs.exit (blks.map (·.entryBlockSh)) t d
+
+def chainTermOk (P : Program) (U : HModule) (r : FnRec) (blks : List ChainSh) (cs : ChainSh) : Bool :=
+  match cs.blkN.terminator, cs.exitBU.term with
+  | .return _, .base (.ret _) => termOk r cs.exit.dN cs.blkN.terminator cs.exitBU.term
+  | .goto t, .base (.jump d) => chainEdgeOk r blks cs t d
+  | .branch c t e, .base (.br o nz z) =>
+    condOk r cs.exit c.value o &&
+      match o with
+      | .imm _ x => if x != 0 then chainEdgeOk r blks cs t nz else chainEdgeOk r blks cs e z
+      | .var _ => chainEdgeOk r blks cs t nz && chainEdgeOk r blks cs e z
+  | .unreachable, .base .unreachable => endsNoRet U cs.exitBU.body
+  | _, _ => haltOk P r cs.exitBlockSh || stopOk P r cs.exitBlockSh
+
+/-- Check a `checkedArith` split at `(bU, pos)` ending `u` with `br ovf panicU uNext`. -/
+def splitCheckedOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uNext : Nat)
+    (a : Abs) (st : Statement) (i : HStmt) : Option (SplitKind × Abs) :=
+  match st.kind, i with
+  | .define v (.binary op x y), ⟨[(z, zt), (ovf, ovft)], .base (.ovf oop ox oy)⟩ =>
+    (b.values[x.value]?).bind fun info =>
+    (intTy? P info.ty).bind fun ⟨bits, sg⟩ =>
+    match bU.term with
+    | .base (.br (.var cv) panicU dNext) =>
+      if 1 < bits ∧ ovfOpIs op sg oop = true ∧ a.cls x.value = some (.word bits sg) ∧
+          a.cls y.value = some (.word bits sg) ∧ valIs r x.value (some ox) = true ∧
+          valIs r y.value (some oy) = true ∧ v < b.values.size ∧
+          valClass P b v = some (.word bits sg) ∧ z ∉ a.dU ∧ ovf ∉ a.dU ∧ ovf ≠ z ∧
+          valIs r v (some (.var z)) = true ∧ cv = ovf ∧ dNext = uNext ∧
+          r.helpers.lookup panicU = some (.panic 0x11) then
+        some (.checkedArith op oop bits sg x.value y.value ox oy v z ovf zt ovft panicU,
+          ⟨(v, .word bits sg) :: a.dN, z :: ovf :: a.dU, a.slots⟩)
+      else none
+    | _ => none
+  | _, _ => none
+
+/-- Check a `divRem` (`div .wrapping` or `rem`) split across `(bU, bUNext[0])`. -/
+def splitDivRemOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uNext : Nat) (a : Abs)
+    (st : Statement) (i1 i2 : HStmt) : Option (SplitKind × Abs) :=
+  match st.kind, i1, i2 with
+  | .define v (.binary op x y), ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩,
+      ⟨[(z, zt)], .base (.bin bop ox oy)⟩ =>
+    (b.values[x.value]?).bind fun info =>
+    (intTy? P info.ty).bind fun ⟨bits, sg⟩ =>
+    match bU.term with
+    | .base (.br (.var cv) panicU dNext) =>
+      if 1 < bits ∧ divBinIs op sg bop = true ∧ eqZeroOperands bits oy a0 b0 = true ∧
+          a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧
+          valIs r x.value (some ox) = true ∧ valIs r y.value (some oy) = true ∧
+          v < b.values.size ∧ valClass P b v = some (.word bits sg) ∧
+          fz ∉ a.dU ∧ z ∉ a.dU ∧ z ≠ fz ∧ valIs r v (some (.var z)) = true ∧
+          cv = fz ∧ dNext = uNext ∧ r.helpers.lookup panicU = some (.panic 0x12) then
+        some (.divRem op bop bits sg x.value y.value ox oy v fz z fzt zt a0 b0 panicU,
+          ⟨(v, .word bits sg) :: a.dN, z :: fz :: a.dU, a.slots⟩)
+      else none
+    | _ => none
+  | _, _, _ => none
+
+/-- Check a `divChecked` (`div .checked`) split across `bU` and side block `bMid`. -/
+def splitDivCheckedOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uMid : Nat) (bMid : HBlock)
+    (uNext : Nat) (a : Abs) (st : Statement) (i1 : HStmt) : Option (SplitKind × Abs) :=
+  match st.kind, i1 with
+  | .define v (.binary (.div .checked) x y), ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩ =>
+    (b.values[x.value]?).bind fun info =>
+    (intTy? P info.ty).bind fun ⟨bits, sg⟩ =>
+    match bU.term, bMid.body, bMid.term with
+    | .base (.br (.var cv1) panicZeroU dMid),
+      [⟨[(z, zt), (ovf, ovft)], .divOvf dop ox oy⟩],
+      .base (.br (.var cv2) panicOvfU dNext) =>
+      if 1 < bits ∧ bMid.phis.isEmpty ∧ dop = (if sg then .sdivo else .udivo) ∧
+          eqZeroOperands bits oy a0 b0 = true ∧
+          a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧
+          valIs r x.value (some ox) = true ∧ valIs r y.value (some oy) = true ∧
+          v < b.values.size ∧ valClass P b v = some (.word bits sg) ∧
+          fz ∉ a.dU ∧ z ∉ a.dU ∧ ovf ∉ a.dU ∧ z ≠ fz ∧ ovf ≠ z ∧ ovf ≠ fz ∧
+          valIs r v (some (.var z)) = true ∧
+          cv1 = fz ∧ dMid = uMid ∧ cv2 = ovf ∧ dNext = uNext ∧
+          r.helpers.lookup panicZeroU = some (.panic 0x12) ∧
+          r.helpers.lookup panicOvfU = some (.panic 0x11) then
+        some (.divChecked bits sg x.value y.value ox oy v fz z ovf fzt zt ovft a0 b0 panicZeroU uMid panicOvfU bMid,
+          ⟨(v, .word bits sg) :: a.dN, z :: ovf :: fz :: a.dU, a.slots⟩)
+      else none
+    | _, _, _ => none
+  | _, _ => none
+
+/-! ### Soundness of `ChainSh` terminators and splits -/
+
+theorem chain_term_goto {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
+    {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {U : HModule} {blks : List ChainSh}
+    {cs : ChainSh} {hs : Fe.Sonatina.H.State} {dest : Nat} {rest : List Frame} {w : World}
+    (htok : chainTermOk P U r blks cs = true)
+    (hblks : ∀ ct ∈ blks, b.blocks[ct.n]? = some ct.blkN ∧
+      blockPhisOk b r ct.n ct.u ct.blkN ct.entryBU ct.base = true)
+    (hat : AtTerm fr cs.blkN) (hinv : Inv G s base P b r fr env cs.exit)
+    (ht : stepTerm I env hs cs.exitBU.term = .goto dest) :
+    ∃ ct ∈ blks, ∃ fr', dest = ct.u ∧ fr'.block = ct.n ∧ fr'.stmt = 0 ∧
+      StepTo P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w ∧
+      ∀ structs env₁, Fe.Sonatina.H.enter structs env (some cs.exitU) ct.entryBU = some env₁ →
+        Inv G s base P b r fr' env₁ (headAbsChain ct) := by
+  have hfb := hinv.body
+  have hblksE : ∀ bt ∈ blks.map (·.entryBlockSh), b.blocks[bt.n]? = some bt.blkN ∧
+      blockPhisOk b r bt.n bt.u bt.blkN bt.bU bt.base = true := by
+    intro bt hbt
+    obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
+    exact hblks ct hct
+  unfold chainTermOk at htok
+  split at htok
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    split at ht <;> cases ht
+  · next t d hN hU =>
+    rw [hU] at ht
+    simp only [stepTerm, TRes.goto.injEq] at ht
+    subst ht
+    obtain ⟨bt, hbt, vs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinv htok hblksE
+    obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
+    dsimp only [ChainSh.entryBlockSh] at hn hu hsz hpb hinvT
+    obtain ⟨hbl, -⟩ := hblks ct hct
+    refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vs, hu.symm, rfl, rfl, ?_, hinvT⟩
+    rw [hn]
+    exact stepTo_goto P host I hat hN (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
+  · next c t e o nz z hN hU =>
+    simp only [condOk, Bool.and_eq_true] at htok
+    obtain ⟨⟨hcls, hval⟩, hedges⟩ := htok
+    split at hcls
+    · next sg hc =>
+      obtain ⟨x, hx, hr⟩ := hinv.vals _ _ hc
+      rw [valIs_eq hval, Option.bind_some] at hr
+      rcases valRel_word_cases hr with ⟨n, -, -, h1, -⟩ | ⟨bb, rfl, hev, -⟩
+      · exact absurd rfl h1
+      · rw [hU] at ht
+        simp only [stepTerm, hev] at ht
+        have hd : dest = if bb then nz else z := by
+          cases bb <;> simp_all [Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
+        have hedge : chainEdgeOk r blks cs (if bb then t else e) (if bb then nz else z) = true := by
+          cases o with
+          | imm bits x0 =>
+            simp only [evalOp, Option.some.injEq, Fe.Sonatina.H.Val.int.injEq] at hev
+            obtain ⟨-, rfl⟩ := hev
+            cases bb <;> simpa using hedges
+          | var k =>
+            simp only [Bool.and_eq_true] at hedges
+            cases bb <;> simp [hedges.1, hedges.2]
+        obtain ⟨bt, hbt, vs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinv hedge hblksE
+        obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
+        dsimp only [ChainSh.entryBlockSh] at hn hu hsz hpb hinvT
+        obtain ⟨hbl, -⟩ := hblks ct hct
+        refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vs, hd.trans hu.symm, rfl, rfl, ?_, hinvT⟩
+        rw [hn]
+        exact stepTo_branch P host I hat hN hx (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
+    · cases hcls
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    cases ht
+  · obtain ⟨h1, h2, h3⟩ := stepTerm_goto ht
+    rcases Bool.or_eq_true_iff.mp htok with hh | hh
+    · rcases haltOk_term hh with ⟨a, b', hU⟩ | ⟨a, l, hU⟩
+      · exact absurd hU (h1 a b')
+      · exact absurd hU (h2 a l)
+    · obtain ⟨o, hU⟩ := stopOk_term hh
+      exact absurd hU (h3 o)
+
+theorem chain_term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List ChainSh} {cs : ChainSh}
+    {I : ExecutionEnv} {env : HEnv} {hs : Fe.Sonatina.H.State} {vals : List Fe.Sonatina.H.Val}
+    (htok : chainTermOk P U r blks cs = true) (ht : stepTerm I env hs cs.exitBU.term = .ret vals) :
+    termOk r cs.exit.dN cs.blkN.terminator cs.exitBU.term = true := by
+  obtain ⟨ops, hU⟩ := stepTerm_ret ht
+  have hh : haltOk P r cs.exitBlockSh = false := by
+    cases hh : haltOk P r cs.exitBlockSh
+    · rfl
+    · rcases haltOk_term hh with ⟨a, b, h⟩ | ⟨a, l, h⟩ <;>
+        dsimp only [ChainSh.exitBlockSh] at h <;> rw [hU] at h <;> cases h
+  have hs : stopOk P r cs.exitBlockSh = false := by
+    cases hs : stopOk P r cs.exitBlockSh
+    · rfl
+    · obtain ⟨o, h⟩ := stopOk_term hs
+      dsimp only [ChainSh.exitBlockSh] at h
+      rw [hU] at h
+      cases h
+  unfold chainTermOk at htok
+  dsimp only [ChainSh.exitBlockSh] at hh hs htok ⊢
+  rw [hU] at htok ⊢
+  cases hN : cs.blkN.terminator <;> simp only [hN] at htok ⊢
+  all_goals
+    first
+    | exact htok
+    | (rcases Bool.or_eq_true_iff.mp htok with hc | hc <;> simp_all)
+
+theorem chain_term_halt {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {I : ExecutionEnv} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {blks : List ChainSh} {cs : ChainSh}
+    {env env₂ : HEnv} {hs hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World}
+    (htok : chainTermOk P S.module r blks cs = true) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
+    (ht : stepTerm I env₂ hs₂ cs.exitBU.term = .halt o) (hinv : Inv G s base P b r fr env₂ cs.exit)
+    (hbl : b.blocks[fr.block]? = some cs.blkN)
+    (hst : fr.stmt = (carried cs.blkN cs.exitBU.term).length) (hq : Quiet rest) (hrel : StRel G s w hs₂) :
+    ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
+  unfold chainTermOk at htok
+  split at htok
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    split at ht <;> cases ht
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    cases ht
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    repeat' (split at ht)
+    all_goals cases ht
+  · exact (endsNoRet_sound htok hbody).elim
+  · let bs' : BlockSh := { cs.exitBlockSh with segs := (carried cs.blkN cs.exitBU.term).map (·, []) }
+    have hseg : bs'.segs.map (·.1) = carried cs.blkN cs.exitBU.term := by
+      simp [bs', Function.comp_def]
+    have hst' : fr.stmt = bs'.segs.length := by simpa [bs'] using hst
+    rcases Bool.or_eq_true_iff.mp htok with hh | hh
+    · have hh' : haltOk P r bs' = true := hh
+      obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh' ht hinv hbl hseg hst'
+      exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
+    · have hh' : stopOk P r bs' = true := hh
+      exact stopOk_sound hh' ht hinv hbl hseg hst' hq hrel
+
+/-- Runtime invariant passed from `u_j` into `u_{j+1}[0]` for `divRem` (`div .wrapping` / `rem`). -/
+structure HeadDiv where
+  u : Nat
+  st : Statement
+  op : BinOp
+  bop : Fe.Sonatina.BinOp
+  bits : Nat
+  sg : Bool
+  x : ValueId
+  y : ValueId
+  ox : Fe.Sonatina.Operand
+  oy : Fe.Sonatina.Operand
+  v : Nat
+  z : Nat
+  zt : Fe.Sonatina.Ty
+  fz : Nat
+  preExit : Abs
+  postExit : Abs
+  n : Int
+  m : Int
+  p : Nat
+  q : Nat
+
+def HeadDiv.inst (hd : HeadDiv) : HStmt :=
+  ⟨[(hd.z, hd.zt)], .base (.bin hd.bop hd.ox hd.oy)⟩
+
+def HeadDiv.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv) (hd : HeadDiv) : Prop :=
+  (∃ sid xOp yOp, hd.st = ⟨sid, .define hd.v (.binary hd.op xOp yOp)⟩ ∧ xOp.value = hd.x ∧ yOp.value = hd.y) ∧
+  ∃ info, b.values[hd.x]? = some info ∧ intTy? P info.ty = some ⟨hd.bits, hd.sg⟩ ∧ 1 < hd.bits ∧
+    divBinIs hd.op hd.sg hd.bop = true ∧
+    fr.env[hd.x]? = some (some (.int hd.n)) ∧ fr.env[hd.y]? = some (some (.int hd.m)) ∧
+    (Sem.IntTy.mk hd.bits hd.sg).fits hd.n = true ∧ (Sem.IntTy.mk hd.bits hd.sg).fits hd.m = true ∧
+    evalOp env hd.ox = some (.int hd.bits hd.p) ∧ evalOp env hd.oy = some (.int hd.bits hd.q) ∧
+    hd.q ≠ 0 ∧ hd.p = (Sem.IntTy.mk hd.bits hd.sg).pattern hd.n ∧
+    hd.q = (Sem.IntTy.mk hd.bits hd.sg).pattern hd.m ∧
+    hd.v < b.values.size ∧ hd.fz ∉ hd.preExit.dU ∧ hd.z ∉ hd.preExit.dU ∧ hd.z ≠ hd.fz ∧
+    r.val hd.v = some (.var hd.z) ∧
+    hd.postExit = ⟨(hd.v, .word hd.bits hd.sg) :: hd.preExit.dN, hd.z :: hd.fz :: hd.preExit.dU, hd.preExit.slots⟩
+
+/-- Runtime invariant passed from `u_j` into side block `uMid` for `divChecked`. -/
+structure DivMid where
+  midU : Nat
+  bMid : HBlock
+  st : Statement
+  bits : Nat
+  sg : Bool
+  x : ValueId
+  y : ValueId
+  ox : Fe.Sonatina.Operand
+  oy : Fe.Sonatina.Operand
+  v : Nat
+  z : Nat
+  zt : Fe.Sonatina.Ty
+  ovf : Nat
+  ovft : Fe.Sonatina.Ty
+  fz : Nat
+  panicOvfU : Nat
+  nextU : Nat
+  preExit : Abs
+  postExit : Abs
+  n : Int
+  m : Int
+  p : Nat
+  q : Nat
+
+def DivMid.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv) (dm : DivMid) : Prop :=
+  (∃ sid xOp yOp, dm.st = ⟨sid, .define dm.v (.binary (.div .checked) xOp yOp)⟩ ∧
+    xOp.value = dm.x ∧ yOp.value = dm.y) ∧
+  ∃ info, b.values[dm.x]? = some info ∧ intTy? P info.ty = some ⟨dm.bits, dm.sg⟩ ∧ 1 < dm.bits ∧
+    fr.env[dm.x]? = some (some (.int dm.n)) ∧ fr.env[dm.y]? = some (some (.int dm.m)) ∧
+    (Sem.IntTy.mk dm.bits dm.sg).fits dm.n = true ∧ (Sem.IntTy.mk dm.bits dm.sg).fits dm.m = true ∧
+    evalOp env dm.ox = some (.int dm.bits dm.p) ∧ evalOp env dm.oy = some (.int dm.bits dm.q) ∧
+    dm.q ≠ 0 ∧ dm.p = (Sem.IntTy.mk dm.bits dm.sg).pattern dm.n ∧
+    dm.q = (Sem.IntTy.mk dm.bits dm.sg).pattern dm.m ∧
+    dm.v < b.values.size ∧ dm.fz ∉ dm.preExit.dU ∧ dm.z ∉ dm.preExit.dU ∧ dm.ovf ∉ dm.preExit.dU ∧
+    dm.z ≠ dm.fz ∧ dm.ovf ≠ dm.z ∧ dm.ovf ≠ dm.fz ∧ r.val dm.v = some (.var dm.z) ∧
+    dm.bMid.phis = [] ∧
+    dm.bMid.body = [⟨[(dm.z, dm.zt), (dm.ovf, dm.ovft)],
+      .divOvf (if dm.sg then .sdivo else .udivo) dm.ox dm.oy⟩] ∧
+    dm.bMid.term = .base (.br (.var dm.ovf) dm.panicOvfU dm.nextU) ∧
+    r.helpers.lookup dm.panicOvfU = some (.panic 0x11) ∧
+    dm.postExit = ⟨(dm.v, .word dm.bits dm.sg) :: dm.preExit.dN,
+      dm.z :: dm.ovf :: dm.fz :: dm.preExit.dU, dm.preExit.slots⟩
+
+/-- What a split stage's tail instruction and `br` terminator achieve at `stepTerm`. -/
+def SplitTarget (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (base : Nat) (b : Body)
+    (r : FnRec) (rest : List Frame) (G : W) (s : InterpState) (w : World) (fr : Frame) (env : HEnv)
+    (stg : SplitStage) (dest : Nat) : Prop :=
+  (∃ hk, r.helpers.lookup dest = some hk ∧ HelperExit P host I ⟨fr :: rest⟩ s w hk) ∨
+  match stg.kind with
+  | .checkedArith .. =>
+    dest = stg.nextU ∧ ∃ fr', Steps P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w ∧
+      fr'.block = fr.block ∧ fr'.stmt = fr.stmt + 1 ∧ Inv G s base P b r fr' env stg.postExit
+  | .divRem .. =>
+    ∃ hd : HeadDiv, dest = stg.nextU ∧ hd.u = stg.nextU ∧ hd.st = stg.splitStmt ∧
+      hd.preExit = stg.preExit ∧ hd.postExit = stg.postExit ∧ stg.nextHeadInst? = some hd.inst ∧
+      Inv G s base P b r fr env stg.preExit ∧ hd.Valid P b r fr env
+  | .divChecked _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ midU _ bMid =>
+    ∃ dm : DivMid, dest = dm.midU ∧ dm.midU = midU ∧ dm.bMid = bMid ∧
+      dm.nextU = stg.nextU ∧ dm.st = stg.splitStmt ∧
+      dm.preExit = stg.preExit ∧ dm.postExit = stg.postExit ∧
+      Inv G s base P b r fr env stg.preExit ∧ dm.Valid P b r fr env
+
+/-- Soundness of the head division/remainder instruction at index `0` of `u_{j+1}` after the zero check passed. -/
+theorem headDiv_step {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {blk : Block}
+    {hd : HeadDiv} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hinv : Inv G s base P b r fr env hd.preExit) (hval : hd.Valid P b r fr env)
+    (hat : AtStmt fr blk hd.st) (hrel : StRel G s w hs) (hrun : InstRun S I env hs hd.inst o) :
+    Sim P host I base b r rest G s w fr hd.postExit 1 o := by
+  obtain ⟨⟨sid, xOp, yOp, hst, hxEq, hyEq⟩, info, hinfo, hty, hb, hbin, hfx, hfy, hn, hm, hex, hey, hq0, hpEq, hqEq,
+    hv, hfz, hz, hne, hrv, hpost⟩ := hval
+  rw [hst] at hat
+  rw [← hxEq] at hfx hinfo
+  rw [← hyEq] at hfy
+  have hq0' : (Sem.IntTy.mk hd.bits hd.sg).pattern hd.m ≠ 0 := hqEq ▸ hq0
+  obtain ⟨z, har, _, hrelZ⟩ := divBinIs_rel (W := G) (s := s) hbin hb hn hm hq0'
+  have hstep : stepInst S.ctx I env hs (.base (.bin hd.bop hd.ox hd.oy)) =
+      .ok [.int hd.bits (hd.bop.eval hd.bits ((Sem.IntTy.mk hd.bits hd.sg).pattern hd.n)
+        ((Sem.IntTy.mk hd.bits hd.sg).pattern hd.m))] hs := by
+    rw [← hpEq, ← hqEq]
+    simp [stepInst, hex, hey, divBinIs_generic hbin, Fe.Sonatina.H.binVal, Fe.Sonatina.H.Val.isScalar,
+      Fe.Sonatina.H.Val.bits]
+  have hexpr : Fold.exprP P b (Fold.valP fr) (.binary hd.op xOp yOp) = some (.int z) := by
+    cases hop : hd.op with
+    | div ov =>
+      cases ov with
+      | wrapping =>
+        rw [hop] at har
+        simp [Fold.exprP, hinfo, Fold.valP, hfx, hfy, Fold.binaryP, hty, har, Fold.opP]
+      | _ => simp [divBinIs, hop] at hbin
+    | rem =>
+      rw [hop] at har
+      simp [Fold.exprP, hinfo, Fold.valP, hfx, hfy, Fold.binaryP, hty, har, Fold.opP]
+    | _ => simp [divBinIs, hop] at hbin
+  have hsteps : Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal hd.v (.int z)).succ :: rest⟩ s w :=
+    .single (Fold.stepTo_exprP hat hinv.body (fun _ _ h => Fold.valP_some h) hexpr (hinv.envSize ▸ hv))
+  rw [hpost]
+  unfold HeadDiv.inst at hrun
+  cases hrun with
+  | step hi hbv =>
+    rw [hstep] at hi; cases hi
+    have henv := bindVals_one hbv
+    subst henv
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s, hsteps, rfl, rfl, ?_, hrel⟩
+    refine Inv.setVal hinv (fun k hk => ?_) (fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h)) hv ?_ ?_
+    · exact insert_ne (fun he => hz (he ▸ hk))
+    · rw [hrv]
+      simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+      exact hrelZ
+    · intro k hk
+      rw [hrv] at hk
+      cases hk
+      exact List.mem_cons_self
+  | exit hi => rw [hstep] at hi; cases hi
+  | ub hi => rw [hstep] at hi; cases hi
+  | alloca hi => simp [HeadDiv.inst] at hi
+  | objAlloc hi => simp [HeadDiv.inst] at hi
+  | malloc hi => simp [HeadDiv.inst] at hi
+  | exhausted hi => simp [HeadDiv.inst] at hi
+
+/-- What `splitCheckedOk`, `splitDivRemOk`, or `splitDivCheckedOk` establishes at the end of `stg`. -/
+def SplitStageOk (P : Program) (b : Body) (r : FnRec) (stg : SplitStage) : Prop :=
+  match stg.kind with
+  | .checkedArith .. => splitCheckedOk P b r stg.bU stg.nextU stg.preExit stg.splitStmt stg.tailInst =
+      some (stg.kind, stg.postExit)
+  | .divRem .. => ∃ i2, splitDivRemOk P b r stg.bU stg.nextU stg.preExit stg.splitStmt stg.tailInst i2 =
+      some (stg.kind, stg.postExit)
+  | .divChecked _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ midU _ bMid =>
+    splitDivCheckedOk P b r stg.bU midU bMid stg.nextU stg.preExit stg.splitStmt stg.tailInst =
+      some (stg.kind, stg.postExit)
+
+private theorem ite_some_eq {α : Type _} {P : Prop} [Decidable P] {x y : α}
+    (h : (if P then some x else none) = some y) : P ∧ x = y := by
+  by_cases hp : P <;> simp_all
+
+theorem splitCheckedOk_spec {P : Program} {b : Body} {r : FnRec} {bU : HBlock} {uNext : Nat}
+    {a : Abs} {st : Statement} {i : HStmt} {kind : SplitKind} {post : Abs}
+    (h : splitCheckedOk P b r bU uNext a st i = some (kind, post)) :
+    ∃ sid v op x y z zt ovf ovft oop ox oy info bits sg panicU,
+      st = ⟨sid, .define v (.binary op x y)⟩ ∧
+      i = ⟨[(z, zt), (ovf, ovft)], .base (.ovf oop ox oy)⟩ ∧
+      b.values[x.value]? = some info ∧ intTy? P info.ty = some ⟨bits, sg⟩ ∧
+      bU.term = .base (.br (.var ovf) panicU uNext) ∧
+      1 < bits ∧ ovfOpIs op sg oop = true ∧
+      a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧
+      r.val x.value = some ox ∧ r.val y.value = some oy ∧
+      v < b.values.size ∧ z ∉ a.dU ∧ ovf ∉ a.dU ∧ ovf ≠ z ∧ r.val v = some (.var z) ∧
+      r.helpers.lookup panicU = some (.panic 0x11) ∧
+      kind = .checkedArith op oop bits sg x.value y.value ox oy v z ovf zt ovft panicU ∧
+      post = ⟨(v, .word bits sg) :: a.dN, z :: ovf :: a.dU, a.slots⟩ := by
+  rcases st with ⟨sid, sk⟩
+  simp only [splitCheckedOk] at h
+  cases sk with
+  | define v e =>
+    cases e with
+    | binary op x y =>
+      rcases i with ⟨dsts, hi⟩
+      cases dsts with
+      | nil => simp at h
+      | cons p1 rest1 =>
+        cases rest1 with
+        | nil => simp at h
+        | cons p2 rest2 =>
+          cases rest2 with
+          | cons _ _ => simp at h
+          | nil =>
+            cases hi with
+            | base bi =>
+              cases bi with
+              | ovf oop ox oy =>
+                rcases p1 with ⟨z, zt⟩; rcases p2 with ⟨ovf, ovft⟩
+                simp only [Option.bind_eq_some_iff] at h
+                obtain ⟨info, hinfo, ⟨bits, sg⟩, hty, h⟩ := h
+                cases htm : bU.term with
+                | base t =>
+                  cases t with
+                  | br cond panicU dNext =>
+                    cases cond with
+                    | var cv =>
+                      simp only [htm] at h
+                      obtain ⟨hc, heq⟩ := ite_some_eq h
+                      obtain ⟨rfl, rfl⟩ := heq
+                      obtain ⟨hb, hop, hcx, hcy, hvx, hvy, hv, -, hz, hovf, hne, hrv, hcv, hdN, hpan⟩ := hc
+                      exact ⟨sid, v, op, x, y, z, zt, ovf, ovft, oop, ox, oy, info, bits, sg, panicU,
+                        rfl, rfl, hinfo, hty, by rw [hcv, hdN], hb, hop, hcx, hcy, valIs_eq hvx, valIs_eq hvy,
+                        hv, hz, hovf, hne, valIs_eq hrv, hpan, rfl, rfl⟩
+                    | imm _ _ => simp [htm] at h
+                  | _ => simp [htm] at h
+                | _ => simp [htm] at h
+              | _ => simp at h
+            | _ => simp at h
+    | _ => simp [splitCheckedOk] at h
+  | _ => simp [splitCheckedOk] at h
+
+theorem splitDivRemOk_spec {P : Program} {b : Body} {r : FnRec} {bU : HBlock} {uNext : Nat}
+    {a : Abs} {st : Statement} {i1 i2 : HStmt} {kind : SplitKind} {post : Abs}
+    (h : splitDivRemOk P b r bU uNext a st i1 i2 = some (kind, post)) :
+    ∃ sid v op x y fz fzt a0 b0 z zt bop ox oy info bits sg panicU,
+      st = ⟨sid, .define v (.binary op x y)⟩ ∧
+      i1 = ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩ ∧
+      i2 = ⟨[(z, zt)], .base (.bin bop ox oy)⟩ ∧
+      b.values[x.value]? = some info ∧ intTy? P info.ty = some ⟨bits, sg⟩ ∧
+      bU.term = .base (.br (.var fz) panicU uNext) ∧
+      1 < bits ∧ divBinIs op sg bop = true ∧ eqZeroOperands bits oy a0 b0 = true ∧
+      a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧
+      r.val x.value = some ox ∧ r.val y.value = some oy ∧
+      v < b.values.size ∧ fz ∉ a.dU ∧ z ∉ a.dU ∧ z ≠ fz ∧ r.val v = some (.var z) ∧
+      r.helpers.lookup panicU = some (.panic 0x12) ∧
+      kind = .divRem op bop bits sg x.value y.value ox oy v fz z fzt zt a0 b0 panicU ∧
+      post = ⟨(v, .word bits sg) :: a.dN, z :: fz :: a.dU, a.slots⟩ := by
+  rcases st with ⟨sid, sk⟩
+  simp only [splitDivRemOk] at h
+  cases sk with
+  | define v e =>
+    cases e with
+    | binary op x y =>
+      rcases i1 with ⟨dsts1, hi1⟩
+      rcases i2 with ⟨dsts2, hi2⟩
+      cases dsts1 with
+      | cons p1 rest1 =>
+        cases rest1 with
+        | nil =>
+          cases dsts2 with
+          | cons p2 rest2 =>
+            cases rest2 with
+            | nil =>
+              cases hi1 with
+              | base bi1 =>
+                cases bi1 with
+                | cmp cop a0 b0 =>
+                  cases cop with
+                  | eq =>
+                    cases hi2 with
+                    | base bi2 =>
+                      cases bi2 with
+                      | bin bop ox oy =>
+                        rcases p1 with ⟨fz, fzt⟩; rcases p2 with ⟨z, zt⟩
+                        simp only [Option.bind_eq_some_iff] at h
+                        obtain ⟨info, hinfo, ⟨bits, sg⟩, hty, h⟩ := h
+                        cases htm : bU.term with
+                        | base t =>
+                          cases t with
+                          | br cond panicU dNext =>
+                            cases cond with
+                            | var cv =>
+                              simp only [htm] at h
+                              obtain ⟨hc, heq⟩ := ite_some_eq h
+                              obtain ⟨rfl, rfl⟩ := heq
+                              obtain ⟨hb, hdb, heqz, hcx, hcy, hvx, hvy, hv, -, hfz, hz, hne, hrv, hcv, hdN, hpan⟩ := hc
+                              exact ⟨sid, v, op, x, y, fz, fzt, a0, b0, z, zt, bop, ox, oy, info, bits, sg, panicU,
+                                rfl, rfl, rfl, hinfo, hty, by rw [hcv, hdN], hb, hdb, heqz, hcx, hcy, valIs_eq hvx, valIs_eq hvy,
+                                hv, hfz, hz, hne, valIs_eq hrv, hpan, rfl, rfl⟩
+                            | imm _ _ => simp [htm] at h
+                          | _ => simp [htm] at h
+                        | _ => simp [htm] at h
+                      | _ => simp at h
+                    | _ => simp at h
+                  | _ => simp at h
+                | _ => simp at h
+              | _ => simp at h
+            | cons _ _ => simp at h
+          | nil => simp at h
+        | cons _ _ => simp at h
+      | nil => simp at h
+    | _ => simp [splitDivRemOk] at h
+  | _ => simp [splitDivRemOk] at h
+
+theorem splitDivCheckedOk_spec {P : Program} {b : Body} {r : FnRec} {bU : HBlock} {uMid : Nat}
+    {bMid : HBlock} {uNext : Nat} {a : Abs} {st : Statement} {i1 : HStmt} {kind : SplitKind} {post : Abs}
+    (h : splitDivCheckedOk P b r bU uMid bMid uNext a st i1 = some (kind, post)) :
+    ∃ sid v x y fz fzt a0 b0 z zt ovf ovft dop ox oy info bits sg panicZeroU panicOvfU,
+      st = ⟨sid, .define v (.binary (.div .checked) x y)⟩ ∧
+      i1 = ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩ ∧
+      b.values[x.value]? = some info ∧ intTy? P info.ty = some ⟨bits, sg⟩ ∧
+      bU.term = .base (.br (.var fz) panicZeroU uMid) ∧
+      bMid.phis = [] ∧
+      bMid.body = [⟨[(z, zt), (ovf, ovft)], .divOvf dop ox oy⟩] ∧
+      bMid.term = .base (.br (.var ovf) panicOvfU uNext) ∧
+      dop = (if sg then .sdivo else .udivo) ∧
+      1 < bits ∧ eqZeroOperands bits oy a0 b0 = true ∧
+      a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧
+      r.val x.value = some ox ∧ r.val y.value = some oy ∧
+      v < b.values.size ∧ fz ∉ a.dU ∧ z ∉ a.dU ∧ ovf ∉ a.dU ∧ z ≠ fz ∧ ovf ≠ z ∧ ovf ≠ fz ∧
+      r.val v = some (.var z) ∧
+      r.helpers.lookup panicZeroU = some (.panic 0x12) ∧
+      r.helpers.lookup panicOvfU = some (.panic 0x11) ∧
+      kind = .divChecked bits sg x.value y.value ox oy v fz z ovf fzt zt ovft a0 b0 panicZeroU uMid panicOvfU bMid ∧
+      post = ⟨(v, .word bits sg) :: a.dN, z :: ovf :: fz :: a.dU, a.slots⟩ := by
+  rcases st with ⟨sid, sk⟩
+  simp only [splitDivCheckedOk] at h
+  cases sk with
+  | define v e =>
+    cases e with
+    | binary op x y =>
+      cases op with
+      | div ov =>
+        cases ov with
+        | checked =>
+          rcases i1 with ⟨dsts1, hi1⟩
+          cases dsts1 with
+          | cons p1 rest1 =>
+            cases rest1 with
+            | nil =>
+              cases hi1 with
+              | base bi1 =>
+                cases bi1 with
+                | cmp cop a0 b0 =>
+                  cases cop with
+                  | eq =>
+                    rcases p1 with ⟨fz, fzt⟩
+                    simp only [Option.bind_eq_some_iff] at h
+                    obtain ⟨info, hinfo, ⟨bits, sg⟩, hty, h⟩ := h
+                    cases htm : bU.term with
+                    | base t1 =>
+                      cases t1 with
+                      | br cond1 panicZeroU dMid =>
+                        cases cond1 with
+                        | var cv1 =>
+                          cases hbm : bMid.body with
+                          | cons bi restM =>
+                            cases restM with
+                            | nil =>
+                              rcases bi with ⟨dstsM, instM⟩
+                              cases dstsM with
+                              | cons pm1 restpm1 =>
+                                cases restpm1 with
+                                | cons pm2 restpm2 =>
+                                  cases restpm2 with
+                                  | nil =>
+                                    cases instM with
+                                    | divOvf dop ox oy =>
+                                      cases hmt : bMid.term with
+                                      | base t2 =>
+                                        cases t2 with
+                                        | br cond2 panicOvfU dNext =>
+                                          cases cond2 with
+                                          | var cv2 =>
+                                            rcases pm1 with ⟨z, zt⟩; rcases pm2 with ⟨ovf, ovft⟩
+                                            simp only [htm, hbm, hmt] at h
+                                            obtain ⟨hc, heq⟩ := ite_some_eq h
+                                            obtain ⟨rfl, rfl⟩ := heq
+                                            obtain ⟨hb1, hmPhis, hdop, heqz, hcx, hcy, hvx, hvy, hv, -, hfz, hz, hovf,
+                                              hnz, hno, hnof, hrv, hcv1, hdM, hcv2, hdN, hpan0, hpan1⟩ := hc
+                                            exact ⟨sid, v, x, y, fz, fzt, a0, b0, z, zt, ovf, ovft, dop, ox, oy, info,
+                                              bits, sg, panicZeroU, panicOvfU, rfl, rfl, hinfo, hty, by rw [hcv1, hdM],
+                                              List.isEmpty_iff.mp hmPhis, rfl, by rw [hcv2, hdN], hdop, hb1, heqz, hcx, hcy,
+                                              valIs_eq hvx, valIs_eq hvy, hv, hfz, hz, hovf, hnz, hno, hnof, valIs_eq hrv,
+                                              hpan0, hpan1, rfl, rfl⟩
+                                          | imm _ _ => simp [htm, hbm, hmt] at h
+                                        | _ => simp [htm, hbm, hmt] at h
+                                      | _ => simp [htm, hbm, hmt] at h
+                                    | _ => simp [htm, hbm] at h
+                                  | cons _ _ => simp [htm, hbm] at h
+                                | nil => simp [htm, hbm] at h
+                              | nil => simp [htm, hbm] at h
+                            | cons _ _ => simp [htm, hbm] at h
+                          | nil => simp [htm, hbm] at h
+                        | imm _ _ => simp [htm] at h
+                      | _ => simp [htm] at h
+                    | _ => simp [htm] at h
+                  | _ => simp at h
+                | _ => simp at h
+              | _ => simp at h
+            | cons _ _ => simp at h
+          | nil => simp at h
+        | _ => simp [splitDivCheckedOk] at h
+      | _ => simp [splitDivCheckedOk] at h
+    | _ => simp [splitDivCheckedOk] at h
+  | _ => simp [splitDivCheckedOk] at h
+
+private theorem invAgree {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
+    {fr : Frame} {env env' : HEnv} {a : Abs}
+    (h : Inv G s base P b r fr env a) (hag : ∀ k ∈ a.dU, env'[k]? = env[k]?) :
+    Inv G s base P b r fr env' a :=
+  ⟨h.work, h.pending, h.borrows, h.sessions,
+    fun v c hv => let ⟨y, hy, hr⟩ := h.vals v c hv
+      ⟨y, hy, by rwa [bind_evalOp_agree (h.rho v c hv) hag]⟩,
+    h.rho, h.roots.agree (fun j hj => hag j (h.varsIn j hj)), h.varsIn,
+    h.body, h.flags, h.envSize, h.baseLe⟩
+
+/-- Soundness of the split instruction at the end of `stg.u`: no halt/ub, and `stepTerm` satisfies `SplitTarget`. -/
+theorem splitTail_step {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {blk : Block}
+    {stg : SplitStage} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : SplitStageOk P b r stg) (hinv : Inv G s base P b r fr env stg.preExit)
+    (hat : AtStmt fr blk stg.splitStmt) (hrel : StRel G s w hs) (hrun : InstRun S I env hs stg.tailInst o) :
+    (∀ out, o = .halt out → False) ∧
+    (∀ env' hs', o = .cont env' hs' → StRel G s w hs' ∧ Inv G s base P b r fr env' stg.preExit ∧
+      (∀ dest, stepTerm I env' hs' stg.bU.term = .goto dest →
+        SplitTarget P host I base b r rest G s w fr env' stg dest) ∧
+      (∀ vals, stepTerm I env' hs' stg.bU.term ≠ .ret vals) ∧
+      (∀ out, stepTerm I env' hs' stg.bU.term ≠ .halt out)) := by
+  cases hk : stg.kind with
+  | checkedArith op oop bits sg x y ox oy v z ovf zt ovft panicU =>
+    simp only [SplitStageOk, hk] at hok
+    obtain ⟨sid, v', op', xOp, yOp, z', zt', ovf', ovft', oop', ox', oy', info, bits', sg', panicU',
+      hst, _, hinfo, hty, hterm, hb, hop, hcx, hcy, hvx, hvy, hv, hz, hovf, hne, hrv, hpan, hkeq, hpost⟩ :=
+      splitCheckedOk_spec hok
+    cases hkeq
+    have hti' : stg.tailInst = ⟨[(z, zt), (ovf, ovft)], .base (.ovf oop ox oy)⟩ := by
+      simp [SplitStage.tailInst, hk]
+    rw [hti'] at hrun
+    obtain ⟨vx, hfx, hrx⟩ := hinv.vals _ _ hcx
+    obtain ⟨vy, hfy, hry⟩ := hinv.vals _ _ hcy
+    rw [hvx, Option.bind_some] at hrx
+    rw [hvy, Option.bind_some] at hry
+    rcases valRel_word_cases hrx with ⟨n, rfl, hex, -, hn⟩ | ⟨_, _, -, h1⟩
+    · rcases valRel_word_cases hry with ⟨m, rfl, hey, -, hm⟩ | ⟨_, _, -, h1⟩
+      · have hstep := stepInst_ovf (ctx := S.ctx) (I := I) (st := hs) (oop := oop) hex hey
+        cases hrun with
+        | step hi hbv =>
+          refine ⟨(fun _ h => by cases h), fun env' hs' heq => ?_⟩
+          obtain ⟨he1, he2⟩ := BOut.cont.inj heq
+          rw [he1] at hbv
+          rw [he2] at hi
+          rw [hstep] at hi; cases hi
+          have hnd : ([(z, zt), (ovf, ovft)].map (·.1)).Nodup := by simp [hne.symm]
+          have henvZ : env'[z]? = some (.int bits (oop.eval bits ((Sem.IntTy.mk bits sg).pattern n)
+              ((Sem.IntTy.mk bits sg).pattern m)).1) := bindVals_get_any hbv hnd (j := 0) rfl rfl
+          have henvOvf : env'[ovf]? = some (.int 1 (if (oop.eval bits ((Sem.IntTy.mk bits sg).pattern n)
+              ((Sem.IntTy.mk bits sg).pattern m)).2 then 1 else 0)) := bindVals_get_any hbv hnd (j := 1) rfl rfl
+          have hagr : ∀ k, k ∈ stg.preExit.dU → env'[k]? = env[k]? := fun k hkU =>
+            bindVals_agree hbv (fun hmem => by
+              simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hmem
+              rcases hmem with rfl | rfl <;> contradiction)
+          refine ⟨hrel, invAgree hinv hagr, fun dest hgt => ?_, ?_, ?_⟩
+          · have hovRel := ovfOpIs_rel (W := G) (s := s) hop hb hn hm
+            dsimp only at hovRel
+            rw [hterm] at hgt
+            simp only [stepTerm, evalOp, henvOvf, Fe.Sonatina.H.Val.isScalar,
+              Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, ↓reduceIte] at hgt
+            cases hovFlag : (oop.eval bits ((Sem.IntTy.mk bits sg).pattern n)
+                ((Sem.IntTy.mk bits sg).pattern m)).2
+            · simp only [hovFlag, Bool.false_eq_true, ↓reduceIte, TRes.goto.injEq] at hgt
+              simp only [hovFlag, ↓reduceIte] at hovRel
+              obtain ⟨zv, har, _, hrelZ⟩ := hovRel
+              subst hgt
+              right
+              simp only [hk]
+              have hexpr : Fold.exprP P b (Fold.valP fr) (.binary op xOp yOp) = some (.int zv) := by
+                cases hop' : op with
+                | add ov =>
+                  cases ov with
+                  | checked => rw [hop'] at har; simp [Fold.exprP, hinfo, Fold.valP, hfx, hfy, Fold.binaryP, hty, har, Fold.opP]
+                  | wrapping => simp [ovfOpIs, hop'] at hop
+                | sub ov =>
+                  cases ov with
+                  | checked => rw [hop'] at har; simp [Fold.exprP, hinfo, Fold.valP, hfx, hfy, Fold.binaryP, hty, har, Fold.opP]
+                  | wrapping => simp [ovfOpIs, hop'] at hop
+                | mul ov =>
+                  cases ov with
+                  | checked => rw [hop'] at har; simp [Fold.exprP, hinfo, Fold.valP, hfx, hfy, Fold.binaryP, hty, har, Fold.opP]
+                  | wrapping => simp [ovfOpIs, hop'] at hop
+                | _ => simp [ovfOpIs, hop'] at hop
+              have hsteps : Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.int zv)).succ :: rest⟩ s w :=
+                .single (Fold.stepTo_exprP (hst ▸ hat) hinv.body (fun _ _ h => Fold.valP_some h)
+                  hexpr (hinv.envSize ▸ hv))
+              refine ⟨rfl, (fr.setVal v (.int zv)).succ, hsteps, rfl, rfl, ?_⟩
+              rw [hpost]
+              exact Inv.setVal hinv hagr (fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h)) hv
+                (by rw [hrv]; simp [evalOp, henvZ, hrelZ])
+                (fun k hkV => by rw [hrv] at hkV; cases hkV; exact List.mem_cons_self)
+            · simp only [hovFlag, Bool.true_eq_false, ↓reduceIte, TRes.goto.injEq] at hgt
+              simp only [hovFlag, Bool.true_eq_false, ↓reduceIte] at hovRel
+              subst hgt
+              left
+              exact ⟨.panic 0x11, hpan, stepExits_binary_panic (hst ▸ hat) hinv.body hinfo hty hfx hfy hovRel⟩
+          · intro vals heq; rw [hterm] at heq
+            simp [stepTerm, evalOp, henvOvf, Fe.Sonatina.H.Val.isScalar] at heq
+          · intro out heq; rw [hterm] at heq
+            simp [stepTerm, evalOp, henvOvf, Fe.Sonatina.H.Val.isScalar] at heq
+        | exit hi => rw [hstep] at hi; cases hi
+        | ub hi => rw [hstep] at hi; cases hi
+        | alloca hi => simp at hi
+        | objAlloc hi => simp at hi
+        | malloc hi => simp at hi
+        | exhausted hi => simp at hi
+      · omega
+    · omega
+  | divRem op bop bits sg x y ox oy v fz z fzt zt a0 b0 panicU =>
+    simp only [SplitStageOk, hk] at hok
+    obtain ⟨i2, hok⟩ := hok
+    obtain ⟨sid, v', op', xOp, yOp, fz', fzt', a0', b0', z', zt', bop', ox', oy', info, bits', sg', panicU',
+      hst, _, _, hinfo, hty, hterm, hb, hdb, heqz, hcx, hcy, hvx, hvy, hv, hfz, hz, hne, hrv, hpan, hkeq, hpost⟩ :=
+      splitDivRemOk_spec hok
+    cases hkeq
+    have hti' : stg.tailInst = ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩ := by simp [SplitStage.tailInst, hk]
+    rw [hti'] at hrun
+    obtain ⟨vx, hfx, hrx⟩ := hinv.vals _ _ hcx
+    obtain ⟨vy, hfy, hry⟩ := hinv.vals _ _ hcy
+    rw [hvx, Option.bind_some] at hrx
+    rw [hvy, Option.bind_some] at hry
+    rcases valRel_word_cases hrx with ⟨n, rfl, hex, -, hn⟩ | ⟨_, _, -, h1⟩
+    · rcases valRel_word_cases hry with ⟨m, rfl, hey, -, hm⟩ | ⟨_, _, -, h1⟩
+      · obtain ⟨pa, pb, hea, heb, heqEval⟩ := eqZeroOperands_eval heqz hey
+        have hstep := stepInst_cmp (ctx := S.ctx) (I := I) (st := hs) (cop := .eq) hea heb
+        rw [heqEval] at hstep
+        cases hrun with
+        | step hi hbv =>
+          rw [hstep] at hi; cases hi
+          have henv := bindVals_one hbv
+          subst henv
+          have henvFz : (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0)))[fz]? =
+              some (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0)) :=
+            Std.TreeMap.getElem?_insert_self
+          have hagr : ∀ k, k ∈ stg.preExit.dU →
+              (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0)))[k]? = env[k]? :=
+            fun k hkU => insert_ne (fun he => hfz (he ▸ hkU))
+          have hinv' : Inv G s base P b r fr
+              (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0))) stg.preExit :=
+            invAgree hinv hagr
+          have hex' : evalOp (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0))) ox =
+              some (.int bits ((Sem.IntTy.mk bits sg).pattern n)) := by
+            have he := bind_evalOp_agree (hinv.rho _ _ hcx) hagr
+            rw [hvx, Option.bind_some, Option.bind_some] at he
+            exact he.trans hex
+          have hey' : evalOp (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0))) oy =
+              some (.int bits ((Sem.IntTy.mk bits sg).pattern m)) := by
+            have he := bind_evalOp_agree (hinv.rho _ _ hcy) hagr
+            rw [hvy, Option.bind_some, Option.bind_some] at he
+            exact he.trans hey
+          refine ⟨(fun _ h => by cases h), fun _ _ heq => ?_⟩
+          cases heq
+          refine ⟨hrel, hinv', fun dest hgt => ?_, ?_, ?_⟩
+          · rw [hterm] at hgt
+            simp only [stepTerm, evalOp, henvFz, Fe.Sonatina.H.Val.isScalar,
+              Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, ↓reduceIte] at hgt
+            by_cases hq0 : (Sem.IntTy.mk bits sg).pattern m = 0
+            · simp only [beq_iff_eq, hq0, ↓reduceIte, TRes.goto.injEq] at hgt
+              subst hgt
+              left
+              refine ⟨.panic 0x12, hpan, ?_⟩
+              have hm0 : m = 0 := (pattern_eq_zero_iff (by omega) hm).mp hq0
+              have hfail : (Sem.IntTy.mk bits sg).arith op n m = .error (.panic 0x12) := by
+                cases hop' : op with
+                | div ov =>
+                  cases ov with
+                  | wrapping => simp [Sem.IntTy.arith, hm0]
+                  | checked => simp [divBinIs, hop'] at hdb
+                | rem => simp [Sem.IntTy.arith, hm0]
+                | _ => simp [divBinIs, hop'] at hdb
+              exact stepExits_binary_panic (hst ▸ hat) hinv.body hinfo hty hfx hfy hfail
+            · have hbf : ((Sem.IntTy.mk bits sg).pattern m == 0) = false := beq_false_of_ne hq0
+              simp only [hbf, Bool.false_eq_true, ↓reduceIte, TRes.goto.injEq] at hgt
+              subst hgt
+              right
+              simp only [hk]
+              refine ⟨⟨stg.nextU, stg.splitStmt, op, bop, bits, sg, xOp.value, yOp.value, ox, oy, v, z, zt, fz,
+                stg.preExit, stg.postExit, n, m, (Sem.IntTy.mk bits sg).pattern n, (Sem.IntTy.mk bits sg).pattern m⟩,
+                rfl, rfl, rfl, rfl, rfl, by simp [SplitStage.nextHeadInst?, HeadDiv.inst, hk], hinv', ?_⟩
+              exact ⟨⟨sid, xOp, yOp, hst, rfl, rfl⟩, info, hinfo, hty, hb, hdb, hfx, hfy, hn, hm,
+                hex', hey', hq0, rfl, rfl, hv, hfz, hz, hne, hrv, hpost⟩
+          · intro vals heq; rw [hterm] at heq
+            simp [stepTerm, evalOp, henvFz, Fe.Sonatina.H.Val.isScalar] at heq
+          · intro out heq; rw [hterm] at heq
+            simp [stepTerm, evalOp, henvFz, Fe.Sonatina.H.Val.isScalar] at heq
+        | exit hi => rw [hstep] at hi; cases hi
+        | ub hi => rw [hstep] at hi; cases hi
+        | alloca hi => simp at hi
+        | objAlloc hi => simp at hi
+        | malloc hi => simp at hi
+        | exhausted hi => simp at hi
+      · omega
+    · omega
+  | divChecked bits sg x y ox oy v fz z ovf fzt zt ovft a0 b0 panicZeroU midU panicOvfU bMid =>
+    simp only [SplitStageOk, hk] at hok
+    obtain ⟨sid, v', xOp, yOp, fz', fzt', a0', b0', z', zt', ovf', ovft', dop, ox', oy', info, bits', sg',
+      panicZeroU', panicOvfU', hst, _, hinfo, hty, hterm, hmPhis, hbMid, hmTerm, hdop, hb, heqz, hcx, hcy,
+      hvx, hvy, hv, hfz, hz, hovf, hnz, hno, hnof, hrv, hpan0, hpan1, hkeq, hpost⟩ :=
+      splitDivCheckedOk_spec hok
+    cases hkeq
+    have hti' : stg.tailInst = ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩ := by simp [SplitStage.tailInst, hk]
+    rw [hti'] at hrun
+    obtain ⟨vx, hfx, hrx⟩ := hinv.vals _ _ hcx
+    obtain ⟨vy, hfy, hry⟩ := hinv.vals _ _ hcy
+    rw [hvx, Option.bind_some] at hrx
+    rw [hvy, Option.bind_some] at hry
+    rcases valRel_word_cases hrx with ⟨n, rfl, hex, -, hn⟩ | ⟨_, _, -, h1⟩
+    · rcases valRel_word_cases hry with ⟨m, rfl, hey, -, hm⟩ | ⟨_, _, -, h1⟩
+      · obtain ⟨pa, pb, hea, heb, heqEval⟩ := eqZeroOperands_eval heqz hey
+        have hstep := stepInst_cmp (ctx := S.ctx) (I := I) (st := hs) (cop := .eq) hea heb
+        rw [heqEval] at hstep
+        cases hrun with
+        | step hi hbv =>
+          rw [hstep] at hi; cases hi
+          have henv := bindVals_one hbv
+          subst henv
+          have henvFz : (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0)))[fz]? =
+              some (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0)) :=
+            Std.TreeMap.getElem?_insert_self
+          have hagr : ∀ k, k ∈ stg.preExit.dU →
+              (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0)))[k]? = env[k]? :=
+            fun k hkU => insert_ne (fun he => hfz (he ▸ hkU))
+          have hinv' : Inv G s base P b r fr
+              (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0))) stg.preExit :=
+            invAgree hinv hagr
+          have hex' : evalOp (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0))) ox =
+              some (.int bits ((Sem.IntTy.mk bits sg).pattern n)) := by
+            have he := bind_evalOp_agree (hinv.rho _ _ hcx) hagr
+            rw [hvx, Option.bind_some, Option.bind_some] at he
+            exact he.trans hex
+          have hey' : evalOp (env.insert fz (.int 1 (if ((Sem.IntTy.mk bits sg).pattern m == 0) = true then 1 else 0))) oy =
+              some (.int bits ((Sem.IntTy.mk bits sg).pattern m)) := by
+            have he := bind_evalOp_agree (hinv.rho _ _ hcy) hagr
+            rw [hvy, Option.bind_some, Option.bind_some] at he
+            exact he.trans hey
+          refine ⟨(fun _ h => by cases h), fun _ _ heq => ?_⟩
+          cases heq
+          refine ⟨hrel, hinv', fun dest hgt => ?_, ?_, ?_⟩
+          · rw [hterm] at hgt
+            simp only [stepTerm, evalOp, henvFz, Fe.Sonatina.H.Val.isScalar,
+              Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, ↓reduceIte] at hgt
+            by_cases hq0 : (Sem.IntTy.mk bits sg).pattern m = 0
+            · simp only [beq_iff_eq, hq0, ↓reduceIte, TRes.goto.injEq] at hgt
+              subst hgt
+              left
+              refine ⟨.panic 0x12, hpan0, ?_⟩
+              have hm0 : m = 0 := (pattern_eq_zero_iff (by omega) hm).mp hq0
+              exact stepExits_binary_panic (hst ▸ hat) hinv.body hinfo hty hfx hfy (by simp [Sem.IntTy.arith, hm0])
+            · have hbf : ((Sem.IntTy.mk bits sg).pattern m == 0) = false := beq_false_of_ne hq0
+              simp only [hbf, Bool.false_eq_true, ↓reduceIte, TRes.goto.injEq] at hgt
+              subst hgt
+              right
+              simp only [hk]
+              refine ⟨⟨midU, bMid, stg.splitStmt, bits, sg, xOp.value, yOp.value, ox, oy, v, z, zt, ovf, ovft,
+                fz, panicOvfU, stg.nextU, stg.preExit, stg.postExit, n, m,
+                (Sem.IntTy.mk bits sg).pattern n, (Sem.IntTy.mk bits sg).pattern m⟩,
+                rfl, rfl, rfl, rfl, rfl, rfl, rfl, hinv', ?_⟩
+              exact ⟨⟨sid, xOp, yOp, hst, rfl, rfl⟩, info, hinfo, hty, hb, hfx, hfy, hn, hm,
+                hex', hey', hq0, rfl, rfl, hv, hfz, hz, hovf, hnz, hno, hnof, hrv,
+                hmPhis, by rw [hbMid, hdop], hmTerm, hpan1, hpost⟩
+          · intro vals heq; rw [hterm] at heq
+            simp [stepTerm, evalOp, henvFz, Fe.Sonatina.H.Val.isScalar] at heq
+          · intro out heq; rw [hterm] at heq
+            simp [stepTerm, evalOp, henvFz, Fe.Sonatina.H.Val.isScalar] at heq
+        | exit hi => rw [hstep] at hi; cases hi
+        | ub hi => rw [hstep] at hi; cases hi
+        | alloca hi => simp at hi
+        | objAlloc hi => simp at hi
+        | malloc hi => simp at hi
+        | exhausted hi => simp at hi
+      · omega
+    · omega
+
+/-- Soundness of the side block `bMid` of a `divChecked` split: either panics with `0x11` or steps to `nextU`. -/
+theorem divMid_step {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {blk : Block}
+    {dm : DivMid} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {out : BOut}
+    (hinv : Inv G s base P b r fr env dm.preExit) (hval : dm.Valid P b r fr env)
+    (hat : AtStmt fr blk dm.st) (hrel : StRel G s w hs) (hbody : ExecBody S I env dm.bMid.body hs out) :
+    (∀ o, out = .halt o → False) ∧
+    (∀ env₂ hs₂, out = .cont env₂ hs₂ → StRel G s w hs₂ ∧
+      (∀ dest, stepTerm I env₂ hs₂ dm.bMid.term = .goto dest →
+        (dest = dm.panicOvfU ∧ HelperExit P host I ⟨fr :: rest⟩ s w (.panic 0x11)) ∨
+        (dest = dm.nextU ∧ ∃ fr', Steps P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w ∧
+          fr'.block = fr.block ∧ fr'.stmt = fr.stmt + 1 ∧ Inv G s base P b r fr' env₂ dm.postExit)) ∧
+      (∀ vals, stepTerm I env₂ hs₂ dm.bMid.term ≠ .ret vals) ∧
+      (∀ o, stepTerm I env₂ hs₂ dm.bMid.term ≠ .halt o)) := by
+  obtain ⟨⟨sid, xOp, yOp, hst, hxEq, hyEq⟩, info, hinfo, hty, hb, hfx, hfy, hn, hm, hex, hey, hq0, hpEq, hqEq,
+    hv, hfz, hz, hovf, hnz, hno, hnof, hrv, -, hbMid, hmTerm, _, hpost⟩ := hval
+  rw [hst] at hat
+  rw [← hxEq] at hfx hinfo
+  rw [← hyEq] at hfy
+  rw [hbMid] at hbody
+  have hq0' : (Sem.IntTy.mk dm.bits dm.sg).pattern dm.m ≠ 0 := hqEq ▸ hq0
+  have hstep := stepInst_divOvf (ctx := S.ctx) (I := I) (st := hs)
+    (dop := if dm.sg then .sdivo else .udivo) hex hey
+  rw [hpEq, hqEq] at hstep
+  cases hbody with
+  | step hi hbv hr =>
+    cases hr
+    refine ⟨(fun _ h => by cases h), fun env₂ hs₂ heq => ?_⟩
+    obtain ⟨he1, he2⟩ := BOut.cont.inj heq
+    rw [he1] at hbv
+    rw [he2] at hi
+    rw [hstep] at hi; cases hi
+    have hnd : ([(dm.z, dm.zt), (dm.ovf, dm.ovft)].map (·.1)).Nodup := by simp [hno.symm]
+    have henvZ : env₂[dm.z]? = some (.int dm.bits ((if dm.sg then Fe.Sonatina.H.DivOvfOp.sdivo else .udivo).eval
+        dm.bits ((Sem.IntTy.mk dm.bits dm.sg).pattern dm.n) ((Sem.IntTy.mk dm.bits dm.sg).pattern dm.m)).1) :=
+      bindVals_get_any hbv hnd (j := 0) rfl rfl
+    have henvOvf : env₂[dm.ovf]? = some (.int 1 (if ((if dm.sg then Fe.Sonatina.H.DivOvfOp.sdivo else .udivo).eval
+        dm.bits ((Sem.IntTy.mk dm.bits dm.sg).pattern dm.n) ((Sem.IntTy.mk dm.bits dm.sg).pattern dm.m)).2 then 1 else 0)) :=
+      bindVals_get_any hbv hnd (j := 1) rfl rfl
+    have hagr : ∀ k, k ∈ dm.preExit.dU → env₂[k]? = env[k]? := fun k hkU =>
+      bindVals_agree hbv (fun hmem => by
+        simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hmem
+        rcases hmem with rfl | rfl <;> contradiction)
+    refine ⟨hrel, fun dest hgt => ?_, ?_, ?_⟩
+    · have hdivRel := divOvf_rel (W := G) (s := s) (sg := dm.sg) hb hn hm hq0'
+      dsimp only at hdivRel
+      rw [hmTerm] at hgt
+      simp only [stepTerm, evalOp, henvOvf, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
+        Fe.Sonatina.H.Val.word, ↓reduceIte] at hgt
+      cases hovFlag : ((if dm.sg then Fe.Sonatina.H.DivOvfOp.sdivo else .udivo).eval dm.bits
+          ((Sem.IntTy.mk dm.bits dm.sg).pattern dm.n) ((Sem.IntTy.mk dm.bits dm.sg).pattern dm.m)).2
+      · simp only [hovFlag, Bool.false_eq_true, ↓reduceIte, TRes.goto.injEq] at hgt
+        simp only [hovFlag, ↓reduceIte] at hdivRel
+        obtain ⟨zv, har, _, hrelZ⟩ := hdivRel
+        subst hgt
+        right
+        have hexpr : Fold.exprP P b (Fold.valP fr) (.binary (.div .checked) xOp yOp) = some (.int zv) := by
+          simp [Fold.exprP, hinfo, Fold.valP, hfx, hfy, Fold.binaryP, hty, har, Fold.opP]
+        have hsteps : Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal dm.v (.int zv)).succ :: rest⟩ s w :=
+          .single (Fold.stepTo_exprP hat hinv.body (fun _ _ h => Fold.valP_some h) hexpr (hinv.envSize ▸ hv))
+        refine ⟨rfl, (fr.setVal dm.v (.int zv)).succ, hsteps, rfl, rfl, ?_⟩
+        rw [hpost]
+        exact Inv.setVal hinv hagr
+          (fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h))) hv
+          (by rw [hrv]; simp [evalOp, henvZ, hrelZ])
+          (fun k hkV => by rw [hrv] at hkV; cases hkV; exact List.mem_cons_self)
+      · simp only [hovFlag, Bool.true_eq_false, ↓reduceIte, TRes.goto.injEq] at hgt
+        simp only [hovFlag, Bool.true_eq_false, ↓reduceIte] at hdivRel
+        subst hgt
+        left
+        refine ⟨rfl, stepExits_binary_panic hat hinv.body hinfo hty hfx hfy hdivRel⟩
+    · intro vals heq; rw [hmTerm] at heq
+      simp [stepTerm, evalOp, henvOvf, Fe.Sonatina.H.Val.isScalar] at heq
+    · intro o heq; rw [hmTerm] at heq
+      simp [stepTerm, evalOp, henvOvf, Fe.Sonatina.H.Val.isScalar] at heq
+  | exit hi => rw [hstep] at hi; cases hi
+  | ub hi => rw [hstep] at hi; cases hi
+  | alloca hi => simp at hi
+  | objAlloc hi => simp at hi
+  | malloc hi => simp at hi
+  | exhausted hi => simp at hi
+  | call hi => simp at hi
+  | callHalt hi => simp at hi
 
 end Fe.Link2
