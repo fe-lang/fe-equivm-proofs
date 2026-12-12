@@ -104,16 +104,17 @@ def segsOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs → Lis
 
 /-! ## Blocks -/
 
-/-- The checker's reading of the N block `n` from the state `base`: the one U block that carries it (`r.blocks`), which
-    has no phi, the N block of no parameter, no instruction of its terminator in the plan (`r.terms`), its statements
-    with their ranges (`segsOf`, `carried`), each a template's from `base` on (`segsOk`), the state after them. -/
+/-- The checker's reading of the N block `n` from the state `base`: the one U block that carries it (`r.blocks`),
+    its phis and parameters matching `r.phis` and `base` (`blockPhisOk`), no instruction of its terminator in the plan
+    (`r.terms`), its statements with their ranges (`segsOf`, `carried`), each a template's from `base` on (`segsOk`),
+    the state after them. -/
 def mkBlock (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (n : BlockId) (base : Abs) :
     Option BlockSh :=
   match r.blocks.lookup n with
   | some [u] =>
     (f.block? u).bind fun bU =>
     (body.blocks[n]?).bind fun blkN =>
-    if bU.phis.isEmpty = true ∧ blkN.params.isEmpty = true ∧ (r.terms.lookup n).all List.isEmpty = true then
+    if blockPhisOk body r n u blkN bU base = true ∧ (r.terms.lookup n).all List.isEmpty = true then
       (segsOf r u bU.body (carried blkN bU.term) 0).bind fun segs =>
       (segsOk P fns body r base segs).map fun exit => ⟨n, u, blkN, bU, base, segs, exit⟩
     else none
@@ -124,8 +125,7 @@ structure BlockFacts (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) 
     Prop where
   bU : f.block? bs.u = some bs.bU
   blkN : body.blocks[bs.n]? = some bs.blkN
-  phis : bs.bU.phis = []
-  params : bs.blkN.params = #[]
+  phisOk : blockPhisOk body r bs.n bs.u bs.blkN bs.bU bs.base = true
   segs : segsOf r bs.u bs.bU.body (carried bs.blkN bs.bU.term) 0 = some bs.segs
   segsOk : segsOk P fns body r bs.base bs.segs = some bs.exit
 
@@ -140,8 +140,7 @@ theorem mkBlock_facts {P : Program} {f : HFunc} {fns : List FnRec} {body : Body}
     · next hc =>
       simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
       obtain ⟨segs, hsegs, exit, hexit, rfl⟩ := h
-      obtain ⟨hp, hq, -⟩ := hc
-      exact ⟨hbU, hblkN, List.isEmpty_iff.mp hp, Array.isEmpty_iff.mp hq, hsegs, hexit⟩
+      exact ⟨hbU, hblkN, hc.1, hsegs, hexit⟩
     · cases h
   · cases h
 
@@ -163,31 +162,170 @@ def nextOf (f : HFunc) (body : Body) (r : FnRec) (n : BlockId) : List BlockId :=
   | some [u], some blkN => ((f.block? u).map fun bU => termSuccs blkN.terminator bU.term).getD []
   | _, _ => []
 
-/-- The meet of two checker states: the values both define with the same class, the U values both bind. -/
+/-- The meet of two checker states: the values both define with the same class, the U values both bind, and the
+    slots both keep alike. -/
 def Abs.meet (a a' : Abs) : Abs :=
-  ⟨a.dN.filter fun p => a.cls p.1 == some p.2 && a'.cls p.1 == some p.2, a.dU.filter a'.dU.contains, a.slots⟩
+  ⟨a.dN.filter fun p => a.cls p.1 == some p.2 && a'.cls p.1 == some p.2, a.dU.filter a'.dU.contains,
+    SlotAbs.meet a.slots a'.slots⟩
 
 /-- The base of the N block `n`: the meet of `init` and the exits of the blocks of `blks` that lead to it. -/
 def baseOf (blks : List BlockSh) (n : BlockId) (init : Option Abs) : Abs :=
   ((blks.filter fun bs => (termSuccs bs.blkN.terminator bs.bU.term).contains n).foldl
     (fun acc bs => some ((acc.map (·.meet bs.exit)).getD bs.exit)) init).getD default
 
+/-- The post-phi base of N block `n` from `blks` and `init` (untrusted finder). -/
+def phiBaseOf (P : Program) (f : HFunc) (body : Body) (r : FnRec) (blks : List BlockSh) (n : BlockId)
+    (init : Option Abs) : Abs :=
+  let pre := baseOf blks n init
+  match r.blocks.lookup n, body.blocks[n]? with
+  | some [u], some blkN =>
+    match f.block? u with
+    | some bU =>
+      if bU.phis.isEmpty && blkN.params.isEmpty then pre
+      else
+        let preds := blks.filter fun bs => (termSuccs bs.blkN.terminator bs.bU.term).contains n
+        let edgesTo (bs : BlockSh) : List Successor :=
+          match bs.blkN.terminator, bs.bU.term with
+          | .goto t, _ => if t.block == n then [t] else []
+          | .branch _ t e, .base (.br (.imm _ x) _ _) =>
+            let s := if x != 0 then t else e
+            if s.block == n then [s] else []
+          | .branch _ t e, _ => (if t.block == n then [t] else []) ++ (if e.block == n then [e] else [])
+          | _, _ => []
+        let inEdges := preds.flatMap fun bs => (edgesTo bs).map (bs, ·)
+        let ps := blkN.params.toList
+        let dsts := phiDsts bU
+        let sroots := phiSlotRoots r bU
+        let dN0 := pre.dN.filter fun p => !ps.contains p.1
+        let dU0 := pre.dU.filter fun k => !dsts.contains k
+        let slots0 := pre.slots.slots.filter fun e => !sroots.contains e.1
+        let paramCls (v : ValueId) (j : Nat) : Option Class :=
+          if (r.val v).isNone then some .erased
+          else (inEdges.findSome? fun (bs, t) =>
+            (t.args[j]?).bind fun arg => bs.exit.cls arg.value) <|> valClass P body v
+        let dN1 := (ps.zipIdx).foldl (fun acc (v, j) =>
+          match paramCls v j with
+          | some c => (v, c) :: acc
+          | none => acc) dN0
+        let dU1 := dsts ++ dU0
+        let slotCls (root : RootId) : Option Class :=
+          preds.findSome? fun bs => (bs.exit.slots.slots.lookup root).map (·.2)
+        let slots1 := (bU.phis.zipIdx).foldl (fun acc (phi, idx) =>
+          match r.phis.lookup (u, idx) with
+          | some (.slot root) =>
+            match slotCls root with
+            | some c => (root, .var phi.dst, c) :: acc.filter (·.1 != root)
+            | none => acc
+          | _ => acc) slots0
+        ⟨dN1, dU1, ⟨slots1⟩⟩
+    | none => pre
+  | _, _ => pre
+
+private def refineStep (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs)
+    (blks : List BlockSh) : Option (List BlockSh × Bool) :=
+  (blks.map (·.n)).foldlM (fun (cur, changed) n =>
+    let init := if n = body.entry then some a0 else none
+    let base' := phiBaseOf P f body r cur n init
+    match cur.find? (·.n == n) with
+    | some bs =>
+      if base' == bs.base then some (cur, changed)
+      else (mkBlock P f fns body r n base').map fun bs' =>
+        (cur.map (fun x => if x.n == n then bs' else x), true)
+    | none => none) (blks, false)
+
+private def refineBlocks (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
+    Nat → List BlockSh → Option (List BlockSh)
+  | 0, blks => some blks
+  | fuel + 1, blks => do
+    let (blks', changed) ← refineStep P f fns body r a0 blks
+    if changed then refineBlocks P f fns body r a0 fuel blks' else some blks'
+
 /-- The blocks the checker reads from the entry, each from its base, `a0` the entry's state: the finder's, which nothing
     trusts (`edgeOk` checks every edge). -/
 def blocksOf (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
-    Option (List BlockSh) :=
-  (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2.foldlM
-    (fun blks n => (mkBlock P f fns body r n (baseOf blks n (if n = body.entry then some a0 else none))).map
+    Option (List BlockSh) := do
+  let ns := (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2
+  let blks ← ns.foldlM
+    (fun blks n => (mkBlock P f fns body r n (phiBaseOf P f body r blks n (if n = body.entry then some a0 else none))).map
       (blks ++ [·])) []
+  refineBlocks P f fns body r a0 (blks.length + 2) blks
+
+private theorem refineStep_facts {P : Program} {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} :
+    ∀ {blks cur' : List BlockSh} {changed : Bool},
+    (∀ bs ∈ blks, BlockFacts P f fns body r bs) →
+    refineStep P f fns body r a0 blks = some (cur', changed) →
+    ∀ bs ∈ cur', BlockFacts P f fns body r bs := by
+  intro blks cur' changed hblks h
+  unfold refineStep at h
+  suffices H : ∀ (ns : List BlockId) (cur : List BlockSh) (ch : Bool),
+      (∀ bs ∈ cur, BlockFacts P f fns body r bs) →
+      ns.foldlM (fun (cur, changed) n =>
+        let init := if n = body.entry then some a0 else none
+        let base' := phiBaseOf P f body r cur n init
+        match cur.find? (·.n == n) with
+        | some bs =>
+          if base' == bs.base then some (cur, changed)
+          else (mkBlock P f fns body r n base').map fun bs' =>
+            (cur.map (fun x => if x.n == n then bs' else x), true)
+        | none => none) (cur, ch) = some (cur', changed) →
+      ∀ bs ∈ cur', BlockFacts P f fns body r bs from
+    H (blks.map (·.n)) blks false hblks h
+  intro ns
+  induction ns with
+  | nil =>
+    intro cur ch hcur h
+    simp only [List.foldlM_nil, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    exact h.1 ▸ hcur
+  | cons n ns ih =>
+    intro cur ch hcur h
+    simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨cur₁, ch₁⟩, hstep, hrest⟩ := h
+    apply ih cur₁ ch₁ _ hrest
+    cases hfind : cur.find? (·.n == n) with
+    | none => simp [hfind] at hstep
+    | some bs =>
+      simp only [hfind] at hstep
+      by_cases hbe : phiBaseOf P f body r cur n (if n = body.entry then some a0 else none) == bs.base
+      · simp only [hbe, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hstep
+        obtain ⟨rfl, rfl⟩ := hstep
+        exact hcur
+      · simp only [hbe, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at hstep
+        obtain ⟨bs', hbs', hpair⟩ := hstep
+        cases hpair
+        intro x hx
+        obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+        split
+        · exact mkBlock_facts hbs'
+        · exact hcur y hy
+
+private theorem refineBlocks_facts {P : Program} {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} :
+    ∀ (fuel : Nat) {blks blks' : List BlockSh},
+    (∀ bs ∈ blks, BlockFacts P f fns body r bs) →
+    refineBlocks P f fns body r a0 fuel blks = some blks' →
+    ∀ bs ∈ blks', BlockFacts P f fns body r bs
+  | 0, blks, blks', hblks, h => by
+    simp only [refineBlocks, Option.some.injEq] at h
+    exact h ▸ hblks
+  | fuel + 1, blks, blks', hblks, h => by
+    simp only [refineBlocks, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨cur', changed⟩, hstep, hrest⟩ := h
+    have hcur' := refineStep_facts hblks hstep
+    split at hrest
+    · exact refineBlocks_facts fuel hcur' hrest
+    · cases hrest; exact hcur'
 
 theorem blocksOf_facts {P : Program} {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs}
     {blks : List BlockSh} (h : blocksOf P f fns body r a0 = some blks) : ∀ bs ∈ blks, BlockFacts P f fns body r bs := by
   unfold blocksOf at h
-  generalize (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2 = ns at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨blks0, hinit, href⟩ := h
+  refine refineBlocks_facts (blks0.length + 2) ?_ href
+  generalize (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2 = ns at hinit
   suffices H : ∀ (ns : List BlockId) (acc : List BlockSh), (∀ bs ∈ acc, BlockFacts P f fns body r bs) →
-      ns.foldlM (fun blks n => (mkBlock P f fns body r n (baseOf blks n (if n = body.entry then some a0 else none))).map
-        (blks ++ [·])) acc = some blks → ∀ bs ∈ blks, BlockFacts P f fns body r bs from
-    H ns [] (fun _ h => absurd h List.not_mem_nil) h
+      ns.foldlM (fun blks n => (mkBlock P f fns body r n (phiBaseOf P f body r blks n
+        (if n = body.entry then some a0 else none))).map (blks ++ [·])) acc = some blks0 →
+      ∀ bs ∈ blks0, BlockFacts P f fns body r bs from
+    H ns [] (fun _ h => absurd h List.not_mem_nil) hinit
   intro ns
   induction ns with
   | nil =>
@@ -325,7 +463,8 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
   (blocksOf P f fns body r (proAbs P body r f zs)).bind fun blks =>
   (blks.find? (·.n == body.entry)).bind fun b0 =>
   if entryOk P body r f.params = true ∧ pro.phis = [] ∧ r.prologue = [] ∧
-      r.helpers = [] ∧ r.phis = [] ∧ r.edges = [] ∧ r.sides = [] ∧ b0.u = u0 ∧
+      r.helpers = [] ∧ r.edges = [] ∧ r.sides = [] ∧ b0.u = u0 ∧
+      b0.bU.phis.isEmpty = true ∧ b0.blkN.params.isEmpty = true ∧
       Abs.le r (headAbs b0) (proAbs P body r f zs) = true ∧ blks.all (blkTermOk P U r blks) = true then
     some ⟨f, fid, body, pro, zs, blks⟩
   else none
@@ -379,6 +518,7 @@ structure ShapeFacts (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) 
   proPhis : sh.pro.phis = []
   proBody : deadObjs sh.f sh.pro.body = some sh.zs
   b0 : ∃ b0 ∈ sh.blks, b0.n = sh.body.entry ∧ sh.pro.term = .base (.jump b0.u) ∧
+    b0.bU.phis = [] ∧ b0.blkN.params = #[] ∧
     Abs.le r (headAbs b0) (proAbs P sh.body r sh.f sh.zs) = true
   blks : ∀ bs ∈ sh.blks, BlockFacts P sh.f fns sh.body r bs
   terms : ∀ bs ∈ sh.blks, blkTermOk P U r sh.blks bs = true
@@ -390,11 +530,12 @@ theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {s
   split at h
   · next hc =>
     cases h
-    obtain ⟨he, hpp, -, -, -, -, -, hu, hle, ht⟩ := hc
+    obtain ⟨he, hpp, -, -, -, -, hu, hb0p, hb0a, hle, ht⟩ := hc
     have hn : b0.n = body.entry := by simpa using List.find?_some hb0
     exact ⟨hf, hfid, ⟨func, hfunc, hbody⟩, he, hpro, hpp, hzs,
-      ⟨b0, List.mem_of_find?_eq_some hb0, hn, by rw [jump?_some hj, hu], hle⟩, blocksOf_facts hblks,
-      List.all_eq_true.mp ht⟩
+      ⟨b0, List.mem_of_find?_eq_some hb0, hn, by rw [jump?_some hj, hu],
+        List.isEmpty_iff.mp hb0p, Array.isEmpty_iff.mp hb0a, hle⟩,
+      blocksOf_facts hblks, List.all_eq_true.mp ht⟩
   · cases h
 
 /-! ## Facts of the checker's pieces -/
@@ -807,7 +948,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       cases he
       obtain ⟨env', hs', hout, hag, hw, hh⟩ := deadObjs_run F.proBody hbody
       cases hout
-      obtain ⟨b0, hb0, hn0, hterm, hle⟩ := F.b0
+      obtain ⟨b0, hb0, hn0, hterm, hb0p, -, hle⟩ := F.b0
       rw [hterm] at ht
       simp only [stepTerm, TRes.goto.injEq] at ht
       subst ht
@@ -817,7 +958,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         exact hrel
       exact ihr r sh base G s w fr rest hsh rfl hst0
         (.inr ⟨b0, hb0, rfl, hentry.trans hn0.symm, fun env₁ he₁ => by
-          rw [enter_noPhis (F.blks b0 hb0).phis] at he₁
+          rw [enter_noPhis hb0p] at he₁
           cases he₁
           exact (hinv.bindDead fun k hk => hag k (deadObjs_params F.proBody k hk)).weaken hle⟩) hrel'
     · have B := F.blks bs hbs
@@ -829,14 +970,12 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       obtain ⟨hmap, -, -⟩ := segsOf_spec B.segs
       have hat : AtTerm fr' bs.blkN := atTerm_of hinv' (by rw [hb', hblk]; exact B.blkN)
         (by rw [hmap, carried_eq h1 h2 h3]) (by rw [hst', hst0, Nat.zero_add])
-      obtain ⟨bt, hbt, hd, hstep, hinvT⟩ := term_goto (host := specHost regionLen creations) (rest := rest) (w := w')
-        (F.terms bs hbs) (fun bt hbt => ⟨(F.blks bt hbt).blkN, (F.blks bt hbt).params⟩) hat hinv' ht
+      obtain ⟨bt, hbt, fr'', hd, hblk', hst', hstep, hinvT⟩ :=
+        term_goto (host := specHost regionLen creations) (rest := rest) (w := w')
+          (F.terms bs hbs) (fun bt hbt => ⟨(F.blks bt hbt).blkN, (F.blks bt hbt).phisOk⟩) hat hinv' ht
       subst hd
-      obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' (fr'.jumpTo bt.n) rest hsh rfl rfl
-        (.inr ⟨bt, hbt, rfl, rfl, fun env₁' he' => by
-          rw [enter_noPhis (F.blks bt hbt).phis] at he'
-          cases he'
-          exact hinvT⟩) hrel'
+      obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl hst'
+        (.inr ⟨bt, hbt, rfl, hblk', hinvT S.module.structs⟩) hrel'
       refine ⟨fun vals hs' heq => ?_, fun out heq hq => ?_⟩
       · obtain ⟨v, G'', s'', w'', fr'', hG', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs' heq
         exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk', hsteps.trans (.step hstep hsteps'), hatr, hv,
