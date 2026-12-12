@@ -245,7 +245,9 @@ theorem materialize_of {P : Program} {ty : TypeId} {c : Class} {x : Value} (h : 
 theorem argHeld_rel {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {W : W}
     {s : InterpState} {args : Array Value} {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val}
     {index : Nat} {v : ValueId} {c : Class} {a : Value} (hpl : r.params.length = params.length)
-    (ha : ArgsRel W s r args effects vs) (hh : argHeld r params index v c = true) (hc : c ≠ .erased)
+    (ha : args.size = r.arity ∧ vs.length = r.params.length ∧
+      ∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRel W s args effects p x)
+    (hh : argHeld r params index v c = true) (hc : c ≠ .erased)
     (ha' : args[index]? = some a) : ∃ x, ValRel W s c a (some x) := by
   simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
   rcases hh with ⟨rfl, -⟩ | ⟨j, hj, hjj⟩
@@ -383,7 +385,8 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
     {proj dimpl : Bool} {res : TypeId} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {W : W}
     {s : InterpState} {args : Array Value} {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val}
     (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
-    (he : EntryFacts P b r params) (ha : ArgsRel W s r args effects vs) :
+    (he : EntryFacts P b r params) (ha : args.size = r.arity ∧ vs.length = r.params.length ∧
+      ∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRel W s args effects p x) :
     (enter P host fid args effects : InterpM Env World Frame).run s =
       pure (b.inputs.toList.foldl (stepInput args) (frame0 fid b effects s.cells.size), pushSlots s b.roots.toList) := by
   have hpc : b.paramCount = args.size := he.arity.trans ha.1.symm
@@ -586,8 +589,8 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       StRel G s₀ w₀ hs := by
   have he := entryFacts hok
   have hkeep := pushSlots_keep s b.roots.toList
-  refine ⟨_, W, pushSlots s b.roots.toList, w, by unfold EnterOk; rw [enter_run hf hk he ha]; rfl, W.le_refl,
-    hkeep, ?_⟩
+  refine ⟨_, W, pushSlots s b.roots.toList, w,
+    by unfold EnterOk; rw [enter_run hf hk he ⟨ha.1, ha.2.1, ha.2.2.1⟩]; rfl, W.le_refl, hkeep, ?_⟩
   obtain ⟨hb, hbl, hst, hw, hpe, hbr, hss, hsz⟩ :=
     foldl_fields (args := args) b.inputs.toList (frame0 fid b effects s.cells.size)
   -- each argument U holds, related
@@ -603,7 +606,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         obtain ⟨hrj, hvi⟩ := hjj
         obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
           ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, he.plen]; exact hj)⟩
-        have hin := ha.2.2 j _ x hrj hx
+        have hin := ha.2.2.1 j _ x hrj hx
         simp only [InputRel] at hin
         obtain ⟨a', ha'', hrel⟩ := hin
         rw [ha'] at ha''
@@ -627,7 +630,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       obtain ⟨-, j, hj, hpj, hrj⟩ := hro
       obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
         ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, he.plen]; exact hj)⟩
-      have hin := ha.2.2 j _ x hrj hx
+      have hin := ha.2.2.1 j _ x hrj hx
       simp only [InputRel] at hin
       obtain ⟨ref, href, hrel⟩ := hin
       obtain ⟨⟨p'', ty⟩, hpj'⟩ : ∃ q, params[j]? = some q :=
@@ -698,7 +701,8 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hpj, rfl⟩
       · cases hjj
   · -- the roots: providers held by the U parameters, local slots at their fresh cells
-    refine ⟨fun k info p hk hrp => ?_, fun k hsl => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_⟩
+    refine ⟨fun k info p hk hrp => ?_, fun k hsl => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
+      fun k info bd hk hkind hsrc => ?_⟩
     · obtain ⟨bd, ref, hkind, href, hrr⟩ := hroot k info p hk hrp
       refine ⟨bd, ref, hkind, foldl_roots_keep _ _ (by simpa [frame0] using hk)
         (fun src => by rw [hkind]; exact ⟨nofun, nofun⟩) ?_, ValRel.mono W.le_refl hkeep _ hrr⟩
@@ -716,6 +720,18 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hr₁ hr₂
       exact slotsBefore_inj (L := b.roots.toList) (by simpa using hk₁) (by simp [slotRoot, hkind₁])
         (by simpa using hk₂) (by simp [slotRoot, hkind₂]) (by omega)
+    · -- no root of a root provider: `rootOk` refuses one
+      have hr := he.roots k info hk
+      unfold rootOk at hr
+      split at hr
+      · next bd' _ hkind' _ =>
+        rw [hkind] at hkind'
+        cases hkind'
+        simp [hsrc] at hr
+      · next _ hkind' _ =>
+        rw [hkind] at hkind'
+        cases hkind'
+      · cases hr
   · -- the U values the roots read: parameters
     intro j hj
     simp only [entryAbs, rootVars, List.mem_append, List.mem_filterMap] at hj

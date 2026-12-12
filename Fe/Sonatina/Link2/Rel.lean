@@ -50,6 +50,20 @@ def W.alignedSum (a : W) : Nat := (a.heap.map fun (_, len, _) => Fe.Sonatina.H.a
 
 /-! ## Values, worlds, frames -/
 
+/-- The reference is to a part of a packed storage-map entry, which the spec reaches through the collection's codec:
+    `afterPlace` and `effectLocated` call its `get` for it, and copy it into a cell before a value or an effect argument
+    holds it. -/
+def entryLane? : Ref → Bool
+  | .entryLane .. => true
+  | _ => false
+
+/-- A reference the spec reaches with no codec and no lane copy: at no entry lane, in no partial lane (`packedLane?`
+    of it is false under any `pinRef`, and `wholeRef` keeps it). -/
+def plainRef : Ref → Bool
+  | .entryLane .. => false
+  | .host _ _ (some l) => !l.partial
+  | _ => true
+
 mutual
 
 /-- A spec value `x` against what U holds for it, under class `c` (`h` is `none` when U holds nothing), in the cells
@@ -61,7 +75,7 @@ mutual
     - a struct or tuple is held as an aggregate of as many fields, each field related under its class;
     - a view of a part of a cell is held as what U holds for the value that part has in `s`;
     - a fixed string, the word of its bytes, is held as that word at `i256`;
-    - a reference to a zero-sized place is held as an object reference. -/
+    - a reference to a zero-sized place, at no entry lane, is held as an object reference. -/
 def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.Val → Prop
   | .word bits signed, .int n, some (.int b x) =>
     b = bits ∧ x = (IntTy.mk bits signed).pattern n ∧ bits ≠ 1 ∧ (IntTy.mk bits signed).fits n = true
@@ -72,7 +86,7 @@ def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.
   | .snap c, .ref (.cell id path), h =>
     ∃ x v, s.cells[id]? = some (some x) ∧ x.get path = .ok v ∧ ValRel W s c v h
   | .str, .word w, some (.int b x) => b = 256 ∧ x = w
-  | .zeroRef, .ref _, some (.ptr _ _) => True
+  | .zeroRef, .ref r, some (.ptr _ _) => entryLane? r = false
   | _, _, _ => False
 
 /-- The fields of a struct or tuple against an aggregate's, each under its class. -/
@@ -281,12 +295,24 @@ def InputRel (W : W) (s : InterpState) (args : Array Value) (effects : Array (Na
   | .param i => ∃ a, args[i]? = some a ∧ ValRel W s p.cls a (some x)
   | .effect q => ∃ ref, (effects.find? (·.1 == q)).map (·.2) = some ref ∧ ValRel W s p.cls (.ref ref) (some x)
 
+/-- The effect arguments of a call the relation admits: each at a plain reference (`plainRef`), at no entry lane and
+    in no partial lane.  The entry code passes contract fields at whole slots (`fieldSlot?`) and fresh root objects, and
+    a body call `callOk` accepts passes none, so the two top statements discharge it at their entries.
+    It is no invariant of every spec call: the spec copies an entry lane, and a lane a `mut` argument takes, into a
+    cell, but passes a non-`mut` effect at a packed field at its partial lane (`wholeRef` keeps one; `effectLocated`,
+    `Machine.lean:1114-1118`).  A template for calls that pass effects must refuse such an effect, or this conjunct is
+    relaxed then (to effects a U parameter takes as a lane).  What it gives: a root provider's root, which the callee
+    borrows, takes no codec call and no lane copy (`RootsInv.rootProvs`). -/
+def EffectsOk (effects : Array (Nat × Ref)) : Prop :=
+  ∀ q ref, (q, ref) ∈ effects → plainRef ref = true
+
 /-- A spec call's arguments and effect arguments against the U call's argument values, through the plan's parameters:
-    as many arguments as the body takes, one U value per U parameter, each related to what it carries. -/
+    as many arguments as the body takes, one U value per U parameter, each related to what it carries; the effect
+    arguments as `EffectsOk` admits. -/
 def ArgsRel (W : W) (s : InterpState) (r : FnRec) (args : Array Value) (effects : Array (Nat × Ref))
     (vs : List Fe.Sonatina.H.Val) : Prop :=
   args.size = r.arity ∧ vs.length = r.params.length ∧
-  ∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRel W s args effects p x
+  (∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRel W s args effects p x) ∧ EffectsOk effects
 
 /-- How H's exit (left) ends against the spec's (right): the same exit; a successful halt with the same data, the
     worlds the same but for memory; a revert with `Panic(code)`'s payload against the panic. -/

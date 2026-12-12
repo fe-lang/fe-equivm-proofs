@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.FeConstant
+import Fe.Sonatina.Link2.S1FeScalarStore
 import Fe.Sonatina.Link2.Read
 import Fe.Sonatina.Stage3.Steps.SelectExamples
 
@@ -14,6 +15,10 @@ instance exists for Holder, so they are not composed with one.
 The rejected plans and modules are one per reason the checker refuses: an arm that decodes claimed covered (Holder's
 `cycle`, FeConstant's `answer`), and an init ABI function that omits the call of `init` when `init`'s body has something
 to do (Holder's `init` defines a unit value).
+
+The effect arguments the entry code passes are plain (`EffectsOk`, `ArgsRel`'s last conjunct): `runtime_hrefines_fe`
+and `deploy_hrefines_fe` discharge it at Holder's fallback arm and `init`, which take no effect; FeScalarStore's
+arms and `init` take its field `stored`, the whole slot 0 of storage, a plain reference.
 -/
 
 namespace Fe.Link2.Holder
@@ -77,6 +82,12 @@ theorem deploy_hrefines_fe {si sr : List (String × Nat × Nat)} (hsym : si.look
       runtime (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=
   check_deploy_sound check_ok embed hsym hread 4314 4287 [] _ _
 
+/-- The effect arguments of the entries `runtime_hrefines_fe` and `deploy_hrefines_fe` go through: plain, none at all
+    (`ArgsRel`'s last conjunct). -/
+theorem entry_effectsOk : (P.contract.runtime.arms[1]?).map (·.effects.size) = some 0 ∧
+    P.contract.init.effects.size = 0 ∧ ∀ arm ∈ P.contract.runtime.arms, EffectsOk (effectArgs P arm.effects) :=
+  ⟨by decide +kernel, by decide +kernel, fun _ _ => effectArgs_ok P _⟩
+
 /-- A call shorter than a selector takes the fallback, which the plan covers. -/
 theorem covers_short {I : ExecutionEnv} (h : I.calldata.size < 4) : plan.Covers P I := by
   intro i hi
@@ -111,6 +122,23 @@ theorem reject_omission :
   decide +kernel
 
 end Fe.Link2.Holder
+
+namespace Fe.Link2.FeScalarStore
+
+/-- The entry code passes FeScalarStore's `get` and `set` arms and its `init` the field `stored` as their effect
+    argument, at the whole slot 0 of storage (`effectSlot?`): a plain reference, so `ArgsRel`'s last conjunct holds
+    there (each decodes its input, so no whole-entry instance of them exists yet). -/
+theorem entry_effects :
+    (P.contract.runtime.arms.toList.map fun arm => arm.effects.toList.map (effectSlot? P)) =
+      [[some (.storage, 0)], [some (.storage, 0)]] ∧
+    P.contract.init.effects.toList.map (effectSlot? P) = [some (.storage, 0)] := by
+  decide +kernel
+
+theorem entry_effectsOk : EffectsOk (effectArgs P P.contract.init.effects) ∧
+    ∀ arm ∈ P.contract.runtime.arms, EffectsOk (effectArgs P arm.effects) :=
+  ⟨effectArgs_ok P _, fun _ _ => effectArgs_ok P _⟩
+
+end Fe.Link2.FeScalarStore
 
 namespace Fe.Link2.FeConstant
 

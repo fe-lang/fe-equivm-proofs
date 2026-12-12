@@ -243,7 +243,7 @@ theorem callOk_args {r' : FnRec} {args : Array Operand} (hinv : Inv G s base P b
       simp [Fold.valP, hy])
   obtain ⟨hvl, hvget⟩ := list_mapM_getElem? ha
   refine ⟨argv, Fold.array_mapM_some (fun o y h => Fold.value_eq (Fold.valP_some h)) hargv,
-    by rw [hasz, hsz], by rw [hvl, hlen], fun j p x hp hx => ?_⟩
+    by rw [hasz, hsz], by rw [hvl, hlen], fun j p x hp hx => ?_, fun _ _ h => by simp at h⟩
   rw [hvget j] at hx
   obtain ⟨o, hoj, hox⟩ := Option.bind_eq_some_iff.mp hx
   have hpo := hps p o (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hp, hoj⟩))
