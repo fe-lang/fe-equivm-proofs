@@ -118,6 +118,45 @@ def parse_audit_output(stdout_text: str) -> tuple[bool, dict[str, list[str]], li
     return (len(errors) == 0), axioms_by_thm, errors
 
 
+class ResourcePool:
+    """Shared memory-budgeted concurrency pool across one or more concurrent contract builds."""
+
+    def __init__(self, light_jobs: int, heavy_jobs: int, mem_budget_gb: float) -> None:
+        self.light_jobs = light_jobs
+        self.heavy_jobs = heavy_jobs
+        self.mem_budget_gb = mem_budget_gb
+        self.lock = threading.Lock()
+        self.cond = threading.Condition(self.lock)
+        self.running_light = 0
+        self.running_heavy = 0
+        self.running_est_gb = 0.0
+
+    def try_acquire_locked(self, tier: str, need_gb: float) -> bool:
+        total = self.running_light + self.running_heavy
+        if tier == "heavy":
+            if self.running_heavy >= self.heavy_jobs:
+                return False
+            if total > 0 and self.running_est_gb + need_gb > self.mem_budget_gb:
+                return False
+            self.running_heavy += 1
+        else:
+            if self.running_light >= self.light_jobs:
+                return False
+            if total > 0 and self.running_est_gb + need_gb > self.mem_budget_gb:
+                return False
+            self.running_light += 1
+        self.running_est_gb += need_gb
+        return True
+
+    def release_locked(self, tier: str, need_gb: float) -> None:
+        if tier == "heavy":
+            self.running_heavy -= 1
+        else:
+            self.running_light -= 1
+        self.running_est_gb = max(0.0, self.running_est_gb - need_gb)
+        self.cond.notify_all()
+
+
 def build_instance(
     instance_dir: Path,
     repo_root: Path,
@@ -129,6 +168,8 @@ def build_instance(
     mem_budget_gb: float = 14.0,
     reuse_oleans: bool = False,
     quiet: bool = False,
+    pool: ResourcePool | None = None,
+    lake_env: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     manifest_path = instance_dir / "manifest.json"
     if not manifest_path.exists():
@@ -161,7 +202,7 @@ def build_instance(
     overlay_dir = build_dir / "_overlay"
     setup_fe_overlay(repo_root, overlay_dir)
 
-    lean_bin, lake_lean_path = get_lake_env(repo_root)
+    lean_bin, lake_lean_path = lake_env if lake_env is not None else get_lake_env(repo_root)
     env = os.environ.copy()
     env["LEAN_PATH"] = f"{overlay_dir}:{build_dir}:{lake_lean_path}"
 
@@ -185,11 +226,10 @@ def build_instance(
             else:
                 ready_light.append(m)
 
-    lock = threading.Lock()
-    cond = threading.Condition(lock)
-    running_light = 0
-    running_heavy = 0
-    running_est_gb = 0.0
+    if pool is None:
+        pool = ResourcePool(light_jobs, heavy_jobs, mem_budget_gb)
+    cond = pool.cond
+    local_running = 0
     done_count = 0
     total_count = len(entries)
     failed: list[dict[str, Any]] = []
@@ -223,20 +263,8 @@ def build_instance(
             base = max(base, 6.5)
         return base
 
-    def can_launch(mod: str, tier: str) -> bool:
-        total_running = running_light + running_heavy
-        need = est_gb(mod, tier)
-        if tier == "heavy":
-            if running_heavy >= heavy_jobs:
-                return False
-            return total_running == 0 or (running_est_gb + need <= mem_budget_gb)
-        else:
-            if running_light >= light_jobs:
-                return False
-            return total_running == 0 or (running_est_gb + need <= mem_budget_gb)
-
     def run_one(mod: str, mod_est: float) -> None:
-        nonlocal running_light, running_heavy, running_est_gb, done_count, audit_stdout
+        nonlocal local_running, done_count, audit_stdout
         info = by_mod[mod]
         tier = info.get("tier", "light")
         layer = info.get("layer", 0)
@@ -287,11 +315,7 @@ def build_instance(
         }
 
         with cond:
-            if tier == "heavy":
-                running_heavy -= 1
-            else:
-                running_light -= 1
-            running_est_gb = max(0.0, running_est_gb - mod_est)
+            local_running -= 1
             results[mod] = rec
             if rc != 0:
                 failed.append({"module": mod, "rc": rc, "stdout": out_txt, "stderr": err_txt})
@@ -314,13 +338,13 @@ def build_instance(
                             ready_heavy.append(nxt)
                         else:
                             ready_light.append(nxt)
-            cond.notify_all()
+            pool.release_locked(tier, mod_est)
 
     threads: list[threading.Thread] = []
     with cond:
         while True:
             if failed:
-                if running_light == 0 and running_heavy == 0:
+                if local_running == 0:
                     break
                 cond.wait()
                 continue
@@ -330,30 +354,34 @@ def build_instance(
             ready_heavy.sort(key=lambda m: (by_mod[m].get("layer", 0), -len(rdeps[m]), m))
             ready_light.sort(key=lambda m: (by_mod[m].get("layer", 0), -len(rdeps[m]), m))
 
-            while ready_heavy and can_launch(ready_heavy[0], "heavy"):
-                m = ready_heavy.pop(0)
+            while ready_heavy:
+                m = ready_heavy[0]
                 need = est_gb(m, "heavy")
-                running_heavy += 1
-                running_est_gb += need
+                if not pool.try_acquire_locked("heavy", need):
+                    break
+                ready_heavy.pop(0)
+                local_running += 1
                 t = threading.Thread(target=run_one, args=(m, need), daemon=True)
                 threads.append(t)
                 t.start()
                 launched = True
 
-            while ready_light and can_launch(ready_light[0], "light"):
-                m = ready_light.pop(0)
+            while ready_light:
+                m = ready_light[0]
                 need = est_gb(m, "light")
-                running_light += 1
-                running_est_gb += need
+                if not pool.try_acquire_locked("light", need):
+                    break
+                ready_light.pop(0)
+                local_running += 1
                 t = threading.Thread(target=run_one, args=(m, need), daemon=True)
                 threads.append(t)
                 t.start()
                 launched = True
 
-            if done_count == total_count and running_light == 0 and running_heavy == 0:
+            if done_count == total_count and local_running == 0:
                 break
             if not launched:
-                if running_light == 0 and running_heavy == 0:
+                if local_running == 0 and (pool.running_light + pool.running_heavy) == 0:
                     # Cycle or missing dependency
                     remaining = [m for m, d in indeg.items() if d > 0]
                     failed.append({"module": "<scheduler>", "rc": 1, "stdout": "", "stderr": f"deadlock on {remaining}"})

@@ -12,11 +12,13 @@ and a corpus-level summary.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -181,6 +183,7 @@ def main() -> int:
     ap.add_argument("--chunk", type=int, default=10, help="Inline chunk size (default: 10)")
     ap.add_argument("--light-jobs", type=int, default=4)
     ap.add_argument("--heavy-jobs", type=int, default=2)
+    ap.add_argument("--contract-jobs", type=int, default=1, help="Concurrent contracts sharing the memory-budgeted worker pool")
     ap.add_argument("--lean-threads", type=int, default=2)
     ap.add_argument("--mem-budget-gb", type=float, default=14.0)
     ap.add_argument("--no-resume", action="store_true", help="Do not reuse already-passed contracts")
@@ -241,6 +244,7 @@ def main() -> int:
         gen_map = {}
 
     t_all = time.monotonic()
+    to_build: list[tuple[int, str, Path, Path, str]] = []
     for i, (slug, sc, c_dir, mod_prefix, _name) in enumerate(items, 1):
         if slug in records_by_slug:
             st_lbl = records_by_slug[slug]["status"].upper()
@@ -286,75 +290,97 @@ def main() -> int:
             records_by_slug[slug] = rec
             continue
 
-        print(f"[{i:3d}/{len(items):3d}] BUILDING     {slug} ...", flush=True)
-        build_dir = c_dir / "_build"
-        try:
-            summary = rki.build_instance(
-                instance_dir=c_dir,
-                repo_root=repo_root,
-                mod_prefix=mod_prefix,
-                build_dir=build_dir,
-                light_jobs=args.light_jobs,
-                heavy_jobs=args.heavy_jobs,
-                lean_threads=args.lean_threads,
-                mem_budget_gb=args.mem_budget_gb,
-                reuse_oleans=not args.no_resume,
-                quiet=True,
-            )
-            (c_dir / "profile.json").write_text(json.dumps(summary, indent=2) + "\n")
-            if summary["ok"]:
-                status = "pass"
-                detail = ""
-                if not args.keep_oleans and build_dir.exists():
-                    shutil.rmtree(build_dir)
-            elif summary["failed"]:
-                status = "build_fail"
-                f0 = summary["failed"][0]
-                err = (f0["stderr"] or f0["stdout"]).splitlines()
-                detail = f"{f0['module']}: {' | '.join(err[:3])}"
-            else:
-                status = "audit_fail"
-                detail = "; ".join(summary["audit_errors"])
+        to_build.append((i, slug, sc, c_dir, mod_prefix))
 
-            rec = {
-                "slug": slug,
-                "sidecar": str(sc),
-                "status": status,
-                "gen_s": g["gen_s"] if g else 0.0,
-                "modules": f"{summary['built_modules']}/{summary['total_modules']}",
-                "wall_s": summary["wall_s"],
-                "sum_wall_s": summary["sum_wall_s"],
-                "max_rss_mb": summary["max_rss_mb"],
-                "audit_ok": summary["audit_ok"],
-                "axioms": summary["axioms"],
-                "detail": detail,
-            }
-        except Exception as exc:  # noqa: BLE001
-            rec = {
-                "slug": slug,
-                "sidecar": str(sc),
-                "status": "build_fail",
-                "gen_s": g["gen_s"] if g else 0.0,
-                "detail": str(exc),
-            }
+    if to_build:
+        shared_pool = rki.ResourcePool(args.light_jobs, args.heavy_jobs, args.mem_budget_gb)
+        lake_env = rki.get_lake_env(repo_root)
+        io_lock = threading.Lock()
 
-        (results_dir / f"{slug}.json").write_text(json.dumps(rec, indent=2) + "\n")
-        records_by_slug[slug] = rec
-        if rec["status"] == "pass":
-            print(
-                f"[{i:3d}/{len(items):3d}] PASS         {slug:42s} "
-                f"{rec['wall_s']:6.2f}s  {rec['max_rss_mb']:6.1f} MB  ({rec['modules']} mods)",
-                flush=True,
-            )
+        def build_one(job: tuple[int, str, Path, Path, str]) -> None:
+            i, slug, sc, c_dir, mod_prefix = job
+            g = gen_map.get(slug)
+            with io_lock:
+                print(f"[{i:3d}/{len(items):3d}] BUILDING     {slug} ...", flush=True)
+            build_dir = c_dir / "_build"
+            try:
+                summary = rki.build_instance(
+                    instance_dir=c_dir,
+                    repo_root=repo_root,
+                    mod_prefix=mod_prefix,
+                    build_dir=build_dir,
+                    light_jobs=args.light_jobs,
+                    heavy_jobs=args.heavy_jobs,
+                    lean_threads=args.lean_threads,
+                    mem_budget_gb=args.mem_budget_gb,
+                    reuse_oleans=not args.no_resume,
+                    quiet=True,
+                    pool=shared_pool,
+                    lake_env=lake_env,
+                )
+                (c_dir / "profile.json").write_text(json.dumps(summary, indent=2) + "\n")
+                if summary["ok"]:
+                    status = "pass"
+                    detail = ""
+                    if not args.keep_oleans and build_dir.exists():
+                        shutil.rmtree(build_dir)
+                elif summary["failed"]:
+                    status = "build_fail"
+                    f0 = summary["failed"][0]
+                    err = (f0["stderr"] or f0["stdout"]).splitlines()
+                    detail = f"{f0['module']}: {' | '.join(err[:3])}"
+                else:
+                    status = "audit_fail"
+                    detail = "; ".join(summary["audit_errors"])
+
+                rec = {
+                    "slug": slug,
+                    "sidecar": str(sc),
+                    "status": status,
+                    "gen_s": g["gen_s"] if g else 0.0,
+                    "modules": f"{summary['built_modules']}/{summary['total_modules']}",
+                    "wall_s": summary["wall_s"],
+                    "sum_wall_s": summary["sum_wall_s"],
+                    "max_rss_mb": summary["max_rss_mb"],
+                    "audit_ok": summary["audit_ok"],
+                    "axioms": summary["axioms"],
+                    "detail": detail,
+                }
+            except Exception as exc:  # noqa: BLE001
+                rec = {
+                    "slug": slug,
+                    "sidecar": str(sc),
+                    "status": "build_fail",
+                    "gen_s": g["gen_s"] if g else 0.0,
+                    "detail": str(exc),
+                }
+
+            with io_lock:
+                (results_dir / f"{slug}.json").write_text(json.dumps(rec, indent=2) + "\n")
+                records_by_slug[slug] = rec
+                if rec["status"] == "pass":
+                    print(
+                        f"[{i:3d}/{len(items):3d}] PASS         {slug:42s} "
+                        f"{rec['wall_s']:6.2f}s  {rec['max_rss_mb']:6.1f} MB  ({rec['modules']} mods)",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"[{i:3d}/{len(items):3d}] {rec['status'].upper():11s}  {slug}  ({rec['detail'][:120]})",
+                        flush=True,
+                    )
+                ordered = [records_by_slug[it[0]] for it in items if it[0] in records_by_slug]
+                write_outputs(out_dir, ordered)
+
+        cjobs = max(1, args.contract_jobs)
+        if cjobs == 1:
+            for job in to_build:
+                build_one(job)
         else:
-            print(
-                f"[{i:3d}/{len(items):3d}] {rec['status'].upper():11s}  {slug}  ({rec['detail'][:120]})",
-                flush=True,
-            )
-
-        # Checkpoint results.tsv + summary.json after every contract
-        ordered = [records_by_slug[it[0]] for it in items if it[0] in records_by_slug]
-        write_outputs(out_dir, ordered)
+            with ThreadPoolExecutor(max_workers=cjobs) as ex:
+                futs = [ex.submit(build_one, job) for job in to_build]
+                for fut in as_completed(futs):
+                    fut.result()
 
     ordered = [records_by_slug[it[0]] for it in items if it[0] in records_by_slug]
     write_outputs(out_dir, ordered)

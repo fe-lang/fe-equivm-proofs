@@ -34,14 +34,6 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
-/-- A type whose values are scalars of 256 bits: `i256`, a pointer type, an object reference (`Val.fitsIn`: an integer of 256 bits or
-    a pointer). -/
-def _root_.Fe.Sonatina.Ty.word256 : Ty → Bool
-  | .int n => n == 256
-  | .ptr _ => true
-  | .objRef _ => true
-  | _ => false
-
 /-- `x` is a scalar of 256 bits whose word at `st` is in `i`. -/
 def WSat (st : H.State) (x : H.Val) (i : Iv) : Prop := x.bits = 256 ∧ st.word x < 2 ^ 256 ∧ i.Sat (st.word x)
 
@@ -387,19 +379,6 @@ theorem bindVals_wtop {structs : List (String × List Ty)} {e e' : HEnv} {ds : L
   exact ⟨x, hx, hb, hlt, Iv.sat_word hlt⟩
 
 /-! ## A statement -/
-
-/-- The results of a statement of the results `ds` whose whole word is claimed: each every declaration of whose id is at a 256-bit
-    type (`H.bindVals` typed it). -/
-def wtops (ds : List (Nat × Ty)) : List (Nat × Iv) :=
-  ds.filterMap fun d => if ds.all (fun q => q.1 != d.1 || q.2.word256) then some (d.1, Iv.word) else none
-
-/-- The claims after the statement `s` about the words: the integer transfer (`stepFacts`); a single result bound at a 256-bit type
-    that no rule bounds has the whole word, and so has each result of a statement of several results (a call's three, `ovf`'s two)
-    every declaration of whose id is at a 256-bit type (`wtops`). -/
-def wstep (F : Facts) (s : HStmt) : Facts :=
-  match s.dsts with
-  | [(v, ty)] => if (resultIv F s).isNone && ty.word256 then (stepFacts F s).setIv (.var v) Iv.word else stepFacts F s
-  | ds => (wtops ds).foldr (fun p G => G.setIv (.var p.1) p.2) (stepFacts F s)
 
 /-- A statement whose results no rule bounds: the claims about the other values, in the state after it. -/
 theorem stepFacts_werase {structs : List (String × List Ty)} {F : Facts} {e e' : HEnv} {st st' : H.State} {s : HStmt}
@@ -816,25 +795,9 @@ theorem decidedBy_wsound {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e₁ : HE
 
 /-! ## The word claims of a function: the transfer `Transfer.word` of `Cfg/RangeHint.lean` -/
 
-/-- The entry block claims the whole word for a parameter every declaration of whose id is at a 256-bit type (`H.bindVals` typed
-    it). -/
-def wentry (f : HFunc) : List (Nat × Iv) :=
-  f.params.filterMap fun p => if f.params.all (fun q => q.1 != p.1 || q.2.word256) then some (p.1, Iv.word) else none
-
-/-- The claims about the words: `wstep`, and the entry block claims `wentry`. -/
-def Transfer.word : Transfer := ⟨wstep, wentry⟩
-
-/-- The claims about the words before statement `k` of a block. -/
-def factsTakeW (R : Hint) (blk : HBlock) (k : Nat) : Facts := factsTakeT .word R blk k
-
-def exitFactsW (R : Hint) (blk : HBlock) : Facts := exitFactsT .word R blk
-
 theorem factsTakeW_succ {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
     factsTakeW R blk (k + 1) = wstep (factsTakeW R blk k) s :=
   factsTakeT_succ hs
-
-/-- The claims about the words are inductive. -/
-def hintOkW (f : HFunc) (R : Hint) : Bool := hintOkT .word f R
 
 theorem hintOkW_nodup {f : HFunc} {R : Hint} (h : hintOkW f R = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
     (blk.phis.map (·.dst)).Nodup :=
@@ -856,15 +819,6 @@ theorem hintOkW_nil {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = t
   refine List.all_eq_true.mpr fun blk hb => ?_
   have := hintOkT_nodup h hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
-
-/-- Map-backed `wstep` (`wstepM_sound`), avoiding redundant `resultIvM` evaluation. -/
-def wstepM (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
-  match s.dsts with
-  | [(v, ty)] =>
-    let M1 := stepFactsM target M s
-    if (M1.getIv v).isNone && ty.word256 then M1.setIv (.var v) Iv.word
-    else M1
-  | ds => (wtops ds).foldr (fun p G => G.setIv (.var p.1) p.2) (stepFactsM target M s)
 
 private theorem foldr_setIv_equiv {target : Option Nat} :
     ∀ (ps : List (Nat × Iv)) {M : FactsM} {F : Facts},

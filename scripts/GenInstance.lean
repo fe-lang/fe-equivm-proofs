@@ -1545,6 +1545,7 @@ inductive PairArm where
   | rangeZ (L : List (Nat × Operand)) (RI RW RZ : Cfg.RangeH.Hint)
   | cae (midId : Nat) (vals flags : List (Nat × Operand)) (R RW RZ : Cfg.RangeH.Hint)
   | hop (W : Cfg.Hop.Witness)
+  | sccpW (useIntCls : Bool) (L : List (Nat × Operand))
   | sccp
   | branchPrune
   | branchPruneX
@@ -1553,6 +1554,7 @@ inductive PairArm where
   | gvnPrune
   | licm
   | loadStore
+  | kbAliasW (code : Bool) (R RW : Cfg.RangeH.Hint) (L : List (Nat × Operand))
   | kbAlias (rec : Cfg.RangeH.Hint)
 
 def PairArm.relKind : PairArm → RelKind
@@ -1578,6 +1580,7 @@ def PairArm.bucket : PairArm → String
   | .rangeZ .. => "RangeZ"
   | .cae .. => "Cae"
   | .hop .. => "Hop"
+  | .sccpW .. => "SccpW"
   | .sccp => "Sccp"
   | .branchPrune => "BranchPrune"
   | .branchPruneX => "BranchPruneX"
@@ -1586,10 +1589,12 @@ def PairArm.bucket : PairArm → String
   | .gvnPrune => "GvnPrune"
   | .licm => "Licm"
   | .loadStore => "LoadStore"
+  | .kbAliasW .. => "KbAliasW"
   | .kbAlias .. => "KbAlias"
 
 def PairArm.isLight : PairArm → Bool
-  | .adceNorm | .merge | .trivPhi | .cleanupX .. | .brCanon | .brCanonX .. | .aggAlias .. | .objLs .. | .hop .. => true
+  | .adceNorm | .merge | .trivPhi | .cleanupX .. | .brCanon | .brCanonX .. | .aggAlias .. | .gepFold
+  | .objLs .. | .rangeR .. | .rangeZ .. | .cae .. | .hop .. | .sccpW .. | .kbAliasW .. => true
   | _ => false
 
 def PairArm.leafImport : PairArm → String
@@ -1602,11 +1607,12 @@ def PairArm.leafImport : PairArm → String
   | .aggAlias .. => "Fe.Sonatina.Stage3.Steps.AggAliasCheck"
   | .aggSplit => "Fe.Sonatina.Stage3.Steps.AggSplit"
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggComb"
-  | .gepFold => "Fe.Sonatina.Stage3.Steps.GepFold"
+  | .gepFold => "Fe.Sonatina.Stage3.Steps.SccpAliasCheck"
   | .objLs .. => "Fe.Sonatina.Stage3.Steps.ObjLsCheck"
-  | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRange"
-  | .cae .. => "Fe.Sonatina.Stage3.Steps.Cae"
+  | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRangeCheck"
+  | .cae .. => "Fe.Sonatina.Stage3.Steps.CaeCheck"
   | .hop .. => "Fe.Sonatina.Stage3.Steps.HopDecideCheck"
+  | .sccpW .. => "Fe.Sonatina.Stage3.Steps.SccpAliasCheck"
   | .sccp => "Fe.Sonatina.Stage3.Steps.SccpAlias"
   | .branchPrune => "Fe.Sonatina.Stage3.Steps.BranchPrune"
   | .branchPruneX => "Fe.Sonatina.Stage3.Steps.BranchPruneX"
@@ -1615,6 +1621,7 @@ def PairArm.leafImport : PairArm → String
   | .gvnPrune => "Fe.Sonatina.Stage3.Steps.GvnPrune"
   | .licm => "Fe.Sonatina.Stage3.Steps.Licm"
   | .loadStore => "Fe.Sonatina.Stage3.Steps.LoadStore"
+  | .kbAliasW .. => "Fe.Sonatina.Stage3.Steps.KbAliasCheck"
   | .kbAlias .. => "Fe.Sonatina.Stage3.Steps.KbAlias"
 
 def PairArm.soundImport : PairArm → String
@@ -1632,7 +1639,7 @@ def PairArm.soundImport : PairArm → String
   | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRange"
   | .cae .. => "Fe.Sonatina.Stage3.Steps.Cae"
   | .hop .. => "Fe.Sonatina.Stage3.Steps.Hop"
-  | .sccp => "Fe.Sonatina.Stage3.Steps.SccpAlias"
+  | .sccpW .. | .sccp => "Fe.Sonatina.Stage3.Steps.SccpAlias"
   | .branchPrune => "Fe.Sonatina.Stage3.Steps.BranchPrune"
   | .branchPruneX => "Fe.Sonatina.Stage3.Steps.BranchPruneX"
   | .scalarCanon => "Fe.Sonatina.Stage3.Steps.ScalarCanon"
@@ -1640,7 +1647,7 @@ def PairArm.soundImport : PairArm → String
   | .gvnPrune => "Fe.Sonatina.Stage3.Steps.GvnPrune"
   | .licm => "Fe.Sonatina.Stage3.Steps.Licm"
   | .loadStore => "Fe.Sonatina.Stage3.Steps.LoadStore"
-  | .kbAlias .. => "Fe.Sonatina.Stage3.Steps.KbAlias"
+  | .kbAliasW .. | .kbAlias .. => "Fe.Sonatina.Stage3.Steps.KbAlias"
 
 def PairArm.extraFnIds : PairArm → List Nat
   | .cleanupX _ f2Id f3Id => [f2Id, f3Id]
@@ -1814,8 +1821,13 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     | none => throw s!"hop infer failed on {f.name}"
   | "sccp_fold" =>
     if GepFold.checkFunc structs f f' then return (.gepFold, st)
-    else if SccpAlias.checkFunc structs globals f f' then return (.sccp, st)
-    else throw s!"sccp_fold failed on {f.name}"
+    else
+      let f₁ := if SccpLoad.hasConstLoad f then SccpLoad.rewriteLoads structs globals f f' else f
+      let L := SccpAlias.aliasesOf f₁ f'
+      if SccpAlias.checkWitness structs globals f f' false L then return (.sccpW false L, st)
+      else if SccpAlias.checkWitness structs globals f f' true L then return (.sccpW true L, st)
+      else if SccpAlias.checkFunc structs globals f f' then return (.sccp, st)
+      else throw s!"sccp_fold failed on {f.name}"
   | "sccp_prune" =>
     if BranchPrune.checkFunc structs globals f f' then return (.branchPrune, st)
     else if BranchPruneX.checkFunc structs globals f f' then return (.branchPruneX, st)
@@ -1837,9 +1849,28 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     else throw s!"load_store failed on {f.name}"
   | "known_bits_simplify" =>
     let record := ((RangeRecord.recordsOf facts.runtime).lookup f.name).getD []
-    if KbAlias.checkFunc false structs globals [] f f' then return (.kbAlias [], st)
-    else if KbAlias.checkFunc false structs globals record f f' then return (.kbAlias record, st)
-    else throw s!"known_bits_simplify failed on {f.name}"
+    let tryKbW (recHint : Cfg.RangeH.Hint) : Option (Cfg.RangeH.Hint × Cfg.RangeH.Hint × List (Nat × Operand)) :=
+      let L0 := KbAlias.aliasesM Cfg.RangeH.stepFactsM f [] f'
+      if KbAlias.checkWitness false structs globals f f' [] [] L0 then some ([], [], L0)
+      else
+        let S := Cfg.DomScope.of f
+        let pre := Cfg.RangeH.hintPreWith f f.blockMap S.dom.reach
+        let R := Cfg.RangeH.deriveHintTM Cfg.RangeH.stepFactsM .int f pre recHint
+        let L := KbAlias.aliasesM Cfg.RangeH.stepFactsM f R f'
+        if KbAlias.checkWitness false structs globals f f' R [] L then some (R, [], L)
+        else
+          let RW := Cfg.RangeH.wordHintWith f pre recHint
+          if KbAlias.checkWitness false structs globals f f' R RW L then some (R, RW, L)
+          else none
+    match tryKbW [] with
+    | some (R, RW, L) => return (.kbAliasW false R RW L, st)
+    | none =>
+      match tryKbW record with
+      | some (R, RW, L) => return (.kbAliasW false R RW L, st)
+      | none =>
+        if KbAlias.checkFunc false structs globals [] f f' then return (.kbAlias [], st)
+        else if KbAlias.checkFunc false structs globals record f f' then return (.kbAlias record, st)
+        else throw s!"known_bits_simplify failed on {f.name}"
   | k => throw s!"unsupported ModOpt sub-step kind: {k}"
 
 /-- Build a balanced-append `ModStep.FuncsRel` proof term matching `fmtList` over `chunksOf 32`. -/
@@ -2353,6 +2384,10 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       (s!"noncomputable def wH_{id} : Cfg.Hop.Witness :=\n  {fmtHopWitness W}\n\n" ++
        s!"theorem p_{id} : Hop.checkPairHopKb {p} {q} wH_{id} = true := by\n  decide +kernel\n\n",
        s!"fun S I _ _ _ => FuncSim.ofEqSub (Hop.checkPairHopKb_sound p_{id} S.ctx I)")
+    | .sccpW useIntCls L =>
+      (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+       s!"theorem p_{id} : SccpAlias.checkWitness mStructs mGlobals {p} {q} {useIntCls} wL_{id} = true := by\n  decide +kernel\n\n",
+       s!"fun S I hs hg _ => FuncSim.ofEqSub (SccpAlias.checkWitness_sound p_{id} S.ctx I hs hg)")
     | .sccp =>
       (s!"theorem p_{id} : SccpAlias.checkFunc mStructs mGlobals {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun S I hs hg _ => FuncSim.ofEqSub (SccpAlias.checkFunc_sound p_{id} S.ctx I hs hg)")
@@ -2379,6 +2414,12 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
        s!"⟨LoadStore.stage2 mStructs {p} {q}, LoadStore.stage3 mStructs {p} {q}, LoadStore.stage2_name mStructs {p} {q}, LoadStore.stage3_name mStructs {p} {q}, " ++
        s!"fun c I hc hg => LoadStore.hopV p_{id} c I hc hg, fun c I hc _ => LoadStore.hopInj p_{id} c I hc, " ++
        s!"fun c I hc hg => Cfg.AdceNorm.checkFunc_sound (LoadStore.checkFunc_spec p_{id}).2.2.2.2.2.2.2 c I hc hg⟩")
+    | .kbAliasW code R RW L =>
+      (s!"noncomputable def wR_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint R}\n" ++
+       s!"noncomputable def wRW_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RW}\n" ++
+       s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+       s!"theorem p_{id} : KbAlias.checkWitness {code} mStructs mGlobals {p} {q} wR_{id} wRW_{id} wL_{id} = true := by\n  decide +kernel\n\n",
+       s!"fun S I hs hg hcf => KbAlias.checkWitness_sound p_{id} S.ctx I hs hg hcf (fun h => by cases h)")
     | .kbAlias record =>
       (s!"noncomputable def wRec_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint record}\n\n" ++
        s!"theorem p_{id} : KbAlias.checkFunc false mStructs mGlobals wRec_{id} {p} {q} = true := by\n  decide +kernel\n\n",

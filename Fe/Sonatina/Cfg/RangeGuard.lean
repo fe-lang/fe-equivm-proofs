@@ -25,56 +25,18 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
 /-! ## The relation on entry -/
 
-/-- From the comparison `op a b` that took the value `pol`: `(x, y)` with `word y ≤ word x`. -/
-def leOf (op : CmpOp) (a b : Nat) (pol : Bool) : Option (Nat × Nat) :=
-  match op, pol with
-  | .lt, false | .ge, true | .gt, true | .le, false => some (a, b)
-  | .lt, true | .ge, false | .gt, false | .le, true => some (b, a)
-  | _, _ => none
-
 theorem leOf_sound {op : CmpOp} {a b x y : Nat} {pol : Bool} {wa wb : Nat} (h : leOf op a b pol = some (x, y))
     (hev : op.eval 256 wa wb = pol) : (x = a ∧ y = b ∧ wb ≤ wa) ∨ (x = b ∧ y = a ∧ wa ≤ wb) := by
   cases op <;> cases pol <;> simp only [leOf, Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;> simp [CmpOp.eval] at hev <;> omega
 
-/-- The relation the branch of block `p` gives on its edge to `d`: `p` ends in `br c nz z` (`nz ≠ z`) and `c = op a b` is among
-    the conditions of the word claims `RW` at the end of `p`. -/
-def relAt (RW : Hint) (p : HBlock) (d : Nat) : Option (Nat × Nat) :=
-  match p.term with
-  | .base (.br (.var cv) nz z) =>
-    if nz = z then none else
-    match (exitFactsW RW p).cond.find? (·.dst == cv) with
-    | some (.cmp _ op (.var a) (.var b)) => leOf op a b (d == nz)
-    | _ => none
-  | _ => none
-
-/-- The relation `word y ≤ word x`, as `(x, y)`, on entering `t`: the one the branch of `t`'s unique predecessor gives, for a block
-    that is not the entry block and whose phis define neither value. -/
-def guardOf (f : HFunc) (RW : Hint) (t : HBlock) : Option (Nat × Nat) :=
-  if f.blocks.head?.map (·.id) == some t.id then none else
-  match predsOf f t.id with
-  | [p] => (relAt RW p t.id).bind fun (x, y) =>
-      if t.phis.any (fun φ => φ.dst == x || φ.dst == y) then none else some (x, y)
-  | _ => none
-
 /-! ## The facts inside a block -/
-
-/-- The relation (`rel = some (a, b)`: `word b ≤ word a`) and the integer claims of the guarded differences. -/
-structure GFacts where
-  rel : Option (Nat × Nat)
-  iv : List (Nat × Iv)
 
 /-- `a` and `b` are scalars of 256 bits with `word b ≤ word a` at `st`, and each listed value is an integer of 256 bits in its
     interval. -/
 def GFacts.Holds (st : H.State) (e : HEnv) (G : GFacts) : Prop :=
   (∀ a b, G.rel = some (a, b) → ∃ x y, e[a]? = some x ∧ e[b]? = some y ∧ x.bits = 256 ∧ y.bits = 256 ∧
     st.word y ≤ st.word x) ∧ Facts.Holds e ⟨G.iv, []⟩
-
-/-- `x = sub a b` of two values: `(x, a, b)`. -/
-def subOf (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(x, _)], .base (.bin .sub (.var a) (.var b)) => some (x, a, b)
-  | _, _ => none
 
 theorem subOf_some {s : HStmt} {x a b : Nat} (h : subOf s = some (x, a, b)) :
     (∃ ty, s.dsts = [(x, ty)]) ∧ s.inst = .base (.bin .sub (.var a) (.var b)) := by
@@ -93,28 +55,6 @@ theorem subOf_call {s : HStmt} {g : String} {as : List Operand} (h : s.inst = .b
   subst h
   unfold subOf
   split <;> simp_all
-
-/-- The claim a statement adds: `x = sub a b` under the relation `word b ≤ word a` is in `[0, hi]` for `a`'s integer claim
-    `[lo, hi]` in `F`, the integer claims before the statement. -/
-def gnew (F : Facts) (G : GFacts) (s : HStmt) : List (Nat × Iv) :=
-  match G.rel, subOf s with
-  | some (a, b), some (x, a', b') =>
-    if a' = a ∧ b' = b then ((F.opIv (.var a)).map fun ia => (x, (⟨0, ia.hi⟩ : Iv))).toList else []
-  | _, _ => []
-
-/-- The facts after the statement `s`: the relation while neither value is redefined, the new claim, and the claims of the values
-    `s` does not define. -/
-def gstep (F : Facts) (G : GFacts) (s : HStmt) : GFacts :=
-  let ds := s.dsts.map (·.1)
-  ⟨G.rel.bind (fun (a, b) => if ds.contains a || ds.contains b then none else some (a, b)),
-    gnew F G s ++ G.iv.filter fun p => !ds.contains p.1⟩
-
-/-- The integer claims by the transfer `T` and the facts of the guard before statement `k` of block `t`, in one pass. -/
-def gTakeP (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : Facts × GFacts :=
-  (t.body.take k).foldl (fun FG s => (T.step FG.1 s, gstep FG.1 FG.2 s)) (⟨R.get t.id, []⟩, ⟨guardOf f RW t, []⟩)
-
-/-- The facts of the guard before statement `k` of block `t`, beside the integer claims by the transfer `T`. -/
-def gTake (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : GFacts := (gTakeP T f R RW t k).2
 
 theorem foldl_pair_fst {α β γ : Type} (g : α → γ → α) (h : α → β → γ → β) :
     ∀ (l : List γ) (a : α) (b : β), (l.foldl (fun ab s => (g ab.1 s, h ab.1 ab.2 s)) (a, b)).1 = l.foldl g a

@@ -106,18 +106,6 @@ def TwinAt (f : HFunc) (v : Nat) (t : Operand) : Prop :=
   ∃ b k blk s s' v' τ' p, f.block? b = some blk ∧ blk.body[k + 1]? = some s ∧ (∃ ty o τ, s.dsts = [(v, ty), (o, τ)]) ∧
     plainOf s.inst = some p ∧ blk.body[k]? = some s' ∧ s'.dsts = [(v', τ')] ∧ s'.inst = p ∧ t = .var v'
 
-/-- The checked statement `s` after `s'`: `s` defines `v` first and has a plain operation, which `s'` is, defining `t`. -/
-def twinOk (s s' : HStmt) (v : Nat) (t : Operand) : Bool :=
-  match s.dsts with
-  | [(v₀, _), _] =>
-    match plainOf s.inst with
-    | some p =>
-      match s'.dsts with
-      | [(v', _)] => v₀ == v && t == .var v' && decide (s'.inst = p)
-      | _ => false
-    | none => false
-  | _ => false
-
 theorem twinOk_spec {s s' : HStmt} {v : Nat} {t : Operand} (h : twinOk s s' v t = true) :
     ∃ ty o τ p v' τ', s.dsts = [(v, ty), (o, τ)] ∧ plainOf s.inst = some p ∧ s'.dsts = [(v', τ')] ∧ s'.inst = p ∧
       t = .var v' := by
@@ -129,16 +117,6 @@ theorem twinOk_spec {s s' : HStmt} {v : Nat} {t : Operand} (h : twinOk s s' v t 
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨rfl, rfl⟩, hi⟩ := h
   exact ⟨ty, o, τ, p, v', τ', rfl, rfl, rfl, hi, rfl⟩
-
-/-- `TwinAt` of each entry, using precomputed `blockMap` and `defMap`. -/
-def twinsBM (bm : Steps.NatMap HBlock) (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) : Bool :=
-  L.all fun q => match dm.find? q.1 with
-    | some (bId, k + 1, s) => match bm.find? bId with
-      | some blk => match blk.body[k]? with
-        | some s' => twinOk s s' q.1 q.2
-        | none => false
-      | none => false
-    | _ => false
 
 theorem twinsBM_sound {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)}
     (h : twinsBM f.blockMap f.defMap L = true) : ∀ v t, L.lookup v = some t → TwinAt f v t := by
@@ -512,25 +490,6 @@ def claimsOf (P : Plan) : Claims :=
 
 /-- Single-pass per-block walker for `flagsFast`, stepping map-backed `(FM, FWM, FZM)` once per statement
     up to `maxK`. -/
-private def flagsWalk (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
-    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (RW : Hint) (blk : HBlock)
-    (atK : Steps.NatMap (List (Nat × Operand))) (maxK : Nat) :
-    Nat → List HStmt → RangeH.FactsM → RangeH.FactsM → RangeH.FactsM → Bool
-  | _, [], _, _, _ => true
-  | k, s :: ss, FM, FWM, FZM =>
-    if maxK < k then true
-    else
-      let okHere := match atK.find? k with
-        | none => true
-        | some qs => qs.all fun q =>
-            q.2 == .imm 1 0 &&
-            (match s.dsts with
-              | [_, (o, .int 1)] => o == q.1
-              | _ => false) && (plainOf s.inst).isSome &&
-            flagFalseFM f bm D TD tys dm RW FM FWM FZM blk s
-      okHere && flagsWalk f bm D TD tys dm RW blk atK maxK (k + 1) ss
-        (zextStepM tys none FM s) (wstepM none FWM s) (wzStepM tys none FZM s)
-
 private theorem flagsWalk_sound {f : HFunc} {R RW RZ : Hint} {blk : HBlock}
     {atK : Steps.NatMap (List (Nat × Operand))} {maxK : Nat} :
     ∀ {k : Nat} {ss : List HStmt} {FM FWM FZM : RangeH.FactsM},
@@ -585,21 +544,6 @@ private theorem flagsWalk_sound {f : HFunc} {R RW RZ : Hint} {blk : HBlock}
         rw [factsTakeT_succ hk0]
         exact wzStepM_sound f.tyMap none FZM _ s₀ h3
       exact flagsWalk_sound hdrop' h1' h2' h3' hrest (by omega) hmax hget hat hq
-
-/-- Insert a flag entry `(bId, k, q)` into the per-block grouping map `(blkIds, map of bId ↦ (maxK, k ↦ qs))`. -/
-def groupFlags (dm : Steps.NatMap (Nat × Nat × HStmt)) (L : List (Nat × Operand)) :
-    Option (List Nat × Steps.NatMap (Nat × Steps.NatMap (List (Nat × Operand)))) :=
-  L.foldlM (fun (bIds, acc) q =>
-    match dm.find? q.1 with
-    | none => none
-    | some (bId, k, _) =>
-      match acc.find? bId with
-      | none =>
-        some (bId :: bIds, acc.insert bId (k, (Steps.NatMap.empty).insert k [q]))
-      | some (mx, atK) =>
-        let qs := (atK.find? k).getD []
-        some (bIds, acc.insert bId (max mx k, atK.insert k (q :: qs)))
-  ) ([], .empty)
 
 theorem groupFlags_mem {dm : Steps.NatMap (Nat × Nat × HStmt)} :
     ∀ (L : List (Nat × Operand)) {bIds₀ bIds : List Nat}
@@ -692,26 +636,6 @@ theorem groupFlags_mem {dm : Steps.NatMap (Nat × Nat × HStmt)} :
             exact ⟨bId, k, s, mx, atK, qs, hdm, haf, Nat.le_trans (Nat.le_max_right _ _) hle, hqs,
               hsub q (List.mem_cons_self ..)⟩
           · exact hrest q' hq'
-
-/-- Single-pass per-block `flagsBM`: groups entries of `L` by block and walks each block once up to its last
-    flag using map-backed `FactsM` (`flagsBM_of_flagsFast`). -/
-def flagsFast (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
-    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW RZ : Hint)
-    (L : List (Nat × Operand)) : Bool :=
-  match groupFlags dm L with
-  | none => false
-  | some (bIds, byBlk) =>
-    let RM := Steps.NatMap.ofList R
-    let RWM := Steps.NatMap.ofList RW
-    let RZM := Steps.NatMap.ofList RZ
-    bIds.all fun bId =>
-      match byBlk.find? bId, bm.find? bId with
-      | some (maxK, atK), some blk =>
-        flagsWalk f bm D TD tys dm RW blk atK maxK 0 blk.body
-          (RangeH.FactsM.ofList ((RM.find? bId).getD []))
-          (RangeH.FactsM.ofList ((RWM.find? bId).getD []))
-          (RangeH.FactsM.ofList ((RZM.find? bId).getD []))
-      | _, _ => false
 
 theorem flagsBM_of_flagsFast {f : HFunc} (hP : hPre f = true) {R RW RZ : Hint} {L : List (Nat × Operand)}
     (h : flagsFast f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap R RW RZ L = true) :
@@ -862,25 +786,6 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
       (FuncSimV.trans (twinSim hP₁ htw' c I)
         (FuncSim.ofEqSub (AddFresh.addFresh_sim
           (AddFresh.addOkWithB_sound (fun _ hs => AddFresh.pure_of_arithInst hs) hadd)))))
-
-/-- Witness-passing `Cae.checkFunc`: verifies explicit `(mid, vals, flags, R, RW, RZ)` without
-    running `Cae.plan` or hint derivation inside the kernel (`checkWitness_sound`). -/
-def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (f f' mid : HFunc)
-    (vals flags : List (Nat × Operand)) (R RW RZ : Hint) : Bool :=
-  let f₂ := ImmFold.mapFuncM vals mid
-  AddFresh.addOkWithB AddFresh.arithInst f mid &&
-    (if vals.isEmpty then true else twinsBM mid.blockMap mid.defMap vals) &&
-    let S₁ := DomScope.of mid
-    hPreWith S₁.skel S₁.dom &&
-      AdceH.checkFuncWithDom structs globals S₁.dom (ImmFold.mapFuncM flags f₂) f' &&
-      let S₂ := DomScope.ofWithDom f₂ S₁.dom
-      hPreWith S₂.skel S₂.dom &&
-        let tys := f₂.tyMap
-        let preds := predMap f₂
-        hintOkWithM (zextStepM tys) ⟨zextStep tys, fun _ => []⟩ f₂ S₂.dom.reach preds R &&
-          hintOkWithM wstepM .word f₂ S₂.dom.reach preds RW &&
-            hintOkWithM (wzStepM tys) ⟨wzStep tys, wentry⟩ f₂ S₂.dom.reach preds RZ &&
-              flagsFast f₂ f₂.blockMap S₂.defs S₂.dom tys f₂.defMap R RW RZ flags
 
 /-- Soundness of `Cae.checkWitness`. -/
 theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List HGlobal}

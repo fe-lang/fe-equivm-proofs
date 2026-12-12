@@ -28,46 +28,6 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
-/-- The unsigned comparisons and `eq`, `ne` on intervals (`none` for the signed operations, and where the intervals do not
-    decide it). -/
-def Iv.decideU : CmpOp → Iv → Iv → Option Bool
-  | .lt, a, b => if a.hi < b.lo then some true else if b.hi ≤ a.lo then some false else none
-  | .gt, a, b => if b.hi < a.lo then some true else if a.hi ≤ b.lo then some false else none
-  | .le, a, b => if a.hi ≤ b.lo then some true else if b.hi < a.lo then some false else none
-  | .ge, a, b => if b.hi ≤ a.lo then some true else if a.hi < b.lo then some false else none
-  | .eq, a, b =>
-    if a.hi < b.lo ∨ b.hi < a.lo then some false
-    else if a.lo = a.hi ∧ b.lo = b.hi ∧ a.lo = b.lo then some true else none
-  | .ne, a, b =>
-    if a.hi < b.lo ∨ b.hi < a.lo then some true
-    else if a.lo = a.hi ∧ b.lo = b.hi ∧ a.lo = b.lo then some false else none
-  | _, _, _ => none
-
-/-- The unsigned comparison a signed one agrees with where both operands are below `2 ^ 255`. -/
-def unsignedCmp : CmpOp → CmpOp
-  | .slt => .lt
-  | .sgt => .gt
-  | .sle => .le
-  | .sge => .ge
-  | op => op
-
-/-- The decision of the comparison `op` on operands in the intervals `a` and `b` (`none`: the intervals do not decide it).
-    Where both are below `2 ^ 255` a signed comparison is its unsigned counterpart. -/
-def Iv.decideCmp (op : CmpOp) (a b : Iv) : Option Bool :=
-  if a.hi < 2 ^ 255 ∧ b.hi < 2 ^ 255 then Iv.decideU (unsignedCmp op) a b else Iv.decideU op a b
-
-/-- The comparison `op a b` is decided by the intervals of its operands. -/
-def Facts.decideCmp (F : Facts) (op : CmpOp) (a b : Operand) : Option Bool :=
-  match F.opIv a, F.opIv b with
-  | some ia, some ib => Iv.decideCmp op ia ib
-  | _, _ => none
-
-/-- `is_zero a` is decided by the interval of `a`: zero when the interval is the point 0, nonzero when it excludes it. -/
-def Facts.decideIsZero (F : Facts) (a : Operand) : Option Bool :=
-  match F.opIv a with
-  | some i => if i.hi = 0 then some true else if 0 < i.lo then some false else none
-  | none => none
-
 /-! ## Soundness -/
 
 theorem CmpOp.eval_lt (bits x y : Nat) : CmpOp.eval .lt bits x y = decide (x < y) := rfl
@@ -250,11 +210,6 @@ theorem Facts.decideIsZero_sound {F : Facts} {e : HEnv} (hF : F.Holds e) {a t} (
 
 /-! ## A comparison the claims record -/
 
-/-- The value of the comparison `k` that the claims `F` give, if they give one. -/
-def decideCond (F : Facts) : Cond → Option Bool
-  | .cmp _ op a b => F.decideCmp op a b
-  | .isZero _ a => F.decideIsZero a
-
 /-- A comparison that the claims decide has the value they say. -/
 theorem decideCond_sound {F : Facts} {e : HEnv} {k : Cond} {bb : Bool} (hd : decideCond F k = some bb)
     (hF : Facts.Holds e F) (hk : Cond.Holds e k) : e[k.dst]? = some (.int 1 (if bb then 1 else 0)) := by
@@ -277,13 +232,6 @@ theorem decideCond_sound {F : Facts} {e : HEnv} {k : Cond} {bb : Bool} (hd : dec
     rw [hc, hev]
 
 /-! ## A statement the claims decide -/
-
-/-- The value of the comparison `v` that the claims `F` before the statement `s` give, if `s` makes that comparison and its operands'
-    intervals decide it. -/
-def decidedBy (F : Facts) (s : HStmt) (v : Nat) : Option Bool :=
-  match s.dsts, resultCond F s with
-  | [(v', _)], some k => if v' == v then decideCond (stepFacts F s) k else none
-  | _, _ => none
 
 theorem decidedBy_dsts {F : Facts} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedBy F s v = some bb) :
     ∃ ty, s.dsts = [(v, ty)] := by
@@ -393,29 +341,6 @@ private def checkFacts : Facts :=
 #guard checkFacts.decideIsZero (.var 9) == none
 
 /-! ## Map-backed comparison decisions (`decidedByM`) -/
-
-/-- `Facts.decideCmp` reading operand intervals from `FactsM`. -/
-def FactsM.decideCmp (M : FactsM) (op : CmpOp) (a b : Operand) : Option Bool :=
-  match M.opIv a, M.opIv b with
-  | some ia, some ib => Iv.decideCmp op ia ib
-  | _, _ => none
-
-/-- `Facts.decideIsZero` reading operand intervals from `FactsM`. -/
-def FactsM.decideIsZero (M : FactsM) (a : Operand) : Option Bool :=
-  match M.opIv a with
-  | some i => if i.hi = 0 then some true else if 0 < i.lo then some false else none
-  | none => none
-
-/-- `decideCond` reading operand intervals from `FactsM`. -/
-def decideCondM (M : FactsM) : Cond → Option Bool
-  | .cmp _ op a b => M.decideCmp op a b
-  | .isZero _ a => M.decideIsZero a
-
-/-- Map-backed `decidedBy` (`decidedByM_eq`). -/
-def decidedByM (M : FactsM) (s : HStmt) (v : Nat) : Option Bool :=
-  match s.dsts, resultCondM M s with
-  | [(v', _)], some k => if v' == v then decideCondM (stepFactsM none M s) k else none
-  | _, _ => none
 
 theorem decideCondM_eq {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (k : Cond) :
     decideCondM M k = decideCond F k := by

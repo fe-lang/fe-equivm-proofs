@@ -17,72 +17,16 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
-/-- A comparison a block has made: `c = op a b`, or `c = is_zero a`, on operands that had intervals. -/
-inductive Cond where
-  | cmp (c : Nat) (op : CmpOp) (a b : Operand)
-  | isZero (c : Nat) (a : Operand)
-  deriving Repr, BEq
-
-def Cond.dst : Cond → Nat
-  | .cmp c _ _ _ | .isZero c _ => c
-
-/-- The variables a condition mentions. -/
-def Cond.vars : Cond → List Nat
-  | .cmp c _ a b => c :: ([a, b].filterMap fun | .var v => some v | _ => none)
-  | .isZero c a => c :: ([a].filterMap fun | .var v => some v | _ => none)
-
 /-- The condition holds of the values in `e`: its operands are integers of 256 bits and `c` is their comparison. -/
 def Cond.Holds (e : HEnv) : Cond → Prop
   | .cmp c op a b => ∃ x y, evalOp e a = some (.int 256 x) ∧ evalOp e b = some (.int 256 y) ∧
       e[c]? = some (.int 1 (if op.eval 256 x y then 1 else 0))
   | .isZero c a => ∃ x, evalOp e a = some (.int 256 x) ∧ e[c]? = some (.int 1 (if x == 0 then 1 else 0))
 
-/-- The claims at a point: intervals for values (a value listed more than once has the first), and conditions. -/
-structure Facts where
-  iv : List (Nat × Iv)
-  cond : List Cond
-
-def Facts.empty : Facts := ⟨[], []⟩
-
 /-- Every listed value is bound to an integer of 256 bits in its interval, and every condition holds. -/
 def Facts.Holds (e : HEnv) (F : Facts) : Prop :=
   (∀ v i, F.iv.lookup v = some i → ∃ n, e[v]? = some (.int 256 n) ∧ n < 2 ^ 256 ∧ i.Sat n) ∧
     ∀ k ∈ F.cond, k.Holds e
-
-/-- The interval of an operand: an immediate of 256 bits is a point, a value has its fact. -/
-def Facts.opIv (F : Facts) : Operand → Option Iv
-  | .imm 256 c => if c < 2 ^ 256 then some ⟨c, c⟩ else none
-  | .imm _ _ => none
-  | .var v => F.iv.lookup v
-
-/-- The facts without those about the values `ds`: the interval of one, a condition that mentions one. -/
-def Facts.erase (F : Facts) (ds : List Nat) : Facts :=
-  ⟨F.iv.filter fun p => !ds.contains p.1, F.cond.filter fun k => !k.vars.any ds.contains⟩
-
-/-- The interval of the operand `o` is `i`, if it is a value (an immediate has its own). -/
-def Facts.setIv (F : Facts) (o : Operand) (i : Iv) : Facts :=
-  match o with
-  | .var v => ⟨(v, i) :: F.iv, F.cond⟩
-  | _ => F
-
-/-- `F` claims at least what `G` does about the intervals. -/
-def Facts.impliesIv (F G : List (Nat × Iv)) : Bool :=
-  G.all fun p => match F.lookup p.1 with
-    | some j => j.subset p.2
-    | none => false
-
-/-- `F` claims at least what `G` does about the intervals, indexing `F` in a `NatMap` when `G` has several entries (`impliesIvM_eq`). -/
-def Facts.impliesIvM (F G : List (Nat × Iv)) : Bool :=
-  match G with
-  | [] => true
-  | [p] => match F.lookup p.1 with
-    | some j => j.subset p.2
-    | none => false
-  | _ =>
-    let M := Steps.NatMap.ofList F
-    G.all fun p => match M.find? p.1 with
-      | some j => j.subset p.2
-      | none => false
 
 theorem Facts.impliesIvM_eq (F G : List (Nat × Iv)) : Facts.impliesIvM F G = Facts.impliesIv F G := by
   cases G with
@@ -219,37 +163,6 @@ theorem Facts.holds_opIv {F : Facts} {e : HEnv} (hF : F.Holds e) {o : Operand} {
       cases h
 
 /-! ## Map-backed range facts (`FactsM`) -/
-
-/-- Map-backed representation of `Facts` for `O(log |iv|)` lookup/update/erase and `O(1)` condition
-    tracking (only conditions targeting `target` are retained). -/
-structure FactsM where
-  iv : Steps.NatMap (Option Iv)
-  cond : List Cond
-
-/-- Look up the interval of variable `v` in `M`. -/
-def FactsM.getIv (M : FactsM) (v : Nat) : Option Iv := (M.iv.find? v).join
-
-/-- Build a `FactsM` from a list of `(var, interval)` claims, preserving first-entry precedence of `List.lookup`. -/
-def FactsM.ofList (l : List (Nat × Iv)) : FactsM :=
-  ⟨l.foldr (fun p m => m.insert p.1 (some p.2)) .empty, []⟩
-
-/-- The interval of an operand in `M`. -/
-def FactsM.opIv (M : FactsM) : Operand → Option Iv
-  | .imm 256 c => if c < 2 ^ 256 then some ⟨c, c⟩ else none
-  | .imm _ _ => none
-  | .var v => M.getIv v
-
-/-- Erase the intervals for variables `ds` from `M` and drop any tracked condition mentioning them,
-    skipping tree writes for variables not currently bound. -/
-def FactsM.erase (M : FactsM) (ds : List Nat) : FactsM :=
-  ⟨ds.foldl (fun m d => match m.find? d with | some (some _) => m.insert d none | _ => m) M.iv,
-   if M.cond.isEmpty then [] else M.cond.filter fun k => !k.vars.any ds.contains⟩
-
-/-- Set the interval of operand `o` to `i` in `M` (no-op for immediates). -/
-def FactsM.setIv (M : FactsM) (o : Operand) (i : Iv) : FactsM :=
-  match o with
-  | .var v => ⟨M.iv.insert v (some i), M.cond⟩
-  | _ => M
 
 /-- `M` agrees with `F` on every interval lookup, and on all conditions targeting `c` when `target = some c`. -/
 def FactsM.Equiv (target : Option Nat) (M : FactsM) (F : Facts) : Prop :=

@@ -235,19 +235,6 @@ end sim
 
 /-! ## The check -/
 
-/-- `decidedRM` using already-stepped map-backed `FactsM` and lazy short-circuiting (`decidedRFM_eq`). -/
-def decidedRFM (dm : Steps.NatMap (Nat × Nat × HStmt)) (FM FWM : RangeH.FactsM) (s : HStmt) (v : Nat) :
-    Option Bool :=
-  match decidedByM FM s v with
-  | some b => some b
-  | none =>
-    match decidedByM FWM s v with
-    | some b => some b
-    | none =>
-      match RangeRel.decidedRelFM dm FM FWM s v with
-      | some b => some b
-      | none => RangeRel.decidedAlignM dm s v
-
 theorem decidedRFM_eq {t1 t2 : Option Nat} {FM FWM : RangeH.FactsM}
     (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat)
     (h1 : FM.Equiv t1 (factsTake R blk k))
@@ -262,22 +249,6 @@ theorem decidedRFM_eq {t1 t2 : Option Nat} {FM FWM : RangeH.FactsM}
     | some b => rfl
     | none =>
       cases decidedRel f (factsTake R blk k) (factsTakeW RW blk k) s v <;> rfl
-
-/-- Single-pass per-block walker for `wfRFast`. -/
-private def wfRWalk (dm : Steps.NatMap (Nat × Nat × HStmt)) (atK : Steps.NatMap (List (Nat × Operand)))
-    (maxK : Nat) : Nat → List HStmt → RangeH.FactsM → RangeH.FactsM → Bool
-  | _, [], _, _ => true
-  | k, s :: ss, FM, FWM =>
-    if maxK < k then true
-    else
-      let okHere := match atK.find? k with
-        | none => true
-        | some qs => qs.all fun p =>
-            s.dsts.map (·.1) == [p.1] &&
-              match decidedRFM dm FM FWM s p.1 with
-              | some bb => p.2 == .imm 1 (if bb then 1 else 0)
-              | none => false
-      okHere && wfRWalk dm atK maxK (k + 1) ss (stepFactsM none FM s) (wstepM none FWM s)
 
 private theorem wfRWalk_sound {f : HFunc} {R RW : Hint} {blk : HBlock}
     {atK : Steps.NatMap (List (Nat × Operand))} {maxK : Nat} :
@@ -329,22 +300,6 @@ private theorem wfRWalk_sound {f : HFunc} {R RW : Hint} {blk : HBlock}
         rw [factsTakeW_succ hk0]
         exact wstepM_sound none FWM _ s₀ h2
       exact wfRWalk_sound hdrop' h1' h2' hrest (by omega) hmax hget hat hp
-
-/-- Single-pass per-block `wfRBM` using map-backed `FactsM` (`wfR_of_wfRFast`). -/
-def wfRFast (bm : Steps.NatMap HBlock) (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW : Hint)
-    (L : List (Nat × Operand)) : Bool :=
-  match Cae.groupFlags dm L with
-  | none => false
-  | some (bIds, byBlk) =>
-    let RM := Steps.NatMap.ofList R
-    let RWM := Steps.NatMap.ofList RW
-    bIds.all fun bId =>
-      match byBlk.find? bId, bm.find? bId with
-      | some (maxK, atK), some blk =>
-        wfRWalk dm atK maxK 0 blk.body
-          (RangeH.FactsM.ofList ((RM.find? bId).getD []))
-          (RangeH.FactsM.ofList ((RWM.find? bId).getD []))
-      | _, _ => false
 
 theorem wfRBM_of_wfRFast {f : HFunc} (hP : hPre f = true) {R RW : Hint} {L : List (Nat × Operand)}
     (h : wfRFast f.blockMap f.defMap R RW L = true) :
@@ -476,18 +431,6 @@ theorem checkFuncR_sound {structs : List (String × List Ty)} {globals : List HG
   have hP' : hPre f = true := hP
   exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg)) (checkHintsR_sound hP' hw c I hcf)
 
-/-- Witness-passing `checkFuncR` for the `rangeSim` arm: verifies explicit `(L, R, RW)` without
-    running `decideOf`, `deriveHintTM`, or `wordHintWith` inside the kernel (`checkWitnessR_sound`). -/
-def checkWitnessR (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc)
-    (L : List (Nat × Operand)) (R RW : Hint) : Bool :=
-  tailOk structs globals (ImmFold.mapFuncM L f) f' &&
-    let S := DomScope.of f
-    hPreWith S.skel S.dom &&
-      let preds := predMap f
-      hintOkWithM stepFactsM .int f S.dom.reach preds R &&
-        hintOkWithM wstepM .word f S.dom.reach preds RW &&
-          wfRFast f.blockMap f.defMap R RW L
-
 /-- Soundness of `checkWitnessR`. -/
 theorem checkWitnessR_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
     {L : List (Nat × Operand)} {R RW : Hint}
@@ -501,20 +444,6 @@ theorem checkWitnessR_sound {structs : List (String × List Ty)} {globals : List
     (rangeSim hP' (wfR_of_wfRFast hP' hwf)
       (hintOkT_of_hintOkWithM_hPre stepFactsM_sound hP' hokR)
       (hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokW) c I hcf)
-
-/-- Witness-passing `checkFuncR` for the `zSim` arm: verifies explicit `(L, RI, RW, RZ)` without
-    running `decideOf` or hint derivation inside the kernel (`checkWitnessZ_sound`). -/
-def checkWitnessZ (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc)
-    (L : List (Nat × Operand)) (RI RW RZ : Hint) : Bool :=
-  tailOk structs globals (ImmFold.mapFuncM L f) f' &&
-    let S := DomScope.of f
-    hPreWith S.skel S.dom &&
-      let preds := predMap f
-      let tys := f.tyMap
-      hintOkWithM (Cae.zextStepM tys) ⟨Cae.zextStep tys, fun _ => []⟩ f S.dom.reach preds RI &&
-        hintOkWithM wstepM .word f S.dom.reach preds RW &&
-          hintOkWithM (Cae.wzStepM tys) ⟨Cae.wzStep tys, wentry⟩ f S.dom.reach preds RZ &&
-            wfZFast f f.blockMap S.defs S.dom tys f.defMap RI RW RZ L
 
 /-- Soundness of `checkWitnessZ`. -/
 theorem checkWitnessZ_sound {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}

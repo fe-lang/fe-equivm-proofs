@@ -72,59 +72,9 @@ open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem ops_domAt uniqueDefs_of stm
 
 /-! ## The rules -/
 
-/-- The type each variable of `f` is declared at. -/
-def tysOf (f : HFunc) (x : Nat) : Option Ty := (Cfg.declsOf f).lookup x
-
-/-- `u = zext y iK`, `iK` a type of H and `y` declared an integer below 256 bits (so it holds an integer, never a pointer):
-    `(u, y, K)`. -/
-def zextOf (f : HFunc) (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(u, _)], .base (.cast .zext (.var y) (.int K)) =>
-    match tysOf f y with
-    | some (.int M) => if Ty.value (.int K) = true ∧ M ≠ 256 then some (u, y, K) else none
-    | _ => none
-  | _, _ => none
-
-/-- `zextOf` backed by a precomputed type lookup `tys`. -/
-def zextOfT (tys : Nat → Option Ty) (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(u, _)], .base (.cast .zext (.var y) (.int K)) =>
-    match tys y with
-    | some (.int M) => if Ty.value (.int K) = true ∧ M ≠ 256 then some (u, y, K) else none
-    | _ => none
-  | _, _ => none
-
-/-- The `zext`s of `f`, `u ↦ (y, K)` (`zextOf`). -/
-def zextsOf (f : HFunc) : List (Nat × Nat × Nat) :=
-  let T := f.tyMap
-  (f.blocks.flatMap (·.body)).filterMap (zextOfT T.find?)
-
 theorem zextOfT_eq (f : HFunc) (s : HStmt) : zextOfT f.tyMap.find? s = zextOf f s := by
   have htys : f.tyMap.find? = tysOf f := funext fun x => HFunc.tyMap_find?_declsOf f x
   simp only [zextOfT, zextOf, htys]
-
-/-- `u = sext y iK`, `iK` a type of H and `y` declared an integer below 256 bits: `(u, y, K)`. -/
-def sextOf (f : HFunc) (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(u, _)], .base (.cast .sext (.var y) (.int K)) =>
-    match tysOf f y with
-    | some (.int M) => if Ty.value (.int K) = true ∧ M ≠ 256 then some (u, y, K) else none
-    | _ => none
-  | _, _ => none
-
-/-- `sextOf` backed by a precomputed type lookup `tys`. -/
-def sextOfT (tys : Nat → Option Ty) (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(u, _)], .base (.cast .sext (.var y) (.int K)) =>
-    match tys y with
-    | some (.int M) => if Ty.value (.int K) = true ∧ M ≠ 256 then some (u, y, K) else none
-    | _ => none
-  | _, _ => none
-
-/-- The `sext`s of `f`, `u ↦ (y, K)` (`sextOf`). -/
-def sextsOf (f : HFunc) : List (Nat × Nat × Nat) :=
-  let T := f.tyMap
-  (f.blocks.flatMap (·.body)).filterMap (sextOfT T.find?)
 
 theorem sextOfT_eq (f : HFunc) (s : HStmt) : sextOfT f.tyMap.find? s = sextOf f s := by
   have htys : f.tyMap.find? = tysOf f := funext fun x => HFunc.tyMap_find?_declsOf f x
@@ -134,82 +84,12 @@ theorem sextOfT_eq (f : HFunc) (s : HStmt) : sextOfT f.tyMap.find? s = sextOf f 
 def foldR (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
   (foldA L s).map fun p => (p.1, .imm p.2.1 p.2.2)
 
-/-- R3: `v = op a b` is the operand `identityBin` gives for `a` and `b` read through `L`. -/
-def identR (tys : Nat → Option Ty) (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.bin op a b) => (identityBin tys op (aliasOp L a) (aliasOp L b)).map (v, ·)
-  | _, _ => none
-
-/-- R3: `v = trunc a iM` is the operand `truncZextOf` gives for `a` read through `L`. -/
-def truncR (tys : Nat → Option Ty) (zdefs : Nat → Option (Nat × Nat)) (L : List (Nat × Operand)) (s : HStmt) :
-    Option (Nat × Operand) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cast .trunc a (.int M)) => (truncZextOf tys zdefs (aliasOp L a) M).map (v, ·)
-  | _, _ => none
-
-/-- R3: `v = trunc a iM` is the operand `truncSextOf` gives for `a` read through `L`. -/
-def sextR (tys : Nat → Option Ty) (sdefs : Nat → Option (Nat × Nat)) (L : List (Nat × Operand)) (s : HStmt) :
-    Option (Nat × Operand) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cast .trunc a (.int M)) => (truncSextOf tys sdefs (aliasOp L a) M).map (v, ·)
-  | _, _ => none
-
-/-- `v = not a` is the complement, at its width, of the immediate `a` reads through `L` (`H.stepInst`'s `not`). -/
-def notR (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.not a) =>
-    match aliasOp L a with
-    | .imm w n => some (v, .imm w (2 ^ w - 1 - n))
-    | .var _ => none
-  | _, _ => none
-
-/-- `v = and a (imm _ m)` is the value `u` that `a` reads through `L`, when `u = zext y iK` (the table `zdefs`: `u ↦ (y, K)`), `y` is
-    declared `iM` and `m` is all ones below bit `M`: `u` is below `2^M`, so the mask keeps it. -/
-def maskR (tys : Nat → Option Ty) (zdefs : Nat → Option (Nat × Nat)) (L : List (Nat × Operand)) (s : HStmt) :
-    Option (Nat × Operand) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.bin .and a (.imm _ m)) =>
-    match aliasOp L a with
-    | .var u =>
-      match zdefs u with
-      | some (y, _) =>
-        match tys y with
-        | some (.int M) => if m % 2 ^ M = 2 ^ M - 1 then some (v, .var u) else none
-        | _ => none
-      | none => none
-    | .imm .. => none
-  | _, _ => none
-
 /-- `v ↦ o` is one of the two constants of `s`, an overflow operation whose operands read through `L` are immediates of one width
     (`ImmFold.ovfOf`). -/
 def ovfR (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Bool :=
   match ovfOf (s.mapOps (aliasOp L)) with
   | some (r₁, r₂) => (v == r₁.1 && o == .imm r₁.2.1 r₁.2.2) || (v == r₂.1 && o == .imm r₂.2.1 r₂.2.2)
   | none => false
-
-/-- `v = extract_value u j` is the field `j`, read through `L`, of the make `u` reads through `L` (`AggAlias.resolve`). -/
-def extractR (M : List (Nat × List AggArg)) (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
-  (AggAlias.extractOf s).bind (AggAlias.resolve M L)
-
-/-- The identities `FoldRules.identityBin` leaves out at 256 bits, of a variable of the class `C`, which holds no pointer
-    (`StoFwd.IntEnv`): `mul x 1`, `mul 1 x`, `shl 0 x`, `shr 0 x`, `sar 0 x` and `evm_udiv x 1` are `x`. -/
-def identityInt (C : Nat → Bool) (op : BinOp) (a b : Operand) : Option Operand :=
-  match op, a, b with
-  | .mul, .var x, .imm 256 1 | .mul, .imm 256 1, .var x | .shl, .imm 256 0, .var x | .shr, .imm 256 0, .var x
-  | .sar, .imm 256 0, .var x | .evmUdiv, .var x, .imm 256 1 => if C x then some (.var x) else none
-  | _, _, _ => none
-
-/-- `v = op a b` is the operand `identityInt` gives for `a` and `b` read through `L`. -/
-def intIdR (C : Nat → Bool) (L : List (Nat × Operand)) (s : HStmt) : Option (Nat × Operand) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.bin op a b) => (identityInt C op (aliasOp L a) (aliasOp L b)).map (v, ·)
-  | _, _ => none
-
-/-- The integer class of `f` (`StoFwd.intClass`) where it is closed (`StoFwd.intOk`), else no variable. -/
-def intCls (f : HFunc) : Nat → Bool :=
-  let M := StoFwd.intClass f
-  let C : Nat → Bool := fun x => (M.find? x).isSome
-  if StoFwd.intOk C f then C else fun _ => false
 
 theorem intOk_intCls (f : HFunc) : StoFwd.intOk (intCls f) f = true := by
   unfold intCls
@@ -596,7 +476,7 @@ theorem ruleXCBM_eq (tys : Nat → Option Ty) (zdefs sdefs : Nat → Option (Nat
     (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) :
     ruleXCBM tys zdefs sdefs C (Steps.NatMap.ofList L) s v o = ruleXCB tys zdefs sdefs C L s v o := by
   unfold ruleXCBM ruleXCBWith ruleXCB foldR foldA identR truncR sextR notR maskR ovfR intIdR
-  simp only [ImmFold.aliasOpM_eq]
+  simp only [ImmFold.aliasOpM_eq]; rfl
 
 theorem ruleXCB_sound {f : HFunc} {C : Nat → Bool} {L : List (Nat × Operand)} {s : HStmt} {v : Nat} {o : Operand}
     (h : ruleXCB f.tyMap.find? (Steps.NatMap.ofList (zextsOf f)).find? (Steps.NatMap.ofList (sextsOf f)).find? C L s v o = true) :
@@ -1215,17 +1095,167 @@ end sim
 
 /-! ## The check -/
 
-/-- `g` without the statements that define a value of `ks`. -/
-def dropDefs (g : HFunc) (ks : List Nat) : HFunc :=
-  { g with blocks := g.blocks.map fun b => { b with body := b.body.filter fun s => !(s.dsts.any fun d => ks.contains d.1) } }
+theorem ovfEvalPure_eq (op : OvfOp) (bits x y : Nat) : ovfEvalPure op bits x y = op.eval bits x y := by
+  cases op <;> rfl
 
-/-- `g` without the phis and the statements that define a value `f₂` does not name (`AdceH` checks that each is removable and that
-    nothing left names it). -/
-def dropLost (g f₂ : HFunc) : HFunc :=
-  let ids := f₂.idSet
-  { g with blocks := g.blocks.map fun b => { b with
-      phis := b.phis.filter fun φ => inSet ids φ.dst
-      body := b.body.filter fun s => s.dsts.all fun d => inSet ids d.1 } }
+theorem ovfValPure_eq (op : OvfOp) (w a b : Nat) : ovfValPure op w a b = ovfVal op w a b := by
+  cases op <;> rfl
+
+theorem ovfOfPure_eq (s : HStmt) : ovfOfPure s = ovfOf s := by
+  rcases s with ⟨ds, i⟩
+  unfold ovfOfPure ovfOf
+  cases ds with
+  | nil => rfl
+  | cons d₁ ds' =>
+    cases ds' with
+    | nil => rfl
+    | cons d₂ ds'' =>
+      cases ds'' with
+      | cons _ _ => rfl
+      | nil =>
+        cases i with
+        | base bi =>
+          cases bi with
+          | ovf op a b =>
+            cases a <;> cases b <;> cases op <;> rfl
+          | _ => rfl
+        | _ => rfl
+
+theorem ruleXCBMPure_imp_ruleXCBM {tys : Nat → Option Ty} {zdefs sdefs : Nat → Option (Nat × Nat)}
+    {C₁ C₂ : Nat → Bool} (hC : ∀ x, C₁ x = true → C₂ x = true)
+    {LM : Steps.NatMap Operand} {s : HStmt} {v : Nat} {o : Operand}
+    (h : ruleXCBMPure tys zdefs sdefs C₁ LM s v o = true) :
+    ruleXCBM tys zdefs sdefs C₂ LM s v o = true := by
+  unfold ruleXCBMPure ruleXCBWithPure at h
+  unfold ruleXCBM ruleXCBWith
+  simp only [Bool.or_eq_true] at h ⊢
+  rcases h with (((((((h | h) | h) | h) | h) | h) | h) | h)
+  · left; left; left; left; left; left; left
+    simp only [decide_eq_true_eq] at h ⊢
+    obtain ⟨p, hp, hpe⟩ := Option.map_eq_some_iff.mp h
+    rw [Option.map_eq_some_iff]
+    refine ⟨p, ?_, hpe⟩
+    cases hfp : BranchPrune.foldOfPure (s.mapOps (ImmFold.aliasOpM LM)) with
+    | some r =>
+      rw [hfp, Option.some_or] at hp
+      rw [BranchPrune.foldOfPure_sound hfp, Option.some_or]
+      exact hp
+    | none =>
+      rw [hfp, Option.none_or] at hp
+      cases hf : ImmFold.foldOf (s.mapOps (ImmFold.aliasOpM LM)) with
+      | none => rw [Option.none_or]; exact hp
+      | some r =>
+        exfalso
+        rcases s with ⟨ds, i⟩
+        unfold BranchPrune.selfOf at hp
+        simp only at hp
+        split at hp
+        · rename_i v' ty op a b
+          cases ha : ImmFold.aliasOpM LM (.var a) <;> cases hb : ImmFold.aliasOpM LM (.var b) <;>
+            simp [HStmt.mapOps, HInst.mapOps, Inst.mapOps, ha, hb, ImmFold.foldOf] at hf hfp
+          rename_i wa xa wb xb
+          simp [BranchPrune.foldOfPure] at hfp
+          by_cases hw : wa = wb
+          · subst hw; simp at hfp
+          · simp [hw] at hf
+        · cases hp
+  · exact .inl (.inl (.inl (.inl (.inl (.inl (.inr h))))))
+  · exact .inl (.inl (.inl (.inl (.inl (.inr h)))))
+  · exact .inl (.inl (.inl (.inl (.inr h))))
+  · exact .inl (.inl (.inl (.inr h)))
+  · exact .inl (.inl (.inr h))
+  · exact .inl (.inr (by rwa [ovfOfPure_eq] at h))
+  · right
+    simp only [decide_eq_true_eq] at h ⊢
+    rcases s with ⟨ds, i⟩
+    cases ds with
+    | nil => simp at h
+    | cons d ds' =>
+      cases ds' with
+      | cons _ _ => simp at h
+      | nil =>
+        cases i with
+        | base bi =>
+          cases bi with
+          | bin op a b =>
+            simp only at h ⊢
+            obtain ⟨r, hr, hre⟩ := Option.map_eq_some_iff.mp h
+            rw [Option.map_eq_some_iff]
+            refine ⟨r, ?_, hre⟩
+            unfold identityInt at hr ⊢
+            split at hr <;> (try split at hr) <;> (try cases hr)
+            all_goals rename_i hc; simp [hC _ hc]
+          | _ => simp at h
+        | _ => simp at h
+
+theorem wfAXBMPure_imp_wfAXBM {Sc : DomScope} {bm : Steps.NatMap HBlock} {dm : Steps.NatMap (Nat × Nat × HStmt)}
+    {phiM : Steps.NatMap (HBlock × Phi)} {T : Steps.NatMap Ty} {Z Sx : Steps.NatMap (Nat × Nat)}
+    {MM : Steps.NatMap (List AggArg)} {C₁ C₂ : Nat → Bool} (hC : ∀ x, C₁ x = true → C₂ x = true)
+    {L : List (Nat × Operand)}
+    (h : wfAXBMPure Sc bm dm phiM T Z Sx MM C₁ L = true) :
+    wfAXBM Sc bm dm phiM T Z Sx MM C₂ L = true := by
+  unfold wfAXBMPure at h
+  unfold wfAXBM
+  refine List.all_eq_true.mpr fun p hp => ?_
+  have h1 := List.all_eq_true.mp h p hp
+  simp only [Bool.or_eq_true] at h1 ⊢
+  rcases h1 with hstmt | hphi
+  · left
+    cases hdm : dm.find? p.1 with
+    | none => simp [hdm] at hstmt
+    | some q =>
+      obtain ⟨bId, k, s⟩ := q
+      simp only [hdm, Bool.or_eq_true, Bool.and_eq_true] at hstmt ⊢
+      rcases hstmt with ⟨hr, hu⟩ | hagg
+      · exact .inl ⟨ruleXCBMPure_imp_ruleXCBM hC hr, hu⟩
+      · exact .inr hagg
+  · exact .inr hphi
+
+/-- Witness-verified `SccpAlias.checkWitness` is sound (`FuncSim` at `Rel.eqSub`). -/
+theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f₂ : HFunc} {useIntCls : Bool} {L : List (Nat × Operand)}
+    (h : checkWitness structs globals f f₂ useIntCls L = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f := by
+  subst hc hg
+  unfold checkWitness at h
+  simp only [ImmFold.mapFuncM_eq, SccpLoad.rewriteLoadsPure_eq, Bool.and_eq_true] at h
+  obtain ⟨hP, hP₁, hW, hA, hG⟩ := h
+  have hPf : hPre f = true := by simpa [DomScope.hPreWith_of] using hP
+  have hWf_of : ∀ (f₁ : HFunc) (hPf₁ : hPre f₁ = true),
+      (if L.isEmpty then true else
+        wfAXBMPure (DomScope.of f₁) f₁.blockMap f₁.defMap (AliasGen.phiMap f₁) f₁.tyMap
+          (Steps.NatMap.ofList (zextsOf f₁)) (Steps.NatMap.ofList (sextsOf f₁))
+          (Steps.NatMap.ofList (AggAlias.makesOf f₁)) (if useIntCls then intCls f₁ else fun _ => false) L) = true →
+      WfAX f₁ L := fun f₁ hPf₁ hw => by
+    cases L with
+    | nil => intro v o hl; simp at hl
+    | cons hd tl =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hw
+      have hC : ∀ x, (if useIntCls then intCls f₁ else fun _ => false) x = true → intCls f₁ x = true := by
+        intro x hx; cases useIntCls <;> simp at hx ⊢; exact hx
+      exact wfAX_of_wfAXBM hPf₁ (wfAXBMPure_imp_wfAXBM hC hw)
+  by_cases hcl : SccpLoad.hasConstLoad f = true
+  · simp only [hcl, ↓reduceIte, Bool.not_true, Bool.false_or] at hP₁ hW hA hG
+    have hPf₁ : hPre (SccpLoad.rewriteLoads c.structs c.globals f f₂) = true := by
+      simpa [DomScope.hPreWith_of] using hP₁
+    have hwf := hWf_of (SccpLoad.rewriteLoads c.structs c.globals f f₂) hPf₁ hW
+    rw [DomScope.dom_of, AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
+    exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+      (GepFold.checkFunc_sound hG c I rfl)
+      (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+        (AdceH.checkFunc_sound hA c I rfl rfl)
+        (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+          (foldSimX hPf₁ hwf I) (SccpLoad.loadSim hPf f₂ c I)))
+  · have hclf : SccpLoad.hasConstLoad f = false := Bool.eq_false_iff.mpr hcl
+    simp only [hclf, Bool.false_eq_true, ↓reduceIte] at hW hA hG
+    have hwf := hWf_of f hPf hW
+    rw [DomScope.dom_of, AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hA
+    exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+      (GepFold.checkFunc_sound hG c I rfl)
+      (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+        (AdceH.checkFunc_sound hA c I rfl rfl)
+        (foldSimX hPf hwf I))
 
 /-- The check of a pair: the static loads made `bitcast`s of their immediates (hop L), hop A, the dead statements removed, and the
     `gep`s with zero indices made `bitcast`s. -/

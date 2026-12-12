@@ -48,26 +48,11 @@ open Fe.Sonatina.Stage3.Place.SccpAlias (tysOf)
 
 /-! ## The plain operation, the flag and the values -/
 
-/-- The plain instruction of a checked one, on the same operands (`checked_arith_elim.rs`).  `smulo`'s first result is the
-    product of the signed values, which this checker does not read as `mul`'s: it has none. -/
-def plainOf : HInst → Option HInst
-  | .base (.ovf .uaddo a b) | .base (.ovf .saddo a b) => some (.base (.bin .add a b))
-  | .base (.ovf .usubo a b) | .base (.ovf .ssubo a b) => some (.base (.bin .sub a b))
-  | .base (.ovf .umulo a b) => some (.base (.bin .mul a b))
-  | .divOvf .udivo a b => some (.base (.bin .evmUdiv a b))
-  | .divOvf .sdivo a b => some (.base (.bin .evmSdiv a b))
-  | _ => none
-
 /-- The flag a checked instruction sets at the width `n`, on the words `x` and `y` of its operands. -/
 def flagOf : HInst → Nat → Nat → Nat → Bool
   | .base (.ovf op _ _), n, x, y => (op.eval n x y).2
   | .divOvf op _ _, n, x, y => (op.eval n x y).2
   | _, _, _, _ => false
-
-/-- The operands of a checked instruction. -/
-def opsOf : HInst → Option (Operand × Operand)
-  | .base (.ovf _ a b) | .divOvf _ a b => some (a, b)
-  | _ => none
 
 /-- `mul`, `evm_udiv` and `evm_sdiv` keep no pointer (`ptrBin`): on two scalars of one width they give the integer of the
     operation on the words. -/
@@ -162,16 +147,6 @@ theorem stepInst_checked {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.S
 
 /-! ## The flag decided by intervals -/
 
-/-- The flag of the checked instruction `i` at width `n` is false for operands whose words are in `ia` and `ib`. -/
-def ovfSafe : HInst → Nat → Iv → Iv → Bool
-  | .base (.ovf .uaddo _ _), n, ia, ib => ia.hi + ib.hi < 2 ^ n
-  | .base (.ovf .usubo _ _), _, ia, ib => ib.hi ≤ ia.lo
-  | .base (.ovf .umulo _ _), n, ia, ib => ia.hi * ib.hi < 2 ^ n
-  | .base (.ovf .saddo _ _), n, ia, ib => ia.hi + ib.hi < 2 ^ (n - 1)
-  | .divOvf .udivo _ _, _, _, ib => 0 < ib.lo
-  | .divOvf .sdivo _ _, n, ia, ib => 0 < ib.lo && (ib.hi < 2 ^ n - 1 || ia.hi < 2 ^ (n - 1))
-  | _, _, _, _ => false
-
 theorem ovfSafe_sound {i : HInst} {n : Nat} {ia ib : Iv} {x y : Nat} (h : ovfSafe i n ia ib = true) (hx : ia.Sat x)
     (hy : ib.Sat y) : flagOf i n x y = false := by
   unfold Iv.Sat at hx hy
@@ -212,12 +187,6 @@ theorem ovfSafe_sound {i : HInst} {n : Nat} {ia ib : Iv} {x y : Nat} (h : ovfSaf
 
 /-! ## The local bound -/
 
-/-- The width of a value of the type: an integer's, 256 for a pointer or an object reference. -/
-def tyWidth : Ty → Option Nat
-  | .int m => some m
-  | .ptr _ | .objRef _ => some 256
-  | _ => none
-
 /-- A value that fits a type of a width has that width, and its word is below `2 ^` it. -/
 theorem fitsIn_width {structs : List (String × List Ty)} {X : H.Val} {t : Ty} {m : Nat} (h : X.fitsIn structs t = true)
     (ht : tyWidth t = some m) (st : H.State) : X.bits = m ∧ st.word X < 2 ^ m := by
@@ -249,12 +218,6 @@ theorem opWidth_bits {structs : List (String × List Ty)} {f : HFunc} {e : HEnv}
 /-- The words of a variable declared at a type of width `m`: below `2 ^ m`. -/
 def tyIv (f : HFunc) (x : Nat) : Option Iv := ((tysOf f x).bind tyWidth).map fun m => ⟨0, 2 ^ m - 1⟩
 
-/-- The meet of two optional intervals: one where only one is given. -/
-def meetOpt : Option Iv → Option Iv → Option Iv
-  | some a, some b => some (a.meet b)
-  | some a, none => some a
-  | none, b => b
-
 theorem meetOpt_sat {a b : Option Iv} {i : Iv} {n : Nat} (h : meetOpt a b = some i) (ha : ∀ j, a = some j → j.Sat n)
     (hb : ∀ j, b = some j → j.Sat n) : i.Sat n := by
   cases a with
@@ -269,11 +232,6 @@ theorem meetOpt_sat {a b : Option Iv} {i : Iv} {n : Nat} (h : meetOpt a b = some
       subst h
       exact ha a rfl
   | none => exact hb i h
-
-/-- The binary operations `bnd` reads. -/
-def bndOp : BinOp → Bool
-  | .add | .sub | .mul | .and | .shr | .evmUdiv => true
-  | _ => false
 
 theorem wrap_nat {bits n : Nat} (h : n < 2 ^ bits) : wrap bits (n : Int) = n := RangeH.wrap_natCast_of_lt h
 
@@ -385,22 +343,6 @@ theorem castVal_sext {st : H.State} {A X : H.Val} {m : Nat} (h : H.castVal st .s
   rcases A with ⟨ab, av⟩ | ⟨ab, ao⟩ | fs | ⟨t, g, p⟩ <;> simp [H.castVal, Ty.value, Ty.bits, CastOp.eval] at h <;>
     exact h.2.symm
 
-/-- The interval of the word of the value a definition `s` gives, from intervals of its operands (`rec`): `zext x` and `trunc x`
-    keep `x`'s where it is below the target width; `add`, `sub`, `mul`, `and`, `shr`, `evm_udiv` at the declared width `m ≤ 256`
-    of the result, where `binIv`'s interval and the operands' end below `2 ^ m`. -/
-def defIv (rec : Operand → Option Iv) (s : HStmt) : Option Iv :=
-  match s.dsts, s.inst with
-  | [(_, .int m)], .base (.bin op a b) =>
-    if bndOp op ∧ m ≤ 256 then
-      match rec a, rec b with
-      | some ia, some ib =>
-        (binIv op ia ib).bind fun r => if r.hi < 2 ^ m ∧ ia.hi < 2 ^ m ∧ ib.hi < 2 ^ m then some r else none
-      | _, _ => none
-    else none
-  | [_], .base (.cast op a (.int m')) =>
-    if (op matches .zext | .trunc) then (rec a).bind fun i => if i.hi < 2 ^ m' then some i else none else none
-  | _, _ => none
-
 /-- An interval of the word of an operand by its definitions, `n` levels deep (`fuel`): an immediate's point, a variable's declared
     width met with what its definition gives (`defIv`). -/
 def bnd (f : HFunc) : Nat → Operand → Option Iv
@@ -410,9 +352,6 @@ def bnd (f : HFunc) : Nat → Operand → Option Iv
     match defOf f x with
     | some (_, _, s) => meetOpt (tyIv f x) (defIv (bnd f n) s)
     | none => tyIv f x
-
-/-- The levels `bnd` follows. -/
-def bndDepth : Nat := 8
 
 theorem tyIv_sat {structs : List (String × List Ty)} {f : HFunc} {e : HEnv} (hT : EnvFits structs f e) {x : Nat}
     {X : H.Val} (hX : e[x]? = some X) {i : Iv} (h : tyIv f x = some i) (st : H.State) : i.Sat (st.word X) := by
@@ -713,26 +652,11 @@ def flagFalse (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hin
       | _, _, _ => false
     | none => false
 
-/-- Precomputed-map versions of `opWidth`, `tyIv`, `bnd`, `sbnd`, `saddoSafe`, `ivAt`, `guardOk`, `flagFalse`. -/
-def opWidthM (tys : Steps.NatMap Ty) : Operand → Option Nat
-  | .imm w _ => some w
-  | .var x => (tys.find? x).bind tyWidth
-
 theorem opWidthM_eq (f : HFunc) (o : Operand) : opWidthM f.tyMap o = opWidth f o := by
   cases o <;> simp [opWidthM, opWidth, tysOf, HFunc.tyMap_find?_declsOf]
 
-def tyIvM (tys : Steps.NatMap Ty) (x : Nat) : Option Iv := ((tys.find? x).bind tyWidth).map fun m => ⟨0, 2 ^ m - 1⟩
-
 theorem tyIvM_eq (f : HFunc) (x : Nat) : tyIvM f.tyMap x = tyIv f x := by
   simp [tyIvM, tyIv, tysOf, HFunc.tyMap_find?_declsOf]
-
-def bndM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) : Nat → Operand → Option Iv
-  | _, .imm _ v => some ⟨v, v⟩
-  | 0, .var x => tyIvM tys x
-  | n + 1, .var x =>
-    match dm.find? x with
-    | some (_, _, s) => meetOpt (tyIvM tys x) (defIv (bndM tys dm n) s)
-    | none => tyIvM tys x
 
 theorem bndM_eq (f : HFunc) : ∀ n o, bndM f.tyMap f.defMap n o = bnd f n o
   | n, .imm _ _ => by cases n <;> rfl
@@ -745,26 +669,6 @@ theorem bndM_eq (f : HFunc) : ∀ n o, bndM f.tyMap f.defMap n o = bnd f n o
       have ih : bndM f.tyMap f.defMap n = bnd f n := funext (bndM_eq f n)
       rw [ih]
 
-def sbndM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (n : Nat) : Nat → Operand → Option (Int × Int)
-  | _, .imm _ v => some (signed n v, signed n v)
-  | 0, .var _ => none
-  | d + 1, .var x =>
-    match dm.find? x with
-    | some (_, _, s) =>
-      match s.dsts, s.inst with
-      | [_], .base (.cast .sext (.var y) (.int m)) =>
-        match opWidthM tys (.var y) with
-        | some k => if m = n ∧ 1 ≤ k ∧ k ≤ n then some (-2 ^ (k - 1), 2 ^ (k - 1) - 1) else none
-        | none => none
-      | [_], .base (.bin .add a b) =>
-        match sbndM tys dm n d a, sbndM tys dm n d b with
-        | some (la, ha), some (lb, hb) =>
-          if opWidthM tys a = some n ∧ 1 ≤ n ∧ fitsSigned n (la + lb) ∧ fitsSigned n (ha + hb) then some (la + lb, ha + hb)
-          else none
-        | _, _ => none
-      | _, _ => none
-    | none => none
-
 theorem sbndM_eq (f : HFunc) (n : Nat) : ∀ d o, sbndM f.tyMap f.defMap n d o = sbnd f n d o
   | d, .imm _ _ => by cases d <;> rfl
   | 0, .var _ => rfl
@@ -774,40 +678,19 @@ theorem sbndM_eq (f : HFunc) (n : Nat) : ∀ d o, sbndM f.tyMap f.defMap n d o =
     | none => rfl
     | some dd =>
       have ih : ∀ o, sbndM f.tyMap f.defMap n d o = sbnd f n d o := sbndM_eq f n d
-      simp only [ih]
-
-def saddoSafeM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) : HInst → Bool
-  | .base (.ovf .saddo a b) =>
-    match opWidthM tys a with
-    | some n =>
-      match sbndM tys dm n bndDepth a, sbndM tys dm n bndDepth b with
-      | some (la, ha), some (lb, hb) => fitsSigned n (la + lb) && fitsSigned n (ha + hb)
-      | _, _ => false
-    | none => false
-  | _ => false
+      simp only [ih]; rfl
 
 theorem saddoSafeM_eq (f : HFunc) (i : HInst) : saddoSafeM f.tyMap f.defMap i = saddoSafe f i := by
   cases i with
   | base bi =>
     cases bi with
-    | ovf op a b => cases op <;> simp [saddoSafeM, saddoSafe, opWidthM_eq, sbndM_eq]
+    | ovf op a b => cases op <;> simp [saddoSafeM, saddoSafe, opWidthM_eq, sbndM_eq] <;> rfl
     | _ => rfl
   | _ => rfl
-
-def ivAtM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (T : Transfer) (R RW : Hint) (TZ : Transfer)
-    (RZ : Hint) (blk : HBlock) (k : Nat) (o : Operand) : Option Iv :=
-  meetOpt (meetOpt (meetOpt (bndM tys dm bndDepth o) ((factsTakeT T R blk k).opIv o)) ((factsTakeW RW blk k).opIv o))
-    ((factsTakeT TZ RZ blk k).opIv o)
 
 theorem ivAtM_eq (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (o : Operand) :
     ivAtM f.tyMap f.defMap T R RW TZ RZ blk k o = ivAt f T R RW TZ RZ blk k o := by
   simp only [ivAtM, ivAt, bndM_eq]
-
-def guardOkM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (RW : Hint)
-    (blk : HBlock) (s : HStmt) : Bool :=
-  match s.inst with
-  | .base (.ovf .usubo (.var a) (.var b)) => guardDomM f bm D T RW blk a b
-  | _ => false
 
 theorem guardOkM_eq (f : HFunc) (RW : Hint) (blk : HBlock) (s : HStmt) :
     guardOkM f f.blockMap (Steps.defsOf f.skel) f.dom RW blk s = guardOk f RW blk s := by
@@ -819,26 +702,10 @@ theorem guardOkM_eq (f : HFunc) (RW : Hint) (blk : HBlock) (s : HStmt) :
     | _ => rfl
   | _ => rfl
 
-def flagFalseM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree) (tys : Steps.NatMap Ty)
-    (dm : Steps.NatMap (Nat × Nat × HStmt)) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock)
-    (k : Nat) (s : HStmt) : Bool :=
-  guardOkM f bm D TD RW blk s || saddoSafeM tys dm s.inst ||
-    match opsOf s.inst with
-    | some (a, b) =>
-      match opWidthM tys a, ivAtM tys dm T R RW TZ RZ blk k a, ivAtM tys dm T R RW TZ RZ blk k b with
-      | some n, some ia, some ib => ovfSafe s.inst n ia ib
-      | _, _, _ => false
-    | none => false
-
 theorem flagFalseM_eq (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) :
     flagFalseM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap T R RW TZ RZ blk k s =
       flagFalse f T R RW TZ RZ blk k s := by
-  simp only [flagFalseM, flagFalse, guardOkM_eq, saddoSafeM_eq, opWidthM_eq, ivAtM_eq]
-
-/-- `ivAtM` reading intervals from already-stepped map-backed `FactsM` (`ivAtFM_eq`). -/
-def ivAtFM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt))
-    (FM FWM FZM : RangeH.FactsM) (o : Operand) : Option Iv :=
-  meetOpt (meetOpt (meetOpt (bndM tys dm bndDepth o) (FM.opIv o)) (FWM.opIv o)) (FZM.opIv o)
+  simp only [flagFalseM, flagFalse, guardOkM_eq, saddoSafeM_eq, opWidthM_eq, ivAtM_eq]; rfl
 
 theorem ivAtFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
     (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat)
@@ -848,18 +715,6 @@ theorem ivAtFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
     ivAtFM f.tyMap f.defMap FM FWM FZM o = ivAt f T R RW TZ RZ blk k o := by
   simp only [ivAtFM, ivAt, bndM_eq, h1.opIv_eq, h2.opIv_eq, h3.opIv_eq]
 
-/-- `flagFalseM` reading intervals from already-stepped map-backed `FactsM` (`flagFalseFM_eq`). -/
-def flagFalseFM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
-    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (RW : Hint)
-    (FM FWM FZM : RangeH.FactsM) (blk : HBlock) (s : HStmt) : Bool :=
-  guardOkM f bm D TD RW blk s || saddoSafeM tys dm s.inst ||
-    match opsOf s.inst with
-    | some (a, b) =>
-      match opWidthM tys a, ivAtFM tys dm FM FWM FZM a, ivAtFM tys dm FM FWM FZM b with
-      | some n, some ia, some ib => ovfSafe s.inst n ia ib
-      | _, _, _ => false
-    | none => false
-
 theorem flagFalseFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
     (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt)
     (h1 : FM.Equiv t1 (factsTakeT T R blk k))
@@ -868,7 +723,7 @@ theorem flagFalseFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
     flagFalseFM f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap RW FM FWM FZM blk s =
       flagFalse f T R RW TZ RZ blk k s := by
   simp only [flagFalseFM, flagFalse, guardOkM_eq, saddoSafeM_eq, opWidthM_eq,
-    ivAtFM_eq f T R RW TZ RZ blk k h1 h2 h3]
+    ivAtFM_eq f T R RW TZ RZ blk k h1 h2 h3]; rfl
 
 /-- What `ivAt` says, at a point where the claims, the definitions and the types hold. -/
 theorem ivAt_sat {c : H.Ctx} {f : HFunc} (hP : hPre f = true) {T TZ : Transfer} {R RW RZ : Hint} {b k : Nat}

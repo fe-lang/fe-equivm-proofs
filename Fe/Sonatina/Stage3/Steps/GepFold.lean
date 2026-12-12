@@ -1,6 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.BrCanon
 import Fe.Sonatina.Stage3.Steps.KbAlias
 import Fe.Sonatina.Stage3.Steps.UpdateF
+import Fe.Sonatina.Stage3.Steps.SccpAliasCheck
 
 /-!
 # `gep v 0 … 0` to `bitcast v` in `sccp_fold` (`s3/brcanon`)
@@ -27,52 +28,6 @@ namespace Fe.Sonatina.Stage3.Place.GepFold
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 open Fe.Sonatina.Stage3.Place.S11a (dstOf execBody_nil execBody_full)
 open Fe.Sonatina.Stage3.Place.BrCanon (bindVals_single_inv)
-
-/-! ## The rewrite -/
-
-/-- An immediate zero. -/
-def zeroIdx : Operand → Bool
-  | .imm _ 0 => true
-  | _ => false
-
-/-- The value an index that `zeroIdx` accepts evaluates to. -/
-def zv : Operand → H.Val
-  | .imm bits _ => .int bits 0
-  | .var _ => .int 0 0
-
-/-- `d.*T = gep ty b 0 … 0` with the offset defined: it adds `0`. -/
-def eligible (structs : List (String × List Ty)) (s : HStmt) : Bool :=
-  match s.dsts, s.inst with
-  | [(_, .ptr _)], .gep (.ptr p) _ idxs =>
-    idxs.all zeroIdx && decide (gepOffset structs (fun _ => 0) (.ptr p) (idxs.map zv) = some 0)
-  | _, _ => false
-
-/-- The `bitcast` of the base of a `gep`, to its result's type. -/
-def bitcastOf (s : HStmt) : HStmt :=
-  match s.dsts, s.inst with
-  | [(d, T)], .gep _ b _ => ⟨[(d, T)], .base (.cast .bitcast b T)⟩
-  | _, _ => s
-
-/-- The statement rewritten if it is eligible and its result is among `G`. -/
-def mapStmt (structs : List (String × List Ty)) (G : List Nat) (s : HStmt) : HStmt :=
-  if eligible structs s && G.contains (dstOf s) then bitcastOf s else s
-
-def mapBlock (structs : List (String × List Ty)) (G : List Nat) (b : HBlock) : HBlock :=
-  { b with body := b.body.map (mapStmt structs G) }
-
-/-- `f` with the statements of `G` rewritten. -/
-def mapFunc (structs : List (String × List Ty)) (G : List Nat) (f : HFunc) : HFunc :=
-  { f with blocks := f.blocks.map (mapBlock structs G) }
-
-/-- The results the output defines by a `bitcast`: the guess of which statements were rewritten. -/
-def guess (f' : HFunc) : List Nat :=
-  f'.blocks.flatMap fun b => b.body.filterMap fun s => match s.inst with
-    | .base (.cast .bitcast _ _) => some (dstOf s)
-    | _ => none
-
-/-- `f'` is `f` with some `gep v 0 … 0` rewritten to `bitcast v`. -/
-def checkFunc (structs : List (String × List Ty)) (f f' : HFunc) : Bool :=
-  decide (mapFunc structs (guess f') f = f')
 
 /-! ## What an eligible statement does -/
 

@@ -34,24 +34,6 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
-/-- The intervals claimed at the entry of each block, after its phis. -/
-abbrev Hint := List (Nat × List (Nat × Iv))
-
-def Hint.get (R : Hint) (b : Nat) : List (Nat × Iv) := (R.lookup b).getD []
-
-/-- A transfer of the claims: the claim after a statement from the claim before it, and the claims the entry block of a function
-    may make. -/
-structure Transfer where
-  step : Facts → HStmt → Facts
-  entry : HFunc → List (Nat × Iv)
-
-/-- The integer claims: `stepFacts`, and the entry block claims nothing. -/
-def Transfer.int : Transfer := ⟨stepFacts, fun _ => []⟩
-
-/-- The integer claims where the code is shorter than `2 ^ 64` bytes (`CodeFits`, a constructor): `codeStep`, and the entry block
-    claims nothing. -/
-def Transfer.code : Transfer := ⟨codeStep, fun _ => []⟩
-
 /-- The transfer `T` keeps the integer claims along a run in the environment `I`: after a statement that gives values and after a
     call they hold of the environment that binds the results, and the entry block claims nothing. -/
 structure Transfer.IntSound (T : Transfer) (I : ExecutionEnv) : Prop where
@@ -79,40 +61,17 @@ theorem Transfer.code_sound {I : ExecutionEnv} (hcf : CalldataFits I) (hcs : Cod
     exact (Transfer.int_sound hcf).call hF hsi hbv
   entry _ := rfl
 
-/-- The claim before statement `k` of a block, by the transfer `T`. -/
-def factsTakeT (T : Transfer) (R : Hint) (blk : HBlock) (k : Nat) : Facts :=
-  (blk.body.take k).foldl T.step ⟨R.get blk.id, []⟩
-
-/-- The claim at the end of a block, by the transfer `T`. -/
-def exitFactsT (T : Transfer) (R : Hint) (blk : HBlock) : Facts := factsTakeT T R blk blk.body.length
-
 theorem factsTakeT_succ {T : Transfer} {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
     factsTakeT T R blk (k + 1) = T.step (factsTakeT T R blk k) s := by
   unfold factsTakeT
   rw [List.take_add_one, hs]
   simp [List.foldl_append]
 
-/-- The claim before statement `k` of a block. -/
-def factsTake (R : Hint) (blk : HBlock) (k : Nat) : Facts := factsTakeT .int R blk k
-
-/-- The claim at the end of a block. -/
-def exitFacts (R : Hint) (blk : HBlock) : Facts := exitFactsT .int R blk
-
 theorem factsTake_succ {R : Hint} {blk : HBlock} {k : Nat} {s : HStmt} (hs : blk.body[k]? = some s) :
     factsTake R blk (k + 1) = stepFacts (factsTake R blk k) s :=
   factsTakeT_succ hs
 
 /-! ## Masks -/
-
-/-- `v = and x m` or `v = and m x` with `m` a low mask (an immediate of 256 bits): `(v, x, m)`. -/
-def maskOf (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.bin .and (.var x) (.imm 256 m)) => if isLowMask m then some (v, x, m) else none
-  | [(v, _)], .base (.bin .and (.imm 256 m) (.var x)) => if isLowMask m then some (v, x, m) else none
-  | _, _ => none
-
-/-- The facts say `x` is below the mask: `and x m` is `x`. -/
-def maskRedundant (F : Facts) (x : Nat) (m : Nat) : Bool := (F.opIv (.var x)).any (·.hi ≤ m)
 
 theorem maskOf_dsts {s : HStmt} {v x m : Nat} (h : maskOf s = some (v, x, m)) : ∃ ty, s.dsts = [(v, ty)] := by
   rcases s with ⟨ds, i⟩
@@ -215,18 +174,6 @@ theorem BoundFit.enter {structs : List (String × List Ty)} {e e₁ : HEnv} {pre
   exact hE.bindVals hbind
 
 /-! ## Identities on a value that fits -/
-
-/-- `v = and x m` or `v = and m x` with `m` the full mask `2 ^ w - 1` of its width `w`, or `v = add x 0`, `v = add 0 x` or
-    `v = sub x 0` with an immediate zero of any width: `(v, x)`.  It is `x` where `x` fits its kind (`stepInst_fitId`); for any
-    other operand the widths differ, and the statement is stuck.  `sub 0 x` is no identity (`H.ptrBin` has no pointer for it). -/
-def fitIdOf (s : HStmt) : Option (Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.bin .and (.var x) (.imm w m)) => if 0 < w ∧ m + 1 = 2 ^ w then some (v, x) else none
-  | [(v, _)], .base (.bin .and (.imm w m) (.var x)) => if 0 < w ∧ m + 1 = 2 ^ w then some (v, x) else none
-  | [(v, _)], .base (.bin .add (.var x) (.imm _ 0)) => some (v, x)
-  | [(v, _)], .base (.bin .add (.imm _ 0) (.var x)) => some (v, x)
-  | [(v, _)], .base (.bin .sub (.var x) (.imm _ 0)) => some (v, x)
-  | _, _ => none
 
 theorem fitIdOf_dsts {s : HStmt} {v x : Nat} (h : fitIdOf s = some (v, x)) : ∃ ty, s.dsts = [(v, ty)] := by
   rcases s with ⟨ds, i⟩
@@ -508,10 +455,6 @@ decreasing_by
   simp only [List.length_cons]
   exact Nat.lt_add_one_of_le (List.length_filter_le _ _)
 
-/-- The blocks that end in an edge to each block, in one pass over the blocks: `predsOf` of each (`predMap_find`). -/
-def predMap (f : HFunc) : Steps.NatMap (List HBlock) :=
-  f.blocks.foldr (fun p m => p.term.succs.eraseDups.foldl (fun m s => m.insert s (p :: (m.find? s).getD [])) m) .empty
-
 /-- Adding `p` before the blocks of each target of `ss` (each once). -/
 theorem predMap_step (p : HBlock) (b : Nat) : ∀ (ss : List Nat) (m : Steps.NatMap (List HBlock)), ss.Nodup →
     ((ss.foldl (fun m s => m.insert s (p :: (m.find? s).getD [])) m).find? b).getD [] =
@@ -535,30 +478,12 @@ theorem predMap_find (f : HFunc) (b : Nat) : ((predMap f).find? b).getD [] = pre
     rw [predMap_step p b _ _ (eraseDups_nodup _), ih, List.filter_cons]
     simp [List.mem_eraseDups]
 
-/-- The facts at the end of `blk` from the claims `claims` at its entry. -/
-def exitFrom (T : Transfer) (claims : List (Nat × Iv)) (blk : HBlock) : Facts := blk.body.foldl T.step ⟨claims, []⟩
-
 theorem exitFrom_get (T : Transfer) (R : Hint) (blk : HBlock) : exitFrom T (R.get blk.id) blk = exitFactsT T R blk := by
   simp [exitFrom, exitFactsT, factsTakeT]
 
 theorem Hint.get_ofList (R : Hint) (b : Nat) : ((Steps.NatMap.ofList R).find? b).getD [] = R.get b := by
   rw [Steps.NatMap.find?_ofList]
   rfl
-
-/-- The claims are inductive by the transfer `T`: the entry block claims what `T.entry` implies, and each reachable predecessor's
-    claim, along its edge and through the phis, gives the claim of the block.  The predecessors and the claims are looked up in maps
-    (`predMap`, `NatMap.ofList`), each built once; `hintOkT_blk` is the check of a block in the terms of `predsOf` and `Hint.get`. -/
-def hintOkT (T : Transfer) (f : HFunc) (R : Hint) : Bool :=
-  let reach := f.dom.reach
-  let P := predMap f
-  let M := Steps.NatMap.ofList R
-  f.blocks.all fun blk =>
-    let c := (M.find? blk.id).getD []
-    ((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (T.entry f) c) &&
-    decide ((blk.phis.map (·.dst)).Nodup) &&
-    ((P.find? blk.id).getD []).all fun p =>
-      (reach.find? p.id).isNone ||
-        Facts.impliesIv (enterFacts (edgeFacts (exitFrom T ((M.find? p.id).getD []) p) p.term blk.id) blk p.id) c
 
 /-- Lookup in a `NatMap` built from blocks with distinct ids by `foldr` under a predicate. -/
 theorem exits_find? {α : Type} (cond : HBlock → Bool) (val : HBlock → α) :
@@ -576,31 +501,6 @@ theorem exits_find? {α : Type} (cond : HBlock → Bool) (val : HBlock → α) :
       · simp only [Steps.NatMap.find?_insert, hne, ↓reduceIte]
         exact exits_find? cond val qs hnd p hmq hc
       · exact exits_find? cond val qs hnd p hmq hc
-
-/-- Fast `hintOkT` using precomputed `reach` and `P`, caching `exitFrom` once per reachable predecessor that feeds a non-empty claim,
-    skipping blocks with no claims, and checking implication with `Facts.impliesIvM` (`hintOkT_of_hintOkWith`). -/
-def hintOkWith (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (P : Steps.NatMap (List HBlock)) (R : Hint) : Bool :=
-  match R with
-  | [] => f.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
-  | _ =>
-    let M := Steps.NatMap.ofList R
-    let headId := f.blocks.head?.map (·.id)
-    let entry := T.entry f
-    let exits : Steps.NatMap Facts :=
-      f.blocks.foldr (fun p acc =>
-        if (reach.find? p.id).isSome && p.term.succs.any (fun s => !((M.find? s).getD []).isEmpty) then
-          acc.insert p.id (exitFrom T ((M.find? p.id).getD []) p)
-        else acc) .empty
-    f.blocks.all fun blk =>
-      let c := (M.find? blk.id).getD []
-      decide ((blk.phis.map (·.dst)).Nodup) &&
-      (c.isEmpty ||
-        ((headId != some blk.id || Facts.impliesIvM entry c) &&
-        ((P.find? blk.id).getD []).all fun p =>
-          (reach.find? p.id).isNone ||
-            match exits.find? p.id with
-            | some F => Facts.impliesIvM (enterFacts (edgeFacts F p.term blk.id) blk p.id) c
-            | none => false))
 
 /-- When block ids are distinct, `hintOkWith` implies `hintOkT`. -/
 theorem hintOkT_of_hintOkWith {T : Transfer} {f : HFunc} {R : Hint} (hnd : (f.blocks.map (·.id)).Nodup)
@@ -1223,9 +1123,6 @@ def deriveHint (f : HFunc) (record : Hint) : Hint := deriveHintT .int f (hintPre
 
 /-! ## Map-backed hint checking and derivation (`hintOkWithM`, `deriveHintTM`) -/
 
-/-- A map-backed statement transfer taking the block's branch condition target `Option Nat`, current `FactsM`, and statement. -/
-abbrev StepM := Option Nat → FactsM → HStmt → FactsM
-
 /-- `sm` preserves `FactsM.Equiv` with respect to `T.step`. -/
 def StepM.Sound (sm : StepM) (T : Transfer) : Prop :=
   ∀ target M F s, M.Equiv target F → (sm target M s).Equiv target (T.step F s)
@@ -1233,10 +1130,6 @@ def StepM.Sound (sm : StepM) (T : Transfer) : Prop :=
 theorem stepFactsM_sound : StepM.Sound stepFactsM .int := fun _ _ _ s h => stepFactsM_equiv h s
 
 theorem codeStepM_sound : StepM.Sound codeStepM .code := fun _ _ _ s h => codeStepM_equiv h s
-
-/-- Map-backed `exitFrom` (`exitFromM_equiv`). -/
-def exitFromM (sm : StepM) (claims : List (Nat × Iv)) (blk : HBlock) : FactsM :=
-  blk.body.foldl (sm (brVar blk.term)) (FactsM.ofList claims)
 
 private theorem foldl_stepM_equiv {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) (target : Option Nat) :
     ∀ (ss : List HStmt) {M : FactsM} {F : Facts},
@@ -1247,31 +1140,6 @@ private theorem foldl_stepM_equiv {sm : StepM} {T : Transfer} (hsm : StepM.Sound
 theorem exitFromM_equiv {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) (claims : List (Nat × Iv)) (blk : HBlock) :
     (exitFromM sm claims blk).Equiv (brVar blk.term) (exitFrom T claims blk) :=
   foldl_stepM_equiv hsm (brVar blk.term) blk.body (FactsM.ofList_equiv (brVar blk.term) claims)
-
-/-- Fast `hintOkT` using map-backed `exitFromM`, `edgeFactsM`, and `impliesEnterM` (`hintOkT_of_hintOkWithM`). -/
-def hintOkWithM (sm : StepM) (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit)
-    (P : Steps.NatMap (List HBlock)) (R : Hint) : Bool :=
-  match R with
-  | [] => f.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)
-  | _ =>
-    let M := Steps.NatMap.ofList R
-    let headId := f.blocks.head?.map (·.id)
-    let entry := T.entry f
-    let exits : Steps.NatMap FactsM :=
-      f.blocks.foldr (fun p acc =>
-        if (reach.find? p.id).isSome && p.term.succs.any (fun s => !((M.find? s).getD []).isEmpty) then
-          acc.insert p.id (exitFromM sm ((M.find? p.id).getD []) p)
-        else acc) .empty
-    f.blocks.all fun blk =>
-      let c := (M.find? blk.id).getD []
-      decide ((blk.phis.map (·.dst)).Nodup) &&
-      (c.isEmpty ||
-        ((headId != some blk.id || Facts.impliesIvM entry c) &&
-        ((P.find? blk.id).getD []).all fun p =>
-          (reach.find? p.id).isNone ||
-            match exits.find? p.id with
-            | some Fm => impliesEnterM (edgeFactsM Fm p.term blk.id) blk p.id c
-            | none => false))
 
 /-- When block ids are distinct and `sm` is sound for `T`, `hintOkWithM` implies `hintOkT`. -/
 theorem hintOkT_of_hintOkWithM {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) {f : HFunc} {R : Hint}

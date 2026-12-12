@@ -14,30 +14,6 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
-/-- The facts after the comparison `k` took the value `pol`: an ordered comparison bounds both operands; `eq` meets them where they are
-    equal, and where they differ an operand whose interval ends at the other's point loses that end (`Iv.dropPoint`). -/
-def Facts.refine (F : Facts) (k : Cond) (pol : Bool) : Facts :=
-  match k with
-  | .cmp _ op a b =>
-    match F.opIv a, F.opIv b with
-    | some ia, some ib =>
-      let r : Option (Iv × Iv) := match op, pol with
-        | .lt, true | .ge, false => some (ia.refLt ib)
-        | .ge, true | .lt, false => some (ia.refGe ib)
-        | .le, true | .gt, false => some (ia.refLe ib)
-        | .gt, true | .le, false => some (ia.refGt ib)
-        | .eq, true | .ne, false => some (ia.meet ib, ib.meet ia)
-        | .eq, false | .ne, true => some (ia.dropPoint ib, ib.dropPoint ia)
-        | _, _ => none
-      match r with
-      | some (ia', ib') => (F.setIv a ia').setIv b ib'
-      | none => F
-    | _, _ => F
-  | .isZero _ a =>
-    match F.opIv a with
-    | some ia => F.setIv a (if pol then ia.meet ⟨0, 0⟩ else ia.meet ⟨1, ia.hi⟩)
-    | none => F
-
 theorem ite_bool_inj {a b : Bool} (h : (if a then 1 else 0 : Nat) = (if b then 1 else 0)) : a = b := by
   cases a <;> cases b <;> first | rfl | (simp at h)
 
@@ -118,17 +94,6 @@ theorem Facts.refine_holds {F : Facts} {e : HEnv} {k : Cond} {pol : Bool} (hF : 
           simp only [↓reduceIte, Iv.meet]
           omega
 
-/-- The claim at the entry of `dest` from the claim `F` at the end of a block that ends in `t`: a branch on a comparison of
-    the block refines its operands. -/
-def edgeFacts (F : Facts) (t : HTerm) (dest : Nat) : Facts :=
-  match t with
-  | .base (.br (.var cv) nz z) =>
-    if nz = z then F else
-    match F.cond.find? (·.dst == cv) with
-    | some k => if dest = nz then F.refine k true else if dest = z then F.refine k false else F
-    | none => F
-  | _ => F
-
 theorem edgeFacts_holds {I : ExecutionEnv} {F : Facts} {e : HEnv} {st : H.State} {t : HTerm} {dest : Nat}
     (hF : F.Holds e) (h : H.stepTerm I e st t = .goto dest) : (edgeFacts F t dest).Holds e := by
   by_cases ht : ∃ cv nz z, t = .base (.br (.var cv) nz z)
@@ -167,14 +132,6 @@ theorem edgeFacts_holds {I : ExecutionEnv} {F : Facts} {e : HEnv} {st : H.State}
       | _ => rfl
     rw [this]
     exact hF
-
-/-- The intervals at the entry of a block entered from `p`, after its phis, from the claim `G` at the end of `p` (refined along
-    the edge): a phi's result has the interval of its operand for `p`; the other facts are those of `G` about values the
-    block does not define. -/
-def enterFacts (G : Facts) (blk : HBlock) (p : Nat) : List (Nat × Iv) :=
-  (blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
-    | some (o, _) => (G.opIv o).map (φ.dst, ·)
-    | none => none) ++ (G.erase (blk.phis.map (·.dst))).iv
 
 /-- A lookup in `A ++ B` finds in `A`, or in `B`. -/
 theorem lookup_append_some {A B : List (Nat × Iv)} {v : Nat} {i : Iv} (h : (A ++ B).lookup v = some i) :
@@ -316,34 +273,6 @@ theorem enterFacts_holds {structs : List (String × List Ty)} {G : Facts} {e e�
 
 /-! ## Map-backed edge refinement and block-entry checks -/
 
-/-- The branch condition variable that `edgeFacts` inspects for terminator `t`, or `none` if none. -/
-def brVar : HTerm → Option Nat
-  | .base (.br (.var cv) nz z) => if nz = z then none else some cv
-  | _ => none
-
-/-- Map-backed `Facts.refine` (`FactsM.refine_equiv`). -/
-def FactsM.refine (M : FactsM) (k : Cond) (pol : Bool) : FactsM :=
-  match k with
-  | .cmp _ op a b =>
-    match M.opIv a, M.opIv b with
-    | some ia, some ib =>
-      let r : Option (Iv × Iv) := match op, pol with
-        | .lt, true | .ge, false => some (ia.refLt ib)
-        | .ge, true | .lt, false => some (ia.refGe ib)
-        | .le, true | .gt, false => some (ia.refLe ib)
-        | .gt, true | .le, false => some (ia.refGt ib)
-        | .eq, true | .ne, false => some (ia.meet ib, ib.meet ia)
-        | .eq, false | .ne, true => some (ia.dropPoint ib, ib.dropPoint ia)
-        | _, _ => none
-      match r with
-      | some (ia', ib') => (M.setIv a ia').setIv b ib'
-      | none => M
-    | _, _ => M
-  | .isZero _ a =>
-    match M.opIv a with
-    | some ia => M.setIv a (if pol then ia.meet ⟨0, 0⟩ else ia.meet ⟨1, ia.hi⟩)
-    | none => M
-
 theorem FactsM.refine_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (k : Cond) (pol : Bool) :
     (M.refine k pol).Equiv target (F.refine k pol) := by
   cases k with
@@ -369,16 +298,6 @@ theorem FactsM.refine_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : 
 
 theorem FactsM.Equiv.refine_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (k : Cond) (pol : Bool) :
     (M.refine k pol).Equiv target (F.refine k pol) := FactsM.refine_equiv h k pol
-
-/-- Map-backed `edgeFacts` (`edgeFactsM_equiv`). -/
-def edgeFactsM (M : FactsM) (t : HTerm) (dest : Nat) : FactsM :=
-  match t with
-  | .base (.br (.var _) nz z) =>
-    if nz = z then M else
-    match M.cond.head? with
-    | some k => if dest = nz then M.refine k true else if dest = z then M.refine k false else M
-    | none => M
-  | _ => M
 
 theorem edgeFactsM_equiv {M : FactsM} {F : Facts} {t : HTerm} (h : M.Equiv (brVar t) F) (dest : Nat) :
     (edgeFactsM M t dest).Equiv (brVar t) (edgeFacts F t dest) := by
@@ -426,27 +345,6 @@ private theorem foldl_phiDsts_isSome : ∀ (ps : List Phi) (m : Steps.NatMap Uni
     · subst hv; simp
     · simp [hv, beq_false_of_ne hv]
 
-/-- Check `Facts.impliesIv (enterFacts F blk p) c` directly on `G : FactsM`, avoiding materializing `F.iv` as a list
-    (`impliesEnterM_eq`). -/
-def impliesEnterM (G : FactsM) (blk : HBlock) (p : Nat) (c : List (Nat × Iv)) : Bool :=
-  if blk.phis.isEmpty then
-    c.all fun q => match G.getIv q.1 with
-      | some j => j.subset q.2
-      | none => false
-  else
-    let phiIvs := blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
-      | some (o, _) => (G.opIv o).map (φ.dst, ·)
-      | none => none
-    let phiMap : Steps.NatMap Iv := .ofList phiIvs
-    let phiDsts : Steps.NatMap Unit := blk.phis.foldl (fun m φ => m.insert φ.dst ()) .empty
-    c.all fun q =>
-      let iv? := match phiMap.find? q.1 with
-        | some j => some j
-        | none => if (phiDsts.find? q.1).isSome then none else G.getIv q.1
-      match iv? with
-      | some j => j.subset q.2
-      | none => false
-
 theorem impliesEnterM_eq {target : Option Nat} {G : FactsM} {F : Facts} (h : G.Equiv target F)
     (blk : HBlock) (p : Nat) (c : List (Nat × Iv)) :
     impliesEnterM G blk p c = Facts.impliesIv (enterFacts F blk p) c := by
@@ -489,18 +387,5 @@ theorem impliesEnterM_eq {target : Option Nat} {G : FactsM} {F : Facts} (h : G.E
     cases List.lookup q.1 (List.filterMap (fun φ => match List.find? (fun x => x.2 == p) φ.incoming with
       | some (o, _) => Option.map (fun x => (φ.dst, x)) (G.opIv o)
       | none => none) blk.phis) <;> rfl
-
-/-- Compute the live intervals at the entry of `blk` entered from `p` directly from `G : FactsM`,
-    visiting only `blk.phis` and the variables in `live`. -/
-def enterLiveM (G : FactsM) (blk : HBlock) (p : Nat) (live : List Nat) : List (Nat × Iv) :=
-  if blk.phis.isEmpty then
-    live.filterMap fun v => (G.getIv v).map (v, ·)
-  else
-    let phiIvs := blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
-      | some (o, _) => (G.opIv o).map (φ.dst, ·)
-      | none => none
-    let phiDsts : Steps.NatMap Unit := blk.phis.foldl (fun m φ => m.insert φ.dst ()) .empty
-    phiIvs ++ live.filterMap fun v =>
-      if (phiDsts.find? v).isSome then none else (G.getIv v).map (v, ·)
 
 end Fe.Sonatina.Cfg.RangeH

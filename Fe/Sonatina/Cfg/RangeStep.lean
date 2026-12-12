@@ -33,75 +33,11 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
-/-- An `and` with an immediate mask `m` below the word's maximum: the result is below `m` whatever the other operand is
-    (a pointer's origin is kept only by the full mask). -/
-def maskIv : Operand → Operand → Option Iv
-  | _, .imm 256 m => if m < 2 ^ 256 - 1 then some ⟨0, m⟩ else none
-  | .imm 256 m, _ => if m < 2 ^ 256 - 1 then some ⟨0, m⟩ else none
-  | _, _ => none
-
-/-- `evm_byte` bound to a result of type `i256`: the result is below `2 ^ 8` whatever the operands are, which H gives as an
-    integer (`binVal` never keeps a pointer's origin for it: `ptrBin` is `none`), so of 256 bits at that type. -/
-def byteIv : BinOp → List (Nat × Ty) → Option Iv
-  | .evmByte, [(_, .int 256)] => some ⟨0, 255⟩
-  | _, _ => none
-
-/-- A shift by an immediate amount `k` of any operand: `shlTop k`.  H gives an integer of 256 bits whatever the operand is (`ptrBin` keeps
-    no pointer for `shl`, so a pointer is read as its word, and an operand of another width is stuck). -/
-def shlImmIv : Operand → Option Iv
-  | .imm 256 k => some (shlTop k)
-  | _ => none
-
-/-- The EVM operations whose result H gives as an integer of 256 bits: those that touch no memory and give one value (a word
-    of the model library's `EvmOp.run`), and `keccak256`.  Not `mload`, which gives a stored pointer back, nor the calls and
-    creations. -/
-def evmWordOp (op : EvmOp) : Bool :=
-  (op.memFree && op.arity.map (·.2) == some 1) || op matches .keccak256
-
-/-- The interval of the value a statement defines. -/
-def resultIv (F : Facts) (s : HStmt) : Option Iv :=
-  match s.inst with
-  | .base (.bin op a b) =>
-    match F.opIv a, F.opIv b with
-    | some ia, some ib =>
-      match binIv op ia ib with
-      | some i => some i
-      | none => if op.generic then none else some Iv.word
-    | _, _ => if op = .and then maskIv a b else if op = .shl then shlImmIv a else byteIv op s.dsts
-  | .base (.evm .calldataSize []) => some ⟨0, 2 ^ 64 - 1⟩
-  | .base (.evm op _) => if evmWordOp op then some Iv.word else none
-  | .base (.symSize _) => some Iv.word
-  | .mloadBytes _ (.imm 256 len) => if len ≤ 32 then some ⟨0, 2 ^ (8 * len) - 1⟩ else none
-  | _ => none
-
 /-- The instructions other than a binary operation that `resultIv` may give an interval. -/
 inductive IvSource : HInst → Prop
   | evm (op : EvmOp) (args : List Operand) : IvSource (.base (.evm op args))
   | symSize (sym : String) : IvSource (.base (.symSize sym))
   | mloadBytes (a l : Operand) : IvSource (.mloadBytes a l)
-
-/-- The comparison a statement makes, on operands that have intervals, to a value it does not use. -/
-def resultCond (F : Facts) (s : HStmt) : Option Cond :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cmp op a b) =>
-    if (op = .lt || op = .gt || op = .le || op = .ge || op = .eq || op = .ne) && (F.opIv a).isSome && (F.opIv b).isSome &&
-        !([a, b].any fun | .var u => u == v | _ => false) then some (.cmp v op a b) else none
-  | [(v, _)], .base (.isZero a) =>
-    if (F.opIv a).isSome && !([a].any fun | .var u => u == v | _ => false) then some (.isZero v a) else none
-  | _, _ => none
-
-/-- The claim after the statement `s` from the claim `F` before it. -/
-def stepFacts (F : Facts) (s : HStmt) : Facts :=
-  let F' := F.erase (s.dsts.map (·.1))
-  match s.dsts with
-  | [(v, _)] =>
-    let F₁ : Facts := match resultIv F s with
-      | some i => ⟨(v, i) :: F'.iv, F'.cond⟩
-      | none => F'
-    match resultCond F s with
-    | some k => ⟨F₁.iv, k :: F₁.cond⟩
-    | none => F₁
-  | _ => F'
 
 /-! ## Auxiliary facts about the statement forms -/
 
@@ -801,13 +737,6 @@ The code of a constructor is its creation bytes followed by the arguments, which
 `2 ^ 64` bytes (`CodeFits`), its size is below `2 ^ 64`.  `codeStep` is `stepFacts` with that claim for `evm_code_size`, which
 `stepFacts` claims every word. -/
 
-/-- The claim after the statement `s` from the claim `F` before it, where the code is shorter than `2 ^ 64` bytes: as `stepFacts`,
-    but the result of `evm_code_size` is below `2 ^ 64`. -/
-def codeStep (F : Facts) (s : HStmt) : Facts :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.evm .codeSize []) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ 64 - 1⟩
-  | _, _ => stepFacts F s
-
 theorem codeStep_eq {F : Facts} {s : HStmt} (h : s.inst ≠ .base (.evm .codeSize [])) : codeStep F s = stepFacts F s := by
   unfold codeStep
   split
@@ -852,36 +781,10 @@ theorem codeStep_holds {c : H.Ctx} {I : ExecutionEnv} {F : Facts} {e e' : HEnv} 
 
 /-! ## Map-backed statement transfers (`stepFactsM`, `codeStepM`) -/
 
-/-- `resultIv` reading operand intervals from `FactsM` (`resultIvM_eq`). -/
-def resultIvM (M : FactsM) (s : HStmt) : Option Iv :=
-  match s.inst with
-  | .base (.bin op a b) =>
-    match M.opIv a, M.opIv b with
-    | some ia, some ib =>
-      match binIv op ia ib with
-      | some i => some i
-      | none => if op.generic then none else some Iv.word
-    | _, _ => if op = .and then maskIv a b else if op = .shl then shlImmIv a else byteIv op s.dsts
-  | .base (.evm .calldataSize []) => some ⟨0, 2 ^ 64 - 1⟩
-  | .base (.evm op _) => if evmWordOp op then some Iv.word else none
-  | .base (.symSize _) => some Iv.word
-  | .mloadBytes _ (.imm 256 len) => if len ≤ 32 then some ⟨0, 2 ^ (8 * len) - 1⟩ else none
-  | _ => none
-
 theorem resultIvM_eq {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (s : HStmt) :
     resultIvM M s = resultIv F s := by
   unfold resultIvM resultIv
   split <;> first | rfl | (simp only [h.opIv_eq])
-
-/-- `resultCond` reading operand intervals from `FactsM` (`resultCondM_eq`). -/
-def resultCondM (M : FactsM) (s : HStmt) : Option Cond :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cmp op a b) =>
-    if (op = .lt || op = .gt || op = .le || op = .ge || op = .eq || op = .ne) && (M.opIv a).isSome && (M.opIv b).isSome &&
-        !([a, b].any fun | .var u => u == v | _ => false) then some (.cmp v op a b) else none
-  | [(v, _)], .base (.isZero a) =>
-    if (M.opIv a).isSome && !([a].any fun | .var u => u == v | _ => false) then some (.isZero v a) else none
-  | _, _ => none
 
 theorem resultCondM_eq {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (s : HStmt) :
     resultCondM M s = resultCond F s := by
@@ -900,21 +803,6 @@ theorem resultCond_dst {F : Facts} {s : HStmt} {v : Nat} {ty : Ty} {k : Cond}
     · split at hk <;> cases hk; rfl
     · split at hk <;> cases hk; rfl
   | _ => rw [hsi] at hk; cases hk
-
-/-- Map-backed `stepFacts` (`stepFactsM_equiv`), tracking only conditions targeting `target`. -/
-def stepFactsM (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
-  let M' := M.erase (s.dsts.map (·.1))
-  match s.dsts with
-  | [(v, _)] =>
-    let M₁ : FactsM := match resultIvM M s with
-      | some i => ⟨M'.iv.insert v (some i), M'.cond⟩
-      | none => M'
-    if target == some v then
-      match resultCondM M s with
-      | some k => ⟨M₁.iv, k :: M₁.cond⟩
-      | none => M₁
-    else M₁
-  | _ => M'
 
 theorem stepFactsM_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (s : HStmt) :
     (stepFactsM target M s).Equiv target (stepFacts F s) := by
@@ -961,12 +849,6 @@ theorem stepFactsM_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.E
           have hdst : (k.dst == c) = false := beq_false_of_ne (by rw [resultCond_dst hsd hk]; exact hcv)
           simp only [List.filter_cons, hdst, Bool.false_eq_true, ↓reduceIte]
           exact h1.2 c hc
-
-/-- Map-backed `codeStep` (`codeStepM_equiv`). -/
-def codeStepM (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.evm .codeSize []) => (M.erase [v]).setIv (.var v) ⟨0, 2 ^ 64 - 1⟩
-  | _, _ => stepFactsM target M s
 
 theorem codeStepM_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (s : HStmt) :
     (codeStepM target M s).Equiv target (codeStep F s) := by

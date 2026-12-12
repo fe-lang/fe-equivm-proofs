@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.RangeGuard
+import Fe.Sonatina.Stage3.Steps.CaeCheck
 import Fe.Sonatina.Stage3.Steps.RangeRel
 
 /-!
@@ -21,12 +22,6 @@ namespace Fe.Sonatina.Stage3.Place.Cae
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.RangeH Fe.Sonatina.Cfg.DefinedH
 open Fe.Sonatina.Steps (DomAt DomTree UniqueDefs DefinedIn defList Def)
 open Fe.Sonatina.Stage3.Place.MemLeg (uniqueDefs_of root_anc stmtAt_of_hblock enter_get)
-
-/-- The guard of block `u` (`guardOf`) whose two values are in scope at `u`'s entry. -/
-def scopedGuard (f : HFunc) (RW : Hint) (u : HBlock) : Option (Nat × Nat) :=
-  (guardOf f RW u).bind fun (x, y) =>
-    let D := Steps.defsOf f.skel
-    if Steps.useOk D f.dom u.id 0 (.var x) && Steps.useOk D f.dom u.id 0 (.var y) then some (x, y) else none
 
 theorem scopedGuard_spec {f : HFunc} (hP : hPre f = true) {RW : Hint} {u : HBlock} {x y : Nat}
     (h : scopedGuard f RW u = some (x, y)) :
@@ -162,13 +157,6 @@ theorem guardPoint_zero {f : HFunc} (hP : hPre f = true) {RW : Hint} {structs : 
 
 /-! ## The check -/
 
-/-- The blocks on the dominator chain of `b`, `b` first, at most `n` steps up. -/
-def domChain (T : DomTree) : Nat → Nat → List Nat
-  | 0, b => [b]
-  | n + 1, b => b :: match T.idom.find? b with
-    | some p => domChain T n p
-    | none => []
-
 theorem domChain_anc {T : DomTree} : ∀ {n b u : Nat}, u ∈ domChain T n b → T.Anc u b
   | 0, b, u, h => by
     simp only [domChain, List.mem_singleton] at h
@@ -183,24 +171,6 @@ theorem domChain_anc {T : DomTree} : ∀ {n b u : Nat}, u ∈ domChain T n b →
       | some p =>
         rw [hp] at h
         exact .step hp (domChain_anc h)
-
-/-- A block on the dominator chain of `blk` whose scoped guard is `(a, b)`. -/
-def guardDom (f : HFunc) (RW : Hint) (blk : HBlock) (a b : Nat) : Bool :=
-  (domChain f.dom f.dom.size blk.id).any fun u => match f.block? u with
-    | some ublk => scopedGuard f RW ublk == some (a, b)
-    | none => false
-
-/-- `scopedGuard` using precomputed definition map and dominator tree. -/
-def scopedGuardM (f : HFunc) (D : Steps.NatMap Def) (T : DomTree) (RW : Hint) (u : HBlock) : Option (Nat × Nat) :=
-  (guardOf f RW u).bind fun (x, y) =>
-    if Steps.useOk D T u.id 0 (.var x) && Steps.useOk D T u.id 0 (.var y) then some (x, y) else none
-
-/-- `guardDom` using precomputed block map, definition map and dominator tree. -/
-def guardDomM (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Def) (T : DomTree) (RW : Hint)
-    (blk : HBlock) (a b : Nat) : Bool :=
-  (domChain T T.size blk.id).any fun u => match bm.find? u with
-    | some ublk => scopedGuardM f D T RW ublk == some (a, b)
-    | none => false
 
 theorem guardDomM_eq (f : HFunc) (RW : Hint) (blk : HBlock) (a b : Nat) :
     guardDomM f f.blockMap (Steps.defsOf f.skel) f.dom RW blk a b = guardDom f RW blk a b := by

@@ -28,93 +28,9 @@ namespace Fe.Sonatina.Stage3.Place.KbBits
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cfg.RangeH
 open Fe.Sonatina.Steps.Schemas
 
-/-- Known bits of some values (a value listed more than once has the first). -/
-abbrev KFacts := List (Nat × KB)
-
 /-- Every listed value is an integer of 256 bits, below `2 ^ 256`, whose bits satisfy its fact. -/
 def KFacts.Holds (e : HEnv) (K : KFacts) : Prop :=
   ∀ v k, K.lookup v = some k → ∃ n, e[v]? = some (.int 256 n) ∧ n < W ∧ k.Sat n
-
-/-- The fact of an operand: an immediate of 256 bits is exact, a value has its claim. -/
-def opKB (K : KFacts) : Operand → Option KB
-  | .imm w c => if w = 256 ∧ c < W then some (KB.exact c) else none
-  | .var v => K.lookup v
-
-/-- The value of an immediate of 256 bits. -/
-def imm256 : Operand → Option Nat
-  | .imm w c => if w = 256 then some c else none
-  | .var _ => none
-
-/-- The fact of `op a b` where an operand may have no claim, from an immediate operand (the first one): `and` with an immediate
-    other than the full mask, `or` with a nonzero one. -/
-def partialKB (op : BinOp) (a b : Operand) : Option KB :=
-  match op, (imm256 a).orElse fun _ => imm256 b with
-  | .and, some m => if m < Steps.Schemas.M then some ⟨Steps.Schemas.M ^^^ m, 0⟩ else none
-  | .or, some c => if 0 < c ∧ c < W then some ⟨0, c⟩ else none
-  | _, _ => none
-
-/-- The fact of the result of statement `s`: a binary operation with one result (bound, it fits: an integer below `2 ^ 256`). -/
-def resultKB (K : KFacts) (s : HStmt) : Option KB :=
-  match s.dsts, s.inst with
-  | [_], .base (.bin op a b) =>
-    match KbDemand.binOp2? op, opKB K a, opKB K b with
-    | some o, some ka, some kb => some (transfer2 o ka kb)
-    | _, _, _ => partialKB op a b
-  | _, _ => none
-
-/-- The claims after statement `s`: those of the values it does not define, and its result's. -/
-def kstep (K : KFacts) (s : HStmt) : KFacts :=
-  let K' := K.filter fun p => !(s.dsts.map (·.1)).contains p.1
-  match s.dsts, resultKB K s with
-  | [(v, _)], some k => (v, k) :: K'
-  | _, _ => K'
-
-/-- The claims before statement `k` of a block: none at its entry. -/
-def kTake (blk : HBlock) (k : Nat) : KFacts := (blk.body.take k).foldl kstep []
-
-/-- `evm_signextend b x` of an immediate `b` and a value `x`: `(v, b, x)`. -/
-def sextOf (s : HStmt) : Option (Nat × Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.bin .evmSignExtend (.imm 256 b) (.var x)) => some (v, b, x)
-  | _, _ => none
-
-/-- The claims say `x` is an integer whose bits from `8 b + 7` up are zero: `evm_signextend b x` is `x`. -/
-def sextOk (K : KFacts) (b x : Nat) : Bool :=
-  b < 31 && (K.lookup x).any fun k => k.allZero (Steps.Schemas.M ^^^ lowMask (8 * b + 7))
-
-/-! ## `NatMap`-backed known bits along a block -/
-
-/-- `NatMap`-backed known bits (`none` erases a redefined value). -/
-abbrev KMap := Steps.NatMap (Option KB)
-
-/-- Look up a variable's known bits in `KM`. -/
-def kmapGet (KM : KMap) (v : Nat) : Option KB := (KM.find? v).join
-
-/-- Map-backed `opKB`. -/
-def opKBM (KM : KMap) : Operand → Option KB
-  | .imm w c => if w = 256 ∧ c < W then some (KB.exact c) else none
-  | .var v => kmapGet KM v
-
-/-- Map-backed `resultKB`. -/
-def resultKBM (KM : KMap) (s : HStmt) : Option KB :=
-  match s.dsts, s.inst with
-  | [_], .base (.bin op a b) =>
-    match KbDemand.binOp2? op, opKBM KM a, opKBM KM b with
-    | some o, some ka, some kb => some (transfer2 o ka kb)
-    | _, _, _ => partialKB op a b
-  | _, _ => none
-
-/-- Map-backed `kstep` (O(log |K|) instead of O(|K|) list filter). -/
-def kstepM (KM : KMap) (s : HStmt) : KMap :=
-  let r := resultKBM KM s
-  let KM' := s.dsts.foldl (fun m d => m.insert d.1 none) KM
-  match s.dsts, r with
-  | [(v, _)], some k => KM'.insert v (some k)
-  | _, _ => KM'
-
-/-- Map-backed `sextOk`. -/
-def sextOkM (KM : KMap) (b x : Nat) : Bool :=
-  b < 31 && (kmapGet KM x).any fun k => k.allZero (Steps.Schemas.M ^^^ lowMask (8 * b + 7))
 
 private theorem lookup_filter_neq {α : Type} (p : Nat → Bool) (v : Nat) :
     ∀ (l : List (Nat × α)), (l.filter fun x => p x.1).lookup v = if p v then l.lookup v else none

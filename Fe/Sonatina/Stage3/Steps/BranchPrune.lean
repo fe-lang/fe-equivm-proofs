@@ -100,37 +100,6 @@ def wfDB (f : HFunc) (K : Konst) (L : List (Nat × Operand)) : Bool :=
       | none => false
     | .var _ => false
 
-/-- `f₁` with the terminators `f'` has where they are a branch on an immediate made the jump it takes. -/
-def jumpsOf (f₁ f' : HFunc) : HFunc :=
-  let bm' := f'.blockMap
-  { f₁ with blocks := f₁.blocks.map fun b => match bm'.find? b.id with
-    | some b' => if BrConst.termOk b b'.term then { b with term := b'.term } else b
-    | none => b }
-
-/-- `f₁` without the blocks `f'` lacks, and each phi with the entries of the predecessors that are gone dropped. -/
-def restrictF (f₁ f' : HFunc) : HFunc :=
-  let bm' := f'.blockMap
-  let bs := f₁.blocks.filter fun b => (bm'.find? b.id).isSome
-  let liveMap : Steps.NatMap (Steps.NatMap Unit) :=
-    bs.foldl (fun m p =>
-      p.term.succs.foldl (fun m s =>
-        let ps := (m.find? s).getD .empty
-        m.insert s (ps.insert p.id ())) m) .empty
-  { f₁ with blocks := bs.map fun b =>
-    if b.phis.isEmpty then b
-    else
-      let ps := (liveMap.find? b.id).getD .empty
-      { b with phis := b.phis.map fun φ => { φ with incoming := φ.incoming.filter fun q => (ps.find? q.2).isSome } } }
-
-/-- What comes after hop A, whichever way the conditions were decided: `f'` is `f₁`, the function with the decided conditions
-    replaced by their immediates, with the branches on immediates made jumps, the blocks that leaves unreachable removed, the phi
-    entries of the predecessors that are gone dropped and the phis left with one operand folded into it. -/
-def tailOk (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f' : HFunc) : Bool :=
-  let f₁j := jumpsOf f₁ f'
-  let f₂ := restrictF f₁j f'
-  BrConst.checkFunc f₁ f₁j && checkTunnelH f₁j f₂ &&
-    foldPhis structs globals (f₂.blocks.foldl (fun n b => n + b.phis.length) 0) f₂ f'
-
 /-- The check of a pair decided by constants (`sccp_prune`). -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) : Bool :=
   hPre f &&

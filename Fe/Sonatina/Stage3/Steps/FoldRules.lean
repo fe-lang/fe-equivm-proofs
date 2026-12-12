@@ -1,5 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.ConstRefSites
 import Fe.Sonatina.Cfg.StaticRef
+import Fe.Sonatina.Stage3.Steps.SccpAliasCheck
 
 /-!
 # The recognisers and obligations of the folds of `sccp_fold` (`s3/constref`)
@@ -31,30 +32,6 @@ section sim
 variable {c : H.Ctx} {I : ExecutionEnv}
 
 /-! ## R2: the load of a static reference -/
-
-/-- An integer value as the immediate that evaluates to it. -/
-def valImm : H.Val → Option Operand
-  | .int b n => some (.imm b n)
-  | _ => none
-
-/-- The immediate a `const.load` of the static reference `x` at the type `ty` reads: the leaf of the global's initializer at the
-    path, an integer.  `none` if `x` is no static reference, at another type, `ty` is not constant data (`const.load` is stuck
-    there), the global is not there, the path runs out of an array (`ub` in H) or does not fit the initializer, or the leaf is no
-    integer. -/
-def foldLoad (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (x : Nat) (ty : Ty) :
-    Option Operand :=
-  match S.find? (·.x == x) with
-  | some q =>
-    if q.r.ty = ty ∧ Ty.constData structs H.sizeFuel ty = true then
-      match globals.find? (·.name == q.r.g) with
-      | some gl =>
-        match H.evalConstPath structs gl.ty gl.init q.r.path with
-        | .ok leafTy leafInit =>
-          if leafTy = ty then (H.ginitToVal structs H.sizeFuel leafTy leafInit).bind valImm else none
-        | _ => none
-      | none => none
-    else none
-  | none => none
 
 /-- **R2, forward.**  `v = const.load x` of a static reference `x` that is bound (to its reference: `SRInv`), at the type `ty` at which
     `foldLoad` reads the immediate `o`, steps, in the same state, to the value `o` evaluates to. -/
@@ -165,33 +142,6 @@ theorem stepInst_bin_ok {e : HEnv} {st st₁ : H.State} {op : BinOp} {a b : Oper
           | some v =>
             simp [hx, hy, hv]
             constructor <;> rintro ⟨h1, h2⟩ <;> exact ⟨h1.symm, h2.symm⟩
-
-/-- The operand a binary operation of `a` and `b` equals, whatever the operands hold, when each variable operand is declared an integer
-    of the width of the immediate beside it.  At 256 bits a variable may hold a pointer (`Val.fitsIn (.ptr ..) (.int 256)`), and
-    `binVal` keeps its origin only in the forms of `ptrBin` (`add` of anything, `sub` of an integer from the pointer, `or` and `xor`
-    of `0`, `and` with all ones): the others give the integer of its word, which is not the pointer.  So `mul x 0` (the integer 0 in
-    either case), `add x 0`, `sub x 0`, `or x 0`, `xor x 0` and `and x (2^n - 1)` (a pointer stays a pointer) are exact at every
-    width, and `mul x 1`, `shl 0 x`, `shr 0 x`, `sar 0 x` and `evm_udiv x 1` only below 256 bits, where a value is an integer. -/
-def identityBin (tys : Nat → Option Ty) (op : BinOp) (a b : Operand) : Option Operand :=
-  match op, a, b with
-  | .mul, .var x, .imm n 1 => if tys x = some (.int n) ∧ n ≠ 256 then some (.var x) else none
-  | .mul, .imm n 1, .var x => if tys x = some (.int n) ∧ n ≠ 256 then some (.var x) else none
-  | .mul, .var x, .imm n 0 => if tys x = some (.int n) then some (.imm n 0) else none
-  | .mul, .imm n 0, .var x => if tys x = some (.int n) then some (.imm n 0) else none
-  | .add, .var x, .imm n 0 => if tys x = some (.int n) then some (.var x) else none
-  | .add, .imm n 0, .var x => if tys x = some (.int n) then some (.var x) else none
-  | .shl, .imm n 0, .var x => if tys x = some (.int n) ∧ n ≠ 256 then some (.var x) else none
-  | .sub, .var x, .imm n 0 => if tys x = some (.int n) then some (.var x) else none
-  | .or, .var x, .imm n 0 => if tys x = some (.int n) then some (.var x) else none
-  | .or, .imm n 0, .var x => if tys x = some (.int n) then some (.var x) else none
-  | .xor, .var x, .imm n 0 => if tys x = some (.int n) then some (.var x) else none
-  | .xor, .imm n 0, .var x => if tys x = some (.int n) then some (.var x) else none
-  | .and, .var x, .imm n m => if tys x = some (.int n) ∧ m = 2 ^ n - 1 then some (.var x) else none
-  | .and, .imm n m, .var x => if tys x = some (.int n) ∧ m = 2 ^ n - 1 then some (.var x) else none
-  | .shr, .imm n 0, .var x => if tys x = some (.int n) ∧ n ≠ 256 then some (.var x) else none
-  | .sar, .imm n 0, .var x => if tys x = some (.int n) ∧ n ≠ 256 then some (.var x) else none
-  | .evmUdiv, .var x, .imm n 1 => if tys x = some (.int n) ∧ n ≠ 256 then some (.var x) else none
-  | _, _, _ => none
 
 /-- The two's complement integer of a value of `n` bits, wrapped to `n` bits, is the value. -/
 theorem wrap_signed {n k : Nat} (hk : k < 2 ^ n) : wrap n (signed n k) = k := by
@@ -410,16 +360,6 @@ def sextVal (K : Nat) : H.Val → Option H.Val
   | .int n v => some (.int K (wrap K (signed n v)))
   | _ => none
 
-/-- The operand `trunc u iM` equals, when `u` is defined by `sext y iK` (the table `sdefs`: `u ↦ (y, K)`) and `y` is declared `iM`
-    below 256 bits, `M ≤ K`: `y`. -/
-def truncSextOf (tys : Nat → Option Ty) (sdefs : Nat → Option (Nat × Nat)) (a : Operand) (M : Nat) : Option Operand :=
-  match a with
-  | .var u =>
-    match sdefs u with
-    | some (y, K) => if tys y = some (.int M) ∧ M ≠ 256 ∧ M ≤ K then some (.var y) else none
-    | none => none
-  | .imm .. => none
-
 
 /-! ### `trunc (zext y)` -/
 
@@ -443,16 +383,6 @@ theorem stepInst_cast_ok {e : HEnv} {st st₁ : H.State} {cop : CastOp} {a : Ope
       | some v =>
         simp [hx, hv]
         constructor <;> rintro ⟨h1, h2⟩ <;> exact ⟨h1.symm, h2.symm⟩
-
-/-- The operand `trunc u iM` equals, when `u` is defined by `zext y iK` (the table `zdefs`: `u ↦ (y, K)`) and `y` is declared `iM`
-    below 256 bits: `y`. -/
-def truncZextOf (tys : Nat → Option Ty) (zdefs : Nat → Option (Nat × Nat)) (a : Operand) (M : Nat) : Option Operand :=
-  match a with
-  | .var u =>
-    match zdefs u with
-    | some (y, K) => if tys y = some (.int M) ∧ M ≠ 256 ∧ M ≤ K then some (.var y) else none
-    | none => none
-  | .imm .. => none
 
 /-- **The obligation of `trunc (zext y)`.**  The fact the definition of `u` gives at the point (`hu`: `y` holds a value and `u` holds its
     extension; the layer's definition invariant, `DefPoint` of the `zext` statements) and the declared type of `y` give the value of

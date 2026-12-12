@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.BranchPruneRangeCheck
 import Fe.Sonatina.Cfg.RangeWord
 import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.PureSpec
@@ -54,19 +55,6 @@ theorem defOf_spec {f : HFunc} (hP : hPre f = true) {x ba ka : Nat} {s : HStmt} 
     obtain ⟨d, hd, rfl⟩ := hany
     exact ⟨b, hblock?_of_mem hP hbm, List.mem_zipIdx_iff_getElem?.mp hmem, List.mem_map_of_mem hd⟩
 
-/-- `s` is `add q c` or `add c q` of one result, `c` an immediate of 256 bits below `2 ^ 256`: `c`. -/
-def addImmOf (s : HStmt) (q : Nat) : Option Nat :=
-  match s.dsts, s.inst with
-  | [_], .base (.bin .add (.var y) (.imm 256 c)) => if y = q ∧ c < 2 ^ 256 then some c else none
-  | [_], .base (.bin .add (.imm 256 c) (.var y)) => if y = q ∧ c < 2 ^ 256 then some c else none
-  | _, _ => none
-
-/-- `s` is `sub p c` of one result, `c` an immediate of 256 bits below `2 ^ 256`: `c`. -/
-def subImmOf (s : HStmt) (p : Nat) : Option Nat :=
-  match s.dsts, s.inst with
-  | [_], .base (.bin .sub (.var y) (.imm 256 c)) => if y = p ∧ c < 2 ^ 256 then some c else none
-  | _, _ => none
-
 /-- `p` is `q + c` modulo `2 ^ 256` by a statement of `f`: `p = add q c`, `p = add c q`, or `q = sub p c`. -/
 def offOf (f : HFunc) (p q : Nat) : Option Nat :=
   ((defOf f p).bind fun d => addImmOf d.2.2 q).or ((defOf f q).bind fun d => subImmOf d.2.2 p)
@@ -77,26 +65,6 @@ def ivOf (F FW : RangeH.Facts) (x : Nat) : List Iv := (F.opIv (.var x)).toList +
 /-- `p = q + c` does not wrap: a claim of `q` ends below `2 ^ 256 - c`, or a claim of `p` starts at `c` or above. -/
 def noWrap (F FW : RangeH.Facts) (p q c : Nat) : Bool :=
   (ivOf F FW q).any (fun i => i.hi + c < 2 ^ 256) || (ivOf F FW p).any (fun i => c ≤ i.lo)
-
-/-- `op p q` where `word p = word q + c`. -/
-def decideOff : CmpOp → Nat → Option Bool
-  | .lt, _ => some false
-  | .le, c => some (c == 0)
-  | .gt, c => some (c != 0)
-  | .ge, _ => some true
-  | .eq, c => some (c == 0)
-  | .ne, c => some (c != 0)
-  | _, _ => none
-
-/-- `op p q` where `word q = word p + c`. -/
-def decideOffRev : CmpOp → Nat → Option Bool
-  | .lt, c => some (c != 0)
-  | .le, _ => some true
-  | .gt, _ => some false
-  | .ge, c => some (c == 0)
-  | .eq, c => some (c == 0)
-  | .ne, c => some (c != 0)
-  | _, _ => none
 
 /-- `op p q` decided by `p = q + c` without a wrap. -/
 def relFwd (f : HFunc) (F FW : RangeH.Facts) (op : CmpOp) (p q : Nat) : Option Bool :=
@@ -116,10 +84,6 @@ def decidedRel (f : HFunc) (F FW : RangeH.Facts) (s : HStmt) (v : Nat) : Option 
   match s.dsts, s.inst with
   | [(v', _)], .base (.cmp op (.var p) (.var q)) => if v' = v then (relFwd f F FW op p q).or (relRev f F FW op p q) else none
   | _, _ => none
-
-/-- `decidedRel` using a precomputed `defMap`. -/
-def offOfM (dm : Steps.NatMap (Nat × Nat × HStmt)) (p q : Nat) : Option Nat :=
-  ((dm.find? p).bind fun d => addImmOf d.2.2 q).or ((dm.find? q).bind fun d => subImmOf d.2.2 p)
 
 def relFwdM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.Facts) (op : CmpOp) (p q : Nat) : Option Bool :=
   match offOfM dm p q with
@@ -142,11 +106,6 @@ theorem decidedRelM_eq (f : HFunc) (F FW : RangeH.Facts) (s : HStmt) (v : Nat) :
     simp [offOfM, offOf, defMap_find?_eq_defOf]
   simp only [decidedRelM, decidedRel, relFwdM, relFwd, relRevM, relRev, hoff]
 
-/-- `noWrap` reading intervals from map-backed `FactsM` (`noWrapM_eq`). -/
-def noWrapM (F FW : RangeH.FactsM) (p q c : Nat) : Bool :=
-  (F.getIv q).any (fun i => i.hi + c < 2 ^ 256) || (FW.getIv q).any (fun i => i.hi + c < 2 ^ 256) ||
-    (F.getIv p).any (fun i => c ≤ i.lo) || (FW.getIv p).any (fun i => c ≤ i.lo)
-
 theorem noWrapM_eq {t1 t2 : Option Nat} {FM FWM : RangeH.FactsM} {F FW : RangeH.Facts}
     (h1 : FM.Equiv t1 F) (h2 : FWM.Equiv t2 FW) (p q c : Nat) :
     noWrapM FM FWM p q c = noWrap F FW p q c := by
@@ -159,37 +118,14 @@ theorem noWrapM_eq {t1 t2 : Option Nat} {FM FWM : RangeH.FactsM} {F FW : RangeH.
   cases F.opIv (.var q) <;> cases FW.opIv (.var q) <;> cases F.opIv (.var p) <;> cases FW.opIv (.var p) <;>
     simp [Bool.or_assoc]
 
-/-- `relFwdM` reading intervals from `FactsM`. -/
-def relFwdFM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.FactsM) (op : CmpOp) (p q : Nat) : Option Bool :=
-  match offOfM dm p q with
-  | some c => if noWrapM F FW p q c then decideOff op c else none
-  | none => none
-
-/-- `relRevM` reading intervals from `FactsM`. -/
-def relRevFM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.FactsM) (op : CmpOp) (p q : Nat) : Option Bool :=
-  match offOfM dm q p with
-  | some c => if noWrapM F FW q p c then decideOffRev op c else none
-  | none => none
-
-/-- `decidedRelM` reading intervals from `FactsM` with lazy short-circuiting (`decidedRelFM_eq`). -/
-def decidedRelFM (dm : Steps.NatMap (Nat × Nat × HStmt)) (F FW : RangeH.FactsM) (s : HStmt) (v : Nat) : Option Bool :=
-  match s.dsts, s.inst with
-  | [(v', _)], .base (.cmp op (.var p) (.var q)) =>
-    if v' = v then
-      match relFwdFM dm F FW op p q with
-      | some b => some b
-      | none => relRevFM dm F FW op p q
-    else none
-  | _, _ => none
-
 theorem decidedRelFM_eq {t1 t2 : Option Nat} {FM FWM : RangeH.FactsM} {F FW : RangeH.Facts}
     (h1 : FM.Equiv t1 F) (h2 : FWM.Equiv t2 FW) (f : HFunc) (s : HStmt) (v : Nat) :
     decidedRelFM f.defMap FM FWM s v = decidedRel f F FW s v := by
   rw [← decidedRelM_eq]
   have hfwd : ∀ op p q, relFwdFM f.defMap FM FWM op p q = relFwdM f.defMap F FW op p q := fun op p q => by
-    simp only [relFwdFM, relFwdM, noWrapM_eq h1 h2]
+    simp only [relFwdFM, relFwdM, noWrapM_eq h1 h2]; rfl
   have hrev : ∀ op p q, relRevFM f.defMap FM FWM op p q = relRevM f.defMap F FW op p q := fun op p q => by
-    simp only [relRevFM, relRevM, noWrapM_eq h1 h2]
+    simp only [relRevFM, relRevM, noWrapM_eq h1 h2]; rfl
   unfold decidedRelFM decidedRelM
   cases s.dsts with
   | nil => rfl
@@ -461,11 +397,6 @@ theorem decidedRel_ne_call {f : HFunc} {F FW : RangeH.Facts} {s : HStmt} {v : Na
 definitions (`n` levels): an immediate's trailing zero bits, `shl k y` adds `k` to `y`'s, `add c y` with an immediate `c` keeps the fewer.
 Anything else (a parameter, a phi, a load, a call, a pointer) has none: nothing is assumed about the addresses of the blocks. -/
 
-/-- At most `n` trailing zero bits of `c` (`n` for `0`): `2 ^ tzNat n c` divides `c`. -/
-def tzNat : Nat → Nat → Nat
-  | 0, _ => 0
-  | n + 1, c => if c % 2 = 0 then tzNat n (c / 2) + 1 else 0
-
 theorem tzNat_dvd : ∀ n c, 2 ^ tzNat n c ∣ c
   | 0, c => by simp [tzNat]
   | n + 1, c => by
@@ -487,15 +418,6 @@ theorem tzNat_le : ∀ n c, tzNat n c ≤ n
       omega
     · omega
 
-/-- The known low zero bits of the result of `s` from those of its operands (`tz`): `shl k y` with an immediate `k`, and `add c y`,
-    `add x c` with an immediate `c`. -/
-def tzStmt (tz : Operand → Nat) (s : HStmt) : Nat :=
-  match s.dsts, s.inst with
-  | [_], .base (.bin .shl (.imm 256 k) y) => if k < 256 then min 256 (k + tz y) else 256
-  | [_], .base (.bin .add (.imm 256 c) y) => min (tzNat 256 c) (tz y)
-  | [_], .base (.bin .add (.var x) (.imm 256 c)) => min (tzNat 256 c) (tz (.var x))
-  | _, _ => 0
-
 /-- Known low zero bits of the word of `o` by the definitions of `f`, `n` levels. -/
 def tzOf (f : HFunc) : Nat → Operand → Nat
   | 0, _ => 0
@@ -505,9 +427,6 @@ def tzOf (f : HFunc) : Nat → Operand → Nat
     match defOf f x with
     | some (_, _, s) => tzStmt (tzOf f n) s
     | none => 0
-
-/-- The levels `tzOf` follows. -/
-def tzDepth : Nat := 8
 
 /-- `a` is `and x m` (either order) with `m` an immediate below `2 ^ t`, `t` the known low zero bits of `x`: its word is 0. -/
 def alignedZero (f : HFunc) (a : Nat) : Bool :=
@@ -524,16 +443,6 @@ def decidedAlign (f : HFunc) (s : HStmt) (v : Nat) : Option Bool :=
   | [(v', _)], .base (.isZero (.var a)) => if v' = v ∧ alignedZero f a = true then some true else none
   | _, _ => none
 
-/-- `decidedAlign` using a precomputed `defMap`. -/
-def tzOfM (dm : Steps.NatMap (Nat × Nat × HStmt)) : Nat → Operand → Nat
-  | 0, _ => 0
-  | _ + 1, .imm 256 c => tzNat 256 c
-  | _ + 1, .imm _ _ => 0
-  | n + 1, .var x =>
-    match dm.find? x with
-    | some (_, _, s) => tzStmt (tzOfM dm n) s
-    | none => 0
-
 theorem tzOfM_eq (f : HFunc) : ∀ n o, tzOfM f.defMap n o = tzOf f n o
   | 0, _ => rfl
   | _ + 1, .imm w _ => by
@@ -548,25 +457,12 @@ theorem tzOfM_eq (f : HFunc) : ∀ n o, tzOfM f.defMap n o = tzOf f n o
       have ih : tzOfM f.defMap n = tzOf f n := funext (tzOfM_eq f n)
       rw [ih]
 
-def alignedZeroM (dm : Steps.NatMap (Nat × Nat × HStmt)) (a : Nat) : Bool :=
-  match dm.find? a with
-  | some (_, _, s) => match s.dsts, s.inst with
-    | [_], .base (.bin .and x (.imm 256 m)) => decide (m < 2 ^ tzOfM dm tzDepth x)
-    | [_], .base (.bin .and (.imm 256 m) x) => decide (m < 2 ^ tzOfM dm tzDepth x)
-    | _, _ => false
-  | none => false
-
-def decidedAlignM (dm : Steps.NatMap (Nat × Nat × HStmt)) (s : HStmt) (v : Nat) : Option Bool :=
-  match s.dsts, s.inst with
-  | [(v', _)], .base (.isZero (.var a)) => if v' = v ∧ alignedZeroM dm a = true then some true else none
-  | _, _ => none
-
 theorem decidedAlignM_eq (f : HFunc) (s : HStmt) (v : Nat) :
     decidedAlignM f.defMap s v = decidedAlign f s v := by
   have htz : tzOfM f.defMap tzDepth = tzOf f tzDepth := funext (tzOfM_eq f tzDepth)
   have ha : ∀ a, alignedZeroM f.defMap a = alignedZero f a := fun a => by
-    simp only [alignedZeroM, alignedZero, defMap_find?_eq_defOf, htz]
-  simp only [decidedAlignM, decidedAlign, ha]
+    simp only [alignedZeroM, alignedZero, defMap_find?_eq_defOf, htz]; rfl
+  simp only [decidedAlignM, decidedAlign, ha]; rfl
 
 theorem decidedAlign_spec {f : HFunc} {s : HStmt} {v : Nat} {bb : Bool} (h : decidedAlign f s v = some bb) :
     ∃ ty a, s.dsts = [(v, ty)] ∧ s.inst = .base (.isZero (.var a)) ∧ alignedZero f a = true ∧ bb = true := by

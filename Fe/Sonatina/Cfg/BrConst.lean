@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.Tunnel
+import Fe.Sonatina.Stage3.Steps.BranchPruneRangeCheck
 
 /-!
 # A branch on an immediate is a jump (`s3/prune`)
@@ -23,22 +24,6 @@ output goes from `b` to `d` by its `jump`, the input's `br` goes to the same `d`
 namespace Fe.Sonatina.Cfg.BrConst
 
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
-
-/-- The terminator `t'` of the output's block is the input block `b`'s, or the `jump` to the target that
-    `b`'s `br` on an immediate takes. -/
-def termOk (b : HBlock) (t' : HTerm) : Bool :=
-  decide (t' = b.term) ||
-    match b.term, t' with
-    | .base (.br (.imm _ k) nz z), .base (.jump d) => d == if k != 0 then nz else z
-    | _, _ => false
-
-def blockOk (b b' : HBlock) : Bool :=
-  b'.id == b.id && decide (b'.phis = b.phis) && decide (b'.body = b.body) && termOk b b'.term
-
-/-- `c` is `g` with some branches on an immediate made jumps to the target they take. -/
-def checkFunc (g c : HFunc) : Bool :=
-  c.name == g.name && decide (c.params = g.params) && c.blocks.length == g.blocks.length &&
-    (c.blocks.zip g.blocks).all fun p => blockOk p.2 p.1
 
 /-- Why `checkFunc` refuses the pair, if it does. -/
 def whyFunc (g c : HFunc) : Option String :=

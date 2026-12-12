@@ -1,4 +1,5 @@
 import Fe.Sonatina.Interp
+import Fe.Sonatina.Cfg.RangeCheck
 
 /-!
 # Intervals of naturals and their transfer functions (tier 3 of `known_bits_simplify`, `s3/kb3`)
@@ -18,25 +19,7 @@ namespace Fe.Sonatina.Cfg.RangeH
 
 open Fe.Sonatina
 
-/-- An interval `[lo, hi]` of naturals (empty if `hi < lo`). -/
-structure Iv where
-  lo : Nat
-  hi : Nat
-  deriving DecidableEq, Repr
-
 def Iv.Sat (i : Iv) (n : Nat) : Prop := i.lo ≤ n ∧ n ≤ i.hi
-
-/-- `a ⊆ b`, as a check. -/
-def Iv.subset (a b : Iv) : Bool := b.lo ≤ a.lo && a.hi ≤ b.hi
-
-def Iv.join (a b : Iv) : Iv := ⟨min a.lo b.lo, max a.hi b.hi⟩
-
-def Iv.meet (a b : Iv) : Iv := ⟨max a.lo b.lo, min a.hi b.hi⟩
-
-def Iv.point (n : Nat) : Iv := ⟨n, n⟩
-
-/-- The interval is empty: no natural satisfies it. -/
-def Iv.isEmpty (a : Iv) : Bool := a.hi < a.lo
 
 theorem Iv.sat_of_subset {a b : Iv} (h : a.subset b = true) {n : Nat} (hn : a.Sat n) : b.Sat n := by
   simp only [Iv.subset, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -66,34 +49,9 @@ theorem Iv.not_empty_of_sat {a : Iv} {n : Nat} (h : a.Sat n) : a.isEmpty = false
   simp only [Iv.isEmpty, decide_eq_false_iff_not]
   omega
 
-/-- Every word: the claim that a value is an integer of 256 bits, and nothing more. -/
-def Iv.word : Iv := ⟨0, 2 ^ 256 - 1⟩
-
 theorem Iv.sat_word {n : Nat} (h : n < 2 ^ 256) : Iv.word.Sat n := by
   show 0 ≤ n ∧ n ≤ 2 ^ 256 - 1
   omega
-
-/-- `shl k y` at 256 bits, for any `y`: a multiple of `2 ^ k` below `2 ^ 256`, so at most `2 ^ 256 - 2 ^ k`; `0` for `k ≥ 256`. -/
-def shlTop (k : Nat) : Iv := if k < 256 then ⟨0, 2 ^ 256 - 2 ^ k⟩ else ⟨0, 0⟩
-
-/-- The interval of `BinOp.eval op 256 x y` from the intervals of `x` and `y` (`none`: no rule, or the result may wrap).
-    The amount of a shift is the first operand; a shift by a known amount whose result may wrap is `shlTop`. -/
-def binIv : BinOp → Iv → Iv → Option Iv
-  | .add, a, b => if a.hi + b.hi < 2 ^ 256 then some ⟨a.lo + b.lo, a.hi + b.hi⟩ else none
-  | .sub, a, b => if b.hi ≤ a.lo then some ⟨a.lo - b.hi, a.hi - b.lo⟩ else none
-  | .mul, a, b => if a.hi * b.hi < 2 ^ 256 then some ⟨a.lo * b.lo, a.hi * b.hi⟩ else none
-  | .and, a, b => some ⟨0, min a.hi b.hi⟩
-  | .or, a, b => some ⟨max a.lo b.lo, 2 ^ (Nat.log2 (max a.hi b.hi) + 1) - 1⟩
-  | .xor, a, b => some ⟨0, 2 ^ (Nat.log2 (max a.hi b.hi) + 1) - 1⟩
-  | .shl, a, b =>
-    if a.lo = a.hi then
-      (if a.lo < 256 ∧ b.hi <<< a.lo < 2 ^ 256 then some ⟨b.lo <<< a.lo, b.hi <<< a.lo⟩ else some (shlTop a.lo))
-    else none
-  | .shr, a, b => some ⟨if a.hi < 256 then b.lo >>> a.hi else 0, b.hi >>> a.lo⟩
-  | .evmUdiv, a, b => if 0 < b.lo then some ⟨a.lo / b.hi, a.hi / b.lo⟩ else some ⟨0, a.hi⟩
-  | .evmUmod, a, b => some ⟨0, min a.hi (b.hi - 1)⟩
-  | .evmByte, _, _ => some ⟨0, 255⟩
-  | _, _, _ => none
 
 /-- A result of `wrap 256` is a word. -/
 theorem wrap_lt (n : Int) : wrap 256 n < 2 ^ 256 := by
@@ -325,24 +283,6 @@ theorem eval_lt_two_pow256 {op : BinOp} {x y : Nat} (hx : x < 2 ^ 256) (hy : y <
 
 /-! ## The edges of a comparison -/
 
-/-- The intervals of `x` and `y` given `x < y`. -/
-def Iv.refLt (a b : Iv) : Iv × Iv := (a.meet ⟨0, b.hi - 1⟩, b.meet ⟨a.lo + 1, b.hi⟩)
-
-/-- ... given `x ≥ y`. -/
-def Iv.refGe (a b : Iv) : Iv × Iv := (a.meet ⟨b.lo, a.hi⟩, b.meet ⟨b.lo, a.hi⟩)
-
-/-- ... given `x ≤ y`. -/
-def Iv.refLe (a b : Iv) : Iv × Iv := (a.meet ⟨a.lo, b.hi⟩, b.meet ⟨a.lo, b.hi⟩)
-
-/-- ... given `x > y`. -/
-def Iv.refGt (a b : Iv) : Iv × Iv := (a.meet ⟨b.lo + 1, a.hi⟩, b.meet ⟨b.lo, a.hi - 1⟩)
-
-/-- `a` without the point `p` where `p` is one of its ends (`a` itself otherwise: an interval cannot lose an inner point). -/
-def Iv.dropPoint (a p : Iv) : Iv :=
-  if p.lo = p.hi ∧ p.lo = a.lo then ⟨a.lo + 1, a.hi⟩
-  else if p.lo = p.hi ∧ p.lo = a.hi then ⟨a.lo, a.hi - 1⟩
-  else a
-
 theorem Iv.refEq_sound {a b : Iv} {x y : Nat} (hx : a.Sat x) (hy : b.Sat y) (h : x = y) :
     (a.meet b).Sat x ∧ (b.meet a).Sat y := by
   unfold Iv.Sat at hx hy
@@ -380,9 +320,6 @@ theorem Iv.refGt_sound {a b : Iv} {x y : Nat} (hx : a.Sat x) (hy : b.Sat y) (h :
   omega
 
 /-! ## Masks -/
-
-/-- `m` is `2 ^ k - 1` for some `k`. -/
-def isLowMask (m : Nat) : Bool := (m + 1) == 2 ^ Nat.log2 (m + 1)
 
 theorem isLowMask_eq {m : Nat} (h : isLowMask m = true) : ∃ k, m = 2 ^ k - 1 := by
   refine ⟨Nat.log2 (m + 1), ?_⟩

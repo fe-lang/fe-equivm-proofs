@@ -6,6 +6,7 @@ import Fe.Sonatina.Stage3.Steps.KbClaims
 import Fe.Sonatina.Stage3.Steps.RangeClientV
 import Fe.Sonatina.Stage3.Steps.KbDemand
 import Fe.Sonatina.Stage3.Steps.KbBits
+import Fe.Sonatina.Stage3.Steps.BranchPruneConst
 
 /-!
 # Identities, full and redundant masks, zero sums and differences, folds and decided comparisons that `known_bits_simplify` removes (`s3/kb1`, `s3/kb3`)
@@ -84,15 +85,6 @@ open Fe.Sonatina.Stage3.Place.KbBits (kTake kstep sextOf sextOk)
 
 /-! ## The identities -/
 
-/-- `v = or x 0`, `v = or 0 x`, `v = xor x 0`, `v = xor 0 x`, with `x` a value and any width of immediate zero. -/
-def identityOf (s : HStmt) : Option (Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.bin .or (.var x) (.imm _ 0)) => some (v, x)
-  | [(v, _)], .base (.bin .or (.imm _ 0) (.var x)) => some (v, x)
-  | [(v, _)], .base (.bin .xor (.var x) (.imm _ 0)) => some (v, x)
-  | [(v, _)], .base (.bin .xor (.imm _ 0) (.var x)) => some (v, x)
-  | _, _ => none
-
 theorem stepInst_zero_r {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {op : BinOp}
     (hop : op = .or ∨ op = .xor) {x w : Nat} {vals : List H.Val} {st' : H.State}
     (h : H.stepInst c I e st (.base (.bin op (.var x) (.imm w 0))) = .ok vals st') :
@@ -167,65 +159,13 @@ theorem stepInst_identity {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.Stat
 
 /-! ## Comparisons decided whatever their operands hold, or by the known bits -/
 
-/-- The value of `op x x`: true for the comparisons that hold of equal words. -/
-def selfCmp : CmpOp → Bool
-  | .le | .ge | .sle | .sge | .eq => true
-  | _ => false
-
-/-- An immediate zero, of any width. -/
-def zeroImm : Operand → Bool
-  | .imm _ 0 => true
-  | _ => false
-
-/-- The known bits `K` say the two operands differ: some bit is known zero in one and known one in the other. -/
-def kConflict (K : KbBits.KFacts) (a b : Operand) : Bool :=
-  match KbBits.opKB K a, KbBits.opKB K b with
-  | some ka, some kb => ka.conflict kb
-  | _, _ => false
-
-/-- The value of `cmp op a b` whenever it runs (H compares the operands' words, a pointer's included): `op a a` (`selfCmp`);
-    an unsigned comparison with an immediate zero that no word decides otherwise (`gt 0 b` and `lt a 0` are false, `ge a 0` and
-    `le 0 b` are true); `eq`/`ne` of operands whose known bits `K` conflict (false/true). -/
-def cmpDecide (K : KbBits.KFacts) (op : CmpOp) (a b : Operand) : Option Bool :=
-  if a == b then some (selfCmp op)
-  else if op == .gt && zeroImm a || op == .lt && zeroImm b then some false
-  else if op == .ge && zeroImm b || op == .le && zeroImm a then some true
-  else if (op == .eq || op == .ne) && kConflict K a b then some (op == .ne)
-  else none
-
-/-- Map-backed `kConflict`. -/
-def kConflictM (KM : KbBits.KMap) (a b : Operand) : Bool :=
-  match KbBits.opKBM KM a, KbBits.opKBM KM b with
-  | some ka, some kb => ka.conflict kb
-  | _, _ => false
-
 theorem kConflictM_eq {KM : KbBits.KMap} {K : KbBits.KFacts} (h : ∀ v, KbBits.kmapGet KM v = K.lookup v)
     (a b : Operand) : kConflictM KM a b = kConflict K a b := by
   simp only [kConflictM, kConflict, KbBits.opKBM_eq h]
 
-/-- Map-backed `cmpDecide`. -/
-def cmpDecideM (KM : KbBits.KMap) (op : CmpOp) (a b : Operand) : Option Bool :=
-  if a == b then some (selfCmp op)
-  else if op == .gt && zeroImm a || op == .lt && zeroImm b then some false
-  else if op == .ge && zeroImm b || op == .le && zeroImm a then some true
-  else if (op == .eq || op == .ne) && kConflictM KM a b then some (op == .ne)
-  else none
-
 theorem cmpDecideM_eq {KM : KbBits.KMap} {K : KbBits.KFacts} (h : ∀ v, KbBits.kmapGet KM v = K.lookup v)
     (op : CmpOp) (a b : Operand) : cmpDecideM KM op a b = cmpDecide K op a b := by
   simp only [cmpDecideM, cmpDecide, kConflictM_eq h]
-
-/-- Map-backed `cmpConst`. -/
-def cmpConstM (KM : KbBits.KMap) (s : HStmt) : Option (Nat × Bool) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cmp op a b) => (cmpDecideM KM op a b).map (v, ·)
-  | _, _ => none
-
-/-- `v = cmp op a b` that `cmpDecide` decides, with its value. -/
-def cmpConst (K : KbBits.KFacts) (s : HStmt) : Option (Nat × Bool) :=
-  match s.dsts, s.inst with
-  | [(v, _)], .base (.cmp op a b) => (cmpDecide K op a b).map (v, ·)
-  | _, _ => none
 
 theorem cmpConstM_eq {KM : KbBits.KMap} {K : KbBits.KFacts} (h : ∀ v, KbBits.kmapGet KM v = K.lookup v)
     (s : HStmt) : cmpConstM KM s = cmpConst K s := by
@@ -407,11 +347,6 @@ def aliases (T : Transfer) (f₁ : HFunc) (R : Hint) (f₂ : HFunc) : List (Nat 
   let D := directs T f₁ R f₂
   let DM := Steps.NatMap.ofList D
   D.map fun p => (p.1, finalM DM D.length p.2)
-
-/-- The mask `and xd m` at statement `k` of block `b` is redundant: by the integer claims `R` there, or by the guarded difference
-    the facts of the guard (`gTake`, from the claims about the words `RW` at the end of the block's predecessor) give `xd`. -/
-def maskOk (T : Transfer) (f : HFunc) (R RW : Hint) (b : HBlock) (k xd m : Nat) : Bool :=
-  maskRedundant (factsTakeT T R b k) xd m || maskRedundant ⟨(gTake T f R RW b k).iv, []⟩ xd m
 
 /-- `v ↦ t` is an entry of `L` the proof can use: `v` is the identity of a statement of `f` of operand `xd`, its fit identity
     (full mask, zero sum or difference), or the mask of one that is redundant there (`maskOk`), `xd` is `t` or has the
@@ -1175,6 +1110,228 @@ theorem checkFunc_sound {codeFits : Bool} {structs : List (String × List Ty)} {
     · simp only [Bool.and_eq_true] at h
       exact checkFuncTM_sound codeStepM_sound h.2 c I hc hg hcf (Transfer.code_sound hcf (hcs h.1))
   · exact KbDemand.checkFunc_sound h c I hc hg
+
+theorem entryOkAtPure_imp_entryOkAt {T : Transfer} {f : HFunc} {D : Steps.NatMap Steps.Def} {dom : Steps.DomTree}
+    {R RW : Hint} {LM : Steps.NatMap Operand} {b : HBlock} {k : Nat} {s : HStmt} {v : Nat} {t : Operand}
+    (h : entryOkAtPure T f D dom R RW LM b k s v t = true) :
+    entryOkAt T f D dom R RW LM b k s v t = true := by
+  unfold entryOkAtPure at h
+  unfold entryOkAt
+  cases hid : identityOf s <;> simp only [hid] at h ⊢
+  · cases hfi : fitIdOf s <;> simp only [hfi] at h ⊢
+    · cases hmk : maskOf s <;> simp only [hmk] at h ⊢
+      · cases hsx : sextOf s <;> simp only [hsx] at h ⊢
+        · cases hfp : BranchPrune.foldOfPure s with
+          | some r =>
+            rw [hfp] at h
+            rw [BranchPrune.foldOfPure_sound hfp]
+            exact h
+          | none =>
+            rw [hfp] at h
+            cases hf : foldOf s with
+            | some r =>
+              exfalso
+              simp only [Bool.and_eq_true] at h
+              have hcmp : (∃ op a b, s.inst = .base (.cmp op a b)) ∨ ∃ a, s.inst = .base (.isZero a) := by
+                cases hd : decidedBy (factsTakeT T R b k) s v with
+                | some bb =>
+                  rcases s with ⟨ds, i⟩
+                  unfold decidedBy at hd
+                  cases ds with
+                  | nil => simp at hd
+                  | cons d ds' =>
+                    cases ds' with
+                    | cons _ _ => simp at hd
+                    | nil =>
+                      cases i with
+                      | base bi =>
+                        cases bi with
+                        | cmp op a b => exact .inl ⟨op, a, b, rfl⟩
+                        | isZero a => exact .inr ⟨a, rfl⟩
+                        | _ => simp [resultCond] at hd
+                      | _ => simp [resultCond] at hd
+                | none =>
+                  rw [hd] at h
+                  cases hc : cmpConst (kTake b k) s with
+                  | none => rw [hc] at h; cases h.2
+                  | some q =>
+                    obtain ⟨-, op, a, b, hsi, -⟩ := cmpConst_shape hc
+                    exact .inl ⟨op, a, b, hsi⟩
+              rcases s with ⟨ds, i⟩
+              rcases hcmp with ⟨op, a, b, hsi⟩ | ⟨a, hsi⟩
+              · subst hsi
+                cases ds with
+                | nil => simp [foldOf] at hf
+                | cons d ds' =>
+                  cases ds' with
+                  | cons _ _ => simp [foldOf] at hf
+                  | nil =>
+                    cases a <;> cases b <;> simp [foldOf, BranchPrune.foldOfPure] at hf hfp
+                    rename_i w1 a1 w2 a2
+                    by_cases hw : w1 = w2
+                    · subst hw; simp at hfp
+                    · simp [hw] at hf
+              · subst hsi
+                cases ds with
+                | nil => simp [foldOf] at hf
+                | cons d ds' =>
+                  cases ds' with
+                  | cons _ _ => simp [foldOf] at hf
+                  | nil =>
+                    cases a <;> simp [foldOf, BranchPrune.foldOfPure] at hf hfp
+            | none => exact h
+        · exact h
+      · exact h
+    · exact h
+  · exact h
+
+theorem entryOkAtSteppedPure_eq {T : Transfer} {f : HFunc} {D : Steps.NatMap Steps.Def} {dom : Steps.DomTree}
+    {R RW : Hint} {LM : Steps.NatMap Operand} {FM : RangeH.FactsM} {KM : KbBits.KMap} {b : HBlock} {k : Nat}
+    {s : HStmt} {v : Nat} {t : Operand}
+    (hF : FM.Equiv none (factsTakeT T R b k)) (hK : ∀ u, KbBits.kmapGet KM u = (kTake b k).lookup u) :
+    entryOkAtSteppedPure T f D dom R RW LM FM KM b k s v t = entryOkAtPure T f D dom R RW LM b k s v t := by
+  have hmr : ∀ xd m, (FM.getIv xd).any (·.hi ≤ m) = maskRedundant (factsTakeT T R b k) xd m := fun xd m => by
+    simp only [maskRedundant, Facts.opIv, hF.1 xd]
+  simp only [entryOkAtSteppedPure, entryOkAtPure, maskOk, hmr, decidedByM_eq hF, KbBits.sextOkM_eq hK, cmpConstM_eq hK]
+
+private theorem bodyWalkEntriesPure_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
+    (f : HFunc) (D : Steps.NatMap Steps.Def) (dom : Steps.DomTree)
+    (R RW : Hint) (LM : Steps.NatMap Operand) (b : HBlock) (kMap : Steps.NatMap (List (Nat × Operand))) :
+    ∀ (pre post : List HStmt) (FM : RangeH.FactsM) (KM : KbBits.KMap),
+      b.body = pre ++ post →
+      FM.Equiv none (factsTakeT T R b pre.length) →
+      (∀ u, KbBits.kmapGet KM u = (kTake b pre.length).lookup u) →
+      bodyWalkEntriesPure sm T f D dom R RW LM b kMap pre.length FM KM post = true →
+      ∀ (j : Nat) (s : HStmt), post[j]? = some s →
+        ∀ (v : Nat) (t : Operand), (v, t) ∈ (kMap.find? (pre.length + j)).getD [] →
+          entryOkAt T f D dom R RW LM b (pre.length + j) s v t = true
+  | _, [], _, _, _, _, _, _, j, _, hs, _, _, _ => by simp at hs
+  | pre, s :: rest, FM, KM, hbody, hF, hK, hwalk, j, s', hs', v, t, hmem => by
+    simp only [bodyWalkEntriesPure, Bool.and_eq_true] at hwalk
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, Nat.add_zero] at hs' hmem ⊢
+      subst hs'
+      cases hf : kMap.find? pre.length with
+      | none => rw [hf] at hmem; simp at hmem
+      | some es =>
+        rw [hf] at hmem hwalk
+        have he := List.all_eq_true.mp hwalk.1 (v, t) hmem
+        rw [entryOkAtSteppedPure_eq hF hK] at he
+        exact entryOkAtPure_imp_entryOkAt he
+    | succ j' =>
+      simp only [List.getElem?_cons_succ] at hs'
+      have hbody' : b.body = (pre ++ [s]) ++ rest := by simpa [List.append_assoc] using hbody
+      have hsAt : b.body[pre.length]? = some s := by rw [hbody, List.getElem?_append_right (Nat.le_refl _)]; simp
+      have hlen : (pre ++ [s]).length = pre.length + 1 := by simp
+      have hF' : (sm none FM s).Equiv none (factsTakeT T R b (pre ++ [s]).length) := by
+        rw [hlen, factsTakeT_succ hsAt]
+        exact hsm none FM _ s hF
+      have hK' : ∀ u, KbBits.kmapGet (KbBits.kstepM KM s) u = (kTake b (pre ++ [s]).length).lookup u := by
+        intro u
+        rw [hlen, KbBits.kTake_succ hsAt]
+        exact KbBits.kstepM_get hK s u
+      have hwalk' : bodyWalkEntriesPure sm T f D dom R RW LM b kMap (pre ++ [s]).length (sm none FM s) (KbBits.kstepM KM s) rest = true := by
+        simpa [hlen] using hwalk.2
+      have hrec := bodyWalkEntriesPure_sound hsm f D dom R RW LM b kMap (pre ++ [s]) rest (sm none FM s) (KbBits.kstepM KM s)
+        hbody' hF' hK' hwalk' j' s' hs' v t
+      have hidx : pre.length + (j' + 1) = (pre ++ [s]).length + j' := by omega
+      rw [hidx] at hmem ⊢
+      exact hrec hmem
+
+theorem aliasWfM_of_aliasWfFastPure {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
+    {f : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
+    (hP : hPre f = true) (h : aliasWfFastPure sm T f f.blockMap (Steps.defsOf f.skel) f.dom f.defMap R RW L = true) :
+    aliasWfM T f f.blockMap (Steps.defsOf f.skel) f.dom f.defMap R RW L = true := by
+  unfold aliasWfFastPure at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hwalk, hall⟩ := h
+  unfold aliasWfM
+  refine List.all_eq_true.mpr fun ⟨v, t⟩ hp => ?_
+  have he := List.all_eq_true.mp hall (v, t) hp
+  dsimp only at he ⊢
+  cases hdm : f.defMap.find? v with
+  | none => rw [hdm] at he; cases he
+  | some q =>
+    obtain ⟨bId, k, s⟩ := q
+    rw [hdm] at he; dsimp only at he ⊢
+    cases hbm : f.blockMap.find? bId with
+    | none => rw [hbm] at he; cases he
+    | some b =>
+      rw [hbm] at he; dsimp only at he ⊢
+      split at he
+      · exact entryOkAtPure_imp_entryOkAt he
+      · cases hby : (L.foldl _ Steps.NatMap.empty).find? bId with
+        | none => rw [hby] at he; cases he
+        | some kMap =>
+          rw [hby] at he
+          have hmem : (v, t) ∈ (kMap.find? k).getD [] := by simpa using he
+          obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+          have hfb' : f.block? bId = some blk' := hbId ▸ hblock?_of_mem hP hbm'
+          have hfb : f.block? bId = some b := HFunc.blockMap_find? f bId ▸ hbm
+          have hbk : blk' = b := Option.some.inj (hfb'.symm.trans hfb)
+          subst hbk
+          have hw := List.all_eq_true.mp hwalk blk' hbm'
+          rw [hbId, hby] at hw
+          dsimp only at hw
+          rw [← hbId] at hw
+          have hF0 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? blk'.id).getD [])).Equiv none
+              (factsTakeT T R blk' 0) := by
+            rw [Steps.NatMap.find?_ofList]
+            exact RangeH.FactsM.ofList_equiv none (R.get blk'.id)
+          have hres := bodyWalkEntriesPure_sound hsm f (Steps.defsOf f.skel) f.dom R RW (Steps.NatMap.ofList L) blk' kMap
+            [] blk'.body (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? blk'.id).getD [])) .empty
+            rfl hF0 (fun _ => rfl) hw k s hs' v t
+          simpa using hres (by simpa using hmem)
+
+/-- Witness-verified `KbAlias.checkWitness` is sound (`FuncSimV`). -/
+theorem checkWitness_sound {code : Bool} {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f₁ f₂ : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
+    (h : checkWitness code structs globals f₁ f₂ R RW L = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I)
+    (hcs : code = true → CodeFits I) : FuncSimV c I f₂ f₁ := by
+  unfold checkWitness at h
+  dsimp only [DomScope.of] at h
+  split at h; · cases h
+  rename_i hP
+  have hP' : hPre f₁ = true := by
+    have hp : hPreWith f₁.skel (Steps.domTree f₁.skel) = true := by simpa using hP
+    exact hp
+  split at h; · cases h
+  rename_i hnil
+  have hokNil : (f₁.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true := by simpa using hnil
+  simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hokR, hokRW⟩, hW⟩, hAdce⟩ := h
+  rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at hAdce
+  have hRW' : hintOkW f₁ RW = true := by
+    cases RW with
+    | nil => exact hintOkT_of_phis_nodup hokNil
+    | cons hd tl =>
+      simp only [List.isEmpty_cons, Bool.false_or, Bool.false_eq_true, and_false, ↓reduceIte] at hokRW
+      exact hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokRW
+  cases code with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hokR hW
+    have hR' : hintOkT .int f₁ R = true := by
+      cases R with
+      | nil => exact hintOkT_of_phis_nodup hokNil
+      | cons hd tl =>
+        simp only [List.isEmpty_cons, Bool.false_or, Bool.false_eq_true, false_and, ↓reduceIte] at hokR
+        exact hintOkT_of_hintOkWithM_hPre stepFactsM_sound hP' hokR
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hAdce c I hc hg))
+      (aliasSim hP' ⟨RW, hRW', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFastPure stepFactsM_sound hP' hW))⟩
+        hR' c I hcf (Transfer.int_sound hcf))
+  | true =>
+    simp only [↓reduceIte] at hokR hW
+    have hR' : hintOkT .code f₁ R = true := by
+      cases R with
+      | nil => exact hintOkT_of_phis_nodup hokNil
+      | cons hd tl =>
+        simp only [List.isEmpty_cons, Bool.false_or, Bool.false_eq_true, false_and, ↓reduceIte] at hokR
+        exact hintOkT_of_hintOkWithM_hPre codeStepM_sound hP' hokR
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hAdce c I hc hg))
+      (aliasSim hP' ⟨RW, hRW', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFastPure codeStepM_sound hP' hW))⟩
+        hR' c I hcf (Transfer.code_sound hcf (hcs rfl)))
 
 /-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, and for an alias `x` that is a value,
     what the claims say of `x` there and how `x` is defined; for an immediate, the constant. -/

@@ -37,6 +37,12 @@ def freshStmtB (ids : Steps.NatMap Unit) (s : HStmt) : Bool := freshStmtWithB fr
 
 def blockAddB (ids : Steps.NatMap Unit) (bf bg : HBlock) : Bool := blockAddWithB freshInst ids bf bg
 
+/-- The instructions `loop_strength_reduce` adds: a binary operation or a cast. -/
+def arithInst : HInst → Bool
+  | .base (.bin ..) => true
+  | .base (.cast ..) => true
+  | _ => false
+
 /-- `g` is `f` with fresh phis and statements added, decided. -/
 def addOkB (f g : HFunc) : Bool := addOkWithB freshInst f g
 

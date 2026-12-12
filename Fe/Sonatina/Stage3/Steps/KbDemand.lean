@@ -3,6 +3,7 @@ import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.ScalarCanon
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Cfg.RelValid
+import Fe.Sonatina.Stage3.Steps.KbAliasCheck
 
 /-!
 # The demand rounds of `known_bits_simplify` (`s3/demand`)
@@ -52,14 +53,6 @@ def op256 (f : HFunc) : Operand → Bool
 def immOf : Operand → Option Nat
   | .imm _ n => some n
   | .var _ => none
-
-/-- The machine operation of a binary operation of `i256` words (the inverse of `Op2.binOp?`). -/
-def binOp2? : BinOp → Option Op2
-  | .add => some .add | .sub => some .sub | .mul => some .mul | .evmUdiv => some .udiv | .evmSdiv => some .sdiv
-  | .evmUmod => some .umod | .evmSmod => some .smod | .evmExp => some .exp | .shl => some .shl | .shr => some .shr
-  | .sar => some .sar | .and => some .and | .or => some .or | .xor => some .xor | .evmByte => some .byte
-  | .evmSignExtend => some .signextend
-  | _ => none
 
 theorem binOp2?_spec {op : BinOp} {o : Op2} (h : binOp2? op = some o) : o.binOp? = some op := by
   cases op <;> simp only [binOp2?, Option.some.injEq, reduceCtorEq] at h <;> subst h <;> rfl

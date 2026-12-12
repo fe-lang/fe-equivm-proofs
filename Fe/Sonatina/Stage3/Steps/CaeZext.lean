@@ -47,19 +47,7 @@ theorem TySound.ofInt {T : Transfer} {f : HFunc} {I : ExecutionEnv} (h : T.IntSo
 
 /-! ## The rule -/
 
-/-- The declared types of `f` by id, in a map built once (`tysOf` by lookup, `tyMap_find`). -/
-def tyMap (f : HFunc) : Steps.NatMap Ty := .ofList (Cfg.declsOf f)
-
 theorem tyMap_find (f : HFunc) (x : Nat) : (tyMap f).find? x = tysOf f x := Steps.NatMap.find?_ofList _ _
-
-/-- `v = zext x i256`, one result declared `i256`, of a variable `x` declared `iM` with `M < 256` (by the types `tys`): `(v, M)`. -/
-def zextOfTy (tys : Steps.NatMap Ty) (s : HStmt) : Option (Nat × Nat) :=
-  match s.dsts, s.inst with
-  | [(v, ty)], .base (.cast .zext (.var x) tgt) =>
-    match tys.find? x with
-    | some (.int m) => if ty = .int 256 ∧ tgt = .int 256 ∧ m < 256 then some (v, m) else none
-    | _ => none
-  | _, _ => none
 
 theorem zextOfTy_spec {tys : Steps.NatMap Ty} {s : HStmt} {v m : Nat} (h : zextOfTy tys s = some (v, m)) :
     ∃ x, s.dsts = [(v, .int 256)] ∧ s.inst = .base (.cast .zext (.var x) (.int 256)) ∧ tys.find? x = some (.int m) ∧
@@ -117,13 +105,6 @@ theorem zext_val {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {e : HEnv} {st st' :
   rw [wrap_nat hn256]
 
 /-! ## `clz` and `ctz` (T-CAE-3, class 5) -/
-
-/-- `v = clz a` or `v = ctz a`, one result declared `i256`: `v`.  Its value is at most the width of `a`, 256 at that type (H exits
-    before Osaka, so a run that goes on has the value). -/
-def clzOf (s : HStmt) : Option Nat :=
-  match s.dsts, s.inst with
-  | [(v, ty)], .base (.clz _) | [(v, ty)], .base (.ctz _) => if ty = .int 256 then some v else none
-  | _, _ => none
 
 theorem clzOf_spec {s : HStmt} {v : Nat} (h : clzOf s = some v) :
     s.dsts = [(v, .int 256)] ∧ ∃ a, s.inst = .base (.clz a) ∨ s.inst = .base (.ctz a) := by
@@ -196,20 +177,6 @@ theorem clz_val {c : H.Ctx} {I : ExecutionEnv} {e e' : HEnv} {st st' : H.State} 
 
 /-! ## The integer claims with the rule -/
 
-/-- `stepFacts`, and the rule. -/
-def zextStep (tys : Steps.NatMap Ty) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
-  match zextOfTy tys s with
-  | some (v, m) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
-  | none =>
-    match clzOf s with
-    | some v => (F.erase [v]).setIv (.var v) ⟨0, 256⟩
-    | none => stepFacts F s
-
-/-- The integer claims of `f` with the rule; the entry block claims nothing. -/
-def zextT (f : HFunc) : Transfer :=
-  let tys := tyMap f
-  ⟨zextStep tys, fun _ => []⟩
-
 theorem zextT_sound {I : ExecutionEnv} (hcf : CalldataFits I) (f : HFunc) : TySound (zextT f) f I where
   step {c F e e' st st' s vals} hF hT hs hbv := by
     show (zextStep (tyMap f) F s).Holds e'
@@ -240,20 +207,6 @@ theorem zextT_sound {I : ExecutionEnv} (hcf : CalldataFits I) (f : HFunc) : TySo
   entry := rfl
 
 /-! ## The claims about the words with the rule -/
-
-/-- `wstep`, and the rule. -/
-def wzStep (tys : Steps.NatMap Ty) (F : RangeH.Facts) (s : HStmt) : RangeH.Facts :=
-  match zextOfTy tys s with
-  | some (v, m) => (F.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
-  | none =>
-    match clzOf s with
-    | some v => (F.erase [v]).setIv (.var v) ⟨0, 256⟩
-    | none => wstep F s
-
-/-- The claims about the words of `f` with the rule; the entry block claims the whole word of the 256-bit parameters (`wentry`). -/
-def wordZT (f : HFunc) : Transfer :=
-  let tys := tyMap f
-  ⟨wzStep tys, wentry⟩
 
 theorem wzStep_wholds {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {F : RangeH.Facts} {e e' : HEnv} {st st' : H.State}
     {s : HStmt} {vals : List H.Val} (hcf : CalldataFits I) (hV : EnvValid st.blocks.size e) (hF : F.WHolds st e)
@@ -326,15 +279,6 @@ theorem hintOkT_nil {T T' : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T' f R
   have := hintOkT_nodup h hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, this]
 
-/-- Map-backed `zextStep` (`zextStepM_sound`). -/
-def zextStepM (tys : Steps.NatMap Ty) (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
-  match zextOfTy tys s with
-  | some (v, m) => (M.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
-  | none =>
-    match clzOf s with
-    | some v => (M.erase [v]).setIv (.var v) ⟨0, 256⟩
-    | none => stepFactsM target M s
-
 theorem zextStepM_sound (tys : Steps.NatMap Ty) : StepM.Sound (zextStepM tys) ⟨zextStep tys, fun _ => []⟩ := by
   intro target M F s h
   change (zextStepM tys target M s).Equiv target (zextStep tys F s)
@@ -345,15 +289,6 @@ theorem zextStepM_sound (tys : Steps.NatMap Ty) : StepM.Sound (zextStepM tys) �
     cases clzOf s with
     | some v => exact (h.erase_equiv _).setIv_equiv _ _
     | none => exact stepFactsM_equiv h s
-
-/-- Map-backed `wzStep` (`wzStepM_sound`). -/
-def wzStepM (tys : Steps.NatMap Ty) (target : Option Nat) (M : FactsM) (s : HStmt) : FactsM :=
-  match zextOfTy tys s with
-  | some (v, m) => (M.erase [v]).setIv (.var v) ⟨0, 2 ^ m - 1⟩
-  | none =>
-    match clzOf s with
-    | some v => (M.erase [v]).setIv (.var v) ⟨0, 256⟩
-    | none => wstepM target M s
 
 theorem wzStepM_sound (tys : Steps.NatMap Ty) : StepM.Sound (wzStepM tys) ⟨wzStep tys, wentry⟩ := by
   intro target M F s h

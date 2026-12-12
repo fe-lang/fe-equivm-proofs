@@ -34,14 +34,6 @@ open Fe.Sonatina.Stage3.Place.Cae (ClaimsAt ClaimsHid FlagAt GuardPoint zextT wo
 
 /-! ## The entries -/
 
-/-- The value of the comparison or `is_zero` `v` that the one-result statement `s` makes, decided by the intervals `iv` of its operands'
-    words: an unsigned comparison, `eq` or `ne` (`Iv.decideU`; `is_zero a` is `eq a 0`). -/
-def ivDecided (iv : Operand → Option Iv) (s : HStmt) (v : Nat) : Option Bool :=
-  match s.dsts, s.inst with
-  | [(v', _)], .base (.cmp op a b) => if v' = v then (iv a).bind fun ia => (iv b).bind (Iv.decideU op ia) else none
-  | [(v', _)], .base (.isZero a) => if v' = v then (iv a).bind fun ia => Iv.decideU .eq ia (Iv.point 0) else none
-  | _, _ => none
-
 theorem ivDecided_spec {iv : Operand → Option Iv} {s : HStmt} {v : Nat} {bb : Bool} (h : ivDecided iv s v = some bb) :
     ∃ ty, s.dsts = [(v, ty)] ∧
       ((∃ op a b ia ib, s.inst = .base (.cmp op a b) ∧ iv a = some ia ∧ iv b = some ib ∧ Iv.decideU op ia ib = some bb) ∨
@@ -98,10 +90,6 @@ theorem ivDecided_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f 
     have hxs := hsat (by rw [hsi]; simp [H.HInst.args, H.HInst.skel, Inst.args]) hX hia
     have hz : (st.word X == 0) = bb := Iv.decideU_sound hxs Iv.sat_point hdu
     rw [hz]
-
-/-- `selfOf` as the value of the comparison `v`. -/
-def selfDecided (s : HStmt) (v : Nat) : Option Bool :=
-  (selfOf s).bind fun (v', _, n) => if v' = v then some (n == 1) else none
 
 theorem selfDecided_spec {s : HStmt} {v : Nat} {bb : Bool} (h : selfDecided s v = some bb) :
     ∃ ty op x, s.dsts = [(v, ty)] ∧ s.inst = .base (.cmp op (.var x) (.var x)) ∧ bb = selfCmp op := by
@@ -264,16 +252,6 @@ theorem wfZ_of_wfZB {f : HFunc} {R RW RZ : Hint} (hP : hPre f = true) {L : List 
     (h : wfZB f R RW RZ L = true) : WfZ f R RW RZ L :=
   wfZ_of_wfZBM hP h
 
-/-- `decidedZM` using already-stepped map-backed `FactsM` and lazy short-circuiting (`decidedZFM_eq`). -/
-def decidedZFM (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt))
-    (FM FWM FZM : RangeH.FactsM) (s : HStmt) (v : Nat) : Option Bool :=
-  match ivDecided (Cae.ivAtFM tys dm FM FWM FZM) s v with
-  | some b => some b
-  | none =>
-    match RangeRel.decidedRelFM dm FM FWM s v with
-    | some b => some b
-    | none => selfDecided s v
-
 theorem decidedZFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
     (f : HFunc) (R RW RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt) (v : Nat)
     (h1 : FM.Equiv t1 (factsTakeT (zextT f) R blk k))
@@ -288,30 +266,6 @@ theorem decidedZFM_eq {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM}
   | some b => rfl
   | none =>
     cases decidedRel f (factsTakeT (zextT f) R blk k) (factsTakeW RW blk k) s v <;> rfl
-
-/-- Single-pass per-block walker for `wfZFast`. -/
-private def wfZWalk (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
-    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (RW : Hint) (blk : HBlock)
-    (atK : Steps.NatMap (List (Nat × Operand))) (maxK : Nat) :
-    Nat → List HStmt → RangeH.FactsM → RangeH.FactsM → RangeH.FactsM → Bool
-  | _, [], _, _, _ => true
-  | k, s :: ss, FM, FWM, FZM =>
-    if maxK < k then true
-    else
-      let okHere := match atK.find? k with
-        | none => true
-        | some qs => qs.all fun p =>
-            (s.dsts.map (·.1) == [p.1] &&
-              match decidedZFM tys dm FM FWM FZM s p.1 with
-              | some bb => p.2 == .imm 1 (if bb then 1 else 0)
-              | none => false) ||
-            (p.2 == .imm 1 0 &&
-              (match s.dsts with
-                | [_, (o, .int 1)] => o == p.1
-                | _ => false) && (Cae.plainOf s.inst).isSome &&
-              Cae.flagFalseFM f bm D TD tys dm RW FM FWM FZM blk s)
-      okHere && wfZWalk f bm D TD tys dm RW blk atK maxK (k + 1) ss
-        (Cae.zextStepM tys none FM s) (wstepM none FWM s) (Cae.wzStepM tys none FZM s)
 
 private theorem wfZWalk_sound {f : HFunc} {R RW RZ : Hint} {blk : HBlock}
     {atK : Steps.NatMap (List (Nat × Operand))} {maxK : Nat} :
@@ -373,25 +327,6 @@ private theorem wfZWalk_sound {f : HFunc} {R RW RZ : Hint} {blk : HBlock}
         rw [factsTakeT_succ hk0]
         exact Cae.wzStepM_sound f.tyMap none FZM _ s₀ h3
       exact wfZWalk_sound hdrop' h1' h2' h3' hrest (by omega) hmax hget hat hp
-
-/-- Single-pass per-block `wfZBM` using map-backed `FactsM` (`wfZ_of_wfZFast`). -/
-def wfZFast (f : HFunc) (bm : Steps.NatMap HBlock) (D : Steps.NatMap Steps.Def) (TD : Steps.DomTree)
-    (tys : Steps.NatMap Ty) (dm : Steps.NatMap (Nat × Nat × HStmt)) (R RW RZ : Hint)
-    (L : List (Nat × Operand)) : Bool :=
-  match Cae.groupFlags dm L with
-  | none => false
-  | some (bIds, byBlk) =>
-    let RM := Steps.NatMap.ofList R
-    let RWM := Steps.NatMap.ofList RW
-    let RZM := Steps.NatMap.ofList RZ
-    bIds.all fun bId =>
-      match byBlk.find? bId, bm.find? bId with
-      | some (maxK, atK), some blk =>
-        wfZWalk f bm D TD tys dm RW blk atK maxK 0 blk.body
-          (RangeH.FactsM.ofList ((RM.find? bId).getD []))
-          (RangeH.FactsM.ofList ((RWM.find? bId).getD []))
-          (RangeH.FactsM.ofList ((RZM.find? bId).getD []))
-      | _, _ => false
 
 theorem wfZBM_of_wfZFast {f : HFunc} (hP : hPre f = true) {R RW RZ : Hint} {L : List (Nat × Operand)}
     (h : wfZFast f f.blockMap (Steps.defsOf f.skel) f.dom f.tyMap f.defMap R RW RZ L = true) :

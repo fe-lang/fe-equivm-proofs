@@ -49,13 +49,51 @@ def loadRw (structs : List (String × List Ty)) (globals : List HGlobal) (S : Li
 def rwBlock (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (f₂ : HFunc) (b : HBlock) : HBlock :=
   { b with body := b.body.map fun s => (loadRw structs globals S f₂ s).getD s }
 
-/-- Whether `f` contains any `const.load` statement. -/
-def hasConstLoad (f : HFunc) : Bool :=
-  f.blocks.any fun b => b.body.any fun s => match s.inst with | .constLoad .. => true | _ => false
-
 /-- `f` with each static load whose value `f₂` lacks rewritten to the `bitcast` of its immediate. -/
 def rewriteLoads (structs : List (String × List Ty)) (globals : List HGlobal) (f f₂ : HFunc) : HFunc :=
   { f with blocks := f.blocks.map (rwBlock structs globals (refsOf structs f) f₂) }
+
+theorem loadRwPure_eq (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (f₂ : HFunc) (s : HStmt) :
+    loadRwPure structs globals S f₂ s = loadRw structs globals S f₂ s := by
+  rcases s with ⟨ds, i⟩
+  unfold loadRwPure loadRw
+  cases ds with
+  | nil => rfl
+  | cons d ds' =>
+    cases ds' with
+    | cons _ _ => rfl
+    | nil =>
+      rcases d with ⟨v, t⟩
+      cases i with
+      | constLoad ty a =>
+        cases a with
+        | imm _ _ => rfl
+        | var x =>
+          dsimp only
+          cases foldLoad structs globals S x ty with
+          | none => rfl
+          | some o =>
+            cases o with
+            | var _ => rfl
+            | imm w n =>
+              have hf : BranchPrune.foldOfPure ⟨[(v, t)], .base (.cast .bitcast (.imm w n) ty)⟩ =
+                  ImmFold.foldOf ⟨[(v, t)], .base (.cast .bitcast (.imm w n) ty)⟩ := by
+                cases ty <;> rfl
+              dsimp only
+              rw [hf]
+      | _ => rfl
+
+theorem rewriteLoadsPure_eq (structs : List (String × List Ty)) (globals : List HGlobal) (f f₂ : HFunc) :
+    rewriteLoadsPure structs globals f f₂ = rewriteLoads structs globals f f₂ := by
+  unfold rewriteLoadsPure rewriteLoads
+  congr 1
+  apply List.map_congr_left
+  intro b _
+  unfold rwBlockPure rwBlock
+  congr 1
+  apply List.map_congr_left
+  intro s _
+  rw [loadRwPure_eq]
 
 /-- When `f` has no `const.load` statement, `rewriteLoads` leaves `f` unchanged. -/
 theorem rewriteLoads_of_noConstLoad {structs : List (String × List Ty)} {globals : List HGlobal} {f f₂ : HFunc}

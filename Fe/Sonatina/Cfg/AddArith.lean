@@ -14,12 +14,6 @@ namespace Fe.Sonatina.Cfg.AddFresh
 open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg
 open Fe.Sonatina.Stage3.Place
 
-/-- The instructions `loop_strength_reduce` adds: a binary operation or a cast. -/
-def arithInst : HInst → Bool
-  | .base (.bin ..) => true
-  | .base (.cast ..) => true
-  | _ => false
-
 theorem stepInst_arith_cases {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {i : HInst} (h : arithInst i = true)
     {r : H.IRes} (hr : H.stepInst c I e st i = r) : (∃ vs, r = .ok vs st) ∨ ∃ w, r = .stuck w := by
   cases i <;> simp only [arithInst] at h <;> try (exact absurd h (by decide))
