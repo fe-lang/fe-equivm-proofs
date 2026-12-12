@@ -116,8 +116,11 @@ def viewLoad0Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (pl
     | _, _ => none
   | _ => none
 
-/-- C9 `define v = makeView (capabilityTarget c) []`, no U instruction (see the header). -/
-def capView0Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) : Option Abs :=
+/-- Shared C9 / zero-instruction capability borrow check on `(capabilityTarget c) []`.
+    `isMut` is false for `makeView` and non-`mut` borrows (a `mut` borrow on `zeroRef` might copy a partial lane).
+    When U holds `v` nowhere (`r.val v = none`), `v` is related as `.erased`. -/
+def capRef0Ok (isMut : Bool) (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) :
+    Option Abs :=
   match place.base with
   | .capabilityTarget c =>
     match viewTarget? P b c with
@@ -125,27 +128,38 @@ def capView0Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (pla
       if place.path.isEmpty ∧ v < b.values.size then
         match a.cls c with
         | some .zeroRef =>
-          if valIs r v none = true then
+          if isMut then none
+          else if valIs r v none = true then
             some ⟨(v, .erased) :: a.dN, a.dU, a.slots⟩
           else
             match r.val c with
             | some o => if valIs r v (some o) = true then some ⟨(v, .zeroRef) :: a.dN, a.dU, a.slots⟩ else none
             | none => none
         | some (.snap C) =>
-          match r.val c with
-          | some o => if valIs r v (some o) = true then some ⟨(v, .snap C) :: a.dN, a.dU, a.slots⟩ else none
-          | none => none
+          if valIs r v none = true then
+            some ⟨(v, .erased) :: a.dN, a.dU, a.slots⟩
+          else
+            match r.val c with
+            | some o => if valIs r v (some o) = true then some ⟨(v, .snap C) :: a.dN, a.dU, a.slots⟩ else none
+            | none => none
         | some (.stateRef sp) =>
-          match r.val c with
-          | some o =>
-            if pinnedSpace P T sp == sp ∧ valIs r v (some o) = true then
-              some ⟨(v, .stateRef sp) :: a.dN, a.dU, a.slots⟩
-            else none
-          | none => none
+          if valIs r v none = true then
+            some ⟨(v, .erased) :: a.dN, a.dU, a.slots⟩
+          else
+            match r.val c with
+            | some o =>
+              if pinnedSpace P T sp == sp ∧ valIs r v (some o) = true then
+                some ⟨(v, .stateRef sp) :: a.dN, a.dU, a.slots⟩
+              else none
+            | none => none
         | _ => none
       else none
     | none => none
   | _ => none
+
+/-- C9 `define v = makeView (capabilityTarget c) []`, no U instruction (see the header). -/
+def capView0Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) : Option Abs :=
+  capRef0Ok false P b r a v place
 
 /-- C6 `define v = load (capabilityTarget c) [.field k]` against U `u = extract_value o k`: `c` a view of class
     `snap (agg Cs)`, U holding the aggregate it reaches as `o`, its target type a product with a field `k`: `v` of
@@ -167,48 +181,143 @@ def viewLoad1Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (pl
     | _, _ => none
   | _, _, _, _ => none
 
-/-- The slot offset of field `i` of the storage type `ty` that a borrow reaches as a whole-slot place: a type with no
-    newtype lane, the field placed in no partial lane (`wholeRef` drops a full one), its type pinned in no other
-    space. -/
-def storageField? (P : Program) (ty : TypeId) (i : Nat) : Option Nat := do
-  let info ← P.types[ty]?
-  let part ← (fieldTys info).bind (·[i]?)
-  let p ← (info.storage.bind (·.fields)).bind (·[i]?)
-  if (newtype? info).isNone ∧ (placementLane p).all (!·.partial) = true ∧ pinnedSpace P part .storage = .storage then
-    some p.slot
-  else none
-
-/-- S4a: `define v = borrow (root k) path` of a storage place U holds in the parameter value `vp` (`storageRoot`), a
-    whole-slot place `v` is held as: the root itself, or its field `i` at slot offset 0, held in `vp` with no U
-    instruction; or its field `i` at slot offset `n`, carried by `u = add vp (imm 256 n)` (either operand order). -/
-def provBorrowOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) :
-    List HStmt → Option Abs
-  | [] =>
-    match place.base with
-    | .root k =>
-      match storageRoot P b r k with
-      | some vp =>
-        let pathOk := match place.path.toList with
-          | [] => true
-          | [.field i] => (b.roots[k]?.bind fun info => storageField? P info.ty i) == some 0
-          | _ => false
-        if pathOk && v < b.values.size && valIs r v (some (.var vp)) = true then
-          some ⟨(v, .stateRef .storage) :: a.dN, a.dU, a.slots⟩
+/-- C8 field load: `define v = load (root k) [.field idx]` of a promoted slot holding an aggregate `o` of class
+    `agg Cs`, against `u = extract_value o idx`. -/
+def slotLoad1Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) (i : HStmt) :
+    Option Abs :=
+  match place.base, place.path.toList, i.dsts, i.inst with
+  | .root k, [.field idx], [(u, _)], .extractConst o' k' =>
+    match a.slots.slots.lookup k with
+    | some (o, .agg Cs) =>
+      match Cs.get? idx with
+      | some Ci =>
+        if ssaSlot b r k = true ∧ opEq o' o = true ∧ k' = idx ∧
+            ((b.roots[k]?.bind fun info => (P.types[info.ty]?).bind fieldTys).bind (·[idx]?)).isSome ∧
+            v < b.values.size ∧ u ∉ a.dU ∧ valIs r v (some (.var u)) = true then
+          some ⟨(v, Ci) :: a.dN, u :: a.dU, a.slots⟩
         else none
       | none => none
     | _ => none
+  | _, _, _, _ => none
+
+/-- A whole-slot contract state place (`.root k` or `.capabilityTarget c` in `.storage` or `.transient`) along a
+    zero-offset non-newtype field path: the leaf space and the U operand holding the base slot. -/
+def statePlace0? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) :
+    Option (AddressSpace × Fe.Sonatina.Operand) :=
+  match place.base with
+  | .root k =>
+    match r.root k, b.roots[k]? with
+    | some (.param p), some info =>
+      match walkState0? P (pinnedSpace P info.ty info.space) info.ty place.path.toList with
+      | some (sp', _) => some (sp', .var p)
+      | none => none
+    | _, _ => none
+  | .capabilityTarget c =>
+    match a.cls c, r.val c, viewTarget? P b c with
+    | some (.stateRef sp), some o, some T =>
+      match walkState0? P (pinnedSpace P T sp) T place.path.toList with
+      | some (sp', _) => some (sp', o)
+      | none => none
+    | _, _, _ => none
+  | _ => none
+
+/-- `define v = load place` of a 256-bit integer at a whole-slot `.storage` or `.transient` place along a
+    zero-offset field path, carried by `evm_sload` / `evm_tload`. -/
+def stateLoadOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) (i : HStmt) :
+    Option Abs :=
+  match statePlace0? P b r a place, int256? P place.ty, valClass P b v, i.dsts, i.inst with
+  | some (sp, addrOp), some sg, some (.word 256 sg'), [(x, .int 256)], .base (.evm eop [aop]) =>
+    let opOk := match sp, eop with
+      | .storage, .sload => true
+      | .transient, .tload => true
+      | _, _ => false
+    if opOk = true ∧ sg' = sg ∧ opEq aop addrOp = true ∧ v < b.values.size ∧ x ∉ a.dU ∧
+        valIs r v (some (.var x)) = true then
+      some ⟨(v, .word 256 sg') :: a.dN, x :: a.dU, a.slots⟩
+    else none
+  | _, _, _, _, _ => none
+
+/-- `store place ← op` of a 256-bit integer at a whole-slot `.storage` or `.transient` place along a zero-offset
+    field path, carried by `evm_sstore` / `evm_tstore`. -/
+def stateStoreOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) (op : Operand) (i : HStmt) :
+    Option Abs :=
+  match statePlace0? P b r a place, int256? P place.ty, a.cls op.value, i.dsts, i.inst with
+  | some (sp, addrOp), some _, some (.word 256 _), [], .base (.evm eop [aop, vop]) =>
+    let opOk := match sp, eop with
+      | .storage, .sstore => true
+      | .transient, .tstore => true
+      | _, _ => false
+    if opOk = true ∧ opEq aop addrOp = true ∧ valIs r op.value (some vop) = true then some a else none
+  | _, _, _, _, _ => none
+
+/-- The slot offset and leaf state space of field `i` of type `ty` in state space `sp` (`.storage` or `.transient`)
+    that a borrow reaches as a whole-slot place: no newtype lane, no partial lane. -/
+def stateField? (P : Program) (sp : AddressSpace) (ty : TypeId) (i : Nat) : Option (Nat × AddressSpace) := do
+  if !stateSpace sp then none
+  let info ← P.types[ty]?
+  let part ← (fieldTys info).bind (·[i]?)
+  let p ← (info.storage.bind (·.fields)).bind (·[i]?)
+  if (newtype? info).isNone ∧ (placementLane p).all (!·.partial) = true then
+    some (p.slot, pinnedSpace P part sp)
+  else none
+
+/-- The base state space, target type, and U operand of a place `.root k` or `.capabilityTarget c` in `.storage` or
+    `.transient` for a 1-instruction field-offset borrow. -/
+def stateBorrowBase? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) :
+    Option (AddressSpace × TypeId × Fe.Sonatina.Operand) :=
+  match place.base with
+  | .root k =>
+    match r.root k, b.roots[k]? with
+    | some (.param vp), some info =>
+      if stateSpace info.space then some (pinnedSpace P info.ty info.space, info.ty, .var vp) else none
+    | _, _ => none
+  | .capabilityTarget c =>
+    match a.cls c, r.val c, viewTarget? P b c with
+    | some (.stateRef sp), some o, some T =>
+      if stateSpace sp then some (pinnedSpace P T sp, T, o) else none
+    | _, _, _ => none
+  | _ => none
+
+/-- S4a and capability borrows:
+    - no U instruction: a `.storage`/`.transient` root (or its field at slot offset `0`), or a `capabilityTarget` on
+      `[]` (`snap`, non-`mut` `zeroRef`, or `stateRef` pinned to no other space);
+    - one U instruction (`u = add baseOp (imm 256 n)`): field `i` at slot offset `n` of a `.storage`/`.transient` root
+      or `capabilityTarget`. -/
+def provBorrowOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place)
+    (kind : BorrowKind := .mut) : List HStmt → Option Abs
+  | [] =>
+    match place.base with
+    | .root k =>
+      match r.root k, b.roots[k]? with
+      | some (.param vp), some info =>
+        if stateSpace info.space then
+          let rootSp := pinnedSpace P info.ty info.space
+          let outSp? := match place.path.toList with
+            | [] => some rootSp
+            | [.field i] =>
+              match stateField? P rootSp info.ty i with
+              | some (0, sp') => some sp'
+              | _ => none
+            | _ => none
+          match outSp? with
+          | some sp' =>
+            if v < b.values.size && valIs r v (some (.var vp)) = true then
+              some ⟨(v, .stateRef sp') :: a.dN, a.dU, a.slots⟩
+            else none
+          | none => none
+        else none
+      | _, _ => none
+    | .capabilityTarget _ => capRef0Ok (kind == .mut) P b r a v place
+    | _ => none
   | [⟨[(u, _)], .base (.bin .add a1 a2)⟩] =>
-    match place.base, place.path.toList with
-    | .root k, [.field i] =>
-      match storageRoot P b r k with
-      | some vp =>
-        match b.roots[k]?.bind fun info => storageField? P info.ty i with
-        | some n =>
-          if (opEq a1 (.var vp) && opEq a2 (.imm 256 n) || opEq a1 (.imm 256 n) && opEq a2 (.var vp)) &&
-              v < b.values.size && u ∉ a.dU && valIs r v (some (.var u)) = true then
-            some ⟨(v, .stateRef .storage) :: a.dN, u :: a.dU, a.slots⟩
-          else none
-        | none => none
+    match place.path.toList, stateBorrowBase? P b r a place with
+    | [.field i], some (sp, baseTy, baseOp) =>
+      match stateField? P sp baseTy i with
+      | some (n, sp') =>
+        if (opEq a1 baseOp && opEq a2 (.imm 256 n) || opEq a1 (.imm 256 n) && opEq a2 baseOp) &&
+            v < b.values.size && u ∉ a.dU && valIs r v (some (.var u)) = true then
+          some ⟨(v, .stateRef sp') :: a.dN, u :: a.dU, a.slots⟩
+        else none
       | none => none
     | _, _ => none
   | _ => none
@@ -227,13 +336,20 @@ def slotOk (_P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) : Li
       match place.base with
       | .capabilityTarget _ => capView0Ok _P b r a v place
       | _ => slotReadOk b r a v place true
-    | .define v (.borrow place _ _) => provBorrowOk _P b r a v place []
+    | .define v (.borrow place kind _) => provBorrowOk _P b r a v place kind []
     | .end _ => some a
     | _ => none
   | [i] =>
     match st.kind with
-    | .define v (.load place _) => viewLoad1Ok _P b r a v place i
-    | .define v (.borrow place _ _) => provBorrowOk _P b r a v place [i]
+    | .store place op => stateStoreOk _P b r a place op i
+    | .define v (.load place _) =>
+      match viewLoad1Ok _P b r a v place i with
+      | some a' => some a'
+      | none =>
+        match slotLoad1Ok _P b r a v place i with
+        | some a' => some a'
+        | none => stateLoadOk _P b r a v place i
+    | .define v (.borrow place kind _) => provBorrowOk _P b r a v place kind [i]
     | _ => none
   | _ => none
 
@@ -315,17 +431,19 @@ theorem viewLoad0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : 
     · cases h
   · cases h
 
-theorem capView0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
-    (h : capView0Ok P b r a v place = some a') :
+theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId}
+    {place : IR.Place} (h : capRef0Ok isMut P b r a v place = some a') :
     ∃ c pty T vc, place = ⟨.capabilityTarget c, #[], pty⟩ ∧ viewTarget? P b c = some T ∧
       v < b.values.size ∧ a' = ⟨(v, vc) :: a.dN, a.dU, a.slots⟩ ∧
-      ((a.cls c = some .zeroRef ∧ r.val v = none ∧ vc = .erased) ∨
-        (∃ o, a.cls c = some .zeroRef ∧ r.val c = some o ∧ r.val v = some o ∧ vc = .zeroRef) ∨
+      (((a.cls c = some .zeroRef ∧ isMut = false) ∨ (∃ C, a.cls c = some (.snap C)) ∨
+          (∃ sp, a.cls c = some (.stateRef sp))) ∧ r.val v = none ∧ vc = .erased ∨
+        (∃ o, a.cls c = some .zeroRef ∧ isMut = false ∧ r.val c = some o ∧ r.val v = some o ∧
+          vc = .zeroRef) ∨
         (∃ C o, a.cls c = some (.snap C) ∧ r.val c = some o ∧ r.val v = some o ∧ vc = .snap C) ∨
         (∃ sp o, a.cls c = some (.stateRef sp) ∧ r.val c = some o ∧ pinnedSpace P T sp = sp ∧
           r.val v = some o ∧ vc = .stateRef sp)) := by
   obtain ⟨base, path, pty⟩ := place
-  unfold capView0Ok at h
+  unfold capRef0Ok at h
   cases base with
   | capabilityTarget c =>
     simp only at h
@@ -345,9 +463,29 @@ theorem capView0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : V
           | zeroRef =>
             simp only [hcls] at h
             split at h
+            · simp at h
+            · next hm =>
+              have hmf : isMut = false := by simpa using hm
+              split at h
+              · next hvn =>
+                cases h
+                exact ⟨c, pty, T, .erased, rfl, hT, hv, rfl, .inl ⟨.inl ⟨hcls, hmf⟩, valIs_eq hvn, rfl⟩⟩
+              · cases hval : r.val c with
+                | none => simp [hval] at h
+                | some o =>
+                  simp only [hval] at h
+                  split at h
+                  · next hvv =>
+                    cases h
+                    exact ⟨c, pty, T, .zeroRef, rfl, hT, hv, rfl,
+                      .inr (.inl ⟨o, hcls, hmf, hval, valIs_eq hvv, rfl⟩)⟩
+                  · cases h
+          | snap C =>
+            simp only [hcls] at h
+            split at h
             · next hvn =>
               cases h
-              exact ⟨c, pty, T, .erased, rfl, hT, hv, rfl, .inl ⟨hcls, valIs_eq hvn, rfl⟩⟩
+              exact ⟨c, pty, T, .erased, rfl, hT, hv, rfl, .inl ⟨.inr (.inl ⟨C, hcls⟩), valIs_eq hvn, rfl⟩⟩
             · cases hval : r.val c with
               | none => simp [hval] at h
               | some o =>
@@ -355,32 +493,26 @@ theorem capView0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : V
                 split at h
                 · next hvv =>
                   cases h
-                  exact ⟨c, pty, T, .zeroRef, rfl, hT, hv, rfl, .inr (.inl ⟨o, hcls, hval, valIs_eq hvv, rfl⟩)⟩
+                  exact ⟨c, pty, T, .snap C, rfl, hT, hv, rfl,
+                    .inr (.inr (.inl ⟨C, o, hcls, hval, valIs_eq hvv, rfl⟩))⟩
                 · cases h
-          | snap C =>
-            simp only [hcls] at h
-            cases hval : r.val c with
-            | none => simp [hval] at h
-            | some o =>
-              simp only [hval] at h
-              split at h
-              · next hvv =>
-                cases h
-                exact ⟨c, pty, T, .snap C, rfl, hT, hv, rfl, .inr (.inr (.inl ⟨C, o, hcls, hval, valIs_eq hvv, rfl⟩))⟩
-              · cases h
           | stateRef sp =>
             simp only [hcls] at h
-            cases hval : r.val c with
-            | none => simp [hval] at h
-            | some o =>
-              simp only [hval] at h
-              split at h
-              · next hcond' =>
-                simp only [beq_iff_eq] at hcond'
-                cases h
-                exact ⟨c, pty, T, .stateRef sp, rfl, hT, hv, rfl,
-                  .inr (.inr (.inr ⟨sp, o, hcls, hval, hcond'.1, valIs_eq hcond'.2, rfl⟩))⟩
-              · cases h
+            split at h
+            · next hvn =>
+              cases h
+              exact ⟨c, pty, T, .erased, rfl, hT, hv, rfl, .inl ⟨.inr (.inr ⟨sp, hcls⟩), valIs_eq hvn, rfl⟩⟩
+            · cases hval : r.val c with
+              | none => simp [hval] at h
+              | some o =>
+                simp only [hval] at h
+                split at h
+                · next hcond' =>
+                  simp only [beq_iff_eq] at hcond'
+                  cases h
+                  exact ⟨c, pty, T, .stateRef sp, rfl, hT, hv, rfl,
+                    .inr (.inr (.inr ⟨sp, o, hcls, hval, hcond'.1, valIs_eq hcond'.2, rfl⟩))⟩
+                · cases h
           | _ => simp [hcls] at h
       · cases h
   | _ => simp at h
@@ -420,43 +552,257 @@ theorem viewLoad1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : 
     · cases h
   · cases h
 
-theorem storageField?_some {P : Program} {ty : TypeId} {i n : Nat} (h : storageField? P ty i = some n) :
-    ∃ info part p, P.types[ty]? = some info ∧ (fieldTys info).bind (·[i]?) = some part ∧
+theorem slotLoad1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
+    {i : HStmt} (h : slotLoad1Ok P b r a v place i = some a') :
+    ∃ k idx pty u uty o Cs Ci info Tinfo part, place = ⟨.root k, #[.field idx], pty⟩ ∧
+      i = ⟨[(u, uty)], .extractConst o idx⟩ ∧ ssaSlot b r k = true ∧
+      a.slots.slots.lookup k = some (o, .agg Cs) ∧ Cs.get? idx = some Ci ∧ b.roots[k]? = some info ∧
+      P.types[info.ty]? = some Tinfo ∧ (fieldTys Tinfo).bind (·[idx]?) = some part ∧ v < b.values.size ∧
+      u ∉ a.dU ∧ r.val v = some (.var u) ∧ a' = ⟨(v, Ci) :: a.dN, u :: a.dU, a.slots⟩ := by
+  obtain ⟨base, path, pty⟩ := place
+  obtain ⟨dsts, inst⟩ := i
+  unfold slotLoad1Ok at h
+  split at h
+  · next k idx u uty o' k' hb hp hd hi =>
+    split at h
+    · next o Cs hl =>
+      split at h
+      · next Ci hCi =>
+        split at h
+        · next hcond =>
+          obtain ⟨hsl, ho, hk, ht, hv, hu, hvi⟩ := hcond
+          cases h
+          subst hk
+          simp only at hb hd hi
+          subst hb hd hi
+          obtain ⟨l⟩ := path
+          simp only at hp
+          subst hp
+          simp only [Option.isSome_iff_exists, Option.bind_eq_some_iff] at ht
+          obtain ⟨part, fs, ⟨info, hbk, Tinfo, hTi, hfs⟩, hf⟩ := ht
+          exact ⟨k, k', pty, u, uty, o, Cs, Ci, info, Tinfo, part, rfl, by rw [opEq_eq ho], hsl, hl, hCi, hbk, hTi,
+            by rw [hfs]; exact hf, hv, hu, valIs_eq hvi, rfl⟩
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+theorem stateField?_some {P : Program} {sp sp' : AddressSpace} {ty : TypeId} {i n : Nat}
+    (h : stateField? P sp ty i = some (n, sp')) :
+    stateSpace sp = true ∧ ∃ info part p, P.types[ty]? = some info ∧ (fieldTys info).bind (·[i]?) = some part ∧
       (info.storage.bind (·.fields)).bind (·[i]?) = some p ∧ newtype? info = none ∧
-      (placementLane p).all (!·.partial) = true ∧ pinnedSpace P part .storage = .storage ∧ p.slot = n := by
-  unfold storageField? at h
-  cases hi : P.types[ty]? <;> simp [hi] at h
-  next info =>
-  cases hft : (fieldTys info).bind (·[i]?) <;> simp [hft] at h
-  next part =>
-  cases hpl : (info.storage.bind (·.fields)).bind (·[i]?) <;> simp [hpl] at h
+      (placementLane p).all (!·.partial) = true ∧ p.slot = n ∧ sp' = pinnedSpace P part sp := by
+  unfold stateField? at h
+  cases hsp : stateSpace sp
+  · simp [hsp] at h
+  · simp only [hsp, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind] at h
+    cases hi : P.types[ty]? <;> simp [hi] at h
+    next info =>
+    cases hft : (fieldTys info).bind (·[i]?) <;> simp [hft] at h
+    next part =>
+    cases hpl : (info.storage.bind (·.fields)).bind (·[i]?) <;> simp [hpl] at h
+    next p =>
+    obtain ⟨⟨hnt, hlane⟩, rfl, rfl⟩ := h
+    exact ⟨rfl, info, part, p, rfl, hft, hpl, hnt, hlane, rfl, rfl⟩
+
+theorem statePlace0?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {place : IR.Place}
+    {sp' : AddressSpace} {addrOp : Fe.Sonatina.Operand}
+    (h : statePlace0? P b r a place = some (sp', addrOp)) :
+    (∃ k p info, place.base = .root k ∧ r.root k = some (.param p) ∧ b.roots[k]? = some info ∧
+      (∃ leaf, walkState0? P (pinnedSpace P info.ty info.space) info.ty place.path.toList = some (sp', leaf)) ∧
+      addrOp = .var p) ∨
+    (∃ c sp T, place.base = .capabilityTarget c ∧ a.cls c = some (.stateRef sp) ∧ r.val c = some addrOp ∧
+      viewTarget? P b c = some T ∧
+      (∃ leaf, walkState0? P (pinnedSpace P T sp) T place.path.toList = some (sp', leaf))) := by
+  unfold statePlace0? at h
+  cases hbase : place.base with
+  | root k =>
+    simp only [hbase] at h
+    cases hr : r.root k <;> simp [hr] at h
+    next src =>
+    cases src <;> try simp at h
+    next p =>
+    cases hbk : b.roots[k]? <;> simp [hbk] at h
+    next info =>
+    cases hw : walkState0? P (pinnedSpace P info.ty info.space) info.ty place.path.toList <;> simp [hw] at h
+    next res =>
+    rcases res with ⟨sp'', leaf⟩
+    obtain ⟨h1, rfl⟩ := h
+    subst h1
+    exact .inl ⟨k, p, info, rfl, hr, hbk, ⟨leaf, hw⟩, rfl⟩
+  | capabilityTarget c =>
+    simp only [hbase] at h
+    cases hcls : a.cls c <;> simp [hcls] at h
+    next cls =>
+    cases cls <;> try simp at h
+    next sp =>
+    cases hval : r.val c <;> simp [hval] at h
+    next o =>
+    cases hT : viewTarget? P b c <;> simp [hT] at h
+    next T =>
+    cases hw : walkState0? P (pinnedSpace P T sp) T place.path.toList <;> simp [hw] at h
+    next res =>
+    rcases res with ⟨sp'', leaf⟩
+    obtain ⟨h1, rfl⟩ := h
+    subst h1
+    exact .inr ⟨c, sp, T, rfl, hcls, hval, hT, ⟨leaf, hw⟩⟩
+  | deref _ => simp [hbase] at h
+
+theorem stateLoadOk_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
+    {i : HStmt} (h : stateLoadOk P b r a v place i = some a') :
+    ∃ sp addrOp sg x eop aop, statePlace0? P b r a place = some (sp, addrOp) ∧ int256? P place.ty = some sg ∧
+      valClass P b v = some (.word 256 sg) ∧ i = ⟨[(x, .int 256)], .base (.evm eop [aop])⟩ ∧
+      ((sp = .storage ∧ eop = .sload) ∨ (sp = .transient ∧ eop = .tload)) ∧
+      aop = addrOp ∧ v < b.values.size ∧ x ∉ a.dU ∧ r.val v = some (.var x) ∧
+      a' = ⟨(v, .word 256 sg) :: a.dN, x :: a.dU, a.slots⟩ := by
+  unfold stateLoadOk at h
+  cases hsp : statePlace0? P b r a place
+  · simp [hsp] at h
   next p =>
-  exact ⟨info, part, p, rfl, hft, hpl, h.1.1, h.1.2.1, h.1.2.2, h.2⟩
+  simp only [hsp] at h
+  rcases p with ⟨sp, addrOp⟩
+  cases hsg : int256? P place.ty <;> simp [hsg] at h
+  next sg =>
+  cases hvc : valClass P b v <;> simp [hvc] at h
+  next vc =>
+  cases vc with
+  | word wbits sg' =>
+    by_cases hw256 : wbits = 256
+    · subst hw256
+      rcases i with ⟨dsts, inst⟩
+      rcases dsts with _ | ⟨⟨x, ty⟩, _ | _⟩
+      · simp at h
+      · cases ty with
+        | int bits =>
+          by_cases hb256 : bits = 256
+          · subst hb256
+            cases inst with
+            | base bi =>
+              cases bi with
+              | evm eop ops =>
+                rcases ops with _ | ⟨aop, _ | _⟩
+                · simp at h
+                · simp only at h
+                  split at h
+                  · simp only [true_and] at h
+                    split at h
+                    · next hcond =>
+                      obtain ⟨hsg', haop, hv, hu, hvi⟩ := hcond
+                      cases h
+                      subst hsg'
+                      exact ⟨.storage, addrOp, sg', x, .sload, aop, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩,
+                        opEq_eq haop, hv, hu, valIs_eq hvi, rfl⟩
+                    · cases h
+                  · simp only [true_and] at h
+                    split at h
+                    · next hcond =>
+                      obtain ⟨hsg', haop, hv, hu, hvi⟩ := hcond
+                      cases h
+                      subst hsg'
+                      exact ⟨.transient, addrOp, sg', x, .tload, aop, rfl, rfl, rfl, rfl, .inr ⟨rfl, rfl⟩,
+                        opEq_eq haop, hv, hu, valIs_eq hvi, rfl⟩
+                    · cases h
+                  · simp at h
+                · simp at h
+              | _ => simp at h
+            | _ => simp at h
+          · simp [hb256] at h
+        | _ => simp at h
+      · simp at h
+    · simp [hw256] at h
+  | _ => simp at h
+
+theorem stateStoreOk_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {place : IR.Place} {op : Operand}
+    {i : HStmt} (h : stateStoreOk P b r a place op i = some a') :
+    ∃ sp addrOp sg sg' eop aop vop, statePlace0? P b r a place = some (sp, addrOp) ∧ int256? P place.ty = some sg ∧
+      a.cls op.value = some (.word 256 sg') ∧ i = ⟨[], .base (.evm eop [aop, vop])⟩ ∧
+      ((sp = .storage ∧ eop = .sstore) ∨ (sp = .transient ∧ eop = .tstore)) ∧
+      aop = addrOp ∧ r.val op.value = some vop ∧ a' = a := by
+  unfold stateStoreOk at h
+  cases hsp : statePlace0? P b r a place
+  · simp [hsp] at h
+  next p =>
+  simp only [hsp] at h
+  rcases p with ⟨sp, addrOp⟩
+  cases hsg : int256? P place.ty <;> simp [hsg] at h
+  next sg =>
+  cases hcls : a.cls op.value <;> simp [hcls] at h
+  next vc =>
+  cases vc with
+  | word wbits sg' =>
+    by_cases hw256 : wbits = 256
+    · subst hw256
+      rcases i with ⟨dsts, inst⟩
+      cases dsts with
+      | nil =>
+        cases inst with
+        | base bi =>
+          cases bi with
+          | evm eop ops =>
+            rcases ops with _ | ⟨aop, _ | ⟨vop, _ | _⟩⟩
+            · simp at h
+            · simp at h
+            · simp only at h
+              split at h
+              · simp only [true_and] at h
+                split at h
+                · next hcond =>
+                  obtain ⟨haop, hvi⟩ := hcond
+                  cases h
+                  exact ⟨.storage, addrOp, sg, sg', .sstore, aop, vop, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩,
+                    opEq_eq haop, valIs_eq hvi, rfl⟩
+                · cases h
+              · simp only [true_and] at h
+                split at h
+                · next hcond =>
+                  obtain ⟨haop, hvi⟩ := hcond
+                  cases h
+                  exact ⟨.transient, addrOp, sg, sg', .tstore, aop, vop, rfl, rfl, rfl, rfl, .inr ⟨rfl, rfl⟩,
+                    opEq_eq haop, valIs_eq hvi, rfl⟩
+                · cases h
+              · simp at h
+            · simp at h
+          | _ => simp at h
+        | _ => simp at h
+      | cons _ _ => simp at h
+    · simp [hw256] at h
+  | _ => simp at h
 
 theorem provBorrow0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
-    (h : provBorrowOk P b r a v place [] = some a') :
-    ∃ k pty vp, place.base = .root k ∧ place.ty = pty ∧ storageRoot P b r k = some vp ∧
-      (place.path = #[] ∨ ∃ i, place.path = #[.field i] ∧
-        (b.roots[k]?.bind fun info => storageField? P info.ty i) = some 0) ∧
-      v < b.values.size ∧ r.val v = some (.var vp) ∧ a' = ⟨(v, .stateRef .storage) :: a.dN, a.dU, a.slots⟩ := by
-  rcases place with ⟨base, path, pty⟩
+    {kind : BorrowKind} (h : provBorrowOk P b r a v place kind [] = some a') :
+    (∃ k pty vp info sp', place.base = .root k ∧ place.ty = pty ∧ r.root k = some (.param vp) ∧
+      b.roots[k]? = some info ∧ stateSpace info.space = true ∧
+      ((place.path = #[] ∧ sp' = pinnedSpace P info.ty info.space) ∨
+        ∃ i, place.path = #[.field i] ∧ stateField? P (pinnedSpace P info.ty info.space) info.ty i = some (0, sp')) ∧
+      v < b.values.size ∧ r.val v = some (.var vp) ∧ a' = ⟨(v, .stateRef sp') :: a.dN, a.dU, a.slots⟩) ∨
+    capRef0Ok (kind == .mut) P b r a v place = some a' := by
   unfold provBorrowOk at h
-  cases base with
+  cases hbase : place.base with
   | root k =>
-    simp only at h
-    cases hs : storageRoot P b r k with
-    | none => simp [hs] at h
-    | some vp =>
-      simp only [hs] at h
+    simp only [hbase] at h
+    cases hr : r.root k <;> simp [hr] at h
+    next src =>
+    cases src <;> try simp at h
+    next vp =>
+    cases hbk : b.roots[k]?
+    · simp [hbk] at h
+    next info =>
+    simp only [hbk] at h
+    split at h
+    · next hsp =>
+      rcases place with ⟨base, path, pty⟩
+      simp only at hbase
+      subst hbase
       rcases path with ⟨l⟩
       cases l with
       | nil =>
-        simp only [Bool.true_and] at h
+        simp only at h
         split at h
         · next hcond =>
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+          have ⟨hvs, hvi⟩ : v < b.values.size ∧ valIs r v (some (.var vp)) = true := by simpa using hcond
           cases h
-          exact ⟨k, pty, vp, rfl, rfl, hs, .inl rfl, hcond.1, valIs_eq hcond.2, rfl⟩
+          exact .inl ⟨k, pty, vp, info, pinnedSpace P info.ty info.space, rfl, rfl, hr, hbk, hsp,
+            .inl ⟨rfl, rfl⟩, hvs, valIs_eq hvi, rfl⟩
         · cases h
       | cons step more =>
         cases step with
@@ -464,25 +810,75 @@ theorem provBorrow0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v 
           cases more with
           | nil =>
             simp only at h
-            split at h
-            · next hcond =>
-              simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcond
-              cases h
-              exact ⟨k, pty, vp, rfl, rfl, hs, .inr ⟨i, rfl, hcond.1.1⟩, hcond.1.2, valIs_eq hcond.2, rfl⟩
-            · cases h
+            cases hsf : stateField? P (pinnedSpace P info.ty info.space) info.ty i with
+            | none => simp [hsf] at h
+            | some res =>
+              rcases res with ⟨n, sp'⟩
+              cases n with
+              | zero =>
+                simp only [hsf] at h
+                split at h
+                · next hcond =>
+                  have ⟨hvs, hvi⟩ : v < b.values.size ∧ valIs r v (some (.var vp)) = true := by simpa using hcond
+                  cases h
+                  exact .inl ⟨k, pty, vp, info, sp', rfl, rfl, hr, hbk, hsp,
+                    .inr ⟨i, rfl, hsf⟩, hvs, valIs_eq hvi, rfl⟩
+                · cases h
+              | succ _ => simp [hsf] at h
           | cons _ _ => simp at h
         | _ => simp at h
-  | _ => simp at h
+    · cases h
+  | capabilityTarget c => simp only [hbase] at h; exact .inr h
+  | deref _ => simp [hbase] at h
+
+theorem stateBorrowBase?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {place : IR.Place}
+    {sp : AddressSpace} {baseTy : TypeId} {baseOp : Fe.Sonatina.Operand}
+    (h : stateBorrowBase? P b r a place = some (sp, baseTy, baseOp)) :
+    (∃ k vp info, place.base = .root k ∧ r.root k = some (.param vp) ∧ b.roots[k]? = some info ∧
+      stateSpace info.space = true ∧ sp = pinnedSpace P info.ty info.space ∧ baseTy = info.ty ∧
+      baseOp = .var vp) ∨
+    (∃ c sp₀ T, place.base = .capabilityTarget c ∧ a.cls c = some (.stateRef sp₀) ∧ stateSpace sp₀ = true ∧
+      r.val c = some baseOp ∧ viewTarget? P b c = some T ∧ sp = pinnedSpace P T sp₀ ∧ baseTy = T) := by
+  unfold stateBorrowBase? at h
+  cases hbase : place.base with
+  | root k =>
+    simp only [hbase] at h
+    cases hr : r.root k <;> simp [hr] at h
+    next src =>
+    cases src <;> try simp at h
+    next vp =>
+    cases hbk : b.roots[k]?
+    · simp [hbk] at h
+    next info =>
+    simp only [hbk] at h
+    split at h
+    · next hsp => cases h; exact .inl ⟨k, vp, info, rfl, hr, hbk, hsp, rfl, rfl, rfl⟩
+    · cases h
+  | capabilityTarget c =>
+    simp only [hbase] at h
+    cases hcls : a.cls c <;> simp [hcls] at h
+    next cls =>
+    cases cls <;> try simp at h
+    next sp₀ =>
+    cases hval : r.val c <;> simp [hval] at h
+    next o =>
+    cases hT : viewTarget? P b c
+    · simp [hT] at h
+    next T =>
+    simp only [hT] at h
+    split at h
+    · next hsp => cases h; exact .inr ⟨c, sp₀, baseTy, rfl, hcls, hsp, hval, hT, rfl, rfl⟩
+    · cases h
+  | deref _ => simp [hbase] at h
 
 theorem provBorrow1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
-    {stU : HStmt} (h : provBorrowOk P b r a v place [stU] = some a') :
-    ∃ k i pty vp info n u uty a1 a2, place = ⟨.root k, #[.field i], pty⟩ ∧
-      storageRoot P b r k = some vp ∧ b.roots[k]? = some info ∧ storageField? P info.ty i = some n ∧
+    {kind : BorrowKind} {stU : HStmt} (h : provBorrowOk P b r a v place kind [stU] = some a') :
+    ∃ i sp sp' baseTy baseOp n u uty a1 a2, place.path = #[.field i] ∧
+      stateBorrowBase? P b r a place = some (sp, baseTy, baseOp) ∧ stateField? P sp baseTy i = some (n, sp') ∧
       stU = ⟨[(u, uty)], .base (.bin .add a1 a2)⟩ ∧
-      ((a1 = .var vp ∧ a2 = .imm 256 n) ∨ (a1 = .imm 256 n ∧ a2 = .var vp)) ∧
+      ((a1 = baseOp ∧ a2 = .imm 256 n) ∨ (a1 = .imm 256 n ∧ a2 = baseOp)) ∧
       v < b.values.size ∧ u ∉ a.dU ∧ r.val v = some (.var u) ∧
-      a' = ⟨(v, .stateRef .storage) :: a.dN, u :: a.dU, a.slots⟩ := by
-  rcases place with ⟨base, path, pty⟩
+      a' = ⟨(v, .stateRef sp') :: a.dN, u :: a.dU, a.slots⟩ := by
   rcases stU with ⟨dsts, inst⟩
   unfold provBorrowOk at h
   rcases dsts with _ | ⟨⟨u, uty⟩, _ | _⟩
@@ -494,40 +890,39 @@ theorem provBorrow1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v 
         cases bop with
         | add =>
           simp only at h
+          rcases place with ⟨base, path, pty⟩
           rcases path with ⟨l⟩
-          cases base with
-          | root k =>
-            cases l with
-            | nil => simp at h
-            | cons step more =>
-              cases step with
-              | field i =>
-                cases more with
-                | nil =>
-                  simp only at h
-                  cases hsr : storageRoot P b r k with
-                  | none => simp [hsr] at h
-                  | some vp =>
-                    simp only [hsr] at h
-                    cases hsf : (b.roots[k]?.bind fun info => storageField? P info.ty i) with
-                    | none => simp [hsf] at h
-                    | some n =>
-                      simp only [hsf] at h
-                      split at h
-                      · next hcond =>
-                        simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hcond
-                        obtain ⟨⟨⟨hadd, hv⟩, hu⟩, hvi⟩ := hcond
-                        cases h
-                        obtain ⟨info, hbk, hsf'⟩ := Option.bind_eq_some_iff.mp hsf
-                        refine ⟨k, i, pty, vp, info, n, u, uty, a1, a2, rfl, hsr, hbk, hsf', rfl, ?_, hv, hu,
-                          valIs_eq hvi, rfl⟩
-                        rcases hadd with ⟨ha1, ha2⟩ | ⟨ha1, ha2⟩
-                        · exact .inl ⟨opEq_eq ha1, opEq_eq ha2⟩
-                        · exact .inr ⟨opEq_eq ha1, opEq_eq ha2⟩
-                      · cases h
-                | cons _ _ => simp at h
-              | _ => simp at h
-          | _ => simp at h
+          cases l with
+          | nil => simp at h
+          | cons step more =>
+            cases step with
+            | field i =>
+              cases more with
+              | nil =>
+                simp only at h
+                cases hbb : stateBorrowBase? P b r a ⟨base, #[.field i], pty⟩ with
+                | none => simp [hbb] at h
+                | some res =>
+                  rcases res with ⟨sp, baseTy, baseOp⟩
+                  simp only [hbb] at h
+                  cases hsf : stateField? P sp baseTy i with
+                  | none => simp [hsf] at h
+                  | some sf =>
+                    rcases sf with ⟨n, sp'⟩
+                    simp only [hsf] at h
+                    split at h
+                    · next hcond =>
+                      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hcond
+                      obtain ⟨⟨⟨hadd, hv⟩, hu⟩, hvi⟩ := hcond
+                      cases h
+                      refine ⟨i, sp, sp', baseTy, baseOp, n, u, uty, a1, a2, rfl, rfl, hsf, rfl, ?_, hv, hu,
+                        valIs_eq hvi, rfl⟩
+                      rcases hadd with ⟨ha1, ha2⟩ | ⟨ha1, ha2⟩
+                      · exact .inl ⟨opEq_eq ha1, opEq_eq ha2⟩
+                      · exact .inr ⟨opEq_eq ha1, opEq_eq ha2⟩
+                    · cases h
+              | cons _ _ => simp at h
+            | _ => simp at h
         | _ => simp at h
       | _ => simp at h
     | _ => simp at h
@@ -547,7 +942,7 @@ theorem slot0_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Stat
       a' = ⟨(v, .snap c) :: a.dN, a.dU, a.slots⟩) ∨
     (∃ v place mode, st.kind = .define v (.load place mode) ∧ viewLoad0Ok P b r a v place = some a') ∨
     (∃ v place acc, st.kind = .define v (.makeView place acc) ∧ capView0Ok P b r a v place = some a') ∨
-    (∃ v place kind prov, st.kind = .define v (.borrow place kind prov) ∧ provBorrowOk P b r a v place [] = some a') ∨
+    (∃ v place kind prov, st.kind = .define v (.borrow place kind prov) ∧ provBorrowOk P b r a v place kind [] = some a') ∨
     (∃ acc, st.kind = .end acc ∧ a' = a) := by
   obtain ⟨id, kind⟩ := st
   cases kind with
@@ -748,23 +1143,39 @@ theorem viewLoad0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execu
   rw [hvv] at hj
   exact hinv.rho c _ hcls j (hval.trans hj)
 
-/-- C9 with no U instruction: a view of a capability target (`zeroRef`, `snap C`, `stateRef sp`). -/
-theorem capView0_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
-    {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block} {id v : Nat}
-    {place : IR.Place} {acc : ViewAccess} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State}
-    (hok : capView0Ok P b r a v place = some a') (hinv : Inv G s base P b r fr env a)
-    (hat : AtStmt fr blk ⟨id, .define v (.makeView place acc)⟩) (hrel : StRel G s w hs) :
+/-- Shared soundness of `capRef0Ok` for both `makeView` (`isMut = false`) and `borrow` (`isMut = (kind == .mut)`). -/
+theorem capRef0_sound {isMut : Bool} {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {v : ValueId}
+    {place : IR.Place} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State}
+    (hok : capRef0Ok isMut P b r a v place = some a') (hinv : Inv G s base P b r fr env a)
+    (hsteps : ∀ {c : Nat} {pty : TypeId} {cinfo : ValueInfo} {tinfo : TypeInfo} {kind : CapabilityKind} {T : TypeId} {ref : Ref},
+      place = ⟨.capabilityTarget c, #[], pty⟩ → fr.env[c]? = some (some (.ref ref)) →
+      fr.body.values[c]? = some cinfo → P.types[cinfo.ty]? = some tinfo → tinfo.kind = .capability kind T →
+      (∀ sp slot off get set ty p, ref ≠ .entryLane sp slot off get set ty p) →
+      (isMut = true → packedLane? (pinRef P T ref) = false) → v < fr.env.size →
+      Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (wholeRef (pinRef P T ref)))).succ :: rest⟩ s w)
+    (hrel : StRel G s w hs) :
     Sim P host I base b r rest G s w fr a' 1 (.cont env hs) := by
-  obtain ⟨c, pty, T, vc, rfl, hT, hv, rfl, hcase⟩ := capView0Ok_some hok
+  obtain ⟨c, pty, T, vc, rfl, hT, hv, rfl, hcase⟩ := capRef0Ok_some hok
   obtain ⟨cinfo, tinfo, kind, hci, hti, hk⟩ := viewTarget?_some hT
   have hv' : v < fr.env.size := hinv.envSize ▸ hv
-  rcases hcase with ⟨hcls, hvn, rfl⟩ | ⟨o, hcls, hvc, hvv, rfl⟩ | ⟨C, o, hcls, hvc, hvv, rfl⟩ |
+  rcases hcase with ⟨hcls, hvn, rfl⟩ | ⟨o, hcls, hmf, hvc, hvv, rfl⟩ | ⟨C, o, hcls, hvc, hvv, rfl⟩ |
       ⟨sp, o, hcls, hvc, hpin, hvv, rfl⟩
-  · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c .zeroRef hcls
-    obtain ⟨ref, _, _, rfl, hlane, _⟩ := ValRel.zeroRef_inv hrc
+  · have href : ∃ ref : Ref, fr.env[c]? = some (some (.ref ref)) ∧ entryLane? ref = false ∧
+        (isMut = true → packedLane? (pinRef P T ref) = false) := by
+      rcases hcls with ⟨hcls, hmf⟩ | ⟨C, hcls⟩ | ⟨sp, hcls⟩
+      · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c .zeroRef hcls
+        obtain ⟨ref, _, _, rfl, hlane, _⟩ := ValRel.zeroRef_inv hrc
+        exact ⟨ref, hxc, hlane, fun hm => by simp [hm] at hmf⟩
+      · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c (.snap C) hcls
+        obtain ⟨cid, p, _, _, rfl, -⟩ := ValRel.snap_inv hrc
+        exact ⟨.cell cid p, hxc, rfl, fun _ => rfl⟩
+      · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c (.stateRef sp) hcls
+        obtain ⟨addr, rfl, -⟩ := ValRel.stateRef_inv hrc
+        exact ⟨.host sp addr none, hxc, rfl, fun _ => by simp [pinRef, packedLane?]⟩
+    obtain ⟨ref, hxc, hlane, hpack⟩ := href
     refine ⟨G, s, w, (fr.setVal v (.ref (wholeRef (pinRef P T ref)))).succ, W.le_refl G, CellsKeep.refl _ s,
-      steps_capView0 P host I hat hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane) hv'
-        (rest := rest),
+      hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane) hpack hv',
       rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv (by rw [hvn]; trivial) ?_, hrel⟩
     intro j hj
     rw [hvn] at hj
@@ -773,8 +1184,8 @@ theorem capView0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execut
     rw [hvc, Option.bind_some] at hrc
     obtain ⟨ref, blk', off, rfl, hlane, hev⟩ := ValRel.zeroRef_inv hrc
     refine ⟨G, s, w, (fr.setVal v (.ref (wholeRef (pinRef P T ref)))).succ, W.le_refl G, CellsKeep.refl _ s,
-      steps_capView0 P host I hat hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane) hv'
-        (rest := rest),
+      hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane)
+        (fun hm => by simp [hm] at hmf) hv',
       rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv ?_ ?_, hrel⟩
     · rw [hvv, Option.bind_some, hev]
       exact entryLane?_wholeRef_pinRef hlane
@@ -785,7 +1196,7 @@ theorem capView0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execut
     rw [hvc, Option.bind_some] at hrc
     obtain ⟨cid, p, y, z, rfl, hy, hz, hrz⟩ := ValRel.snap_inv hrc
     refine ⟨G, s, w, (fr.setVal v (.ref (.cell cid p))).succ, W.le_refl G, CellsKeep.refl _ s,
-      steps_capView0 P host I hat hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => nomatch he) hv' (rest := rest),
+      hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => nomatch he) (fun _ => rfl) hv',
       rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv ?_ ?_, hrel⟩
     · rw [hvv, Option.bind_some]
       exact ⟨y, z, hy, hz, hrz⟩
@@ -798,13 +1209,58 @@ theorem capView0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execut
     have hwhole : wholeRef (pinRef P T (.host sp addr none)) = .host sp addr none := by
       simp [pinRef, wholeRef, hpin]
     refine ⟨G, s, w, (fr.setVal v (.ref (.host sp addr none))).succ, W.le_refl G, CellsKeep.refl _ s,
-      hwhole ▸ steps_capView0 P host I hat hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => nomatch he) hv' (rest := rest),
+      hwhole ▸ hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => nomatch he)
+        (fun _ => by simp [pinRef, packedLane?]) hv',
       rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv ?_ ?_, hrel⟩
     · rw [hvv, Option.bind_some, hev]
       exact ⟨rfl, rfl, rfl, rfl⟩
     · intro j hj
       rw [hvv] at hj
       exact hinv.rho c (.stateRef sp) hcls j (hvc.trans hj)
+
+/-- C9 with no U instruction: a view of a capability target (`zeroRef`, `snap C`, `stateRef sp`, or erased `v`). -/
+theorem capView0_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
+    {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block} {id v : Nat}
+    {place : IR.Place} {acc : ViewAccess} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State}
+    (hok : capView0Ok P b r a v place = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.makeView place acc)⟩) (hrel : StRel G s w hs) :
+    Sim P host I base b r rest G s w fr a' 1 (.cont env hs) :=
+  capRef0_sound hok hinv (fun hpl hxc hci hti hk hlane _ hv' =>
+    steps_capView0 P host I (hpl ▸ hat) hxc hci hti hk hlane hv' (rest := rest)) hrel
+
+/-- Shared `extractConst` step for `viewLoad1_sound` and `slotLoad1_sound`. -/
+theorem extractConst_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a : Abs}
+    {v u k : Nat} {uty : Fe.Sonatina.Ty} {oc : Fe.Sonatina.Operand} {Ck : Class} {xk : Value}
+    {hvk : Fe.Sonatina.H.Val} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hstep : stepInst S.ctx I env hs (.extractConst oc k) = .ok [hvk] hs)
+    (hrun : InstRun S I env hs ⟨[(u, uty)], .extractConst oc k⟩ o) (hinv : Inv G s base P b r fr env a)
+    (hv : v < b.values.size) (hu : u ∉ a.dU) (hvu : r.val v = some (.var u)) (hrk : ValRel G s Ck xk (some hvk))
+    (hsteps : Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v xk).succ :: rest⟩ s w) (hrel : StRel G s w hs) :
+    Sim P host I base b r rest G s w fr ⟨(v, Ck) :: a.dN, u :: a.dU, a.slots⟩ 1 o := by
+  cases hrun with
+  | step hi hbv =>
+    rw [hstep] at hi
+    simp only [Fe.Sonatina.H.IRes.ok.injEq] at hi
+    obtain ⟨rfl, rfl⟩ := hi
+    have henv := bindVals_one hbv
+    subst henv
+    refine ⟨G, s, w, (fr.setVal v xk).succ, W.le_refl G, CellsKeep.refl _ s, hsteps, rfl, rfl,
+      Inv.setVal hinv (fun j hj => insert_ne (fun he => hu (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
+      hrel⟩
+    · rw [hvu]
+      simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+      exact hrk
+    · intro j hj
+      rw [hvu] at hj
+      cases hj
+      exact List.mem_cons_self
+  | exit hi => rw [hstep] at hi; cases hi
+  | ub hi => rw [hstep] at hi; cases hi
+  | alloca hi => simp at hi
+  | objAlloc hi => simp at hi
+  | malloc hi => simp at hi
+  | exhausted hi => simp at hi
 
 /-- C6 with one U instruction: field `k` of what the view reaches, against `extract_value` of what U holds for
     it. -/
@@ -831,6 +1287,124 @@ theorem viewLoad1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execu
     show (Value.agg xs).get [.field k] = .ok xk
     simp only [Value.get, hxk']
     rfl
+  exact extractConst_sound hstep hrun hinv hv hu hvu hrk
+    (steps_loadView1 P host I hat hxc (hinv.body ▸ hci) hti hkind hTi hf hy hg (hinv.envSize ▸ hv) (rest := rest)) hrel
+
+/-- C8 field load: field `idx` of a promoted aggregate slot, against `extract_value` of the slot's operand. -/
+theorem slotLoad1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
+    {id v : Nat} {place : IR.Place} {mode : ReadMode} {i : HStmt} {rest : List Frame} {w : World}
+    {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : slotLoad1Ok P b r a v place i = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.load place mode)⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
+  obtain ⟨k, idx, pty, u, uty, oc, Cs, Ci, info, Tinfo, part, rfl, rfl, hsl, hl, hCi, hbk, hTi, hf, hv, hu, hvu, rfl⟩ :=
+    slotLoad1Ok_some hok
+  obtain ⟨-, info', hk', -⟩ := ssaSlot_kind hsl
+  rw [hk'] at hbk
+  cases hbk
+  obtain ⟨cid, hfr, -, -, hcont⟩ := hinv.roots.slots k hsl
+  obtain ⟨-, y, hy, hry⟩ := hcont oc (.agg Cs) hl
+  obtain ⟨xs, hvs, rfl, heo, hfr'⟩ := ValRel.agg_inv hry
+  obtain ⟨xi, hvi, hxi, hhi, hri⟩ := FieldsRel.get hfr' hCi
+  have hstep : stepInst S.ctx I env hs (.extractConst oc idx) = .ok [hvi] hs := by
+    simp only [stepInst, heo, hhi]
+  have hg : Value.get (.agg xs) [.field idx] = .ok xi := by
+    have hxi' : xs[idx]? = some xi := by simpa using hxi
+    simp only [Value.get, hxi']
+    rfl
+  exact extractConst_sound hstep hrun hinv hv hu hvu hri
+    (steps_loadCell1 P host I hat (hinv.body ▸ hk') hfr hTi hf hy hg (hinv.envSize ▸ hv) (rest := rest)) hrel
+
+theorem statePlace0?_inv {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
+    {env : HEnv} {a : Abs} {place : IR.Place} {sp' : AddressSpace} {addrOp : Fe.Sonatina.Operand}
+    (hinv : Inv G s base P b r fr env a) (h : statePlace0? P b r a place = some (sp', addrOp)) :
+    ∃ sp ad baseTy leaf, (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+      pure (.host sp ad none, baseTy, place.path.toList, fr) ∧
+      walkState0? P sp baseTy place.path.toList = some (sp', leaf) ∧ evalOp env addrOp = some (.int 256 ad) := by
+  rcases statePlace0?_some h with ⟨k, p, info, hb, hr, hbk, ⟨leaf, hw⟩, rfl⟩ |
+      ⟨c, sp₀, T, hb, hcls, hvc, hT, ⟨leaf, hw⟩⟩
+  · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr
+    obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
+    refine ⟨pinnedSpace P info.ty info.space, ad, info.ty, leaf, ?_, hw, henv⟩
+    simp only [placeBase, hb, hinv.body ▸ hbk, expectSome_some, pure_bind, hfr, pinRef]
+  · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c (.stateRef sp₀) hcls
+    rw [hvc, Option.bind_some] at hrc
+    obtain ⟨ad, rfl, hev⟩ := ValRel.stateRef_inv hrc
+    obtain ⟨cinfo, tinfo, kind, hci, hti, hk⟩ := viewTarget?_some hT
+    refine ⟨pinnedSpace P T sp₀, ad, T, leaf, ?_, hw, hev⟩
+    have hsel : (selectAccess P fr (.ref (.host sp₀ ad none)) cinfo.ty place.path.toList : InterpM Env World _) =
+        pure (.ref (.host sp₀ ad none), cinfo.ty, place.path.toList) := by
+      cases place.path.toList with
+      | nil => rfl
+      | cons step more => simp [selectAccess, Fold.typeInfo_eq hti, hk]
+    simp only [placeBase, hb, Frame.value, hxc, Frame.valueTy, hinv.body ▸ hci, expectSome_some, map_pure, pure_bind,
+      hsel, Fold.typeInfo_eq hti, hk, pinRef]
+
+theorem stepInst_sload_ops {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {o0 : Fe.Sonatina.Operand} {a : Nat} (ho : evalOp env o0 = some (.int 256 a)) :
+    stepInst c I env st (.base (.evm .sload [o0])) =
+      .ok [.int 256 (slotWord I st.world.accounts (UInt256.ofNat a)).toNat] st := by
+  simp [stepInst, ho, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity,
+    Fe.Sonatina.EvmOp.memFree, Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, Fe.EVM.sload,
+    Fe.Sonatina.H.ofSonatina, Fe.Sonatina.word, Fe.Sonatina.H.State.uword, Fe.Sonatina.H.State.word,
+    Fe.Sonatina.H.Val.word]
+
+theorem stepInst_tload_ops {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {o0 : Fe.Sonatina.Operand} {a : Nat} (ho : evalOp env o0 = some (.int 256 a)) :
+    stepInst c I env st (.base (.evm .tload [o0])) =
+      .ok [.int 256 ((st.world.accounts.get? I.codeOwner).option (UInt256.ofNat 0) fun acc =>
+        acc.tstorage.getD (UInt256.ofNat a) (UInt256.ofNat 0)).toNat] st := by
+  simp [stepInst, ho, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity,
+    Fe.Sonatina.EvmOp.memFree, Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, Fe.EVM.tload,
+    Fe.Sonatina.word, Fe.Sonatina.H.State.uword, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
+  rfl
+
+theorem exec_tstore (I : ExecutionEnv) (w : World) (k v : UInt256) :
+    (Fe.EVM.tstore k v).exec I w =
+      if I.perm then
+        let accs := (w.accounts.get? I.codeOwner).option w.accounts fun acc =>
+          w.accounts.insert I.codeOwner (acc.updateTransientStorage k v)
+        some (.ok ((), { w with accounts := accs }))
+      else some (.error .static) := by
+  by_cases hp : I.perm = true <;> simp [Fe.EVM.tstore, hp]
+
+theorem stepInst_tstore_ops {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {o0 o1 : Fe.Sonatina.Operand} {a y : Nat}
+    (h0 : evalOp env o0 = some (.int 256 a)) (h1 : evalOp env o1 = some (.int 256 y)) :
+    stepInst c I env st (.base (.evm .tstore [o0, o1])) =
+      if I.perm then
+        let accs := (st.world.accounts.get? I.codeOwner).option st.world.accounts fun acc =>
+          st.world.accounts.insert I.codeOwner (acc.updateTransientStorage (UInt256.ofNat a) (UInt256.ofNat y))
+        .ok [] { st with world := { st.world with accounts := accs } }
+      else .exit .static := by
+  have hm : [o0, o1].mapM (evalOp env) = some [.int 256 a, .int 256 y] := by
+    simp [List.mapM_cons, h0, h1]
+  simp only [stepInst, hm]
+  by_cases hperm : I.perm = true <;>
+  simp [hperm, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity,
+    Fe.Sonatina.EvmOp.memFree, Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, exec_tstore,
+    Fe.Sonatina.H.State.uword, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
+
+/-- 1-instruction state load along a zero-offset field path (`evm_sload` / `evm_tload`). -/
+theorem stateLoad_sound {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
+    {S : HSection} {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv}
+    {a a' : Abs} {blk : Block} {id v : Nat} {place : IR.Place} {mode : ReadMode} {i : HStmt} {rest : List Frame}
+    {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : stateLoadOk P b r a v place i = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.load place mode)⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 o := by
+  obtain ⟨sp', addrOp, sg, x, eop, aop, hsp, hsg, hvc, rfl, hop, rfl, hv, hx, hvx, rfl⟩ := stateLoadOk_some hok
+  obtain ⟨sp, ad, baseTy, leaf, hbase, hwalk, hev⟩ := statePlace0?_inv hinv hsp
+  obtain ⟨tinfo, ht, hint⟩ := int256?_some hsg
+  have hacc : w.accounts = hs.world.accounts := hrel.1.1
+  have hstep : stepInst S.ctx I env hs (.base (.evm eop [aop])) =
+      .ok [.int 256 (stateVal I sp' w ad)] hs := by
+    rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rw [stepInst_sload_ops hev]
+      simp [stateVal, hacc]
+    · rw [stepInst_tload_ops hev]
+      simp [stateVal, hacc]
   cases hrun with
   | step hi hbv =>
     rw [hstep] at hi
@@ -838,16 +1412,19 @@ theorem viewLoad1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execu
     obtain ⟨rfl, rfl⟩ := hi
     have henv := bindVals_one hbv
     subst henv
-    have hv' : v < fr.env.size := hinv.envSize ▸ hv
-    refine ⟨G, s, w, (fr.setVal v xk).succ, W.le_refl G, CellsKeep.refl _ s,
-      steps_loadView1 P host I hat hxc (hinv.body ▸ hci) hti hkind hTi hf hy hg hv' (rest := rest), rfl, rfl,
-      Inv.setVal hinv (fun j hj => insert_ne (fun he => hu (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
+    refine ⟨G, s, w, (fr.setVal v (.int ((Sem.IntTy.mk 256 sg).ofPattern (stateVal I sp' w ad % 2 ^ 256)))).succ,
+      W.le_refl G, CellsKeep.refl _ s,
+      steps_stateLoad P I hat hbase hwalk ht hint (hinv.envSize ▸ hv) (rest := rest), rfl, rfl,
+      Inv.setVal hinv (fun j hj => insert_ne (fun he => hx (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
       hrel⟩
-    · rw [hvu]
+    · rw [hvx]
       simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
-      exact hrk
+      have hlt : stateVal I sp' w ad < 2 ^ 256 := by
+        unfold stateVal
+        split <;> exact toNat_lt_pow _
+      exact ⟨rfl, (pattern_ofPattern sg sg hlt).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
     · intro j hj
-      rw [hvu] at hj
+      rw [hvx] at hj
       cases hj
       exact List.mem_cons_self
   | exit hi => rw [hstep] at hi; cases hi
@@ -857,67 +1434,135 @@ theorem viewLoad1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execu
   | malloc hi => simp at hi
   | exhausted hi => simp at hi
 
-/-- S4a with no U instruction: a storage root or its field at slot offset 0, held in the root's parameter. -/
+/-- 1-instruction state store along a zero-offset field path (`evm_sstore` / `evm_tstore`). -/
+theorem stateStore_sound {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
+    {S : HSection} {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv}
+    {a a' : Abs} {blk : Block} {id : Nat} {place : IR.Place} {op : Operand} {i : HStmt} {rest : List Frame}
+    {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : stateStoreOk P b r a place op i = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .store place op⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 o := by
+  obtain ⟨sp', addrOp, sg, sg', eop, aop, vop, hsp, hsg, hcl, rfl, hop, rfl, hvo, rfl⟩ := stateStoreOk_some hok
+  obtain ⟨sp, ad, baseTy, leaf, hbase, hwalk, hev⟩ := statePlace0?_inv hinv hsp
+  obtain ⟨tinfo, ht, hint⟩ := int256?_some hsg
+  obtain ⟨xv, hxv, hr'⟩ := hinv.vals _ _ hcl
+  obtain ⟨n, rfl, hev1⟩ := valRel_word256 hr'
+  rw [hvo, Option.bind_some] at hev1
+  have hstep : stepInst S.ctx I env hs (.base (.evm eop [aop, vop])) =
+      if I.perm then .ok [] { hs with world := stateStored I sp' hs.world ad ((Sem.IntTy.mk 256 sg').pattern n) }
+      else .exit .static := by
+    rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rw [stepInst_sstore_ops hev hev1]
+      simp [stateStored, stored]
+    · rw [stepInst_tstore_ops hev hev1]
+      simp [stateStored]
+  cases hrun with
+  | step hi hbv =>
+    rw [hstep] at hi
+    by_cases hperm : I.perm = true
+    · simp only [hperm, ite_true, Fe.Sonatina.H.IRes.ok.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      have henv := bindVals_nil hbv
+      subst henv
+      refine ⟨G, s, stateStored I sp' w ad ((Sem.IntTy.mk 256 sg).pattern n), fr.succ, W.le_refl G,
+        CellsKeep.refl _ s, (steps_stateStore P I hat hbase hwalk ht hint hxv).1 hperm, rfl, rfl, hinv.succ, ?_,
+        hrel.2⟩
+      obtain ⟨ha', hl, hrd, hfd, hc⟩ := hrel.1
+      rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [stateStored, stored, ha', hl, hrd, hfd, hc, pattern_signed 256 sg sg']
+      all_goals exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    · simp [hperm] at hi
+  | exit hi =>
+    rw [hstep] at hi
+    by_cases hperm : I.perm = true
+    · simp [hperm] at hi
+    · simp only [hperm, Bool.false_eq_true, ite_false, Fe.Sonatina.H.IRes.exit.injEq] at hi
+      subst hi
+      obtain ⟨m, hm, hx⟩ := (steps_stateStore P I hat hbase hwalk ht hint hxv (rest := rest) (s := s) (w := w)).2
+        (by simpa using hperm)
+      exact ⟨.static, ⟨m, s, w, hm, hx⟩, ⟨.static, rfl, .static⟩⟩
+  | ub hi => rw [hstep] at hi; by_cases hp : I.perm = true <;> simp [hp] at hi
+  | alloca hi => simp at hi
+  | objAlloc hi => simp at hi
+  | malloc hi => simp at hi
+  | exhausted hi => simp at hi
+
+/-- S4a and capability borrows with no U instruction. -/
 theorem provBorrow0_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
     {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block} {id v : Nat}
     {place : IR.Place} {kind : BorrowKind} {prov : Option AddressSpace} {rest : List Frame} {w : World}
-    {hs : Fe.Sonatina.H.State} (hok : provBorrowOk P b r a v place [] = some a')
+    {hs : Fe.Sonatina.H.State} (hok : provBorrowOk P b r a v place kind [] = some a')
     (hinv : Inv G s base P b r fr env a) (hat : AtStmt fr blk ⟨id, .define v (.borrow place kind prov)⟩)
     (hrel : StRel G s w hs) : Sim P host I base b r rest G s w fr a' 1 (.cont env hs) := by
-  obtain ⟨k, pty, vp, hbase, hpty, hsr, hpath, hv, hvv, rfl⟩ := provBorrow0Ok_some hok
-  obtain ⟨info, hr, hbk, hsp, hpin⟩ := storageRoot_some hsr
-  obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr
-  rw [hsp] at hrelp
-  obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
-  have had : ad < 2 ^ 256 := hinv.roots.paramsLt k vp ad hr henv
-  have hv' : v < fr.env.size := hinv.envSize ▸ hv
-  have hrho : ∀ j, r.val v = some (.var j) → j ∈ a.dU := by
-    intro j hj
-    rw [hvv] at hj
-    cases hj
-    exact hinv.varsIn vp (param_mem_rootVars hr)
-  have hval : ValRel G s (.stateRef .storage) (.ref (.host .storage ad none)) ((r.val v).bind (evalOp env)) := by
-    rw [hvv]
-    simp only [Option.bind_some, evalOp, henv]
-    exact ⟨rfl, rfl, rfl, rfl⟩
-  rcases hpath with hp | ⟨i, hp, hsf⟩
-  · have hpl : place = ⟨.root k, #[], pty⟩ := by rcases place with ⟨_, _, _⟩; cases hbase; cases hp; cases hpty; rfl
-    subst hpl
-    exact ⟨G, s, w, (fr.setVal v (.ref (.host .storage ad none))).succ, W.le_refl G, CellsKeep.refl _ s,
-      steps_provBorrow0 P host I hat (hinv.body ▸ hbk) hfr hpin hv' (rest := rest), rfl, rfl,
-      Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hval hrho, hrel⟩
-  · have hpl : place = ⟨.root k, #[.field i], pty⟩ := by
-      rcases place with ⟨_, _, _⟩; cases hbase; cases hp; cases hpty; rfl
-    subst hpl
-    simp only [hbk, Option.bind_some] at hsf
-    obtain ⟨tinfo, part, p, hT, hft, hfp, hnt, hlane, hpp, hslot⟩ := storageField?_some hsf
-    have hmod : (ad + p.slot) % wordMod = ad := by
-      rw [wordMod, hslot, Nat.add_zero]
-      exact Nat.mod_eq_of_lt had
-    have hsteps := steps_provBorrow1 P host I hat (hinv.body ▸ hbk) hfr hpin hT hft hnt hfp hlane hpp hv'
-      (rest := rest) (s := s) (w := w)
-    rw [hmod] at hsteps
-    exact ⟨G, s, w, (fr.setVal v (.ref (.host .storage ad none))).succ, W.le_refl G, CellsKeep.refl _ s,
-      hsteps, rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hval hrho, hrel⟩
+  rcases provBorrow0Ok_some hok with ⟨k, pty, vp, info, sp', hbase, hpty, hr, hbk, hsp, hpath, hv, hvv, rfl⟩ | hcap
+  · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr
+    obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
+    have had : ad < 2 ^ 256 := hinv.roots.paramsLt k vp ad hr henv
+    have hv' : v < fr.env.size := hinv.envSize ▸ hv
+    have hrho : ∀ j, r.val v = some (.var j) → j ∈ a.dU := by
+      intro j hj
+      rw [hvv] at hj
+      cases hj
+      exact hinv.varsIn vp (param_mem_rootVars hr)
+    have hval : ValRel G s (.stateRef sp') (.ref (.host sp' ad none)) ((r.val v).bind (evalOp env)) := by
+      rw [hvv]
+      simp only [Option.bind_some, evalOp, henv]
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    rcases hpath with ⟨hp, rfl⟩ | ⟨i, hp, hsf⟩
+    · have hpl : place = ⟨.root k, #[], pty⟩ := by
+        rcases place with ⟨_, _, _⟩; cases hbase; cases hp; cases hpty; rfl
+      subst hpl
+      exact ⟨G, s, w, (fr.setVal v (.ref (.host (pinnedSpace P info.ty info.space) ad none))).succ, W.le_refl G,
+        CellsKeep.refl _ s, steps_stateBorrow0 P host I hat (hinv.body ▸ hbk) hfr hv' (rest := rest), rfl, rfl,
+        Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hval hrho, hrel⟩
+    · have hpl : place = ⟨.root k, #[.field i], pty⟩ := by
+        rcases place with ⟨_, _, _⟩; cases hbase; cases hp; cases hpty; rfl
+      subst hpl
+      obtain ⟨hspPin, tinfo, part, p, hT, hft, hfp, hnt, hlane, hslot, rfl⟩ := stateField?_some hsf
+      have hbase' : (placeBase P fr ⟨.root k, #[.field i], pty⟩ : InterpM Env World _) =
+          pure (.host (pinnedSpace P info.ty info.space) ad none, info.ty, [.field i], fr) := by
+        simp only [placeBase, hinv.body ▸ hbk, expectSome_some, pure_bind, hfr, pinRef]
+      have hmod : (ad + p.slot) % wordMod = ad := by
+        rw [wordMod, hslot, Nat.add_zero]
+        exact Nat.mod_eq_of_lt had
+      have hsteps := steps_stateBorrow1 P host I hat hbase' hspPin hT hft hnt hfp hlane hv'
+        (rest := rest) (s := s) (w := w)
+      rw [hmod] at hsteps
+      exact ⟨G, s, w, (fr.setVal v (.ref (.host (pinnedSpace P part (pinnedSpace P info.ty info.space)) ad none))).succ,
+        W.le_refl G, CellsKeep.refl _ s, hsteps, rfl, rfl,
+        Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hval hrho, hrel⟩
+  · exact capRef0_sound hcap hinv (fun hpl hxc hci hti hk hlane hpack hv' =>
+      steps_capBorrow0 P host I (hpl ▸ hat) hxc hci hti hk hlane (fun hm => hpack (by subst hm; rfl)) hv' (rest := rest)) hrel
 
-/-- S4a with one U instruction: field `i` of a storage root, against `add` of the root's parameter and its slot
-    offset `n`. -/
+/-- S4a and capability borrows with one U instruction (`add baseOp (imm 256 n)`). -/
 theorem provBorrow1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
     {id v : Nat} {place : IR.Place} {kind : BorrowKind} {prov : Option AddressSpace} {stU : HStmt} {rest : List Frame}
     {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
-    (hok : provBorrowOk P b r a v place [stU] = some a') (hinv : Inv G s base P b r fr env a)
+    (hok : provBorrowOk P b r a v place kind [stU] = some a') (hinv : Inv G s base P b r fr env a)
     (hat : AtStmt fr blk ⟨id, .define v (.borrow place kind prov)⟩) (hrel : StRel G s w hs)
     (hrun : InstRun S I env hs stU o) : Sim P host I base b r rest G s w fr a' 1 o := by
-  obtain ⟨k, i, pty, vp, info, n, u, uty, a1, a2, rfl, hsr, hbk, hsf, rfl, hadd, hv, hu, hvu, rfl⟩ :=
+  obtain ⟨i, sp, sp', baseTy, baseOp, n, u, uty, a1, a2, hpath, hbb, hsf, rfl, hadd, hv, hu, hvu, rfl⟩ :=
     provBorrow1Ok_some hok
-  obtain ⟨info', hr, hbk', hsp, hpin⟩ := storageRoot_some hsr
-  rw [hbk'] at hbk
-  cases hbk
-  obtain ⟨tinfo, part, p, hT, hft, hfp, hnt, hlane, hpp, rfl⟩ := storageField?_some hsf
-  obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk' hr
-  rw [hsp] at hrelp
-  obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
+  obtain ⟨hspPin, tinfo, part, p, hT, hft, hfp, hnt, hlane, rfl, rfl⟩ := stateField?_some hsf
+  have hbaseInv : ∃ ad, (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+      pure (.host sp ad none, baseTy, [.field i], fr) ∧ evalOp env baseOp = some (.int 256 ad) := by
+    rcases stateBorrowBase?_some hbb with ⟨k, vp, info, hb, hr, hbk, _, rfl, rfl, rfl⟩ |
+        ⟨c, sp₀, T, hb, hcls, _, hvc, hT', rfl, rfl⟩
+    · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr
+      obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
+      refine ⟨ad, ?_, henv⟩
+      simp only [placeBase, hb, hinv.body ▸ hbk, expectSome_some, pure_bind, hfr, pinRef, hpath]
+    · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c (.stateRef sp₀) hcls
+      rw [hvc, Option.bind_some] at hrc
+      obtain ⟨ad, rfl, hev⟩ := ValRel.stateRef_inv hrc
+      obtain ⟨cinfo, tinfo', ckind, hci, hti, hk⟩ := viewTarget?_some hT'
+      refine ⟨ad, ?_, hev⟩
+      have hsel : (selectAccess P fr (.ref (.host sp₀ ad none)) cinfo.ty [Step.field i] : InterpM Env World _) =
+          pure (.ref (.host sp₀ ad none), cinfo.ty, [.field i]) := by
+        simp [selectAccess, Fold.typeInfo_eq hti, hk]
+      simp only [placeBase, hb, Frame.value, hxc, Frame.valueTy, hinv.body ▸ hci, expectSome_some, map_pure,
+        pure_bind, hpath, hsel, Fold.typeInfo_eq hti, hk, pinRef]
+  obtain ⟨ad, hbase, henv⟩ := hbaseInv
   have hwrap : Fe.Sonatina.wrap 256 ((ad : Int) + (p.slot : Int)) = (ad + p.slot) % wordMod := by
     simp only [Fe.Sonatina.wrap, wordMod]
     have hnat : ((ad : Int) + (p.slot : Int)) = ((ad + p.slot : Nat) : Int) := by omega
@@ -926,14 +1571,14 @@ theorem provBorrow1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Exe
   have hstep : stepInst S.ctx I env hs (.base (.bin .add a1 a2)) =
       .ok [.int 256 ((ad + p.slot) % wordMod)] hs := by
     rcases hadd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · simp only [stepInst, evalOp, henv, Fe.Sonatina.H.Val.isScalar, ite_true, Fe.Sonatina.H.binVal,
-        Fe.Sonatina.BinOp.generic, Fe.Sonatina.H.Val.bits, bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
-        ite_false, Fe.Sonatina.BinOp.eval, hwrap]
+    · simp only [stepInst, henv]
+      simp [evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
+        Fe.Sonatina.H.Val.bits, Fe.Sonatina.BinOp.eval, hwrap]
     · have hcomm : Fe.Sonatina.wrap 256 ((p.slot : Int) + (ad : Int)) = (ad + p.slot) % wordMod := by
         rw [Int.add_comm, hwrap]
-      simp only [stepInst, evalOp, henv, Fe.Sonatina.H.Val.isScalar, ite_true, Fe.Sonatina.H.binVal,
-        Fe.Sonatina.BinOp.generic, Fe.Sonatina.H.Val.bits, bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
-        ite_false, Fe.Sonatina.BinOp.eval, hcomm]
+      simp only [stepInst, henv]
+      simp [evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
+        Fe.Sonatina.H.Val.bits, Fe.Sonatina.BinOp.eval, hcomm]
   cases hrun with
   | step hi hbv =>
     rw [hstep] at hi
@@ -942,9 +1587,9 @@ theorem provBorrow1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Exe
     have henv' := bindVals_one hbv
     subst henv'
     have hv' : v < fr.env.size := hinv.envSize ▸ hv
-    refine ⟨G, s, w, (fr.setVal v (.ref (.host .storage ((ad + p.slot) % wordMod) none))).succ, W.le_refl G,
-      CellsKeep.refl _ s,
-      steps_provBorrow1 P host I hat (hinv.body ▸ hbk') hfr hpin hT hft hnt hfp hlane hpp hv' (rest := rest),
+    refine ⟨G, s, w, (fr.setVal v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))).succ,
+      W.le_refl G, CellsKeep.refl _ s,
+      steps_stateBorrow1 P host I hat hbase hspPin hT hft hnt hfp hlane hv' (rest := rest),
       rfl, rfl, Inv.setVal hinv (fun j hj => insert_ne (fun he => hu (he ▸ hj)))
         (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_, hrel⟩
     · rw [hvu]
@@ -1071,9 +1716,16 @@ theorem slot1_sound {P : Program} {regionLen : Nat} {creations : List (String ×
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 o := by
   obtain ⟨sid, skind⟩ := st
   cases skind with
+  | store place op => exact stateStore_sound (by simpa [slotOk] using hok) _hinv _hat _hrel _hrun
   | define v e =>
     cases e with
-    | load place mode => exact viewLoad1_sound (by simpa [slotOk] using hok) _hinv _hat _hrel _hrun
+    | load place mode =>
+      simp only [slotOk] at hok
+      split at hok
+      · next a1 h1 => cases hok; exact viewLoad1_sound h1 _hinv _hat _hrel _hrun
+      · split at hok
+        · next a1 h1 => cases hok; exact slotLoad1_sound h1 _hinv _hat _hrel _hrun
+        · exact stateLoad_sound hok _hinv _hat _hrel _hrun
     | borrow place kind prov => exact provBorrow1_sound (by simpa [slotOk] using hok) _hinv _hat _hrel _hrun
     | _ => simp [slotOk] at hok
   | _ => simp [slotOk] at hok
@@ -1084,14 +1736,29 @@ theorem slot1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Sta
     i.inst ≠ .base (.call _g _ops) := by
   obtain ⟨sid, skind⟩ := st
   cases skind with
+  | store place op =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, hi, -⟩ := stateStoreOk_some (by simpa [slotOk] using hok)
+    rw [hi]
+    simp
   | define v e =>
     cases e with
     | load place mode =>
-      obtain ⟨c, k, pty, u, uty, o, Cs, Ck, T, Tinfo, part, -, hi, -⟩ := viewLoad1Ok_some (by simpa [slotOk] using hok)
-      rw [hi]
-      simp
+      simp only [slotOk] at hok
+      split at hok
+      · next a1 h1 =>
+        obtain ⟨c, k, pty, u, uty, o, Cs, Ck, T, Tinfo, part, -, hi, -⟩ := viewLoad1Ok_some h1
+        rw [hi]
+        simp
+      · split at hok
+        · next a1 h1 =>
+          obtain ⟨k, idx, pty, u, uty, o, Cs, Ci, info, Tinfo, part, -, hi, -⟩ := slotLoad1Ok_some h1
+          rw [hi]
+          simp
+        · obtain ⟨_, _, _, _, _, _, _, _, _, hi, -⟩ := stateLoadOk_some hok
+          rw [hi]
+          simp
     | borrow place kind prov =>
-      obtain ⟨k, idx, pty, vp, info, n, u, uty, a1, a2, -, -, -, -, hi, -⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hi, -⟩ :=
         provBorrow1Ok_some (by simpa [slotOk] using hok)
       rw [hi]
       simp
