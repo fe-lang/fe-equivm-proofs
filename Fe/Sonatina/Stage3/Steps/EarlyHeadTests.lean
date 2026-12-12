@@ -68,7 +68,7 @@ def acceptsHead (n : String) (d : Early.Head.Rec) (h₀ : H.Object) : IO Unit :=
   -- division in `WETH9`), and `StorageOther`, whose `expand_abi` is empty
   for (n, file, counts) in [
       ("FeConstant", path "FeConstant", [27, 0, 11, 0]),
-      ("FeScalarStore", path "FeScalarStore", [41, 0, 23, 0]),
+      ("FeScalarStore", path "FeScalarStore", [40, 0, 13, 0]),
       ("FeERC20", path "FeERC20", [111, 0, 43, 0]),
       ("Aborter", path "Aborter", [45, 0, 12, 0]),
       ("Response", path "Response", [42, 0, 20, 1]),

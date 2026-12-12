@@ -359,6 +359,39 @@ theorem bindVals_get {structs : List (String × List Fe.Sonatina.Ty)} {params : 
       · exact ih _ hnd'.2 hm
   · cases hp
 
+/-- Every 256-bit integer `bindVals` binds from `{}` is below `2 ^ 256`. -/
+theorem bindVals_empty_int_lt {structs : List (String × List Fe.Sonatina.Ty)} {params : List (Nat × Fe.Sonatina.Ty)}
+    {vs : List Fe.Sonatina.H.Val} {env : HEnv} (hp : bindVals structs {} params vs = some env)
+    {p ad : Nat} (he : env[p]? = some (.int 256 ad)) : ad < 2 ^ 256 := by
+  unfold bindVals at hp
+  split at hp
+  · next hc =>
+    cases hp
+    simp only [Bool.and_eq_true, List.all_eq_true] at hc
+    suffices ∀ (L : List ((Nat × Fe.Sonatina.Ty) × Fe.Sonatina.H.Val)) (e : HEnv),
+        (∀ x ∈ L, x.2.fitsIn structs x.1.2 = true) →
+        (∀ ad', e[p]? = some (.int 256 ad') → ad' < 2 ^ 256) →
+        ∀ ad', (L.foldl (fun e (d, v) => e.insert d.1 v) e)[p]? = some (.int 256 ad') → ad' < 2 ^ 256 by
+      exact this (params.zip vs) {} (fun x hx => by simpa using hc.2 x hx) (fun _ h => by simp at h) ad he
+    intro L
+    induction L with
+    | nil => intro e _ he0 ad' h; exact he0 ad' h
+    | cons q L ih =>
+      rcases q with ⟨⟨d, ty⟩, v⟩
+      intro e hfit he0 ad' h
+      simp only [List.foldl_cons] at h
+      apply ih _ (fun x hx => hfit x (List.mem_cons_of_mem _ hx)) _ ad' h
+      intro ad'' hq
+      by_cases hqp : d = p
+      · subst hqp
+        rw [Std.TreeMap.getElem?_insert_self] at hq
+        have hfq := hfit ((d, ty), v) List.mem_cons_self
+        rw [Option.some.inj hq] at hfq
+        cases ty <;> simp_all [Fe.Sonatina.H.Val.fitsIn]
+      · rw [insert_ne hqp] at hq
+        exact he0 ad'' hq
+  · cases hp
+
 /-- An input `entryOk` accepts: argument `index` taken as value `v`, of its argument's class (the value's type's, or
     erased); or written to a parameter's place `k` U promotes, the U parameter `p` carrying it at a class `c`. -/
 theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat × Fe.Sonatina.Ty)} {input : Input}
@@ -984,7 +1017,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   · -- the roots: providers held by the U parameters, slots at their fresh cells, the parameters' places holding the
     -- arguments
     refine ⟨fun k info p hk hrp => ?_, fun k hsl => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
-      fun k info bd hk hkind hsrc => ?_⟩
+      fun k info bd hk hkind hsrc => ?_, fun _ _ _ _ h => bindVals_empty_int_lt hp h⟩
     · obtain ⟨bd, ref, hkind, href, hrr⟩ := hroot k info p hk hrp
       have h := foldl_roots_keep (P := P) (b := b) (args := args) (ref := some ref) b.inputs.toList
         (frame0 fid b effects s.cells.size, pushSlots s b.roots.toList) (by simpa [frame0] using hk)

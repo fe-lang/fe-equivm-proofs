@@ -62,15 +62,9 @@ theorem get_endsAs (I : ExecutionEnv) (w : World) (hmem : w.memory.size + 32 < U
       rw [ByteArray.size_append, hzs]
     have hlt : w.reserved.memory.size < UInt256.size := by omega
     rw [UInt256.toNat_ofNat_of_lt hlt] at hA
-    simp only [hA, hv, UInt256.toNat_ofNat_of_lt hlt, Fe.Sem.natBytes_size, hzs]
-    have hd : (Fe.Sem.natBytes (slotWord I w.accounts (UInt256.ofNat 0)).toNat 32).extract 0 32 =
-        (slotWord I w.accounts (UInt256.ofNat 0)).toByteArray := by
-      have h := ByteArray.extract_zero_size
-        (b := Fe.Sem.natBytes (slotWord I w.accounts (UInt256.ofNat 0)).toNat 32)
-      rw [Fe.Sem.natBytes_size] at h
-      rw [h, Fe.EVM.natBytes_eq (slotWord I w.accounts (UInt256.ofNat 0)).toNat
-        (slotWord I w.accounts (UInt256.ofNat 0)).val.isLt, u256_ofNat_toNat]
-    rw [write32_read_back _ _ _ (by rw [Fe.Sem.natBytes_size]) (by rw [hbase]; omega), hd]
+    simp only [hv]
+    rw [Fe.EVM.natBytes_eq (slotWord I w.accounts (UInt256.ofNat 0)).toNat
+      (slotWord I w.accounts (UInt256.ofNat 0)).val.isLt, u256_ofNat_toNat]
     exact .stop_ok rfl rfl rfl
   · rw [runtime_get_value hsz h0 h1 hwv]
     have hwv' : I.weiValue.toNat ≠ 0 := fun h => hwv (u256_inj h)

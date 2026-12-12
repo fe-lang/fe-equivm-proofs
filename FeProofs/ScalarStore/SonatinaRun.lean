@@ -136,34 +136,32 @@ theorem ir_init_value (hwv : I.weiValue ≠ ⟨0⟩) :
   have hv : I.weiValue.toNat ≠ 0 := fun h => hwv (Check.eq_of_toNat (by simpa using h))
   repeat ir_step
 
-/-- The constructor on code of 165 bytes, whose last 32 bytes, copied to address 96, read as
-    `v`: the machine IR stores `v` at slot 0 and returns the 80 bytes of code at offset 53. -/
-theorem ir_init {v : UInt256} (hs0 : ic.symbol "." = some (0, 133))
-    (hs1 : ic.symbol "&FeScalarStore_runtime" = some (53, 80)) (hwv : I.weiValue = ⟨0⟩)
-    (hperm : I.perm = true) (hsize : I.code.size = 165)
-    (hword : uInt256OfByteArray ((I.code.write 133 w.memory 96 32).readWithPadding 96 32) = v) :
+/-- The constructor on code of 159 bytes, whose last 32 bytes, copied to address 0, read as
+    `v`: the machine IR stores `v` at slot 0 and returns the 80 bytes of code at offset 47. -/
+theorem ir_init {v : UInt256} (hs0 : ic.symbol "." = some (0, 127))
+    (hs1 : ic.symbol "&FeScalarStore_runtime" = some (47, 80)) (hwv : I.weiValue = ⟨0⟩)
+    (hperm : I.perm = true) (hsize : I.code.size = 159)
+    (hword : uInt256OfByteArray ((I.code.write 127 w.memory 0 32).readWithPadding 0 32) = v) :
     (runBlocks m ic initFunc ∅ none 0).exec I w = some (.error (.stop
-      ((I.code.write 53 (I.code.write 133 w.memory 96 32) 0 80).readWithPadding 0 80)
+      ((I.code.write 47 (I.code.write 127 w.memory 0 32) 0 80).readWithPadding 0 80)
       { w with
         accounts := storeWord I.codeOwner w.accounts ⟨0⟩ v
-        memory := I.code.write 53 (I.code.write 133 w.memory 96 32) 0 80 })) := by
+        memory := I.code.write 47 (I.code.write 127 w.memory 0 32) 0 80 })) := by
   repeat ir_step [wrap]
 
 end Init
 
-/-- The machine IR's constructor: the prologue stores the free pointer 96 at address 64, then
-    the init function runs from its entry block, with the symbols of the init section. -/
+/-- The machine IR's constructor: no free-pointer prologue, so the init function runs from its
+    entry block with the symbols of the init section. -/
 theorem ir_init_run {I : ExecutionEnv} {w : World} {args : ByteArray}
     {r : Option (Except (Fe.Exit World) (List Val × World))}
-    (h : ∀ m ic, ic.symbol "." = some (0, 133) →
-      ic.symbol "&FeScalarStore_runtime" = some (53, 80) →
-      (runBlocks m ic initFunc ∅ none 0).exec I
-        { w with memory := (UInt256.ofNat 96).toByteArray.write 0 w.memory 64 32 } = r) :
+    (h : ∀ m ic, ic.symbol "." = some (0, 127) →
+      ic.symbol "&FeScalarStore_runtime" = some (47, 80) →
+      (runBlocks m ic initFunc ∅ none 0).exec I w = r) :
     ((sidecar.model .machine).init args).exec I w = Check.endRun r := by
   rw [show (sidecar.model .machine).init args = sidecar.runSection "init" .machine from rfl,
     Check.runSection_eq (f := initFunc) rfl rfl rfl rfl rfl rfl rfl]
-  simp only [Check.pre, ite_eq_left, Fe.M.exec_bind]
-  simp [Fe.EVM.mstore, Check.toNat_ofNat, UInt256.size]
+  simp [Check.pre]
   rw [h] <;> rfl
 
 end FeProofs.ScalarStore.Sonatina

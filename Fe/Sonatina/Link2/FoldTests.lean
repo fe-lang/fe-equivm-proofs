@@ -5,7 +5,7 @@ import Fe.Sonatina.Link2.RecordTests
 
 The fold kind of `stmtOk` (`foldOk`, `Link2/Templates.lean`): an N0 `define v = e` that no U instruction carries, whose
 value the evaluator (`Fold.foldP`) computes from the values U holds as immediates, held as an immediate of that value.
-Each hazard below is decided by the kernel on Reader's program (corpus v24 `top265-O0/const_trait_provider_contract`,
+Each hazard below is decided by the kernel on Reader's program (corpus v25 `top265-O0/const_trait_provider_contract`,
 `RecordTests.lean`'s fixtures), against the bodies as the program has them (N0) and plans as the reader renames them.
 
 - A plan accepted only by folds: `<ReaderMsg::Stored as Decode<Sol>>::decode_from`, whose `aggregateMake` of no field
@@ -37,12 +37,12 @@ def stmtAt (b : Body) (i : Nat) : Statement := ((b.blocks[0]?).bind (·.statemen
 def bodyOf (P : Program) (func : FuncId) : Body := ((P.funcs[func]?).bind Func.body?).getD default
 
 /-- `recv0::arm1`: `define 0 = sum()`, `return 0`. -/
-def arm1 : Body := bodyOf P P.fn.«const_trait_provider_contract::Reader::recv0::arm1».id
+def arm1 : Body := bodyOf P P.fn.«const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Runtime>».id
 
 /-- `recv0::arm2`: three array elements summed, `define 7 = 4 + 6` (statement 9) and `define 10 = 7 + 9` (statement
     13), checked `u256` adds; each element read (`projectValue`, statements 5, 8, 12) after its `checkIndex` (4, 7,
     11). -/
-def arm2 : Body := bodyOf P P.fn.«const_trait_provider_contract::Reader::recv0::arm2».id
+def arm2 : Body := bodyOf P P.fn.«const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Length>».id
 
 /-- `sum`: an array in a local slot (root 0), then a call of `ends` with an effect argument on it (statement 8). -/
 def sumBody : Body := bodyOf P P.fn.«const_trait_provider_contract::sum».id

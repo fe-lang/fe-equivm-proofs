@@ -1,1 +1,1 @@
-{"contract": "FeScalarStore", "compiler": {"kind": "fe", "version": "26.6.0", "commit": "fae8daa033", "branch": "lean-export", "repository": "https://github.com/sbillig/fe", "sonatina": "1f042432", "optimize": 1, "evmVersion": "osaka"}}
+{"contract": "FeScalarStore", "compiler": {"kind": "fe", "version": "26.7.0", "commit": "a529cd5131", "branch": "profile-v25", "repository": "https://github.com/fe-lang/fe", "sonatina": "16c65592", "optimize": 1, "evmVersion": "osaka"}}

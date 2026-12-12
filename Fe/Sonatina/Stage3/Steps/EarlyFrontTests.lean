@@ -68,7 +68,7 @@ def slotReason {α : Type} (x : Early.Head.Slot α) : String :=
   for (n, file, counts) in [
       ("FeCodeScalar", "Fe/Sonatina/Stage3/Place/Tests/FeCodeScalar.O0.sidecar.json", [0, 0, 0, 0, 0, 0, 0, 22, 0, 0]),
       ("FeConstant", path "FeConstant", [0, 0, 0, 0, 0, 0, 0, 7, 0, 0]),
-      ("FeScalarStore", path "FeScalarStore", [0, 0, 0, 0, 0, 0, 0, 23, 0, 0]),
+      ("FeScalarStore", path "FeScalarStore", [0, 0, 0, 0, 0, 0, 0, 16, 0, 0]),
       ("FeERC20", path "FeERC20", [0, 0, 0, 0, 0, 0, 0, 49, 0, 0]),
       ("Aborter", path "Aborter", [0, 0, 0, 0, 0, 0, 0, 13, 0, 0]),
       ("MultiToken", "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json", [0, 0, 0, 0, 8, 0, 0, 23, 0, 0]),

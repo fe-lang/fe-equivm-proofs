@@ -67,7 +67,7 @@ def refusesRec (what : String) (ps : List String) (sub : String) (e : Early.Rec)
 #eval show IO Unit from do
   for (n, file, counts) in [
       ("FeConstant", path "FeConstant", [22, 55, 0, 0, 0]),
-      ("FeScalarStore", path "FeScalarStore", [38, 92, 0, 0, 0]),
+      ("FeScalarStore", path "FeScalarStore", [36, 79, 0, 0, 0]),
       ("FeERC20", path "FeERC20", [102, 192, 0, 0, 0]),
       ("Aborter", path "Aborter", [38, 77, 2, 0, 53]),
       ("Response", path "Response", [38, 76, 1, 0, 27]),

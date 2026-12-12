@@ -458,25 +458,111 @@ def callWhy (P : Program) (M : HModule) (fns : List FnRec) (func : FuncId) (effe
       | none => none
   | none => some "callee: no record"
 
+/-- `checkFns` over `r`'s closure, naming the first failing record's category under `who`. -/
+def closureWhy (P : Program) (M : HModule) (fns : List FnRec) (r : FnRec) (who : String) : Option String :=
+  let fs := closure M fns r
+  match fs.find? (!checkFn P M fs ·) with
+  | some r' => some s!"{who} callee: {(whyFn P M fs r').getD "?"}"
+  | none => none
+
+/-- `armEffectOk`'s refusal. -/
+def armEffectWhy (P : Program) (e : EntryEffect) : Option String :=
+  match e.source with
+  | .contractField index => if (fieldSlot? P index).isSome then none else some "effect: no field slot"
+  | .rootProvider => if (emptyVal? P (P.types.size + 1) e.ty).isSome then none else some "effect: root provider holds data"
+  | .usesParam _ => some "effect: uses param"
+
+/-- `recvTailOk`'s first refusal. -/
+def recvTailWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
+    (vRoot? : Option Nat) (vRes? : Option (Nat × Class)) (stmts : List HStmt) (term : HTerm) : Option String :=
+  match arm.returnValue, stmts, term with
+  | none, [], .base (.evmReturn (.imm 256 0) (.imm 256 0)) => none
+  | some ret, [⟨[], .base (.call gRet opsRet)⟩], .base .unreachable =>
+    match recOf fns gRet with
+    | none => some "returnValue callee: no record"
+    | some rRet =>
+      if rRet.func? != some ret then some "returnValue callee: another body"
+      else if rRet.arity != 2 then some "returnValue callee: arity"
+      else if !retArgsOk vRoot? vRes? rRet.params opsRet then some "returnValue callee: arguments"
+      else if !noRet M gRet then some "returnValue callee: not noRet"
+      else closureWhy P M fns rRet "returnValue"
+  | some _, _, _ => some "recv shape: return_value"
+  | none, _, _ => some "recv shape: evm_return"
+
+/-- `recvArmAndTailOk`'s first refusal. -/
+def recvArmAndTailWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
+    (vRoot? : Option Nat) (ex : List (Nat × Nat × Class)) : List HStmt → HTerm → Option String
+  | ⟨resArm, .base (.call gArm opsArm)⟩ :: rest, term =>
+    match recOf fns gArm with
+    | none => some "arm callee: no record"
+    | some rArm =>
+      if rArm.func? != some arm.func then some "arm callee: another body"
+      else if rArm.arity != (if arm.decode.isSome then arm.argFields.size else 0) then some "arm callee: arity"
+      else if !armArgsOk P arm vRoot? ex rArm.params opsArm then some "arm callee: arguments"
+      else match closureWhy P M fns rArm "arm" with
+        | some w => some w
+        | none =>
+          match rArm.ret, resArm with
+          | .erased, [] => recvTailWhy P M fns arm vRoot? none rest term
+          | c, [(vRes, _)] =>
+            if c == .erased then some "arm callee: result shape"
+            else if !vRoot?.all (· != vRes) then some "recv shape: arm clobbers root"
+            else recvTailWhy P M fns arm vRoot? (some (vRes, c)) rest term
+          | _, _ => some "arm callee: result shape"
+  | _, _ => some "recv shape: arm call"
+
+/-- `recvDecodeAndRestOk`'s first refusal. -/
+def recvDecodeAndRestWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
+    (vRoot? : Option Nat) (stmts : List HStmt) (term : HTerm) : Option String :=
+  match arm.decode with
+  | none => recvArmAndTailWhy P M fns arm vRoot? [] stmts term
+  | some dec =>
+    match stmts with
+    | ⟨resDec, .base (.call gDec opsDec)⟩ :: rest =>
+      match recOf fns gDec with
+      | none => some "decode callee: no record"
+      | some rDec =>
+        if rDec.func? != some dec then some "decode callee: another body"
+        else if rDec.arity != 1 then some "decode callee: arity"
+        else if !decodeArgsOk vRoot? rDec.params opsDec then some "decode callee: arguments"
+        else match closureWhy P M fns rDec "decode" with
+          | some w => some w
+          | none =>
+            match rDec.ret, resDec with
+            | .erased, [] =>
+              if !arm.argFields.isEmpty then some "recv shape: decode erased with argFields"
+              else if !aggRetOk P (P.funcs.size + 1) dec then some "decode callee: not aggRet"
+              else recvArmAndTailWhy P M fns arm vRoot? [] rest term
+            | .agg cs, [(vMsg, _)] =>
+              if !vRoot?.all (· != vMsg) then some "recv shape: decode clobbers root"
+              else if !arm.argFields.toList.all (fun field => (cs.get? field).isSome) then
+                some "recv shape: missing decoded field"
+              else match takeExtracts vRoot? vMsg cs [] rest with
+                | some (ex, rest') => recvArmAndTailWhy P M fns arm vRoot? ex rest' term
+                | none => some "recv shape: extract_value"
+            | _, _ => some "decode callee: result shape"
+    | _ => some "recv shape: decode call"
+
 /-- `recvOk`'s first refusal. -/
 def recvWhy (P : Program) (M : HModule) (fns : List FnRec) (i : Nat) (w : String) : Option String :=
   match P.contract.runtime.arms[i]? with
   | some arm =>
-    if arm.decode.isSome then some "decodes"
-    else if arm.returnValue.isSome then some "returns a value"
-    else if !rootEmpty P then some "root provider holds data"
-    else if !arm.effects.toList.all (fun e => (effectSlot? P e).isSome) then some "effect: no field slot"
-    else if !synthOk fns w (.recvAbi i) then some "ABI function: no record"
-    else match M.func? w with
-      | some f =>
-        match entryStart? f arm.payable with
-        | some bC =>
-          match f.block? bC with
-          | some ⟨_, [], [⟨[], .base (.call g os)⟩], .base (.evmReturn (.imm 256 0) (.imm 256 0))⟩ =>
-            callWhy P M fns arm.func arm.effects g os
-          | _ => some "ABI function: shape"
-        | none => some "ABI function: no prologue or guard"
-      | none => some "ABI function: none"
+    if !rootEmpty P then some "root provider holds data"
+    else match arm.effects.toList.findSome? (armEffectWhy P) with
+      | some why => some why
+      | none =>
+        if !synthOk fns w (.recvAbi i) then some "ABI function: no record"
+        else match M.func? w with
+          | some f =>
+            match entryStart? f arm.payable with
+            | some bC =>
+              match f.block? bC with
+              | some ⟨_, [], stmts, term⟩ =>
+                let (vRoot?, stmts') := takeObjAlloc stmts
+                recvDecodeAndRestWhy P M fns arm vRoot? stmts' term
+              | _ => some "ABI function: shape"
+            | none => some "ABI function: no prologue or guard"
+          | none => some "ABI function: none"
   | none => some "no arm"
 
 /-- `initOk`'s first refusal. -/
@@ -797,7 +883,11 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
       IO.println s!"arm\t{path}\t{i}\t{arm.name}\tfalse\tno ABI function in the dispatch"
     | some w =>
       let ok := recvOk P M fns i w
-      let why := if ok then "" else (recvWhy P M fns i w).getD "?"
+      let whyOpt := recvWhy P M fns i w
+      if ok != whyOpt.isNone then
+        c := { c with mismatches := c.mismatches + 1 }
+        IO.println s!"armMismatch\t{path}\t{i}\t{arm.name}\t{ok}\t{whyOpt}"
+      let why := if ok then "" else whyOpt.getD "?"
       unless ok do refusedArms := refusedArms ++ [i]
       c := { c with armsOk := c.armsOk + (if ok then 1 else 0) }
       unless ok do c := { c with armWhy := c.armWhy.add (category why) }
@@ -859,7 +949,7 @@ def main (roots : List String) : IO Unit := do
     for l in c.refused.lines "refused" do IO.println l
     for l in c.uncovered.lines "accepted, a callee refused" do IO.println l
     for l in c.needs.lines "needs" do IO.println l
-    IO.println s!"# arms {c.arms}: B5 accepts {c.armsOk}; reach all read {c.armsReachRead}; reach all accepted {c.armsReachAccepted}; live reach all read {c.armsLiveRead}; live reach all accepted {c.armsLiveAccepted}"
+    IO.println s!"# arms {c.arms}: S6 accepts {c.armsOk}; reach all read {c.armsReachRead}; reach all accepted {c.armsReachAccepted}; live reach all read {c.armsLiveRead}; live reach all accepted {c.armsLiveAccepted}"
     for l in c.armWhy.lines "arm refused" do IO.println l
     for l in c.armBlock.lines "arm reach blocked" do IO.println l
     for l in c.armOnly.lines "arm reach blocked only" do IO.println l

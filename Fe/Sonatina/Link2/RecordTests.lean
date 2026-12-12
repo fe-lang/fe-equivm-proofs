@@ -6,7 +6,7 @@ import Fe.IR.Load
 /-!
 # The compiler's record as read: classes from N types, gaps in dead code, and a plan of the folded body renamed
 
-`Reader` (corpus v24 `top265-O0/const_trait_provider_contract/Reader`, `-O0`, record version 3; fixtures in
+`Reader` (corpus v25 `top265-O0/const_trait_provider_contract/Reader`, `-O0`, record version 3; fixtures in
 `Link2/Tests/`, the sidecar byte-identical to the corpus's).
 
 - The record marks the classes it has no `Class` for `{"unsupported": kind}`; the reader takes each from the value's N
@@ -33,7 +33,7 @@ fe_program P from "Fe/Sonatina/Link2/Tests/Reader.O0.spec-ir.json" using lib
 select_fixture ir "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json"
 select_unoptimized irU "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json" like ir
 
-/- The compiler's lowering record of the same compile (`Tests/Reader.O0.link2.json`, corpus v24's). -/
+/- The compiler's lowering record of the same compile (`Tests/Reader.O0.link2.json`, corpus v25's). -/
 link2_plan records from "Fe/Sonatina/Link2/Tests/Reader.O0.link2.json"
   for P from "Fe/Sonatina/Link2/Tests/Reader.O0.spec-ir.json" using lib
   on irU from "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json"

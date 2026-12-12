@@ -194,4 +194,268 @@ theorem reject_proRoot :
     checkFns P (withPro u64Rec.symbol [objAlloc 7]) [{ u64Rec with prologue := [(0, 7)] }] = false := by
   decide +kernel
 
+/-! ## C11b: block parameters and phis -/
+
+section C11b
+
+private def c11bTypes : Array TypeInfo := #[
+  { name := "bool", kind := .bool, storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false },
+  { name := "u256", kind := .int 256 false, storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false },
+  { name := "unit", kind := .tuple #[], storage := none, memory := none, «pinned» := none,
+    needsDrop := false, dropGlue := false, dropImpl := none, dynString := false }
+]
+
+private def mkVal (ty : TypeId) (d : ValueDef) : ValueInfo :=
+  { ty, «mutable» := false, definition := d, name := none }
+
+private def mkBody (paramCount : Nat) (inputs : Array Input) (values : Array ValueInfo)
+    (roots : Array RootInfo) (blocks : Array Fe.IR.Block) : Body :=
+  { paramCount, inputs, values, roots, blocks, entry := 0, unsafeSplits := #[], drops := none,
+    entries := #[], requirements := #[] }
+
+private def mkProg (name : String) (b : Body) : Program :=
+  { version := 1, target := default, types := c11bTypes,
+    funcs := #[{ name, mayReturn := true, kind := .body .func false false 1 b }],
+    contract := default }
+
+private def mkMod (f : HFunc) : HModule :=
+  { structs := [], funcs := [f], globals := [], fixedLimit := none }
+
+private def mkRec (sym : String) (params : List ParamRec) (originPs : List Class)
+    (blocks : List (Nat × List Nat)) (values : List (Nat × ValSrc)) (roots : List (Nat × RootSrc))
+    (stmts : List (Nat × List URange)) (phis : List ((Nat × Nat) × PhiSrc)) : FnRec :=
+  { symbol := sym, origin := .body 0 originPs false, params, ret := .word 256 false,
+    prologue := [], blocks, helpers := [], values, roots, stmts, phis,
+    paramStores := [], edges := [], sides := [], terms := [] }
+
+-- 1. Block parameter phi across branch join
+private def bpBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩,
+    ⟨.param 1 .memory false, .value 1⟩,
+    ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 0 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 1 (.blockParam 3 0)]
+  #[]
+  #[⟨#[], #[], .branch ⟨0, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[], .goto ⟨3, #[⟨1, .copy⟩]⟩⟩,
+    ⟨#[], #[], .goto ⟨3, #[⟨2, .copy⟩]⟩⟩,
+    ⟨#[3], #[], .«return» (some ⟨3, .copy⟩)⟩]
+
+private def bpProg : Program := mkProg "bp_join" bpBody
+
+private def bpFunc : HFunc :=
+  { name := "bp_join", params := [(0, .int 1), (1, .int 256), (2, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [], .base (.br (.var 0) 2 3)⟩,
+      ⟨2, [], [], .base (.jump 4)⟩,
+      ⟨3, [], [], .base (.jump 4)⟩,
+      ⟨4, [⟨30, .int 256, [(.var 1, 2), (.var 2, 3)]⟩], [], .base (.ret [.var 30])⟩
+    ] }
+
+private def bpRec : FnRec := mkRec "bp_join"
+  [⟨.param 0, .word 1 false⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word 256 false⟩]
+  [.word 1 false, .word 256 false, .word 256 false]
+  [(0, [1]), (1, [2]), (2, [3]), (3, [4])]
+  [(0, .value 0), (1, .value 1), (2, .value 2), (3, .value 30)]
+  [] [] [((4, 0), .blockParam 3 0)]
+
+theorem accept_bpJoin : checkFns bpProg (mkMod bpFunc) [bpRec] = true := by
+  decide +kernel
+
+theorem bpJoin_sim : FuncSim bpProg (mkMod bpFunc) bpRec :=
+  checkFn_sound accept_bpJoin List.mem_cons_self
+
+-- 2. Slot phi across branch join
+private def slotBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩,
+    ⟨.param 1 .memory false, .value 1⟩,
+    ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 0 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 1 (.statement 3 2)]
+  #[⟨.localSlot (some "x"), 1, .memory, true⟩]
+  #[⟨#[], #[], .branch ⟨0, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[⟨0, .store ⟨.root 0, #[], 1⟩ ⟨1, .copy⟩⟩], .goto ⟨3, #[]⟩⟩,
+    ⟨#[], #[⟨1, .store ⟨.root 0, #[], 1⟩ ⟨2, .copy⟩⟩], .goto ⟨3, #[]⟩⟩,
+    ⟨#[], #[⟨2, .define 3 (.load ⟨.root 0, #[], 1⟩ .copy)⟩], .«return» (some ⟨3, .copy⟩)⟩]
+
+private def slotProg : Program := mkProg "slot_join" slotBody
+
+private def slotFunc : HFunc :=
+  { name := "slot_join", params := [(0, .int 1), (1, .int 256), (2, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [], .base (.br (.var 0) 2 3)⟩,
+      ⟨2, [], [], .base (.jump 4)⟩,
+      ⟨3, [], [], .base (.jump 4)⟩,
+      ⟨4, [⟨30, .int 256, [(.var 1, 2), (.var 2, 3)]⟩], [], .base (.ret [.var 30])⟩
+    ] }
+
+private def slotRec : FnRec := mkRec "slot_join"
+  [⟨.param 0, .word 1 false⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word 256 false⟩]
+  [.word 1 false, .word 256 false, .word 256 false]
+  [(0, [1]), (1, [2]), (2, [3]), (3, [4])]
+  [(0, .value 0), (1, .value 1), (2, .value 2), (3, .value 30)]
+  [(0, .ssa)]
+  [(0, [⟨2, 0, 0⟩]), (1, [⟨3, 0, 0⟩]), (2, [⟨4, 0, 0⟩])]
+  [((4, 0), .slot 0)]
+
+theorem accept_slotJoin : checkFns slotProg (mkMod slotFunc) [slotRec] = true := by
+  decide +kernel
+
+theorem slotJoin_sim : FuncSim slotProg (mkMod slotFunc) slotRec :=
+  checkFn_sound accept_slotJoin List.mem_cons_self
+
+-- 3. Erased block param with no U phi
+private def erasedBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩,
+    ⟨.param 1 .memory false, .value 1⟩,
+    ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 0 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 2 (.statement 0 0), mkVal 2 (.blockParam 3 0), mkVal 1 (.blockParam 3 1)]
+  #[]
+  #[⟨#[], #[⟨0, .define 3 (.«const» (.value .unit))⟩], .branch ⟨0, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[], .goto ⟨3, #[⟨3, .copy⟩, ⟨1, .copy⟩]⟩⟩,
+    ⟨#[], #[], .goto ⟨3, #[⟨3, .copy⟩, ⟨2, .copy⟩]⟩⟩,
+    ⟨#[4, 5], #[], .«return» (some ⟨5, .copy⟩)⟩]
+
+private def erasedProg : Program := mkProg "erased_param" erasedBody
+
+private def erasedFunc : HFunc :=
+  { name := "erased_param", params := [(0, .int 1), (1, .int 256), (2, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [], .base (.br (.var 0) 2 3)⟩,
+      ⟨2, [], [], .base (.jump 4)⟩,
+      ⟨3, [], [], .base (.jump 4)⟩,
+      ⟨4, [⟨30, .int 256, [(.var 1, 2), (.var 2, 3)]⟩], [], .base (.ret [.var 30])⟩
+    ] }
+
+private def erasedRec : FnRec := mkRec "erased_param"
+  [⟨.param 0, .word 1 false⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word 256 false⟩]
+  [.word 1 false, .word 256 false, .word 256 false]
+  [(0, [1]), (1, [2]), (2, [3]), (3, [4])]
+  [(0, .value 0), (1, .value 1), (2, .value 2), (3, .erased), (4, .erased), (5, .value 30)]
+  [] [(0, [⟨1, 0, 0⟩])] [((4, 0), .blockParam 3 1)]
+
+theorem accept_erasedParam : checkFns erasedProg (mkMod erasedFunc) [erasedRec] = true := by
+  decide +kernel
+
+theorem erasedParam_sim : FuncSim erasedProg (mkMod erasedFunc) erasedRec :=
+  checkFn_sound accept_erasedParam List.mem_cons_self
+
+-- 4. Multiple phis (2 blockParam phis + 1 slot phi) and goto with multiple args
+private def multiBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩,
+    ⟨.param 1 .memory false, .value 1⟩,
+    ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 0 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 1 (.blockParam 3 0), mkVal 1 (.blockParam 3 1), mkVal 1 (.statement 3 2)]
+  #[⟨.localSlot (some "s"), 1, .memory, true⟩]
+  #[⟨#[], #[], .branch ⟨0, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[⟨0, .store ⟨.root 0, #[], 1⟩ ⟨1, .copy⟩⟩], .goto ⟨3, #[⟨1, .copy⟩, ⟨2, .copy⟩]⟩⟩,
+    ⟨#[], #[⟨1, .store ⟨.root 0, #[], 1⟩ ⟨2, .copy⟩⟩], .goto ⟨3, #[⟨2, .copy⟩, ⟨1, .copy⟩]⟩⟩,
+    ⟨#[3, 4], #[⟨2, .define 5 (.load ⟨.root 0, #[], 1⟩ .copy)⟩], .«return» (some ⟨4, .copy⟩)⟩]
+
+private def multiProg : Program := mkProg "multi_phi" multiBody
+
+private def multiFunc : HFunc :=
+  { name := "multi_phi", params := [(0, .int 1), (1, .int 256), (2, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [], .base (.br (.var 0) 2 3)⟩,
+      ⟨2, [], [], .base (.jump 4)⟩,
+      ⟨3, [], [], .base (.jump 4)⟩,
+      ⟨4, [⟨30, .int 256, [(.var 1, 2), (.var 2, 3)]⟩,
+           ⟨31, .int 256, [(.var 2, 2), (.var 1, 3)]⟩,
+           ⟨32, .int 256, [(.var 1, 2), (.var 2, 3)]⟩], [], .base (.ret [.var 31])⟩
+    ] }
+
+private def multiRec : FnRec := mkRec "multi_phi"
+  [⟨.param 0, .word 1 false⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word 256 false⟩]
+  [.word 1 false, .word 256 false, .word 256 false]
+  [(0, [1]), (1, [2]), (2, [3]), (3, [4])]
+  [(0, .value 0), (1, .value 1), (2, .value 2), (3, .value 30), (4, .value 31), (5, .value 32)]
+  [(0, .ssa)]
+  [(0, [⟨2, 0, 0⟩]), (1, [⟨3, 0, 0⟩]), (2, [⟨4, 0, 0⟩])]
+  [((4, 0), .blockParam 3 0), ((4, 1), .blockParam 3 1), ((4, 2), .slot 0)]
+
+theorem accept_multiPhiGotoArgs : checkFns multiProg (mkMod multiFunc) [multiRec] = true := by
+  decide +kernel
+
+theorem multiPhiGotoArgs_sim : FuncSim multiProg (mkMod multiFunc) multiRec :=
+  checkFn_sound accept_multiPhiGotoArgs List.mem_cons_self
+
+-- 5. Refused: mismatched incoming edge operand
+private def bpMismatchFunc : HFunc :=
+  { bpFunc with blocks := bpFunc.blocks.map fun blk =>
+      if blk.id == 4 then { blk with phis := [⟨30, .int 256, [(.var 2, 2), (.var 2, 3)]⟩] } else blk }
+
+theorem reject_mismatchedIncoming : checkFns bpProg (mkMod bpMismatchFunc) [bpRec] = false := by
+  decide +kernel
+
+-- 6. Refused: missing incoming edge
+private def bpMissingFunc : HFunc :=
+  { bpFunc with blocks := bpFunc.blocks.map fun blk =>
+      if blk.id == 4 then { blk with phis := [⟨30, .int 256, [(.var 1, 2)]⟩] } else blk }
+
+theorem reject_missingIncoming : checkFns bpProg (mkMod bpMissingFunc) [bpRec] = false := by
+  decide +kernel
+
+-- 7. Refused: wrong phi class (blockParam passes bool on one edge and u256 on the other; slot stores bool vs u256)
+private def wrongClsBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩,
+    ⟨.param 1 .memory false, .value 1⟩,
+    ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 0 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 1 (.blockParam 3 0)]
+  #[]
+  #[⟨#[], #[], .branch ⟨0, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[], .goto ⟨3, #[⟨0, .copy⟩]⟩⟩,
+    ⟨#[], #[], .goto ⟨3, #[⟨2, .copy⟩]⟩⟩,
+    ⟨#[3], #[], .«return» (some ⟨3, .copy⟩)⟩]
+
+private def wrongClsFunc : HFunc :=
+  { bpFunc with blocks := bpFunc.blocks.map fun blk =>
+      if blk.id == 4 then { blk with phis := [⟨30, .int 256, [(.var 0, 2), (.var 2, 3)]⟩] } else blk }
+
+private def wrongSlotClsBody : Body := mkBody 3
+  #[⟨.param 0 .memory false, .value 0⟩,
+    ⟨.param 1 .memory false, .value 1⟩,
+    ⟨.param 2 .memory false, .value 2⟩]
+  #[mkVal 0 (.entryParam 0), mkVal 1 (.entryParam 1), mkVal 1 (.entryParam 2),
+    mkVal 1 (.statement 3 2)]
+  #[⟨.localSlot (some "x"), 1, .memory, true⟩]
+  #[⟨#[], #[], .branch ⟨0, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[⟨0, .store ⟨.root 0, #[], 0⟩ ⟨0, .copy⟩⟩], .goto ⟨3, #[]⟩⟩,
+    ⟨#[], #[⟨1, .store ⟨.root 0, #[], 1⟩ ⟨2, .copy⟩⟩], .goto ⟨3, #[]⟩⟩,
+    ⟨#[], #[⟨2, .define 3 (.load ⟨.root 0, #[], 1⟩ .copy)⟩], .«return» (some ⟨3, .copy⟩)⟩]
+
+private def wrongSlotClsFunc : HFunc :=
+  { slotFunc with blocks := slotFunc.blocks.map fun blk =>
+      if blk.id == 4 then { blk with phis := [⟨30, .int 256, [(.var 0, 2), (.var 2, 3)]⟩] } else blk }
+
+theorem reject_wrongPhiClass :
+    checkFns (mkProg "bp_join" wrongClsBody) (mkMod wrongClsFunc) [bpRec] = false ∧
+    checkFns (mkProg "slot_join" wrongSlotClsBody) (mkMod wrongSlotClsFunc) [slotRec] = false := by
+  decide +kernel
+
+-- 8. Refused: phi in prologue
+private def proPhiFunc : HFunc :=
+  { bpFunc with blocks := bpFunc.blocks.map fun blk =>
+      if blk.id == 0 then { blk with phis := [⟨99, .int 256, []⟩] } else blk }
+
+theorem reject_phiInPrologue : checkFns bpProg (mkMod proPhiFunc) [bpRec] = false := by
+  decide +kernel
+
+-- 9. Refused: PhiSrc.built
+private def builtRec : FnRec := { bpRec with phis := [((4, 0), .built (.stmt 0))] }
+
+theorem reject_phiBuilt : checkFns bpProg (mkMod bpFunc) [builtRec] = false := by
+  decide +kernel
+
+end C11b
+
 end Fe.Link2.Holder

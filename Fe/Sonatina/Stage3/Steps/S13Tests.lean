@@ -75,7 +75,7 @@ def rejects (what cat : String) (h h' : H.Object) : IO Unit := do
 /-! ## The real records accept -/
 
 #eval show IO Unit from do
-  for (n, i, r) in [("FeConstant", 0, 5), ("FeScalarStore", 2, 6), ("FeERC20", 5, 11),
+  for (n, i, r) in [("FeConstant", 0, 5), ("FeScalarStore", 1, 6), ("FeERC20", 5, 11),
       ("StorageOther", 0, 0), ("Aborter", 0, 4)] do
     let (_, _, pre, h, h') ← load n
     let (ci, cr) := ((changed h.init h'.init).length, (changed h.runtime h'.runtime).length)
@@ -218,7 +218,7 @@ def mutantsReject (n : String) (sec : String) (get : H.Object → HSection)
 #eval show IO Unit from do
   for n in ["FeConstant", "FeScalarStore", "FeERC20"] do
     mutantsReject n "runtime" (·.runtime) fun o S => { o with runtime := S }
-  for n in ["FeScalarStore", "FeERC20"] do
+  for n in ["FeERC20"] do
     mutantsReject n "init" (·.init) fun o S => { o with init := S }
 
 /-! ## A hand-written pair with a phi -/

@@ -5,9 +5,9 @@ import Fe.Sonatina.Link2.FeConstant
 # Slice S1: FeConstant's arm body, as a function (`s4/link2/POC-PLAN.md` §3.3, tip T2c)
 
 `funcSim` for `__FeConstant_recv_0_0` (FeConstant's `answer` arm, `recv0::arm0`), kernel-checked, against the program
-and module tip T0's deployment theorem uses (`Link2/FeConstant.lean`): `P`, the spec-ir of corpus v24's
+and module tip T0's deployment theorem uses (`Link2/FeConstant.lean`): `P`, the spec-ir of corpus v25's
 `feproofs/O0/FeConstant` (`Tests/FeConstant.O0.spec-ir{,.library}.json`), and `irU`, the chain instance's module
-`ir_unoptimized` (`Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json`, corpus v24's).  The record `arm0Rec` is the
+`ir_unoptimized` (`Stage3/Steps/S13Tests/FeConstant.O0.sidecar.json`, corpus v25's).  The record `arm0Rec` is the
 compiler's, from the same compile's lowering record (`records`, `Link2/FeConstant.lean`).  A function-level theorem:
 nothing contract-level is claimed here.
 -/
