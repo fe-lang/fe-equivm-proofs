@@ -133,4 +133,88 @@ def emptyRecord (v : Nat) : Except String (List (String × Except String FnRec))
 #guard (emptyRecord 2) matches .error "lowering record version 2, this reader reads 3"
 #guard (emptyRecord 4) matches .error "lowering record version 4, this reader reads 3"
 
+
+/-! ## Capability-target alias completion (`Read.completeCapAliases`) -/
+
+section
+open Fe.IR
+
+private def aliasProg : Program :=
+  let mkTy (name : String) (kind : TyKind) (pinned : Option AddressSpace := none) : TypeInfo :=
+    { (default : TypeInfo) with name, kind, pinned }
+  { (default : Program) with
+    types := #[
+      mkTy "u256" (.int 256 false),                          -- 0: non-zero-sized
+      mkTy "Evm" (.struct #[]),                              -- 1: zero-sized
+      mkTy "StorageMap" (.struct #[]) (some .storage),       -- 2: pinned, non-zero-sized
+      mkTy "ref u256" (.capability .ref 0),                  -- 3
+      mkTy "view u256" (.capability .view 0),                -- 4
+      mkTy "mut Evm" (.capability .mut 1),                   -- 5
+      mkTy "view Evm" (.capability .view 1),                 -- 6
+      mkTy "ref StorageMap" (.capability .ref 2),            -- 7
+      mkTy "view StorageMap" (.capability .view 2)           -- 8
+    ] }
+
+private def mkPlace (base : PlaceBase) (ty : TypeId) (path : Path := #[]) : IR.Place := ⟨base, path, ty⟩
+
+private def aliasBody : Body :=
+  let v := fun ty : TypeId => { (default : ValueInfo) with ty }
+  { (default : Body) with
+    values := #[
+      v 3, -- 0: ref u256 (carrier, held as value 10)
+      v 4, -- 1: view u256 (omitted, 0 insts, chained from 2 in block 1 -> filled)
+      v 4, -- 2: view u256 (omitted, 0 insts, from 0 -> filled)
+      v 7, -- 3: ref StorageMap (carrier, held as value 11)
+      v 8, -- 4: view StorageMap (omitted, 0 insts, from 3 -> filled)
+      v 5, -- 5: mut Evm (carrier, held as value 12)
+      v 6, -- 6: view Evm (zero-sized target -> MUST stay omitted!)
+      v 4, -- 7: view u256 (nonzero U insts -> MUST stay omitted!)
+      v 4, -- 8: view u256 (non-empty path -> MUST stay omitted!)
+      v 4, -- 9: view u256 (carrier 10 is .erased -> MUST stay omitted!)
+      v 5, -- 10: mut Evm (.erased carrier)
+      v 4, -- 11: view u256 (from root 0 -> MUST stay omitted!)
+      v 4  -- 12: view u256 (already mapped to .value 99 -> MUST stay .value 99!)
+    ],
+    blocks := #[
+      ⟨#[], #[
+        ⟨0, .define 1 (.makeView (mkPlace (.capabilityTarget 2) 0) .read)⟩,
+        ⟨1, .define 4 (.borrow (mkPlace (.capabilityTarget 3) 2) .ref none)⟩,
+        ⟨2, .define 6 (.makeView (mkPlace (.capabilityTarget 5) 1) .read)⟩,
+        ⟨3, .define 7 (.makeView (mkPlace (.capabilityTarget 0) 0) .read)⟩,
+        ⟨4, .define 8 (.makeView (mkPlace (.capabilityTarget 0) 0 #[.field 0]) .read)⟩,
+        ⟨5, .define 9 (.makeView (mkPlace (.capabilityTarget 10) 0) .read)⟩,
+        ⟨6, .define 11 (.makeView (mkPlace (.root 0) 0) .read)⟩,
+        ⟨7, .define 12 (.makeView (mkPlace (.capabilityTarget 0) 0) .read)⟩
+      ], .unreachable⟩,
+      ⟨#[], #[
+        ⟨8, .define 2 (.makeView (mkPlace (.capabilityTarget 0) 0) .read)⟩
+      ], .unreachable⟩
+    ] }
+
+private def aliasRec : FnRec :=
+  { FnRec.ofEntry "alias_test" .initRoot with
+    values := [(0, .value 10), (3, .value 11), (5, .value 12), (10, .erased), (12, .value 99)],
+    stmts := [
+      (0, [⟨1, 0, 0⟩]), (1, [⟨1, 0, 0⟩]), (2, [⟨1, 0, 0⟩]),
+      (3, [⟨1, 0, 1⟩]), (4, [⟨1, 0, 0⟩]), (5, [⟨1, 0, 0⟩]),
+      (6, [⟨1, 0, 0⟩]), (7, [⟨1, 0, 0⟩]), (8, [⟨1, 0, 0⟩])
+    ] }
+
+private def aliasCompleted : FnRec := Read.completeCapAliases aliasProg aliasBody aliasRec
+
+-- `completeCapAliases` fills omitted 0-instruction `makeView`/`borrow` aliases (including chained out-of-order
+-- aliases and pinned zero-field storage structs), while leaving zero-sized (`view Evm`), erased-carrier, nonzero-inst,
+-- non-empty-path, root-based, and already-mapped entries untouched.
+#guard aliasCompleted.val 1 == some (.var 10)
+#guard aliasCompleted.val 2 == some (.var 10)
+#guard aliasCompleted.val 4 == some (.var 11)
+#guard aliasCompleted.val 6 == none
+#guard aliasCompleted.val 7 == none
+#guard aliasCompleted.val 8 == none
+#guard aliasCompleted.val 9 == none
+#guard aliasCompleted.val 11 == none
+#guard aliasCompleted.val 12 == some (.var 99)
+
+end
+
 end Fe.Link2.Reader
