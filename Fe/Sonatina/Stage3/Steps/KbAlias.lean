@@ -1333,6 +1333,316 @@ theorem checkWitness_sound {code : Bool} {structs : List (String × List Ty)} {g
       (aliasSim hP' ⟨RW, hRW', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFastPure codeStepM_sound hP' hW))⟩
         hR' c I hcf (Transfer.code_sound hcf (hcs rfl)))
 
+/-- Witness-parameterized `WfW` at an explicit dominator tree `TD`. -/
+def WfWW (T : Transfer) (f : HFunc) (TD : Steps.DomTree) (R RW : Hint) (L : List (Nat × Operand)) : Prop :=
+  ∀ v t, L.lookup v = some t → ∃ b k blk s t₀, f.block? b = some blk ∧ blk.body[k]? = some s ∧
+    AliasAt T f R RW blk k s v t₀ ∧ (t₀ = t ∨ ∃ xd, t₀ = .var xd ∧ L.lookup xd = some t) ∧
+    (∀ x, t = .var x → DomAt f.skel TD b k x) ∧ (∀ xd, t₀ = .var xd → DomAt f.skel TD b k xd)
+
+private theorem wfWW_of_aliasWfM {T : Transfer} {f : HFunc} {TD : Steps.DomTree} {R RW : Hint}
+    (hP : hPreWith f.skel TD = true) {L : List (Nat × Operand)}
+    (h : aliasWfM T f f.blockMap (Steps.defsOf f.skel) TD f.defMap R RW L = true) :
+    WfWW T f TD R RW L := by
+  intro v t hl
+  have hm := Steps.mem_of_lookup hl
+  have he := List.all_eq_true.mp h (v, t) hm
+  dsimp only at he
+  cases hdm : f.defMap.find? v with
+  | none => rw [hdm] at he; cases he
+  | some q =>
+    obtain ⟨bId, k, s⟩ := q
+    rw [hdm] at he; dsimp only at he
+    cases hbm : f.blockMap.find? bId with
+    | none => rw [hbm] at he; cases he
+    | some b =>
+      rw [hbm] at he; dsimp only at he
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ MemLeg.hblock?_of_memW hP hbm'
+      have hfb : f.block? bId = some b := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = b := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs' hbId
+      have hbid : b.id = bId := hbId
+      have hvar : ∀ xd, ((t == .var xd || (Steps.NatMap.ofList L).find? xd == some t) &&
+          useOk (Steps.defsOf f.skel) TD b.id k t && useOk (Steps.defsOf f.skel) TD b.id k (.var xd)) = true →
+          ((Operand.var xd = t ∨ ∃ xd', Operand.var xd = .var xd' ∧ L.lookup xd' = some t) ∧
+            (∀ x, t = .var x → DomAt f.skel TD b.id k x) ∧
+            (∀ xd', Operand.var xd = .var xd' → DomAt f.skel TD b.id k xd')) := by
+        intro xd hok
+        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Steps.NatMap.find?_ofList] at hok
+        obtain ⟨⟨hxd, hu⟩, hu'⟩ := hok
+        refine ⟨?_, fun x hx => ?_, fun xd' hx => ?_⟩
+        · rcases hxd with h1 | h1
+          · exact Or.inl h1.symm
+          · exact Or.inr ⟨xd, rfl, h1⟩
+        · subst hx
+          exact Steps.useOk_sound (hPreWith_ids hP) hu
+        · cases hx
+          exact Steps.useOk_sound (hPreWith_ids hP) hu'
+      unfold entryOkAt at he
+      cases hid : identityOf s with
+      | none =>
+        cases hfm : fitIdOf s with
+        | none =>
+          cases hmk : maskOf s with
+          | none =>
+            cases hsx : sextOf s with
+            | none =>
+              cases hfo : foldOf s with
+              | none =>
+                cases hdc : decidedBy (factsTakeT T R b k) s v with
+                | none =>
+                  cases hcc : cmpConst (kTake b k) s with
+                  | none => simp [hid, hfm, hmk, hsx, hfo, hdc, hcc] at he
+                  | some p =>
+                    obtain ⟨v', bb⟩ := p
+                    simp only [hid, hfm, hmk, hsx, hfo, hdc, hcc, Bool.and_eq_true, beq_iff_eq] at he
+                    obtain ⟨-, rfl, rfl⟩ := he
+                    exact ⟨b.id, k, b, s, .imm 1 (if bb then 1 else 0), hbid ▸ hfb, hs',
+                      Or.inr (Or.inr (Or.inr ⟨bb, hcc, rfl⟩)), Or.inl rfl,
+                      (fun x hx => by cases hx), (fun xd hx => by cases hx)⟩
+                | some bb =>
+                  simp only [hid, hfm, hmk, hsx, hfo, hdc, Bool.and_eq_true, beq_iff_eq] at he
+                  obtain ⟨-, rfl⟩ := he
+                  exact ⟨b.id, k, b, s, .imm 1 (if bb then 1 else 0), hbid ▸ hfb, hs',
+                    Or.inr (Or.inr (Or.inl ⟨bb, hdc, rfl⟩)), Or.inl rfl,
+                    (fun x hx => by cases hx), (fun xd hx => by cases hx)⟩
+              | some p =>
+                obtain ⟨v', w, n⟩ := p
+                simp only [hid, hfm, hmk, hsx, hfo, Bool.and_eq_true, beq_iff_eq] at he
+                obtain ⟨rfl, rfl⟩ := he
+                exact ⟨b.id, k, b, s, .imm w n, hbid ▸ hfb, hs', Or.inr (Or.inl ⟨w, n, rfl, hfo⟩),
+                  Or.inl rfl, (fun x hx => by cases hx), (fun xd hx => by cases hx)⟩
+            | some p =>
+              obtain ⟨v', bi, xd⟩ := p
+              simp only [hid, hfm, hmk, hsx, Bool.and_eq_true, beq_iff_eq] at he
+              obtain ⟨⟨rfl, hsk⟩, hok⟩ := he
+              exact ⟨b.id, k, b, s, .var xd, hbid ▸ hfb, hs',
+                Or.inl ⟨xd, rfl, Or.inr (Or.inr (Or.inr ⟨bi, hsx, hsk⟩))⟩, hvar xd (by simpa using hok)⟩
+          | some p =>
+            obtain ⟨v', xd, m⟩ := p
+            simp only [hid, hfm, hmk, Bool.and_eq_true, beq_iff_eq] at he
+            obtain ⟨⟨rfl, hr⟩, hok⟩ := he
+            exact ⟨b.id, k, b, s, .var xd, hbid ▸ hfb, hs',
+              Or.inl ⟨xd, rfl, Or.inr (Or.inr (Or.inl ⟨m, hmk, hr⟩))⟩, hvar xd (by simpa using hok)⟩
+        | some p =>
+          obtain ⟨v', xd⟩ := p
+          simp only [hid, hfm, Bool.and_eq_true, beq_iff_eq] at he
+          obtain ⟨rfl, hok⟩ := he
+          exact ⟨b.id, k, b, s, .var xd, hbid ▸ hfb, hs',
+            Or.inl ⟨xd, rfl, Or.inr (Or.inl hfm)⟩, hvar xd (by simpa using hok)⟩
+      | some p =>
+        obtain ⟨v', xd⟩ := p
+        simp only [hid, Bool.and_eq_true, beq_iff_eq] at he
+        obtain ⟨rfl, hok⟩ := he
+        exact ⟨b.id, k, b, s, .var xd, hbid ▸ hfb, hs',
+          Or.inl ⟨xd, rfl, Or.inl hid⟩, hvar xd (by simpa using hok)⟩
+
+private theorem aliasWfM_of_aliasWfFastPureW {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
+    {f : HFunc} {TD : Steps.DomTree} {R RW : Hint} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true)
+    (h : aliasWfFastPure sm T f f.blockMap (Steps.defsOf f.skel) TD f.defMap R RW L = true) :
+    aliasWfM T f f.blockMap (Steps.defsOf f.skel) TD f.defMap R RW L = true := by
+  unfold aliasWfFastPure at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hwalk, hall⟩ := h
+  unfold aliasWfM
+  refine List.all_eq_true.mpr fun ⟨v, t⟩ hp => ?_
+  have he := List.all_eq_true.mp hall (v, t) hp
+  dsimp only at he ⊢
+  cases hdm : f.defMap.find? v with
+  | none => rw [hdm] at he; cases he
+  | some q =>
+    obtain ⟨bId, k, s⟩ := q
+    rw [hdm] at he; dsimp only at he ⊢
+    cases hbm : f.blockMap.find? bId with
+    | none => rw [hbm] at he; cases he
+    | some b =>
+      rw [hbm] at he; dsimp only at he ⊢
+      split at he
+      · exact entryOkAtPure_imp_entryOkAt he
+      · cases hby : (L.foldl _ Steps.NatMap.empty).find? bId with
+        | none => rw [hby] at he; cases he
+        | some kMap =>
+          rw [hby] at he
+          have hmem : (v, t) ∈ (kMap.find? k).getD [] := by simpa using he
+          obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+          have hfb' : f.block? bId = some blk' := hbId ▸ MemLeg.hblock?_of_memW hP hbm'
+          have hfb : f.block? bId = some b := HFunc.blockMap_find? f bId ▸ hbm
+          have hbk : blk' = b := Option.some.inj (hfb'.symm.trans hfb)
+          subst hbk
+          have hw := List.all_eq_true.mp hwalk blk' hbm'
+          rw [hbId, hby] at hw
+          dsimp only at hw
+          rw [← hbId] at hw
+          have hF0 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? blk'.id).getD [])).Equiv none
+              (factsTakeT T R blk' 0) := by
+            rw [Steps.NatMap.find?_ofList]
+            exact RangeH.FactsM.ofList_equiv none (R.get blk'.id)
+          have hres := bodyWalkEntriesPure_sound hsm f (Steps.defsOf f.skel) TD R RW (Steps.NatMap.ofList L) blk' kMap
+            [] blk'.body (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? blk'.id).getD [])) .empty
+            rfl hF0 (fun _ => rfl) hw k s hs' v t
+          simpa using hres (by simpa using hmem)
+
+private theorem WfWW.locatedDefW {T : Transfer} {f : HFunc} {TD : Steps.DomTree} {R RW : Hint}
+    {L : List (Nat × Operand)} (hW : WfWW T f TD R RW L) : AliasGen.LocatedDefW f TD L := fun v t hl => by
+  obtain ⟨b, k, blk, s, t₀, hb, hs, hid, -, hdx, -⟩ := hW v t hl
+  obtain ⟨ty, hty⟩ := hid.dsts
+  exact ⟨b, k, blk, s, hb, hs, by simp [hty], fun _ => hdx⟩
+
+private theorem hid_aliasW {c : H.Ctx} {I : ExecutionEnv} {T : Transfer} {f : HFunc} {TD : Steps.DomTree}
+    {R RW : Hint} {L : List (Nat × Operand)} (hP : hPreWith f.skel TD = true) (hW : WfWW T f TD R RW L)
+    {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val} (hα : AliasGen.AliasPointW f TD L b k e)
+    (hcf : CalldataFits I) (hF : (factsTakeT T R blk k).Holds e)
+    (hG : Facts.Holds e ⟨(gTake T f R RW blk k).iv, []⟩) (hK : (kTake blk k).Holds e)
+    (hE : BoundFit e) (h : HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
+    ∀ v t, L.lookup v = some t → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+      ∃ w, vals[j]? = some w ∧ H.evalOp e t = some w := by
+  intro v t hl j hj
+  obtain ⟨ba, ka, bk, sv, t₀, hbl, hsv, hidv, ht₀, -, hdxd⟩ := hW v t hl
+  obtain ⟨ty, hty⟩ := hidv.dsts
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
+  obtain ⟨tv, htv, rfl⟩ := hstep_alias hcf hF hG hK hE h hbv hidv
+  obtain rfl : j = 0 := by
+    rw [hty] at hj
+    cases j with
+    | zero => rfl
+    | succ j => simp at hj
+  refine ⟨tv, by simp, ?_⟩
+  rcases ht₀ with rfl | ⟨xd, rfl, hxl⟩
+  · exact htv
+  · obtain ⟨val, h1, h2⟩ := hα xd t hxl (hdxd xd rfl) (hW.locatedDefW.target hP hxl hb hr (hdxd xd rfl))
+    have h3 : e[xd]? = some tv := htv
+    rw [h3] at h1
+    cases h1
+    exact h2
+
+private theorem hid_callW {T : Transfer} {f : HFunc} {TD : Steps.DomTree} {R RW : Hint}
+    {L : List (Nat × Operand)} (hP : hPreWith f.skel TD = true) (hW : WfWW T f TD R RW L)
+    {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk) (hs : blk.body[k]? = some s)
+    {g : String} {as : List Operand} (hsi : s.inst = .base (.call g as)) {v : Nat} {t : Operand}
+    (hl : L.lookup v = some t) (hvm : v ∈ s.dsts.map (·.1)) : False := by
+  obtain ⟨ba, ka, bk, sv, t₀, hbl, hsv, hid, -⟩ := hW v t hl
+  obtain ⟨ty, hty⟩ := hid.dsts
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hbl hsv (by simp [hty]) hb hs hvm
+  rcases hid with ⟨xd, -, hid | hfm | ⟨m, hm, -⟩ | ⟨bi, hsx, -⟩⟩ | ⟨w, n, -, hf⟩ | ⟨bb, hd, -⟩ | ⟨bb, hc, -⟩
+  · rcases s with ⟨ds, i⟩; simp only at hsi; subst hsi; simp [identityOf] at hid
+  · rw [fitIdOf_eq_none fun op a b h => by rw [hsi] at h; cases h] at hfm; cases hfm
+  · rw [maskOf_eq_none fun op a b h => by rw [hsi] at h; cases h] at hm; cases hm
+  · rw [KbBits.sextOf_inst hsx] at hsi; cases hsi
+  · rw [foldOf_eq_none (fun op a b h => by rw [hsi] at h; cases h)
+      (fun op a b h => by rw [hsi] at h; cases h) (fun a h => by rw [hsi] at h; cases h)
+      (fun op a ty h => by rw [hsi] at h; cases h) (fun ws h => by rw [hsi] at h; cases h)] at hf
+    cases hf
+  · exact decidedBy_ne_call hd hsi
+  · obtain ⟨-, op, a, b, hsi', -⟩ := cmpConst_shape hc
+    rw [hsi] at hsi'; cases hsi'
+
+private def clientW {c : H.Ctx} {I : ExecutionEnv} {T : Transfer} {f : HFunc} {TD : Steps.DomTree}
+    {R RW : Hint} {L : List (Nat × Operand)} (hP : hPreWith f.skel TD = true)
+    (hW : WfWW T f TD R RW L) (hok : hintOkTW T f TD.reach R = true) (hokW : hintOkTW .word f TD.reach RW = true)
+    (hcf : CalldataFits I) (hT : T.IntSound I) :
+    AliasGen.ClientVW f TD L c I (SimInv.eqSubV c I) where
+  P b k e st := (∀ blk, f.block? b = some blk → ClaimsAt T f R RW blk k e st) ∧ BoundFit e
+  stepOk hb _ hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    obtain ⟨hFi, hFw, hFg, hFk⟩ := hF.1 _ hb
+    rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, KbBits.kTake_succ hs]
+    exact ⟨hT.step hFi hst hbv, wstep_wholds hcf hV.1 hFw hst hbv, gstep_holds hFi hFg hV.1 hst hbv hadv,
+      KbBits.kstep_holds hFk hst hbv⟩),
+    hF.2.bindVals hbv⟩
+  stepCall hb _ hs _ hV hF hsi hbv _ hadv _ := ⟨fun _ hb' => (by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    obtain ⟨hFi, hFw, hFg, hFk⟩ := hF.1 _ hb
+    rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, KbBits.kTake_succ hs]
+    exact ⟨hT.call hFi hsi hbv, wstep_wholds_call hV.1 hadv hFw hsi hbv, gstep_call hFg hV.1 hsi hbv hadv,
+      KbBits.kstep_call hFk hsi hbv⟩),
+    hF.2.bindVals hbv⟩
+  hidStep hb hr hs hα _ hF hst hbv :=
+    AliasGen.completes_of_idxW hP hW.locatedDefW.mix hb hr hs hbv
+      (hid_aliasW hP hW hb hr hs hα hcf (hF.1 _ hb).1 (hF.1 _ hb).2.2.1.2 (hF.1 _ hb).2.2.2 hF.2 hst hbv)
+  hidCall hb hr hs _ _ _ hsi hbv := AliasGen.completes_of_idxW hP hW.locatedDefW.mix hb hr hs hbv
+    fun _ _ hl _ hj => (hid_callW hP hW hb hs hsi hl (mem_of_idx hj)).elim
+  Pb env st prev b := RBlkT T f R env prev b ∧ RBlkW f RW env st prev b ∧ RBlkG f RW env st b ∧ BoundFit env
+  zero hb hi _ _ hR he := ⟨fun _ hb' => by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    refine ⟨holds_enterTW hok hb hi hR.1 he, RangeClientV.holds_enter_wW hokW hb hi hR.2.1 he, ?_,
+      by rw [KbBits.kTake_zero]; exact KbBits.holds_nil _⟩
+    rw [gTake_zero]
+    exact guard_enter (hR.2.2.1 _ hb) he, hR.2.2.2.enter he⟩
+  edge hb _ _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
+    obtain rfl := Option.some.inj hp
+    obtain rfl := Option.some.inj (hb.symm.trans hpb)
+    exact edgeFacts_holds (hF.1 _ hb).1 ht⟩, ⟨(fun h => by cases h), fun p pb hp hpb => by
+    obtain rfl := Option.some.inj hp
+    obtain rfl := Option.some.inj (hb.symm.trans hpb)
+    exact edgeFacts_wholds (hF.1 _ hb).2.1 ht⟩, fun _ hd => guard_edge hb (hF.1 _ hb).2.1 ht hd, hF.2⟩
+  init hb hp _ := ⟨⟨fun _ => hintOkTW_entry_nil (hT.entry f) hok hb, fun _ _ hp => by cases hp⟩,
+    ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkTW_entry hokW hb), fun _ _ hp => by cases hp⟩,
+    fun blk' hblk => by
+      have hid := List.find?_some hblk
+      simp only [beq_iff_eq] at hid
+      rw [guardOf_head (by rw [hb, Option.map_some, hid])]
+      exact ⟨fun _ _ h => by simp at h, fun _ _ h => by simp at h, fun _ h => by simp at h⟩,
+    BoundFit.empty.bindVals hp⟩
+
+private theorem hintOkTW_nil_of_phis_nodup {T : Transfer} {f : HFunc} {reach : Steps.NatMap Unit}
+    (h : (f.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true) :
+    hintOkTW T f reach [] = true := by
+  unfold hintOkTW
+  refine List.all_eq_true.mpr fun blk hbm => ?_
+  have hnd := List.all_eq_true.mp h blk hbm
+  simp [Steps.NatMap.ofList, Steps.NatMap.find?, Facts.impliesIv, hnd]
+
+/-- Soundness of `KbAlias.checkWitnessWithDom` (`FuncSimV`). -/
+theorem checkWitnessWithDom_sound {code : Bool} {structs : List (String × List Ty)} {globals : List HGlobal}
+    {TD : Steps.DomTree} {f₁ f₂ : HFunc} {R RW : Hint} {L : List (Nat × Operand)}
+    (h : checkWitnessWithDom code structs globals TD f₁ f₂ R RW L = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I)
+    (hcs : code = true → CodeFits I) : FuncSimV c I f₂ f₁ := by
+  unfold checkWitnessWithDom at h
+  dsimp only [DomScope.ofWithDom] at h
+  split at h; · cases h
+  rename_i hP
+  have hP' : hPreWith f₁.skel TD = true := by simpa using hP
+  split at h; · cases h
+  rename_i hnil
+  have hokNil : (f₁.blocks.all fun blk => decide ((blk.phis.map (·.dst)).Nodup)) = true := by simpa using hnil
+  simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hokR, hokRW⟩, hW⟩, hAdce⟩ := h
+  have hRW' : hintOkTW .word f₁ TD.reach RW = true := by
+    cases RW with
+    | nil => exact hintOkTW_nil_of_phis_nodup hokNil
+    | cons hd tl =>
+      simp only [List.isEmpty_cons, Bool.false_or, Bool.false_eq_true, and_false, ↓reduceIte] at hokRW
+      exact hintOkTW_of_hintOkWithM_hPreWith wstepM_sound hP' hokRW
+  cases code with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hokR hW
+    have hR' : hintOkTW .int f₁ TD.reach R = true := by
+      cases R with
+      | nil => exact hintOkTW_nil_of_phis_nodup hokNil
+      | cons hd tl =>
+        simp only [List.isEmpty_cons, Bool.false_or, Bool.false_eq_true, false_and, ↓reduceIte] at hokR
+        exact hintOkTW_of_hintOkWithM_hPreWith stepFactsM_sound hP' hokR
+    have hwf := wfWW_of_aliasWfM hP' (aliasWfM_of_aliasWfFastPureW stepFactsM_sound hP' hW)
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncWithDom_sound hAdce c I hc hg))
+      (AliasGen.aliasSimV_genW hP' hwf.locatedDefW.located (hwf.locatedDefW.covered hP')
+        (clientW hP' hwf hR' hRW' hcf (Transfer.int_sound hcf)))
+  | true =>
+    simp only [↓reduceIte] at hokR hW
+    have hR' : hintOkTW .code f₁ TD.reach R = true := by
+      cases R with
+      | nil => exact hintOkTW_nil_of_phis_nodup hokNil
+      | cons hd tl =>
+        simp only [List.isEmpty_cons, Bool.false_or, Bool.false_eq_true, false_and, ↓reduceIte] at hokR
+        exact hintOkTW_of_hintOkWithM_hPreWith codeStepM_sound hP' hokR
+    have hwf := wfWW_of_aliasWfM hP' (aliasWfM_of_aliasWfFastPureW codeStepM_sound hP' hW)
+    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncWithDom_sound hAdce c I hc hg))
+      (AliasGen.aliasSimV_genW hP' hwf.locatedDefW.located (hwf.locatedDefW.covered hP')
+        (clientW hP' hwf hR' hRW' hcf (Transfer.code_sound hcf (hcs rfl))))
+
 /-- Why an entry of `L` is refused (a diagnostic): the statement `v = ...` that defines it, and for an alias `x` that is a value,
     what the claims say of `x` there and how `x` is defined; for an immediate, the constant. -/
 def whyEntry (T : Transfer) (f : HFunc) (R RW : Hint) (L : List (Nat × Operand)) : Option String :=

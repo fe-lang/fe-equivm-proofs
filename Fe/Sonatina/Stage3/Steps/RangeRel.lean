@@ -662,4 +662,234 @@ theorem decidedAlign_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre
       simp [h0 hdef hsupp (.inr hsi') (by simpa using hz)]
     · cases hz
 
+/-- Witness-parameterized `defOf_spec`. -/
+theorem defOf_specW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {x ba ka : Nat} {s : HStmt} (h : defOf f x = some (ba, ka, s)) :
+    ∃ blk, f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ x ∈ s.dsts.map (·.1) := by
+  obtain ⟨b, hbm, hb⟩ := List.exists_of_findSome?_eq_some h
+  cases hq : b.body.zipIdx.find? (fun q => q.1.dsts.any (·.1 == x)) with
+  | none => rw [hq] at hb; cases hb
+  | some q =>
+    rw [hq] at hb
+    obtain ⟨s', k'⟩ := q
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hb
+    obtain ⟨rfl, rfl, rfl⟩ := hb
+    have hmem := List.mem_of_find?_eq_some hq
+    have hany := List.find?_some hq
+    simp only [List.any_eq_true, beq_iff_eq] at hany
+    obtain ⟨d, hd, rfl⟩ := hany
+    exact ⟨b, MemLeg.hblock?_of_memW hP hbm, List.mem_zipIdx_iff_getElem?.mp hmem, List.mem_map_of_mem hd⟩
+
+/-- Witness-parameterized `defOf_val`. -/
+theorem defOf_valW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {b k : Nat} {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) {t ba ka : Nat} {s : HStmt}
+    (hdef : defOf f t = some (ba, ka, s))
+    (hdom : DomAt f.skel TD b k t) (hsupp : pureSupp s = true) {T : H.Val} (hT : e[t]? = some T) :
+    pureVal c e st s.inst = some T := by
+  obtain ⟨blk, hblk, hs, ht⟩ := defOf_specW hP hdef
+  obtain ⟨-, w, hw, hv⟩ := hd ba ka blk s hblk hs hsupp t ht hdom
+  rw [hT] at hw
+  cases hw
+  exact hv
+
+/-- Witness-parameterized `offOf_word`. -/
+theorem offOf_wordW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {b k : Nat} {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) {p q n : Nat}
+    (hp : DomAt f.skel TD b k p) (hq : DomAt f.skel TD b k q)
+    (h : offOf f p q = some n) {X Y : H.Val} (hX : e[p]? = some X) (hY : e[q]? = some Y) :
+    X.bits = 256 ∧ Y.bits = 256 ∧ n < 2 ^ 256 ∧ st.word X % 2 ^ 256 = (st.word Y + n) % 2 ^ 256 := by
+  unfold offOf at h
+  cases hA : (defOf f p).bind fun d => addImmOf d.2.2 q with
+  | some n' =>
+    rw [hA, Option.some_or] at h
+    cases h
+    obtain ⟨⟨ba, ka, s⟩, hdef, hadd⟩ := Option.bind_eq_some_iff.mp hA
+    obtain ⟨hsupp, hlt, hsi⟩ := addImmOf_spec hadd
+    have hv := defOf_valW hP hd hdef hp hsupp hX
+    rcases hsi with hsi | hsi <;> rw [hsi] at hv <;> obtain ⟨X', B, hX', -, hB, hbin⟩ := pureVal_bin hv
+    · have hX'' : X' = Y := by simpa [H.evalOp, hY] using hX'.symm
+      have hB' : B = .int 256 n := by simpa [H.evalOp] using hB.symm
+      subst hX'' hB'
+      have hYb : X'.bits = 256 := binVal_bits hbin
+      obtain ⟨hXb, hw⟩ := RangeH.binVal_word hYb rfl hbin
+      have h1 := wrap256_cast ((st.word X' : Int) + ((st.word (H.Val.int 256 n) : Nat) : Int))
+      have h2 : st.word (H.Val.int 256 n) = n := rfl
+      simp only [BinOp.eval] at hw
+      refine ⟨hXb, hYb, hlt, ?_⟩
+      rw [hw]
+      omega
+    · have hX'' : B = Y := by simpa [H.evalOp, hY] using hB.symm
+      have hB' : X' = .int 256 n := by simpa [H.evalOp] using hX'.symm
+      subst hX'' hB'
+      have hYb : B.bits = 256 := (binVal_bits hbin).symm
+      obtain ⟨hXb, hw⟩ := RangeH.binVal_word rfl hYb hbin
+      have h1 := wrap256_cast (((st.word (H.Val.int 256 n) : Nat) : Int) + (st.word B : Int))
+      have h2 : st.word (H.Val.int 256 n) = n := rfl
+      simp only [BinOp.eval] at hw
+      refine ⟨hXb, hYb, hlt, ?_⟩
+      rw [hw]
+      omega
+  | none =>
+    rw [hA, Option.none_or] at h
+    obtain ⟨⟨ba, ka, s⟩, hdef, hsub⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨hsupp, hlt, hsi⟩ := subImmOf_spec hsub
+    have hv := defOf_valW hP hd hdef hq hsupp hY
+    rw [hsi] at hv
+    obtain ⟨X', B, hX', -, hB, hbin⟩ := pureVal_bin hv
+    have hX'' : X' = X := by simpa [H.evalOp, hX] using hX'.symm
+    have hB' : B = .int 256 n := by simpa [H.evalOp] using hB.symm
+    subst hX'' hB'
+    have hXb : X'.bits = 256 := binVal_bits hbin
+    obtain ⟨hYb, hw⟩ := RangeH.binVal_word hXb rfl hbin
+    have h1 := wrap256_cast ((st.word X' : Int) - ((st.word (H.Val.int 256 n) : Nat) : Int))
+    have h2 : st.word (H.Val.int 256 n) = n := rfl
+    simp only [BinOp.eval] at hw
+    refine ⟨hXb, hYb, hlt, ?_⟩
+    rw [hw]
+    omega
+
+/-- Witness-parameterized `decidedRel_sound`. -/
+theorem decidedRel_soundW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree}
+    (hP : hPreWith f.skel TD = true) {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {F FW : RangeH.Facts} {e : HEnv} {st st' : H.State} {vals : List H.Val} {v : Nat} {bb : Bool}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) (hF : F.Holds e) (hW : FW.WHolds st e) (hE : BoundFit e)
+    (hdec : decidedRel f F FW s v = some bb) (h : HStep c I e st s (.ok vals st')) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  obtain ⟨ty, op, p, q, hsd, hsi, hrest⟩ := decidedRel_dsts hdec
+  refine ⟨ty, hsd, ?_⟩
+  have hi : H.stepInst c I e st s.inst = .ok vals st' := by
+    cases h with
+    | ok hi => exact hi
+    | alloca hs' _ _ _ => rw [hsi] at hs'; cases hs'
+    | objAlloc hs' _ _ _ => rw [hsi] at hs'; cases hs'
+    | malloc hs' _ _ _ _ _ => rw [hsi] at hs'; cases hs'
+  rw [hsi] at hi
+  obtain ⟨X, Y, hX, hY, rfl⟩ := stepInst_cmp hi
+  have hX' : e[p]? = some X := by simpa [H.evalOp] using hX
+  have hY' : e[q]? = some Y := by simpa [H.evalOp] using hY
+  have hdom := MemLeg.ops_domAtW hP hb hr hs
+  have hpd : DomAt f.skel TD b k p := hdom (.var p) (by simp [hsi, HInst.args, HInst.skel, Inst.args]) p rfl
+  have hqd : DomAt f.skel TD b k q := hdom (.var q) (by simp [hsi, HInst.args, HInst.skel, Inst.args]) q rfl
+  cases hfw : relFwd f F FW op p q with
+  | some t =>
+    rw [hfw, Option.some_or] at hrest
+    cases hrest
+    obtain ⟨n, hoff, hnw, hdo⟩ := relFwd_spec hfw
+    obtain ⟨hXb, hYb, hn, hrel⟩ := offOf_wordW hP hd hpd hqd hoff hX' hY'
+    have heq := noWrap_eq hF hW hX' hY' (word_lt hXb (hE _ _ hX')) (word_lt hYb (hE _ _ hY')) hrel hn hnw
+    rw [hXb, decideOff_sound hdo heq]
+  | none =>
+    rw [hfw, Option.none_or] at hrest
+    obtain ⟨n, hoff, hnw, hdo⟩ := relRev_spec hrest
+    obtain ⟨hYb, hXb, hn, hrel⟩ := offOf_wordW hP hd hqd hpd hoff hY' hX'
+    have heq := noWrap_eq hF hW hY' hX' (word_lt hYb (hE _ _ hY')) (word_lt hXb (hE _ _ hX')) hrel hn hnw
+    rw [hXb, decideOffRev_sound hdo heq]
+
+/-- Witness-parameterized `defOf_op_dom`. -/
+theorem defOf_op_domW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (TD.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) {x ba ka : Nat}
+    {s : HStmt} (hdef : defOf f x = some (ba, ka, s)) (hsupp : pureSupp s = true) (hx : DomAt f.skel TD b k x)
+    {y : Nat} (hy : Operand.var y ∈ s.inst.ops) {d : Nat × Nat × HStmt} (hdy : defOf f y = some d) :
+    DomAt f.skel TD b k y := by
+  obtain ⟨bx, hbx, hsx, hxm⟩ := defOf_specW hP hdef
+  obtain ⟨hops, -⟩ := hd ba ka bx s hbx hsx hsupp x hxm hx
+  obtain ⟨by', ky, sy⟩ := d
+  obtain ⟨bly, hbly, hsy, hym⟩ := defOf_specW hP hdy
+  exact MemLeg.domAt_transW hP hr hb (stmtAt_of_hblock hbx hsx hxm) (stmtAt_of_hblock hbly hsy hym)
+    (hops _ hy y rfl) hx
+
+/-- Witness-parameterized `tzOf_dvd`. -/
+theorem tzOf_dvdW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (TD.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) :
+    ∀ (n : Nat) (o : Operand) (X : H.Val), (∀ x d, o = .var x → defOf f x = some d → DomAt f.skel TD b k x) →
+      H.evalOp e o = some X → X.bits = 256 → 2 ^ tzOf f n o ∣ st.word X
+  | 0, _, _, _, _, _ => by simp [tzOf]
+  | n + 1, .imm w m, X, _, hX, _ => by
+    by_cases hw : w = 256
+    · subst hw
+      obtain rfl : X = .int 256 m := by simpa [H.evalOp] using hX.symm
+      simp only [tzOf]
+      exact tzNat_dvd 256 m
+    · simp [tzOf]
+  | n + 1, .var x, X, hdom, hX, hXb => by
+    have hXe : e[x]? = some X := by simpa [H.evalOp] using hX
+    cases hdef : defOf f x with
+    | none => simp [tzOf, hdef]
+    | some d =>
+      obtain ⟨ba, ka, s⟩ := d
+      have hx := hdom x _ rfl hdef
+      simp only [tzOf, hdef]
+      exact tzStmt_dvd (fun hsupp => defOf_valW hP hd hdef hx hsupp hXe)
+        (fun hsupp y hy Y hY hYb => tzOf_dvdW hP hb hr hd n y Y (fun x' d' hyx hdy => by
+          subst hyx
+          exact defOf_op_domW hP hb hr hd hdef hsupp hx hy hdy) hY hYb)
+
+/-- Witness-parameterized `decidedAlign_sound`. -/
+theorem decidedAlign_soundW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree}
+    (hP : hPreWith f.skel TD = true) {b k : Nat} {blk : HBlock}
+    {s : HStmt} (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e : HEnv} {st st' : H.State} {vals : List H.Val} {v : Nat} {bb : Bool}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) (hdec : decidedAlign f s v = some bb)
+    (h : HStep c I e st s (.ok vals st')) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  obtain ⟨ty, a, hsd, hsi, hz, rfl⟩ := decidedAlign_spec hdec
+  refine ⟨ty, hsd, ?_⟩
+  have hi : H.stepInst c I e st s.inst = .ok vals st' := by
+    cases h with
+    | ok hi => exact hi
+    | alloca hs' _ _ _ => rw [hsi] at hs'; cases hs'
+    | objAlloc hs' _ _ _ => rw [hsi] at hs'; cases hs'
+    | malloc hs' _ _ _ _ _ => rw [hsi] at hs'; cases hs'
+  rw [hsi] at hi
+  obtain ⟨A, hA, rfl⟩ := stepInst_isZero hi
+  have hAe : e[a]? = some A := by simpa [H.evalOp] using hA
+  have hadom : DomAt f.skel TD b k a :=
+    MemLeg.ops_domAtW hP hb hr hs (.var a) (by simp [hsi, HInst.args, HInst.skel, Inst.args]) a rfl
+  have h0 : ∀ {ba ka : Nat} {sa : HStmt} {x : Operand} {m : Nat}, defOf f a = some (ba, ka, sa) → pureSupp sa = true →
+      (sa.inst = .base (.bin .and x (.imm 256 m)) ∨ sa.inst = .base (.bin .and (.imm 256 m) x)) →
+      m < 2 ^ tzOf f tzDepth x → st.word A = 0 := by
+    intro ba ka sa x m hdef hsupp hsi' hm
+    have hv := defOf_valW hP hd hdef hadom hsupp hAe
+    have hxs : ∀ x' d', x = .var x' → defOf f x' = some d' → DomAt f.skel TD b k x' := by
+      intro x' d' hx' hdx
+      subst hx'
+      exact defOf_op_domW hP hb hr hd hdef hsupp hadom (by rcases hsi' with h' | h' <;> simp [h', H.HInst.ops, Inst.args]) hdx
+    rcases hsi' with hsi' | hsi' <;> rw [hsi'] at hv
+    · obtain ⟨X, M, hX, -, hM, hbin⟩ := pureVal_bin hv
+      obtain rfl : M = .int 256 m := by simpa [H.evalOp] using hM.symm
+      have hXb : X.bits = 256 := binVal_bits hbin
+      obtain ⟨-, hw⟩ := RangeH.binVal_word hXb rfl hbin
+      rw [hw]
+      exact and_eq_zero_of_dvd (tzOf_dvdW hP hb hr hd tzDepth x X hxs hX hXb) hm
+    · obtain ⟨M, X, hM, -, hX, hbin⟩ := pureVal_bin hv
+      obtain rfl : M = .int 256 m := by simpa [H.evalOp] using hM.symm
+      have hXb : X.bits = 256 := (binVal_bits hbin).symm
+      obtain ⟨-, hw⟩ := RangeH.binVal_word rfl hXb hbin
+      rw [hw]
+      show m &&& st.word X = 0
+      rw [Nat.and_comm]
+      exact and_eq_zero_of_dvd (tzOf_dvdW hP hb hr hd tzDepth x X hxs hX hXb) hm
+  unfold alignedZero at hz
+  cases hdef : defOf f a with
+  | none => rw [hdef] at hz; cases hz
+  | some d =>
+    obtain ⟨ba, ka, sa⟩ := d
+    rw [hdef] at hz
+    simp only at hz
+    split at hz
+    · rename_i dd x m hsd' hsi'
+      have hsupp : pureSupp sa = true := by simp [pureSupp, hsd', hsi', Gvn.pureOne]
+      simp [h0 hdef hsupp (.inl hsi') (by simpa using hz)]
+    · rename_i dd m x hsd' hsi'
+      have hsupp : pureSupp sa = true := by simp [pureSupp, hsd', hsi', Gvn.pureOne]
+      simp [h0 hdef hsupp (.inr hsi') (by simpa using hz)]
+    · cases hz
+
 end Fe.Sonatina.Stage3.Place.RangeRel

@@ -188,4 +188,105 @@ theorem guardDom_sound {f : HFunc} {RW : Hint} {b₀ : Nat} {blk : HBlock} (hb :
     simp only [beq_iff_eq] at hg
     exact hG u ublk a b hub hg (hid ▸ domChain_anc hu)
 
+/-- Witness-parameterized `scopedGuard_spec` using an explicit validated dominator tree `TD`. -/
+theorem scopedGuardM_specW {f : HFunc} {TD : DomTree} (hP : hPreWith f.skel TD = true) {RW : Hint} {u : HBlock}
+    {x y : Nat} (h : scopedGuardM f (Steps.defsOf f.skel) TD RW u = some (x, y)) :
+    guardOf f RW u = some (x, y) ∧ DomAt f.skel TD u.id 0 x ∧ DomAt f.skel TD u.id 0 y := by
+  unfold scopedGuardM at h
+  obtain ⟨⟨x', y'⟩, hg, h⟩ := Option.bind_eq_some_iff.mp h
+  simp only at h
+  split at h
+  · rename_i hu
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+    simp only [Bool.and_eq_true] at hu
+    exact ⟨hg, Steps.useOk_sound (hPreWith_ids hP) hu.1, Steps.useOk_sound (hPreWith_ids hP) hu.2⟩
+  · cases h
+
+/-- Witness-parameterized `GuardPoint` using an explicit validated dominator tree `TD`. -/
+def GuardPointW (f : HFunc) (TD : DomTree) (RW : Hint) (b : Nat) (e : HEnv) (st : H.State) : Prop :=
+  ∀ u ublk x y, f.block? u = some ublk → scopedGuardM f (Steps.defsOf f.skel) TD RW ublk = some (x, y) →
+    TD.Anc u b → GRel e st x y
+
+/-- Witness-parameterized `GuardBlk` using an explicit validated dominator tree `TD`. -/
+def GuardBlkW (f : HFunc) (TD : DomTree) (RW : Hint) (e : HEnv) (st : H.State) (prev : Option Nat) : Prop :=
+  ∀ p, prev = some p → GuardPointW f TD RW p e st
+
+/-- Witness-parameterized `not_def_below`. -/
+theorem not_def_belowW {f : HFunc} {TD : DomTree} (hP : hPreWith f.skel TD = true) {u b k x : Nat}
+    {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    (hanc : TD.Anc u b) (hx : DomAt f.skel TD u 0 x) (hxs : x ∈ s.dsts.map (·.1)) : False := by
+  have hU := MemLeg.uniqueDefs_ofW hP
+  obtain ⟨e₀, hroot, hre⟩ := MemLeg.root_ancW hP hb hr
+  rcases (domAt_stmt hU (stmtAt_of_hblock hb hs hxs)).mp hx with ⟨-, hk⟩ | ⟨hne, hba⟩
+  · exact Nat.not_lt_zero _ hk
+  · exact hne (DomTree.anc_antisymm hroot hre hanc hba).symm
+
+/-- Witness-parameterized `guardPoint_stmt`. -/
+theorem guardPointW_stmt {f : HFunc} {TD : DomTree} (hP : hPreWith f.skel TD = true) {RW : Hint}
+    {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {structs : List (String × List Ty)} {e e₁ : HEnv} {st st' : H.State} {vals : List H.Val}
+    (hG : GuardPointW f TD RW b e st) (hV : EnvValid st.blocks.size e) (hext : st.Ext st')
+    (hbv : H.bindVals structs e s.dsts vals = some e₁) : GuardPointW f TD RW b e₁ st' := by
+  intro u ublk x y hu hg hanc
+  obtain ⟨X, Y, hX, hY, hXb, hYb, hle⟩ := hG u ublk x y hu hg hanc
+  obtain ⟨-, hdx, hdy⟩ := scopedGuardM_specW hP hg
+  have huid : ublk.id = u := by simpa using List.find?_some hu
+  rw [huid] at hdx hdy
+  have hframe := (DefinedH.bindVals_get hbv).1
+  refine ⟨X, Y, by rw [hframe x fun hm => not_def_belowW hP hb hr hs hanc hdx hm]; exact hX,
+    by rw [hframe y fun hm => not_def_belowW hP hb hr hs hanc hdy hm]; exact hY, hXb, hYb, ?_⟩
+  rw [word_ext hext (hV x X hX), word_ext hext (hV y Y hY)]
+  exact hle
+
+/-- Witness-parameterized `guardPoint_zero`. -/
+theorem guardPointW_zero {f : HFunc} {TD : DomTree} (hP : hPreWith f.skel TD = true) {RW : Hint}
+    {structs : List (String × List Ty)}
+    {env env₁ : HEnv} {st : H.State} {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hi : BlockInvW f TD structs env prev b) (hG : GuardBlkW f TD RW env st prev)
+    (hown : GFacts.Holds st env ⟨guardOf f RW blk, []⟩) (he : H.enter structs env prev blk = some env₁) :
+    GuardPointW f TD RW b env₁ st := by
+  intro u ublk x y hu hg hanc
+  obtain ⟨hgo, hdx, hdy⟩ := scopedGuardM_specW hP hg
+  by_cases hub : u = b
+  · subst hub
+    obtain rfl : ublk = blk := Option.some.inj (hu.symm.trans hb)
+    obtain ⟨X, Y, hX, hY, hXb, hYb, hle⟩ := (guard_enter hown he).1 x y hgo
+    exact ⟨X, Y, hX, hY, hXb, hYb, hle⟩
+  · have huid : ublk.id = u := by simpa using List.find?_some hu
+    rw [huid] at hdx hdy
+    obtain ⟨e₀, hroot, hre⟩ := MemLeg.root_ancW hP hb hi.reach
+    have hbs : f.skel.block? b = some blk.skel := by rw [skel_block?, hb]; rfl
+    have hnp : ∀ z, DomAt f.skel TD u 0 z → z ∉ blk.phis.map (·.dst) := fun z hz hzp =>
+      not_phi_below (MemLeg.uniqueDefs_ofW hP) hroot hre hbs (by simpa [H.HBlock.skel] using hzp) hub hanc hz
+    obtain ⟨-, -, hprev⟩ := hi
+    cases prev with
+    | none =>
+      simp only at hprev
+      rcases hanc.inv with h | ⟨i, hi', -⟩
+      · exact absurd h hub
+      · rw [hprev] at hi'; cases hi'
+    | some p =>
+      obtain ⟨hpr, hedge, -⟩ := hprev
+      rcases Steps.DomTree.anc_of_edge (hPreWith_valid hP) hpr hedge hanc with h | hanc'
+      · exact absurd h hub
+      · obtain ⟨X, Y, hX, hY, hXb, hYb, hle⟩ := hG p rfl u ublk x y hu hg hanc'
+        exact ⟨X, Y, by rw [enter_get he x (hnp x hdx)]; exact hX, by rw [enter_get he y (hnp y hdy)]; exact hY, hXb,
+          hYb, hle⟩
+
+/-- Witness-parameterized `guardDom_sound` for `guardDomM`. -/
+theorem guardDomM_soundW {f : HFunc} {TD : DomTree} {RW : Hint} {b₀ : Nat} {blk : HBlock} (hb : f.block? b₀ = some blk)
+    {e : HEnv} {st : H.State} (hG : GuardPointW f TD RW b₀ e st) {a b : Nat}
+    (h : guardDomM f f.blockMap (Steps.defsOf f.skel) TD RW blk a b = true) : GRel e st a b := by
+  obtain ⟨u, hu, hg⟩ := List.any_eq_true.mp h
+  have hid : blk.id = b₀ := by simpa using List.find?_some hb
+  rw [HFunc.blockMap_find?] at hg
+  cases hub : f.block? u with
+  | none => rw [hub] at hg; cases hg
+  | some ublk =>
+    rw [hub] at hg
+    simp only [beq_iff_eq] at hg
+    exact hG u ublk a b hub hg (hid ▸ domChain_anc hu)
+
 end Fe.Sonatina.Stage3.Place.Cae

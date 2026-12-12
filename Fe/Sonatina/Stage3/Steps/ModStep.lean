@@ -185,6 +185,16 @@ theorem modRel_objRefinesQ_syms (rc ic : ByteArray) (ei er : String) (si sr : Li
 
 /-! ## Whole-module pass bridges (`Select`/`Prune`, `Inline`, `SigOpt`) -/
 
+/-- Lift a function inclusion proof `∀ f ∈ M₂.funcs, M₁.func? f.name = some f` (with equal `structs`
+    and `globals`) to `ObjRefinesQ` across both `init` and `runtime` sections simultaneously. -/
+theorem modSubFn_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List (String × Nat × Nat))
+    {M₁ M₂ : HModule} (hstr : M₂.structs = M₁.structs) (hglob : M₂.globals = M₁.globals)
+    (hf : ∀ f ∈ M₂.funcs, M₁.func? f.name = some f) :
+    ObjRefinesQ rc ic (Object.ofModule M₁ ei er si sr) (Object.ofModule M₂ ei er si sr) :=
+  (ObjRefines.of_secs
+    (Select.secRefines_of_funcs (S := ⟨M₁, ei, si⟩) (S' := ⟨M₂, ei, si⟩) rfl rfl hstr hglob hf)
+    (Select.secRefines_of_funcs (S := ⟨M₁, er, sr⟩) (S' := ⟨M₂, er, sr⟩) rfl rfl hstr hglob hf)).toQ
+
 /-- Lift a single `Select.funcsSubB M₁ M₂ = true` check (with equal `structs` and `globals`) to
     `ObjRefinesQ` across both `init` and `runtime` sections simultaneously. -/
 theorem modSub_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List (String × Nat × Nat))
@@ -194,11 +204,9 @@ theorem modSub_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List (S
   have hf : ∀ f ∈ M₂.funcs, M₁.func? f.name = some f := by
     intro f hfm
     have h1 := List.all_eq_true.mp hsub f hfm
-    rw [decide_eq_true_eq, HModule.funcN_eq] at h1
+    rw [beq_iff_eq, HModule.funcN_eq] at h1
     exact h1
-  exact (ObjRefines.of_secs
-    (Select.secRefines_of_funcs (S := ⟨M₁, ei, si⟩) (S' := ⟨M₂, ei, si⟩) rfl rfl hstr hglob hf)
-    (Select.secRefines_of_funcs (S := ⟨M₁, er, sr⟩) (S' := ⟨M₂, er, sr⟩) rfl rfl hstr hglob hf)).toQ
+  exact modSubFn_objRefinesQ rc ic ei er si sr hstr hglob hf
 
 /-- Lift a single `Inline.replay M₁ [] 0 sites = .ok M₂` proof (as produced by `InlineChain.lean`)
     directly to `ObjRefinesQ` across both `init` and `runtime` sections. -/
@@ -208,6 +216,28 @@ theorem modInline_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List
     ObjRefinesQ rc ic (Object.ofModule M₁ ei er si sr) (Object.ofModule M₂ ei er si sr) := by
   have hI := (Inline.replay_sound (S := ⟨M₁, ei, si⟩) (fun _ hn => by simp at hn) hrep).1
   have hR := (Inline.replay_sound (S := ⟨M₁, er, sr⟩) (fun _ hn => by simp at hn) hrep).1
+  exact (ObjRefines.of_secs hI hR).toQ
+
+/-- Lift an `Inline.ReplaySteps M₁ [] M₂ ok` proof (with per-chunk `DomTree` witnesses) directly to `ObjRefinesQ`. -/
+theorem modInlineSteps_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List (String × Nat × Nat))
+    {M₁ M₂ : HModule} {ok : List String}
+    (hrep : Inline.ReplaySteps M₁ [] M₂ ok) :
+    ObjRefinesQ rc ic (Object.ofModule M₁ ei er si sr) (Object.ofModule M₂ ei er si sr) := by
+  have hI := (Inline.replaySteps_sound hrep (S := ⟨M₁, ei, si⟩) rfl (fun _ hn => by simp at hn)).1
+  have hR := (Inline.replaySteps_sound hrep (S := ⟨M₁, er, sr⟩) rfl (fun _ hn => by simp at hn)).1
+  exact (ObjRefines.of_secs hI hR).toQ
+
+/-- Lift an `Inline.ReplayMaskSteps M₁ ok₀ M₂ ok₁` proof (with positional `List Bool` `ok` mask and
+    per-chunk `DomTree` witnesses) directly to `ObjRefinesQ`. -/
+theorem modInlineMaskSteps_objRefinesQ (rc ic : ByteArray) (ei er : String) (si sr : List (String × Nat × Nat))
+    {M₁ M₂ : HModule} {ok₀ ok₁ : List Bool}
+    (hnd : (M₁.funcs.map (·.name)).Nodup)
+    (hok₀ : ∀ i, ok₀.getD i false = false)
+    (hrep : Inline.ReplayMaskSteps M₁ ok₀ M₂ ok₁) :
+    ObjRefinesQ rc ic (Object.ofModule M₁ ei er si sr) (Object.ofModule M₂ ei er si sr) := by
+  have hinv : Inline.OkMask M₁ ok₀ := ⟨hnd, fun i _ _ h => by rw [hok₀ i] at h; cases h⟩
+  have hI := (Inline.replayMaskSteps_sound hrep (S := ⟨M₁, ei, si⟩) rfl hinv).1
+  have hR := (Inline.replayMaskSteps_sound hrep (S := ⟨M₁, er, sr⟩) rfl hinv).1
   exact (ObjRefines.of_secs hI hR).toQ
 
 /-- Lift `SigOpt.secCheckUpdate` (which does not inspect `symbols`) on `init` and `runtime`

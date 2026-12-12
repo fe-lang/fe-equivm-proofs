@@ -405,6 +405,210 @@ theorem checkWitness_combined_sound {structs : List (String × List Ty)} {global
     have hP' := MapFuncPre.hPreWith_mapFunc hP (hwf.locatedDef.covered hP)
     exact FuncSim.trans_eqWith (AdceH.checkFuncNoPre_sound hP' hA c I hc hg) (aliasSim hP hwf c I)
 
+/-- Witness-parameterized `Entry` using an explicit validated dominator tree `TD`. -/
+def EntryW (f : HFunc) (TD : Steps.DomTree) (L : List (Nat × Operand)) (v : Nat) (o : Operand) : Prop :=
+  ∃ (b k : Nat) (blk : HBlock) (s : HStmt) (u j a : Nat) (om : Operand) (ba ka : Nat) (blkm : HBlock) (T ty : Ty)
+    (args : List AggArg), f.block? b = some blk ∧ blk.body[k]? = some s ∧
+    extractOf s = some (v, u, j) ∧ srcOf L u = some a ∧ f.block? ba = some blkm ∧
+    blkm.body[ka]? = some (⟨[(a, ty)], .aggMake T args⟩ : HStmt) ∧ args[j]? = some (.op om) ∧ aliasOp L om = o ∧
+    DomAt f.skel TD b k a ∧ (∀ x, om = .var x → DomAt f.skel TD b k x) ∧
+    (∀ x, o = .var x → DomAt f.skel TD b k x)
+
+/-- Witness-parameterized `Wf` using an explicit validated dominator tree `TD`. -/
+def WfW (f : HFunc) (TD : Steps.DomTree) (L : List (Nat × Operand)) : Prop :=
+  ∀ v o, L.lookup v = some o → EntryW f TD L v o
+
+theorem mem_makesOfW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {a : Nat} {args : List AggArg} (h : (a, args) ∈ makesOf f) :
+    ∃ (ba ka : Nat) (blk : HBlock) (T ty : Ty), f.block? ba = some blk ∧
+      blk.body[ka]? = some (⟨[(a, ty)], .aggMake T args⟩ : HStmt) := by
+  unfold makesOf at h
+  obtain ⟨b, hb, h⟩ := List.mem_flatMap.mp h
+  obtain ⟨s, hs, h⟩ := List.mem_filterMap.mp h
+  obtain ⟨ka, hka⟩ := List.mem_iff_getElem?.mp hs
+  rcases s with ⟨ds, i⟩
+  rcases ds with _ | ⟨⟨a', ty⟩, _ | ⟨d₂, ds⟩⟩
+  · simp at h
+  · cases i with
+    | aggMake T args' =>
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨b.id, ka, b, T, ty, hblock?_of_memW hP hb, hka⟩
+    | _ => simp at h
+  · simp at h
+
+theorem useOk_domW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true) {b k : Nat} {o : Operand}
+    (h : useOk (Steps.defsOf f.skel) TD b k o = true) : ∀ x, o = .var x → DomAt f.skel TD b k x := by
+  intro x hx
+  subst hx
+  exact Steps.useOk_sound (hPreWith_ids hP) h
+
+theorem entryW_of_entryOk {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {L : List (Nat × Operand)} {v : Nat} {o : Operand}
+    (he0 : entryOk f (Steps.defsOf f.skel) TD (makesOf f) L v o = true) : EntryW f TD L v o := by
+  unfold entryOk at he0
+  obtain ⟨b, hbm, he1⟩ := List.any_eq_true.mp he0
+  obtain ⟨⟨s, k⟩, hsk, he2⟩ := List.any_eq_true.mp he1
+  have hs : b.body[k]? = some s := List.mem_zipIdx_iff_getElem?.mp hsk
+  have hb := hblock?_of_memW hP hbm
+  cases hx : extractOf s with
+  | none => simp [hx] at he2
+  | some t =>
+    obtain ⟨v', u, j⟩ := t
+    have he3 : (v' == v && (srcOf L u).any fun a => (fieldOf (makesOf f) a j).any fun om =>
+        aliasOp L om == o && useOk (Steps.defsOf f.skel) TD b.id k (.var a) &&
+          useOk (Steps.defsOf f.skel) TD b.id k om && useOk (Steps.defsOf f.skel) TD b.id k o) = true := by
+      simpa [hx] using he2
+    obtain ⟨hv, he4⟩ := Bool.and_eq_true_iff.mp he3
+    have hv' : v' = v := by simpa using hv
+    subst hv'
+    cases hsrc : srcOf L u with
+    | none => simp [hsrc] at he4
+    | some a =>
+      rw [hsrc, Option.any_some] at he4
+      cases hfo : fieldOf (makesOf f) a j with
+      | none => simp [hfo] at he4
+      | some om =>
+        rw [hfo, Option.any_some] at he4
+        obtain ⟨he5, huo⟩ := Bool.and_eq_true_iff.mp he4
+        obtain ⟨he6, huom⟩ := Bool.and_eq_true_iff.mp he5
+        obtain ⟨hao, hua⟩ := Bool.and_eq_true_iff.mp he6
+        unfold fieldOf at hfo
+        cases hlk : (makesOf f).lookup a with
+        | none => simp [hlk] at hfo
+        | some args =>
+          simp only [hlk] at hfo
+          cases hj : args[j]? with
+          | none => simp [hj] at hfo
+          | some ag =>
+            cases ag with
+            | zero T => simp [hj] at hfo
+            | op o' =>
+              simp only [hj, Option.some.injEq] at hfo
+              subst hfo
+              obtain ⟨ba, ka, blkm, T, ty, hbl, hbody⟩ := mem_makesOfW hP (Steps.mem_of_lookup hlk)
+              exact ⟨b.id, k, b, s, u, j, a, o', ba, ka, blkm, T, ty, args, hb, hs, hx, hsrc, hbl, hbody, hj,
+                by simpa using hao, useOk_domW hP hua a rfl, useOk_domW hP huom, useOk_domW hP huo⟩
+
+theorem wfW_of_aliasWfWith {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {L : List (Nat × Operand)} (h : aliasWfWith f (Steps.defsOf f.skel) TD L = true) : WfW f TD L := by
+  intro v o hl
+  have hm := Steps.mem_of_lookup hl
+  unfold aliasWfWith at h
+  exact entryW_of_entryOk hP (entryOk_of_entryOkM (List.all_eq_true.mp h (v, o) hm))
+
+theorem WfW.locatedDefW {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)} (hW : WfW f TD L) :
+    AliasGen.LocatedDefW f TD L := fun v o hl => by
+  obtain ⟨b, k, blk, s, u, j, a, om, ba, ka, blkm, T, ty, args, hb, hs, hx, -, -, -, -, -, -, -, hdo⟩ := hW v o hl
+  exact ⟨b, k, blk, s, hb, hs, by simp [extractOf_dsts hx], fun _ => hdo⟩
+
+/-- Witness-parameterized `hid_extract`. -/
+theorem hid_extractW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hW : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → EntryW f TD L v o)
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true)
+    (hs : blk.body[k]? = some s) {e : HEnv} {st st₁ : H.State} {vals : List H.Val}
+    (hα : AliasGen.AliasPointW f TD L b k e) (hd : DefFacts.DefPointW (makeSpec c) f TD b k e st)
+    (h : HStep c I e st s (.ok vals st₁)) :
+    ∀ v o, L.lookup v = some o → ∀ i : Nat, (s.dsts[i]?).map (·.1) = some v →
+      ∃ w, vals[i]? = some w ∧ H.evalOp e o = some w := by
+  intro v o hl i hi
+  obtain ⟨b₀, k₀, blk₀, s₀, u, j, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, hsrc, hbm, hsm, hargs, hao, hda,
+    hdom, hdo⟩ := hW v o hl (mem_of_idx hi)
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hb₀ hs₀ (by simp [extractOf_dsts hx]) hb hs (mem_of_idx hi)
+  obtain ⟨tyv, hdv, hinst⟩ := extractOf_inst hx
+  obtain rfl : i = 0 := by
+    rw [hdv] at hi
+    cases i with
+    | zero => rfl
+    | succ i => simp at hi
+  have hdomU : DomAt f.skel TD b k u :=
+    ops_domAtW hP hb hr hs (.var u) (by rw [← HInst.ops_eq_args, hinst]; simp [HInst.ops]) u rfl
+  cases h with
+  | ok hi =>
+    rw [hinst] at hi
+    obtain ⟨fs, w, hu, hfs, rfl⟩ := stepInst_extract_ok hi
+    have hea : e[a]? = some (.agg fs) := by
+      rcases srcOf_cases hsrc with ⟨-, rfl⟩ | hlk
+      · exact hu
+      · obtain ⟨val, h1, h2⟩ := hα u (.var a) hlk hdomU fun x hx => by cases hx; exact hda
+        rw [hu] at h1
+        cases h1
+        simpa [H.evalOp] using h2
+    have hsupp : (makeSpec c).supp ⟨[(a, ty)], .aggMake T args⟩ = true := rfl
+    obtain ⟨-, w₀, hw₀, hv₀⟩ := hd ba ka blkm _ hbm hsm hsupp a (by simp) hda
+    rw [hea] at hw₀
+    cases hw₀
+    have hmk : args.mapM (H.evalAggArg c e) = some fs := by
+      simp only [makeSpec] at hv₀
+      cases hm : args.mapM (H.evalAggArg c e) with
+      | none => simp [hm] at hv₀
+      | some vs => simpa [hm] using hv₀
+    obtain ⟨w', hw', hom⟩ := mapM_getElem? _ hmk hargs
+    rw [hfs] at hw'
+    cases hw'
+    simp only [H.evalAggArg] at hom
+    refine ⟨w, by simp, ?_⟩
+    rw [← hao, AliasGen.aliasOp_agreeW hα hdom fun x y hx hly => hdo y (by rw [← hao, hx]; simp [aliasOp, hly])]
+    exact hom
+  | alloca hs' _ _ _ => rw [hinst] at hs'; cases hs'
+  | objAlloc hs' _ _ _ => rw [hinst] at hs'; cases hs'
+  | malloc hs' _ _ _ _ _ => rw [hinst] at hs'; cases hs'
+
+/-- Witness-parameterized `hid_call`. -/
+theorem hid_callW {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hW : ∀ v o, L.lookup v = some o → v ∈ s.dsts.map (·.1) → EntryW f TD L v o)
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) {v : Nat} {o : Operand} (hl : L.lookup v = some o)
+    (hvm : v ∈ s.dsts.map (·.1)) : False := by
+  obtain ⟨b₀, k₀, blk₀, s₀, u, j, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, -⟩ := hW v o hl hvm
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hb₀ hs₀ (by simp [extractOf_dsts hx]) hb hs hvm
+  obtain ⟨tyv, -, hinst⟩ := extractOf_inst hx
+  rw [hinst] at hsi
+  cases hsi
+
+/-- Witness-parameterized `client` for `AggAlias`. -/
+def clientW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hW : WfW f TD L) : AliasGen.ClientW f TD L c I where
+  P b k e := ∀ st, DefFacts.DefPointW (makeSpec c) f TD b k e st
+  stepOk hb hr hs _ hd hst hbv _ :=
+    DefFacts.defPointW_succ hP hb hr hs (hd _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (makeSpec c).run hsupp trivial hst; ⟨w, hw, hv⟩
+  stepCall hb hr hs _ hd hsi hbv _ := DefFacts.defPointW_succ hP hb hr hs (hd _) hbv fun hsupp => by
+    obtain ⟨_, _, _, _, rfl⟩ := makeSupp_inv hsupp
+    cases hsi
+  hidStep hb hr hs hα hd hst hbv :=
+    AliasGen.completes_of_idxW hP hW.locatedDefW.mix hb hr hs hbv
+      (hid_extractW hP (fun v o hl _ => hW v o hl) hb hr hs hα (hd _) hst)
+  hidCall hb hr hs _ _ hsi hbv := AliasGen.completes_of_idxW hP hW.locatedDefW.mix hb hr hs hbv
+    fun _ _ hl _ hj => (hid_callW hP (fun v o hl _ => hW v o hl) hb hs hsi hl (mem_of_idx hj)).elim
+  Pb e prev _ := ∀ st, DefFacts.DefBlkW (makeSpec c) f TD e st prev
+  zero hb hi _ hd he _ := DefFacts.defPointW_zero hP hb hi (hd _) he
+  edge hb _ _ hd _ _ := DefFacts.defPointW_edge hb (hd _)
+  init _ _ := fun _ _ hp => by cases hp
+
+/-- Witness-parameterized `aliasSim` using an explicit validated dominator tree `TD`. -/
+theorem aliasSimW {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hW : WfW f TD L) (c : H.Ctx) (I : ExecutionEnv) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f :=
+  AliasGen.aliasSim_genW hP hW.locatedDefW.located (hW.locatedDefW.covered hP) (clientW hP hW)
+
+/-- Soundness of `AggAlias.checkWitnessWithDom`. -/
+theorem checkWitnessWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T : Steps.DomTree} {f₁ f₂ : HFunc} {L : List (Nat × Operand)}
+    (h : checkWitnessWithDom structs globals T f₁ f₂ L = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f₁ := by
+  unfold checkWitnessWithDom at h
+  split at h
+  · exact AdceH.checkFuncWithDom_sound h c I hc hg
+  · simp only [DomScope.ofWithDom, ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+    obtain ⟨⟨hP, hW⟩, hA⟩ := h
+    have hwf := wfW_of_aliasWfWith hP hW
+    have hP' := MapFuncPre.hPreWith_mapFunc hP (hwf.locatedDefW.covered hP)
+    exact FuncSim.trans_eqWith (AdceH.checkFuncNoPre_sound hP' hA c I hc hg) (aliasSimW hP hwf c I)
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is its extracts substituted. -/

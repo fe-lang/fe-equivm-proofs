@@ -167,4 +167,12 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (
     termsOkWith Sc.defs Sc.dom f₁ f₂ && AdceH.checkFuncNoPre structs globals f₂ f' &&
       hPreWith Sc.skel Sc.dom
 
+/-- Same as `checkWitness`, verifying an explicit dominator tree `T` for `f₁` instead of computing `f₁.dom`. -/
+def checkWitnessWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (T : Steps.DomTree)
+    (f f' f₁ f₂ : HFunc) : Bool :=
+  (decide (f₁ = f) || AddFresh.addOkWithB condInst f f₁) &&
+    let Sc := DomScope.ofWithDom f₁ T
+    termsOkWith Sc.defs Sc.dom f₁ f₂ && AdceH.checkFuncNoPre structs globals f₂ f' &&
+      hPreWith Sc.skel Sc.dom
+
 end Fe.Sonatina.Stage3.Place.BrCanonX

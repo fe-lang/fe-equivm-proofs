@@ -273,6 +273,34 @@ theorem holds_enter_tw {T : Transfer} {f : HFunc} {R : Hint} (hok : hintOkT T f 
     rw [hid, hpid] at himp
     exact Facts.wholds_mono hEF himp
 
+/-- Witness-parameterized `holds_enter_tw` using an explicit validated dominator tree `TD`. -/
+theorem holds_enter_twW {T : Transfer} {TD : Steps.DomTree} {f : HFunc} {R : Hint}
+    (hok : hintOkTW T f TD.reach R = true)
+    {structs : List (String × List Ty)} {env env₁ : HEnv} {st : H.State} {prev : Option Nat} {b : Nat} {blk : HBlock}
+    (hb : f.block? b = some blk) (hi : BlockInvW f TD structs env prev b) (hR : RBlkTW T f R env st prev b)
+    (he : H.enter structs env prev blk = some env₁) : (factsTakeT T R blk 0).WHolds st env₁ := by
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have h0 : factsTakeT T R blk 0 = ⟨R.get b, []⟩ := by simp [factsTakeT, hid]
+  rw [h0]
+  cases prev with
+  | none =>
+    rw [enter_none he]
+    exact hR.1 rfl
+  | some p =>
+    obtain ⟨hpr, hedge, -⟩ := hi.2.2
+    obtain ⟨pb, hpb, hsucc⟩ := edge_skel.mp hedge
+    have hblm : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
+    have hpm : pb ∈ f.blocks := List.mem_of_find?_eq_some hpb
+    have hpid : pb.id = p := by simpa using List.find?_some hpb
+    have hpreds : pb ∈ predsOf f blk.id := by
+      simp only [predsOf, List.mem_filter, hid]
+      exact ⟨hpm, by simpa using hsucc⟩
+    have hG := hR.2 p pb rfl hpb
+    have hEF := enterFacts_wholds hG (hintOkTW_nodup hok hblm) he
+    have himp := hintOkTW_pred hok hblm hpreds (by rw [hpid]; exact hpr)
+    rw [hid, hpid] at himp
+    exact Facts.wholds_mono hEF himp
+
 /-- Where some claims of `f` are inductive, the empty hint is inductive by any transfer (the phis of each block are distinct). -/
 theorem hintOkT_nil {T T' : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T' f R = true) : hintOkT T f [] = true := by
   refine List.all_eq_true.mpr fun blk hb => ?_

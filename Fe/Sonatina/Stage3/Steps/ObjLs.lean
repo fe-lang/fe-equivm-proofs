@@ -1,6 +1,7 @@
 import Fe.Sonatina.Cfg.AddFresh
 import Fe.Sonatina.Stage3.Steps.AggAlias
 import Fe.Sonatina.Stage3.Steps.LoadStore
+import Fe.Sonatina.Stage3.Steps.ObjLsCheck
 
 /-!
 # The pass `object_load_store` as a step (T-OLS-2, `s4/passes/DESIGN-DATA.md` §4.4)
@@ -508,6 +509,22 @@ theorem witnessHopVNoPre {structs : List (String × List Ty)} {globals : List HG
     (FuncSimV.trans (FuncSim.ofEqSub (Cfg.AdceH.checkFuncNoPre_sound hP' hD c I rfl hg))
       (FuncSimV.trans hfwd
         (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkB_sound hA)))))
+
+/-- Soundness of `checkHopA`: lifts the combined hop A check (sharing `domTree`, `defMap`, and
+    hoisted `f'.idSet` once across all six conjuncts) to `FuncSimV`. -/
+theorem witnessHopVFast {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' f₁ f₂ f₃ : HFunc} {X : List (Nat × Nat)} {R : Entry} {L : List (Nat × Operand)}
+    (h : checkHopA structs globals f f' f₁ f₂ X R L = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals)
+    (hG : FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₃ f₂) :
+    FuncSimV c I f₃ f := by
+  unfold checkHopA at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨hA, hP⟩, hR⟩, hL⟩, hLoc⟩, hD⟩ := h
+  have hR' : hintOk structs f₁ R = true := hR
+  have hD' : Cfg.AdceH.checkFuncNoPre structs globals (mapFunc L f₁) f₂ = true := by
+    rw [ImmFold.mapFuncM_eq] at hD; exact hD
+  exact witnessHopVNoPre hA hP hR' hL hLoc hD' c I hc hg hG
 
 /-- Witness-passing section refinement: proves `H.SecRefines (S'.update pre) S'` from explicit
     per-function intermediate stages `(p3, p4)` without invoking `ObjLs.plan`, `stage2`,

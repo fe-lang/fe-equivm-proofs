@@ -300,15 +300,22 @@ theorem aggDefs_not_domAt_entry {f : HFunc} (hP : hPre f = true) {e : Nat} {eb :
     · rw [skel_block?, hb]; rfl
     · simp [H.HBlock.skel, hnp]
 
+/-- Witness-parameterized `domAt_trans` using an explicit validated dominator tree `T`. -/
+theorem domAt_transW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true) {b k ba ka by' ky a y : Nat}
+    (hreach : (T.reach.find? b).isSome = true) {blk : HBlock} (hb : f.block? b = some blk)
+    (hSa : StmtAt f.skel ba ka a) (hSy : StmtAt f.skel by' ky y)
+    (hy : DomAt f.skel T ba ka y) (ha : DomAt f.skel T b k a) : DomAt f.skel T b k y := by
+  have hU := uniqueDefs_ofW hP
+  obtain ⟨e₀, hroot, hre⟩ := root_ancW hP hb hreach
+  exact (domAt_stmt hU hSy).mpr (Before.trans hroot hre ((domAt_stmt hU hSy).mp hy)
+    ((domAt_stmt hU hSa).mp ha))
+
 /-- What is in scope where an aggregate is defined is in scope wherever the aggregate is. -/
 theorem domAt_trans {f : HFunc} (hP : hPre f = true) {b k ba ka by' ky a y : Nat}
     (hreach : (f.dom.reach.find? b).isSome = true) {blk : HBlock} (hb : f.block? b = some blk)
     (hSa : StmtAt f.skel ba ka a) (hSy : StmtAt f.skel by' ky y)
-    (hy : DomAt f.skel f.dom ba ka y) (ha : DomAt f.skel f.dom b k a) : DomAt f.skel f.dom b k y := by
-  have hU := uniqueDefs_of hP
-  obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hreach
-  exact (domAt_stmt hU hSy).mpr (Before.trans hroot hre ((domAt_stmt hU hSy).mp hy)
-    ((domAt_stmt hU hSa).mp ha))
+    (hy : DomAt f.skel f.dom ba ka y) (ha : DomAt f.skel f.dom b k a) : DomAt f.skel f.dom b k y :=
+  domAt_transW hP hreach hb hSa hSy hy ha
 
 theorem ops_domAtW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true) {b k : Nat} {blk : HBlock}
     (hb : f.block? b = some blk) (hr : (T.reach.find? b).isSome = true) {s : HStmt}

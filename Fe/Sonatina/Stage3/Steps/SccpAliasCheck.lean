@@ -151,25 +151,38 @@ open Fe.Sonatina.Stage3.Place.FoldRules (SEntry foldLoad)
 def hasConstLoad (f : HFunc) : Bool :=
   f.blocks.any fun b => b.body.any fun s => match s.inst with | .constLoad .. => true | _ => false
 
-/-- Pure version of `loadRw` using `BranchPrune.foldOfPure` (agrees identically with `loadRw` on `bitcast`). -/
-def loadRwPure (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (f₂ : HFunc) (s : HStmt) :
-    Option HStmt :=
+/-- Pure version of `loadRw` using `BranchPrune.foldOfPure` and a precomputed `NatMap` set `ids₂`
+    for `f₂.idSet` (`loadRwPureM_eq`). -/
+def loadRwPureM (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry)
+    (ids₂ : Steps.NatMap Unit) (s : HStmt) : Option HStmt :=
   match s.dsts, s.inst with
   | [(v, t)], .constLoad ty (.var x) =>
     match foldLoad structs globals S x ty with
     | some (.imm w n) =>
       let s' : HStmt := ⟨[(v, t)], .base (.cast .bitcast (.imm w n) ty)⟩
-      if !f₂.ids.contains v && BranchPrune.foldOfPure s' == some (v, w, n) then some s' else none
+      if !inSet ids₂ v && BranchPrune.foldOfPure s' == some (v, w, n) then some s' else none
     | _ => none
   | _, _ => none
 
+/-- Pure version of `loadRw` using `BranchPrune.foldOfPure` (agrees identically with `loadRw` on `bitcast`). -/
+def loadRwPure (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (f₂ : HFunc) (s : HStmt) :
+    Option HStmt :=
+  loadRwPureM structs globals S f₂.idSet s
+
+/-- Pure version of `rwBlock` reusing precomputed `ids₂ := f₂.idSet`. -/
+def rwBlockPureM (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry)
+    (ids₂ : Steps.NatMap Unit) (b : HBlock) : HBlock :=
+  { b with body := b.body.map fun s => (loadRwPureM structs globals S ids₂ s).getD s }
+
 /-- Pure version of `rwBlock`. -/
 def rwBlockPure (structs : List (String × List Ty)) (globals : List HGlobal) (S : List SEntry) (f₂ : HFunc) (b : HBlock) : HBlock :=
-  { b with body := b.body.map fun s => (loadRwPure structs globals S f₂ s).getD s }
+  rwBlockPureM structs globals S f₂.idSet b
 
 /-- Pure version of `rewriteLoads` (`rewriteLoadsPure_eq`). -/
 def rewriteLoadsPure (structs : List (String × List Ty)) (globals : List HGlobal) (f f₂ : HFunc) : HFunc :=
-  { f with blocks := f.blocks.map (rwBlockPure structs globals (refsOf structs f) f₂) }
+  let S := refsOf structs f
+  let ids₂ := f₂.idSet
+  { f with blocks := f.blocks.map (rwBlockPureM structs globals S ids₂) }
 
 end Fe.Sonatina.Stage3.Place.SccpLoad
 
@@ -296,9 +309,10 @@ def intIdR (C : Nat → Bool) (L : List (Nat × Operand)) (s : HStmt) : Option (
 
 /-- The integer class of `f` (`StoFwd.intClass`) where it is closed (`StoFwd.intOk`), else no variable. -/
 def intCls (f : HFunc) : Nat → Bool :=
-  let M := StoFwd.intClass f
+  let tys := f.tyMap
+  let M := StoFwd.classFixM tys f (f.blocks.foldl (fun n b => n + b.body.length) 1) .empty
   let C : Nat → Bool := fun x => (M.find? x).isSome
-  if StoFwd.intOk C f then C else fun _ => false
+  if StoFwd.intOkM C tys f then C else fun _ => false
 
 /-- The blocks of `f` in reverse postorder from the entry (`Steps.postAux`, as `Steps.domTree` walks them), then the blocks it does not
     reach: a reachable statement comes after the definitions of the values it reads. -/
@@ -429,6 +443,30 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal)
       okW &&
         let g := ImmFold.mapFuncM L f₁
         let fa := dropLost g f₂
-        AdceH.checkFuncNoPre structs globals g fa && GepFold.checkFunc structs fa f₂
+        AdceH.checkFuncNoPre structs globals g fa && ((fa == f₂) || GepFold.checkFunc structs fa f₂)
+
+/-- Same as `checkWitness`, verifying an explicit dominator tree `TD` for `f` (and `f₁`) instead of computing `f.dom`. -/
+def checkWitnessWithDom (structs : List (String × List Ty)) (globals : List HGlobal)
+    (TD : Steps.DomTree) (f f₂ : HFunc) (useIntCls : Bool) (L : List (Nat × Operand)) : Bool :=
+  let Sc₀ := DomScope.ofWithDom f TD
+  hPreWith Sc₀.skel Sc₀.dom &&
+    let hasCL := SccpLoad.hasConstLoad f
+    let f₁ := if hasCL then SccpLoad.rewriteLoadsPure structs globals f f₂ else f
+    let Sc := if hasCL then DomScope.ofWithDom f₁ TD else Sc₀
+    (!hasCL || hPreWith Sc.skel Sc.dom) &&
+      let okW := if L.isEmpty then true else
+        let bm := f₁.blockMap
+        let dm := f₁.defMap
+        let phiM := AliasGen.phiMap f₁
+        let T := f₁.tyMap
+        let Z := Steps.NatMap.ofList (zextsOf f₁)
+        let Sx := Steps.NatMap.ofList (sextsOf f₁)
+        let MM := Steps.NatMap.ofList (AggAlias.makesOf f₁)
+        let C := if useIntCls then intCls f₁ else fun _ => false
+        wfAXBMPure Sc bm dm phiM T Z Sx MM C L
+      okW &&
+        let g := ImmFold.mapFuncM L f₁
+        let fa := dropLost g f₂
+        AdceH.checkFuncNoPre structs globals g fa && ((fa == f₂) || GepFold.checkFunc structs fa f₂)
 
 end Fe.Sonatina.Stage3.Place.SccpAlias

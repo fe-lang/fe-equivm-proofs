@@ -72,6 +72,18 @@ def wordOp (decls : List (Nat × Ty)) : Operand → Bool
   | .var x => decls.lookup x == some (.int 256)
   | .imm w n => w == 256 && decide (n < 2 ^ 256)
 
+/-- Map-backed `wordOp` using `f.tyMap` (`wordOpM_eq`). -/
+def wordOpM (tys : Steps.NatMap Ty) : Operand → Bool
+  | .var x => tys.find? x == some (.int 256)
+  | .imm w n => w == 256 && decide (n < 2 ^ 256)
+
+theorem wordOpM_eq (f : HFunc) (o : Operand) : wordOpM f.tyMap o = wordOp f.decls o := by
+  cases o with
+  | imm w n => rfl
+  | var x =>
+    simp only [wordOpM, wordOp, HFunc.tyMap]
+    rw [Steps.NatMap.find?_ofList]
+
 /-- Instructions that write no storage and run no code: a log writes only the world's logs. -/
 def quiet : HInst → Bool
   | .base (.evm op _) =>
@@ -104,6 +116,23 @@ def tr (sv : Operand → Bool) (decls : List (Nat × Ty)) (F : List SFact) (s : 
     | some _, _ => F
     | none, _ => if quiet s.inst then F else []
 
+/-- Map-backed `tr` using `f.tyMap` (`trM_eq`). -/
+def trM (sv : Operand → Bool) (tys : Steps.NatMap Ty) (F : List SFact) (s : HStmt) : List SFact :=
+  match storeOf s.inst with
+  | some (t, a, v) =>
+    let F' := F.filter fun φ => φ.tr != t || slotNe φ.slot a
+    if wordOpM tys a && sv v then ⟨t, a, v, true⟩ :: F' else F'
+  | none =>
+    match loadOf s.inst, s.dsts with
+    | some (t, a), [(y, τ)] =>
+      if τ == .int 256 && wordOpM tys a && !(F.any (·.at t a)) then ⟨t, a, .var y, false⟩ :: F else F
+    | some _, _ => F
+    | none, _ => if quiet s.inst then F else []
+
+theorem trM_eq (sv : Operand → Bool) (f : HFunc) (F : List SFact) (s : HStmt) :
+    trM sv f.tyMap F s = tr sv f.decls F s := by
+  simp only [trM, tr, wordOpM_eq]
+
 /-- The value a load is forwardable to, with its result, and whether a store made the fact. -/
 def fwdAt (F : List SFact) (s : HStmt) : Option (Nat × Operand × Bool) :=
   match loadOf s.inst, s.dsts with
@@ -118,6 +147,21 @@ def scanBody (sv : Operand → Bool) (decls : List (Nat × Ty)) (rm : Nat → Bo
     (match fwdAt F s with
       | some (y, v, b) => if rm y then [(y, v, b)] else []
       | none => []) ++ scanBody sv decls rm (tr sv decls F s) ss
+
+/-- Map-backed `scanBody` using `f.tyMap` (`scanBodyM_eq`). -/
+def scanBodyM (sv : Operand → Bool) (tys : Steps.NatMap Ty) (rm : Nat → Bool) :
+    List SFact → List HStmt → List (Nat × Operand × Bool)
+  | _, [] => []
+  | F, s :: ss =>
+    (match fwdAt F s with
+      | some (y, v, b) => if rm y then [(y, v, b)] else []
+      | none => []) ++ scanBodyM sv tys rm (trM sv tys F s) ss
+
+theorem scanBodyM_eq (sv : Operand → Bool) (f : HFunc) (rm : Nat → Bool) :
+    ∀ (F : List SFact) (ss : List HStmt), scanBodyM sv f.tyMap rm F ss = scanBody sv f.decls rm F ss
+  | _, [] => rfl
+  | F, s :: ss => by
+    simp only [scanBodyM, scanBody, trM_eq, scanBodyM_eq]
 
 /-! ## The integer class: the values a store makes a fact of -/
 
@@ -196,9 +240,53 @@ def classFix (f : HFunc) : Nat → Steps.NatMap Unit → Steps.NatMap Unit
     | (C', true) => classFix f n C'
     | (_, false) => C
 
+/-- Map-backed `narrowCast` using `f.tyMap` (`narrowCastM_eq`). -/
+def narrowCastM (tys : Steps.NatMap Ty) : HInst → Bool
+  | .base (.cast _ (.var a) _) => match tys.find? a with
+    | some (.int w) => w != 256
+    | _ => false
+  | _ => false
+
+theorem narrowCastM_eq (f : HFunc) (i : HInst) : narrowCastM f.tyMap i = narrowCast f.decls i := by
+  cases i with
+  | base bi =>
+    cases bi with
+    | cast op a ty =>
+      cases a with
+      | imm _ _ => rfl
+      | var x => simp only [narrowCastM, narrowCast, HFunc.tyMap, Steps.NatMap.find?_ofList]
+    | _ => rfl
+  | _ => rfl
+
+/-- Map-backed `intOk` using `f.tyMap` (`intOkM_eq`). -/
+def intOkM (C : Nat → Bool) (tys : Steps.NatMap Ty) (f : HFunc) : Bool :=
+  f.params.all (fun p => !C p.1) && f.blocks.all fun b => b.phis.all (fun φ => !C φ.dst) &&
+    b.body.all fun s => s.dsts.all (fun d => !C d.1) ||
+      (s.dsts.length == 1 && s.dsts.all (·.2 == .int 256) && (intInst C s.inst || narrowCastM tys s.inst))
+
+theorem intOkM_eq (C : Nat → Bool) (f : HFunc) : intOkM C f.tyMap f = intOk C f := by
+  simp only [intOkM, intOk, narrowCastM_eq]
+
+/-- Map-backed `classStep` using precomputed `tys := f.tyMap`. -/
+def classStepM (tys : Steps.NatMap Ty) (f : HFunc) (C : Steps.NatMap Unit) : Steps.NatMap Unit × Bool :=
+  f.blocks.foldl (fun acc b => b.body.foldl (fun acc s => match s.dsts with
+    | [(x, .int 256)] =>
+      if (acc.1.find? x).isNone &&
+          (intInst (fun y => (acc.1.find? y).isSome) s.inst || narrowCastM tys s.inst) then
+        (acc.1.insert x (), true)
+      else acc
+    | _ => acc) acc) (C, false)
+
+/-- Map-backed `classFix` using precomputed `tys := f.tyMap`. -/
+def classFixM (tys : Steps.NatMap Ty) (f : HFunc) : Nat → Steps.NatMap Unit → Steps.NatMap Unit
+  | 0, C => C
+  | n + 1, C => match classStepM tys f C with
+    | (C', true) => classFixM tys f n C'
+    | (_, false) => C
+
 /-- The integer class of `f` (untrusted: `intOk` checks it). -/
 def intClass (f : HFunc) : Steps.NatMap Unit :=
-  classFix f (f.blocks.foldl (fun n b => n + b.body.length) 1) .empty
+  classFixM f.tyMap f (f.blocks.foldl (fun n b => n + b.body.length) 1) .empty
 
 /-- A value a store makes a fact of, of the class `C`: an `i256` immediate below `2 ^ 256`, or a variable of `C`. -/
 def storeVal (C : Nat → Bool) : Operand → Bool
@@ -245,10 +333,24 @@ def hasStoLoad (f : HFunc) : Bool :=
 def hasStoOp (f : HFunc) : Bool :=
   f.blocks.any fun b => b.body.any fun s => (loadOf s.inst).isSome || (storeOf s.inst).isSome
 
+/-- `hintOk` reusing precomputed `DomScope` (`defs`, `dom`), `tys := f.tyMap`, and `K := intClass f`. -/
+def hintOkWithK (stores : Bool) (f : HFunc) (tys : Steps.NatMap Ty) (K : Steps.NatMap Unit)
+    (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
+  intOkM (classIn stores K) tys f && EntryHint.hintOkM (trM (svIn stores K) tys) (SFact.entryOk D T) f T.reach R
+
+theorem hintOkWithK_eq (stores : Bool) (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) :
+    hintOkWithK stores f f.tyMap (intClass f) D T R =
+      (intOk (classIn stores (intClass f)) f &&
+        EntryHint.hintOkM (tr (svIn stores (intClass f)) f.decls) (SFact.entryOk D T) f T.reach R) := by
+  have htr : trM (svIn stores (intClass f)) f.tyMap = tr (svIn stores (intClass f)) f.decls := by
+    funext F s; exact trM_eq _ f F s
+  simp only [hintOkWithK, intOkM_eq, htr]
+
 /-- `hintOk` reusing precomputed `DomScope` (`defs`, `dom`) and forward-pass `EntryHint.hintOkM`. -/
 def hintOkWith (stores : Bool) (f : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
-  let K := intClass f
-  intOk (classIn stores K) f && EntryHint.hintOkM (tr (svIn stores K) f.decls) (SFact.entryOk D T) f T.reach R
+  let tys := f.tyMap
+  let K := classFixM tys f (f.blocks.foldl (fun n b => n + b.body.length) 1) .empty
+  hintOkWithK stores f tys K D T R
 
 /-- The class of stored values is closed (`intOk`), and the claims are inductive (`EntryHint.hintOk`): none at the entry block,
     each in scope at its block, and each a fact at the end of every reachable predecessor, back edges included. -/
@@ -260,24 +362,46 @@ def hintOk (stores : Bool) (f : HFunc) (R : Entry) : Bool :=
 def stoHintWith (stores : Bool) (f : HFunc) (S : DomScope) : Entry :=
   if !hasStoOp f then []
   else
-    let K := intClass f
-    EntryHint.hintWith (tr (svIn stores K) f.decls) (SFact.entryOk S.defs S.dom) f S.dom.reach
+    let tys := f.tyMap
+    let K := classFixM tys f (f.blocks.foldl (fun n b => n + b.body.length) 1) .empty
+    EntryHint.hintWith (trM (svIn stores K) tys) (SFact.entryOk S.defs S.dom) f S.dom.reach
 
 /-- The checker's claims (untrusted: `hintOk` checks them). -/
 def stoHint (stores : Bool) (f : HFunc) : Entry :=
   if !hasStoOp f then []
   else stoHintWith stores f (DomScope.of f)
 
+/-- `fwdListB` reusing precomputed `tys := f.tyMap` and `K := intClass f`. -/
+def fwdListBK (stores : Bool) (f f' : HFunc) (tys : Steps.NatMap Ty) (K : Steps.NatMap Unit)
+    (R : Entry) : List (Nat × Operand × Bool) :=
+  if !hasStoLoad f then []
+  else
+    let ids := natSet f'.ids
+    let rmM := Steps.NatMap.ofList R
+    let sv := svIn stores K
+    f.blocks.flatMap fun b => scanBodyM sv tys (fun y => !inSet ids y) ((rmM.find? b.id).getD []) b.body
+
 /-- The forwardable loads of `f` that `f'` lacks, each block from the facts `R` claims at its entry, with whether a store made
     the fact. -/
 def fwdListB (stores : Bool) (f f' : HFunc) (R : Entry) : List (Nat × Operand × Bool) :=
   if !hasStoLoad f then []
   else
-    let ids := natSet f'.ids
-    let rmM := Steps.NatMap.ofList R
-    let K := intClass f
-    let sv := svIn stores K
-    f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !inSet ids y) ((rmM.find? b.id).getD []) b.body
+    let tys := f.tyMap
+    let K := classFixM tys f (f.blocks.foldl (fun n b => n + b.body.length) 1) .empty
+    fwdListBK stores f f' tys K R
+
+theorem fwdListBK_eq (stores : Bool) (f f' : HFunc) (R : Entry) :
+    fwdListBK stores f f' f.tyMap (intClass f) R =
+      if !hasStoLoad f then []
+      else
+        let ids := natSet f'.ids
+        let rmM := Steps.NatMap.ofList R
+        let sv := svIn stores (intClass f)
+        f.blocks.flatMap fun b => scanBody sv f.decls (fun y => !inSet ids y) ((rmM.find? b.id).getD []) b.body := by
+  unfold fwdListBK
+  split
+  · rfl
+  · simp only [scanBodyM_eq]
 
 /-- The value an operand resolves to through the aliases `L`, following at most `n` of them. -/
 def chase (L : List (Nat × Operand)) : Nat → Operand → Operand

@@ -120,7 +120,7 @@ theorem tgt_spec {q d' d : Nat} (h : X.tgt Y q d' d = true) :
     obtain ⟨rfl, he⟩ := h
     exact ⟨last, rfl, he⟩
 
-theorem blockOk_spec [DecidableEq S] {b' : B} (h : X.blockOk Y b' = true) :
+theorem blockOk_spec [BEq S] [LawfulBEq S] {b' : B} (h : X.blockOk Y b' = true) :
     ∃ b, X.B.find? (Y.bid b') = some b ∧ Y.body b' = Y.body b ∧
       phisAligned (Y.phis b') (Y.phis b) = true ∧
       Y.termRel (X.tgt Y (Y.bid b')) (Y.term b') (Y.term b) = true := by
@@ -128,7 +128,7 @@ theorem blockOk_spec [DecidableEq S] {b' : B} (h : X.blockOk Y b' = true) :
   rcases hf : X.B.find? (Y.bid b') with _ | b
   · rw [hf] at h; cases h
   · rw [hf] at h
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
     exact ⟨b, rfl, h.1.1, h.1.2, h.2⟩
 
 end spec
@@ -221,7 +221,7 @@ theorem enter_agree {Y : Syn F B S T} {L : Lang Y} {ob bb : B} {p' p : Option Na
 
 section sim
 
-variable {Y : Syn F B S T} [DecidableEq S]
+variable {Y : Syn F B S T} [BEq S] [LawfulBEq S]
 
 /-- Removing empty blocks is a refinement, from equal arguments and states, with calls related by
     equality, where the laws hold. -/

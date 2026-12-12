@@ -76,18 +76,18 @@ def tgt (q d' d : Nat) : Bool :=
 
 /-- An output block: an input block's, with its statements and phis' destinations and types, and its
     terminator the input's slot by slot. -/
-def blockOk [DecidableEq S] (b' : B) : Bool :=
+def blockOk [BEq S] (b' : B) : Bool :=
   match X.B.find? (Y.bid b') with
-  | some b => decide (Y.body b' = Y.body b) && phisAligned (Y.phis b') (Y.phis b) &&
+  | some b => (Y.body b' == Y.body b) && phisAligned (Y.phis b') (Y.phis b) &&
     Y.termRel (X.tgt Y (Y.bid b')) (Y.term b') (Y.term b)
   | none => false
 
 end TCtx
 
 /-- The check of the removal of empty blocks from `f` to `f'`. -/
-def checkTunnel (Y : Syn F B S T) [DecidableEq S] (f f' : F) : Bool :=
+def checkTunnel (Y : Syn F B S T) [BEq S] (f f' : F) : Bool :=
   let X := TCtx.of Y f f'
-  Y.name f' == Y.name f && decide (Y.params f' = Y.params f) &&
+  Y.name f' == Y.name f && (Y.params f' == Y.params f) &&
     (match (Y.blocks f).head?, (Y.blocks f').head? with
       | some e, some e' => Y.bid e == Y.bid e'
       | _, _ => false) &&

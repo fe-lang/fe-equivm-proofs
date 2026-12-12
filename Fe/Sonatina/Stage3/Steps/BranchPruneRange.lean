@@ -489,6 +489,189 @@ theorem checkWitnessZWithTailDom_sound {structs : List (String × List Ty)} {glo
       (hintOkT_of_hintOkWithM_hPre wstepM_sound hP' hokW)
       (hintOkT_of_hintOkWithM_hPre (Cae.wzStepM_sound f.tyMap) hP' hokZ) c I hcf)
 
+/-- Witness-parameterized `decidedR_sound`. -/
+theorem decidedR_soundW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree}
+    (hP : hPreWith f.skel TD = true) {R RW : Hint} {b k : Nat} {blk : HBlock}
+    {e e₁ : HEnv} {st st' : H.State} {s : HStmt} {vals : List H.Val} {v : Nat} {bb : Bool}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    (hcf : CalldataFits I) (hV : EnvValid st.blocks.size e)
+    (hF : (factsTake R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e) (hE : BoundFit e)
+    (hD : DefFacts.DefPointW (pureSpec c) f TD b k e st) (hd : decidedR f R RW blk k s v = some bb)
+    (h : Cfg.HStep c I e st s (.ok vals st')) (hbv : H.bindVals c.structs e s.dsts vals = some e₁) :
+    ∃ ty, s.dsts = [(v, ty)] ∧ vals = [.int 1 (if bb then 1 else 0)] := by
+  rcases decidedR_cases hd with hd | hd | hd
+  · exact decidedIW_sound hcf hV hF hW hd h hbv
+  · exact RangeRel.decidedRel_soundW hP hb hr hs hD hF hW hE hd h
+  · exact RangeRel.decidedAlign_soundW hP hb hr hs hD hd h
+
+/-- Witness-parameterized `wfR_of_wfRBM`. -/
+theorem wfR_of_wfRBMW {f : HFunc} {TD : Steps.DomTree} {R RW : Hint} (hP : hPreWith f.skel TD = true)
+    {L : List (Nat × Operand)} (h : wfRBM f.blockMap f.defMap R RW L = true) : WfR f R RW L := by
+  intro v t hl
+  have he := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
+  cases hdm : f.defMap.find? v with
+  | none => simp [hdm] at he
+  | some q =>
+    obtain ⟨bId, k, s⟩ := q
+    simp only [hdm] at he
+    cases hbm : f.blockMap.find? bId with
+    | none => simp [hbm] at he
+    | some blk =>
+      simp only [hbm, Bool.and_eq_true, decidedRM_eq] at he
+      obtain ⟨-, he⟩ := he
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ MemLeg.hblock?_of_memW hP hbm'
+      have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs'
+      cases hd : decidedR f R RW blk k s v with
+      | none => simp [hd] at he
+      | some bb =>
+        simp only [hd, beq_iff_eq] at he
+        exact ⟨bId, k, blk, s, bb, hfb, hs', hd, he⟩
+
+/-- Witness-parameterized `wfRBM_of_wfRFast`. -/
+theorem wfRBM_of_wfRFastW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {R RW : Hint} {L : List (Nat × Operand)} (h : wfRFast f.blockMap f.defMap R RW L = true) :
+    wfRBM f.blockMap f.defMap R RW L = true := by
+  unfold wfRFast at h
+  cases hg : Cae.groupFlags f.defMap L with
+  | none => rw [hg] at h; cases h
+  | some p =>
+    obtain ⟨bIds, byBlk⟩ := p
+    rw [hg] at h
+    dsimp only at h
+    obtain ⟨hdom, -, hmem⟩ := Cae.groupFlags_mem L (fun _ _ _ hf => by simp at hf) hg
+    refine List.all_eq_true.mpr fun q hq => ?_
+    obtain ⟨bId, k, s, mx, atK, qs, hdm, hby, hle, hat, hqin⟩ := hmem q hq
+    have hbIn := hdom bId mx atK hby
+    have hblk := List.all_eq_true.mp h bId hbIn
+    rw [hby] at hblk
+    cases hbm : f.blockMap.find? bId with
+    | none => rw [hbm] at hblk; cases hblk
+    | some blk =>
+      rw [hbm] at hblk
+      obtain ⟨blk', hbm', hbId, hs', -⟩ := HFunc.defMap_mem hdm
+      have hfb' : f.block? bId = some blk' := hbId ▸ MemLeg.hblock?_of_memW hP hbm'
+      have hfb : f.block? bId = some blk := HFunc.blockMap_find? f bId ▸ hbm
+      have hbk : blk' = blk := Option.some.inj (hfb'.symm.trans hfb)
+      rw [hbk] at hs' hbId
+      have h1 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList R).find? bId).getD [])).Equiv none
+          (factsTake R blk 0) := by
+        rw [Steps.NatMap.find?_ofList, ← hbId]
+        exact RangeH.FactsM.ofList_equiv none (R.get blk.id)
+      have h2 : (RangeH.FactsM.ofList (((Steps.NatMap.ofList RW).find? bId).getD [])).Equiv none
+          (factsTakeW RW blk 0) := by
+        rw [Steps.NatMap.find?_ofList, ← hbId]
+        exact RangeH.FactsM.ofList_equiv none (RW.get blk.id)
+      have hw := wfRWalk_sound (blk := blk) (List.drop_zero) h1 h2 hblk (Nat.zero_le k) hle hs' hat hqin
+      simpa only [hdm, hbm, decidedRM_eq] using hw
+
+/-- Witness-parameterized `wfR_of_wfRFast`. -/
+theorem wfR_of_wfRFastW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {R RW : Hint} {L : List (Nat × Operand)} (h : wfRFast f.blockMap f.defMap R RW L = true) : WfR f R RW L :=
+  wfR_of_wfRBMW hP (wfRBM_of_wfRFastW hP h)
+
+/-- Witness-parameterized `WfR.locatedDef`. -/
+theorem WfR.locatedDefW {f : HFunc} {TD : Steps.DomTree} {R RW : Hint} {L : List (Nat × Operand)}
+    (hW : WfR f R RW L) : AliasGen.LocatedDefW f TD L := fun v t hl => by
+  obtain ⟨b, k, blk, s, bb, hb, hs, hd, rfl⟩ := hW v t hl
+  obtain ⟨ty, hty⟩ := decidedR_dsts hd
+  exact ⟨b, k, blk, s, hb, hs, by simp [hty], fun _ x hx => by cases hx⟩
+
+/-- Witness-parameterized `not_call`. -/
+theorem not_callW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true) {R RW : Hint}
+    {L : List (Nat × Operand)} (hW : WfR f R RW L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) {v : Nat} {t : Operand} (hl : L.lookup v = some t)
+    (hvm : v ∈ s.dsts.map (·.1)) : False := by
+  obtain ⟨ba, ka, bk, sv, bb, hbl, hsv, hd, -⟩ := hW v t hl
+  obtain ⟨ty, hty⟩ := decidedR_dsts hd
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hbl hsv (by simp [hty]) hb hs hvm
+  exact decidedR_ne_call hd hsi
+
+/-- Witness-parameterized `rangeHid`. -/
+def rangeHidW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {R RW : Hint}
+    {L : List (Nat × Operand)} (hP : hPreWith f.skel TD = true) (hW : WfR f R RW L) (hcf : CalldataFits I) :
+    RangeClientV.ClaimsHidVW f TD R RW L c I where
+  step hb hr hs _ hV hF hFW hE hD hst hbv :=
+    AliasGen.completes_of_idxW hP (hW.locatedDefW (TD := TD)).mix hb hr hs hbv fun v t hl j hj => by
+      obtain ⟨ba, ka, bk, sv, bb, hbl, hsv, hd, rfl⟩ := hW v t hl
+      obtain ⟨ty, hty⟩ := decidedR_dsts hd
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hbl hsv (by simp [hty]) hb hs (mem_of_idx hj)
+      obtain ⟨-, -, rfl⟩ := decidedR_soundW hP hb hr hs hcf hV hF hFW hE hD hd hst hbv
+      obtain rfl : j = 0 := by
+        rw [hty] at hj
+        cases j with
+        | zero => rfl
+        | succ j => simp at hj
+      exact ⟨.int 1 (if bb then 1 else 0), rfl, rfl⟩
+  call hb hr hs _ hsi hbv :=
+    AliasGen.completes_of_idxW hP (hW.locatedDefW (TD := TD)).mix hb hr hs hbv
+      fun _ _ hl _ hj => (not_callW hP hW hb hs hsi hl (mem_of_idx hj)).elim
+
+/-- Witness-parameterized `rangeSim`. -/
+theorem rangeSimW {f : HFunc} {TD : Steps.DomTree} {R RW : Hint} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hW : WfR f R RW L) (hok : hintOkTW .int f TD.reach R = true)
+    (hokW : hintOkTW .word f TD.reach RW = true) (c : H.Ctx) (I : ExecutionEnv) (hcf : CalldataFits I) :
+    FuncSimV c I (mapFunc L f) f :=
+  AliasGen.aliasSimV_genW hP (hW.locatedDefW (TD := TD)).located ((hW.locatedDefW (TD := TD)).covered hP)
+    (RangeClientV.claimsClientVW hP (rangeHidW hP hW hcf) hok hokW hcf)
+
+/-- Soundness of `checkWitnessRWithDom`. -/
+theorem checkWitnessRWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T : Steps.DomTree} {f f' : HFunc} {L : List (Nat × Operand)} {R RW : Hint}
+    (h : checkWitnessRWithDom structs globals T f f' L R RW = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessRWithDom at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.ofWithDom, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨hokR, hokW⟩, hwf⟩ := h
+  exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg))
+    (rangeSimW hP (wfR_of_wfRFastW hP hwf)
+      (hintOkTW_of_hintOkWithM_hPreWith stepFactsM_sound hP hokR)
+      (hintOkTW_of_hintOkWithM_hPreWith wstepM_sound hP hokW) c I hcf)
+
+/-- Soundness of `checkWitnessRWithDoms`. -/
+theorem checkWitnessRWithDoms_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T T₂ : Steps.DomTree} {f f' : HFunc} {L : List (Nat × Operand)} {R RW : Hint}
+    (h : checkWitnessRWithDoms structs globals T T₂ f f' L R RW = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessRWithDoms at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.ofWithDom, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨hokR, hokW⟩, hwf⟩ := h
+  exact FuncSimV.trans (FuncSim.ofEqSub (tailWithDom_sound ht c I hc hg))
+    (rangeSimW hP (wfR_of_wfRFastW hP hwf)
+      (hintOkTW_of_hintOkWithM_hPreWith stepFactsM_sound hP hokR)
+      (hintOkTW_of_hintOkWithM_hPreWith wstepM_sound hP hokW) c I hcf)
+
+/-- Soundness of `checkWitnessZWithDom`. -/
+theorem checkWitnessZWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T : Steps.DomTree} {f f' : HFunc} {L : List (Nat × Operand)} {RI RW RZ : Hint}
+    (h : checkWitnessZWithDom structs globals T f f' L RI RW RZ = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessZWithDom at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.ofWithDom, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨⟨hokI, hokW⟩, hokZ⟩, hwf⟩ := h
+  exact FuncSimV.trans (FuncSim.ofEqSub (tail_sound ht c I hc hg))
+    (zSimW hP (wfZW_of_wfZFast hP hwf)
+      (hintOkTW_of_hintOkWithM_hPreWith (Cae.zextStepM_sound f.tyMap) hP hokI)
+      (hintOkTW_of_hintOkWithM_hPreWith wstepM_sound hP hokW)
+      (hintOkTW_of_hintOkWithM_hPreWith (Cae.wzStepM_sound f.tyMap) hP hokZ) c I hcf)
+
+/-- Soundness of `checkWitnessZWithDoms`. -/
+theorem checkWitnessZWithDoms_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T T₂ : Steps.DomTree} {f f' : HFunc} {L : List (Nat × Operand)} {RI RW RZ : Hint}
+    (h : checkWitnessZWithDoms structs globals T T₂ f f' L RI RW RZ = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) (hcf : CalldataFits I) : FuncSimV c I f' f := by
+  unfold checkWitnessZWithDoms at h
+  simp only [ImmFold.mapFuncM_eq, DomScope.ofWithDom, Bool.and_eq_true] at h
+  obtain ⟨ht, hP, ⟨⟨hokI, hokW⟩, hokZ⟩, hwf⟩ := h
+  exact FuncSimV.trans (FuncSim.ofEqSub (tailWithDom_sound ht c I hc hg))
+    (zSimW hP (wfZW_of_wfZFast hP hwf)
+      (hintOkTW_of_hintOkWithM_hPreWith (Cae.zextStepM_sound f.tyMap) hP hokI)
+      (hintOkTW_of_hintOkWithM_hPreWith wstepM_sound hP hokW)
+      (hintOkTW_of_hintOkWithM_hPreWith (Cae.wzStepM_sound f.tyMap) hP hokZ) c I hcf)
+
 /-! ## As a step -/
 
 /-- Each function of `pre` is the function of its name in `S'`, or `S'`'s is the pair `checkFuncR` accepts.  `recs` has the

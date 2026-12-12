@@ -750,7 +750,7 @@ theorem termsOkWith_preserves_hPreWith {T : Steps.DomTree} {f₁ f₂ : HFunc}
       | cons hhd _ ih => simp only [List.flatMap_cons, hhd.1, hhd.2.1, hhd.2.2, ih]
     exact go (hskrel.imp fun _ _ hr => ⟨hr.1, hr.2.1, hr.2.2.1⟩)
   have hssa₂ : Steps.ssa f₂.skel T = true := by
-    unfold Steps.ssa at hssa₁ ⊢
+    rw [Steps.ssa_eq_old] at hssa₁ ⊢
     simp only [Steps.defsOf, hdefs, Bool.and_eq_true, List.all_eq_true] at hssa₁ ⊢
     refine ⟨hssa₁.1, fun b₂ hb₂ => ?_⟩
     obtain ⟨b₁, hb₁, hr⟩ := forall₂_mem_left hskrel hb₂
@@ -790,6 +790,182 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     · exact FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkWithB_sound (fun s hs => condInst_pure s hs) hA))
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncNoPre_sound hP₂ hD c I hc hg))
     (FuncSimV.trans (TermEq.termSimV hP (client hP) (termsOk_spec hT) (termOk_sound hP)) h1)
+
+/-- Witness-parameterized `condDefs_spec`. -/
+theorem condDefs_specW {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    {v : Nat} {s : HStmt} (h : (condDefs f).find? v = some s) :
+    ∃ (ba ka : Nat) (blk : HBlock), f.block? ba = some blk ∧ blk.body[ka]? = some s ∧ (∃ t, s.dsts = [(v, t)]) ∧
+      condInst s.inst = true := by
+  rw [condDefs, Steps.NatMap.find?_ofList] at h
+  obtain ⟨b, hb, hm⟩ := List.mem_flatMap.mp (Steps.mem_of_lookup h)
+  obtain ⟨s', hs', hfm⟩ := List.mem_filterMap.mp hm
+  obtain ⟨ka, hka⟩ := List.mem_iff_getElem?.mp hs'
+  split at hfm
+  · next v' t hd =>
+    split at hfm
+    · next hc =>
+      simp only [Option.some.injEq, Prod.mk.injEq] at hfm
+      obtain ⟨rfl, rfl⟩ := hfm
+      exact ⟨b.id, ka, b, MemLeg.hblock?_of_memW hP hb, hka, ⟨t, hd⟩, hc⟩
+    · cases hfm
+  · cases hfm
+
+/-- Witness-parameterized `normCond_spec`. -/
+theorem normCond_specW {c : H.Ctx} {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true)
+    {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (T.reach.find? b).isSome = true) {k : Nat} {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f T b k e st) (hfit : EnvFits c.structs f e) :
+    ∀ (n : Nat) (o : Operand), (∀ x, o = .var x → DomAt f.skel T b k x) →
+      condVal e st o =
+        (atomVal e st (normCond (condDefs f) (tysOf f) n o).2).map ((normCond (condDefs f) (tysOf f) n o).1 ^^ ·)
+  | 0, o, _ => by
+    simp only [normCond, atomVal, Bool.false_xor]
+    cases condVal e st o <;> rfl
+  | n + 1, .imm w m, _ => by
+    simp only [normCond, atomVal, Bool.false_xor]
+    cases condVal e st (.imm w m) <;> rfl
+  | n + 1, .var v, hdom => by
+    cases hdf : (condDefs f).find? v with
+    | none =>
+      simp only [normCond, hdf, atomVal, Bool.false_xor]
+      cases condVal e st (.var v) <;> rfl
+    | some s =>
+      obtain ⟨ba, ka, bk, hbk, hsk, ⟨t, hdst⟩, hci⟩ := condDefs_specW hP hdf
+      have hsupp : (pureSpec c).supp s = true := by
+        simp [Gvn.pureSpec, Gvn.pureSupp, hdst, condInst_pureOne hci]
+      obtain ⟨hopd, w, hw, hpv⟩ := hd ba ka bk s hbk hsk hsupp v (by simp [hdst]) (hdom v rfl)
+      have hpv' : pureVal c e st s.inst = some w := hpv
+      have hcv : condVal e st (.var v) = some (st.word w != 0) := by
+        obtain ⟨n', m', rfl⟩ := condInst_int hci hpv'
+        exact condVal_of hw rfl
+      cases hso : stepOf (tysOf f) s.inst with
+      | some p =>
+        obtain ⟨ng, x⟩ := p
+        obtain ⟨hxo, bx, hbx, heq⟩ := stepOf_val (fitAt_tysOf hfit) hso hpv'
+        have hxdom : ∀ y, x = .var y → DomAt f.skel T b k y := fun y hy => by
+          obtain ⟨e₀, hroot, hre⟩ := MemLeg.root_ancW hP hb hr
+          exact AliasGen.domAt_after (MemLeg.uniqueDefs_ofW hP) hroot hre (stmtAt_of_hblock hbk hsk (by simp [hdst])) (hdom v rfl)
+            (.inr (hopd x hxo y hy))
+        have ih := normCond_specW hP hb hr hd hfit n x hxdom
+        simp only [normCond, hdf, hso]
+        rw [hcv]
+        rw [hbx] at ih
+        cases ha : atomVal e st (normCond (condDefs f) (tysOf f) n x).2 with
+        | none => rw [ha] at ih; cases ih
+        | some z =>
+          rw [ha] at ih
+          simp only [Option.map_some, Option.some.injEq] at ih ⊢
+          rw [heq, ih]
+          cases ng <;> cases (normCond (condDefs f) (tysOf f) n x).1 <;> cases z <;> rfl
+      | none =>
+        cases hao : atomOf s.inst with
+        | some p =>
+          obtain ⟨ng, a⟩ := p
+          obtain ⟨z, hz, heq⟩ := atomOf_val hao hpv'
+          simp only [normCond, hdf, hso, hao, Option.getD_some, hz, hcv, Option.map_some, heq]
+        | none =>
+          simp only [normCond, hdf, hso, hao, Option.getD_none, atomVal, Bool.false_xor]
+          cases condVal e st (.var v) <;> rfl
+
+/-- Witness-parameterized `client` for `BrCanonX`. -/
+def clientW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree}
+    (hP : hPreWith f.skel T = true) : AliasGen.ClientVW f T [] c I (AliasGen.SimInv.eqSubV c I) where
+  P b k e st := DefFacts.DefPointW (pureSpec c) f T b k e st ∧ EnvFits c.structs f e
+  stepOk hb hr hs _ hV hd hst hbv _ hadv :=
+    ⟨DefFacts.defPointW_succ hP hb hr hs (DefFacts.defPointW_stab hd.1 hV.1 hadv) hbv fun hsupp => by
+        obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
+        exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
+      EnvFits.bindVals (SccpAlias.declsNodup_of_hPreWith hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv _ :=
+    ⟨DefFacts.defPointW_succ hP hb hr hs (DefFacts.defPointW_stab hd.1 hV.1 hadv) hbv fun hsupp =>
+        (pureSpec_not_call hsi hsupp).elim,
+      EnvFits.bindVals (SccpAlias.declsNodup_of_hPreWith hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
+  hidStep _ _ _ _ _ _ _ _ := fun _ _ hl => by simp at hl
+  hidCall _ _ _ _ _ _ _ _ := fun _ _ hl => by simp at hl
+  Pb e st prev _ := DefFacts.DefBlkW (pureSpec c) f T e st prev ∧ EnvFits c.structs f e
+  zero hb hi _ _ hpb he :=
+    ⟨DefFacts.defPointW_zero hP hb hi hpb.1 he,
+      EnvFits.enter (SccpAlias.declsNodup_of_hPreWith hP) (List.mem_of_find?_eq_some hb) hpb.2 (by rw [← enter_eq c I]; exact he)⟩
+  edge hb _ _ _ hd _ := ⟨DefFacts.defPointW_edge hb hd.1, hd.2⟩
+  init _ hbv _ := ⟨(fun _ hp => by cases hp), EnvFits.entry (I := I) (SccpAlias.declsNodup_of_hPreWith hP) hbv⟩
+
+/-- Witness-parameterized `termOk_sound`. -/
+theorem termOkW_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {T : Steps.DomTree}
+    (hP : hPreWith f.skel T = true) :
+    TermEq.TermOkW (clientW (c := c) (I := I) hP)
+      (fun b t' => termEqOk (ctxOfWith f (Steps.defsOf f.skel) T) b t' = true) := by
+  intro b blk e st t' r hb hr _ hK hok ht'
+  obtain ⟨hd, hfit⟩ := hK
+  simp only [termEqOk, Bool.or_eq_true, decide_eq_true_eq] at hok
+  rcases hok with rfl | hok
+  · exact ht'
+  split at hok
+  · next _ _ _ cnd nz z c' nz' z' hbt =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hok
+    obtain ⟨hu, hat, htg⟩ := hok
+    obtain ⟨x', hx', hs', hr'⟩ := br_hTRes ht'
+    rw [hr']
+    have hid : blk.id = b := by simpa using List.find?_some hb
+    have hu' : Steps.useOkE (Steps.defsOf f.skel) T b blk.body.length c' = true := by rw [← hid]; exact hu
+    have hc'dom : ∀ y, c' = .var y → DomAt f.skel T b blk.body.length y := fun y hy => by
+      subst hy
+      exact Steps.useOkE_sound (hPreWith_ids hP) (hPreWith_valid hP) hu'
+    have hcdom := MemLeg.term_ops_domAtW hP hb hr cnd (by rw [hbt]; simp [HTerm.ops, Term.args])
+    have htys : (ctxOfWith f (Steps.defsOf f.skel) T).tys = tysOf f := by
+      funext x; simp [ctxOfWith, tysOf, Steps.NatMap.find?_ofList]
+    have hdefs : (ctxOfWith f (Steps.defsOf f.skel) T).defs = condDefs f := rfl
+    have h₂ := normCond_specW hP hb hr hd hfit (ctxOfWith f (Steps.defsOf f.skel) T).fuel c' hc'dom
+    have h₁ := normCond_specW hP hb hr hd hfit (ctxOfWith f (Steps.defsOf f.skel) T).fuel cnd hcdom
+    simp only [hdefs, htys] at hat htg
+    generalize normCond (condDefs f) (tysOf f) (ctxOfWith f (Steps.defsOf f.skel) T).fuel cnd = n₁ at h₁ hat htg
+    generalize normCond (condDefs f) (tysOf f) (ctxOfWith f (Steps.defsOf f.skel) T).fuel c' = n₂ at h₂ hat htg
+    obtain ⟨ng₁, a₁⟩ := n₁
+    obtain ⟨ng₂, a₂⟩ := n₂
+    simp only at hat htg h₁ h₂
+    subst hat
+    rw [condVal_of hx' hs'] at h₂
+    cases ha : atomVal e st a₁ with
+    | none => rw [ha] at h₂; cases h₂
+    | some zv =>
+      rw [ha] at h₁ h₂
+      simp only [Option.map_some, Option.some.injEq] at h₁ h₂
+      obtain ⟨x, hx, hs, hxv⟩ := condVal_some h₁
+      rw [hbt, br_of hx hs, hxv, h₂]
+      rcases htg with ⟨⟨rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl⟩, hneg⟩
+      · rfl
+      · cases ng₁ <;> cases ng₂ <;> cases zv <;> first | rfl | exact absurd rfl hneg
+  · cases hok
+
+/-- Witness-parameterized `termsOk_spec`. -/
+theorem termsOkWith_spec {f₁ f₂ : HFunc} {D : Steps.NatMap Steps.Def} {T : Steps.DomTree}
+    (h : termsOkWith D T f₁ f₂ = true) :
+    TermEq.Spec (fun b t' => termEqOk (ctxOfWith f₁ D T) b t' = true) f₁ f₂ := by
+  simp only [termsOkWith, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨hp, hlen⟩, hall⟩ := h
+  refine ⟨hp, List.forall₂_iff_zip.mpr ⟨hlen, fun {b' b} hm => ?_⟩⟩
+  have := hall (b', b) hm
+  simp only at this
+  obtain ⟨⟨⟨hid, hph⟩, hbd⟩, hok⟩ := this
+  exact ⟨hid, hph, hbd, hok⟩
+
+/-- Soundness of `BrCanonX.checkWitnessWithDom`. -/
+theorem checkWitnessWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {T : Steps.DomTree} {f f' f₁ f₂ : HFunc}
+    (h : checkWitnessWithDom structs globals T f f' f₁ f₂ = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSimV c I f' f := by
+  unfold checkWitnessWithDom at h
+  simp only [DomScope.ofWithDom, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hA, ⟨hT, hD⟩, hP⟩ := h
+  have hP₂ := termsOkWith_preserves_hPreWith hP hT
+  have h1 : FuncSimV c I f₁ f := by
+    rcases hA with rfl | hA
+    · exact FuncSim.ofEqSub (FuncSim.refl (fundH c I) f₁)
+    · exact FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkWithB_sound (fun s hs => condInst_pure s hs) hA))
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFuncNoPre_sound hP₂ hD c I hc hg))
+    (FuncSimV.trans (TermEq.termSimVW hP (clientW hP) (termsOkWith_spec hT) (termOkW_sound hP)) h1)
 
 /-! ## As a step -/
 

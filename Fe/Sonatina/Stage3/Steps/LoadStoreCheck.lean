@@ -71,7 +71,7 @@ def stage3 (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
   dropStores (deadOf structs f f') (stage2 structs f f') f'
 
 theorem stage2_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage2 structs f f').name = f.name := by
-  simp only [stage2, StoDead.dropSto, stage2b, LsCover.dropCov_name, stage2With, dropDefs_name, mapFuncM_eq]
+  simp only [stage2, StoDead.dropSto_name, stage2b, LsCover.dropCov_name, stage2With, dropDefs_name, mapFuncM_eq]
   rfl
 
 theorem stage3_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage3 structs f f').name = f.name := by
@@ -134,5 +134,73 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
     let hop2c := decide (f₂s = f₂) || StoDead.deadOk f₂ f₂s
     let hop3 := D.isEmpty || deadOk structs D f₂s f₃
     hop0m && hop0 && hop1 && hop2 && hop2b && hop2c && hop3
+
+/-- Witness-verified `LoadStore` check: verifies precomputed entry-fact hints `(RM, RS, R)` and
+    optional `AdceNorm` dominator trees `doms3`, skipping `MemFwd.memHintWith`, `StoFwd.stoHintWith`,
+    and `MemAvail.availHintFast` fixpoint iterations in the kernel (`LoadStore.checkWitness_sound`). -/
+def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc)
+    (RM : MemFwd.Entry) (RS : StoFwd.Entry) (R : Entry) (doms3 : List Steps.DomTree := []) : Bool :=
+  let Lm := MemFwd.fwdList f f' RM
+  let f₀ := if Lm.isEmpty then f else mapFuncM Lm f
+  let hasSto := StoFwd.hasStoLoad f₀
+  let tys₀ := if hasSto then f₀.tyMap else .empty
+  let K₀ := if hasSto then StoFwd.classFixM tys₀ f₀ (f₀.blocks.foldl (fun n b => n + b.body.length) 1) .empty else .empty
+  let Ls := if hasSto then StoFwd.resolve ((StoFwd.fwdListBK true f₀ f' tys₀ K₀ RS).map fun p => (p.1, p.2.1)) else []
+  let g := if Ls.isEmpty then f₀ else mapFuncM Ls f₀
+  let L := StoFwd.resolve (fwdListFrom structs g f' R)
+  let f₁ := stage2With L (Ls ++ Lm) g
+  let f₂ := LsCover.dropCov structs f₁ f'
+  let f₂s := StoDead.dropSto f₂ f'
+  let D := deadVals structs f₂s f'
+  let f₃ := dropStores D f₂s f'
+  let okAdce := if doms3.isEmpty then Cfg.AdceNorm.checkFunc structs globals f₃ f'
+    else Cfg.AdceNorm.checkFuncWithDom structs globals doms3 f₃ f'
+  if !okAdce then false
+  else if Lm.isEmpty && Ls.isEmpty && L.isEmpty then
+    let hop2b := decide (f₂ = f₁) || LsCover.covOk structs f₁ f₂
+    let hop2c := decide (f₂s = f₂) || StoDead.deadOk f₂ f₂s
+    let hop3 := D.isEmpty || deadOk structs D f₂s f₃
+    hop2b && hop2c && hop3
+  else
+    let S := DomScope.of f
+    let S₀ := if Lm.isEmpty then S else DomScope.ofWithDom f₀ S.dom
+    let Sg := if Ls.isEmpty then S₀ else DomScope.ofWithDom g S.dom
+    let dmG := g.defMap
+    let hop0m := Lm.isEmpty || (hPreWith S.skel S.dom && MemFwd.hintOkWith f S.defs S.dom RM &&
+      locatedBM f.defMap S.defs S.dom Lm)
+    let hop0 := Ls.isEmpty || (hPreWith S₀.skel S₀.dom && StoFwd.hintOkWithK true f₀ tys₀ K₀ S₀.defs S₀.dom RS &&
+      locatedBM f₀.defMap S₀.defs S₀.dom Ls)
+    let hop1 := L.isEmpty || (hPreWith Sg.skel Sg.dom && hintOkM structs g dmG Sg.defs Sg.dom R &&
+      locatedBM dmG Sg.defs Sg.dom L)
+    let hop2 := Cfg.AdceH.checkFuncWithDom structs globals S.dom (mapFuncM L g) f₁
+    let hop2b := decide (f₂ = f₁) || LsCover.covOk structs f₁ f₂
+    let hop2c := decide (f₂s = f₂) || StoDead.deadOk f₂ f₂s
+    let hop3 := D.isEmpty || deadOk structs D f₂s f₃
+    hop0m && hop0 && hop1 && hop2 && hop2b && hop2c && hop3
+
+/-- Offline witness planner for `LoadStore.checkWitness`: computes minimal `(RM, RS, R)` and the
+    post-hop-3 function `f₃` (for optional `AdceNorm` `DomTree` collection). -/
+def planWitness (structs : List (String × List Ty)) (f f' : HFunc) :
+    MemFwd.Entry × StoFwd.Entry × Entry × HFunc :=
+  let S := DomScope.of f
+  let RM0 := (MemFwd.memHintWith f S).filter (!·.2.isEmpty)
+  let Lm := MemFwd.fwdList f f' RM0
+  let RM := if Lm.isEmpty || MemFwd.fwdList f f' [] == Lm then [] else RM0
+  let f₀ := if Lm.isEmpty then f else mapFuncM Lm f
+  let S₀ := if Lm.isEmpty then S else DomScope.ofWithDom f₀ S.dom
+  let RS0 := (StoFwd.stoHintWith true f₀ S₀).filter (!·.2.isEmpty)
+  let Ls := StoFwd.fwdList true f₀ f' RS0
+  let RS := if Ls.isEmpty || StoFwd.fwdList true f₀ f' [] == Ls then [] else RS0
+  let g := if Ls.isEmpty then f₀ else mapFuncM Ls f₀
+  let Sg := if Ls.isEmpty then S₀ else DomScope.ofWithDom g S.dom
+  let R0 := (availHintFast g Sg (accessM structs g.defMap)).filter (!·.2.isEmpty)
+  let L := StoFwd.resolve (fwdListFrom structs g f' R0)
+  let R := if L.isEmpty || StoFwd.resolve (fwdListFrom structs g f' []) == L then [] else R0
+  let f₁ := stage2With L (Ls ++ Lm) g
+  let f₂ := LsCover.dropCov structs f₁ f'
+  let f₂s := StoDead.dropSto f₂ f'
+  let D := deadVals structs f₂s f'
+  let f₃ := dropStores D f₂s f'
+  (RM, RS, R, f₃)
 
 end Fe.Sonatina.Stage3.Place.LoadStore

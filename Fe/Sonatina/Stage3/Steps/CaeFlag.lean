@@ -794,4 +794,239 @@ theorem flagFalse_sound {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f 
         (ivAt_sat hP hb hr hF hW hZ hd hT (hdom b' (by simp)) hyb hib)
     · cases hv
 
+/-- Witness-parameterized `bnd_sound`. -/
+theorem bnd_soundW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (TD.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) (hT : EnvFits c.structs f e) :
+    ∀ (n : Nat) (o : Operand) (X : H.Val), (∀ x d, o = .var x → defOf f x = some d → DomAt f.skel TD b k x) →
+      H.evalOp e o = some X → ∀ i, bnd f n o = some i → i.Sat (st.word X)
+  | _, .imm w v, X, _, hX, i, h => by
+    simp only [bnd, Option.some.injEq] at h
+    simp only [H.evalOp, Option.some.injEq] at hX
+    subst h hX
+    exact Iv.sat_point
+  | 0, .var x, X, _, hX, i, h => tyIv_sat hT hX h st
+  | n + 1, .var x, X, hdom, hX, i, h => by
+    have hXe : e[x]? = some X := hX
+    simp only [bnd] at h
+    cases hdef : defOf f x with
+    | none =>
+      rw [hdef] at h
+      exact tyIv_sat hT hXe h st
+    | some dd =>
+      obtain ⟨ba, ka, s⟩ := dd
+      rw [hdef] at h
+      have hx := hdom x _ rfl hdef
+      obtain ⟨sblk, hsb, hss, hxs⟩ := RangeRel.defOf_specW hP hdef
+      refine meetOpt_sat h (fun j hj => tyIv_sat hT hXe hj st) (fun j hj => ?_)
+      exact defIv_sat hT hsb (List.mem_of_getElem? hss) hxs hXe (fun hsupp => RangeRel.defOf_valW hP hd hdef hx hsupp hXe)
+        (fun y hy Y iy hY hiy => bnd_soundW hP hb hr hd hT n y Y (fun x' d' hyx hdy => by
+          subst hyx
+          exact RangeRel.defOf_op_domW hP hb hr hd hdef (by
+            unfold defIv at hj
+            split at hj
+            · rename_i hsd hsi
+              simp [pureSupp, hsd, hsi, pureOne]
+            · rename_i hsd hsi
+              simp [pureSupp, hsd, hsi, pureOne]
+            · cases hj) hx hy hdy) hY iy hiy) hj
+
+/-- Witness-parameterized `sbnd_sound`. -/
+theorem sbnd_soundW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (TD.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) (hT : EnvFits c.structs f e) (n : Nat) :
+    ∀ (d : Nat) (o : Operand) (X : H.Val), (∀ x dd, o = .var x → defOf f x = some dd → DomAt f.skel TD b k x) →
+      H.evalOp e o = some X → ∀ l h, sbnd f n d o = some (l, h) → l ≤ signed n (st.word X) ∧ signed n (st.word X) ≤ h
+  | _, .imm w v, X, _, hX, l, h, hs => by
+    simp only [sbnd, Option.some.injEq, Prod.mk.injEq] at hs
+    simp only [H.evalOp, Option.some.injEq] at hX
+    subst hX
+    obtain ⟨rfl, rfl⟩ := hs
+    simp [H.State.word, H.Val.word]
+  | 0, .var x, X, _, hX, l, h, hs => by simp [sbnd] at hs
+  | d + 1, .var x, X, hdom, hX, l, h, hs => by
+    have hXe : e[x]? = some X := hX
+    simp only [sbnd] at hs
+    cases hdef : defOf f x with
+    | none => rw [hdef] at hs; cases hs
+    | some dd =>
+      obtain ⟨ba, ka, s⟩ := dd
+      rw [hdef] at hs
+      have hx := hdom x _ rfl hdef
+      simp only at hs
+      split at hs
+      · rename_i y m hsd hsi
+        have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, pureOne]
+        have hpv := RangeRel.defOf_valW hP hd hdef hx hsupp hXe
+        rw [hsi] at hpv
+        split at hs
+        · rename_i k' hk'
+          split at hs
+          · rename_i hc
+            obtain ⟨rfl, hk1, hkn⟩ := hc
+            simp only [Option.some.injEq, Prod.mk.injEq] at hs
+            obtain ⟨rfl, rfl⟩ := hs
+            unfold pureVal at hpv
+            split at hpv
+            · rename_i w st₁ hi
+              cases hpv
+              obtain ⟨A, V, hA, -, hcast, hvals, -⟩ := (FoldRules.stepInst_cast_ok (c := c) (I := default)).mp hi
+              obtain rfl := List.singleton_inj.mp hvals
+              obtain ⟨t, ht, htw⟩ := Option.bind_eq_some_iff.mp hk'
+              obtain ⟨hAb, hwA⟩ := fitsIn_width (hT y t A (Steps.mem_of_lookup ht) hA) htw st
+              rw [castVal_sext hcast, hAb]
+              obtain ⟨h1, h2, -⟩ := signed_bounds hk1 hwA
+              have hpow : (2 : Int) ^ (k' - 1) ≤ 2 ^ (m - 1) := pow_le_pow_right₀ (by norm_num) (by omega)
+              have hfit : fitsSigned m (signed k' (st.word A)) = true := by
+                simp only [fitsSigned, Bool.and_eq_true, decide_eq_true_eq]
+                omega
+              show _ ≤ signed m (wrap m (signed k' (st.word A))) ∧ signed m (wrap m (signed k' (st.word A))) ≤ _
+              rw [signed_wrap_of_fits (by omega) hfit]
+              omega
+            · cases hpv
+          · cases hs
+        · cases hs
+      · rename_i a b' hsd hsi
+        have hsupp : pureSupp s = true := by simp [pureSupp, hsd, hsi, pureOne]
+        have hpv := RangeRel.defOf_valW hP hd hdef hx hsupp hXe
+        rw [hsi] at hpv
+        split at hs
+        · rename_i la ua lb ub hra hrb
+          split at hs
+          · rename_i hc
+            obtain ⟨hwa, hn1, hfl, hfh⟩ := hc
+            simp only [Option.some.injEq, Prod.mk.injEq] at hs
+            obtain ⟨rfl, rfl⟩ := hs
+            obtain ⟨A, B, hA, -, hB, hbin⟩ := pureVal_bin hpv
+            have hops : a ∈ s.inst.ops ∧ b' ∈ s.inst.ops := by simp [hsi, H.HInst.ops, Inst.args]
+            have hdo : ∀ o ∈ s.inst.ops, ∀ x' dd, o = .var x' → defOf f x' = some dd → DomAt f.skel TD b k x' :=
+              fun o ho x' dd hox hdy => by
+                subst hox
+                exact RangeRel.defOf_op_domW hP hb hr hd hdef hsupp hx ho hdy
+            have hsa := sbnd_soundW hP hb hr hd hT n d a A (hdo a hops.1) hA la ua hra
+            have hsb := sbnd_soundW hP hb hr hd hT n d b' B (hdo b' hops.2) hB lb ub hrb
+            have hfit : fitsSigned n (signed n (st.word A) + signed n (st.word B)) = true :=
+              fits_between hfl hfh (by omega) (by omega)
+            have hw : st.word X = wrap n (signed n (st.word A) + signed n (st.word B)) := by
+              rw [binVal_wordAt hbin (opWidth_bits hT hA hwa)]
+              simp only [BinOp.eval]
+              apply wrap_congr
+              rw [Int.add_emod, ← signed_emod n (st.word A), ← signed_emod n (st.word B), ← Int.add_emod]
+            rw [hw, signed_wrap_of_fits hn1 hfit]
+            omega
+          · cases hs
+        · cases hs
+      · cases hs
+
+/-- Witness-parameterized `saddoSafe_sound`. -/
+theorem saddoSafe_soundW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (TD.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st)
+    (hT : EnvFits c.structs f e) {i : HInst} {a b' : Operand} (hab : opsOf i = some (a, b'))
+    (hdom : ∀ o ∈ [a, b'], ∀ z, o = .var z → DomAt f.skel TD b k z) {x y : H.Val} (hxa : H.evalOp e a = some x)
+    (hyb : H.evalOp e b' = some y) (h : saddoSafe f i = true) : flagOf i x.bits (st.word x) (st.word y) = false := by
+  unfold saddoSafe at h
+  split at h
+  · rename_i a₀ b₀
+    simp only [opsOf, Option.some.injEq, Prod.mk.injEq] at hab
+    obtain ⟨rfl, rfl⟩ := hab
+    split at h
+    · rename_i n hn
+      split at h
+      · rename_i la ua lb ub hsa hsb
+        simp only [Bool.and_eq_true] at h
+        rw [opWidth_bits hT hxa hn]
+        have hx := sbnd_soundW hP hb hr hd hT n bndDepth a₀ x (fun z _ hz _ => hdom a₀ (by simp) z hz) hxa la ua hsa
+        have hy := sbnd_soundW hP hb hr hd hT n bndDepth b₀ y (fun z _ hz _ => hdom b₀ (by simp) z hz) hyb lb ub hsb
+        have hfit := fits_between (z := signed n (st.word x) + signed n (st.word y)) h.1 h.2 (by omega) (by omega)
+        simp [flagOf, OvfOp.eval, hfit]
+      · cases h
+    · cases h
+  · cases h
+
+/-- Witness-parameterized `ivAt_sat`. -/
+theorem ivAt_satW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {T TZ : Transfer} {R RW RZ : Hint} {b k : Nat}
+    {blk : HBlock} (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hF : (factsTakeT T R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e) (hZ : (factsTakeT TZ RZ blk k).WHolds st e)
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) (hT : EnvFits c.structs f e) {o : Operand}
+    (hdom : ∀ x, o = .var x → DomAt f.skel TD b k x) {X : H.Val} (hX : H.evalOp e o = some X) {i : Iv}
+    (h : ivAt f T R RW TZ RZ blk k o = some i) : i.Sat (st.word X) := by
+  refine meetOpt_sat h (fun j hj => meetOpt_sat hj (fun j' hj' => meetOpt_sat hj' (fun j'' hj'' => ?_) (fun j'' hj'' => ?_))
+    (fun j' hj' => ?_)) (fun j hj => ?_)
+  · exact bnd_soundW hP hb hr hd hT bndDepth o X (fun x _ hx _ => hdom x hx) hX j'' hj''
+  · obtain ⟨n, hn, -, hs⟩ := Facts.holds_opIv hF hj''
+    rw [hX] at hn
+    obtain rfl := Option.some.inj hn
+    exact hs
+  · exact (wsat_of_eval hW hj' hX).2.2
+  · exact (wsat_of_eval hZ hj hX).2.2
+
+/-- Map-backed `flagFalseFM` equals `flagFalseM` for an arbitrary dominator tree `TD`. -/
+theorem flagFalseFM_eq_M {t1 t2 t3 : Option Nat} {FM FWM FZM : RangeH.FactsM} {TD : Steps.DomTree}
+    (f : HFunc) (T : Transfer) (R RW : Hint) (TZ : Transfer) (RZ : Hint) (blk : HBlock) (k : Nat) (s : HStmt)
+    (h1 : FM.Equiv t1 (factsTakeT T R blk k))
+    (h2 : FWM.Equiv t2 (factsTakeW RW blk k))
+    (h3 : FZM.Equiv t3 (factsTakeT TZ RZ blk k)) :
+    flagFalseFM f f.blockMap (Steps.defsOf f.skel) TD f.tyMap f.defMap RW FM FWM FZM blk s =
+      flagFalseM f f.blockMap (Steps.defsOf f.skel) TD f.tyMap f.defMap T R RW TZ RZ blk k s := by
+  simp only [flagFalseFM, flagFalseM, ivAtM_eq, ivAtFM_eq f T R RW TZ RZ blk k h1 h2 h3]
+
+/-- Witness-parameterized `flagFalse_sound` for `flagFalseM` with an arbitrary dominator tree `TD`. -/
+theorem flagFalseM_soundW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree}
+    (hP : hPreWith f.skel TD = true) {T TZ : Transfer}
+    {R RW RZ : Hint} {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State}
+    {vals : List H.Val} {p : HInst} (hF : (factsTakeT T R blk k).Holds e) (hW : (factsTakeW RW blk k).WHolds st e)
+    (hZ : (factsTakeT TZ RZ blk k).WHolds st e) (hG : GuardPointW f TD RW b e st)
+    (hd : DefFacts.DefPointW (pureSpec c) f TD b k e st) (hT : EnvFits c.structs f e) (hp : plainOf s.inst = some p)
+    (hi : H.stepInst c I e st s.inst = .ok vals st')
+    (hff : flagFalseM f f.blockMap (Steps.defsOf f.skel) TD f.tyMap f.defMap T R RW TZ RZ blk k s = true) :
+    ∃ w, pureVal c e st p = some w ∧ vals = [w, .int 1 0] := by
+  obtain ⟨a, b', x, y, w, hab, hxa, hyb, hxy, hw, hvals, -⟩ := stepInst_checked hp hi
+  refine ⟨w, hw, ?_⟩
+  rw [hvals]
+  suffices hfl : flagOf s.inst x.bits (st.word x) (st.word y) = false by rw [hfl]; rfl
+  have hdom : ∀ o ∈ [a, b'], ∀ z, o = .var z → DomAt f.skel TD b k z := fun o ho z hz =>
+    MemLeg.ops_domAtW hP hb hr hs o (by
+      rcases s with ⟨ds, i⟩
+      simp only at hab
+      cases i <;> simp only [opsOf, reduceCtorEq] at hab
+      · rename_i i
+        cases i <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hab
+        obtain ⟨rfl, rfl⟩ := hab
+        simpa [H.HInst.args, H.HInst.skel, Inst.args] using ho
+      · obtain ⟨rfl, rfl⟩ := hab
+        simpa [H.HInst.args, H.HInst.skel, Inst.args] using ho) z hz
+  unfold flagFalseM at hff
+  simp only [saddoSafeM_eq, opWidthM_eq, ivAtM_eq] at hff
+  rcases (Bool.or_eq_true_iff.mp hff).imp_left Bool.or_eq_true_iff.mp with (hg | hsa) | hv
+  · unfold guardOkM at hg
+    split at hg
+    · rename_i a₀ b₀ hsi
+      obtain ⟨X, Y, hX, hY, -, -, hle⟩ := guardDomM_soundW hb hG hg
+      rw [hsi] at hab
+      simp only [opsOf, Option.some.injEq, Prod.mk.injEq] at hab
+      obtain ⟨rfl, rfl⟩ := hab
+      have hX' : x = X := Option.some.inj (hxa.symm.trans (by simpa [H.evalOp] using hX))
+      have hY' : y = Y := Option.some.inj (hyb.symm.trans (by simpa [H.evalOp] using hY))
+      subst hX' hY'
+      rw [hsi]
+      simp only [flagOf, OvfOp.eval, decide_eq_false_iff_not, not_lt]
+      exact hle
+    · cases hg
+  · exact saddoSafe_soundW hP hb hr hd hT hab hdom hxa hyb hsa
+  · rw [hab] at hv
+    simp only at hv
+    split at hv
+    · rename_i n ia ib hn hia hib
+      have hxn : x.bits = n := opWidth_bits hT hxa hn
+      rw [hxn]
+      exact ovfSafe_sound hv (ivAt_satW hP hb hr hF hW hZ hd hT (hdom a (by simp)) hxa hia)
+        (ivAt_satW hP hb hr hF hW hZ hd hT (hdom b' (by simp)) hyb hib)
+    · cases hv
+
 end Fe.Sonatina.Stage3.Place.Cae

@@ -94,6 +94,7 @@ def ovfR (L : List (Nat × Operand)) (s : HStmt) (v : Nat) (o : Operand) : Bool 
 theorem intOk_intCls (f : HFunc) : StoFwd.intOk (intCls f) f = true := by
   unfold intCls
   dsimp only
+  rw [StoFwd.intOkM_eq]
   split
   · assumption
   · exact StoFwd.intOk_none f
@@ -575,9 +576,9 @@ theorem flatMap_zipIdx {α β : Type} (g : α → List β) :
   | [], _ => rfl
   | x :: l, i => by simp [List.zipIdx_cons, flatMap_zipIdx g l (i + 1)]
 
-/-- A function in strict SSA form declares each variable once: its declarations are its definitions (`Steps.defList`). -/
-theorem declsNodup_of_hPre {f : HFunc} (hP : hPre f = true) : DeclsNodup f := by
-  have h := uniqueDefs_of hP
+/-- Witness-parameterized `declsNodup_of_hPre`: a function satisfying `hPreWith f.skel T` declares each variable once. -/
+theorem declsNodup_of_hPreWith {f : HFunc} {T : Steps.DomTree} (hP : hPreWith f.skel T = true) : DeclsNodup f := by
+  have h := MemLeg.uniqueDefs_ofW hP
   unfold Steps.UniqueDefs at h
   unfold DeclsNodup
   have he : (Cfg.declsOf f).map (·.1) = (Steps.defList f.skel).map (·.1) := by
@@ -592,6 +593,10 @@ theorem declsNodup_of_hPre {f : HFunc} (hP : hPre f = true) : DeclsNodup f := by
     exact this.symm
   rw [he]
   exact h
+
+/-- A function in strict SSA form declares each variable once: its declarations are its definitions (`Steps.defList`). -/
+theorem declsNodup_of_hPre {f : HFunc} (hP : hPre f = true) : DeclsNodup f :=
+  declsNodup_of_hPreWith hP
 
 /-- The declared types fit the values `EnvFits` speaks of. -/
 theorem fitAt_tysOf {structs : List (String × List Ty)} {f : HFunc} {e : HEnv} (h : EnvFits structs f e) :
@@ -1223,6 +1228,11 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
       have hC : ∀ x, (if useIntCls then intCls f₁ else fun _ => false) x = true → intCls f₁ x = true := by
         intro x hx; cases useIntCls <;> simp at hx ⊢; exact hx
       exact wfAX_of_wfAXBM hPf₁ (wfAXBMPure_imp_wfAXBM hC hw)
+  have hGep : ∀ (fa : HFunc), ((fa == f₂) || GepFold.checkFunc c.structs fa f₂) = true →
+      FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ fa := fun fa hgf => by
+    rcases Bool.or_eq_true_iff.mp hgf with heq | hgc
+    · rw [beq_iff_eq.mp heq]; exact FuncSim.refl (fundH c I) _
+    · exact GepFold.checkFunc_sound hgc c I rfl
   by_cases hcl : SccpLoad.hasConstLoad f = true
   · simp only [hcl, ↓reduceIte, Bool.not_true, Bool.false_or] at hP₁ hW hA hG
     have hPf₁ : hPre (SccpLoad.rewriteLoads c.structs c.globals f f₂) = true := by
@@ -1230,7 +1240,7 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     have hwf := hWf_of (SccpLoad.rewriteLoads c.structs c.globals f f₂) hPf₁ hW
     have hP' := MapFuncPre.hPreWith_mapFunc hPf₁ (hwf.locatedMix.covered hPf₁)
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-      (GepFold.checkFunc_sound hG c I rfl)
+      (hGep _ hG)
       (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
         (AdceH.checkFuncNoPre_sound hP' hA c I rfl rfl)
         (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
@@ -1240,10 +1250,384 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     have hwf := hWf_of f hPf hW
     have hP' := MapFuncPre.hPreWith_mapFunc hPf (hwf.locatedMix.covered hPf)
     exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
-      (GepFold.checkFunc_sound hG c I rfl)
+      (hGep _ hG)
       (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
         (AdceH.checkFuncNoPre_sound hP' hA c I rfl rfl)
         (foldSimX hPf hwf I))
+
+/-- Witness-parameterized `WfAX` using an explicit validated dominator tree `TD`. -/
+def WfAXW (f : HFunc) (TD : Steps.DomTree) (L : List (Nat × Operand)) : Prop :=
+  ∀ v o, L.lookup v = some o →
+    (∃ (b k : Nat) (blk : HBlock) (s : HStmt), f.block? b = some blk ∧ blk.body[k]? = some s ∧ RuleX f L s v o ∧
+      ∀ x, o = .var x → DomAt f.skel TD b k x) ∨
+    AggAlias.EntryW f TD L v o ∨ ∃ ba, AliasGen.AtEnterW f TD L ba v o
+
+/-- Witness-parameterized `wfAX_of_wfAXBM`. -/
+theorem wfAXW_of_wfAXBM {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {L : List (Nat × Operand)}
+    (h : wfAXBM (DomScope.ofWithDom f TD) f.blockMap f.defMap (AliasGen.phiMap f) f.tyMap
+      (Steps.NatMap.ofList (zextsOf f)) (Steps.NatMap.ofList (sextsOf f))
+      (Steps.NatMap.ofList (AggAlias.makesOf f)) (intCls f) L = true) : WfAXW f TD L := by
+  intro v o hl
+  have h1 := List.all_eq_true.mp h (v, o) (Steps.mem_of_lookup hl)
+  simp only [DomScope.ofWithDom, Bool.or_eq_true] at h1
+  rcases h1 with hstmt | hphi
+  · cases hdm : f.defMap.find? v with
+    | none => rw [hdm] at hstmt; cases hstmt
+    | some q =>
+      obtain ⟨bId, k, s⟩ := q
+      rw [hdm] at hstmt
+      simp only [Bool.or_eq_true] at hstmt
+      rcases hstmt with hrule | hagg
+      · simp only [Bool.and_eq_true, ruleXCBM_eq] at hrule
+        obtain ⟨blk, hbm, hbId, hs, -⟩ := HFunc.defMap_mem hdm
+        subst hbId
+        exact .inl ⟨blk.id, k, blk, s, MemLeg.hblock?_of_memW hP hbm, hs, ruleXCB_sound hrule.1, fun x hx => by
+          subst hx
+          exact Steps.useOk_sound (hPreWith_ids hP) hrule.2⟩
+      · exact .inr (.inl (AggAlias.entryW_of_entryOk hP (AggAlias.entryOk_of_entryOkM hagg)))
+  · exact .inr (.inr (AliasGen.atEnter_of_BMW hP hphi))
+
+/-- Witness-parameterized `WfAX.locatedMix`. -/
+theorem WfAXW.locatedMixW {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hW : WfAXW f TD L) : AliasGen.LocatedMixW f TD L := fun v o hl => by
+  rcases hW v o hl with ⟨b, k, blk, s, hb, hs, hr, hdo⟩ | hE | hE
+  · exact .inl ⟨b, k, blk, s, hb, hs, hr.mem, fun _ => hdo⟩
+  · obtain ⟨b, k, blk, s, u, j, a, om, ba, ka, blkm, T, ty, args, hb, hs, hx, -, -, -, -, -, -, -, hdo⟩ := hE
+    exact .inl ⟨b, k, blk, s, hb, hs, by simp [AggAlias.extractOf_dsts hx], fun _ => hdo⟩
+  · exact .inr hE
+
+/-- Witness-parameterized `zextsOf_lookup`. -/
+theorem zextsOf_lookupW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {u y K : Nat} (h : (zextsOf f).lookup u = some (y, K)) :
+    ∃ (ba ka : Nat) (blk : HBlock) (s : HStmt), f.block? ba = some blk ∧ blk.body[ka]? = some s ∧
+      zextOf f s = some (u, y, K) := by
+  obtain ⟨s, hs, hz⟩ := List.mem_filterMap.mp (Steps.mem_of_lookup h)
+  rw [zextOfT_eq] at hz
+  obtain ⟨b, hb, hsb⟩ := List.mem_flatMap.mp hs
+  obtain ⟨ka, hka⟩ := List.mem_iff_getElem?.mp hsb
+  exact ⟨b.id, ka, b, s, MemLeg.hblock?_of_memW hP hb, hka, hz⟩
+
+/-- Witness-parameterized `sextsOf_lookup`. -/
+theorem sextsOf_lookupW {f : HFunc} {TD : Steps.DomTree} (hP : hPreWith f.skel TD = true)
+    {u y K : Nat} (h : (sextsOf f).lookup u = some (y, K)) :
+    ∃ (ba ka : Nat) (blk : HBlock) (s : HStmt), f.block? ba = some blk ∧ blk.body[ka]? = some s ∧
+      sextOf f s = some (u, y, K) := by
+  obtain ⟨s, hs, hz⟩ := List.mem_filterMap.mp (Steps.mem_of_lookup h)
+  rw [sextOfT_eq] at hz
+  obtain ⟨b, hb, hsb⟩ := List.mem_flatMap.mp hs
+  obtain ⟨ka, hka⟩ := List.mem_iff_getElem?.mp hsb
+  exact ⟨b.id, ka, b, s, MemLeg.hblock?_of_memW hP hb, hka, hz⟩
+
+/-- Witness-parameterized `aliasOp_dom`. -/
+theorem aliasOp_domW {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hC : AliasGen.CoveredW f TD L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {a : Operand}
+    (ha : a ∈ s.inst.ops) {u : Nat} (hu : aliasOp L a = .var u) : DomAt f.skel TD b k u := by
+  cases a with
+  | imm w n => cases hu
+  | var x =>
+    cases hl : L.lookup x with
+    | none =>
+      simp only [aliasOp, hl, Option.getD_none, Operand.var.injEq] at hu
+      subst hu
+      exact MemLeg.ops_domAtW hP hb hr hs (.var x) (by rw [← MemLeg.HInst.ops_eq_args]; exact ha) x rfl
+    | some t =>
+      simp only [aliasOp, hl, Option.getD_some] at hu
+      subst hu
+      exact (hC x u hl b blk hb hr).1 k s hs ha
+
+/-- Witness-parameterized `obl_of_rule`. -/
+theorem obl_of_ruleW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hC : AliasGen.CoveredW f TD L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
+    {st st' : H.State} {vals : List H.Val} (hα : AliasGen.AliasPointW f TD L b k e)
+    (hd : DefFacts.DefPointW (zextSpec c f) f TD b k e st)
+    (hds : DefFacts.DefPointW (sextSpec c f) f TD b k e st) (hfit : EnvFits c.structs f e)
+    (hst : HStep c I e st s (.ok vals st')) {v : Nat} {o : Operand} (hrule : AliasRule f L s v o) :
+    FoldRules.Obl s.dsts v vals e o := by
+  obtain ⟨ty, hty⟩ := hrule.dsts
+  have hag := AliasGen.stmt_agreeW hP hC hb hr hs hα
+  rcases hrule with h | h | h | h
+  · obtain ⟨w, n, hf, rfl⟩ := foldR_eq h
+    exact FoldRules.obl_single hty ⟨_, hstep_foldA hst hf hag, rfl⟩
+  · obtain ⟨t, op, a, a', rfl, hrec⟩ := identR_eq h
+    exact FoldRules.hid_identity_obl (fitAt_tysOf hfit) (hag a (by simp [HInst.ops, Inst.args]))
+      (hag a' (by simp [HInst.ops, Inst.args])) hrec hst
+  · obtain ⟨t, a, M, rfl, hrec⟩ := truncR_eq h
+    have ha : a ∈ HInst.ops (.base (.cast .trunc a (.int M))) := by simp [HInst.ops, Inst.args]
+    refine FoldRules.hid_truncZext_obl (fitAt_tysOf hfit) (hag a ha) hrec (fun u y K hru hz => ?_) hst
+    obtain ⟨bz, kz, blz, sz, hbz, hsz, hzo⟩ := zextsOf_lookupW hP hz
+    have hsupp : (zextSpec c f).supp sz = true := by simp [zextSpec, hzo]
+    obtain ⟨tz, Mz, rfl, -⟩ := zextOf_eq hzo
+    obtain ⟨-, w, hw, hv⟩ := hd bz kz blz _ hbz hsz hsupp u (by simp) (aliasOp_domW hP hC hb hr hs ha hru)
+    have hv' : (e[y]?).bind (zextVal K) = some w := hv
+    obtain ⟨yv, hy, hyv⟩ := Option.bind_eq_some_iff.mp hv'
+    exact ⟨yv, hy, by rw [hw, hyv]⟩
+  · obtain ⟨t, a, M, rfl, hrec⟩ := sextR_eq h
+    have ha : a ∈ HInst.ops (.base (.cast .trunc a (.int M))) := by simp [HInst.ops, Inst.args]
+    refine FoldRules.hid_truncSext_obl (fitAt_tysOf hfit) (hag a ha) hrec (fun u y K hru hz => ?_) hst
+    obtain ⟨bz, kz, blz, sz, hbz, hsz, hzo⟩ := sextsOf_lookupW hP hz
+    have hsupp : (sextSpec c f).supp sz = true := by simp [sextSpec, hzo]
+    obtain ⟨tz, Mz, rfl, -⟩ := sextOf_eq hzo
+    obtain ⟨-, w, hw, hv⟩ := hds bz kz blz _ hbz hsz hsupp u (by simp) (aliasOp_domW hP hC hb hr hs ha hru)
+    have hv' : (e[y]?).bind (sextVal K) = some w := hv
+    obtain ⟨yv, hy, hyv⟩ := Option.bind_eq_some_iff.mp hv'
+    exact ⟨yv, hy, by rw [hw, hyv]⟩
+
+/-- Witness-parameterized `obl_mask`. -/
+theorem obl_maskW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hC : AliasGen.CoveredW f TD L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
+    {st st' : H.State} {vals : List H.Val} (hα : AliasGen.AliasPointW f TD L b k e)
+    (hd : DefFacts.DefPointW (zextSpec c f) f TD b k e st) (hfit : EnvFits c.structs f e)
+    (hst : HStep c I e st s (.ok vals st')) {v : Nat} {o : Operand}
+    (h : maskR (tysOf f) (fun u => (zextsOf f).lookup u) L s = some (v, o)) : FoldRules.Obl s.dsts v vals e o := by
+  obtain ⟨t, a, w, m, u, y, K, M, rfl, ha, hz, hty, hm, rfl⟩ := maskR_eq h
+  refine FoldRules.obl_single rfl ?_
+  have hao : a ∈ HInst.ops (.base (.bin .and a (.imm w m))) := by simp [HInst.ops, Inst.args]
+  have hau : H.evalOp e a = e[u]? := by
+    rw [← AliasGen.stmt_agreeW hP hC hb hr hs hα a hao, ha]
+    rfl
+  obtain ⟨bz, kz, blz, sz, hbz, hsz, hzo⟩ := zextsOf_lookupW hP hz
+  have hsupp : (zextSpec c f).supp sz = true := by simp [zextSpec, hzo]
+  obtain ⟨tz, Mz, rfl, htyz, -, hMz⟩ := zextOf_eq hzo
+  rw [hty, Option.some.injEq, Ty.int.injEq] at htyz
+  subst htyz
+  obtain ⟨-, wu, hwu, hv⟩ := hd bz kz blz _ hbz hsz hsupp u (by simp) (aliasOp_domW hP hC hb hr hs hao ha)
+  have hv' : (e[y]?).bind (zextVal K) = some wu := hv
+  obtain ⟨yv, hy, hyv⟩ := Option.bind_eq_some_iff.mp hv'
+  obtain ⟨n, rfl, hn⟩ := FoldRules.fit_int (fitAt_tysOf hfit y _ yv hty hy) hMz
+  simp only [zextVal, Option.some.injEq] at hyv
+  subst hyv
+  have hwM : wrap K (n : Int) < 2 ^ M := by
+    by_cases hnK : n < 2 ^ K
+    · rw [FoldRules.wrap_of_lt hnK]
+      exact hn
+    · refine lt_of_lt_of_le (AdceH.wrap_lt K n) (Nat.pow_le_pow_right (by decide) ?_)
+      by_contra hc
+      exact hnK (lt_of_lt_of_le hn (Nat.pow_le_pow_right (by decide) (by omega)))
+  cases hst with
+  | ok hi =>
+    obtain ⟨x, x', r, hx, -, hx', -, hr', rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hi
+    rw [hau, hwu, Option.some.injEq] at hx
+    subst hx
+    simp only [H.evalOp, Option.some.injEq] at hx'
+    subst hx'
+    refine ⟨_, rfl, ?_⟩
+    show e[u]? = some r
+    rw [hwu]
+    by_cases hKw : K = w
+    · subst hKw
+      rw [FoldRules.binVal_int rfl, Option.some.injEq] at hr'
+      subst hr'
+      simp only [BinOp.eval, and_mask hwM hm]
+    · simp [H.binVal, H.Val.bits, hKw] at hr'
+  | alloca hs' => cases hs'
+  | objAlloc hs' => cases hs'
+  | malloc hs' => cases hs'
+
+/-- Witness-parameterized `obl_ovf`. -/
+theorem obl_ovfW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hs : blk.body[k]? = some s) {e : HEnv} {st st' : H.State} {vals : List H.Val} {v : Nat} {o : Operand}
+    (hag : ∀ a ∈ s.inst.ops, H.evalOp e (aliasOp L a) = H.evalOp e a) (hst : HStep c I e st s (.ok vals st'))
+    (h : ovfR L s v o = true) : FoldRules.Obl s.dsts v vals e o := by
+  obtain ⟨v₁, w₁, n₁, v₂, w₂, n₂, hf, hv⟩ := ovfR_eq h
+  obtain ⟨t₁, t₂, hd⟩ := ovfOf_dsts hf
+  have hd' : s.dsts = [(v₁, t₁), (v₂, t₂)] := hd
+  have h' : HStep c I e st (s.mapOps (aliasOp L)) (.ok vals st') := by
+    cases hst with
+    | ok hi =>
+      refine .ok ?_
+      show H.stepInst c I e st (s.inst.mapOps (aliasOp L)) = _
+      rw [stepInst_mapOps c I st (aliasOp L) s.inst hag]
+      exact hi
+    | alloca hsi _ _ _ => rw [ovfOf_mapOps_eq_none (fun _ _ _ h => by rw [hsi] at h; cases h)] at hf; cases hf
+    | objAlloc hsi _ _ _ => rw [ovfOf_mapOps_eq_none (fun _ _ _ h => by rw [hsi] at h; cases h)] at hf; cases hf
+    | malloc hsi _ _ _ _ _ => rw [ovfOf_mapOps_eq_none (fun _ _ _ h => by rw [hsi] at h; cases h)] at hf; cases hf
+  obtain ⟨rfl, -⟩ := hstep_ovf h' hf
+  have hnd := AliasGen.stmt_dsts_nodupW hP hb hs
+  rw [hd'] at hnd ⊢
+  intro j hj
+  rcases hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · match j, hj with
+    | 0, _ => exact ⟨_, rfl, rfl⟩
+    | 1, hj =>
+      simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.map_some, Option.some.injEq] at hj
+      subst hj
+      simp at hnd
+    | j + 2, hj => simp at hj
+  · match j, hj with
+    | 1, _ => exact ⟨_, rfl, rfl⟩
+    | 0, hj =>
+      simp only [List.getElem?_cons_zero, Option.map_some, Option.some.injEq] at hj
+      subst hj
+      simp at hnd
+    | j + 2, hj => simp at hj
+
+/-- Witness-parameterized `obl_of_ruleX`. -/
+theorem obl_of_ruleXW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hC : AliasGen.CoveredW f TD L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
+    {st st' : H.State} {vals : List H.Val} (hα : AliasGen.AliasPointW f TD L b k e)
+    (hd : DefFacts.DefPointW (zextSpec c f) f TD b k e st)
+    (hds : DefFacts.DefPointW (sextSpec c f) f TD b k e st) (hfit : EnvFits c.structs f e)
+    (hI : StoFwd.IntEnv (intCls f) e) (hst : HStep c I e st s (.ok vals st')) {v : Nat} {o : Operand}
+    (hrule : RuleX f L s v o) : FoldRules.Obl s.dsts v vals e o := by
+  rcases hrule with h | h | h | h | h
+  · exact obl_of_ruleW hP hC hb hr hs hα hd hds hfit hst h
+  · exact obl_not (AliasGen.stmt_agreeW hP hC hb hr hs hα) hst h
+  · exact obl_maskW hP hC hb hr hs hα hd hfit hst h
+  · exact obl_ovfW hP hb hs (AliasGen.stmt_agreeW hP hC hb hr hs hα) hst h
+  · exact obl_int hI (AliasGen.stmt_agreeW hP hC hb hr hs hα) hst h
+
+/-- Witness-parameterized `hidX`. -/
+theorem hidXW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hW : WfAXW f TD L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hr : (TD.reach.find? b).isSome = true) (hs : blk.body[k]? = some s) {e : HEnv}
+    {st st' : H.State} {vals : List H.Val} (hα : AliasGen.AliasPointW f TD L b k e)
+    (hd : DefFacts.DefPointW (zextSpec c f) f TD b k e st)
+    (hds : DefFacts.DefPointW (sextSpec c f) f TD b k e st)
+    (hdm : DefFacts.DefPointW (AggAlias.makeSpec c) f TD b k e st)
+    (hfit : EnvFits c.structs f e) (hI : StoFwd.IntEnv (intCls f) e) (hst : HStep c I e st s (.ok vals st')) :
+    ∀ v o, L.lookup v = some o → ∀ j : Nat, (s.dsts[j]?).map (·.1) = some v →
+      ∃ w, vals[j]? = some w ∧ H.evalOp e o = some w := by
+  intro v o hl j hj
+  rcases hW v o hl with ⟨ba, ka, bk, sv, hbl, hsv, hrule, -⟩ | hE | ⟨ba, bl, φ, hbl, hφ, rfl, -⟩
+  · obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hbl hsv hrule.mem hb hs (mem_of_idx hj)
+    exact obl_of_ruleXW hP (hW.locatedMixW.covered hP) hb hr hs hα hd hds hfit hI hst hrule j hj
+  · have hE' := hE
+    obtain ⟨b₀, k₀, blk₀, s₀, u, j₀, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, -⟩ := hE'
+    have hds₀ := AggAlias.extractOf_dsts hx
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hb₀ hs₀ (by simp [hds₀]) hb hs (mem_of_idx hj)
+    refine AggAlias.hid_extractW hP (fun v' o' hl' hv' => ?_) hb hr hs hα hdm hst v o hl j hj
+    rw [hds₀, List.mem_singleton] at hv'
+    subst hv'
+    rw [hl, Option.some.injEq] at hl'
+    subst hl'
+    exact hE
+  · exact ((phiAt_of_hblock hbl hφ).not_stmt (MemLeg.uniqueDefs_ofW hP) (stmtAt_of_hblock hb hs (mem_of_idx hj))).elim
+
+/-- Witness-parameterized `hid_callX`. -/
+theorem hid_callXW {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hW : WfAXW f TD L) {b k : Nat} {blk : HBlock} {s : HStmt}
+    (hb : f.block? b = some blk) (hs : blk.body[k]? = some s) {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) {v : Nat} {o : Operand} (hl : L.lookup v = some o) (hvm : v ∈ s.dsts.map (·.1)) :
+    False := by
+  rcases hW v o hl with ⟨b₀, k₀, blk₀, s₀, hb₀, hs₀, hrule, -⟩ | hE | ⟨ba, bl, φ, hbl, hφ, rfl, -⟩
+  · obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hb₀ hs₀ hrule.mem hb hs hvm
+    exact hrule.not_call hsi
+  · obtain ⟨b₀, k₀, blk₀, s₀, u, j₀, a, om, ba, ka, blkm, T, ty, args, hb₀, hs₀, hx, -⟩ := hE
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := AliasGen.same_stmtW hP hb₀ hs₀ (by simp [AggAlias.extractOf_dsts hx]) hb hs hvm
+    obtain ⟨tyv, -, hinst⟩ := AggAlias.extractOf_inst hx
+    rw [hinst] at hsi
+    cases hsi
+  · exact (phiAt_of_hblock hbl hφ).not_stmt (MemLeg.uniqueDefs_ofW hP) (stmtAt_of_hblock hb hs hvm)
+
+/-- Witness-parameterized `clientX`. -/
+def clientXW {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hW : WfAXW f TD L) : AliasGen.ClientW f TD L c I where
+  P b k e := (∀ st, DefFacts.DefPointW (zextSpec c f) f TD b k e st) ∧
+    (∀ st, DefFacts.DefPointW (sextSpec c f) f TD b k e st) ∧
+    (∀ st, DefFacts.DefPointW (AggAlias.makeSpec c) f TD b k e st) ∧
+    EnvFits c.structs f e ∧ StoFwd.IntEnv (intCls f) e ∧ PointInvW f TD c.structs b k e
+  stepOk hb hr hs _ hd hst hbv :=
+    ⟨fun _ => DefFacts.defPointW_succ hP hb hr hs (hd.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (zextSpec c f).run hsupp hd.2.2.2.1 hst; ⟨w, hw, hv⟩,
+      fun _ => DefFacts.defPointW_succ hP hb hr hs (hd.2.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (sextSpec c f).run hsupp hd.2.2.2.1 hst; ⟨w, hw, hv⟩,
+      fun _ => DefFacts.defPointW_succ hP hb hr hs (hd.2.2.1 _) hbv fun hsupp =>
+      let ⟨w, hw, hv⟩ := (AggAlias.makeSpec c).run hsupp trivial hst; ⟨w, hw, hv⟩,
+      EnvFits.bindVals (declsNodup_of_hPreWith hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2.1 hbv,
+      StoFwd.intEnv_step (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd.2.2.2.2.1
+        (stmt_usesW hP hb hr hs hd.2.2.2.2.2) hst hbv, point_succW hP hb hs hd.2.2.2.2.2 hbv⟩
+  stepCall hb hr hs _ hd hsi hbv :=
+    ⟨fun _ => DefFacts.defPointW_succ hP hb hr hs (hd.1 _) hbv fun hsupp => (zextSpec_not_call hsi hsupp).elim,
+      fun _ => DefFacts.defPointW_succ hP hb hr hs (hd.2.1 _) hbv fun hsupp => (sextSpec_not_call hsi hsupp).elim,
+      fun _ => DefFacts.defPointW_succ hP hb hr hs (hd.2.2.1 _) hbv fun hsupp => (makeSpec_not_call hsi hsupp).elim,
+      EnvFits.bindVals (declsNodup_of_hPreWith hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2.2.2.1 hbv,
+      StoFwd.intEnv_call (intOk_intCls f) (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hd.2.2.2.2.1 hbv,
+      point_succW hP hb hs hd.2.2.2.2.2 hbv⟩
+  hidStep hb hr hs hα hd hst hbv :=
+    AliasGen.completes_of_idxW hP hW.locatedMixW hb hr hs hbv
+      (hidXW hP hW hb hr hs hα (hd.1 _) (hd.2.1 _) (hd.2.2.1 _) hd.2.2.2.1 hd.2.2.2.2.1 hst)
+  hidCall hb hr hs _ _ hsi hbv := AliasGen.completes_of_idxW hP hW.locatedMixW hb hr hs hbv
+    fun _ _ hl _ hj => (hid_callXW hP hW hb hs hsi hl (mem_of_idx hj)).elim
+  Pb e prev _ := (∀ st, DefFacts.DefBlkW (zextSpec c f) f TD e st prev) ∧
+    (∀ st, DefFacts.DefBlkW (sextSpec c f) f TD e st prev) ∧
+    (∀ st, DefFacts.DefBlkW (AggAlias.makeSpec c) f TD e st prev) ∧
+    EnvFits c.structs f e ∧ StoFwd.IntEnv (intCls f) e
+  zero hb hi _ hpb he :=
+    ⟨fun _ => DefFacts.defPointW_zero hP hb hi (hpb.1 _) he,
+      fun _ => DefFacts.defPointW_zero hP hb hi (hpb.2.1 _) he,
+      fun _ => DefFacts.defPointW_zero hP hb hi (hpb.2.2.1 _) he,
+      EnvFits.enter (declsNodup_of_hPreWith hP) (List.mem_of_find?_eq_some hb) hpb.2.2.2.1 (by rw [← enter_eq c I]; exact he),
+      StoFwd.intEnv_enter (intOk_intCls f) (List.mem_of_find?_eq_some hb) he hpb.2.2.2.2,
+      point_zeroW hP hi hb (by rw [← enter_eq c I]; exact he)⟩
+  edge hb _ _ hd _ := ⟨fun _ => DefFacts.defPointW_edge hb (hd.1 _), fun _ => DefFacts.defPointW_edge hb (hd.2.1 _),
+    fun _ => DefFacts.defPointW_edge hb (hd.2.2.1 _), hd.2.2.2.1, hd.2.2.2.2.1⟩
+  init _ hbv := ⟨(fun _ _ hp => by cases hp), (fun _ _ hp => by cases hp), (fun _ _ hp => by cases hp),
+    EnvFits.entry (I := I) (declsNodup_of_hPreWith hP) hbv, StoFwd.intEnv_init (intOk_intCls f) hbv⟩
+
+/-- Witness-parameterized `foldSimX`. -/
+theorem foldSimXW {c : H.Ctx} {f : HFunc} {TD : Steps.DomTree} {L : List (Nat × Operand)}
+    (hP : hPreWith f.skel TD = true) (hW : WfAXW f TD L) (I : ExecutionEnv) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (mapFunc L f) f :=
+  AliasGen.aliasSim_genW hP hW.locatedMixW.located (hW.locatedMixW.covered hP) (clientXW hP hW)
+
+/-- Soundness of `SccpAlias.checkWitnessWithDom`. -/
+theorem checkWitnessWithDom_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {TD : Steps.DomTree} {f f₂ : HFunc} {useIntCls : Bool} {L : List (Nat × Operand)}
+    (h : checkWitnessWithDom structs globals TD f f₂ useIntCls L = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ f := by
+  subst hc hg
+  unfold checkWitnessWithDom at h
+  simp only [ImmFold.mapFuncM_eq, SccpLoad.rewriteLoadsPure_eq, Bool.and_eq_true] at h
+  obtain ⟨hP, hP₁, hW, hA, hG⟩ := h
+  have hPf : hPreWith f.skel TD = true := by simpa [DomScope.ofWithDom] using hP
+  have hWf_of : ∀ (f₁ : HFunc) (hPf₁ : hPreWith f₁.skel TD = true),
+      (if L.isEmpty then true else
+        wfAXBMPure (DomScope.ofWithDom f₁ TD) f₁.blockMap f₁.defMap (AliasGen.phiMap f₁) f₁.tyMap
+          (Steps.NatMap.ofList (zextsOf f₁)) (Steps.NatMap.ofList (sextsOf f₁))
+          (Steps.NatMap.ofList (AggAlias.makesOf f₁)) (if useIntCls then intCls f₁ else fun _ => false) L) = true →
+      WfAXW f₁ TD L := fun f₁ hPf₁ hw => by
+    cases L with
+    | nil => intro v o hl; simp at hl
+    | cons hd tl =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hw
+      have hC : ∀ x, (if useIntCls then intCls f₁ else fun _ => false) x = true → intCls f₁ x = true := by
+        intro x hx; cases useIntCls <;> simp at hx ⊢; exact hx
+      exact wfAXW_of_wfAXBM hPf₁ (wfAXBMPure_imp_wfAXBM hC hw)
+  have hGep : ∀ (fa : HFunc), ((fa == f₂) || GepFold.checkFunc c.structs fa f₂) = true →
+      FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f₂ fa := fun fa hgf => by
+    rcases Bool.or_eq_true_iff.mp hgf with heq | hgc
+    · rw [beq_iff_eq.mp heq]; exact FuncSim.refl (fundH c I) _
+    · exact GepFold.checkFunc_sound hgc c I rfl
+  by_cases hcl : SccpLoad.hasConstLoad f = true
+  · simp only [hcl, ↓reduceIte, Bool.not_true, Bool.false_or] at hP₁ hW hA hG
+    have hPf₁ : hPreWith (SccpLoad.rewriteLoads c.structs c.globals f f₂).skel TD = true := by
+      simpa [DomScope.ofWithDom] using hP₁
+    have hwf := hWf_of (SccpLoad.rewriteLoads c.structs c.globals f f₂) hPf₁ hW
+    have hP' := MapFuncPre.hPreWith_mapFunc hPf₁ (hwf.locatedMixW.covered hPf₁)
+    exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+      (hGep _ hG)
+      (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+        (AdceH.checkFuncNoPre_sound hP' hA c I rfl rfl)
+        (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+          (foldSimXW hPf₁ hwf I) (SccpLoad.loadSimW hPf f₂ c I)))
+  · have hclf : SccpLoad.hasConstLoad f = false := Bool.eq_false_iff.mpr hcl
+    simp only [hclf, Bool.false_eq_true, ↓reduceIte] at hW hA hG
+    have hwf := hWf_of f hPf hW
+    have hP' := MapFuncPre.hPreWith_mapFunc hPf (hwf.locatedMixW.covered hPf)
+    exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+      (hGep _ hG)
+      (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
+        (AdceH.checkFuncNoPre_sound hP' hA c I rfl rfl)
+        (foldSimXW hPf hwf I))
 
 /-- The check of a pair: the static loads made `bitcast`s of their immediates (hop L), hop A, the dead statements removed, and the
     `gep`s with zero indices made `bitcast`s. -/

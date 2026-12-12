@@ -180,13 +180,128 @@ def rwBlock (D : List (Nat × Ty)) (b : HBlock) : HBlock := { b with body := rwG
 /-- `f` with each statement rewritten by its predecessor's. -/
 def rwFunc (f : HFunc) : HFunc := { f with blocks := f.blocks.map (rwBlock (Cfg.declsOf f)) }
 
+/-! ## Fast O(V log V) `declsNodupFast`, `pow2Fast?`, and `rwFuncFast` -/
+
+/-- Divide-by-2 loop for `pow2Fast?`: returns `some (acc + k)` when `n = 2 ^ k` with `k < fuel`. -/
+def pow2FastGo : Nat → Nat → Nat → Option Nat
+  | 0, _, _ => none
+  | fuel + 1, n, acc =>
+    if n == 1 then some acc
+    else if n == 0 || n % 2 == 1 then none
+    else pow2FastGo fuel (n / 2) (acc + 1)
+
+/-- O(log c) power-of-2 exponent lookup (`pow2Fast? c = pow2? c`), avoiding 256 big-int `2 ^ j`
+    computations per `mul`/`udiv`/`umod` in the kernel. -/
+def pow2Fast? (c : Nat) : Option Nat := pow2FastGo 256 c 0
+
+/-- Fast `shiftOf?` using `pow2Fast?`. -/
+def shiftOfFast? : Operand → Option Nat
+  | .imm 256 c => (pow2Fast? c).filter (· != 0)
+  | _ => none
+
+/-- Fast `mulRw` using `shiftOfFast?`. -/
+def mulRwFast (a b : Operand) : Option HInst :=
+  match shiftOfFast? a with
+  | some j => some (.base (.bin .shl (.imm 256 j) b))
+  | none => (shiftOfFast? b).map fun j => .base (.bin .shl (.imm 256 j) a)
+
+/-- Fast `udivRw` using `shiftOfFast?`. -/
+def udivRwFast (a b : Operand) : Option HInst := (shiftOfFast? b).map fun j => .base (.bin .shr (.imm 256 j) a)
+
+/-- Fast `umodRw` using `shiftOfFast?`. -/
+def umodRwFast (a b : Operand) : Option HInst := (shiftOfFast? b).map fun j => .base (.bin .and a (.imm 256 (2 ^ j - 1)))
+
+/-- Map-backed `sarRw` using `f.tyMap`. -/
+def sarRwM (DM : Steps.NatMap Ty) (b t : Nat) (p : HStmt) : Option HInst :=
+  match binOf? p with
+  | some (t', _, .sar, .imm w a, .var x) =>
+    if t' == t && w == 256 && x != t && decide (a < 256) && decide (b < 256) && (DM.find? x).isSome then
+      some (.base (.bin .sar (.imm 256 (min (a + b) 255)) (.var x)))
+    else none
+  | _ => none
+
+/-- Map-backed `byte0Rw` using `f.tyMap`. -/
+def byte0RwM (DM : Steps.NatMap Ty) (b x : Nat) : Option HInst :=
+  if b == 248 && (DM.find? x).isSome then some (.base (.bin .evmByte (.imm 256 0) (.var x))) else none
+
+/-- Map-backed `eqzRw` using `f.tyMap`. -/
+def eqzRwM (DM : Steps.NatMap Ty) (s : HStmt) : Option HInst :=
+  match cmpOf? s with
+  | some (_, _, .eq, .var x, .imm w c) =>
+    if w == 256 && c == 0 && (DM.find? x == some (Ty.int 256)) then some (.base (.isZero (.var x))) else none
+  | _ => none
+
+/-- Map-backed `rewriteBin` using `f.tyMap` and `pow2Fast?`. -/
+def rewriteBinM (DM : Steps.NatMap Ty) (prev : Option HStmt) (s : HStmt) : Option HInst :=
+  match binOf? s with
+  | some (_, _, .and, .var t, .imm w c) => if w == 256 && c == 255 then prev.bind (byteRw t) else none
+  | some (_, _, .sar, .imm w k, .var t) =>
+    if w == 256 then
+      match prev.bind (sextRw k t) with
+      | some i => some i
+      | none => prev.bind (sarRwM DM k t)
+    else none
+  | some (_, _, .shr, .imm w b, .var t) =>
+    if w == 256 then
+      match prev.bind (shrRw b t) with
+      | some i => some i
+      | none => byte0RwM DM b t
+    else none
+  | some (_, _, .shl, .imm w b, .var t) => if w == 256 then prev.bind (shlRw b t) else none
+  | some (_, _, .mul, a, b) => mulRwFast a b
+  | some (_, _, .evmUdiv, a, b) => udivRwFast a b
+  | some (_, _, .evmUmod, a, b) => umodRwFast a b
+  | _ => none
+
+/-- Map-backed `rewriteInst` using `f.tyMap` and `pow2Fast?`. -/
+def rewriteInstM (DM : Steps.NatMap Ty) (prev : Option HStmt) (s : HStmt) : Option HInst :=
+  match rewriteBinM DM prev s with
+  | some i => some i
+  | none => eqzRwM DM s
+
+/-- Map-backed `rwGo` using `f.tyMap`. -/
+def rwGoM (DM : Steps.NatMap Ty) : Option HStmt → List HStmt → List HStmt
+  | _, [] => []
+  | prev, s :: rest =>
+    (match rewriteInstM DM prev s with
+      | some i' => (⟨s.dsts, i'⟩ : HStmt)
+      | none => s) :: rwGoM DM (nextPrev prev s) rest
+
+/-- Map-backed `rwBlock` using `f.tyMap`. -/
+def rwBlockM (DM : Steps.NatMap Ty) (b : HBlock) : HBlock := { b with body := rwGoM DM none b.body }
+
+/-- Map-backed `rwFunc` using `f.tyMap` and `pow2Fast?` (`rwFuncFast_eq` under `DeclsNodup`). -/
+def rwFuncFast (f : HFunc) : HFunc :=
+  let DM := f.tyMap
+  { f with blocks := f.blocks.map (rwBlockM DM) }
+
+/-- `NatMap`-backed duplicate detector for `declsNodupFast`. -/
+def nodupNatsGo : Steps.NatMap Unit → List Nat → Bool
+  | _, [] => true
+  | m, x :: xs => (m.find? x).isNone && nodupNatsGo (m.insert x ()) xs
+
+/-- O(V log V) check that all declared variable ids of `f` are distinct (`declsNodup_of_fast`). -/
+def declsNodupFast (f : HFunc) : Bool :=
+  nodupNatsGo .empty ((Cfg.declsOf f).map (·.1))
+
 /-! ## The check -/
 
 /-- `f₂` is `f₁` with the rewrites applied (hop A) and the dead statements removed (hop B), or with the rewrites applied, the uses
     of the casts `bitcast (bitcast x i256) i1` replaced by `x` (`CastAlias`) and the dead statements removed. -/
 def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Bool :=
-  decide (DeclsNodup f₁) &&
-    (AdceH.checkFunc structs globals (rwFunc f₁) f₂ || CastAlias.checkFunc structs globals (rwFunc f₁) f₂)
+  if !declsNodupFast f₁ then false
+  else
+    let rf := rwFuncFast f₁
+    AdceH.checkFunc structs globals rf f₂ || CastAlias.checkFunc structs globals rf f₂
+
+/-- Witness-passing `ScalarCanon` check using a precomputed dominator tree `TD` for `AdceH`
+    (`ScalarCanon.checkFuncWithDom_sound`). -/
+def checkFuncWithDom (structs : List (String × List Ty)) (globals : List HGlobal) (TD : Steps.DomTree)
+    (f₁ f₂ : HFunc) : Bool :=
+  if !declsNodupFast f₁ then false
+  else
+    let rf := rwFuncFast f₁
+    AdceH.checkFuncWithDom structs globals TD rf f₂ || CastAlias.checkFunc structs globals rf f₂
 
 /-- Why a pair is refused (a diagnostic). -/
 def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f₁ f₂ : HFunc) : Option String :=

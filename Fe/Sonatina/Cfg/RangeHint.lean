@@ -569,15 +569,68 @@ theorem hintOkT_of_phis_nodup {T : Transfer} {f : HFunc}
   have hphi := List.all_eq_true.mp h blk hb
   simp [Steps.NatMap.find?_ofList, Facts.impliesIv, hphi]
 
+/-- What `hintOkTW` checks of a block of the function. -/
+theorem hintOkTW_blk {T : Transfer} {f : HFunc} {reach : Steps.NatMap Unit} {R : Hint}
+    (h : hintOkTW T f reach R = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
+    (((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (T.entry f) (R.get blk.id)) &&
+      decide ((blk.phis.map (·.dst)).Nodup) &&
+      (predsOf f blk.id).all fun p =>
+        (reach.find? p.id).isNone ||
+          Facts.impliesIv (enterFacts (edgeFacts (exitFactsT T R p) p.term blk.id) blk p.id) (R.get blk.id)) = true := by
+  have := (List.all_eq_true.mp h) blk hb
+  simpa only [Hint.get_ofList, predMap_find, exitFrom_get] using this
+
+/-- Distinct phi destinations from `hintOkTW`. -/
+theorem hintOkTW_nodup {T : Transfer} {f : HFunc} {reach : Steps.NatMap Unit} {R : Hint}
+    (h : hintOkTW T f reach R = true) {blk : HBlock} (hb : blk ∈ f.blocks) : (blk.phis.map (·.dst)).Nodup := by
+  have := hintOkTW_blk h hb
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+  exact this.1.2
+
+/-- Entry claim implication from `hintOkTW`. -/
+theorem hintOkTW_entry {T : Transfer} {f : HFunc} {reach : Steps.NatMap Unit} {R : Hint}
+    (h : hintOkTW T f reach R = true) {e : HBlock} (he : f.blocks.head? = some e) :
+    Facts.impliesIv (T.entry f) (R.get e.id) = true := by
+  have hm : e ∈ f.blocks := List.mem_of_mem_head? he
+  have := hintOkTW_blk h hm
+  simp only [Bool.and_eq_true, he, Option.map_some, bne_self_eq_false, Bool.false_or] at this
+  exact this.1.1
+
+/-- Empty entry claims from `hintOkTW` when `T.entry f = []`. -/
+theorem hintOkTW_entry_nil {T : Transfer} {f : HFunc} {reach : Steps.NatMap Unit} {R : Hint}
+    (hT : T.entry f = []) (h : hintOkTW T f reach R = true) {e : HBlock} (he : f.blocks.head? = some e) :
+    R.get e.id = [] := by
+  have h1 := hintOkTW_entry h he
+  rw [hT] at h1
+  cases hg : R.get e.id with
+  | nil => rfl
+  | cons p ps =>
+    rw [hg] at h1
+    simp [Facts.impliesIv] at h1
+
+/-- Reachable predecessor claim implication from `hintOkTW`. -/
+theorem hintOkTW_pred {T : Transfer} {f : HFunc} {reach : Steps.NatMap Unit} {R : Hint}
+    (h : hintOkTW T f reach R = true) {blk p : HBlock}
+    (hb : blk ∈ f.blocks) (hp : p ∈ predsOf f blk.id) (hr : (reach.find? p.id).isSome = true) :
+    Facts.impliesIv (enterFacts (edgeFacts (exitFactsT T R p) p.term blk.id) blk p.id) (R.get blk.id) = true := by
+  have := hintOkTW_blk h hb
+  simp only [Bool.and_eq_true] at this
+  have h2 := (List.all_eq_true.mp this.2) p hp
+  simp only [Bool.or_eq_true] at h2
+  rcases h2 with h2 | h2
+  · have hn : reach.find? p.id = none := Option.isNone_iff_eq_none.mp h2
+    rw [hn] at hr
+    simp at hr
+  · exact h2
+
 /-- What `hintOkT` checks of a block of the function. -/
 theorem hintOkT_blk {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
     (((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (T.entry f) (R.get blk.id)) &&
       decide ((blk.phis.map (·.dst)).Nodup) &&
       (predsOf f blk.id).all fun p =>
         (f.dom.reach.find? p.id).isNone ||
-          Facts.impliesIv (enterFacts (edgeFacts (exitFactsT T R p) p.term blk.id) blk p.id) (R.get blk.id)) = true := by
-  have := (List.all_eq_true.mp h) blk hb
-  simpa only [Hint.get_ofList, predMap_find, exitFrom_get] using this
+          Facts.impliesIv (enterFacts (edgeFacts (exitFactsT T R p) p.term blk.id) blk p.id) (R.get blk.id)) = true :=
+  hintOkTW_blk h hb
 
 theorem hintOkT_nodup {T : Transfer} {f : HFunc} {R : Hint} (h : hintOkT T f R = true) {blk : HBlock}
     (hb : blk ∈ f.blocks) : (blk.phis.map (·.dst)).Nodup := by
@@ -1141,18 +1194,19 @@ theorem exitFromM_equiv {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) (cl
     (exitFromM sm claims blk).Equiv (brVar blk.term) (exitFrom T claims blk) :=
   foldl_stepM_equiv hsm (brVar blk.term) blk.body (FactsM.ofList_equiv (brVar blk.term) claims)
 
-/-- When block ids are distinct and `sm` is sound for `T`, `hintOkWithM` implies `hintOkT`. -/
-theorem hintOkT_of_hintOkWithM {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) {f : HFunc} {R : Hint}
-    (hnd : (f.blocks.map (·.id)).Nodup) (h : hintOkWithM sm T f f.dom.reach (predMap f) R = true) :
-    hintOkT T f R = true := by
+/-- When block ids are distinct and `sm` is sound for `T`, `hintOkWithM` implies `hintOkTW`. -/
+theorem hintOkTW_of_hintOkWithM {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) {f : HFunc}
+    {reach : Steps.NatMap Unit} {R : Hint}
+    (hnd : (f.blocks.map (·.id)).Nodup) (h : hintOkWithM sm T f reach (predMap f) R = true) :
+    hintOkTW T f reach R = true := by
   cases R with
   | nil =>
     refine List.all_eq_true.mpr fun blk hb => ?_
     have hphi := List.all_eq_true.mp h blk hb
-    simp [Steps.NatMap.find?_ofList, Facts.impliesIv, hphi]
+    simp [hintOkTW, Steps.NatMap.find?_ofList, Facts.impliesIv, hphi]
   | cons r rs =>
     unfold hintOkWithM at h
-    unfold hintOkT
+    unfold hintOkTW
     refine List.all_eq_true.mpr fun blk hb => ?_
     have hblk := List.all_eq_true.mp h blk hb
     simp only [Bool.and_eq_true, Bool.or_eq_true] at hblk ⊢
@@ -1174,14 +1228,14 @@ theorem hintOkT_of_hintOkWithM {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm
           simp only [Bool.or_eq_true] at hp' ⊢
           rcases hp' with hr | hmatch
           · exact Or.inl hr
-          · cases hrf : f.dom.reach.find? p.id with
+          · cases hrf : reach.find? p.id with
             | none => exact Or.inl (by simp)
             | some u =>
               refine Or.inr ?_
               have hpm : p ∈ predsOf f blk.id := by rwa [← predMap_find f blk.id]
               simp only [predsOf, List.mem_filter, decide_eq_true_eq] at hpm
               let cond : HBlock → Bool := fun q =>
-                (f.dom.reach.find? q.id).isSome &&
+                (reach.find? q.id).isSome &&
                   q.term.succs.any (fun s => !(((Steps.NatMap.ofList (r :: rs)).find? s).getD []).isEmpty)
               have hcond : cond p = true := by
                 simp only [cond, hrf, Option.isSome_some, Bool.true_and, List.any_eq_true]
@@ -1195,6 +1249,21 @@ theorem hintOkT_of_hintOkWithM {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm
               dsimp only at hmatch
               have heq := edgeFactsM_equiv (exitFromM_equiv hsm (((Steps.NatMap.ofList (r :: rs)).find? p.id).getD []) p) blk.id
               rwa [impliesEnterM_eq heq] at hmatch
+
+/-- `hintOkWithM` implies `hintOkTW` under `hPreWith f.skel TD = true`. -/
+theorem hintOkTW_of_hintOkWithM_hPreWith {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) {f : HFunc}
+    {TD : Steps.DomTree} {R : Hint}
+    (hP : Cfg.hPreWith f.skel TD = true) (h : hintOkWithM sm T f TD.reach (predMap f) R = true) :
+    hintOkTW T f TD.reach R = true :=
+  hintOkTW_of_hintOkWithM hsm (by
+    have := Cfg.DefinedH.hPreWith_ids hP
+    simpa [Cfg.DefinedH.skel_blocks, List.map_map, Function.comp_def, H.HBlock.skel] using this) h
+
+/-- When block ids are distinct and `sm` is sound for `T`, `hintOkWithM` implies `hintOkT`. -/
+theorem hintOkT_of_hintOkWithM {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) {f : HFunc} {R : Hint}
+    (hnd : (f.blocks.map (·.id)).Nodup) (h : hintOkWithM sm T f f.dom.reach (predMap f) R = true) :
+    hintOkT T f R = true :=
+  hintOkTW_of_hintOkWithM hsm hnd h
 
 /-- `hintOkWithM` implies `hintOkT` under `hPre f = true`. -/
 theorem hintOkT_of_hintOkWithM_hPre {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T) {f : HFunc} {R : Hint}

@@ -403,6 +403,41 @@ def checkPairWith (kbF : Nat → BlockKb) (f f' : HFunc) (W : Witness) : Bool :=
 theorem checkPairWith_eq (kb : KB) (f f' : HFunc) (W : Witness) :
     checkPairWith (kb f') f f' W = checkPair kb f f' W := rfl
 
+/-- Same as `checkPair`, verifying an explicit dominator tree `T` via `hPreWith f.skel T`
+    instead of computing `f.dom` in the kernel. -/
+def checkPairWithDom (kb : KB) (T : Steps.DomTree) (f f' : HFunc) (W : Witness) : Bool :=
+  let X := Ctx.of f f'
+  let Wm := NatMap.ofList W
+  f'.name == f.name && decide (f'.params = f.params) &&
+    (match f.blocks.head?, f'.blocks.head? with
+      | some e, some e' => e.id == e'.id && e.phis.isEmpty && decide (W.lookup e'.id = some ⟨e.id, []⟩)
+      | _, _ => false) &&
+    hPreWith f.skel T &&
+    W.all fun (b', ent) => match X.B'.find? b' with
+      | some blk' => match runBlock X (kb f' b') true Wm blk' ent.beta ent.corr with
+        | .ok es => es.all (edgeOk X Wm b')
+        | .error _ => false
+      | none => false
+
+/-- Same as `checkPairWithDom`, taking a precomputed per-function knowledge callback `kbF`. -/
+def checkPairWithDomF (kbF : Nat → BlockKb) (T : Steps.DomTree) (f f' : HFunc) (W : Witness) : Bool :=
+  let X := Ctx.of f f'
+  let Wm := NatMap.ofList W
+  f'.name == f.name && decide (f'.params = f.params) &&
+    (match f.blocks.head?, f'.blocks.head? with
+      | some e, some e' => e.id == e'.id && e.phis.isEmpty && decide (W.lookup e'.id = some ⟨e.id, []⟩)
+      | _, _ => false) &&
+    hPreWith f.skel T &&
+    W.all fun (b', ent) => match X.B'.find? b' with
+      | some blk' => match runBlock X (kbF b') true Wm blk' ent.beta ent.corr with
+        | .ok es => es.all (edgeOk X Wm b')
+        | .error _ => false
+      | none => false
+
+/-- `checkPairWithDomF` agrees with `checkPairWithDom` when `kbF = kb f'`. -/
+theorem checkPairWithDomF_eq (kb : KB) (T : Steps.DomTree) (f f' : HFunc) (W : Witness) :
+    checkPairWithDomF (kb f') T f f' W = checkPairWithDom kb T f f' W := rfl
+
 /-! ## The inference (untrusted) -/
 
 /-- The list of a view's images of the input's names, those that are their own dropped. -/

@@ -467,11 +467,8 @@ def predMap (f : HFunc) : Steps.NatMap (List HBlock) :=
 /-- The facts at the end of `blk` from the claims `claims` at its entry. -/
 def exitFrom (T : Transfer) (claims : List (Nat × Iv)) (blk : HBlock) : Facts := blk.body.foldl T.step ⟨claims, []⟩
 
-/-- The claims are inductive by the transfer `T`: the entry block claims what `T.entry` implies, and each reachable predecessor's
-    claim, along its edge and through the phis, gives the claim of the block.  The predecessors and the claims are looked up in maps
-    (`predMap`, `NatMap.ofList`), each built once; `hintOkT_blk` is the check of a block in the terms of `predsOf` and `Hint.get`. -/
-def hintOkT (T : Transfer) (f : HFunc) (R : Hint) : Bool :=
-  let reach := f.dom.reach
+/-- Same as `hintOkT`, taking an explicit reachability map `reach` instead of computing `f.dom.reach`. -/
+def hintOkTW (T : Transfer) (f : HFunc) (reach : Steps.NatMap Unit) (R : Hint) : Bool :=
   let P := predMap f
   let M := Steps.NatMap.ofList R
   f.blocks.all fun blk =>
@@ -481,6 +478,12 @@ def hintOkT (T : Transfer) (f : HFunc) (R : Hint) : Bool :=
     ((P.find? blk.id).getD []).all fun p =>
       (reach.find? p.id).isNone ||
         Facts.impliesIv (enterFacts (edgeFacts (exitFrom T ((M.find? p.id).getD []) p) p.term blk.id) blk p.id) c
+
+/-- The claims are inductive by the transfer `T`: the entry block claims what `T.entry` implies, and each reachable predecessor's
+    claim, along its edge and through the phis, gives the claim of the block.  The predecessors and the claims are looked up in maps
+    (`predMap`, `NatMap.ofList`), each built once; `hintOkT_blk` is the check of a block in the terms of `predsOf` and `Hint.get`. -/
+def hintOkT (T : Transfer) (f : HFunc) (R : Hint) : Bool :=
+  hintOkTW T f f.dom.reach R
 
 /-- Fast `hintOkT` using precomputed `reach` and `P`, caching `exitFrom` once per reachable predecessor that feeds a non-empty claim,
     skipping blocks with no claims, and checking implication with `Facts.impliesIvM` (`hintOkT_of_hintOkWith`). -/

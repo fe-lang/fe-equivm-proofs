@@ -49,7 +49,7 @@ def computeVarScope (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (x : Nat) :
     if T.euler.isEmpty then .fallback
     else match T.tin.find? d, T.tout.find? d with
       | some td, some od =>
-        if decide (od < T.eulerLen) && (T.atTime.find? td == some (d, true)) &&
+        if Nat.blt od T.eulerLen && (T.atTime.find? td == some (d, true)) &&
             (T.atTime.find? od == some (d, false)) then .span d td od true
         else .fallback
       | _, _ => .fallback
@@ -57,7 +57,7 @@ def computeVarScope (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (x : Nat) :
     if T.euler.isEmpty then .fallback
     else match T.tin.find? d, T.tout.find? d with
       | some td, some od =>
-        if decide (od < T.eulerLen) && (T.atTime.find? td == some (d, true)) &&
+        if Nat.blt od T.eulerLen && (T.atTime.find? td == some (d, true)) &&
             (T.atTime.find? od == some (d, false)) then .span d td od false
         else .fallback
       | _, _ => .fallback
@@ -78,7 +78,7 @@ def useOkZeroFast (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (b : Nat)
   | .span d td od isPhi =>
     if d == b then isPhi
     else match tbOpt with
-      | some tb => decide (td ≤ tb) && decide (tb < od)
+      | some tb => Nat.ble td tb && Nat.blt tb od
       | none => false
   | .fallback => Steps.useOkE D T b 0 (.var x)
 
@@ -101,15 +101,14 @@ private theorem useOkZeroFast_eq (D : Steps.NatMap Steps.Def) (T : Steps.DomTree
           | none => simp [useOkZeroFast, Steps.useOkE, hD]
           | some od =>
             dsimp only
-            by_cases hok : (decide (od < T.eulerLen) && (T.atTime.find? td == some (d, true)) &&
+            by_cases hok : (Nat.blt od T.eulerLen && (T.atTime.find? td == some (d, true)) &&
                 (T.atTime.find? od == some (d, false))) = true
             · simp only [hok, ↓reduceIte, useOkZeroFast, Steps.DomTree.ancE, he, blockTb, htd, hod]
               by_cases hdb : d = b
               · subst hdb; simp
               · have hbd : (b == d) = false := beq_false_of_ne (Ne.symm hdb)
                 have hdb' : (d == b) = false := beq_false_of_ne hdb
-                have hne : (d != b) = true := bne_iff_ne.mpr hdb
-                simp only [hdb', hne, hbd, Bool.false_or, Bool.true_and, Bool.false_eq_true, ↓reduceIte]
+                simp only [hdb', hbd, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
                 simp only [Bool.and_eq_true] at hok
                 cases htb : T.tin.find? b with
                 | none => rfl
@@ -133,15 +132,14 @@ private theorem useOkZeroFast_eq (D : Steps.NatMap Steps.Def) (T : Steps.DomTree
           | none => simp [useOkZeroFast, Steps.useOkE, hD]
           | some od =>
             dsimp only
-            by_cases hok : (decide (od < T.eulerLen) && (T.atTime.find? td == some (d, true)) &&
+            by_cases hok : (Nat.blt od T.eulerLen && (T.atTime.find? td == some (d, true)) &&
                 (T.atTime.find? od == some (d, false))) = true
             · simp only [hok, ↓reduceIte, useOkZeroFast, Steps.DomTree.ancE, he, blockTb, htd, hod]
               by_cases hdb : d = b
-              · subst hdb; simp
+              · subst hdb; simp [Nat.blt, Nat.ble]
               · have hbd : (b == d) = false := beq_false_of_ne (Ne.symm hdb)
                 have hdb' : (d == b) = false := beq_false_of_ne hdb
-                have hne : (d != b) = true := bne_iff_ne.mpr hdb
-                simp only [hdb', hne, hbd, Bool.false_or, Bool.true_and, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+                simp only [hdb', hbd, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
                 simp only [Bool.and_eq_true] at hok
                 cases htb : T.tin.find? b with
                 | none => rfl

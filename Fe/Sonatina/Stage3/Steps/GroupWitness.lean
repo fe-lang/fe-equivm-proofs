@@ -125,6 +125,51 @@ theorem checkFuncWitness_sound {allowCode : Bool} {Q : ExecutionEnv → Prop}
   | gvn L Φ =>
     exact (secRefinesIf_singleton_of_funcSimV hfn fun I _ =>
       Gvn.checkWitnessPure_sound hw (S'.update [f]).ctx I hctx_s hctx_g hsyms).toQ
+  | adceNormW doms =>
+    refine (secRefinesH_of_funcSim (S := S'.update [f]) (S' := S') (R := fun I => Rel.injLeSub (S'.update [f]).ctx I)
+      (fun _ _ => Inj.empty) (fun _ w => StRelH.init_le w)
+      (fun I _ _ hh => Rel.injLeSub_halt (S'.update [f]).ctx I hh) rfl rfl rfl rfl fun g g' hg => ?_).toIf.toQ
+    have hgname : g'.name = g := by simpa using List.find?_some hg
+    have hup : (S'.update [f]).module.func? g = some (([f].find? (·.name == g)).getD g') := by
+      simp only [HSection.update, HModule.update_func?, hg, Option.map_some, hgname]
+    by_cases heq : f.name = g
+    · subst heq
+      have hff : g' = f' := Option.some.inj (hg.symm.trans hfn)
+      subst hff
+      simp only [List.find?_cons, beq_self_eq_true, Option.getD_some] at hup
+      exact ⟨f, hup, fun I => Cfg.AdceNorm.checkFuncWithDom_sound hw (S'.update [f]).ctx I hctx_s hctx_g _⟩
+    · have hbf : (f.name == g) = false := beq_false_of_ne heq
+      simp only [List.find?_cons, hbf, List.find?_nil, Option.getD_none] at hup
+      exact ⟨g', hup, fun I => FuncSim.refl (fundInjLeSub (S'.update [f]).ctx I) g' _⟩
+  | loadStoreW RM RS R doms3 =>
+    exact LoadStore.checkWitness_sound hfn hw
+  | aggAliasW dom L =>
+    exact (secRefinesIf_singleton_of_funcSimV hfn fun I _ =>
+      FuncSim.ofEqSub (AggAlias.checkWitnessWithDom_sound hw (S'.update [f]).ctx I hctx_s hctx_g)).toQ
+  | kbAliasW code dom R RW L =>
+    simp only [checkFuncWitness, Bool.and_eq_true] at hw
+    refine (secRefinesIf_singleton_of_funcSimV hfn fun I hQ =>
+      KbAlias.checkWitnessWithDom_sound hw.2 (S'.update [f]).ctx I hctx_s hctx_g (hcf I hQ) fun hc => ?_).toQ
+    have ha : allowCode = true := by
+      cases allowCode
+      · simp [hc] at hw
+      · rfl
+    exact hcode ha I hQ
+  | sccpAliasW dom useIntCls L =>
+    exact (secRefinesIf_singleton_of_funcSimV hfn fun I _ =>
+      FuncSim.ofEqSub (SccpAlias.checkWitnessWithDom_sound hw (S'.update [f]).ctx I hctx_s hctx_g)).toQ
+  | rangeRW dom L R RW =>
+    exact (secRefinesIf_singleton_of_funcSimV hfn fun I hQ =>
+      BranchPrune.checkWitnessRWithDom_sound hw (S'.update [f]).ctx I hctx_s hctx_g (hcf I hQ)).toQ
+  | rangeZW dom L RI RW RZ =>
+    exact (secRefinesIf_singleton_of_funcSimV hfn fun I hQ =>
+      BranchPrune.checkWitnessZWithDom_sound hw (S'.update [f]).ctx I hctx_s hctx_g (hcf I hQ)).toQ
+  | gvnPrune L L2s =>
+    exact (secRefinesIf_singleton_of_funcSimV hfn fun I _ =>
+      GvnPrune.checkWitnessPure_sound hw (S'.update [f]).ctx I hctx_s hctx_g).toQ
+  | scalarCanonW dom =>
+    exact (secRefinesIf_singleton_of_funcSimV hfn fun I _ =>
+      FuncSim.ofEqSub (ScalarCanon.checkFuncWithDom_sound hw (S'.update [f]).ctx I hctx_s hctx_g)).toQ
 
 /-- Soundness of `checkSecWitness`: updating `S'` with `pre` is a `SecRefinesQ Q` refinement. -/
 theorem checkSecWitness_sound {allowCode : Bool} {Q : ExecutionEnv → Prop}

@@ -441,4 +441,52 @@ def checkWitnessZWithTailDom (structs : List (String × List Ty)) (globals : Lis
           hintOkWithM (Cae.wzStepM tys) ⟨Cae.wzStep tys, wentry⟩ f S.dom.reach preds RZ &&
             wfZFast f f.blockMap S.defs S.dom tys f.defMap RI RW RZ L
 
+/-- Witness-passing `checkWitnessR` verifying an explicit dominator tree `T` for `f`. -/
+def checkWitnessRWithDom (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (R RW : Hint) : Bool :=
+  tailOk structs globals (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.ofWithDom f T
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      hintOkWithM stepFactsM .int f S.dom.reach preds R &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          wfRFast f.blockMap f.defMap R RW L
+
+/-- Witness-passing `checkWitnessR` verifying explicit dominator trees `T` for `f` and `T₂` for `tailOkWithDom`. -/
+def checkWitnessRWithDoms (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T T₂ : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (R RW : Hint) : Bool :=
+  tailOkWithDom structs globals T₂ (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.ofWithDom f T
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      hintOkWithM stepFactsM .int f S.dom.reach preds R &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          wfRFast f.blockMap f.defMap R RW L
+
+/-- Witness-passing `checkWitnessZ` verifying an explicit dominator tree `T` for `f`. -/
+def checkWitnessZWithDom (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (RI RW RZ : Hint) : Bool :=
+  tailOk structs globals (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.ofWithDom f T
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      let tys := f.tyMap
+      hintOkWithM (Cae.zextStepM tys) ⟨Cae.zextStep tys, fun _ => []⟩ f S.dom.reach preds RI &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          hintOkWithM (Cae.wzStepM tys) ⟨Cae.wzStep tys, wentry⟩ f S.dom.reach preds RZ &&
+            wfZFast f f.blockMap S.defs S.dom tys f.defMap RI RW RZ L
+
+/-- Witness-passing `checkWitnessZ` verifying explicit dominator trees `T` for `f` and `T₂` for `tailOkWithDom`. -/
+def checkWitnessZWithDoms (structs : List (String × List Ty)) (globals : List HGlobal)
+    (T T₂ : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (RI RW RZ : Hint) : Bool :=
+  tailOkWithDom structs globals T₂ (ImmFold.mapFuncM L f) f' &&
+    let S := DomScope.ofWithDom f T
+    hPreWith S.skel S.dom &&
+      let preds := predMap f
+      let tys := f.tyMap
+      hintOkWithM (Cae.zextStepM tys) ⟨Cae.zextStep tys, fun _ => []⟩ f S.dom.reach preds RI &&
+        hintOkWithM wstepM .word f S.dom.reach preds RW &&
+          hintOkWithM (Cae.wzStepM tys) ⟨Cae.wzStep tys, wentry⟩ f S.dom.reach preds RZ &&
+            wfZFast f f.blockMap S.defs S.dom tys f.defMap RI RW RZ L
+
 end Fe.Sonatina.Stage3.Place.BranchPrune

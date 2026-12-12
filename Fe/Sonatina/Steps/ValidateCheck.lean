@@ -154,4 +154,152 @@ def _root_.Fe.Sonatina.Sidecar.validate (s : Sidecar) : Bool :=
       (s.machineOf "runtime") &&
     Fe.Sonatina.Steps.validate (s.symbolsOf "init") (s.stepsOf "init") (s.machineOf "init")
 
+/-! ## Pass-range decomposition of `validate` -/
+
+/-- Pure state transition of one pass (updating module and instruction ids without running checks). -/
+def passOut (MI : Module × IdTab) (p : Pass) : Module × IdTab :=
+  p.steps.foldl (fun mi st => (stepOut mi.1 st.funcs, stepIds mi.2 st.funcs)) MI
+
+/-- Pure state after replaying the first `k` passes of `r`. -/
+def stateAt (r : MachineSteps) (structs : List (String × List Ty)) (k : Nat) : Module × IdTab :=
+  (r.passes.take k).foldl passOut (r.module structs, r.ids)
+
+/-- Check passes `[lo, hi)` of `r` starting from `stateAt r structs lo`. -/
+def validatePassRange (syms : List String) (r : MachineSteps) (structs : List (String × List Ty))
+    (lo hi : Nat) : Bool :=
+  (((r.passes.drop lo).take (hi - lo)).foldlM (fun MI p => validatePass p syms MI)
+    (stateAt r structs lo)).isSome
+
+/-- Header and final-module check for `validateWith` without running any pass checks. -/
+def validateHeader (allowed : List StepKind) (syms : List String) (r : MachineSteps)
+    (final : Module) : Bool :=
+  r.kinds.all allowed.contains && (r.module final.structs).wf syms && r.lowered.all FuncSnap.idsOk &&
+    sameFuncs (stateAt r final.structs r.passes.length).1 final
+
+/-- Check that `rs` partitions `[0, r.passes.length)`. -/
+def validatePassesCover (r : MachineSteps) (rs : List (Nat × Nat)) : Bool :=
+  rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+    (some 0) == some r.passes.length
+
+private theorem foldlM_validateStep_eq (p : Pass) (syms : List String) :
+    ∀ (ss : List Step) (MI MI' : Module × IdTab),
+      ss.foldlM (validateStep p syms) MI = some MI' →
+      MI' = ss.foldl (fun mi st => (stepOut mi.1 st.funcs, stepIds mi.2 st.funcs)) MI
+  | [], MI, MI', h => by simp at h; exact h.symm
+  | st :: ss, MI, MI', h => by
+    simp only [List.foldlM_cons, bind, Option.bind] at h
+    cases hv : validateStep p syms MI st with
+    | none => rw [hv] at h; cases h
+    | some MI₁ =>
+      rw [hv] at h
+      unfold validateStep at hv
+      split at hv
+      · cases hv
+        exact foldlM_validateStep_eq p syms ss _ MI' h
+      · cases hv
+
+private theorem validatePass_eq (p : Pass) (syms : List String) {MI MI' : Module × IdTab}
+    (h : validatePass p syms MI = some MI') : MI' = passOut MI p := by
+  unfold validatePass at h
+  split at h
+  · exact foldlM_validateStep_eq p syms p.steps MI MI' h
+  · cases h
+
+private theorem foldlM_validatePass_eq (syms : List String) :
+    ∀ (ps : List Pass) (MI MI' : Module × IdTab),
+      ps.foldlM (fun mi p => validatePass p syms mi) MI = some MI' →
+      MI' = ps.foldl passOut MI
+  | [], MI, MI', h => by simp at h; exact h.symm
+  | p :: ps, MI, MI', h => by
+    simp only [List.foldlM_cons, bind, Option.bind] at h
+    cases hv : validatePass p syms MI with
+    | none => rw [hv] at h; cases h
+    | some MI₁ =>
+      rw [hv] at h
+      have h1 := validatePass_eq p syms hv
+      subst h1
+      exact foldlM_validatePass_eq syms ps _ MI' h
+
+private theorem foldlM_append_option {α β : Type} (f : β → α → Option β) :
+    ∀ (xs ys : List α) (b : β),
+      (xs ++ ys).foldlM f b = (xs.foldlM f b).bind (ys.foldlM f)
+  | [], ys, b => rfl
+  | x :: xs, ys, b => by
+    simp only [List.cons_append, List.foldlM_cons, bind, Option.bind]
+    cases f b x with
+    | none => rfl
+    | some b' => exact foldlM_append_option f xs ys b'
+
+private theorem foldl_range_none (rs : List (Nat × Nat)) :
+    rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+      none = none := by
+  induction rs with
+  | nil => rfl
+  | cons _ _ ih => simpa using ih
+
+private theorem foldlM_validatePass_of_ranges (syms : List String) (ps : List Pass) (MI₀ : Module × IdTab) :
+    ∀ (lo : Nat) (rs : List (Nat × Nat)),
+      rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+        (some lo) = some ps.length →
+      (∀ r ∈ rs, (((ps.drop r.1).take (r.2 - r.1)).foldlM (fun mi p => validatePass p syms mi)
+        ((ps.take r.1).foldl passOut MI₀)).isSome = true) →
+      (ps.drop lo).foldlM (fun mi p => validatePass p syms mi) ((ps.take lo).foldl passOut MI₀) =
+        some (ps.foldl passOut MI₀)
+  | lo, [], hcov, _ => by
+    simp only [List.foldl_nil, Option.some.injEq] at hcov
+    rw [hcov, List.drop_length, List.take_length]; rfl
+  | lo, (a, b) :: rs, hcov, hr => by
+    simp only [List.foldl_cons] at hcov
+    split at hcov
+    · next hc =>
+      obtain ⟨heq, hab⟩ := hc
+      injection heq with hlo; subst hlo
+      have hsplit : ps.drop lo = (ps.drop lo).take (b - lo) ++ ps.drop b := by
+        have := (List.take_append_drop (b - lo) (ps.drop lo)).symm
+        rwa [List.drop_drop, Nat.add_sub_of_le hab] at this
+      have htake : ps.take b = ps.take lo ++ (ps.drop lo).take (b - lo) := by
+        have h1 := List.take_append_drop lo (ps.take b)
+        rw [List.take_take, Nat.min_eq_left hab, List.drop_take] at h1
+        exact h1.symm
+      have hchunk := hr (lo, b) (List.mem_cons_self ..)
+      cases hck : ((ps.drop lo).take (b - lo)).foldlM (fun mi p => validatePass p syms mi)
+          ((ps.take lo).foldl passOut MI₀) with
+      | none => rw [hck] at hchunk; cases hchunk
+      | some MI₁ =>
+        have hMI₁ : MI₁ = (ps.take b).foldl passOut MI₀ := by
+          rw [htake, List.foldl_append]
+          exact foldlM_validatePass_eq syms _ _ _ hck
+        rw [hsplit, foldlM_append_option, hck, Option.bind_some, hMI₁]
+        exact foldlM_validatePass_of_ranges syms ps MI₀ b rs hcov
+          (fun r hm => hr r (List.mem_cons_of_mem _ hm))
+    · rw [foldl_range_none] at hcov; cases hcov
+
+/-- Prove `validateWith allowed syms r final = true` from `validateHeader`, `validatePassesCover`,
+    and per-chunk `validatePassRange` proofs. -/
+theorem validateWith_of_ranges {allowed : List StepKind} {syms : List String} {r : MachineSteps}
+    {final : Module} {rs : List (Nat × Nat)}
+    (hh : validateHeader allowed syms r final = true)
+    (hcov : validatePassesCover r rs = true)
+    (hr : ∀ rng ∈ rs, validatePassRange syms r final.structs rng.1 rng.2 = true) :
+    validateWith allowed syms r final = true := by
+  simp only [validateHeader, Bool.and_eq_true] at hh
+  obtain ⟨⟨⟨hk, hwf⟩, hids⟩, hsf⟩ := hh
+  simp only [validatePassesCover, beq_iff_eq] at hcov
+  have hfold := foldlM_validatePass_of_ranges syms r.passes (r.module final.structs, r.ids) 0 rs hcov
+    (fun rng hm => hr rng hm)
+  simp only [List.drop_zero, List.take_zero, List.foldl_nil] at hfold
+  unfold validateWith
+  rw [hfold]
+  simp only [stateAt, List.take_length] at hsf
+  simp [hk, hwf, hids, hsf]
+
+/-- Prove `Steps.validate syms r final = true` from `validateHeader`, `validatePassesCover`,
+    and per-chunk `validatePassRange` proofs. -/
+theorem validate_of_ranges {syms : List String} {r : MachineSteps} {final : Module} {rs : List (Nat × Nat)}
+    (hh : validateHeader StepKind.proved syms r final = true)
+    (hcov : validatePassesCover r rs = true)
+    (hr : ∀ rng ∈ rs, validatePassRange syms r final.structs rng.1 rng.2 = true) :
+    validate syms r final = true :=
+  validateWith_of_ranges hh hcov hr
+
 end Fe.Sonatina.Steps
