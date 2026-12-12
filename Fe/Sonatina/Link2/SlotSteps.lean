@@ -193,4 +193,70 @@ theorem steps_loadView1 {fr : Frame} {blk : Block} {id' v c cid k : Nat} {p : Li
     rfl
   · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
+/-- `end access` with no session and no lane copy held: one step, to the next statement. -/
+theorem stepTo_end {fr : Frame} {blk : Block} {id acc : Nat} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id, .end acc⟩) (hs : fr.sessions = #[]) (hb : fr.borrows = #[]) :
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s w := by
+  unfold StepTo
+  rw [step_atStmt P host h]
+  simp only [execStatement, statementWork, hs, hb, Array.find?_empty, next_eq h.flags h.block h.stmt, pure_bind]
+  rfl
+
+/-- `define v = borrow (root k) []` of a storage root `k` at slot `ad` in no lane: the place, the walk, and the
+    definition of `v` as the reference to the slot. -/
+theorem steps_provBorrow0 {fr : Frame} {blk : Block} {id' v k ad : Nat} {pty : TypeId} {kind : BorrowKind}
+    {prov : Option AddressSpace} {info : RootInfo} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.borrow ⟨.root k, #[], pty⟩ kind prov)⟩)
+    (hk : fr.body.roots[k]? = some info) (hr : fr.roots[k]? = some (some (.host .storage ad none)))
+    (hpin : pinnedSpace P info.ty .storage = .storage) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.ref (.host .storage ad none))).succ :: rest⟩ s w := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host .storage ad none) info.ty [] (.borrow v pty (kind == .mut))] } :: rest⟩)
+    (s₁ := s) (w₁ := w) ?_ (.step (m₁ := ⟨{ fr with work := [.define v (.ref (.host .storage ad none))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, hk, expectSome_some, pure_bind, hr, pinRef, hpin]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace, packedLane?,
+      wholeRef, Bool.and_false, Bool.false_eq_true, ite_false]
+    rfl
+  · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
+/-- `define v = borrow (root k) [.field i]` of a storage root `k` at slot `ad` in no lane, field `i` at slot offset
+    `p.slot` in no partial lane and pinned to no other space: the place, the walk, and the definition of `v` as the
+    whole-slot reference at `(ad + p.slot) % wordMod`. -/
+theorem steps_provBorrow1 {fr : Frame} {blk : Block} {id' v k ad i : Nat} {pty part : TypeId} {kind : BorrowKind}
+    {prov : Option AddressSpace} {info : RootInfo} {tinfo : TypeInfo} {p : Placement} {rest : List Frame}
+    {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.borrow ⟨.root k, #[.field i], pty⟩ kind prov)⟩)
+    (hk : fr.body.roots[k]? = some info) (hr : fr.roots[k]? = some (some (.host .storage ad none)))
+    (hpin : pinnedSpace P info.ty .storage = .storage) (hT : P.types[info.ty]? = some tinfo)
+    (hf : (fieldTys tinfo).bind (·[i]?) = some part) (hnt : newtype? tinfo = none)
+    (hpl : (tinfo.storage.bind (·.fields)).bind (·[i]?) = some p)
+    (hlane : (placementLane p).all (!·.partial) = true) (hpp : pinnedSpace P part .storage = .storage)
+    (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w
+      ⟨(fr.setVal v (.ref (.host .storage ((ad + p.slot) % wordMod) none))).succ :: rest⟩ s w := by
+  obtain ⟨pls, hpls, hpi⟩ := Option.bind_eq_some_iff.mp hpl
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host .storage ad none) info.ty [.field i]
+      (.borrow v pty (kind == .mut))] } :: rest⟩)
+    (s₁ := s) (w₁ := w) ?_ (.step (m₁ := ⟨{ fr with work :=
+      [.define v (.ref (.host .storage ((ad + p.slot) % wordMod) none))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, placeBase, hk, expectSome_some, pure_bind, hr, pinRef, hpin]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, refStep, stepTy_field hT hf,
+      Fold.typeInfo_eq hT, hnt, hpls, hpi, pinRef, hpp, afterPlace]
+    cases hl : placementLane p with
+    | none => simp [packedLane?, wholeRef]
+    | some l =>
+      rw [hl] at hlane
+      simp only [Option.all_some, Bool.not_eq_true'] at hlane
+      simp [packedLane?, wholeRef, hlane]
+  · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
 end Fe.Link2

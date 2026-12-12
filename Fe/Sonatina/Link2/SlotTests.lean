@@ -300,4 +300,93 @@ def extract (o : Fe.Sonatina.Operand := .var 1) (k : Nat := 0) (u : Nat := 9) : 
 #guard viewLoad0Ok P draBody draRec7 viewed 7 (viewPlace 6 #[]) = none
 #guard viewLoad0Ok P draBody { draRec with values := (7, .value 1) :: draRec.values } viewed 7 (viewPlace 6) = none
 
+/-! ## D4 and S4a: `end` access and storage borrows -/
+
+/-- A program with whole-slot (`Pair`) and packed (`Packed`) storage structs. -/
+def stoProg : Program :=
+  let u256Ty : TypeInfo :=
+    { name := "u256", kind := .int 256 false, memory := none, storage := some ⟨1, none, none, #[]⟩,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let u8Ty : TypeInfo :=
+    { name := "u8", kind := .int 8 false, memory := none, storage := some ⟨1, none, none, #[]⟩,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let pairTy : TypeInfo :=
+    { name := "Pair", kind := .struct #[⟨some "a", 0⟩, ⟨some "b", 0⟩], memory := none,
+      storage := some ⟨2, some #[⟨0, none, false, false, false⟩, ⟨1, none, false, false, false⟩], none,
+        #[false, false]⟩,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let packedTy : TypeInfo :=
+    { name := "Packed", kind := .struct #[⟨some "x", 1⟩, ⟨some "y", 1⟩], memory := none,
+      storage := some ⟨1, some #[⟨0, some ⟨0, 1⟩, true, false, true⟩, ⟨0, some ⟨1, 1⟩, true, false, true⟩], none,
+        #[true, true]⟩,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let mutU256Ty : TypeInfo :=
+    { name := "mut u256", kind := .capability .mut 0, memory := none, storage := none,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  { (default : Program) with types := #[u256Ty, u8Ty, pairTy, packedTy, mutU256Ty] }
+
+/-- A body with a whole-slot storage provider (`root 0`), a packed storage provider (`root 1`), and an unmapped
+    storage root (`root 2`). -/
+def stoBody : Body :=
+  let bd0 : ProviderBinding := ⟨0, 2, true, .contractField 0, .place, .storage, some 2⟩
+  let bd1 : ProviderBinding := ⟨1, 3, true, .contractField 1, .place, .storage, some 3⟩
+  { (default : Body) with
+    roots := #[⟨.provider bd0, 2, .storage, true⟩, ⟨.provider bd1, 3, .storage, true⟩,
+      ⟨.localSlot none, 2, .storage, true⟩]
+    values := #[⟨4, false, .statement 0 0, none⟩, ⟨4, false, .statement 0 1, none⟩] }
+
+/-- Its plan: `root 0` in `v3`, `root 1` in `v4`, `root 2` held nowhere; value 0 in `v3`, value 1 in `v9`. -/
+def stoRec : FnRec :=
+  { draRec with roots := [(0, .param 3), (1, .param 4)], values := [(0, .value 3), (1, .value 9)] }
+
+/-- Initial checker state for the storage borrow tests. -/
+def stoAbs : Abs := ⟨[], [3, 4], {}⟩
+
+/-- `u = add vp (imm 256 n)`. -/
+def addOff (vp n : Nat) (u : Nat := 9) : HStmt :=
+  ⟨[(u, .int 256)], .base (.bin .add (.var vp) (.imm 256 n))⟩
+
+/-- `u = add (imm 256 n) vp`. -/
+def addOffRev (vp n : Nat) (u : Nat := 9) : HStmt :=
+  ⟨[(u, .int 256)], .base (.bin .add (.imm 256 n) (.var vp))⟩
+
+/-- `define v = borrow (root k) path`. -/
+def borrowStmt (v k : Nat) (path : Path := #[]) (kind : BorrowKind := .mut)
+    (prov : Option AddressSpace := none) : Statement :=
+  ⟨v, .define v (.borrow ⟨.root k, path, 4⟩ kind prov)⟩
+
+-- accepted (D4): `end` with no U instruction
+#guard slot stoAbs ⟨0, .end 0⟩ = some stoAbs
+
+-- accepted (S4a): whole storage borrow (`path = []`, no U instruction)
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 0 0 #[] .ref (some .storage)) [] =
+  some ⟨[(0, .stateRef .storage)], [3, 4], {}⟩
+
+-- accepted (S4a): storage field borrow at offset 0 (no U instruction)
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 0 0 #[.field 0]) [] =
+  some ⟨[(0, .stateRef .storage)], [3, 4], {}⟩
+
+-- accepted (S4a): storage field borrow at nonzero offset `n = 1` (`add vp n`, either operand order)
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 0 #[.field 1]) [addOff 3 1] =
+  some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}⟩
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 0 #[.field 1]) [addOffRev 3 1] =
+  some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}⟩
+
+-- refused (D4): `end` with a U instruction
+#guard slot stoAbs ⟨0, .end 0⟩ [anInst] = none
+
+-- refused (S4a): wrong slot constant
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 0 #[.field 1]) [addOff 3 2] = none
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 0 #[.field 0]) [addOff 3 1] = none
+
+-- refused (S4a): nonzero offset with no `add`
+#guard slotOk stoProg stoBody { stoRec with values := [(1, .value 3)] } stoAbs (borrowStmt 1 0 #[.field 1]) [] = none
+
+-- refused (S4a): param holding no root
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 0 2 #[]) [] = none
+
+-- refused (S4a): partial-lane borrow (packed field)
+#guard slotOk stoProg stoBody { stoRec with values := [(0, .value 4)] } stoAbs (borrowStmt 0 1 #[.field 0]) [] = none
+#guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 1 #[.field 0]) [addOff 4 0] = none
+
 end Fe.Link2.Reader
