@@ -88,8 +88,10 @@ theorem reject_panics :
       none := by
   decide +kernel
 
-/-- A dropped access check: `checkIndex` carried by no instruction. -/
-theorem reject_droppedCheck : stmtOk P [] arm2 (arm2With [(3, word 0)]) (defd [3]) (stmtAt arm2 4) [] = none := by
+/-- A dropped access check: `checkIndex` carried by no instruction when out of bounds or non-constant. -/
+theorem reject_droppedCheck :
+    stmtOk P [] arm2 (arm2With [(3, word 3)]) (defd [3]) (stmtAt arm2 4) [] = none ∧
+    stmtOk P [] arm2 (arm2With [(3, .value 0)]) (defd [3]) (stmtAt arm2 4) [] = none := by
   decide +kernel
 
 /-- A dropped access: an array element read (`projectValue`), held as the immediate N2 folds it to. -/

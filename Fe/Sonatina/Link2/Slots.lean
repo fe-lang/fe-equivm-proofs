@@ -229,23 +229,34 @@ def statePlace0? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Plac
     | none => none
   | none => none
 
+/-- The U operand for a `256`-bit unsigned array index `idx`, if known in `(r, a)`. -/
+def indexOp? (r : FnRec) (a : Abs) : Index → Option Fe.Sonatina.Operand
+  | .const k => if k < 2 ^ 256 then some (.imm 256 k) else none
+  | .value v =>
+    match a.cls v, r.val v with
+    | some (.word bits false), some op => if bits == 256 then some op else none
+    | _, _ => none
+
 /-- A whole-slot contract state place (`.root k` or `.capabilityTarget c` in `.storage` or `.transient`) along a
-    non-newtype field path: the leaf space, the U operand holding the base slot, and the cumulative slot offset. -/
-def statePlaceOff? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) :
-    Option (AddressSpace × Fe.Sonatina.Operand × Nat) :=
+    non-newtype field path or single-slot-stride array `.index` path: the leaf space, the base slot U operand, and
+    the offset U operand (`imm 256 off` or array index operand). -/
+def statePlaceOp? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) :
+    Option (AddressSpace × Fe.Sonatina.Operand × Fe.Sonatina.Operand) :=
   match statePlaceBase? P b r a place with
   | some (sp, ty, baseOp) =>
     match walkStateOff? P sp ty place.path.toList with
-    | some (sp', _, off) => some (sp', baseOp, off)
-    | none => none
+    | some (sp', _, off) => if off < 2 ^ 256 then some (sp', baseOp, .imm 256 off) else none
+    | none =>
+      match walkStateArr? P sp ty place.path.toList with
+      | some (sp', _, idx) => (indexOp? r a idx).map fun idxOp => (sp', baseOp, idxOp)
+      | none => none
   | none => none
 
-/-- Whether `i1` is `u1 = add baseOp (imm 256 off)` (in either operand order) with `off < 2 ^ 256` and `u1 ∉ a.dU`. -/
-def stateAddrAdd? (a : Abs) (baseOp : Fe.Sonatina.Operand) (off : Nat) (i1 : HStmt) : Option Nat :=
+/-- Whether `i1` is `u1 = add baseOp offOp` (in either operand order) with `u1 ∉ a.dU`. -/
+def stateAddrAdd? (a : Abs) (baseOp offOp : Fe.Sonatina.Operand) (i1 : HStmt) : Option Nat :=
   match i1.dsts, i1.inst with
   | [(u1, _)], .base (.bin .add a1 a2) =>
-    if (opEq a1 baseOp && opEq a2 (.imm 256 off) || opEq a1 (.imm 256 off) && opEq a2 baseOp) = true ∧
-        off < 2 ^ 256 ∧ u1 ∉ a.dU then
+    if (opEq a1 baseOp && opEq a2 offOp || opEq a1 offOp && opEq a2 baseOp) = true ∧ u1 ∉ a.dU then
       some u1
     else none
   | _, _ => none
@@ -279,13 +290,13 @@ def stateStoreOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Plac
     if opOk = true ∧ opEq aop addrOp = true ∧ valIs r op.value (some vop) = true then some a else none
   | _, _, _, _, _ => none
 
-/-- `define v = load place` of a 256-bit integer at a whole-slot `.storage` or `.transient` place along a field path,
-    carried by `u1 = add baseOp (imm 256 off)` and `x = evm_sload/evm_tload u1`. -/
+/-- `define v = load place` of a 256-bit integer at a whole-slot `.storage` or `.transient` place along a field or
+    single-slot-stride array index path, carried by `u1 = add baseOp offOp` and `x = evm_sload/evm_tload u1`. -/
 def stateLoad2Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place)
     (i1 i2 : HStmt) : Option Abs :=
-  match statePlaceOff? P b r a place, int256? P place.ty, valClass P b v with
-  | some (sp, baseOp, off), some sg, some (.word 256 sg') =>
-    match stateAddrAdd? a baseOp off i1, i2.dsts, i2.inst with
+  match statePlaceOp? P b r a place, int256? P place.ty, valClass P b v with
+  | some (sp, baseOp, offOp), some sg, some (.word 256 sg') =>
+    match stateAddrAdd? a baseOp offOp i1, i2.dsts, i2.inst with
     | some u1, [(x, .int 256)], .base (.evm eop [aop]) =>
       let opOk := match sp, eop with
         | .storage, .sload => true
@@ -298,13 +309,13 @@ def stateLoad2Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (p
     | _, _, _ => none
   | _, _, _ => none
 
-/-- `store place ← op` of a 256-bit integer at a whole-slot `.storage` or `.transient` place along a field path,
-    carried by `u1 = add baseOp (imm 256 off)` and `evm_sstore/evm_tstore u1 vop`. -/
+/-- `store place ← op` of a 256-bit integer at a whole-slot `.storage` or `.transient` place along a field or
+    single-slot-stride array index path, carried by `u1 = add baseOp offOp` and `evm_sstore/evm_tstore u1 vop`. -/
 def stateStore2Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) (op : Operand)
     (i1 i2 : HStmt) : Option Abs :=
-  match statePlaceOff? P b r a place, int256? P place.ty, a.cls op.value with
-  | some (sp, baseOp, off), some _, some (.word 256 _) =>
-    match stateAddrAdd? a baseOp off i1, i2.dsts, i2.inst with
+  match statePlaceOp? P b r a place, int256? P place.ty, a.cls op.value with
+  | some (sp, baseOp, offOp), some _, some (.word 256 _) =>
+    match stateAddrAdd? a baseOp offOp i1, i2.dsts, i2.inst with
     | some u1, [], .base (.evm eop [aop, vop]) =>
       let opOk := match sp, eop with
         | .storage, .sstore => true
@@ -346,6 +357,17 @@ def stateBorrowBase? (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.
       if stateSpace sp then some (pinnedSpace P T sp, T, o) else none
     | _, _, _ => none
   | _ => none
+
+/-- Leaf state space and offset operand of a 1-instruction borrow/view path in `.storage` or `.transient`:
+    either a single non-newtype, non-partial-lane field `[.field i]` or a single-slot-stride array `.index` path. -/
+def stateBorrowOp? (P : Program) (r : FnRec) (a : Abs) (sp : AddressSpace) (baseTy : TypeId)
+    (path : List Step) : Option (AddressSpace × Fe.Sonatina.Operand) :=
+  match path with
+  | [.field i] => (stateField? P sp baseTy i).map fun (n, sp') => (sp', .imm 256 n)
+  | _ =>
+    match walkStateArr? P sp baseTy path with
+    | some (sp', _, idx) => (indexOp? r a idx).map fun idxOp => (sp', idxOp)
+    | none => none
 
 /-- S4a and capability borrows:
     - no U instruction: a `.storage`/`.transient` root (or its field at slot offset `0`), or a `capabilityTarget` on
@@ -392,16 +414,16 @@ def provBorrowOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (p
     | .capabilityTarget _ => capRef0Ok (kind == .mut) P b r a v place
     | _ => none
   | [⟨[(u, _)], .base (.bin .add a1 a2)⟩] =>
-    match place.path.toList, stateBorrowBase? P b r a place with
-    | [.field i], some (sp, baseTy, baseOp) =>
-      match stateField? P sp baseTy i with
-      | some (n, sp') =>
-        if (opEq a1 baseOp && opEq a2 (.imm 256 n) || opEq a1 (.imm 256 n) && opEq a2 baseOp) &&
+    match stateBorrowBase? P b r a place with
+    | some (sp, baseTy, baseOp) =>
+      match stateBorrowOp? P r a sp baseTy place.path.toList with
+      | some (sp', offOp) =>
+        if (opEq a1 baseOp && opEq a2 offOp || opEq a1 offOp && opEq a2 baseOp) &&
             v < b.values.size && u ∉ a.dU && valIs r v (some (.var u)) = true then
           some ⟨(v, .stateRef sp') :: a.dN, u :: a.dU, a.slots⟩
         else none
       | none => none
-    | _, _ => none
+    | none => none
   | _ => none
 
 /-- The slot templates: the statement `st` against the U instructions that carry it, from the checker's state `a`
@@ -745,26 +767,43 @@ theorem statePlace0?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {place 
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨sp0, baseTy, leaf, rfl, hw⟩
 
-theorem statePlaceOff?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {place : IR.Place}
-    {sp' : AddressSpace} {baseOp : Fe.Sonatina.Operand} {off : Nat}
-    (h : statePlaceOff? P b r a place = some (sp', baseOp, off)) :
-    ∃ sp0 baseTy leaf, statePlaceBase? P b r a place = some (sp0, baseTy, baseOp) ∧
-      walkStateOff? P sp0 baseTy place.path.toList = some (sp', leaf, off) := by
-  unfold statePlaceOff? at h
+theorem statePlaceOp?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {place : IR.Place}
+    {sp' : AddressSpace} {baseOp offOp : Fe.Sonatina.Operand}
+    (h : statePlaceOp? P b r a place = some (sp', baseOp, offOp)) :
+    ∃ sp0 baseTy, statePlaceBase? P b r a place = some (sp0, baseTy, baseOp) ∧
+      ((∃ leaf off, walkStateOff? P sp0 baseTy place.path.toList = some (sp', leaf, off) ∧
+          off < 2 ^ 256 ∧ offOp = .imm 256 off) ∨
+        (∃ leaf idx, walkStateArr? P sp0 baseTy place.path.toList = some (sp', leaf, idx) ∧
+          indexOp? r a idx = some offOp)) := by
+  unfold statePlaceOp? at h
   cases hb : statePlaceBase? P b r a place <;> simp [hb] at h
   next res =>
   rcases res with ⟨sp0, baseTy, bo⟩
-  cases hw : walkStateOff? P sp0 baseTy place.path.toList <;> simp [hw] at h
-  next res2 =>
-  rcases res2 with ⟨sp'', leaf, o⟩
-  obtain ⟨rfl, rfl, rfl⟩ := h
-  exact ⟨sp0, baseTy, leaf, rfl, hw⟩
+  cases hw : walkStateOff? P sp0 baseTy place.path.toList with
+  | some res2 =>
+    rcases res2 with ⟨sp'', leaf, off⟩
+    simp only [hw] at h
+    split at h
+    · next hlt =>
+      cases h
+      exact ⟨sp0, baseTy, rfl, .inl ⟨leaf, off, hw, hlt, rfl⟩⟩
+    · cases h
+  | none =>
+    simp only [hw] at h
+    cases ha : walkStateArr? P sp0 baseTy place.path.toList with
+    | none => simp [ha] at h
+    | some res2 =>
+      rcases res2 with ⟨sp'', leaf, idx⟩
+      simp only [ha, Option.map_eq_some_iff] at h
+      obtain ⟨idxOp, hiop, heq⟩ := h
+      cases heq
+      exact ⟨sp0, baseTy, rfl, .inr ⟨leaf, idx, ha, hiop⟩⟩
 
-theorem stateAddrAdd?_some {a : Abs} {baseOp : Fe.Sonatina.Operand} {off : Nat} {i1 : HStmt} {u1 : Nat}
-    (h : stateAddrAdd? a baseOp off i1 = some u1) :
+theorem stateAddrAdd?_some {a : Abs} {baseOp offOp : Fe.Sonatina.Operand} {i1 : HStmt} {u1 : Nat}
+    (h : stateAddrAdd? a baseOp offOp i1 = some u1) :
     ∃ ty1 a1 a2, i1 = ⟨[(u1, ty1)], .base (.bin .add a1 a2)⟩ ∧
-      ((a1 = baseOp ∧ a2 = .imm 256 off) ∨ (a1 = .imm 256 off ∧ a2 = baseOp)) ∧
-      off < 2 ^ 256 ∧ u1 ∉ a.dU := by
+      ((a1 = baseOp ∧ a2 = offOp) ∨ (a1 = offOp ∧ a2 = baseOp)) ∧
+      u1 ∉ a.dU := by
   unfold stateAddrAdd? at h
   rcases i1 with ⟨dsts, inst⟩
   rcases dsts with _ | ⟨⟨u, ty1⟩, _ | _⟩
@@ -774,10 +813,10 @@ theorem stateAddrAdd?_some {a : Abs} {baseOp : Fe.Sonatina.Operand} {off : Nat} 
       cases bi with
       | bin bop a1 a2 =>
         cases bop <;> simp at h
-        obtain ⟨⟨hor, hoff, hu⟩, rfl⟩ := h
+        obtain ⟨⟨hor, hu⟩, rfl⟩ := h
         rcases hor with ⟨h1, h2⟩ | ⟨h1, h2⟩
-        · exact ⟨ty1, a1, a2, rfl, .inl ⟨opEq_eq h1, opEq_eq h2⟩, hoff, hu⟩
-        · exact ⟨ty1, a1, a2, rfl, .inr ⟨opEq_eq h1, opEq_eq h2⟩, hoff, hu⟩
+        · exact ⟨ty1, a1, a2, rfl, .inl ⟨opEq_eq h1, opEq_eq h2⟩, hu⟩
+        · exact ⟨ty1, a1, a2, rfl, .inr ⟨opEq_eq h1, opEq_eq h2⟩, hu⟩
       | _ => simp at h
     | _ => simp at h
   · simp at h
@@ -904,22 +943,22 @@ theorem stateStoreOk_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {pla
 
 theorem stateLoad2Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
     {i1 i2 : HStmt} (h : stateLoad2Ok P b r a v place i1 i2 = some a') :
-    ∃ sp baseOp off sg u1 ty1 a1 a2 x eop aop,
-      statePlaceOff? P b r a place = some (sp, baseOp, off) ∧ int256? P place.ty = some sg ∧
+    ∃ sp baseOp offOp sg u1 ty1 a1 a2 x eop aop,
+      statePlaceOp? P b r a place = some (sp, baseOp, offOp) ∧ int256? P place.ty = some sg ∧
       valClass P b v = some (.word 256 sg) ∧
       i1 = ⟨[(u1, ty1)], .base (.bin .add a1 a2)⟩ ∧
-      ((a1 = baseOp ∧ a2 = .imm 256 off) ∨ (a1 = .imm 256 off ∧ a2 = baseOp)) ∧
-      off < 2 ^ 256 ∧ u1 ∉ a.dU ∧
+      ((a1 = baseOp ∧ a2 = offOp) ∨ (a1 = offOp ∧ a2 = baseOp)) ∧
+      u1 ∉ a.dU ∧
       i2 = ⟨[(x, .int 256)], .base (.evm eop [aop])⟩ ∧
       ((sp = .storage ∧ eop = .sload) ∨ (sp = .transient ∧ eop = .tload)) ∧
       aop = .var u1 ∧ v < b.values.size ∧ x ∉ u1 :: a.dU ∧ r.val v = some (.var x) ∧
       a' = ⟨(v, .word 256 sg) :: a.dN, x :: u1 :: a.dU, a.slots⟩ := by
   unfold stateLoad2Ok at h
-  cases hsp : statePlaceOff? P b r a place
+  cases hsp : statePlaceOp? P b r a place
   · simp [hsp] at h
   next p =>
   simp only [hsp] at h
-  rcases p with ⟨sp, baseOp, off⟩
+  rcases p with ⟨sp, baseOp, offOp⟩
   cases hsg : int256? P place.ty <;> simp [hsg] at h
   next sg =>
   cases hvc : valClass P b v <;> simp [hvc] at h
@@ -928,9 +967,9 @@ theorem stateLoad2Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v :
   | word wbits sg' =>
     by_cases hw256 : wbits = 256
     · subst hw256
-      cases hadd : stateAddrAdd? a baseOp off i1 <;> simp [hadd] at h
+      cases hadd : stateAddrAdd? a baseOp offOp i1 <;> simp [hadd] at h
       next u1 =>
-      obtain ⟨ty1, a1, a2, rfl, hord, hoff, hu1⟩ := stateAddrAdd?_some hadd
+      obtain ⟨ty1, a1, a2, rfl, hord, hu1⟩ := stateAddrAdd?_some hadd
       rcases i2 with ⟨dsts, inst⟩
       rcases dsts with _ | ⟨⟨x, ty2⟩, _ | _⟩
       · simp at h
@@ -951,16 +990,16 @@ theorem stateLoad2Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v :
                     · next hcond =>
                       obtain ⟨rfl, haop, hv, hx, hvr⟩ := hcond
                       cases h
-                      exact ⟨.storage, baseOp, off, sg', u1, ty1, a1, a2, x, .sload, aop, rfl, rfl, rfl, rfl, hord,
-                        hoff, hu1, rfl, .inl ⟨rfl, rfl⟩, opEq_eq haop, hv, by simpa using hx, valIs_eq hvr, rfl⟩
+                      exact ⟨.storage, baseOp, offOp, sg', u1, ty1, a1, a2, x, .sload, aop, rfl, rfl, rfl, rfl, hord,
+                        hu1, rfl, .inl ⟨rfl, rfl⟩, opEq_eq haop, hv, by simpa using hx, valIs_eq hvr, rfl⟩
                     · cases h
                   · simp only [true_and] at h
                     split at h
                     · next hcond =>
                       obtain ⟨rfl, haop, hv, hx, hvr⟩ := hcond
                       cases h
-                      exact ⟨.transient, baseOp, off, sg', u1, ty1, a1, a2, x, .tload, aop, rfl, rfl, rfl, rfl, hord,
-                        hoff, hu1, rfl, .inr ⟨rfl, rfl⟩, opEq_eq haop, hv, by simpa using hx, valIs_eq hvr, rfl⟩
+                      exact ⟨.transient, baseOp, offOp, sg', u1, ty1, a1, a2, x, .tload, aop, rfl, rfl, rfl, rfl, hord,
+                        hu1, rfl, .inr ⟨rfl, rfl⟩, opEq_eq haop, hv, by simpa using hx, valIs_eq hvr, rfl⟩
                     · cases h
                   · simp at h
                 · simp at h
@@ -974,22 +1013,22 @@ theorem stateLoad2Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v :
 
 theorem stateStore2Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {place : IR.Place} {op : Operand}
     {i1 i2 : HStmt} (h : stateStore2Ok P b r a place op i1 i2 = some a') :
-    ∃ sp baseOp off sg sg' u1 ty1 a1 a2 eop aop vop,
-      statePlaceOff? P b r a place = some (sp, baseOp, off) ∧ int256? P place.ty = some sg ∧
+    ∃ sp baseOp offOp sg sg' u1 ty1 a1 a2 eop aop vop,
+      statePlaceOp? P b r a place = some (sp, baseOp, offOp) ∧ int256? P place.ty = some sg ∧
       a.cls op.value = some (.word 256 sg') ∧
       i1 = ⟨[(u1, ty1)], .base (.bin .add a1 a2)⟩ ∧
-      ((a1 = baseOp ∧ a2 = .imm 256 off) ∨ (a1 = .imm 256 off ∧ a2 = baseOp)) ∧
-      off < 2 ^ 256 ∧ u1 ∉ a.dU ∧
+      ((a1 = baseOp ∧ a2 = offOp) ∨ (a1 = offOp ∧ a2 = baseOp)) ∧
+      u1 ∉ a.dU ∧
       i2 = ⟨[], .base (.evm eop [aop, vop])⟩ ∧
       ((sp = .storage ∧ eop = .sstore) ∨ (sp = .transient ∧ eop = .tstore)) ∧
       aop = .var u1 ∧ r.val op.value = some vop ∧
       a' = ⟨a.dN, u1 :: a.dU, a.slots⟩ := by
   unfold stateStore2Ok at h
-  cases hsp : statePlaceOff? P b r a place
+  cases hsp : statePlaceOp? P b r a place
   · simp [hsp] at h
   next p =>
   simp only [hsp] at h
-  rcases p with ⟨sp, baseOp, off⟩
+  rcases p with ⟨sp, baseOp, offOp⟩
   cases hsg : int256? P place.ty <;> simp [hsg] at h
   next sg =>
   cases hcls : a.cls op.value <;> simp [hcls] at h
@@ -998,9 +1037,9 @@ theorem stateStore2Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {pl
   | word wbits sg' =>
     by_cases hw256 : wbits = 256
     · subst hw256
-      cases hadd : stateAddrAdd? a baseOp off i1 <;> simp [hadd] at h
+      cases hadd : stateAddrAdd? a baseOp offOp i1 <;> simp [hadd] at h
       next u1 =>
-      obtain ⟨ty1, a1, a2, rfl, hord, hoff, hu1⟩ := stateAddrAdd?_some hadd
+      obtain ⟨ty1, a1, a2, rfl, hord, hu1⟩ := stateAddrAdd?_some hadd
       rcases i2 with ⟨dsts, inst⟩
       cases dsts with
       | nil =>
@@ -1018,16 +1057,16 @@ theorem stateStore2Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {pl
                 · next hcond =>
                   obtain ⟨haop, hvi⟩ := hcond
                   cases h
-                  exact ⟨.storage, baseOp, off, sg, sg', u1, ty1, a1, a2, .sstore, aop, vop, rfl, rfl, rfl, rfl, hord,
-                    hoff, hu1, rfl, .inl ⟨rfl, rfl⟩, opEq_eq haop, valIs_eq hvi, rfl⟩
+                  exact ⟨.storage, baseOp, offOp, sg, sg', u1, ty1, a1, a2, .sstore, aop, vop, rfl, rfl, rfl, rfl, hord,
+                    hu1, rfl, .inl ⟨rfl, rfl⟩, opEq_eq haop, valIs_eq hvi, rfl⟩
                 · cases h
               · simp only [true_and] at h
                 split at h
                 · next hcond =>
                   obtain ⟨haop, hvi⟩ := hcond
                   cases h
-                  exact ⟨.transient, baseOp, off, sg, sg', u1, ty1, a1, a2, .tstore, aop, vop, rfl, rfl, rfl, rfl, hord,
-                    hoff, hu1, rfl, .inr ⟨rfl, rfl⟩, opEq_eq haop, valIs_eq hvi, rfl⟩
+                  exact ⟨.transient, baseOp, offOp, sg, sg', u1, ty1, a1, a2, .tstore, aop, vop, rfl, rfl, rfl, rfl, hord,
+                    hu1, rfl, .inr ⟨rfl, rfl⟩, opEq_eq haop, valIs_eq hvi, rfl⟩
                 · cases h
               · simp at h
             · simp at h
@@ -1162,10 +1201,11 @@ theorem stateBorrowBase?_some {P : Program} {b : Body} {r : FnRec} {a : Abs} {pl
 
 theorem provBorrow1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
     {kind : BorrowKind} {stU : HStmt} (h : provBorrowOk P b r a v place kind [stU] = some a') :
-    ∃ i sp sp' baseTy baseOp n u uty a1 a2, place.path = #[.field i] ∧
-      stateBorrowBase? P b r a place = some (sp, baseTy, baseOp) ∧ stateField? P sp baseTy i = some (n, sp') ∧
+    ∃ sp sp' baseTy baseOp offOp u uty a1 a2,
+      stateBorrowBase? P b r a place = some (sp, baseTy, baseOp) ∧
+      stateBorrowOp? P r a sp baseTy place.path.toList = some (sp', offOp) ∧
       stU = ⟨[(u, uty)], .base (.bin .add a1 a2)⟩ ∧
-      ((a1 = baseOp ∧ a2 = .imm 256 n) ∨ (a1 = .imm 256 n ∧ a2 = baseOp)) ∧
+      ((a1 = baseOp ∧ a2 = offOp) ∨ (a1 = offOp ∧ a2 = baseOp)) ∧
       v < b.values.size ∧ u ∉ a.dU ∧ r.val v = some (.var u) ∧
       a' = ⟨(v, .stateRef sp') :: a.dN, u :: a.dU, a.slots⟩ := by
   rcases stU with ⟨dsts, inst⟩
@@ -1179,39 +1219,27 @@ theorem provBorrow1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v 
         cases bop with
         | add =>
           simp only at h
-          rcases place with ⟨base, path, pty⟩
-          rcases path with ⟨l⟩
-          cases l with
-          | nil => simp at h
-          | cons step more =>
-            cases step with
-            | field i =>
-              cases more with
-              | nil =>
-                simp only at h
-                cases hbb : stateBorrowBase? P b r a ⟨base, #[.field i], pty⟩ with
-                | none => simp [hbb] at h
-                | some res =>
-                  rcases res with ⟨sp, baseTy, baseOp⟩
-                  simp only [hbb] at h
-                  cases hsf : stateField? P sp baseTy i with
-                  | none => simp [hsf] at h
-                  | some sf =>
-                    rcases sf with ⟨n, sp'⟩
-                    simp only [hsf] at h
-                    split at h
-                    · next hcond =>
-                      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hcond
-                      obtain ⟨⟨⟨hadd, hv⟩, hu⟩, hvi⟩ := hcond
-                      cases h
-                      refine ⟨i, sp, sp', baseTy, baseOp, n, u, uty, a1, a2, rfl, rfl, hsf, rfl, ?_, hv, hu,
-                        valIs_eq hvi, rfl⟩
-                      rcases hadd with ⟨ha1, ha2⟩ | ⟨ha1, ha2⟩
-                      · exact .inl ⟨opEq_eq ha1, opEq_eq ha2⟩
-                      · exact .inr ⟨opEq_eq ha1, opEq_eq ha2⟩
-                    · cases h
-              | cons _ _ => simp at h
-            | _ => simp at h
+          cases hbb : stateBorrowBase? P b r a place with
+          | none => simp [hbb] at h
+          | some res =>
+            rcases res with ⟨sp, baseTy, baseOp⟩
+            simp only [hbb] at h
+            cases hsb : stateBorrowOp? P r a sp baseTy place.path.toList with
+            | none => simp [hsb] at h
+            | some sf =>
+              rcases sf with ⟨sp', offOp⟩
+              simp only [hsb] at h
+              split at h
+              · next hcond =>
+                simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hcond
+                obtain ⟨⟨⟨hadd, hv⟩, hu⟩, hvi⟩ := hcond
+                cases h
+                refine ⟨sp, sp', baseTy, baseOp, offOp, u, uty, a1, a2, rfl, hsb, rfl, ?_, hv, hu,
+                  valIs_eq hvi, rfl⟩
+                rcases hadd with ⟨ha1, ha2⟩ | ⟨ha1, ha2⟩
+                · exact .inl ⟨opEq_eq ha1, opEq_eq ha2⟩
+                · exact .inr ⟨opEq_eq ha1, opEq_eq ha2⟩
+              · cases h
         | _ => simp at h
       | _ => simp at h
     | _ => simp at h
@@ -1643,16 +1671,149 @@ theorem statePlace0?_inv {G : W} {s : InterpState} {base : Nat} {P : Program} {b
   obtain ⟨ad, hbase, hev⟩ := statePlaceBase?_inv hinv hb
   exact ⟨sp0, ad, baseTy, leaf, hbase, hw, hev⟩
 
-/-- `statePlaceOff?` gives the spec's `placeBase`, `walkStateOff?` and the U base slot address. -/
-theorem statePlaceOff?_inv {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
-    {env : HEnv} {a : Abs} {place : IR.Place} {sp' : AddressSpace} {baseOp : Fe.Sonatina.Operand} {off : Nat}
-    (hinv : Inv G s base P b r fr env a) (h : statePlaceOff? P b r a place = some (sp', baseOp, off)) :
-    ∃ sp ad baseTy leaf, (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
-      pure (.host sp ad none, baseTy, place.path.toList, fr) ∧
-      walkStateOff? P sp baseTy place.path.toList = some (sp', leaf, off) ∧ evalOp env baseOp = some (.int 256 ad) := by
-  obtain ⟨sp0, baseTy, leaf, hb, hw⟩ := statePlaceOff?_some h
+private theorem indexNat_env_eq {fr fr' : Frame} {idx : Index} (h : fr'.env = fr.env) :
+    (indexNat fr' idx : InterpM Env World Nat) = indexNat fr idx := by
+  cases idx <;> simp [indexNat, Frame.value, h]
+
+/-- `indexOp?` gives `indexNat` and the U offset operand evaluation under `Inv`. -/
+theorem indexOp?_inv {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
+    {env : HEnv} {a : Abs} {idx : Index} {idxOp : Fe.Sonatina.Operand}
+    (hinv : Inv G s base P b r fr env a) (h : indexOp? r a idx = some idxOp) :
+    ∃ off, off < 2 ^ 256 ∧ evalOp env idxOp = some (.int 256 off) ∧
+      (indexNat fr idx : InterpM Env World Nat) = pure off := by
+  cases idx with
+  | const k =>
+    simp only [indexOp?] at h
+    split at h
+    · next hlt => cases h; exact ⟨k, hlt, by simp [evalOp], rfl⟩
+    · cases h
+  | value v =>
+    simp only [indexOp?] at h
+    cases hcls : a.cls v with
+    | none => simp [hcls] at h
+    | some c =>
+      cases c with
+      | word bits sg =>
+        cases sg with
+        | true => simp [hcls] at h
+        | false =>
+          cases hrv : r.val v with
+          | none => simp [hcls, hrv] at h
+          | some op =>
+            simp only [hcls, hrv] at h
+            split at h
+            · next hb =>
+              cases h
+              simp only [beq_iff_eq] at hb
+              subst hb
+              obtain ⟨x, hx, hr⟩ := hinv.vals v (.word 256 false) hcls
+              rw [hrv, Option.bind_some] at hr
+              obtain ⟨n, rfl, hev⟩ := valRel_word256 hr
+              have hf : (Sem.IntTy.mk 256 false).fits n = true := by
+                rw [hev] at hr
+                exact hr.2.2.2
+              have hf' : 0 ≤ n ∧ n < (2 ^ 256 : Int) := by
+                simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, Bool.false_eq_true, ↓reduceIte,
+                  decide_eq_true_eq] at hf
+                omega
+              have hpat : (Sem.IntTy.mk 256 false).pattern n = n.toNat := by
+                simp only [Sem.IntTy.pattern]
+                rw [Int.emod_eq_of_lt hf'.1 (by exact_mod_cast hf'.2)]
+              refine ⟨n.toNat, by omega, ?_, ?_⟩
+              · simpa [hpat] using hev
+              · simp [indexNat, Fold.value_eq hx, hf'.1]
+            · cases h
+      | _ => simp [hcls] at h
+
+/-- `statePlaceOp?` gives the spec's `placeBase`, `walkPlain`, `stateSpace sp'`, and U's base and offset operands. -/
+theorem statePlaceOp?_inv {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
+    {env : HEnv} {a : Abs} {place : IR.Place} {sp' : AddressSpace} {baseOp offOp : Fe.Sonatina.Operand}
+    (hinv : Inv G s base P b r fr env a) (h : statePlaceOp? P b r a place = some (sp', baseOp, offOp)) :
+    ∃ sp ad off baseTy leaf,
+      (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+        pure (.host sp ad none, baseTy, place.path.toList, fr) ∧
+      (∀ fr' : Frame, fr'.env = fr.env →
+        (walkPlain P fr' (.host sp ad none) baseTy place.path.toList : InterpM Env World _) =
+          pure (.host sp' (modIf (!place.path.toList.isEmpty) (ad + off)) none, leaf, [])) ∧
+      stateSpace sp' = true ∧ evalOp env baseOp = some (.int 256 ad) ∧ evalOp env offOp = some (.int 256 off) := by
+  obtain ⟨sp0, baseTy, hb, hwalk⟩ := statePlaceOp?_some h
   obtain ⟨ad, hbase, hev⟩ := statePlaceBase?_inv hinv hb
-  exact ⟨sp0, ad, baseTy, leaf, hbase, hw, hev⟩
+  rcases hwalk with ⟨leaf, off, hw, _, rfl⟩ | ⟨leaf, idx, ha, hiop⟩
+  · exact ⟨sp0, ad, off, baseTy, leaf, hbase, fun _ _ => walkPlain_stateOff P hw,
+      (walkStateOff?_space hw).2, hev, by simp [evalOp]⟩
+  · obtain ⟨off, -, hevOff, hn⟩ := indexOp?_inv hinv hiop
+    have hne : place.path.toList.isEmpty = false := walkStateArr?_nonempty ha
+    refine ⟨sp0, ad, off, baseTy, leaf, hbase, fun fr' hfr' => ?_, (walkStateArr?_space ha).2, hev, hevOff⟩
+    simpa [modIf, hne] using walkPlain_stateArr P ha (by rw [indexNat_env_eq hfr', hn])
+
+/-- `stateBorrowOp?` gives `walkPlain`, `stateSpace sp'`, `lane`, non-empty path, and U's offset operand evaluation. -/
+theorem stateBorrowOp?_inv {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
+    {env : HEnv} {a : Abs} {sp sp' : AddressSpace} {ad : Nat} {baseTy : TypeId} {path : List Step}
+    {offOp : Fe.Sonatina.Operand}
+    (hinv : Inv G s base P b r fr env a) (hsp : stateSpace sp = true)
+    (h : stateBorrowOp? P r a sp baseTy path = some (sp', offOp)) :
+    ∃ off leaf lane, path.isEmpty = false ∧ stateSpace sp' = true ∧ lane.all (!·.partial) = true ∧
+      evalOp env offOp = some (.int 256 off) ∧
+      (∀ fr' : Frame, fr'.env = fr.env →
+        (walkPlain P fr' (.host sp ad none) baseTy path : InterpM Env World _) =
+          pure (.host sp' ((ad + off) % wordMod) lane, leaf, [])) := by
+  have walkArr : ∀ {sp'' leaf idx},
+      walkStateArr? P sp baseTy path = some (sp'', leaf, idx) →
+      indexOp? r a idx = some offOp →
+      sp'' = sp' →
+      path.isEmpty = false →
+      ∃ off leaf lane, path.isEmpty = false ∧ stateSpace sp' = true ∧ lane.all (!·.partial) = true ∧
+        evalOp env offOp = some (.int 256 off) ∧
+        (∀ fr' : Frame, fr'.env = fr.env →
+          (walkPlain P fr' (.host sp ad none) baseTy path : InterpM Env World _) =
+            pure (.host sp' ((ad + off) % wordMod) lane, leaf, [])) := by
+    intro sp'' leaf idx ha hiop hspEq hne
+    subst hspEq
+    obtain ⟨off, -, hevOff, hn⟩ := indexOp?_inv hinv hiop
+    exact ⟨off, leaf, none, hne, (walkStateArr?_space ha).2, rfl, hevOff, fun fr' hfr' =>
+      walkPlain_stateArr P ha (by rw [indexNat_env_eq hfr', hn])⟩
+  cases path with
+  | nil => simp [stateBorrowOp?, walkStateArr?] at h
+  | cons step rest =>
+    cases step with
+    | field i =>
+      cases rest with
+      | nil =>
+        simp only [stateBorrowOp?, Option.map_eq_some_iff] at h
+        obtain ⟨⟨n, sp''⟩, hsf, heq⟩ := h
+        cases heq
+        obtain ⟨hspPin, tinfo, part, p, hT, hft, hfp, hnt, hlane, rfl, rfl⟩ := stateField?_some hsf
+        obtain ⟨pls, hpls, hpi⟩ := Option.bind_eq_some_iff.mp hfp
+        have hsp' : sp = .storage ∨ sp = .transient := by cases sp <;> simp [stateSpace] at hsp ⊢
+        refine ⟨p.slot, part, placementLane p, rfl, stateSpace_pinned P part hsp, hlane, by simp [evalOp],
+          fun fr' _ => ?_⟩
+        have hstep : (refStep P fr' (.host sp ad none) baseTy (.field i) : InterpM Env World (Ref × TypeId)) =
+            pure (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) (placementLane p), part) := by
+          rcases hsp' with rfl | rfl <;>
+            simp [refStep, stepTy_field hT hft, Fold.typeInfo_eq hT, hnt, hpls, hpi, pinRef]
+        simp [walkPlain, hstep]
+      | cons s2 r2 =>
+        simp only [stateBorrowOp?] at h
+        cases ha : walkStateArr? P sp baseTy (Step.field i :: s2 :: r2) with
+        | none => simp [ha] at h
+        | some res =>
+          rcases res with ⟨sp'', leaf, idx⟩
+          simp only [ha, Option.map_eq_some_iff] at h
+          obtain ⟨idxOp, hiop, heq⟩ := h
+          cases heq
+          exact walkArr ha hiop rfl rfl
+    | index idx0 =>
+      simp only [stateBorrowOp?] at h
+      cases ha : walkStateArr? P sp baseTy (Step.index idx0 :: rest) with
+      | none => simp [ha] at h
+      | some res =>
+        rcases res with ⟨sp'', leaf, idx⟩
+        simp only [ha, Option.map_eq_some_iff] at h
+        obtain ⟨idxOp, hiop, heq⟩ := h
+        cases heq
+        exact walkArr ha hiop rfl rfl
+    | variantField _ _ => simp [stateBorrowOp?, walkStateArr?] at h
+    | entry _ => simp [stateBorrowOp?, walkStateArr?] at h
 
 theorem stepInst_sload_ops {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
     {o0 : Fe.Sonatina.Operand} {a : Nat} (ho : evalOp env o0 = some (.int 256 a)) :
@@ -1912,53 +2073,61 @@ private theorem provAccess1_sound {P : Program} {host : Fe.Host.Host Env World} 
     {v : ValueId} {place : IR.Place} {kind : BorrowKind} {stU : HStmt} {rest : List Frame}
     {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
     (hok : provBorrowOk P b r a v place kind [stU] = some a') (hinv : Inv G s base P b r fr env a)
-    (hsteps : ∀ {i ad : Nat} {sp : AddressSpace} {baseTy part : TypeId} {tinfo : TypeInfo} {p : Placement},
+    (hsteps : ∀ {ad off : Nat} {sp sp' : AddressSpace} {baseTy leaf : TypeId} {lane : Option Sem.Lane},
       (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
-        pure (.host sp ad none, baseTy, [.field i], fr) →
-      stateSpace sp = true → P.types[baseTy]? = some tinfo → (fieldTys tinfo).bind (·[i]?) = some part →
-      newtype? tinfo = none → (tinfo.storage.bind (·.fields)).bind (·[i]?) = some p →
-      (placementLane p).all (!·.partial) = true → v < fr.env.size →
+        pure (.host sp ad none, baseTy, place.path.toList, fr) →
+      (∀ fr' : Frame, fr'.env = fr.env →
+        (walkPlain P fr' (.host sp ad none) baseTy place.path.toList : InterpM Env World _) =
+          pure (.host sp' ((ad + off) % wordMod) lane, leaf, [])) →
+      stateSpace sp' = true → lane.all (!·.partial) = true → v < fr.env.size →
       Steps P host I ⟨fr :: rest⟩ s w
-        ⟨(fr.setVal v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))).succ :: rest⟩ s w)
+        ⟨(fr.setVal v (.ref (.host sp' ((ad + off) % wordMod) none))).succ :: rest⟩ s w)
     (hrel : StRel G s w hs) (hrun : InstRun S I env hs stU o) :
     Sim P host I base b r rest G s w fr a' 1 o := by
-  obtain ⟨i, sp, sp', baseTy, baseOp, n, u, uty, a1, a2, hpath, hbb, hsf, rfl, hadd, hv, hu, hvu, rfl⟩ :=
+  obtain ⟨sp, sp', baseTy, baseOp, offOp, u, uty, a1, a2, hbb, hsb, rfl, hadd, hv, hu, hvu, rfl⟩ :=
     provBorrow1Ok_some hok
-  obtain ⟨hspPin, tinfo, part, p, hT, hft, hfp, hnt, hlane, rfl, rfl⟩ := stateField?_some hsf
+  have hsp : stateSpace sp = true := by
+    rcases stateBorrowBase?_some hbb with ⟨_, _, _, _, _, _, _, hsp0, rfl, -⟩ |
+        ⟨_, _, _, _, _, hsp0, _, _, rfl, -⟩
+    · exact stateSpace_pinned P _ hsp0
+    · exact stateSpace_pinned P _ hsp0
   have hbaseInv : ∃ ad, (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
-      pure (.host sp ad none, baseTy, [.field i], fr) ∧ evalOp env baseOp = some (.int 256 ad) := by
+      pure (.host sp ad none, baseTy, place.path.toList, fr) ∧ evalOp env baseOp = some (.int 256 ad) := by
     rcases stateBorrowBase?_some hbb with ⟨k, vp, info, hb, hr, hbk, hprov, _, rfl, rfl, rfl⟩ |
         ⟨c, sp₀, T, hb, hcls, _, hvc, hT', rfl, rfl⟩
     · obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hbk hr hprov
       obtain ⟨ad, rfl, henv⟩ := valRel_stateRef hrelp
       refine ⟨ad, ?_, henv⟩
-      simp only [placeBase, hb, hinv.body ▸ hbk, expectSome_some, pure_bind, hfr, pinRef, hpath]
+      simp only [placeBase, hb, hinv.body ▸ hbk, expectSome_some, pure_bind, hfr, pinRef]
     · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c (.stateRef sp₀) hcls
       rw [hvc, Option.bind_some] at hrc
       obtain ⟨ad, rfl, hev⟩ := ValRel.stateRef_inv hrc
       obtain ⟨cinfo, tinfo', ckind, hci, hti, hk⟩ := viewTarget?_some hT'
       refine ⟨ad, ?_, hev⟩
-      have hsel : (selectAccess P fr (.ref (.host sp₀ ad none)) cinfo.ty [Step.field i] : InterpM Env World _) =
-          pure (.ref (.host sp₀ ad none), cinfo.ty, [.field i]) := by
-        simp [selectAccess, Fold.typeInfo_eq hti, hk]
+      have hsel : (selectAccess P fr (.ref (.host sp₀ ad none)) cinfo.ty place.path.toList : InterpM Env World _) =
+          pure (.ref (.host sp₀ ad none), cinfo.ty, place.path.toList) := by
+        cases place.path.toList with
+        | nil => rfl
+        | cons _ _ => simp [selectAccess, Fold.typeInfo_eq hti, hk]
       simp only [placeBase, hb, Frame.value, hxc, Frame.valueTy, hinv.body ▸ hci, expectSome_some, map_pure,
-        pure_bind, hpath, hsel, Fold.typeInfo_eq hti, hk, pinRef]
+        pure_bind, hsel, Fold.typeInfo_eq hti, hk, pinRef]
   obtain ⟨ad, hbase, henv⟩ := hbaseInv
-  have hwrap : Fe.Sonatina.wrap 256 ((ad : Int) + (p.slot : Int)) = (ad + p.slot) % wordMod := by
+  obtain ⟨off, leaf, lane, -, hsp', hlane, hoff, hwalk⟩ := stateBorrowOp?_inv hinv hsp hsb
+  have hwrap : Fe.Sonatina.wrap 256 ((ad : Int) + (off : Int)) = (ad + off) % wordMod := by
     simp only [Fe.Sonatina.wrap, wordMod]
-    have hnat : ((ad : Int) + (p.slot : Int)) = ((ad + p.slot : Nat) : Int) := by omega
+    have hnat : ((ad : Int) + (off : Int)) = ((ad + off : Nat) : Int) := by omega
     rw [hnat]
-    exact_mod_cast (rfl : ((ad + p.slot) % 2 ^ 256) = ((ad + p.slot) % 2 ^ 256))
+    exact_mod_cast (rfl : ((ad + off) % 2 ^ 256) = ((ad + off) % 2 ^ 256))
   have hstep : stepInst S.ctx I env hs (.base (.bin .add a1 a2)) =
-      .ok [.int 256 ((ad + p.slot) % wordMod)] hs := by
+      .ok [.int 256 ((ad + off) % wordMod)] hs := by
     rcases hadd with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · simp only [stepInst, henv]
-      simp [evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
+    · simp only [stepInst, henv, hoff]
+      simp [Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
         Fe.Sonatina.H.Val.bits, Fe.Sonatina.BinOp.eval, hwrap]
-    · have hcomm : Fe.Sonatina.wrap 256 ((p.slot : Int) + (ad : Int)) = (ad + p.slot) % wordMod := by
+    · have hcomm : Fe.Sonatina.wrap 256 ((off : Int) + (ad : Int)) = (ad + off) % wordMod := by
         rw [Int.add_comm, hwrap]
-      simp only [stepInst, henv]
-      simp [evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
+      simp only [stepInst, henv, hoff]
+      simp [Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
         Fe.Sonatina.H.Val.bits, Fe.Sonatina.BinOp.eval, hcomm]
   cases hrun with
   | step hi hbv =>
@@ -1968,9 +2137,9 @@ private theorem provAccess1_sound {P : Program} {host : Fe.Host.Host Env World} 
     have henv' := bindVals_one hbv
     subst henv'
     have hv' : v < fr.env.size := hinv.envSize ▸ hv
-    refine ⟨G, s, w, (fr.setVal v (.ref (.host (pinnedSpace P part sp) ((ad + p.slot) % wordMod) none))).succ,
+    refine ⟨G, s, w, (fr.setVal v (.ref (.host sp' ((ad + off) % wordMod) none))).succ,
       W.le_refl G, CellsKeep.refl _ s,
-      hsteps hbase hspPin hT hft hnt hfp hlane hv',
+      hsteps hbase hwalk hsp' hlane hv',
       rfl, rfl, Inv.setVal hinv (fun j hj => insert_ne (fun he => hu (he ▸ hj)))
         (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_, hrel⟩
     · rw [hvu]
@@ -1987,7 +2156,7 @@ private theorem provAccess1_sound {P : Program} {host : Fe.Host.Host Env World} 
   | malloc hi => simp at hi
   | exhausted hi => simp at hi
 
-/-- S4a and capability borrows with one U instruction (`add baseOp (imm 256 n)`). -/
+/-- S4a and capability borrows with one U instruction (`add baseOp offOp`). -/
 theorem provBorrow1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
     {id v : Nat} {place : IR.Place} {kind : BorrowKind} {prov : Option AddressSpace} {stU : HStmt} {rest : List Frame}
@@ -1996,11 +2165,13 @@ theorem provBorrow1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Exe
     (hat : AtStmt fr blk ⟨id, .define v (.borrow place kind prov)⟩) (hrel : StRel G s w hs)
     (hrun : InstRun S I env hs stU o) : Sim P host I base b r rest G s w fr a' 1 o :=
   provAccess1_sound hok hinv
-    (fun hbase hsp hT hf hnt hfp hlane hv' =>
-      steps_stateBorrow1 P host I hat hbase hsp hT hf hnt hfp hlane hv' (rest := rest))
+    (fun hbase hwalk hsp hlane hv' =>
+      steps_stateAccessWalk P host I (pty := place.ty) (isMut := (kind == .mut)) hat (by
+        unfold StepTo; rw [step_atStmt P host hat]; simp only [execStatement, statementWork, hbase, pure_bind]; rfl)
+        hwalk hsp hlane hv' (rest := rest))
     hrel hrun
 
-/-- S4a and capability views with one U instruction (`add baseOp (imm 256 n)`). -/
+/-- S4a and capability views with one U instruction (`add baseOp offOp`). -/
 theorem provView1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
     {id v : Nat} {place : IR.Place} {acc : ViewAccess} {stU : HStmt} {rest : List Frame}
@@ -2009,8 +2180,10 @@ theorem provView1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execu
     (hat : AtStmt fr blk ⟨id, .define v (.makeView place acc)⟩) (hrel : StRel G s w hs)
     (hrun : InstRun S I env hs stU o) : Sim P host I base b r rest G s w fr a' 1 o :=
   provAccess1_sound hok hinv
-    (fun hbase hsp hT hf hnt hfp hlane hv' =>
-      steps_stateView1 P host I hat hbase hsp hT hf hnt hfp hlane hv' (rest := rest))
+    (fun hbase hwalk hsp hlane hv' =>
+      steps_stateAccessWalk P host I (pty := place.ty) (isMut := false) hat (by
+        unfold StepTo; rw [step_atStmt P host hat]; simp only [execStatement, statementWork, hbase, pure_bind]; rfl)
+        hwalk hsp hlane hv' (rest := rest))
     hrel hrun
 
 /-- A slot statement no U instruction carries: `Sim`. -/
@@ -2166,12 +2339,12 @@ theorem slot1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Sta
           rw [hi]
           simp
     | makeView place acc =>
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hi, -⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hi, -⟩ :=
         provBorrow1Ok_some (by simpa [slotOk] using hok)
       rw [hi]
       simp
     | borrow place kind prov =>
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hi, -⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hi, -⟩ :=
         provBorrow1Ok_some (by simpa [slotOk] using hok)
       rw [hi]
       simp
@@ -2216,7 +2389,9 @@ def HeadSlot2.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEn
   s2.u1 ∉ s2.preExit.dU ∧ (s2.sp' = .storage ∨ s2.sp' = .transient) ∧
     (placeBase P fr s2.place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
       pure (.host s2.sp s2.ad none, s2.baseTy, s2.place.path.toList, fr) ∧
-    walkStateOff? P s2.sp s2.baseTy s2.place.path.toList = some (s2.sp', s2.leaf, s2.off) ∧
+    (∀ fr' : Frame, fr'.env = fr.env →
+      (walkPlain P fr' (.host s2.sp s2.ad none) s2.baseTy s2.place.path.toList : InterpM Env World _) =
+        pure (.host s2.sp' (modIf (!s2.place.path.toList.isEmpty) (s2.ad + s2.off)) none, s2.leaf, [])) ∧
     evalOp env (.var s2.u1) = some (.int 256 ((s2.ad + s2.off) % wordMod)) ∧
     match s2.kind with
     | .load v x sg =>
@@ -2234,8 +2409,9 @@ private theorem uInt256_ofNat_mod (n : Nat) : UInt256.ofNat (n % wordMod) = UInt
   simpa [modIf] using uInt256_ofNat_modIf true n
 
 private theorem stepInst_add_off {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {hs : Fe.Sonatina.H.State}
-    {baseOp a1 a2 : Fe.Sonatina.Operand} {ad off : Nat} (henv : evalOp env baseOp = some (.int 256 ad))
-    (hord : (a1 = baseOp ∧ a2 = .imm 256 off) ∨ (a1 = .imm 256 off ∧ a2 = baseOp)) :
+    {baseOp offOp a1 a2 : Fe.Sonatina.Operand} {ad off : Nat} (henv : evalOp env baseOp = some (.int 256 ad))
+    (hoff : evalOp env offOp = some (.int 256 off))
+    (hord : (a1 = baseOp ∧ a2 = offOp) ∨ (a1 = offOp ∧ a2 = baseOp)) :
     stepInst c I env hs (.base (.bin .add a1 a2)) = .ok [.int 256 ((ad + off) % wordMod)] hs := by
   have hwrap : Fe.Sonatina.wrap 256 ((ad : Int) + (off : Int)) = (ad + off) % wordMod := by
     simp only [Fe.Sonatina.wrap, wordMod]
@@ -2243,13 +2419,13 @@ private theorem stepInst_add_off {c : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env
     rw [hnat]
     exact_mod_cast (rfl : ((ad + off) % 2 ^ 256) = ((ad + off) % 2 ^ 256))
   rcases hord with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · simp only [stepInst, henv]
-    simp [evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
+  · simp only [stepInst, henv, hoff]
+    simp [Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
       Fe.Sonatina.H.Val.bits, Fe.Sonatina.BinOp.eval, hwrap]
   · have hcomm : Fe.Sonatina.wrap 256 ((off : Int) + (ad : Int)) = (ad + off) % wordMod := by
       rw [Int.add_comm, hwrap]
-    simp only [stepInst, henv]
-    simp [evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
+    simp only [stepInst, henv, hoff]
+    simp [Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic,
       Fe.Sonatina.H.Val.bits, Fe.Sonatina.BinOp.eval, hcomm]
 
 /-- Second instruction of a 2-instruction `slotOk` statement: `Sim` of the instruction's run. -/
@@ -2282,7 +2458,7 @@ theorem HeadSlot2.step {P : Program} {regionLen : Nat} {creations : List (String
       refine ⟨G, s, w, (fr.setVal v (.int ((Sem.IntTy.mk 256 sg).ofPattern
           (stateVal I s2.sp' w (s2.ad + s2.off) % 2 ^ 256)))).succ,
         W.le_refl G, CellsKeep.refl _ s,
-        steps_stateLoadOff P I hat' hbase hwalk ht hint (hinv.envSize ▸ hv) (rest := rest), rfl, rfl,
+        steps_stateLoadWalk P I hat' hbase hwalk (by rcases hsp' with h | h <;> simp [h, stateSpace]) ht hint (hinv.envSize ▸ hv) (rest := rest), rfl, rfl,
         Inv.setVal (a := s2.midAbs) (dU' := x :: s2.u1 :: s2.preExit.dU) hinv
           (fun j hj => insert_ne (fun he => hx (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
         hrel⟩
@@ -2329,7 +2505,7 @@ theorem HeadSlot2.step {P : Program} {regionLen : Nat} {creations : List (String
         subst henv
         rw [hpost]
         refine ⟨G, s, stateStored I s2.sp' w (s2.ad + s2.off) ((Sem.IntTy.mk 256 sg).pattern n), fr.succ,
-          W.le_refl G, CellsKeep.refl _ s, (steps_stateStoreOff P I hat' hbase hwalk ht hint hxv).1 hperm, rfl, rfl,
+          W.le_refl G, CellsKeep.refl _ s, (steps_stateStoreWalk P I hat' hbase hwalk (by rcases hsp' with h | h <;> simp [h, stateSpace]) ht hint hxv).1 hperm, rfl, rfl,
           hinv.succ, ?_, hrel.2⟩
         obtain ⟨ha', hl, hrd, hfd, hc⟩ := hrel.1
         rcases hsp' with hspE | hspE <;>
@@ -2342,7 +2518,7 @@ theorem HeadSlot2.step {P : Program} {regionLen : Nat} {creations : List (String
       · simp [hperm] at hi
       · simp only [hperm, Bool.false_eq_true, ite_false, Fe.Sonatina.H.IRes.exit.injEq] at hi
         subst hi
-        obtain ⟨m, hm, hx⟩ := (steps_stateStoreOff P I hat' hbase hwalk ht hint hxv (rest := rest) (s := s) (w := w)).2
+        obtain ⟨m, hm, hx⟩ := (steps_stateStoreWalk P I hat' hbase hwalk (by rcases hsp' with h | h <;> simp [h, stateSpace]) ht hint hxv (rest := rest) (s := s) (w := w)).2
           (by simpa using hperm)
         exact ⟨.static, ⟨m, s, w, hm, hx⟩, ⟨.static, rfl, .static⟩⟩
     | ub hi => rw [hstep] at hi; by_cases hp : I.perm = true <;> simp [hp] at hi
@@ -2381,15 +2557,16 @@ theorem slot2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s :
     hs' = hs ∧ ∃ s2 : HeadSlot2, s2.inst = i2 ∧ s2.st = st ∧ s2.preExit = a ∧ s2.postExit = a' ∧
       s2.Valid P b r fr env' ∧ Inv G s base P b r fr env' s2.midAbs := by
   have hadv : ∀ (u1 : Nat) (ty1 : Fe.Sonatina.Ty) (a1 a2 : Fe.Sonatina.Operand)
-      (baseOp : Fe.Sonatina.Operand) (ad off : Nat),
+      (baseOp offOp : Fe.Sonatina.Operand) (ad off : Nat),
       i1 = ⟨[(u1, ty1)], .base (.bin .add a1 a2)⟩ →
       evalOp env baseOp = some (.int 256 ad) →
-      ((a1 = baseOp ∧ a2 = .imm 256 off) ∨ (a1 = .imm 256 off ∧ a2 = baseOp)) →
+      evalOp env offOp = some (.int 256 off) →
+      ((a1 = baseOp ∧ a2 = offOp) ∨ (a1 = offOp ∧ a2 = baseOp)) →
       u1 ∉ a.dU →
       hs' = hs ∧ env' = env.insert u1 (.int 256 ((ad + off) % wordMod)) ∧
         Inv G s base P b r fr (env.insert u1 (.int 256 ((ad + off) % wordMod))) ⟨a.dN, u1 :: a.dU, a.slots⟩ := by
-    intro u1 ty1 a1 a2 baseOp ad off rfl hev hord hu1
-    have hsi := stepInst_add_off (c := S.ctx) (I := I) (hs := hs) hev hord
+    intro u1 ty1 a1 a2 baseOp offOp ad off rfl hev hoff hord hu1
+    have hsi := stepInst_add_off (c := S.ctx) (I := I) (hs := hs) hev hoff hord
     rw [hsi] at hstep
     simp only [Fe.Sonatina.H.IRes.ok.injEq] at hstep
     obtain ⟨rfl, rfl⟩ := hstep
@@ -2406,18 +2583,16 @@ theorem slot2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s :
   obtain ⟨sid, skind⟩ := st
   cases skind with
   | store place op =>
-    obtain ⟨sp', baseOp, off, sg, sg', u1, ty1, a1, a2, eop, aop, vop,
-      hsp, hsg, hcl, hi1, hord, hoff, hu1, hi2, hop, rfl, hvo, rfl⟩ :=
+    obtain ⟨sp', baseOp, offOp, sg, sg', u1, ty1, a1, a2, eop, aop, vop,
+      hsp, hsg, hcl, hi1, hord, hu1, hi2, hop, rfl, hvo, rfl⟩ :=
       stateStore2Ok_some (by simpa [slotOk] using hok)
-    obtain ⟨sp, ad, baseTy, leaf, hbase, hwalk, hev⟩ := statePlaceOff?_inv hinv hsp
+    obtain ⟨sp, ad, off, baseTy, leaf, hbase, hwalk, hsp0, hev, hoff⟩ := statePlaceOp?_inv hinv hsp
     obtain ⟨tinfo, ht, hint⟩ := int256?_some hsg
     obtain ⟨xv, hxv, hr'⟩ := hinv.vals _ _ hcl
     obtain ⟨n, rfl, hev1⟩ := valRel_word256 hr'
     rw [hvo, Option.bind_some] at hev1
-    obtain ⟨rfl, rfl, hinv'⟩ := hadv u1 ty1 a1 a2 baseOp ad off hi1 hev hord hu1
-    have hsp' : sp' = .storage ∨ sp' = .transient := by
-      have hs0 := (walkStateOff?_space hwalk).2
-      cases sp' <;> simp [stateSpace] at hs0 ⊢
+    obtain ⟨rfl, rfl, hinv'⟩ := hadv u1 ty1 a1 a2 baseOp offOp ad off hi1 hev hoff hord hu1
+    have hsp' : sp' = .storage ∨ sp' = .transient := by cases sp' <;> simp [stateSpace] at hsp0 ⊢
     have hev1' : evalOp (env.insert u1 (.int 256 ((ad + off) % wordMod))) vop =
         some (.int 256 ((Sem.IntTy.mk 256 sg').pattern n)) := by
       have hag : ∀ k ∈ a.dU, (env.insert u1 (.int 256 ((ad + off) % wordMod)))[k]? = env[k]? :=
@@ -2432,15 +2607,13 @@ theorem slot2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s :
   | define v e =>
     cases e with
     | load place mode =>
-      obtain ⟨sp', baseOp, off, sg, u1, ty1, a1, a2, x, eop, aop,
-        hsp, hsg, hvc, hi1, hord, hoff, hu1, hi2, hop, rfl, hv, hx, hvx, rfl⟩ :=
+      obtain ⟨sp', baseOp, offOp, sg, u1, ty1, a1, a2, x, eop, aop,
+        hsp, hsg, hvc, hi1, hord, hu1, hi2, hop, rfl, hv, hx, hvx, rfl⟩ :=
         stateLoad2Ok_some (by simpa [slotOk] using hok)
-      obtain ⟨sp, ad, baseTy, leaf, hbase, hwalk, hev⟩ := statePlaceOff?_inv hinv hsp
+      obtain ⟨sp, ad, off, baseTy, leaf, hbase, hwalk, hsp0, hev, hoff⟩ := statePlaceOp?_inv hinv hsp
       obtain ⟨tinfo, ht, hint⟩ := int256?_some hsg
-      obtain ⟨rfl, rfl, hinv'⟩ := hadv u1 ty1 a1 a2 baseOp ad off hi1 hev hord hu1
-      have hsp' : sp' = .storage ∨ sp' = .transient := by
-        have hs0 := (walkStateOff?_space hwalk).2
-        cases sp' <;> simp [stateSpace] at hs0 ⊢
+      obtain ⟨rfl, rfl, hinv'⟩ := hadv u1 ty1 a1 a2 baseOp offOp ad off hi1 hev hoff hord hu1
+      have hsp' : sp' = .storage ∨ sp' = .transient := by cases sp' <;> simp [stateSpace] at hsp0 ⊢
       refine ⟨rfl, ⟨⟨sid, .define v (.load place mode)⟩, place, sp, sp', baseTy, leaf, ad, off, u1, a,
           ⟨(v, .word 256 sg) :: a.dN, x :: u1 :: a.dU, a.slots⟩, .load v x sg⟩, ?_, rfl, rfl, rfl, ?_, hinv'⟩
       · rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [HeadSlot2.inst, hi2]
@@ -2455,12 +2628,13 @@ theorem slot2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s 
     (hok : slotOk P b r a st [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
     (hrun : InstRun S I env hs i1 (.halt out)) : False := by
   have hadv_noHalt : ∀ (u1 : Nat) (ty1 : Fe.Sonatina.Ty) (a1 a2 : Fe.Sonatina.Operand)
-      (baseOp : Fe.Sonatina.Operand) (ad off : Nat),
+      (baseOp offOp : Fe.Sonatina.Operand) (ad off : Nat),
       i1 = ⟨[(u1, ty1)], .base (.bin .add a1 a2)⟩ →
       evalOp env baseOp = some (.int 256 ad) →
-      ((a1 = baseOp ∧ a2 = .imm 256 off) ∨ (a1 = .imm 256 off ∧ a2 = baseOp)) → False := by
-    intro u1 ty1 a1 a2 baseOp ad off hi1 hev hord
-    have hsi := stepInst_add_off (c := S.ctx) (I := I) (hs := hs) hev hord
+      evalOp env offOp = some (.int 256 off) →
+      ((a1 = baseOp ∧ a2 = offOp) ∨ (a1 = offOp ∧ a2 = baseOp)) → False := by
+    intro u1 ty1 a1 a2 baseOp offOp ad off hi1 hev hoff hord
+    have hsi := stepInst_add_off (c := S.ctx) (I := I) (hs := hs) hev hoff hord
     cases hrun with
     | exit hi => rw [hi1] at hi; simp [hsi] at hi
     | ub hi => rw [hi1] at hi; simp [hsi] at hi
@@ -2468,17 +2642,17 @@ theorem slot2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s 
   obtain ⟨sid, skind⟩ := st
   cases skind with
   | store place op =>
-    obtain ⟨_, baseOp, off, _, _, u1, ty1, a1, a2, _, _, _, hsp, _, _, hi1, hord, -⟩ :=
+    obtain ⟨_, baseOp, offOp, _, _, u1, ty1, a1, a2, _, _, _, hsp, _, _, hi1, hord, -⟩ :=
       stateStore2Ok_some (by simpa [slotOk] using hok)
-    obtain ⟨_, ad, _, _, _, _, hev⟩ := statePlaceOff?_inv hinv hsp
-    exact hadv_noHalt u1 ty1 a1 a2 baseOp ad off hi1 hev hord
+    obtain ⟨_, ad, off, _, _, _, _, _, hev, hoff⟩ := statePlaceOp?_inv hinv hsp
+    exact hadv_noHalt u1 ty1 a1 a2 baseOp offOp ad off hi1 hev hoff hord
   | define v e =>
     cases e with
     | load place mode =>
-      obtain ⟨_, baseOp, off, _, u1, ty1, a1, a2, _, _, _, hsp, _, _, hi1, hord, -⟩ :=
+      obtain ⟨_, baseOp, offOp, _, u1, ty1, a1, a2, _, _, _, hsp, _, _, hi1, hord, -⟩ :=
         stateLoad2Ok_some (by simpa [slotOk] using hok)
-      obtain ⟨_, ad, _, _, _, _, hev⟩ := statePlaceOff?_inv hinv hsp
-      exact hadv_noHalt u1 ty1 a1 a2 baseOp ad off hi1 hev hord
+      obtain ⟨_, ad, off, _, _, _, _, _, hev, hoff⟩ := statePlaceOp?_inv hinv hsp
+      exact hadv_noHalt u1 ty1 a1 a2 baseOp offOp ad off hi1 hev hoff hord
     | _ => simp [slotOk] at hok
   | _ => simp [slotOk] at hok
 

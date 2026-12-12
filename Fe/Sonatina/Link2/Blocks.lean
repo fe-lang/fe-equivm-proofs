@@ -2069,6 +2069,9 @@ inductive SplitKind where
   | divChecked (bits : Nat) (sg : Bool) (x y : ValueId) (ox oy : Fe.Sonatina.Operand)
       (v fz z ovf : Nat) (fzt zt ovft : Fe.Sonatina.Ty) (a0 b0 : Fe.Sonatina.Operand)
       (panicZeroU midU panicOvfU : Nat) (bMid : HBlock)
+  | checkIndex (bits len : Nat) (index : Index) (array : TypeId)
+      (cop : Fe.Sonatina.CmpOp) (lhs rhs : Fe.Sonatina.Operand) (z1 : Nat) (z1t : Fe.Sonatina.Ty)
+      (z2? : Option (Nat × Fe.Sonatina.Ty)) (panicU : Nat) (panicOnTrue : Bool)
 
 /-- One intermediate split stage of an N block's U-block chain. -/
 structure SplitStage where
@@ -2093,6 +2096,22 @@ def SplitStage.tailInst (stg : SplitStage) : HStmt :=
     ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩
   | .divChecked _ _ _ _ _ _ _ fz _ _ fzt _ _ a0 b0 _ _ _ _ =>
     ⟨[(fz, fzt)], .base (.cmp .eq a0 b0)⟩
+  | .checkIndex _ _ _ _ cop lhs rhs z1 z1t _ _ _ =>
+    ⟨[(z1, z1t)], .base (.cmp cop lhs rhs)⟩
+
+/-- For a 2-instruction `checkIndex` stage, the second instruction (`is_zero`) before `bU.term`. -/
+def SplitStage.tailInst2? (stg : SplitStage) : Option HStmt :=
+  match stg.kind with
+  | .checkIndex _ _ _ _ _ _ _ z1 _ (some (z2, z2t)) _ _ =>
+    some ⟨[(z2, z2t)], .base (.isZero (.var z1))⟩
+  | _ => none
+
+/-- The U tail instruction(s) at the end of `stg.u` before `bU.term`. -/
+def SplitStage.tailInsts (stg : SplitStage) : List HStmt :=
+  stg.tailInst :: stg.tailInst2?.toList
+
+theorem SplitStage.tailInsts_ne_nil (stg : SplitStage) : stg.tailInsts ≠ [] := by
+  simp [SplitStage.tailInsts]
 
 /-- For `divChecked`, the side block `(midU, .stmt splitStmt.id)` it uses. -/
 def SplitStage.sideUsed? (stg : SplitStage) : Option (Nat × SiteSrc) :=
@@ -2221,6 +2240,52 @@ def splitDivCheckedOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uMid :
           ⟨(v, .word bits sg) :: a.dN, z :: ovf :: fz :: a.dU, a.slots⟩)
       else none
     | _, _, _ => none
+  | _, _ => none
+
+/-- Decompose `(cop, lhs, rhs)` of a `checkIndex` bounds check into `(isLt, bits, len, idxOp)` where `isLt = true`
+    when `cop lhs rhs` evaluates `idx < len`, and `false` when it evaluates `!(idx < len)`. -/
+def checkIndexOperands? :
+    Fe.Sonatina.CmpOp → Fe.Sonatina.Operand → Fe.Sonatina.Operand → Option (Bool × Nat × Nat × Fe.Sonatina.Operand)
+  | .lt, idxOp, .imm bits len => some (true, bits, len, idxOp)
+  | .gt, .imm bits len, idxOp => some (true, bits, len, idxOp)
+  | .ge, idxOp, .imm bits len => some (false, bits, len, idxOp)
+  | .le, .imm bits len, idxOp => some (false, bits, len, idxOp)
+  | _, _, _ => none
+
+/-- Check that `index` corresponds to U operand `op` at unsigned integer width `1 < bits`. -/
+def indexCheckOp? (r : FnRec) (a : Abs) (bits : Nat) : Index → Fe.Sonatina.Operand → Bool
+  | .value idx, op => 1 < bits && a.cls idx == some (.word bits false) && valIs r idx (some op)
+  | .const k, .imm bits' k' => 1 < bits && bits' == bits && k' == k
+  | _, _ => false
+
+/-- Check a 1- or 2-instruction `checkIndex` split ending `u` with `br cond ...` and panic `0x32`. -/
+def splitCheckIndexOk (P : Program) (r : FnRec) (bU : HBlock) (uNext : Nat)
+    (a : Abs) (st : Statement) (i1 : HStmt) (i2? : Option HStmt) : Option (SplitKind × Abs) :=
+  match st.kind, i1 with
+  | .checkIndex index array, ⟨[(z1, z1t)], .base (.cmp cop lhs rhs)⟩ =>
+    (P.types[array]?).bind fun tinfo =>
+    match tinfo.kind, checkIndexOperands? cop lhs rhs with
+    | .array _ arrLen, some (isLt, bits, len, idxOp) =>
+      match bU.term, i2? with
+      | .base (.br (.var cv) tDest eDest), none =>
+        let panicOnTrue := !isLt
+        let (panicU, dNext) := if panicOnTrue then (tDest, eDest) else (eDest, tDest)
+        if len = arrLen ∧ indexCheckOp? r a bits index idxOp = true ∧
+            z1 ∉ a.dU ∧ cv = z1 ∧ dNext = uNext ∧ r.helpers.lookup panicU = some (.panic 0x32) then
+          some (.checkIndex bits len index array cop lhs rhs z1 z1t none panicU panicOnTrue,
+            ⟨a.dN, z1 :: a.dU, a.slots⟩)
+        else none
+      | .base (.br (.var cv) tDest eDest), some ⟨[(z2, z2t)], .base (.isZero (.var z1'))⟩ =>
+        let panicOnTrue := isLt
+        let (panicU, dNext) := if panicOnTrue then (tDest, eDest) else (eDest, tDest)
+        if len = arrLen ∧ indexCheckOp? r a bits index idxOp = true ∧
+            z1 ∉ a.dU ∧ z2 ∉ a.dU ∧ z2 ≠ z1 ∧ z1' = z1 ∧ cv = z2 ∧ dNext = uNext ∧
+            r.helpers.lookup panicU = some (.panic 0x32) then
+          some (.checkIndex bits len index array cop lhs rhs z1 z1t (some (z2, z2t)) panicU panicOnTrue,
+            ⟨a.dN, z2 :: z1 :: a.dU, a.slots⟩)
+        else none
+      | _, _ => none
+    | _, _ => none
   | _, _ => none
 
 /-! ### Soundness of `ChainSh` terminators and splits -/
@@ -2453,7 +2518,7 @@ def SplitTarget (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv)
     (stg : SplitStage) (dest : Nat) : Prop :=
   (∃ hk, r.helpers.lookup dest = some hk ∧ HelperExit P host I ⟨fr :: rest⟩ s w hk) ∨
   match stg.kind with
-  | .checkedArith .. =>
+  | .checkedArith .. | .checkIndex .. =>
     dest = stg.nextU ∧ ∃ fr', Steps P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s w ∧
       fr'.block = fr.block ∧ fr'.stmt = fr.stmt + 1 ∧ Inv G s base P b r fr' env stg.postExit
   | .divRem .. =>
@@ -2533,6 +2598,9 @@ def SplitStageOk (P : Program) (b : Body) (r : FnRec) (stg : SplitStage) : Prop 
       some (stg.kind, stg.postExit)
   | .divChecked _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ midU _ bMid =>
     splitDivCheckedOk P b r stg.bU midU bMid stg.nextU stg.preExit stg.splitStmt stg.tailInst =
+      some (stg.kind, stg.postExit)
+  | .checkIndex .. =>
+    splitCheckIndexOk P r stg.bU stg.nextU stg.preExit stg.splitStmt stg.tailInst stg.tailInst2? =
       some (stg.kind, stg.postExit)
 
 private theorem ite_some_eq {α : Type _} {P : Prop} [Decidable P] {x y : α}
@@ -2784,11 +2852,346 @@ private theorem invAgree {G : W} {s : InterpState} {base : Nat} {P : Program} {b
     h.rho, h.roots.agree (fun j hj => hag j (h.varsIn j hj)), h.varsIn,
     h.body, h.flags, h.envSize, h.baseLe⟩
 
+private theorem inv_extend_dU {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
+    {fr : Frame} {env env' : HEnv} {a : Abs} {extra : List Nat}
+    (h : Inv G s base P b r fr env a) (hag : ∀ k ∈ a.dU, env'[k]? = env[k]?) :
+    Inv G s base P b r fr env' ⟨a.dN, extra ++ a.dU, a.slots⟩ :=
+  ⟨h.work, h.pending, h.borrows, h.sessions,
+    fun v c hv => let ⟨y, hy, hr⟩ := h.vals v c hv
+      ⟨y, hy, by rwa [bind_evalOp_agree (h.rho v c hv) hag]⟩,
+    fun v c hv k hk => List.mem_append_right extra (h.rho v c hv k hk),
+    h.roots.agree (fun j hj => hag j (h.varsIn j hj)),
+    fun j hj => List.mem_append_right extra (h.varsIn j hj),
+    h.body, h.flags, h.envSize, h.baseLe⟩
+
+theorem stepTo_checkIndex {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame} {blk : Block}
+    {id : Nat} {index : Index} {array : TypeId} {tinfo : TypeInfo} {elem : TypeId} {len n : Nat}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (hat : AtStmt fr blk ⟨id, .checkIndex index array⟩) (hinfo : P.types[array]? = some tinfo)
+    (hk : tinfo.kind = .array elem len) (hn : (indexNat fr index : InterpM Env World Nat) = pure n)
+    (hlt : n < len) :
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s w := by
+  unfold StepTo
+  rw [step_atStmt P host hat]
+  simp only [execStatement, statementWork, hn, pure_bind, typeInfo, hinfo, expectSome_some, hk, hlt,
+    ↓reduceIte, next_eq hat.flags hat.block hat.stmt]
+  rfl
+
+theorem stepExits_checkIndex_panic {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame}
+    {blk : Block} {id : Nat} {index : Index} {array : TypeId} {tinfo : TypeInfo} {elem : TypeId} {len n : Nat}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (hat : AtStmt fr blk ⟨id, .checkIndex index array⟩) (hinfo : P.types[array]? = some tinfo)
+    (hk : tinfo.kind = .array elem len) (hn : (indexNat fr index : InterpM Env World Nat) = pure n)
+    (hge : ¬ n < len) :
+    StepExits P host I ⟨fr :: rest⟩ s w (.panic 0x32) := by
+  unfold StepExits
+  rw [step_atStmt P host hat]
+  simp only [execStatement, statementWork, hn, pure_bind, typeInfo, hinfo, expectSome_some, hk, hge,
+    ↓reduceIte, go_map, go_liftHost, Fe.M.exec_bind, Fe.M.exec_panic]
+
+theorem checkIndexOperands_eval {env : HEnv} {cop : Fe.Sonatina.CmpOp} {lhs rhs idxOp : Fe.Sonatina.Operand}
+    {isLt : Bool} {bits len n : Nat}
+    (hco : checkIndexOperands? cop lhs rhs = some (isLt, bits, len, idxOp))
+    (hev : evalOp env idxOp = some (.int bits n)) :
+    ∃ pa pb, evalOp env lhs = some (.int bits pa) ∧ evalOp env rhs = some (.int bits pb) ∧
+      cop.eval bits pa pb = (if isLt then decide (n < len) else !decide (n < len)) := by
+  unfold checkIndexOperands? at hco
+  split at hco
+  · cases hco; exact ⟨n, _, hev, rfl, rfl⟩
+  · cases hco; refine ⟨_, n, rfl, hev, ?_⟩; simp [Fe.Sonatina.CmpOp.eval, gt_iff_lt]
+  · cases hco; refine ⟨n, _, hev, rfl, ?_⟩; rw [Bool.eq_iff_iff]; simp [Fe.Sonatina.CmpOp.eval]
+  · cases hco; refine ⟨_, n, rfl, hev, ?_⟩; rw [Bool.eq_iff_iff]; simp [Fe.Sonatina.CmpOp.eval]
+  · cases hco
+
+theorem indexCheckOp_eval {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
+    {fr : Frame} {env : HEnv} {a : Abs} {bits : Nat} {index : Index} {idxOp : Fe.Sonatina.Operand}
+    (hop : indexCheckOp? r a bits index idxOp = true) (hinv : Inv G s base P b r fr env a) :
+    ∃ n : Nat, (indexNat fr index : InterpM Env World Nat) = pure n ∧ evalOp env idxOp = some (.int bits n) := by
+  cases index with
+  | const k =>
+    cases idxOp with
+    | var _ => simp [indexCheckOp?] at hop
+    | imm b' k' =>
+      simp only [indexCheckOp?, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hop
+      obtain ⟨⟨_, hb⟩, hk⟩ := hop
+      subst hb hk
+      exact ⟨_, rfl, rfl⟩
+  | value idx =>
+    simp only [indexCheckOp?, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hop
+    obtain ⟨⟨hb, hcls⟩, hval⟩ := hop
+    obtain ⟨x, hx, hrel⟩ := hinv.vals _ _ hcls
+    rw [valIs_eq hval, Option.bind_some] at hrel
+    rcases valRel_word_cases hrel with ⟨m, rfl, hev, -, hf⟩ | ⟨_, _, -, h1⟩
+    · have hf' : 0 ≤ m ∧ m < (2 ^ bits : Int) := by
+        simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, Bool.false_eq_true, ↓reduceIte,
+          decide_eq_true_eq] at hf
+        omega
+      have hpat : (Sem.IntTy.mk bits false).pattern m = m.toNat := by
+        simp only [Sem.IntTy.pattern]
+        rw [Int.emod_eq_of_lt hf'.1 (by exact_mod_cast hf'.2)]
+      refine ⟨m.toNat, ?_, ?_⟩
+      · simp [indexNat, Fold.value_eq hx, hf'.1]
+      · simpa [hpat] using hev
+    · omega
+
+theorem splitCheckIndexOk_spec {P : Program} {r : FnRec} {bU : HBlock} {uNext : Nat} {a : Abs}
+    {st : Statement} {i1 : HStmt} {i2? : Option HStmt} {kind : SplitKind} {post : Abs}
+    (h : splitCheckIndexOk P r bU uNext a st i1 i2? = some (kind, post)) :
+    ∃ sid index array tinfo elem len isLt bits cop lhs rhs idxOp z1 z1t z2? panicU panicOnTrue,
+      st = ⟨sid, .checkIndex index array⟩ ∧
+      i1 = ⟨[(z1, z1t)], .base (.cmp cop lhs rhs)⟩ ∧
+      P.types[array]? = some tinfo ∧ tinfo.kind = .array elem len ∧
+      checkIndexOperands? cop lhs rhs = some (isLt, bits, len, idxOp) ∧
+      indexCheckOp? r a bits index idxOp = true ∧
+      z1 ∉ a.dU ∧
+      r.helpers.lookup panicU = some (.panic 0x32) ∧
+      bU.term = .base (.br (.var (match z2? with | none => z1 | some (z2, _) => z2))
+        (if panicOnTrue then panicU else uNext) (if panicOnTrue then uNext else panicU)) ∧
+      (match z2? with
+       | none => i2? = none ∧ panicOnTrue = !isLt ∧ post = ⟨a.dN, z1 :: a.dU, a.slots⟩
+       | some (z2, z2t) => i2? = some ⟨[(z2, z2t)], .base (.isZero (.var z1))⟩ ∧
+         z2 ∉ a.dU ∧ z2 ≠ z1 ∧ panicOnTrue = isLt ∧
+         post = ⟨a.dN, z2 :: z1 :: a.dU, a.slots⟩) ∧
+      kind = .checkIndex bits len index array cop lhs rhs z1 z1t z2? panicU panicOnTrue := by
+  rcases st with ⟨sid, sk⟩
+  rcases i1 with ⟨dsts, hi1⟩
+  cases sk with
+  | checkIndex index array =>
+    rcases dsts with _ | ⟨⟨z1, z1t⟩, _ | _⟩
+    · simp [splitCheckIndexOk] at h
+    · cases hi1 with
+      | base bi1 =>
+        cases bi1 with
+        | cmp cop lhs rhs =>
+          simp only [splitCheckIndexOk, Option.bind_eq_some_iff] at h
+          obtain ⟨tinfo, hinfo, h⟩ := h
+          cases htk : tinfo.kind with
+          | array elem arrLen =>
+            cases hco : checkIndexOperands? cop lhs rhs with
+            | none => simp [htk, hco] at h
+            | some res =>
+              rcases res with ⟨isLt, bits, len, idxOp⟩
+              cases htm : bU.term with
+              | base bt =>
+                cases bt with
+                | br cond tDest eDest =>
+                  cases cond with
+                  | var cv =>
+                    cases i2? with
+                    | none =>
+                      cases isLt
+                      · simp only [htk, hco, htm] at h
+                        obtain ⟨⟨hlen, hop, hz1, hcv, hd, hpan⟩, hpair⟩ := ite_some_eq h
+                        simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte] at hd hpan hpair
+                        obtain ⟨rfl, rfl⟩ := hpair
+                        exact ⟨sid, index, array, tinfo, elem, arrLen, false, bits, cop, lhs, rhs, idxOp,
+                          z1, z1t, none, tDest, true, rfl, rfl, hinfo, htk, hlen ▸ hco, hop, hz1, hpan,
+                          by simp [hcv, hd], ⟨rfl, rfl, rfl⟩, hlen ▸ rfl⟩
+                      · simp only [htk, hco, htm] at h
+                        obtain ⟨⟨hlen, hop, hz1, hcv, hd, hpan⟩, hpair⟩ := ite_some_eq h
+                        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hd hpan hpair
+                        obtain ⟨rfl, rfl⟩ := hpair
+                        exact ⟨sid, index, array, tinfo, elem, arrLen, true, bits, cop, lhs, rhs, idxOp,
+                          z1, z1t, none, eDest, false, rfl, rfl, hinfo, htk, hlen ▸ hco, hop, hz1, hpan,
+                          by simp [hcv, hd], ⟨rfl, rfl, rfl⟩, hlen ▸ rfl⟩
+                    | some i2 =>
+                      rcases i2 with ⟨dst2, hi2⟩
+                      rcases dst2 with _ | ⟨⟨z2, z2t⟩, _ | _⟩
+                      · simp [htk, hco, htm] at h
+                      · cases hi2 with
+                        | base bi2 =>
+                          cases bi2 with
+                          | isZero arg =>
+                            cases arg with
+                            | var z1' =>
+                              cases isLt
+                              · simp only [htk, hco, htm] at h
+                                obtain ⟨⟨hlen, hop, hz1, hz2, hne, hz1', hcv, hd, hpan⟩, hpair⟩ := ite_some_eq h
+                                simp only [Bool.false_eq_true, ↓reduceIte] at hd hpan hpair
+                                obtain ⟨rfl, rfl⟩ := hpair
+                                exact ⟨sid, index, array, tinfo, elem, arrLen, false, bits, cop, lhs, rhs, idxOp,
+                                  z1, z1t, some (z2, z2t), eDest, false, rfl, rfl, hinfo, htk, hlen ▸ hco, hop, hz1,
+                                  hpan, by simp [hcv, hd], ⟨by simp [hz1'], hz2, hne, rfl, rfl⟩, hlen ▸ rfl⟩
+                              · simp only [htk, hco, htm] at h
+                                obtain ⟨⟨hlen, hop, hz1, hz2, hne, hz1', hcv, hd, hpan⟩, hpair⟩ := ite_some_eq h
+                                simp only [↓reduceIte] at hd hpan hpair
+                                obtain ⟨rfl, rfl⟩ := hpair
+                                exact ⟨sid, index, array, tinfo, elem, arrLen, true, bits, cop, lhs, rhs, idxOp,
+                                  z1, z1t, some (z2, z2t), tDest, true, rfl, rfl, hinfo, htk, hlen ▸ hco, hop, hz1,
+                                  hpan, by simp [hcv, hd], ⟨by simp [hz1'], hz2, hne, rfl, rfl⟩, hlen ▸ rfl⟩
+                            | imm _ _ => simp [htk, hco, htm] at h
+                          | _ => simp [htk, hco, htm] at h
+                        | _ => simp [htk, hco, htm] at h
+                      · simp [htk, hco, htm] at h
+                  | imm _ _ => simp [htk, hco, htm] at h
+                | _ => simp [htk, hco, htm] at h
+              | _ => simp [htk, hco, htm] at h
+          | _ => simp [htk] at h
+        | _ => simp [splitCheckIndexOk] at h
+      | _ => simp [splitCheckIndexOk] at h
+    · simp [splitCheckIndexOk] at h
+  | _ => simp [splitCheckIndexOk] at h
+
+/-- Runtime invariant passed from `i1` (`z1 = cmp ...`) to `i2` (`z2 = is_zero z1`) of a 2-instruction `checkIndex`
+    split stage. -/
+structure HeadSplit2 where
+  stg : SplitStage
+  index : Index
+  array : TypeId
+  elem : TypeId
+  len : Nat
+  n : Nat
+  z1 : Nat
+  z2 : Nat
+  z2t : Fe.Sonatina.Ty
+  panicU : Nat
+  panicOnTrue : Bool
+  isLt : Bool
+
+def HeadSplit2.inst (sp2 : HeadSplit2) : HStmt :=
+  ⟨[(sp2.z2, sp2.z2t)], .base (.isZero (.var sp2.z1))⟩
+
+def HeadSplit2.Valid (P : Program) (_b : Body) (r : FnRec) (fr : Frame) (env : HEnv) (sp2 : HeadSplit2) : Prop :=
+  (∃ sid, sp2.stg.splitStmt = ⟨sid, .checkIndex sp2.index sp2.array⟩) ∧
+  (∃ bits len' cop lhs rhs z1t z2',
+    sp2.stg.kind = .checkIndex bits len' sp2.index sp2.array cop lhs rhs sp2.z1 z1t (some (sp2.z2, z2'))
+      sp2.panicU sp2.panicOnTrue) ∧
+  ∃ tinfo, P.types[sp2.array]? = some tinfo ∧ tinfo.kind = .array sp2.elem sp2.len ∧
+    (indexNat fr sp2.index : InterpM Env World Nat) = pure sp2.n ∧
+    sp2.z1 ∉ sp2.stg.preExit.dU ∧ sp2.z2 ∉ sp2.stg.preExit.dU ∧ sp2.z2 ≠ sp2.z1 ∧
+    sp2.stg.bU.term = .base (.br (.var sp2.z2)
+      (if sp2.panicOnTrue then sp2.panicU else sp2.stg.nextU)
+      (if sp2.panicOnTrue then sp2.stg.nextU else sp2.panicU)) ∧
+    r.helpers.lookup sp2.panicU = some (.panic 0x32) ∧
+    sp2.stg.postExit = ⟨sp2.stg.preExit.dN, sp2.z2 :: sp2.z1 :: sp2.stg.preExit.dU, sp2.stg.preExit.slots⟩ ∧
+    sp2.panicOnTrue = (sp2.isLt == true) ∧
+    evalOp env (.var sp2.z1) =
+      some (.int 1 (if (if sp2.isLt then decide (sp2.n < sp2.len) else !decide (sp2.n < sp2.len)) then 1 else 0))
+
+theorem HeadSplit2.step {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {blk : Block}
+    {sp2 : HeadSplit2} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hinv : Inv G s base P b r fr env sp2.stg.preExit) (hval : sp2.Valid P b r fr env)
+    (hat : AtStmt fr blk sp2.stg.splitStmt) (hrel : StRel G s w hs) (hrun : InstRun S I env hs sp2.inst o) :
+    (∀ out, o = .halt out → False) ∧
+    (∀ env' hs', o = .cont env' hs' → StRel G s w hs' ∧ Inv G s base P b r fr env' sp2.stg.preExit ∧
+      (∀ dest, stepTerm I env' hs' sp2.stg.bU.term = .goto dest →
+        SplitTarget P host I base b r rest G s w fr env' sp2.stg dest) ∧
+      (∀ vals, stepTerm I env' hs' sp2.stg.bU.term ≠ .ret vals) ∧
+      (∀ out, stepTerm I env' hs' sp2.stg.bU.term ≠ .halt out)) := by
+  obtain ⟨⟨sid, hst⟩, ⟨bits, len', cop, lhs, rhs, z1t, z2', hkind⟩,
+    tinfo, hinfo, htk, hn, hz1, hz2, hne, hterm, hpan, hpost, hpot, hev⟩ := hval
+  rw [hst] at hat
+  have hstep : stepInst S.ctx I env hs (.base (.isZero (.var sp2.z1))) =
+      .ok [.int 1 (if !(if sp2.isLt then decide (sp2.n < sp2.len) else !decide (sp2.n < sp2.len)) then 1 else 0)] hs := by
+    by_cases hlt : sp2.n < sp2.len <;> cases hlt' : sp2.isLt <;>
+      simp [stepInst, hev, hlt, hlt', Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
+        Fe.Sonatina.H.Val.word]
+  unfold HeadSplit2.inst at hrun
+  cases hrun with
+  | step hi hbv =>
+    rw [hstep] at hi; cases hi
+    have henv := bindVals_one hbv
+    subst henv
+    set cond := !(if sp2.isLt then decide (sp2.n < sp2.len) else !decide (sp2.n < sp2.len))
+    set env' := env.insert sp2.z2 (.int 1 (if cond then 1 else 0))
+    have henvZ2 : env'[sp2.z2]? = some (.int 1 (if cond then 1 else 0)) := Std.TreeMap.getElem?_insert_self
+    have hagr : ∀ k, k ∈ sp2.stg.preExit.dU → env'[k]? = env[k]? := fun k hkU =>
+      insert_ne (fun he => hz2 (he ▸ hkU))
+    have hinv' : Inv G s base P b r fr env' sp2.stg.preExit := invAgree hinv hagr
+    refine ⟨(fun _ h => by cases h), fun _ _ heq => ?_⟩
+    cases heq
+    refine ⟨hrel, hinv', fun dest hgt => ?_, ?_, ?_⟩
+    · rw [hterm] at hgt
+      simp only [stepTerm, evalOp, henvZ2, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
+        Fe.Sonatina.H.Val.word, ↓reduceIte] at hgt
+      by_cases hlt : sp2.n < sp2.len
+      · right
+        rw [hkind]
+        have hdest : dest = sp2.stg.nextU := by
+          cases hlt' : sp2.isLt
+          · simp [cond, hlt, hlt', hpot] at hgt; exact hgt.symm
+          · simp [cond, hlt, hlt', hpot] at hgt; exact hgt.symm
+        refine ⟨hdest, fr.succ, .single (stepTo_checkIndex hat hinfo htk hn hlt), rfl, rfl, ?_⟩
+        rw [hpost]
+        exact (inv_extend_dU hinv hagr (extra := [sp2.z2, sp2.z1])).succ
+      · left
+        have hdest : dest = sp2.panicU := by
+          cases hlt' : sp2.isLt
+          · simp [cond, hlt, hlt', hpot] at hgt; exact hgt.symm
+          · simp [cond, hlt, hlt', hpot] at hgt; exact hgt.symm
+        subst hdest
+        exact ⟨.panic 0x32, hpan, stepExits_checkIndex_panic hat hinfo htk hn hlt⟩
+    · intro vals heq; rw [hterm] at heq
+      simp [stepTerm, evalOp, henvZ2, Fe.Sonatina.H.Val.isScalar] at heq
+    · intro out heq; rw [hterm] at heq
+      simp [stepTerm, evalOp, henvZ2, Fe.Sonatina.H.Val.isScalar] at heq
+  | exit hi => rw [hstep] at hi; cases hi
+  | ub hi => rw [hstep] at hi; cases hi
+  | alloca hi => simp at hi
+  | objAlloc hi => simp at hi
+  | malloc hi => simp at hi
+  | exhausted hi => simp at hi
+
+theorem splitCheckIndex2_i1_cmp {P : Program} {b : Body} {r : FnRec} {stg : SplitStage} {i2 : HStmt}
+    (_hok : SplitStageOk P b r stg) (hi2 : stg.tailInst2? = some i2) :
+    ∃ z1 z1t cop lhs rhs, stg.tailInst = ⟨[(z1, z1t)], .base (.cmp cop lhs rhs)⟩ := by
+  cases hk : stg.kind <;> simp [SplitStage.tailInst2?, hk] at hi2
+  case checkIndex bits len index array cop lhs rhs z1 z1t z2? panicU panicOnTrue =>
+    cases z2? with
+    | none => simp at hi2
+    | some p => exact ⟨z1, z1t, cop, lhs, rhs, by simp [SplitStage.tailInst, hk]⟩
+
+theorem splitCheckIndex2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState}
+    {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env env' : HEnv} {hs hs' : Fe.Sonatina.H.State}
+    {stg : SplitStage} {i2 : HStmt} {vals : List Fe.Sonatina.H.Val}
+    (hok : SplitStageOk P b r stg) (hi2 : stg.tailInst2? = some i2) (hinv : Inv G s base P b r fr env stg.preExit)
+    (hstep : stepInst S.ctx I env hs stg.tailInst.inst = .ok vals hs')
+    (hbv : Fe.Sonatina.H.bindVals S.module.structs env stg.tailInst.dsts vals = some env') :
+    hs' = hs ∧ ∃ sp2 : HeadSplit2, sp2.stg = stg ∧ sp2.inst = i2 ∧ sp2.Valid P b r fr env' ∧
+      Inv G s base P b r fr env' stg.preExit := by
+  cases hk : stg.kind <;> simp [SplitStage.tailInst2?, hk] at hi2
+  case checkIndex bits len index array cop lhs rhs z1 z1t z2? panicU panicOnTrue =>
+    cases z2? with
+    | none => simp at hi2
+    | some pz =>
+      rcases pz with ⟨z2, z2t⟩
+      simp only [Option.some.injEq] at hi2
+      simp only [SplitStageOk, hk] at hok
+      obtain ⟨sid, index', array', tinfo, elem, len', isLt, bits', cop', lhs', rhs', idxOp,
+        z1', z1t', z2'?, panicU', panicOnTrue',
+        hst, htiEq, hinfo, htk, hco, hop, hz1, hpan, hterm, hz2p, hkeq⟩ := splitCheckIndexOk_spec hok
+      cases hkeq
+      obtain ⟨_, hz2, hne, hpot, hpost⟩ := hz2p
+      have htailEq : stg.tailInst = ⟨[(z1, z1t)], .base (.cmp cop lhs rhs)⟩ := by
+        simp [SplitStage.tailInst, hk]
+      obtain ⟨n, hn, hev⟩ := indexCheckOp_eval hop hinv
+      obtain ⟨pa, pb, hea, heb, hcmp⟩ := checkIndexOperands_eval hco hev
+      have hstInst := stepInst_cmp (ctx := S.ctx) (I := I) (st := hs) (cop := cop) hea heb
+      rw [htailEq] at hstep hbv
+      dsimp only at hstep hbv
+      rw [hstInst] at hstep
+      injection hstep with hvals hhs
+      subst hhs hvals
+      have henv := bindVals_one hbv
+      subst henv
+      have henvZ1 : (env.insert z1 (.int 1 (if cop.eval bits pa pb then 1 else 0)))[z1]? =
+          some (.int 1 (if cop.eval bits pa pb then 1 else 0)) := Std.TreeMap.getElem?_insert_self
+      have hagr : ∀ k, k ∈ stg.preExit.dU →
+          (env.insert z1 (.int 1 (if cop.eval bits pa pb then 1 else 0)))[k]? = env[k]? := fun k hkU =>
+        insert_ne (fun he => hz1 (he ▸ hkU))
+      refine ⟨rfl, ⟨stg, index, array, elem, len, n, z1, z2, z2t, panicU, panicOnTrue, isLt⟩,
+        rfl, by simpa [HeadSplit2.inst] using hi2, ?_, invAgree hinv hagr⟩
+      refine ⟨⟨sid, hst⟩, ⟨bits, len, cop, lhs, rhs, z1t, z2t, hk⟩, tinfo, hinfo, htk, hn, hz1, hz2, hne,
+        ?_, hpan, hpost, hpot, ?_⟩
+      · simpa using hterm
+      · simp [evalOp, hcmp]
+
 /-- Soundness of the split instruction at the end of `stg.u`: no halt/ub, and `stepTerm` satisfies `SplitTarget`. -/
 theorem splitTail_step {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {blk : Block}
     {stg : SplitStage} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
-    (hok : SplitStageOk P b r stg) (hinv : Inv G s base P b r fr env stg.preExit)
+    (hok : SplitStageOk P b r stg) (ht2 : stg.tailInst2? = none) (hinv : Inv G s base P b r fr env stg.preExit)
     (hat : AtStmt fr blk stg.splitStmt) (hrel : StRel G s w hs) (hrun : InstRun S I env hs stg.tailInst o) :
     (∀ out, o = .halt out → False) ∧
     (∀ env' hs', o = .cont env' hs' → StRel G s w hs' ∧ Inv G s base P b r fr env' stg.preExit ∧
@@ -3047,6 +3450,65 @@ theorem splitTail_step {P : Program} {host : Fe.Host.Host Env World} {I : Execut
         | exhausted hi => simp at hi
       · omega
     · omega
+  | checkIndex bits len index array cop lhs rhs z1 z1t z2? panicU panicOnTrue =>
+    cases z2? with
+    | some _ => simp [SplitStage.tailInst2?, hk] at ht2
+    | none =>
+      simp only [SplitStageOk, SplitStage.tailInst2?, hk] at hok
+      obtain ⟨sid, index', array', tinfo, elem, len', isLt, bits', cop', lhs', rhs', idxOp,
+        z1', z1t', z2'?, panicU', panicOnTrue',
+        hst, _, hinfo, htk, hco, hop, hz1, hpan, hterm, hz2p, hkeq⟩ := splitCheckIndexOk_spec hok
+      cases hkeq
+      obtain ⟨-, hpot, hpost⟩ := hz2p
+      rw [hst] at hat
+      have hti' : stg.tailInst = ⟨[(z1, z1t)], .base (.cmp cop lhs rhs)⟩ := by
+        simp [SplitStage.tailInst, hk]
+      rw [hti'] at hrun
+      obtain ⟨n, hn, hev⟩ := indexCheckOp_eval hop hinv
+      obtain ⟨pa, pb, hea, heb, hcmp⟩ := checkIndexOperands_eval hco hev
+      have hstep := stepInst_cmp (ctx := S.ctx) (I := I) (st := hs) (cop := cop) hea heb
+      rw [hcmp] at hstep
+      cases hrun with
+      | step hi hbv =>
+        rw [hstep] at hi; cases hi
+        have henv := bindVals_one hbv
+        subst henv
+        set cond := if isLt then decide (n < len) else !decide (n < len)
+        set env' := env.insert z1 (.int 1 (if cond then 1 else 0))
+        have henvZ1 : env'[z1]? = some (.int 1 (if cond then 1 else 0)) := Std.TreeMap.getElem?_insert_self
+        have hagr : ∀ k, k ∈ stg.preExit.dU → env'[k]? = env[k]? := fun k hkU =>
+          insert_ne (fun he => hz1 (he ▸ hkU))
+        have hinv' : Inv G s base P b r fr env' stg.preExit := invAgree hinv hagr
+        refine ⟨(fun _ h => by cases h), fun _ _ heq => ?_⟩
+        cases heq
+        refine ⟨hrel, hinv', fun dest hgt => ?_, ?_, ?_⟩
+        · simp only at hterm
+          rw [hterm] at hgt
+          simp only [stepTerm, evalOp, henvZ1, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
+            Fe.Sonatina.H.Val.word, ↓reduceIte] at hgt
+          by_cases hlt : n < len
+          · right
+            rw [hk]
+            have hdest : dest = stg.nextU := by
+              cases hlt' : isLt <;> simp [cond, hlt, hlt', hpot] at hgt <;> exact hgt.symm
+            refine ⟨hdest, fr.succ, .single (stepTo_checkIndex hat hinfo htk hn hlt), rfl, rfl, ?_⟩
+            rw [hpost]
+            exact (inv_extend_dU hinv hagr (extra := [z1])).succ
+          · left
+            have hdest : dest = panicU := by
+              cases hlt' : isLt <;> simp [cond, hlt, hlt', hpot] at hgt <;> exact hgt.symm
+            subst hdest
+            exact ⟨.panic 0x32, hpan, stepExits_checkIndex_panic hat hinfo htk hn hlt⟩
+        · intro vals heq; simp only at hterm; rw [hterm] at heq
+          simp [stepTerm, evalOp, henvZ1, Fe.Sonatina.H.Val.isScalar] at heq
+        · intro out heq; simp only at hterm; rw [hterm] at heq
+          simp [stepTerm, evalOp, henvZ1, Fe.Sonatina.H.Val.isScalar] at heq
+      | exit hi => rw [hstep] at hi; cases hi
+      | ub hi => rw [hstep] at hi; cases hi
+      | alloca hi => simp at hi
+      | objAlloc hi => simp at hi
+      | malloc hi => simp at hi
+      | exhausted hi => simp at hi
 
 /-- Soundness of the side block `bMid` of a `divChecked` split: either panics with `0x11` or steps to `nextU`. -/
 theorem divMid_step {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}

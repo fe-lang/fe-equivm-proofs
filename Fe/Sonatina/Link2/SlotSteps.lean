@@ -52,6 +52,13 @@ theorem readCell_run {ρ σ : Type} {s : InterpState} {id : Nat} {path : List Ce
   simp only [readCell, getThe, MonadStateOf.get, StateT.run_bind, stateT_get_run, pure_bind, h, hg]
   rfl
 
+/-- The element type of array type `T` at `.index idx`. -/
+theorem stepTy_index {ρ σ : Type} {P : Program} {T elem : TypeId} {len : Nat} {info : TypeInfo} {idx : Index}
+    (h : P.types[T]? = some info) (hk : info.kind = .array elem len) :
+    (stepTy P T (.index idx) : InterpM ρ σ TypeId) = pure elem := by
+  rw [stepTy, Fold.typeInfo_eq h, pure_bind]
+  simp [hk]
+
 /-- The type of field `k` of the product type `T`. -/
 theorem stepTy_field {ρ σ : Type} {P : Program} {T part : TypeId} {info : TypeInfo} {k : Nat}
     (h : P.types[T]? = some info) (hf : (fieldTys info).bind (·[k]?) = some part) :
@@ -472,6 +479,95 @@ theorem walkState0?_space {P : Program} {sp sp' : AddressSpace} {ty leaf : TypeI
     stateSpace sp = true ∧ stateSpace sp' = true :=
   walkStateOff?_space (walkState0?_to_off h)
 
+/-- Walk a path in state space `sp` (`.storage` or `.transient`) from `ty` where zero-offset non-newtype field
+    steps surround a single `.index idx` step of single-slot element stride (`slots = 1`), returning the leaf space,
+    leaf type, and index. -/
+def walkStateArr? (P : Program) : AddressSpace → TypeId → List Step → Option (AddressSpace × TypeId × Index)
+  | sp, ty, .index idx :: rest =>
+    if stateSpace sp then
+      match P.types[ty]? with
+      | some info =>
+        match info.kind with
+        | .array elem _ =>
+          match (P.types[elem]?.bind (·.storage)).map (·.slots) with
+          | some 1 =>
+            match walkState0? P (pinnedSpace P elem sp) elem rest with
+            | some (sp', leaf) => some (sp', leaf, idx)
+            | none => none
+          | _ => none
+        | _ => none
+      | none => none
+    else none
+  | sp, ty, .field i :: rest =>
+    if stateSpace sp then
+      match P.types[ty]? with
+      | some info =>
+        if (newtype? info).isNone then
+          match (fieldTys info).bind (·[i]?), (info.storage.bind (·.fields)).bind (·[i]?) with
+          | some part, some p =>
+            if p.slot == 0 ∧ (placementLane p).isNone then
+              walkStateArr? P (pinnedSpace P part sp) part rest
+            else none
+          | _, _ => none
+        else none
+      | none => none
+    else none
+  | _, _, _ => none
+
+theorem walkStateArr?_space {P : Program} {sp sp' : AddressSpace} {ty leaf : TypeId} {path : List Step} {idx : Index}
+    (h : walkStateArr? P sp ty path = some (sp', leaf, idx)) :
+    stateSpace sp = true ∧ stateSpace sp' = true := by
+  induction path generalizing sp ty with
+  | nil => simp [walkStateArr?] at h
+  | cons step rest ih =>
+    cases step with
+    | index idx' =>
+      unfold walkStateArr? at h
+      split at h
+      · next hs =>
+        cases hi : P.types[ty]? <;> simp only [hi] at h
+        · cases h
+        · next info =>
+          cases hk : info.kind with
+          | array elem len =>
+            simp only [hk] at h
+            cases hs1 : (P.types[elem]?.bind (·.storage)).map (·.slots) <;> simp only [hs1] at h
+            · cases h
+            · next slots =>
+              cases slots with
+              | zero => cases h
+              | succ s' =>
+                cases s' with
+                | zero =>
+                  cases hw : walkState0? P (pinnedSpace P elem sp) elem rest <;> simp only [hw] at h
+                  · cases h
+                  · cases h; exact ⟨hs, (walkState0?_space hw).2⟩
+                | succ _ => cases h
+          | _ => simp [hk] at h
+      · cases h
+    | field i =>
+      unfold walkStateArr? at h
+      split at h
+      · next hs =>
+        cases hi : P.types[ty]? <;> simp only [hi] at h
+        · cases h
+        · next info =>
+          split at h
+          · split at h
+            · split at h
+              · exact ⟨hs, (ih h).2⟩
+              · cases h
+            · cases h
+          · cases h
+      · cases h
+    | _ => simp [walkStateArr?] at h
+
+theorem walkStateArr?_nonempty {P : Program} {sp sp' : AddressSpace} {ty leaf : TypeId} {path : List Step}
+    {idx : Index} (h : walkStateArr? P sp ty path = some (sp', leaf, idx)) : path.isEmpty = false := by
+  cases path with
+  | nil => simp [walkStateArr?] at h
+  | cons _ _ => rfl
+
 /-- Modulo `wordMod` when `ne` is true (a non-empty path went through `refStep`). -/
 def modIf (ne : Bool) (n : Nat) : Nat := if ne then n % wordMod else n
 
@@ -539,6 +635,81 @@ theorem walkPlain_state0 {ρ σ : Type} {fr : Frame} {sp sp' : AddressSpace} {ad
       pure (.host sp' (modIf (!path.isEmpty) addr) none, leaf, []) := by
   simpa using walkPlain_stateOff P (walkState0?_to_off h)
 
+theorem walkPlain_stateArr {ρ σ : Type} {fr : Frame} {sp sp' : AddressSpace} {addr n : Nat} {ty leaf : TypeId}
+    {path : List Step} {idx : Index} (h : walkStateArr? P sp ty path = some (sp', leaf, idx))
+    (hn : (indexNat fr idx : InterpM ρ σ Nat) = pure n) :
+    (walkPlain P fr (.host sp addr none) ty path : InterpM ρ σ _) =
+      pure (.host sp' ((addr + n) % wordMod) none, leaf, []) := by
+  induction path generalizing sp addr ty with
+  | nil => simp [walkStateArr?] at h
+  | cons step rest ih =>
+    cases step with
+    | index idx' =>
+      unfold walkStateArr? at h
+      split at h
+      · next hs =>
+        have hsp : sp = .storage ∨ sp = .transient := by cases sp <;> simp [stateSpace] at hs ⊢
+        cases hi : P.types[ty]? <;> simp only [hi] at h
+        · cases h
+        · next info =>
+          cases hk : info.kind with
+          | array elem len =>
+            simp only [hk] at h
+            cases hs1 : (P.types[elem]?.bind (·.storage)).map (·.slots) <;> simp only [hs1] at h
+            · cases h
+            · next slots =>
+              cases slots with
+              | zero => cases h
+              | succ s' =>
+                cases s' with
+                | zero =>
+                  cases hw : walkState0? P (pinnedSpace P elem sp) elem rest <;> simp only [hw] at h
+                  · cases h
+                  · cases h
+                    obtain ⟨st, hst, hsl⟩ := Option.map_eq_some_iff.mp hs1
+                    obtain ⟨einfo, heinfo, hest⟩ := Option.bind_eq_some_iff.mp hst
+                    have hstep : (refStep P fr (.host sp addr none) ty (.index idx) : InterpM ρ σ (Ref × TypeId)) =
+                        pure (.host (pinnedSpace P elem sp) ((addr + n) % wordMod) none, elem) := by
+                      rcases hsp with rfl | rfl
+                      all_goals
+                        simp [refStep, stepTy_index hi hk, Fold.typeInfo_eq hi, Fold.typeInfo_eq heinfo, hest,
+                          hn, hsl, pinRef]
+                    simp only [walkPlain, hstep, pure_bind, walkPlain_state0 P hw]
+                    cases rest <;> simp [modIf, wordMod]
+                | succ _ => cases h
+          | _ => simp [hk] at h
+      · cases h
+    | field i =>
+      unfold walkStateArr? at h
+      split at h
+      · next hs =>
+        have hsp : sp = .storage ∨ sp = .transient := by cases sp <;> simp [stateSpace] at hs ⊢
+        cases hi : P.types[ty]? <;> simp only [hi] at h
+        · cases h
+        · next info =>
+          split at h
+          · next hnt =>
+            simp only [Option.isNone_iff_eq_none] at hnt
+            split at h
+            · next part p hf hp =>
+              split at h
+              · next hlane =>
+                simp only [Option.isNone_iff_eq_none, beq_iff_eq] at hlane
+                obtain ⟨hp0, hln⟩ := hlane
+                obtain ⟨pls, hpls, hpi⟩ := Option.bind_eq_some_iff.mp hp
+                have hstep : (refStep P fr (.host sp addr none) ty (.field i) : InterpM ρ σ (Ref × TypeId)) =
+                    pure (.host (pinnedSpace P part sp) (addr % wordMod) none, part) := by
+                  rcases hsp with rfl | rfl
+                  all_goals
+                    simp [refStep, stepTy_field hi hf, Fold.typeInfo_eq hi, hnt, hpls, hpi, hln, hp0, pinRef]
+                simp only [walkPlain, hstep, pure_bind, ih h]
+                simp [wordMod, Nat.mod_add_mod]
+              · cases h
+            · cases h
+          · cases h
+      · cases h
+    | _ => simp [walkStateArr?] at h
+
 private theorem specHost_tload (r : Nat) (c : List (String × ByteArray)) (k : Nat) :
     (specHost r c).tload k = (do return (← Fe.EVM.tload (.ofNat k)).toNat) := rfl
 
@@ -560,6 +731,43 @@ def stateStored (I : ExecutionEnv) (sp : AddressSpace) (w : World) (slot val : N
         (acc.updateTransientStorage (UInt256.ofNat slot) (UInt256.ofNat val))
     { w with accounts := accounts' }
 
+/-- `define v = load place` of a 256-bit integer in `.storage` or `.transient` from any `walkPlain` into `sp'`. -/
+theorem steps_stateLoadWalk {regionLen : Nat} {creations : List (String × ByteArray)} {fr : Frame} {blk : Block}
+    {id' v : Nat} {place : IR.Place} {mode : ReadMode} {sp sp' : AddressSpace} {addr off : Nat}
+    {baseTy leaf : TypeId} {tinfo : TypeInfo} {sg : Bool} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.load place mode)⟩)
+    (hbase : (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+      pure (.host sp addr none, baseTy, place.path.toList, fr))
+    (hwalk : ∀ fr' : Frame, fr'.env = fr.env →
+      (walkPlain P fr' (.host sp addr none) baseTy place.path.toList : InterpM Env World _) =
+        pure (.host sp' (modIf (!place.path.toList.isEmpty) (addr + off)) none, leaf, []))
+    (hsp : stateSpace sp' = true) (ht : P.types[place.ty]? = some tinfo) (hint : tinfo.kind = .int 256 sg)
+    (hv : v < fr.env.size) :
+    Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
+      ⟨(fr.setVal v (.int ((Sem.IntTy.mk 256 sg).ofPattern (stateVal I sp' w (addr + off) % 2 ^ 256)))).succ :: rest⟩
+      s w := by
+  have hsp' : sp' = .storage ∨ sp' = .transient := by cases sp' <;> simp [stateSpace] at hsp ⊢
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host sp addr none) baseTy place.path.toList
+      (.load v place.ty)] } :: rest⟩) (s₁ := s) (w₁ := w) ?_
+    (.step (m₁ := ⟨{ fr with work := [.define v (.int ((Sem.IntTy.mk 256 sg).ofPattern
+      (stateVal I sp' w (addr + off) % 2 ^ 256)))] } :: rest⟩) (s₁ := s) (w₁ := w) ?_ (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P _ h]
+    simp only [execStatement, statementWork, hbase, pure_bind]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, hwalk { fr with work := _ } rfl, afterPlace, loadRef]
+    rcases hsp' with rfl | rfl
+    · rw [loadState]
+      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateRead, specHost_sload,
+        uInt256_ofNat_modIf, stateVal]
+      rfl
+    · rw [loadState]
+      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateRead, specHost_tload]
+      simp [Fe.EVM.tload, uInt256_ofNat_modIf, stateVal]
+      rfl
+  · exact stepTo_define P _ I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
 /-- `define v = load place` of a 256-bit integer in `.storage` or `.transient` along a field path with cumulative
     slot offset `off`. -/
 theorem steps_stateLoadOff {regionLen : Nat} {creations : List (String × ByteArray)} {fr : Frame} {blk : Block}
@@ -572,30 +780,57 @@ theorem steps_stateLoadOff {regionLen : Nat} {creations : List (String × ByteAr
     (ht : P.types[place.ty]? = some tinfo) (hint : tinfo.kind = .int 256 sg) (hv : v < fr.env.size) :
     Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
       ⟨(fr.setVal v (.int ((Sem.IntTy.mk 256 sg).ofPattern (stateVal I sp' w (addr + off) % 2 ^ 256)))).succ :: rest⟩
+      s w :=
+  steps_stateLoadWalk P I h hbase (fun _ _ => walkPlain_stateOff P hwalk) (walkStateOff?_space hwalk).2 ht hint hv
+
+/-- `store place ← op` of a 256-bit integer in `.storage` or `.transient` from any `walkPlain` into `sp'`;
+    under a static call the walk ends the run with `static`. -/
+theorem steps_stateStoreWalk {regionLen : Nat} {creations : List (String × ByteArray)} {fr : Frame} {blk : Block}
+    {id' : Nat} {place : IR.Place} {op : Operand} {sp sp' : AddressSpace} {addr off : Nat} {baseTy leaf : TypeId}
+    {tinfo : TypeInfo} {sg : Bool} {n : Int} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .store place op⟩)
+    (hbase : (placeBase P fr place : InterpM Env World (Ref × TypeId × List Step × Frame)) =
+      pure (.host sp addr none, baseTy, place.path.toList, fr))
+    (hwalk : ∀ fr' : Frame, fr'.env = fr.env →
+      (walkPlain P fr' (.host sp addr none) baseTy place.path.toList : InterpM Env World _) =
+        pure (.host sp' (modIf (!place.path.toList.isEmpty) (addr + off)) none, leaf, []))
+    (hsp : stateSpace sp' = true) (ht : P.types[place.ty]? = some tinfo) (hint : tinfo.kind = .int 256 sg)
+    (hx : fr.env[op.value]? = some (some (.int n))) :
+    (I.perm = true → Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s
+        (stateStored I sp' w (addr + off) ((Sem.IntTy.mk 256 sg).pattern n))) ∧
+      (I.perm = false → ∃ m, Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w m s w ∧
+        StepExits P (specHost regionLen creations) I m s w .static) := by
+  have hsp' : sp' = .storage ∨ sp' = .transient := by cases sp' <;> simp [stateSpace] at hsp ⊢
+  have h₁ : StepTo P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
+      ⟨{ fr with work := [.walk (.host sp addr none) baseTy place.path.toList (.store place.ty (.int n))] } :: rest⟩
       s w := by
-  have hsp' : sp' = .storage ∨ sp' = .transient := by
-    have hs := (walkStateOff?_space hwalk).2
-    cases sp' <;> simp [stateSpace] at hs ⊢
-  refine .step (m₁ := ⟨{ fr with work := [.walk (.host sp addr none) baseTy place.path.toList
-      (.load v place.ty)] } :: rest⟩) (s₁ := s) (w₁ := w) ?_
-    (.step (m₁ := ⟨{ fr with work := [.define v (.int ((Sem.IntTy.mk 256 sg).ofPattern
-      (stateVal I sp' w (addr + off) % 2 ^ 256)))] } :: rest⟩) (s₁ := s) (w₁ := w) ?_ (.single ?_))
-  · unfold StepTo
+    unfold StepTo
     rw [step_atStmt P _ h]
-    simp only [execStatement, statementWork, hbase, pure_bind]
+    simp only [execStatement, statementWork, Frame.value, hx, hbase, pure_bind]
     rfl
+  refine ⟨fun hp => .step h₁ (.step (m₁ := ⟨{ fr with work := [.finish] } :: rest⟩) (s₁ := s)
+    (w₁ := stateStored I sp' w (addr + off) ((Sem.IntTy.mk 256 sg).pattern n)) ?_ (.single ?_)), fun hp => ⟨_, .single h₁, ?_⟩⟩
   · unfold StepTo
-    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain_stateOff P hwalk, afterPlace, loadRef]
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, hwalk { fr with work := _ } rfl, afterPlace, storeRef]
     rcases hsp' with rfl | rfl
-    · rw [loadState]
-      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateRead, specHost_sload,
-        uInt256_ofNat_modIf, stateVal]
+    · rw [storeState]
+      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_sstore, Fe.EVM.sstore]
+      simp [hp, uInt256_ofNat_modIf, stateStored, stored]
       rfl
-    · rw [loadState]
-      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateRead, specHost_tload]
-      simp [Fe.EVM.tload, uInt256_ofNat_modIf, stateVal]
+    · rw [storeState]
+      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_tstore, Fe.EVM.tstore]
+      simp [hp, uInt256_ofNat_modIf, stateStored]
       rfl
-  · exact stepTo_define P _ I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+  · exact stepTo_finish P _ I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl
+  · unfold StepExits
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, hwalk { fr with work := _ } rfl, afterPlace, storeRef]
+    rcases hsp' with rfl | rfl
+    · rw [storeState]
+      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_sstore, Fe.EVM.sstore]
+      simp [hp]
+    · rw [storeState]
+      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_tstore, Fe.EVM.tstore]
+      simp [hp]
 
 /-- `store place ← op` of a 256-bit integer in `.storage` or `.transient` along a field path with cumulative slot
     offset `off`; under a static call the walk ends the run with `static`. -/
@@ -610,40 +845,38 @@ theorem steps_stateStoreOff {regionLen : Nat} {creations : List (String × ByteA
     (I.perm = true → Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s
         (stateStored I sp' w (addr + off) ((Sem.IntTy.mk 256 sg).pattern n))) ∧
       (I.perm = false → ∃ m, Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w m s w ∧
-        StepExits P (specHost regionLen creations) I m s w .static) := by
-  have hsp' : sp' = .storage ∨ sp' = .transient := by
-    have hs := (walkStateOff?_space hwalk).2
-    cases sp' <;> simp [stateSpace] at hs ⊢
-  have h₁ : StepTo P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
-      ⟨{ fr with work := [.walk (.host sp addr none) baseTy place.path.toList (.store place.ty (.int n))] } :: rest⟩
-      s w := by
-    unfold StepTo
-    rw [step_atStmt P _ h]
-    simp only [execStatement, statementWork, Frame.value, hx, hbase, pure_bind]
-    rfl
-  refine ⟨fun hp => .step h₁ (.step (m₁ := ⟨{ fr with work := [.finish] } :: rest⟩) (s₁ := s)
-    (w₁ := stateStored I sp' w (addr + off) ((Sem.IntTy.mk 256 sg).pattern n)) ?_ (.single ?_)), fun hp => ⟨_, .single h₁, ?_⟩⟩
+        StepExits P (specHost regionLen creations) I m s w .static) :=
+  steps_stateStoreWalk P I h hbase (fun _ _ => walkPlain_stateOff P hwalk) (walkStateOff?_space hwalk).2 ht hint hx
+
+/-- `borrow` or `makeView` of a state slot `ad` along any `walkPlain` into whole-slot `sp'` (in no partial lane)
+    at `(ad + off) % wordMod`. -/
+theorem steps_stateAccessWalk {fr : Frame} {blk : Block} {st : Statement} {v ad off : Nat}
+    {pty : TypeId} {isMut : Bool} {sp sp' : AddressSpace} {baseTy leaf : TypeId} {path : List Step}
+    {lane : Option Sem.Lane} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk st)
+    (hwalk0 : StepTo P host I ⟨fr :: rest⟩ s w
+      ⟨{ fr with work := [.walk (.host sp ad none) baseTy path (.borrow v pty isMut)] } :: rest⟩ s w)
+    (hwalk : ∀ fr' : Frame, fr'.env = fr.env →
+      (walkPlain P fr' (.host sp ad none) baseTy path : InterpM Env World _) =
+        pure (.host sp' ((ad + off) % wordMod) lane, leaf, []))
+    (hsp : stateSpace sp' = true) (hlane : lane.all (!·.partial) = true) (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w
+      ⟨(fr.setVal v (.ref (.host sp' ((ad + off) % wordMod) none))).succ :: rest⟩ s w := by
+  have hsp' : sp' = .storage ∨ sp' = .transient := by cases sp' <;> simp [stateSpace] at hsp ⊢
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host sp ad none) baseTy path (.borrow v pty isMut)] } :: rest⟩)
+    (s₁ := s) (w₁ := w) hwalk0
+    (.step (m₁ := ⟨{ fr with work :=
+      [.define v (.ref (.host sp' ((ad + off) % wordMod) none))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
   · unfold StepTo
-    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain_stateOff P hwalk, afterPlace, storeRef]
-    rcases hsp' with rfl | rfl
-    · rw [storeState]
-      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_sstore, Fe.EVM.sstore]
-      simp [hp, uInt256_ofNat_modIf, stateStored, stored]
-      rfl
-    · rw [storeState]
-      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_tstore, Fe.EVM.tstore]
-      simp [hp, uInt256_ofNat_modIf, stateStored]
-      rfl
-  · exact stepTo_finish P _ I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl
-  · unfold StepExits
-    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain_stateOff P hwalk, afterPlace, storeRef]
-    rcases hsp' with rfl | rfl
-    · rw [storeState]
-      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_sstore, Fe.EVM.sstore]
-      simp [hp]
-    · rw [storeState]
-      simp only [typeInfo, ht, expectSome_some, pure_bind, hint, stateWrite, specHost_tstore, Fe.EVM.tstore]
-      simp [hp]
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, hwalk { fr with work := _ } rfl, afterPlace]
+    cases hl : lane with
+    | none => rcases hsp' with rfl | rfl <;> cases isMut <;> simp [packedLane?, wholeRef]
+    | some l =>
+      rw [hl] at hlane
+      simp only [Option.all_some, Bool.not_eq_true'] at hlane
+      rcases hsp' with rfl | rfl <;> cases isMut <;> simp [packedLane?, wholeRef, hlane]
+  · exact stepTo_define P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
 /-- `define v = load place` of a 256-bit integer in `.storage` or `.transient` along a zero-offset field path. -/
 theorem steps_stateLoad {regionLen : Nat} {creations : List (String × ByteArray)} {fr : Frame} {blk : Block}

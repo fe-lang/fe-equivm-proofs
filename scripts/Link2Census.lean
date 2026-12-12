@@ -369,7 +369,7 @@ def takeStagePrefixWhy (r : FnRec) (bu : Nat) (body : List HStmt) :
       if b' = bu ∧ a = pos ∧ a ≤ z ∧ z ≤ a + 2 ∧ z < body.length then do
         let (pre, sp, rem) ← takeStagePrefixWhy r bu body rest z
         pure ((st, (body.drop a).take (z - a)) :: pre, sp, rem)
-      else if b' = bu ∧ a = pos ∧ a + 1 = body.length ∧ z = body.length then
+      else if b' = bu ∧ a = pos ∧ (a + 1 = body.length ∨ a + 2 = body.length) ∧ z = body.length then
         pure ([], st, rest)
       else if b' ≠ bu then throw "ranges: an entry-block statement in another U block"
       else if a ≠ pos || z < a then throw "ranges: not in order"
@@ -397,10 +397,25 @@ def readStageWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (b 
   let some i1 := bU.body[bU.body.length - 1]? | throw "split: empty U block"
   unless bUNext.phis.isEmpty do throw "split: next U block has phis"
   match r.stmts.lookup sp.id with
-  | some [_] =>
-    let some (kind, postExit) := splitCheckedOk P b r bU uNext preExit sp i1
-      | throw s!"statement: {stmtName P sp} (split checked)"
-    pure (⟨u, bU, pos, a, preSegs, preExit, sp, kind, uNext, 0, postExit⟩, remSts)
+  | some [⟨_, a1, z1⟩] =>
+    if z1 - a1 = 1 then
+      match sp.kind with
+      | .checkIndex _ _ =>
+        let some (kind, postExit) := splitCheckIndexOk P r bU uNext preExit sp i1 none
+          | throw s!"statement: {stmtName P sp} (split checkIndex)"
+        pure (⟨u, bU, pos, a, preSegs, preExit, sp, kind, uNext, 0, postExit⟩, remSts)
+      | _ =>
+        let some (kind, postExit) := splitCheckedOk P b r bU uNext preExit sp i1
+          | throw s!"statement: {stmtName P sp} (split checked)"
+        pure (⟨u, bU, pos, a, preSegs, preExit, sp, kind, uNext, 0, postExit⟩, remSts)
+    else if z1 - a1 = 2 then
+      if 2 ≤ bU.body.length then
+        let some i0 := bU.body[bU.body.length - 2]? | throw "split: short U block"
+        let some (kind, postExit) := splitCheckIndexOk P r bU uNext preExit sp i0 (some i1)
+          | throw s!"statement: {stmtName P sp} (split checkIndex)"
+        pure (⟨u, bU, pos, a, preSegs, preExit, sp, kind, uNext, 0, postExit⟩, remSts)
+      else throw "split: short U block"
+    else throw "split: stage tail length"
   | some [_, ⟨bu2, a2, z2⟩] =>
     if bu2 = uNext ∧ a2 = 0 ∧ z2 = 1 then
       let some i2 := bUNext.body[0]? | throw "split: next U block empty"

@@ -951,5 +951,155 @@ theorem slot2_root_sim : FuncSim slot2E2EProg slot2E2EMod slot2RootRec :=
 theorem slot2_cap_sim : FuncSim slot2E2EProg slot2E2EMod slot2CapRec :=
   checkFn_sound accept_slot2_e2e (List.mem_cons_of_mem _ List.mem_cons_self)
 
+/-! ### Dynamic and constant single-slot-stride array `.index` (`load`, `store`, `borrow`, + `checkIndex` E2E) -/
+
+/-- Types extend `stoProg3` (`0..10`):
+    11=`[u256; 3]` (stride 1), 12=`[Pair; 3]` (stride 2), 13=`mut [u256; 3]`,
+    14=`ArrBox` (`{ arr : [u256; 3] }` at slot 0), 15=`mut ArrBox`. -/
+def arrProg : Program :=
+  let arrU256Ty : TypeInfo :=
+    { name := "[u256; 3]", kind := .array 0 3, memory := none,
+      storage := some ⟨3, none, none, #[false, false, false]⟩,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let arrPairTy : TypeInfo :=
+    { name := "[Pair; 3]", kind := .array 2 3, memory := none,
+      storage := some ⟨6, none, none, #[false, false, false, false, false, false]⟩,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let arrU256Ref : TypeInfo :=
+    { name := "mut [u256; 3]", kind := .capability .mut 11, memory := none, storage := none,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let arrBoxTy : TypeInfo :=
+    { name := "ArrBox", kind := .struct #[⟨some "arr", 11⟩], memory := none,
+      storage := some ⟨3, some #[⟨0, none, false, false, false⟩], none, #[false, false, false]⟩,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  let arrBoxRef : TypeInfo :=
+    { name := "mut ArrBox", kind := .capability .mut 14, memory := none, storage := none,
+      pinned := none, dynString := false, dropGlue := false, needsDrop := false, dropImpl := none }
+  { stoProg3 with types := stoProg3.types ++ #[arrU256Ty, arrPairTy, arrU256Ref, arrBoxTy, arrBoxRef] }
+
+def arrBody : Body :=
+  let bd0 : ProviderBinding := ⟨0, 11, true, .contractField 0, .place, .storage, some 11⟩
+  let bd1 : ProviderBinding := ⟨1, 11, true, .contractField 1, .place, .transient, some 11⟩
+  let bd2 : ProviderBinding := ⟨2, 12, true, .contractField 2, .place, .storage, some 12⟩
+  let bd3 : ProviderBinding := ⟨3, 14, true, .contractField 3, .place, .storage, some 14⟩
+  { (default : Body) with
+    roots := #[⟨.provider bd0, 11, .storage, true⟩, ⟨.provider bd1, 11, .transient, true⟩,
+      ⟨.provider bd2, 12, .storage, true⟩, ⟨.provider bd3, 14, .storage, true⟩]
+    values := #[
+      ⟨0, false, .entryParam 0, none⟩,   -- v0 : u256 index
+      ⟨1, false, .entryParam 1, none⟩,   -- v1 : u8 index
+      ⟨13, false, .statement 0 0, none⟩, -- v2 : mut [u256; 3]
+      ⟨15, false, .statement 0 1, none⟩, -- v3 : mut ArrBox
+      ⟨0, false, .statement 0 2, none⟩    -- v4 : u256
+    ] }
+
+def arrRec : FnRec :=
+  { draRec with
+    roots := [(0, .param 3), (1, .param 4), (2, .param 5), (3, .param 6)],
+    values := [(0, .value 1), (1, .value 2), (2, .value 7), (3, .value 8), (4, .value 10)] }
+
+def addVars (u1 u2 dst : Nat) : HStmt :=
+  ⟨[(dst, .int 256)], .base (.bin .add (.var u1) (.var u2))⟩
+
+-- accepted (`stateLoad2Ok`, `stateStore2Ok`, `provBorrowOk`): dynamic `.index (.value 0)` & constant `.index (.const 2)`
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}⟩
+    (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, sloadInst (.var 9) 10] =
+    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 3], {}⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}⟩
+    (loadRootPath 4 0 #[.index (.value 0)]) [addVars 1 3 9, sloadInst (.var 9) 10] =
+    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 3], {}⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 4], {}⟩
+    (loadRootPath 4 1 #[.index (.value 0)]) [addVars 4 1 9, tloadInst (.var 9) 10] =
+    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 4], {}⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (4, .word 256 false)], [1, 3, 10], {}⟩
+    (storeRootPath 0 #[.index (.value 0)] 4) [addVars 1 3 9, sstoreInst (.var 9) (.var 10)] =
+    some ⟨[(0, .word 256 false), (4, .word 256 false)], [9, 1, 3, 10], {}⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (4, .word 256 false)], [1, 4, 10], {}⟩
+    (storeRootPath 1 #[.index (.value 0)] 4) [addVars 4 1 9, tstoreInst (.var 9) (.var 10)] =
+    some ⟨[(0, .word 256 false), (4, .word 256 false)], [9, 1, 4, 10], {}⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (2, .stateRef .storage)], [1, 7], {}⟩
+    (loadCapPath 4 2 #[.index (.value 0)]) [addVars 7 1 9, sloadInst (.var 9) 10] =
+    some ⟨[(4, .word 256 false), (0, .word 256 false), (2, .stateRef .storage)], [10, 9, 1, 7], {}⟩ := by
+  decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[], [3], {}⟩
+    (loadRootPath 4 0 #[.index (.const 2)]) [addOff 3 2 9, sloadInst (.var 9) 10] =
+    some ⟨[(4, .word 256 false)], [10, 9, 3], {}⟩ := by decide +kernel
+example : slotOk arrProg arrBody { arrRec with values := (2, .value 9) :: arrRec.values }
+    ⟨[(0, .word 256 false), (3, .stateRef .storage)], [1, 8], {}⟩
+    (capBorrowStmt 2 3 #[.field 0, .index (.value 0)] .mut) [addVars 8 1 9] =
+    some ⟨[(2, .stateRef .storage), (0, .word 256 false), (3, .stateRef .storage)], [9, 1, 8], {}⟩ := by
+  decide +kernel
+example : slotOk arrProg arrBody { arrRec with values := (2, .value 9) :: arrRec.values }
+    ⟨[(0, .word 256 false)], [1, 4], {}⟩
+    (borrowStmt 2 1 #[.index (.value 0)] .ref) [addVars 1 4 9] =
+    some ⟨[(2, .stateRef .transient), (0, .word 256 false)], [9, 1, 4], {}⟩ := by decide +kernel
+
+-- refused: multi-slot stride (`arrPairTy`), signed/narrow index, clobbered `u1`, wrong instruction/space
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 5], {}⟩
+    (loadRootPath 4 2 #[.index (.value 0)]) [addVars 5 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 true)], [1, 3], {}⟩
+    (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(1, .word 8 false)], [2, 3], {}⟩
+    (loadRootPath 4 0 #[.index (.value 1)]) [addVars 3 2 9, sloadInst (.var 9) 10] = none := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3, 9], {}⟩
+    (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}⟩
+    (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, tloadInst (.var 9) 10] = none := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (3, .stateRef .storage)], [1, 8], {}⟩
+    (capBorrowStmt 2 3 #[.field 0, .index (.value 0)] .mut) [subOff 8 1 9] = none := by decide +kernel
+
+-- End-to-end `checkFns` + `checkFn_sound`: `checkIndex` split stage followed by dynamic storage load + transient store
+private def arrE2EBody : Body :=
+  let bd0 : ProviderBinding := ⟨0, 11, true, .contractField 0, .place, .storage, some 11⟩
+  let bd1 : ProviderBinding := ⟨1, 11, true, .contractField 1, .place, .transient, some 11⟩
+  { (default : Body) with
+    paramCount := 1,
+    inputs := #[⟨.param 0 .memory false, .value 0⟩],
+    roots := #[⟨.provider bd0, 11, .storage, true⟩, ⟨.provider bd1, 11, .transient, true⟩],
+    values := #[
+      ⟨0, false, .entryParam 0, none⟩,   -- v0 : u256 index
+      ⟨0, false, .statement 0 1, none⟩    -- v1 : u256 loaded elem
+    ],
+    blocks := #[⟨#[], #[
+      ⟨0, .checkIndex (.value 0) 11⟩,
+      ⟨1, .define 1 (.load ⟨.root 0, #[.index (.value 0)], 0⟩ .copy)⟩,
+      ⟨2, .store ⟨.root 1, #[.index (.value 0)], 0⟩ ⟨1, .copy⟩⟩
+    ], .«return» (some ⟨1, .copy⟩)⟩] }
+
+private def arrE2EProg : Program :=
+  { arrProg with
+    funcs := #[{ name := "arr_e2e", mayReturn := true, kind := .body .func false false 1 arrE2EBody }] }
+
+private def arrE2EFunc : HFunc :=
+  { name := "arr_e2e", params := [(0, .int 256), (1, .int 256), (2, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [
+        ⟨[(10, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 3))⟩,
+        ⟨[(11, .int 1)], .base (.isZero (.var 10))⟩
+      ], .base (.br (.var 11) 9 2)⟩,
+      ⟨2, [], [
+        addVars 1 0 12,
+        sloadInst (.var 12) 13,
+        addVars 0 2 14,
+        tstoreInst (.var 14) (.var 13)
+      ], .base (.ret [.var 13])⟩,
+      ⟨9, [], [], .revertWord (.imm 32 1313373041) (.imm 256 50)⟩
+    ] }
+
+private def arrE2ERec : FnRec :=
+  { symbol := "arr_e2e", origin := .body 0 [.word 256 false] false,
+    params := [⟨.param 0, .word 256 false⟩, ⟨.effect 0, .stateRef .storage⟩, ⟨.effect 1, .stateRef .transient⟩],
+    ret := .word 256 false, prologue := [], blocks := [(0, [1, 2])], helpers := [(9, .panic 50)],
+    values := [(0, .value 0), (1, .value 13)], roots := [(0, .param 1), (1, .param 2)],
+    stmts := [(0, [⟨1, 0, 2⟩]), (1, [⟨2, 0, 2⟩]), (2, [⟨2, 2, 4⟩])],
+    phis := [], paramStores := [], edges := [], sides := [], terms := [] }
+
+theorem accept_arr_e2e : checkFns arrE2EProg { (default : HModule) with funcs := [arrE2EFunc] } [arrE2ERec] = true := by
+  decide +kernel
+
+theorem arr_e2e_sim : FuncSim arrE2EProg { (default : HModule) with funcs := [arrE2EFunc] } arrE2ERec :=
+  checkFn_sound accept_arr_e2e List.mem_cons_self
+
 end Fe.Link2.Reader
 

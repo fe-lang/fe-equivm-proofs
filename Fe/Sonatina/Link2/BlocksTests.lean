@@ -798,6 +798,199 @@ theorem reject_deadInLiveBlock :
           values := [(0, .value 0), (1, .imm 1 0), (2, .value 7)] }] = false := by
   decide +kernel
 
+-- 8. checkIndex (Panic(0x32) = 50): 2-inst (`cmp .lt` + `isZero`), `gt` variant, 1-inst (`ge` / swapped `lt`), 0-inst fold
+private def c5ArrTypes : Array TypeInfo :=
+  c5Types.push
+    { name := "[u256; 3]", kind := .array 1 3,
+      storage := some ⟨3, none, none, #[false, false, false]⟩, memory := none, «pinned» := none,
+      needsDrop := false, dropGlue := false, dropImpl := none, dynString := false }
+
+private def mkC5ArrProg (name : String) (b : Body) : Program :=
+  { mkC5Prog name b with types := c5ArrTypes }
+
+private def panic50Term : HTerm := .revertWord (.imm 32 1313373041) (.imm 256 50)
+
+private def chkIdxBody (idx : Index := .value 0) : Body := mkBody 1
+  #[⟨.param 0 .memory false, .value 0⟩]
+  #[mkVal 1 (.entryParam 0)]
+  #[]
+  #[⟨#[], #[⟨0, .checkIndex idx 5⟩], .«return» (some ⟨0, .copy⟩)⟩]
+
+private def chkIdxProg : Program := mkC5ArrProg "c5_chkidx" (chkIdxBody)
+
+private def chkIdx2Func : HFunc :=
+  { name := "c5_chkidx", params := [(0, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [
+        ⟨[(10, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 3))⟩,
+        ⟨[(11, .int 1)], .base (.isZero (.var 10))⟩
+      ], .base (.br (.var 11) 9 2)⟩,
+      ⟨2, [], [], .base (.ret [.var 0])⟩,
+      ⟨9, [], [], panic50Term⟩
+    ] }
+
+private def chkIdx2Rec : FnRec := mkC5Rec "c5_chkidx"
+  [⟨.param 0, .word 256 false⟩] [.word 256 false] (.word 256 false)
+  [(0, [1, 2])] [(9, .panic 50)] [(0, .value 0)] [(0, [⟨1, 0, 2⟩])]
+
+theorem accept_chkIdx2 : checkFns chkIdxProg (mkMod chkIdx2Func) [chkIdx2Rec] = true := by
+  decide +kernel
+
+theorem chkIdx2_sim : FuncSim chkIdxProg (mkMod chkIdx2Func) chkIdx2Rec :=
+  checkFn_sound accept_chkIdx2 List.mem_cons_self
+
+private def chkIdxPreBody : Body := mkBody 1
+  #[⟨.param 0 .memory false, .value 0⟩]
+  #[mkVal 1 (.entryParam 0), mkVal 1 (.statement 0 0)]
+  #[]
+  #[⟨#[], #[
+      ⟨0, .define 1 (.binary (.add .checked) ⟨0, .copy⟩ ⟨0, .copy⟩)⟩,
+      ⟨1, .checkIndex (.value 1) 5⟩
+    ], .«return» (some ⟨1, .copy⟩)⟩]
+
+private def chkIdxPreProg : Program := mkC5ArrProg "c5_chkidx_pre" chkIdxPreBody
+
+private def chkIdxPreFunc : HFunc :=
+  { name := "c5_chkidx_pre", params := [(0, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 256), (11, .int 1)], .base (.ovf .uaddo (.var 0) (.var 0))⟩],
+        .base (.br (.var 11) 8 2)⟩,
+      ⟨2, [], [
+        ⟨[(12, .int 1)], .base (.cmp .gt (.imm 256 3) (.var 10))⟩,
+        ⟨[(13, .int 1)], .base (.isZero (.var 12))⟩
+      ], .base (.br (.var 13) 9 3)⟩,
+      ⟨3, [], [], .base (.ret [.var 10])⟩,
+      ⟨8, [], [], panic11Term⟩,
+      ⟨9, [], [], panic50Term⟩
+    ] }
+
+private def chkIdxPreRec : FnRec := mkC5Rec "c5_chkidx_pre"
+  [⟨.param 0, .word 256 false⟩] [.word 256 false] (.word 256 false)
+  [(0, [1, 2, 3])] [(8, .panic 17), (9, .panic 50)] [(0, .value 0), (1, .value 10)]
+  [(0, [⟨1, 0, 1⟩]), (1, [⟨2, 0, 2⟩])]
+
+theorem accept_chkIdxGtPre : checkFns chkIdxPreProg (mkMod chkIdxPreFunc) [chkIdxPreRec] = true := by
+  decide +kernel
+
+theorem chkIdxGtPre_sim : FuncSim chkIdxPreProg (mkMod chkIdxPreFunc) chkIdxPreRec :=
+  checkFn_sound accept_chkIdxGtPre List.mem_cons_self
+
+private def chkIdx1GeFunc : HFunc :=
+  { chkIdx2Func with
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 1)], .base (.cmp .ge (.var 0) (.imm 256 3))⟩], .base (.br (.var 10) 9 2)⟩,
+      ⟨2, [], [], .base (.ret [.var 0])⟩,
+      ⟨9, [], [], panic50Term⟩
+    ] }
+
+private def chkIdx1LtSwapFunc : HFunc :=
+  { chkIdx2Func with
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 3))⟩], .base (.br (.var 10) 2 9)⟩,
+      ⟨2, [], [], .base (.ret [.var 0])⟩,
+      ⟨9, [], [], panic50Term⟩
+    ] }
+
+private def chkIdx1Rec : FnRec := { chkIdx2Rec with stmts := [(0, [⟨1, 0, 1⟩])] }
+
+theorem accept_chkIdx1Ge : checkFns chkIdxProg (mkMod chkIdx1GeFunc) [chkIdx1Rec] = true := by
+  decide +kernel
+
+theorem chkIdx1Ge_sim : FuncSim chkIdxProg (mkMod chkIdx1GeFunc) chkIdx1Rec :=
+  checkFn_sound accept_chkIdx1Ge List.mem_cons_self
+
+theorem accept_chkIdx1LtSwap : checkFns chkIdxProg (mkMod chkIdx1LtSwapFunc) [chkIdx1Rec] = true := by
+  decide +kernel
+
+theorem chkIdx1LtSwap_sim : FuncSim chkIdxProg (mkMod chkIdx1LtSwapFunc) chkIdx1Rec :=
+  checkFn_sound accept_chkIdx1LtSwap List.mem_cons_self
+
+private def chkIdx0Prog : Program := mkC5ArrProg "c5_chkidx0" (chkIdxBody (.const 2))
+private def chkIdx0ValBody : Body := mkBody 1
+  #[⟨.param 0 .memory false, .value 0⟩]
+  #[mkVal 1 (.entryParam 0), mkVal 1 (.statement 0 0)]
+  #[]
+  #[⟨#[], #[
+      ⟨0, .define 1 (.const (.value (.int 1 ⟨2⟩)))⟩,
+      ⟨1, .checkIndex (.value 1) 5⟩
+    ], .«return» (some ⟨0, .copy⟩)⟩]
+
+private def chkIdx0ValProg : Program := mkC5ArrProg "c5_chkidx0v" chkIdx0ValBody
+
+private def chkIdx0Func (name : String) : HFunc :=
+  { name, params := [(0, .int 256)], rets := [.int 256],
+    blocks := [⟨0, [], [], .base (.jump 1)⟩, ⟨1, [], [], .base (.ret [.var 0])⟩] }
+
+private def chkIdx0Rec : FnRec := mkC5Rec "c5_chkidx0"
+  [⟨.param 0, .word 256 false⟩] [.word 256 false] (.word 256 false)
+  [(0, [1])] [] [(0, .value 0)] [(0, [⟨1, 0, 0⟩])]
+
+private def chkIdx0ValRec : FnRec := mkC5Rec "c5_chkidx0v"
+  [⟨.param 0, .word 256 false⟩] [.word 256 false] (.word 256 false)
+  [(0, [1])] [] [(0, .value 0), (1, .imm 256 2)] [(0, [⟨1, 0, 0⟩]), (1, [⟨1, 0, 0⟩])]
+
+theorem accept_chkIdx0 :
+    checkFns chkIdx0Prog (mkMod (chkIdx0Func "c5_chkidx0")) [chkIdx0Rec] = true ∧
+    checkFns chkIdx0ValProg (mkMod (chkIdx0Func "c5_chkidx0v")) [chkIdx0ValRec] = true := by
+  decide +kernel
+
+theorem chkIdx0_sim : FuncSim chkIdx0Prog (mkMod (chkIdx0Func "c5_chkidx0")) chkIdx0Rec :=
+  checkFn_sound accept_chkIdx0.1 List.mem_cons_self
+
+-- Negative tests for checkIndex (wrong panic code, swapped branches, wrong len, clobbered z1/z2, OOB 0-inst)
+theorem reject_chkIdxWrongPanic :
+    checkFns chkIdxProg (mkMod { chkIdx2Func with blocks := chkIdx2Func.blocks.map fun b =>
+      if b.id == 9 then { b with term := panic11Term } else b })
+      [{ chkIdx2Rec with helpers := [(9, .panic 17)] }] = false ∧
+    checkFns chkIdxProg (mkMod { chkIdx2Func with blocks := chkIdx2Func.blocks.map fun b =>
+      if b.id == 9 then { b with term := panic11Term } else b })
+      [chkIdx2Rec] = false := by
+  decide +kernel
+
+theorem reject_chkIdxSwappedBranches :
+    checkFns chkIdxProg (mkMod { chkIdx2Func with blocks := chkIdx2Func.blocks.map fun b =>
+      if b.id == 1 then { b with term := .base (.br (.var 11) 2 9) } else b })
+      [chkIdx2Rec] = false := by
+  decide +kernel
+
+theorem reject_chkIdxWrongLen :
+    checkFns chkIdxProg (mkMod { chkIdx2Func with blocks := chkIdx2Func.blocks.map fun b =>
+      if b.id == 1 then { b with body := [
+        ⟨[(10, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 4))⟩,
+        ⟨[(11, .int 1)], .base (.isZero (.var 10))⟩
+      ] } else b })
+      [chkIdx2Rec] = false := by
+  decide +kernel
+
+theorem reject_chkIdxClobberedZ :
+    checkFns chkIdxProg (mkMod { chkIdx2Func with blocks := chkIdx2Func.blocks.map fun b =>
+      if b.id == 1 then { b with body := [
+        ⟨[(0, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 3))⟩,
+        ⟨[(11, .int 1)], .base (.isZero (.var 0))⟩
+      ] } else b })
+      [chkIdx2Rec] = false ∧
+    checkFns chkIdxProg (mkMod { chkIdx2Func with blocks := chkIdx2Func.blocks.map fun b =>
+      if b.id == 1 then
+        { b with
+          body := [
+            ⟨[(10, .int 1)], .base (.cmp .lt (.var 0) (.imm 256 3))⟩,
+            ⟨[(0, .int 1)], .base (.isZero (.var 10))⟩
+          ]
+          term := .base (.br (.var 0) 9 2) } else b })
+      [chkIdx2Rec] = false := by
+  decide +kernel
+
+theorem reject_chkIdx0Oob :
+    checkFns (mkC5ArrProg "c5_chkidx0" (chkIdxBody (.const 3)))
+      (mkMod (chkIdx0Func "c5_chkidx0")) [chkIdx0Rec] = false ∧
+    checkFns chkIdx0ValProg (mkMod (chkIdx0Func "c5_chkidx0v"))
+      [{ chkIdx0ValRec with values := [(0, .imm 256 3)] }] = false := by
+  decide +kernel
+
 end C5
 
 end Fe.Link2.Holder

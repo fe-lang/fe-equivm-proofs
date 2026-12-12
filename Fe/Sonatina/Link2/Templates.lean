@@ -311,6 +311,24 @@ def envOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (g : Func
     | _ => none
   | _ => none
 
+/-- `checkIndex index array` carried by no U instruction (constant-folded in U): the array has `len` elements and
+    `index` is a known unsigned constant `< len`. -/
+def checkIndex0Ok (P : Program) (r : FnRec) (a : Abs) (index : Index) (array : TypeId) : Option Abs :=
+  match P.types[array]? with
+  | some tinfo =>
+    match tinfo.kind with
+    | .array _ len =>
+    let ok := match index with
+      | .const k => decide (k < len)
+      | .value idx =>
+        match a.cls idx, r.val idx with
+        | some (.word bits false), some (.imm bits' k) =>
+          decide (1 < bits ∧ bits' = bits ∧ k < 2 ^ bits ∧ k < len)
+        | _, _ => false
+      if ok then some a else none
+    | _ => none
+  | none => none
+
 /-- A1–A5, C2's builtins that read the call, C10's casts carried by nothing, and folds: the statement `st` against the
     U instructions `seg` that carry it, from the checker's state `a` before it: the state after it, if a template
     accepts the pair. -/
@@ -333,6 +351,7 @@ def tmplOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg 
       | none => foldOk P b r a v (.call sp g args effs)
     else envOk P b r a v g args effs seg
   | .define v e => if seg.isEmpty then foldOk P b r a v e else none
+  | .checkIndex index array => if seg.isEmpty then checkIndex0Ok P r a index array else none
   | _ => none
 
 /-- U's return operands are where U holds the returned value. -/
@@ -880,7 +899,66 @@ theorem tmpl0_steps {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   cases kind with
   | store place op => simp [tmplOk, storeOk] at hok
   | «end» a => simp [tmplOk] at hok
-  | checkIndex => simp [tmplOk] at hok
+  | checkIndex index array =>
+    simp only [tmplOk, checkIndex0Ok, List.isEmpty_nil, ↓reduceIte] at hok
+    cases hinfo : P.types[array]? with
+    | none => simp [hinfo] at hok
+    | some tinfo =>
+      simp only [hinfo] at hok
+      cases hk : tinfo.kind with
+      | array elem len =>
+        simp only [hk] at hok
+        obtain ⟨hc, heq⟩ := Option.ite_none_right_eq_some.mp hok
+        cases heq
+        have hlt : ∃ n, (indexNat fr index : InterpM Env World Nat) = pure n ∧ n < len := by
+          cases index with
+          | const k =>
+            simp only [decide_eq_true_eq] at hc
+            exact ⟨k, rfl, hc⟩
+          | value idx =>
+            cases hcls : a.cls idx with
+            | none => simp [hcls] at hc
+            | some c =>
+              cases c with
+              | word bits sg =>
+                cases sg with
+                | true => simp [hcls] at hc
+                | false =>
+                  cases hval : r.val idx with
+                  | none => simp [hcls, hval] at hc
+                  | some op =>
+                    cases op with
+                    | var _ => simp [hcls, hval] at hc
+                    | imm bits' k =>
+                      simp only [hcls, hval, decide_eq_true_eq] at hc
+                      obtain ⟨hb1, rfl, hkpow, hklen⟩ := hc
+                      obtain ⟨x, hx, hr⟩ := hinv.vals _ _ hcls
+                      rw [hval, Option.bind_some] at hr
+                      rcases valRel_word_cases hr with ⟨n, rfl, hev, -, hf⟩ | ⟨_, _, -, h1⟩
+                      · have hf' : 0 ≤ n ∧ n < (2 ^ bits' : Int) := by
+                          simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, Bool.false_eq_true,
+                            ↓reduceIte, decide_eq_true_eq] at hf
+                          omega
+                        have hpat : (Sem.IntTy.mk bits' false).pattern n = n.toNat := by
+                          simp only [Sem.IntTy.pattern]
+                          rw [Int.emod_eq_of_lt hf'.1 (by exact_mod_cast hf'.2)]
+                        have hevk : evalOp env (.imm bits' k) = some (.int bits' k) := by
+                          simp [evalOp]
+                        rw [hevk, Option.some.injEq, Fe.Sonatina.H.Val.int.injEq] at hev
+                        have hnat : n.toNat = k := by rw [← hpat, hev.2]
+                        refine ⟨n.toNat, ?_, by rw [hnat]; exact hklen⟩
+                        simp [indexNat, Fold.value_eq hx, hf'.1]
+                      · omega
+              | _ => simp [hcls] at hc
+        obtain ⟨n, hn, hlt⟩ := hlt
+        have hstep : StepTo P host I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s w := by
+          unfold StepTo
+          rw [step_atStmt P host hat]
+          simp only [execStatement, statementWork, hn, pure_bind, typeInfo, hinfo, expectSome_some, hk, hlt,
+            ↓reduceIte, next_eq hat.flags hat.block hat.stmt]
+          rfl
+        exact ⟨fr.succ, .single hstep, rfl, rfl, hinv.succ⟩
+      | _ => simp [hk] at hok
   | drop => simp [tmplOk] at hok
   | define v e =>
     cases e
