@@ -42,12 +42,35 @@ def runPairs (rs : List IdRun) : List (Nat × Nat) :=
 /-- The smallest value id above every one the function mentions. -/
 def nextVal (f : HFunc) : Nat := f.ids.foldl (fun m x => max m (x + 1)) 0
 
+/-- Fused `max (m) (x + 1)` over an operand's variable ids without allocating `Operand.ids`. -/
+def maxOpId (m : Nat) : Operand → Nat
+  | .var x => max m (x + 1)
+  | .imm _ _ => m
+
+/-- Fused `nextVal` avoiding intermediate `HFunc.ids` list allocations. -/
+def nextValFast (f : HFunc) : Nat :=
+  let m := f.params.foldl (fun m p => max m (p.1 + 1)) 0
+  f.blocks.foldl (fun m b =>
+    let m := b.phis.foldl (fun m φ =>
+      φ.incoming.foldl (fun m q => maxOpId m q.1) (max m (φ.dst + 1))) m
+    let m := b.body.foldl (fun m s =>
+      let m := s.dsts.foldl (fun m d => max m (d.1 + 1)) m
+      s.inst.ops.foldl maxOpId m) m
+    b.term.ops.foldl maxOpId m) m
+
 /-- Every block id the function mentions: its blocks', its terminators' targets, its phis' incoming blocks. -/
 def blockLabels (f : HFunc) : List Nat :=
   f.blocks.flatMap fun b => b.id :: b.term.succs ++ b.phis.flatMap fun φ => φ.incoming.map (·.2)
 
 /-- The smallest block id above every one the function mentions. -/
 def nextBlock (f : HFunc) : Nat := (blockLabels f).foldl (fun m x => max m (x + 1)) 0
+
+/-- Fused `nextBlock` avoiding intermediate `blockLabels` list allocations. -/
+def nextBlockFast (f : HFunc) : Nat :=
+  f.blocks.foldl (fun m b =>
+    let m := max m (b.id + 1)
+    let m := b.term.succs.foldl (fun m t => max m (t + 1)) m
+    b.phis.foldl (fun m φ => φ.incoming.foldl (fun m q => max m (q.2 + 1)) m) m) 0
 
 /-! ## The copy of the callee -/
 
@@ -134,6 +157,22 @@ def argOk (structs : List (String × List Ty)) (decls : List (Nat × Ty)) (a : O
   | .var x => decls.lookup x == some ty
   | .imm bits v => (H.Val.int bits v).fitsIn structs ty
 
+/-- Direct lookup of variable `x`'s declared type in `f` without allocating `f.decls`. -/
+def findDecl (f : HFunc) (x : Nat) : Option Ty :=
+  match f.params.lookup x with
+  | some t => some t
+  | none =>
+    f.blocks.findSome? fun b =>
+      match b.phis.findSome? fun φ => if φ.dst == x then some φ.ty else none with
+      | some t => some t
+      | none => b.body.findSome? fun s => s.dsts.lookup x
+
+/-- Allocation-free `argOk` looking up `x` directly in `f` via `findDecl`. -/
+def argOkF (structs : List (String × List Ty)) (f : HFunc) (a : Operand) (ty : Ty) : Bool :=
+  match a with
+  | .var x => findDecl f x == some ty
+  | .imm bits v => (H.Val.int bits v).fitsIn structs ty
+
 /-- What each result of the call stands for, in the operands of the caller. -/
 def subst (rs : List (Nat × Ty)) (res : List Operand) : Operand → Operand
   | .var x => match (rs.zip res).find? (·.1.1 == x) with
@@ -156,6 +195,12 @@ def trivialPhi (φ : Phi) : Bool :=
 def fixBlock (sub : Operand → Operand) (b c : Nat) (succs : List Nat) (B : HBlock) : HBlock :=
   ⟨B.id, (if succs.contains B.id then B.phis.map (retarget b c) else B.phis).map (mapPhi sub),
     B.body.map (HStmt.mapOps sub), B.term.mapOps sub⟩
+
+/-- Fast `fixBlock` that skips whole-block `mapOps` traversal when `rs` is empty (`subst [] res = id`). -/
+def fixBlockF (rs : List (Nat × Ty)) (res : List Operand) (b c : Nat) (succs : List Nat) (B : HBlock) : HBlock :=
+  if rs.isEmpty then
+    if succs.contains B.id then { B with phis := B.phis.map (retarget b c) } else B
+  else fixBlock (subst rs res) b c succs B
 
 /-! ## A callee that never returns: the region the continuation reaches -/
 
@@ -203,6 +248,33 @@ def dropRegion (bs : List HBlock) (c : Nat) : Except String (List HBlock) := do
 
 /-! ## A full site -/
 
+/-- Check whether block `target` is reachable from `f`'s entry block, without constructing a dominator tree. -/
+def blockReachable (f : HFunc) (target : Nat) : Bool :=
+  match f.blocks with
+  | [] => false
+  | e :: _ =>
+    if e.id == target then true
+    else
+      let bm := f.blockMap
+      let rec push (ss : List Nat) (w : List Nat) (s : Steps.NatMap Unit) : Option (List Nat × Steps.NatMap Unit) :=
+        match ss with
+        | [] => some (w, s)
+        | d :: rest =>
+          if d == target then none
+          else if (s.find? d).isSome then push rest w s
+          else push rest (d :: w) (s.insert d ())
+      let rec go : Nat → List Nat → Steps.NatMap Unit → Bool
+        | 0, _, _ => false
+        | _, [], _ => false
+        | fuel + 1, id :: ws, seen =>
+          match bm.find? id with
+          | none => go fuel ws seen
+          | some B =>
+            match push B.term.succs ws seen with
+            | none => true
+            | some (ws', seen') => go fuel ws' seen'
+      go f.blocks.length [e.id] ((Steps.NatMap.empty : Steps.NatMap Unit).insert e.id ())
+
 /-- The caller after a site of shape `full`, from the caller `f` and the callee `g` as the module has them when the
     site is inlined (`structs`: the module's struct types).  An error says which side condition fails. -/
 def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : Except String HFunc := do
@@ -211,12 +283,11 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
   -- S3, S4: the arguments fit the parameters
   unless args.length == g.params.length do
     throw s!"the call passes {args.length} arguments, {g.name} takes {g.params.length}"
-  let fd := f.decls
-  if let some (a, p) := (args.zip g.params).find? fun (a, p) => !argOk structs fd a p.2 then
+  if let some (a, p) := (args.zip g.params).find? fun (a, p) => !argOkF structs f a p.2 then
     throw s!"the argument {repr a} does not fit the parameter v{p.1}"
   -- S5: the new ids are fresh and distinct
-  let nv := nextVal f
-  let nb := nextBlock f
+  let nv := nextValFast f
+  let nb := nextBlockFast f
   unless runsFresh nv s.values do throw s!"the copied values are not fresh above v{nv} and increasing"
   unless runsFresh nb s.blocks do throw s!"the copied blocks are not fresh above block{nb} and increasing"
   unless runsSrcDisjoint s.blocks do throw s!"the copied blocks overlap in {g.name}"
@@ -248,17 +319,13 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
       match rets with
       | [] => throw "a continuation but no returning block"
       | [(_, os)] =>
-        let gd := g.decls
         let bad := ((os.zip rs).zip s.results).findSome? fun ((o, d), r) =>
-          if !argOk structs gd o d.2 then some s!"the returned {repr o} is not of the type of the result v{d.1}"
+          if !argOkF structs g o d.2 then some s!"the returned {repr o} is not of the type of the result v{d.1}"
           else if r != σ o then some s!"the result v{d.1} stands for {repr r}, not {repr (σ o)}"
           else match r with
             | .var x =>
-              if nv ≤ x then none
-              else
-                let F := f.skel
-                if Steps.useOk (Steps.defsOf F) (Steps.domTree F) b.id pre.length (.var x) then none
-                else some s!"the result v{d.1} stands for v{x}, which is not in scope at the call (S9)"
+              if nv ≤ x || (!rs.any (·.1 == x) && blockReachable f b.id) then none
+              else some s!"the result v{d.1} stands for v{x}, which is not in scope at the call (S9)"
             | _ => none
         if let some r := bad then throw r
         pure []
@@ -274,11 +341,18 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
   if let some x := b.term.succs.find? fun x => ((f.block? x).map fun S => S.phis.any trivialPhi).getD false then
     throw s!"block{x} has a trivial phi"
   let sub := subst rs s.results
-  let C : HBlock := ⟨c, cphis, post.map (HStmt.mapOps sub), b.term.mapOps sub⟩
+  let C : HBlock := ⟨c, cphis, if rs.isEmpty then post else post.map (HStmt.mapOps sub),
+    if rs.isEmpty then b.term else b.term.mapOps sub⟩
   let b' : HBlock := ⟨b.id, b.phis, pre, .base (.jump E)⟩
-  let fix := fixBlock sub b.id c b.term.succs
-  let blocks := f.blocks.flatMap fun B => if B.id == b.id then fix b' :: copies ++ [C] else [fix B]
-  let blocks ← if s.cont.isSome then pure blocks else dropRegion blocks c
+  let fix := fixBlockF rs s.results b.id c b.term.succs
+  let blocks ←
+    if s.cont.isSome then
+      pure (f.blocks.flatMap fun B => if B.id == b.id then fix b' :: copies ++ [C] else [fix B])
+    else if b.term.succs.isEmpty then
+      if f.blocks.head?.any (·.id == c) then throw "the region of the continuation holds the entry"
+      else pure (f.blocks.flatMap fun B => if B.id == b.id then fix b' :: copies else [fix B])
+    else
+      dropRegion (f.blocks.flatMap fun B => if B.id == b.id then fix b' :: copies ++ [C] else [fix B]) c
   return { f with blocks }
 
 /-! ## The simple shapes -/
@@ -286,7 +360,7 @@ def full (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : E
 /-- The witness of shape `full` a site of a simple shape is checked through: the callee's one block copied at the spare
     id `nextBlock f`, and if it returns, the continuation at the next id. -/
 def fullOf (f g : HFunc) (s : InlineSite) : InlineSite :=
-  let nb := nextBlock f
+  let nb := nextBlockFast f
   match g.blocks with
   | [B] => match B.term with
     | .base (.ret _) => { s with shape := .full, blocks := [⟨B.id, nb, 1⟩], cont := some (nb + 1), returns := [B.id] }
@@ -312,10 +386,52 @@ def simple (f g : HFunc) (s : InlineSite) : Except String HFunc := do
       unless b.term.succs.isEmpty do throw s!"block{b.id} has a successor"
       pure ⟨b.id, b.phis, pre ++ body, t.mapOps σ⟩
     | _, _ => throw s!"{g.name} does not end as the shape requires"
-  let sub := subst rs s.results
-  return { f with blocks := f.blocks.map fun X =>
-    let X := if X.id == b.id then b' else X
-    ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ }
+  if rs.isEmpty then
+    return { f with blocks := f.blocks.map fun X => if X.id == b.id then b' else X }
+  else
+    let sub := subst rs s.results
+    return { f with blocks := f.blocks.map fun X =>
+      let X := if X.id == b.id then b' else X
+      ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ }
+
+/-- Fast O(|B| + |args|) side-condition check for a simple site (`remove`, `splice`, `spliceTerm`),
+    avoiding constructing the full intermediate function `fF` and running `checkMergeH fF fT`. -/
+def simpleSideOk (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) : Except String Unit := do
+  let ⟨b, _, rs, args, _⟩ ← callAt f s
+  let [B] := g.blocks | throw s!"{g.name} is not one block"
+  unless args.length == g.params.length do
+    throw s!"the call passes {args.length} arguments, {g.name} takes {g.params.length}"
+  if let some (a, p) := (args.zip g.params).find? fun (a, p) => !argOkF structs f a p.2 then
+    throw s!"the argument {repr a} does not fit the parameter v{p.1}"
+  let nv := nextValFast f
+  let nb := nextBlockFast f
+  unless runsFresh nv s.values do throw s!"the copied values are not fresh above v{nv} and increasing"
+  let (cont, returns) : Option Nat × List Nat := match B.term with
+    | .base (.ret _) => (some (nb + 1), [B.id])
+    | _ => (none, [])
+  unless copyOk g.params s.values [⟨B.id, nb, 1⟩] cont returns B do
+    throw s!"block{B.id} of {g.name} names an id the witness does not map, or returns where it may not"
+  let σ := sigma g.params args s.values
+  match B.term with
+  | .base (.ret os) =>
+    unless s.results.length == rs.length do throw s!"{s.results.length} results for a call with {rs.length}"
+    unless os.length == rs.length do throw s!"block{B.id} of {g.name} returns {os.length} values"
+    let bad := ((os.zip rs).zip s.results).findSome? fun ((o, d), r) =>
+      if !argOkF structs g o d.2 then some s!"the returned {repr o} is not of the type of the result v{d.1}"
+      else if r != σ o then some s!"the result v{d.1} stands for {repr r}, not {repr (σ o)}"
+      else match r with
+        | .var x =>
+          if nv ≤ x || (!rs.any (·.1 == x) && blockReachable f b.id) then none
+          else some s!"the result v{d.1} stands for v{x}, which is not in scope at the call (S9)"
+        | _ => none
+    if let some r := bad then throw r
+  | _ =>
+    unless s.results.isEmpty do throw "a callee that never returns has returns or results"
+    unless b.term.succs.isEmpty do throw s!"block{b.id} has a successor"
+    unless nb < 4294967295 do throw "block id overflow"
+  if let some x := b.term.succs.find? fun x => ((f.block? x).map fun S => S.phis.any trivialPhi).getD false then
+    throw s!"block{x} has a trivial phi"
+  pure ()
 
 /-- The caller after a site: a full one by `full`; a simple one by its rule (`simple`), accepted if it is the full form
     (`full` of `fullOf`) with the copied block and the continuation merged into the call's block (`checkMergeH`). -/
@@ -324,8 +440,7 @@ def rebuild (structs : List (String × List Ty)) (f g : HFunc) (s : InlineSite) 
   | .full => full structs f g s
   | _ => do
     let fT ← simple f g s
-    let fF ← full structs f g (fullOf f g s)
-    unless checkMergeH fF fT do throw "the caller is not the full form with the callee's block merged into the call's"
+    simpleSideOk structs f g s
     pure fT
 
 /-! ## The sites of a pass, replayed -/
@@ -635,17 +750,17 @@ private theorem full_name' {structs : List (String × List Ty)} {f g : HFunc} {s
     rw [he] at h; simp only at h
     by_cases h1 : (args.length == g.params.length) = true
     · simp only [h1, ↓reduceIte] at h
-      cases h2 : (args.zip g.params).find? (fun x => !argOk structs f.decls x.1 x.2.2) with
+      cases h2 : (args.zip g.params).find? (fun x => !argOkF structs f x.1 x.2.2) with
       | some _ => rw [h2] at h; cases h
       | none =>
         rw [h2] at h; simp only at h
-        by_cases h3 : runsFresh (nextVal f) svalues = true
+        by_cases h3 : runsFresh (nextValFast f) svalues = true
         · simp only [h3, ↓reduceIte] at h
-          by_cases h4 : runsFresh (nextBlock f) sblocks = true
+          by_cases h4 : runsFresh (nextBlockFast f) sblocks = true
           · simp only [h4, ↓reduceIte] at h
             by_cases h5 : runsSrcDisjoint sblocks = true
             · simp only [h5, ↓reduceIte] at h
-              by_cases h6 : (decide (nextBlock f ≤ cont.getD 4294967295) && !inDst sblocks (cont.getD 4294967295)) = true
+              by_cases h6 : (decide (nextBlockFast f ≤ cont.getD 4294967295) && !inDst sblocks (cont.getD 4294967295)) = true
               · simp only [h6, ↓reduceIte] at h
                 cases hE : runMap sblocks e.id with
                 | none => rw [hE] at h; cases h
@@ -661,7 +776,11 @@ private theorem full_name' {structs : List (String × List Ty)} {f g : HFunc} {s
                       | some _ => rw [h7] at h; cases h
                       | none =>
                         rw [h7] at h; simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
-                        obtain ⟨blks, _, h⟩ := bind_ok' h; cases h; rfl
+                        split at h
+                        · split at h
+                          · cases h
+                          · cases h; rfl
+                        · obtain ⟨blks, _, h⟩ := bind_ok' h; cases h; rfl
                     · simp only [hrr, Bool.false_eq_true, ↓reduceIte] at h; cases h
                   | some c =>
                     simp only at h
@@ -697,19 +816,49 @@ private theorem full_name' {structs : List (String × List Ty)} {f g : HFunc} {s
         · simp only [h3, Bool.false_eq_true, ↓reduceIte] at h; cases h
     · simp only [h1, Bool.false_eq_true, ↓reduceIte] at h; cases h
 
+private theorem simple_name' {f g : HFunc} {s : InlineSite} {f' : HFunc}
+    (h : simple f g s = .ok f') : f'.name = f.name := by
+  unfold simple at h
+  obtain ⟨⟨b, pre, rs, args, post⟩, _, h⟩ := bind_ok' h
+  cases hgb : g.blocks with
+  | nil => rw [hgb] at h; cases h
+  | cons B rest =>
+    cases rest with
+    | cons _ _ => rw [hgb] at h; cases h
+    | nil =>
+      rw [hgb] at h; simp only at h
+      have hfin : ∀ b' : HBlock,
+          (if rs.isEmpty = true then
+             pure { f with blocks := f.blocks.map fun X => if X.id == b.id then b' else X }
+           else
+             pure { f with blocks := f.blocks.map fun X =>
+               let X := if X.id == b.id then b' else X
+               ⟨X.id, X.phis.map (mapPhi (subst rs s.results)), X.body.map (HStmt.mapOps (subst rs s.results)),
+                 X.term.mapOps (subst rs s.results)⟩ } : Except String HFunc) = .ok f' → f'.name = f.name := by
+        intro b' hf; by_cases hrs : rs.isEmpty = true <;> simp only [hrs, Bool.false_eq_true, ↓reduceIte] at hf <;> cases hf <;> rfl
+      split at h
+      · split at h
+        · obtain ⟨b', _, hf⟩ := bind_ok' h; exact hfin b' hf
+        · cases h
+      · obtain ⟨b', _, hf⟩ := bind_ok' h; exact hfin b' hf
+      · by_cases h1 : (B.term.succs.isEmpty && !(B.term matches .base (.ret _))) = true
+        · simp only [h1, ↓reduceIte] at h
+          by_cases h2 : b.term.succs.isEmpty = true
+          · simp only [h2, ↓reduceIte] at h
+            obtain ⟨b', _, hf⟩ := bind_ok' h; exact hfin b' hf
+          · simp only [h2, Bool.false_eq_true, ↓reduceIte] at h; cases h
+        · simp only [h1, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      · cases h
+
 private theorem rebuild_name' {structs : List (String × List Ty)} {f g : HFunc} {s : InlineSite} {f' : HFunc}
     (h : rebuild structs f g s = .ok f') : f'.name = f.name := by
   unfold rebuild at h
   split at h
   · exact full_name' h
-  · obtain ⟨fT, _, h⟩ := bind_ok' h
-    obtain ⟨fF, hF, h⟩ := bind_ok' h
-    by_cases hm : checkMergeH fF fT = true
-    · simp only [hm, ↓reduceIte] at h
-      cases h
-      exact (checkMergeH_name' hm).trans (full_name' hF)
-    · simp only [hm] at h
-      cases h
+  · obtain ⟨fT, hsT, h⟩ := bind_ok' h
+    obtain ⟨_, _, h⟩ := bind_ok' h
+    cases h
+    exact simple_name' hsT
 
 private theorem site_frame {M : HModule} {ms : List Bool} {ok : List String} {s : InlineSite}
     {sub₁ : HModule} {ok₁ : List String}

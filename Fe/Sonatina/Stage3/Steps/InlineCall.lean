@@ -351,10 +351,8 @@ theorem Raw.Ok.toW {structs : List (String × List Ty)} {f g : HFunc} {R : Raw} 
   cfresh := h.cfresh
   entry := h.entry
   copies := h.copies
-  inScope := fun _ => h.inScope
-  inIds := fun q hqz hfr x hqv =>
-    let hdom := h.inScope q hqz hfr x hqv
-    ⟨domAt_ids hdom, domAt_not_result h.hpf h.mem h.body hdom⟩
+  inScope := h.inScope
+  inIds := h.inIds
   cont := h.cont
 
 /-- What the results stand for: the stable ones values of the caller that are no results, or immediates; the others fresh

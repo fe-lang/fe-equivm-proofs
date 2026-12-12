@@ -4525,7 +4525,7 @@ theorem full_preserves_hPreWith {structs : List (String × List Ty)} {f g f' : H
     (hcond : (s.cont.isSome || noDanglingSuccs f') = true) (hf : full structs f g s = .ok f') :
     ∃ Tf', hPreWith f'.skel Tf' = true := by
   classical
-  obtain ⟨R, hok, -, hbd, hrnd, hcnd, -, hcases⟩ := full_rawW hpf hpg hf
+  obtain ⟨R, hok, -, hbd, hrnd, hcnd, hcases⟩ := full_rawW hpf hpg hf
   obtain ⟨ef, hef, -, -, -⟩ := cfgOk_spec (hPreWith_cfgOk hpf)
   rw [skel_blocks, List.head?_map] at hef
   obtain ⟨e₀, he₀, -⟩ := Option.map_eq_some_iff.mp hef
@@ -4680,10 +4680,10 @@ private theorem simple_extract {structs : List (String × List Ty)} {f g f' : HF
     | remove | splice | spliceTerm =>
       simp only [hsh] at hr
       obtain ⟨fT, hsT, hr⟩ := bind_ok hr
-      obtain ⟨fF, hF, hr⟩ := bind_ok hr
-      by_cases hm : checkMergeH fF fT = true
-      · simp only [hm, Bool.not_true, ↓reduceIte] at hr; cases hr; exact ⟨fF, hsT, hF⟩
-      · simp only [hm, Bool.not_false] at hr; cases hr
+      obtain ⟨_, hside, hr⟩ := bind_ok hr
+      cases hr
+      obtain ⟨fF, hF⟩ := simpleSideOk_full hside
+      exact ⟨fF, hsT, hF⟩
   unfold simple at hsimp
   obtain ⟨⟨b, pre, rs, args, post⟩, hcall, hsimp⟩ := bind_ok hsimp
   obtain ⟨n, -, hbl, hbody⟩ := callAt_ok hcall
@@ -4709,7 +4709,7 @@ private theorem simple_extract {structs : List (String × List Ty)} {f g f' : HF
            | _ =>
              { s with shape := .full, blocks := [⟨B.id, nextBlock f, 1⟩],
                       cont := none, returns := [] }) := by
-        unfold fullOf; rw [hgb]; rfl
+        simp only [fullOf_eq_nextBlock, hgb]; cases B.term with | base t => cases t <;> rfl | _ => rfl
       have hfull_fields : (fullOf f g s).block = s.block ∧ (fullOf f g s).index = s.index ∧
           (fullOf f g s).callee = s.callee ∧ (fullOf f g s).values = s.values ∧
           (fullOf f g s).results = s.results ∧ (fullOf f g s).blocks = [⟨B.id, nextBlock f, 1⟩] := by
@@ -4727,7 +4727,7 @@ private theorem simple_extract {structs : List (String × List Ty)} {f g f' : HF
           unfold callAt; rw [hfull_fields.1, hfull_fields.2.1, hfull_fields.2.2.1]
         rw [hcall_same, hcall] at hcallF; cases hcallF
         simp only [hgb, List.head?_cons, hfull_fields.2.2.2.1, hfull_fields.2.2.2.2.1,
-          hfull_fields.2.2.2.2.2] at hF
+          hfull_fields.2.2.2.2.2, nextValFast_eq, nextBlockFast_eq, argOkF_eq] at hF
         by_cases hlen : (args.length == g.params.length) = true
         swap; · simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hF; cases hF
         simp only [hlen, ↓reduceIte] at hF
@@ -4840,9 +4840,14 @@ private theorem simple_extract {structs : List (String × List Ty)} {f g f' : HF
               rw [htm] at hsimp; simp only at hsimp
               by_cases hempty : B.body.isEmpty = true
               · simp only [hempty, ↓reduceIte] at hsimp
-                obtain ⟨_, hb', hf'⟩ := bind_ok hsimp; cases hb'; cases hf'
+                obtain ⟨_, hb', hf'⟩ := bind_ok hsimp; cases hb'
+                have hf'_eq : f' = { f with blocks := f.blocks.map fun X =>
+                    let X := if X.id == b.id then ⟨b.id, b.phis, pre ++ post, b.term⟩ else X
+                    ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ } := by
+                  rw [← simple_blocks_eq]
+                  by_cases hrs : rs.isEmpty = true <;> simp only [hrs, Bool.false_eq_true, ↓reduceIte] at hf' ⊢ <;> cases hf' <;> rfl
                 obtain ⟨h1, h2, h3⟩ := hret_spec os htm
-                exact ⟨_, .inl ⟨os, rfl, List.isEmpty_iff.mp hempty, rfl, h1, h2, h3⟩, rfl⟩
+                exact ⟨_, .inl ⟨os, rfl, List.isEmpty_iff.mp hempty, rfl, h1, h2, h3⟩, hf'_eq⟩
               · simp only [hempty, Bool.false_eq_true, ↓reduceIte] at hsimp; cases hsimp
             | _ => rw [htm] at hsimp; cases hsimp
           | _ => rw [htm] at hsimp; cases hsimp
@@ -4853,9 +4858,14 @@ private theorem simple_extract {structs : List (String × List Ty)} {f g f' : HF
             cases t with
             | ret os =>
               rw [htm] at hsimp; simp only at hsimp
-              obtain ⟨_, hb', hf'⟩ := bind_ok hsimp; cases hb'; cases hf'
+              obtain ⟨_, hb', hf'⟩ := bind_ok hsimp; cases hb'
+              have hf'_eq : f' = { f with blocks := f.blocks.map fun X =>
+                  let X := if X.id == b.id then ⟨b.id, b.phis, pre ++ body ++ post, b.term⟩ else X
+                  ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ } := by
+                rw [← simple_blocks_eq]
+                by_cases hrs : rs.isEmpty = true <;> simp only [hrs, Bool.false_eq_true, ↓reduceIte] at hf' ⊢ <;> cases hf' <;> rfl
               obtain ⟨h1, h2, h3⟩ := hret_spec os htm
-              exact ⟨_, .inr (.inl ⟨os, rfl, rfl, h1, h2, h3⟩), rfl⟩
+              exact ⟨_, .inr (.inl ⟨os, rfl, rfl, h1, h2, h3⟩), hf'_eq⟩
             | _ => rw [htm] at hsimp; cases hsimp
           | _ => rw [htm] at hsimp; cases hsimp
         | spliceTerm =>
@@ -4868,15 +4878,21 @@ private theorem simple_extract {structs : List (String × List Ty)} {f g f' : HF
             have hnr_term : B.term.succs.isEmpty = true ∧ (∀ os, B.term ≠ .base (.ret os)) ∧
                 (if b.term.succs.isEmpty = true then
                   (pure ⟨b.id, b.phis, pre ++ body, B.term.mapOps σ⟩ : Except String HBlock) >>= fun b' =>
-                    pure { f with blocks := f.blocks.map fun X =>
-                      let X := if X.id == b.id then b' else X
-                      ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ }
+                    if rs.isEmpty then
+                      pure { f with blocks := f.blocks.map fun X => if X.id == b.id then b' else X }
+                    else
+                      pure { f with blocks := f.blocks.map fun X =>
+                        let X := if X.id == b.id then b' else X
+                        ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ }
                 else do
                   throw s!"block{b.id} has a successor"
                   let b' : HBlock ← pure ⟨b.id, b.phis, pre ++ body, B.term.mapOps σ⟩
-                  pure { f with blocks := f.blocks.map fun X =>
-                    let X := if X.id == b.id then b' else X
-                    ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ }) = .ok f' := by
+                  if rs.isEmpty then
+                    pure { f with blocks := f.blocks.map fun X => if X.id == b.id then b' else X }
+                  else
+                    pure { f with blocks := f.blocks.map fun X =>
+                      let X := if X.id == b.id then b' else X
+                      ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ }) = .ok f' := by
               cases htm : B.term with
               | base t =>
                 cases t with
@@ -4896,8 +4912,13 @@ private theorem simple_extract {structs : List (String × List Ty)} {f g f' : HF
             | false => rw [hs2] at hsimp2; simp only [Bool.false_eq_true, ↓reduceIte] at hsimp2; cases hsimp2
             | true =>
               rw [hs2] at hsimp2; simp only [↓reduceIte] at hsimp2
-              obtain ⟨_, hb', hf'⟩ := bind_ok hsimp2; cases hb'; cases hf'
-              exact ⟨List.isEmpty_iff.mp hs1, hnr, List.isEmpty_iff.mp hs2, rfl⟩
+              obtain ⟨_, hb', hf'⟩ := bind_ok hsimp2; cases hb'
+              have hf'_eq : f' = { f with blocks := f.blocks.map fun X =>
+                  let X := if X.id == b.id then ⟨b.id, b.phis, pre ++ body, B.term.mapOps σ⟩ else X
+                  ⟨X.id, X.phis.map (mapPhi sub), X.body.map (HStmt.mapOps sub), X.term.mapOps sub⟩ } := by
+                rw [← simple_blocks_eq]
+                by_cases hrs : rs.isEmpty = true <;> simp only [hrs, Bool.false_eq_true, ↓reduceIte] at hf' ⊢ <;> cases hf' <;> rfl
+              exact ⟨List.isEmpty_iff.mp hs1, hnr, List.isEmpty_iff.mp hs2, hf'_eq⟩
           exact ⟨_, .inr (.inr ⟨hst_go.1, hst_go.2.1, hst_go.2.2.1, rfl, hnoret_spec hst_go.2.1⟩), hst_go.2.2.2⟩
       exact ⟨b, pre, rs, args, post, n, B, b', rfl, hbl, hbody, harity, hvf, hdstsB,
         hret_spec, hnoret_spec, hb'_cases, hf'_eq⟩

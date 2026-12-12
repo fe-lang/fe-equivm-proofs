@@ -94,13 +94,212 @@ def emitByteArrayDefs (pfx : String) (bs : ByteArray) : String × String := Id.r
     refs := refs.push nm
   return (defs, s!"ByteArray.mk (Array.mk {balancedAppend refs 0 refs.size})")
 
+/-! ## Compact AST formatters -/
+
+/-- Format a `Ty` using short unqualified constructors. -/
+partial def fmtTy : Ty → String
+  | .int bits => s!"Ty.int {bits}"
+  | .ptr p => s!"Ty.ptr {fmtTyArg p}"
+  | .struct n => s!"Ty.struct {fmtStr n}"
+  | .array e len => s!"Ty.array {fmtTyArg e} {len}"
+  | .unit => "Ty.unit"
+  | .objRef p => s!"Ty.objRef {fmtTyArg p}"
+  | .constRef p => s!"Ty.constRef {fmtTyArg p}"
+  | .enum n => s!"Ty.enum {fmtStr n}"
+where
+  fmtTyArg : Ty → String
+    | .unit => "Ty.unit"
+    | t => s!"({fmtTy t})"
+
+/-- Format a `Ty` as an atomic function argument. -/
+def fmtTyArg : Ty → String
+  | .unit => "Ty.unit"
+  | t => s!"({fmtTy t})"
+
+/-- Format an `Operand` using short unqualified constructors. -/
+def fmtOp : Operand → String
+  | .var id => s!"Operand.var {id}"
+  | .imm bits val => s!"Operand.imm {bits} {val}"
+
+/-- Format an `Operand` as an atomic function argument. -/
+def fmtOpArg (o : Operand) : String := s!"({fmtOp o})"
+
+/-- Format a `BinOp` constructor. -/
+def fmtBinOp : BinOp → String
+  | .add => "BinOp.add" | .sub => "BinOp.sub" | .mul => "BinOp.mul"
+  | .udiv => "BinOp.udiv" | .sdiv => "BinOp.sdiv" | .umod => "BinOp.umod" | .smod => "BinOp.smod"
+  | .shl => "BinOp.shl" | .shr => "BinOp.shr" | .sar => "BinOp.sar"
+  | .and => "BinOp.and" | .or => "BinOp.or" | .xor => "BinOp.xor"
+  | .evmUdiv => "BinOp.evmUdiv" | .evmSdiv => "BinOp.evmSdiv"
+  | .evmUmod => "BinOp.evmUmod" | .evmSmod => "BinOp.evmSmod"
+  | .evmExp => "BinOp.evmExp" | .evmByte => "BinOp.evmByte" | .evmSignExtend => "BinOp.evmSignExtend"
+
+/-- Format a `CmpOp` constructor. -/
+def fmtCmpOp : CmpOp → String
+  | .lt => "CmpOp.lt" | .gt => "CmpOp.gt" | .le => "CmpOp.le" | .ge => "CmpOp.ge"
+  | .slt => "CmpOp.slt" | .sgt => "CmpOp.sgt" | .sle => "CmpOp.sle" | .sge => "CmpOp.sge"
+  | .eq => "CmpOp.eq" | .ne => "CmpOp.ne"
+
+/-- Format an `OvfOp` constructor. -/
+def fmtOvfOp : OvfOp → String
+  | .uaddo => "OvfOp.uaddo" | .saddo => "OvfOp.saddo"
+  | .usubo => "OvfOp.usubo" | .ssubo => "OvfOp.ssubo"
+  | .umulo => "OvfOp.umulo" | .smulo => "OvfOp.smulo"
+
+/-- Format a `SatOp` constructor. -/
+def fmtSatOp : SatOp → String
+  | .uadd => "SatOp.uadd" | .sadd => "SatOp.sadd"
+  | .usub => "SatOp.usub" | .ssub => "SatOp.ssub"
+  | .umul => "SatOp.umul" | .smul => "SatOp.smul"
+
+/-- Format a `CastOp` constructor. -/
+def fmtCastOp : CastOp → String
+  | .zext => "CastOp.zext" | .sext => "CastOp.sext" | .trunc => "CastOp.trunc"
+  | .ptrToInt => "CastOp.ptrToInt" | .intToPtr => "CastOp.intToPtr" | .bitcast => "CastOp.bitcast"
+
+/-- Format an `EvmOp` as an atomic argument. -/
+def fmtEvmOpArg : EvmOp → String
+  | .address => "EvmOp.address" | .balance => "EvmOp.balance" | .origin => "EvmOp.origin"
+  | .caller => "EvmOp.caller" | .callValue => "EvmOp.callValue"
+  | .calldataLoad => "EvmOp.calldataLoad" | .calldataSize => "EvmOp.calldataSize"
+  | .calldataCopy => "EvmOp.calldataCopy" | .codeSize => "EvmOp.codeSize"
+  | .codeCopy => "EvmOp.codeCopy" | .gasPrice => "EvmOp.gasPrice"
+  | .extCodeSize => "EvmOp.extCodeSize" | .extCodeHash => "EvmOp.extCodeHash"
+  | .extCodeCopy => "EvmOp.extCodeCopy" | .returnDataSize => "EvmOp.returnDataSize"
+  | .returnDataCopy => "EvmOp.returnDataCopy" | .blockHash => "EvmOp.blockHash"
+  | .coinbase => "EvmOp.coinbase" | .timestamp => "EvmOp.timestamp"
+  | .number => "EvmOp.number" | .prevRandao => "EvmOp.prevRandao"
+  | .gasLimit => "EvmOp.gasLimit" | .chainId => "EvmOp.chainId"
+  | .selfBalance => "EvmOp.selfBalance" | .baseFee => "EvmOp.baseFee"
+  | .blobHash => "EvmOp.blobHash" | .blobBaseFee => "EvmOp.blobBaseFee"
+  | .gas => "EvmOp.gas" | .codeLoad => "EvmOp.codeLoad"
+  | .mload => "EvmOp.mload" | .mstore => "EvmOp.mstore"
+  | .sload => "EvmOp.sload" | .sstore => "EvmOp.sstore"
+  | .tload => "EvmOp.tload" | .tstore => "EvmOp.tstore"
+  | .keccak256 => "EvmOp.keccak256" | .mcopy => "EvmOp.mcopy" | .mstore8 => "EvmOp.mstore8"
+  | .log n => s!"(EvmOp.log {n})"
+  | .create => "EvmOp.create" | .create2 => "EvmOp.create2"
+  | .call => "EvmOp.call" | .staticCall => "EvmOp.staticCall"
+  | .delegateCall => "EvmOp.delegateCall" | .callCode => "EvmOp.callCode"
+  | .addMod => "EvmOp.addMod" | .mulMod => "EvmOp.mulMod" | .msize => "EvmOp.msize"
+
+/-- Format an `Inst` using short unqualified constructors. -/
+def fmtInst : Inst → String
+  | .bin op l r => s!"Inst.bin {fmtBinOp op} {fmtOpArg l} {fmtOpArg r}"
+  | .cmp op l r => s!"Inst.cmp {fmtCmpOp op} {fmtOpArg l} {fmtOpArg r}"
+  | .isZero a => s!"Inst.isZero {fmtOpArg a}"
+  | .not a => s!"Inst.not {fmtOpArg a}"
+  | .neg a => s!"Inst.neg {fmtOpArg a}"
+  | .clz a => s!"Inst.clz {fmtOpArg a}"
+  | .ctz a => s!"Inst.ctz {fmtOpArg a}"
+  | .ovf op l r => s!"Inst.ovf {fmtOvfOp op} {fmtOpArg l} {fmtOpArg r}"
+  | .sat op l r t => s!"Inst.sat {fmtSatOp op} {fmtOpArg l} {fmtOpArg r} {fmtTyArg t}"
+  | .cast op a t => s!"Inst.cast {fmtCastOp op} {fmtOpArg a} {fmtTyArg t}"
+  | .select c t f => s!"Inst.select {fmtOpArg c} {fmtOpArg t} {fmtOpArg f}"
+  | .evm op args => s!"Inst.evm {fmtEvmOpArg op} {fmtList fmtOp args}"
+  | .mload a t => s!"Inst.mload {fmtOpArg a} {fmtTyArg t}"
+  | .mstore a v t => s!"Inst.mstore {fmtOpArg a} {fmtOpArg v} {fmtTyArg t}"
+  | .memzero d l => s!"Inst.memzero {fmtOpArg d} {fmtOpArg l}"
+  | .malloc sz => s!"Inst.malloc {fmtOpArg sz}"
+  | .alloca t => s!"Inst.alloca {fmtTyArg t}"
+  | .symAddr s => s!"Inst.symAddr {fmtStr s}"
+  | .symSize s => s!"Inst.symSize {fmtStr s}"
+  | .funcPtr f => s!"Inst.funcPtr {fmtStr f}"
+  | .blackBox a => s!"Inst.blackBox {fmtOpArg a}"
+  | .insertValue a i v => s!"Inst.insertValue {fmtOpArg a} {fmtOpArg i} {fmtOpArg v}"
+  | .extractValue a i => s!"Inst.extractValue {fmtOpArg a} {fmtOpArg i}"
+  | .keccakWords ws => s!"Inst.keccakWords {fmtList fmtOp ws}"
+  | .call c args => s!"Inst.call {fmtStr c} {fmtList fmtOp args}"
+
+/-- Format a `Term` using short unqualified constructors. -/
+def fmtTerm : Term → String
+  | .jump d => s!"Term.jump {d}"
+  | .br c nz z => s!"Term.br {fmtOpArg c} {nz} {z}"
+  | .brTable s d cs =>
+    let dStr := match d with | none => "none" | some x => s!"(some {x})"
+    s!"Term.brTable {fmtOpArg s} {dStr} {fmtList (fmtPair fmtOp toString) cs}"
+  | .ret vs => s!"Term.ret {fmtList fmtOp vs}"
+  | .evmReturn a l => s!"Term.evmReturn {fmtOpArg a} {fmtOpArg l}"
+  | .evmRevert a l => s!"Term.evmRevert {fmtOpArg a} {fmtOpArg l}"
+  | .evmStop => "Term.evmStop"
+  | .evmInvalid => "Term.evmInvalid"
+  | .evmSelfDestruct a => s!"Term.evmSelfDestruct {fmtOpArg a}"
+  | .unreachable => "Term.unreachable"
+
+/-- Format a `Term` as an atomic argument. -/
+def fmtTermArg : Term → String
+  | .evmStop => "Term.evmStop"
+  | .evmInvalid => "Term.evmInvalid"
+  | .unreachable => "Term.unreachable"
+  | t => s!"({fmtTerm t})"
+
+/-- Format a `Phi` using positional `Phi.mk` constructor. -/
+def fmtPhi (p : Phi) : String :=
+  s!"Phi.mk {p.dst} {fmtTyArg p.ty} {fmtList (fmtPair fmtOp toString) p.incoming}"
+
+/-- Format an `AggArg` using short unqualified constructors. -/
+def fmtAggArg : AggArg → String
+  | .op o => s!"AggArg.op {fmtOpArg o}"
+  | .zero t => s!"AggArg.zero {fmtTyArg t}"
+
+/-- Format a `DivOvfOp` constructor. -/
+def fmtDivOvfOp : DivOvfOp → String
+  | .udivo => "DivOvfOp.udivo"
+  | .sdivo => "DivOvfOp.sdivo"
+
+/-- Format an `HInst` using short unqualified constructors. -/
+def fmtHInst : HInst → String
+  | .base i => s!"HInst.base ({fmtInst i})"
+  | .gep t b idxs => s!"HInst.gep {fmtTyArg t} {fmtOpArg b} {fmtList fmtOp idxs}"
+  | .mloadBytes a l => s!"HInst.mloadBytes {fmtOpArg a} {fmtOpArg l}"
+  | .truncNuw a t => s!"HInst.truncNuw {fmtOpArg a} {fmtTyArg t}"
+  | .aggMake t args => s!"HInst.aggMake {fmtTyArg t} {fmtList fmtAggArg args}"
+  | .extractConst a i => s!"HInst.extractConst {fmtOpArg a} {i}"
+  | .enumMake n v args => s!"HInst.enumMake {fmtStr n} {v} {fmtList fmtAggArg args}"
+  | .enumTag a => s!"HInst.enumTag {fmtOpArg a}"
+  | .enumIsVariant a v => s!"HInst.enumIsVariant {fmtOpArg a} {v}"
+  | .enumAssertVariant a v => s!"HInst.enumAssertVariant {fmtOpArg a} {v}"
+  | .enumExtract a v i => s!"HInst.enumExtract {fmtOpArg a} {v} {i}"
+  | .enumGetTag n o => s!"HInst.enumGetTag {fmtStr n} {fmtOpArg o}"
+  | .enumAssertVariantRef n o v => s!"HInst.enumAssertVariantRef {fmtStr n} {fmtOpArg o} {v}"
+  | .enumProj n o v i => s!"HInst.enumProj {fmtStr n} {fmtOpArg o} {v} {i}"
+  | .divOvf op l r => s!"HInst.divOvf {fmtDivOvfOp op} {fmtOpArg l} {fmtOpArg r}"
+  | .bswap a => s!"HInst.bswap {fmtOpArg a}"
+  | .objAlloc t => s!"HInst.objAlloc {fmtTyArg t}"
+  | .objProj t b idxs => s!"HInst.objProj {fmtTyArg t} {fmtOpArg b} {fmtList fmtOp idxs}"
+  | .objIndex t b i => s!"HInst.objIndex {fmtTyArg t} {fmtOpArg b} {fmtOpArg i}"
+  | .objLoad t o => s!"HInst.objLoad {fmtTyArg t} {fmtOpArg o}"
+  | .objStore t o v => s!"HInst.objStore {fmtTyArg t} {fmtOpArg o} {fmtOpArg v}"
+  | .objStoreV t o v => s!"HInst.objStoreV {fmtTyArg t} {fmtOpArg o} {fmtOpArg v}"
+  | .objMaterializeStack t o => s!"HInst.objMaterializeStack {fmtTyArg t} {fmtOpArg o}"
+  | .constRef t g => s!"HInst.constRef {fmtTyArg t} {fmtStr g}"
+  | .constProj t b idxs => s!"HInst.constProj {fmtTyArg t} {fmtOpArg b} {fmtList fmtOp idxs}"
+  | .constIndex t b i => s!"HInst.constIndex {fmtTyArg t} {fmtOpArg b} {fmtOpArg i}"
+  | .constLoad t r => s!"HInst.constLoad {fmtTyArg t} {fmtOpArg r}"
+
+/-- Format an `HTerm` using short unqualified constructors. -/
+def fmtHTerm : HTerm → String
+  | .base t => s!"HTerm.base {fmtTermArg t}"
+  | .returnCode o l => s!"HTerm.returnCode {fmtOpArg o} {fmtOpArg l}"
+  | .revertWord s w => s!"HTerm.revertWord {fmtOpArg s} {fmtOpArg w}"
+  | .returnWord w => s!"HTerm.returnWord {fmtOpArg w}"
+  | .revertBareWord w => s!"HTerm.revertBareWord {fmtOpArg w}"
+
+/-- Format an `HStmt` using positional `HStmt.mk` constructor. -/
+def fmtHStmt (s : HStmt) : String :=
+  s!"HStmt.mk {fmtList (fmtPair toString fmtTy) s.dsts} ({fmtHInst s.inst})"
+
+/-- Format a `Stmt` using positional `Stmt.mk` constructor. -/
+def fmtStmt (s : Stmt) : String :=
+  s!"Stmt.mk {fmtList (fmtPair toString fmtTy) s.dsts} ({fmtInst s.inst})"
+
 /-! ## Chunked AST formatters -/
 
 def fmtHBlock (b : HBlock) : String :=
-  s!"\{ id := {b.id}, phis := {fmtList rep b.phis}, body := {fmtList rep b.body}, term := ({rep b.term}) }"
+  s!"HBlock.mk {b.id} {fmtList fmtPhi b.phis} {fmtList fmtHStmt b.body} ({fmtHTerm b.term})"
 
 def fmtHFunc (f : HFunc) : String :=
-  s!"\{ name := {fmtStr f.name}, params := {fmtList rep f.params}, rets := {fmtList rep f.rets}, blocks := {fmtList fmtHBlock f.blocks} }"
+  s!"HFunc.mk {fmtStr f.name} {fmtList (fmtPair toString fmtTy) f.params} {fmtList fmtTy f.rets} {fmtList fmtHBlock f.blocks}"
 
 def fmtHModule (m : HModule) : String :=
   s!"\{ structs := {fmtList rep m.structs}, fixedLimit := {rep m.fixedLimit}, globals := {fmtList rep m.globals}, funcs := {fmtList fmtHFunc m.funcs} }"
@@ -112,10 +311,10 @@ def fmtHObject (h : H.Object) : String :=
   s!"\{ init := {fmtHSection h.init}, runtime := {fmtHSection h.runtime} }"
 
 def fmtBlock (b : Block) : String :=
-  s!"\{ id := {b.id}, phis := {fmtList rep b.phis}, body := {fmtList rep b.body}, term := ({rep b.term}) }"
+  s!"Block.mk {b.id} {fmtList fmtPhi b.phis} {fmtList fmtStmt b.body} {fmtTermArg b.term}"
 
 def fmtFunc (f : Func) : String :=
-  s!"\{ name := {fmtStr f.name}, params := {fmtList rep f.params}, rets := {fmtList rep f.rets}, blocks := {fmtList fmtBlock f.blocks} }"
+  s!"Func.mk {fmtStr f.name} {fmtList (fmtPair toString fmtTy) f.params} {fmtList fmtTy f.rets} {fmtList fmtBlock f.blocks}"
 
 def fmtModule (m : Module) : String :=
   s!"\{ structs := {fmtList rep m.structs}, funcs := {fmtList fmtFunc m.funcs} }"
@@ -1557,9 +1756,9 @@ def collectAdceNormDomsAux (f' : HFunc) : Nat → HFunc → List Steps.DomTree �
       | some d => collectAdceNormDomsAux f' n d (stripEuler g.dom :: acc)
       | none => acc.reverse
 
-/-- Collect witness `DomTree`s for `AdceNorm.checkFuncWithDom` on large functions (`≥ 80` blocks). -/
+/-- Collect witness `DomTree`s for `AdceNorm.checkFuncWithDom` on large functions (`≥ 50` blocks). -/
 def collectAdceNormDoms (f f' : HFunc) : List Steps.DomTree :=
-  if f.blocks.length < 80 then []
+  if f.blocks.length < 50 then []
   else collectAdceNormDomsAux f' (2 * f.blocks.length + 3) f []
 
 /-- Winning checker arm and offline-computed witness for a single changed function pair `(f, f')`. -/
@@ -1749,7 +1948,7 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     unless Cfg.MemAvail.hintOk structs P.f₁ P.R do throw "ObjLs hintOk"
     unless LoadStore.locatedB P.f₁ L do throw "ObjLs locatedB"
     let dom1? : Option Steps.DomTree :=
-      if P.f₁.blocks.length >= 80 then
+      if P.f₁.blocks.length >= 50 then
         let T1 := stripEuler P.f₁.dom
         if Cfg.AdceH.checkFuncWithDom structs globals T1 (ImmFold.mapFunc L P.f₁) f₂ then some T1 else none
       else none
@@ -1829,7 +2028,7 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
       let f₂ := CleanupX.dropDead f₁ f'
       let f₃ := (CleanupX.collapseAll? f₂ f').getD f₂
       let dom? : Option Steps.DomTree :=
-        if f.blocks.length >= 80 then
+        if f.blocks.length >= 50 then
           let T := stripEuler f.dom
           if CleanupX.checkWitnessWithDom structs globals T f f' L f₂ f₃ then some T else none
         else none
@@ -2516,7 +2715,7 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     let maxBlks :=
       match firstArm with
       | .merge => 500
-      | .objLs .. => 80
+      | .objLs .. => 45
       | _ => if firstArm.isLight then 180 else 150
     let maxCnt :=
       match firstArm with
@@ -2528,7 +2727,7 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     for it in items do
       match it.arm with
       | .objLs kf1 kf2 kf3 kf4 kX kR kL kAliasL kD dom1? dom4 =>
-        if it.blks > 70 then
+        if it.blks > 35 then
           let id := it.id
           let p := s!"mfn_{it.preId}"; let q := s!"mfn_{it.postId}"
           let f1 := s!"mfn_{kf1}"; let f2 := s!"mfn_{kf2}"; let f3 := s!"mfn_{kf3}"; let f4 := s!"mfn_{kf4}"

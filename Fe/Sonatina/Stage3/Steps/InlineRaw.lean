@@ -118,8 +118,11 @@ structure Raw.Ok (structs : List (String × List Ty)) (f g : HFunc) (R : Raw) : 
   copies : List.Forall₂ (fun (p : Nat × Nat) (cp : HBlock) => ∃ blk, g.block? p.1 = some blk ∧
       copyOk g.params R.vals R.blks R.cont R.returns blk = true ∧
       cp = copyBlock (sigma g.params R.args R.vals) (nu R.vals) (nu R.blks) R.c p.2 blk) (runPairs R.blks) R.copies
-  inScope : ∀ q ∈ R.rs.zip R.res, freshOp (nextVal f) q.2 = false →
+  inScope : (f.dom.reach.find? R.b.id).isSome = true →
+    ∀ q ∈ R.rs.zip R.res, freshOp (nextVal f) q.2 = false →
     ∀ x, q.2 = .var x → Steps.DomAt f.skel f.dom R.b.id R.pre.length x
+  inIds : ∀ q ∈ R.rs.zip R.res, freshOp (nextVal f) q.2 = false →
+    ∀ x, q.2 = .var x → x ∈ f.ids ∧ x ∉ R.rsIds
   cont : (R.cont = none ∧ R.returns = [] ∧ R.res = [] ∧ R.cphis = []) ∨ (R.cont = some R.c ∧ R.ContOk structs (nextVal f) g)
 
 /-! ## Lookups in the caller after the site -/
