@@ -81,7 +81,7 @@
       ],
       "exported": true,
       "folds": [],
-      "key": "FeConstant::FeConstant::recv0::arm0",
+      "key": "FeConstant::FeConstant::recv<FeConstant::FeConstantMsg::Answer>",
       "trap": null
     },
     {
@@ -10626,7 +10626,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 3
+                          "root": 6
                         }
                       },
                       "path": [],
@@ -10663,7 +10663,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 3
+                              "root": 6
                             }
                           },
                           "path": [],
@@ -11121,7 +11121,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 4
+                          "root": 1
                         }
                       },
                       "path": [],
@@ -11146,7 +11146,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 4
+                              "root": 1
                             }
                           },
                           "path": [],
@@ -11541,7 +11541,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 1
+                          "root": 2
                         }
                       },
                       "path": [],
@@ -11578,7 +11578,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 1
+                              "root": 2
                             }
                           },
                           "path": [],
@@ -11679,7 +11679,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 5
+                          "root": 3
                         }
                       },
                       "path": [],
@@ -11704,7 +11704,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 5
+                              "root": 3
                             }
                           },
                           "path": [],
@@ -11755,7 +11755,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 1
+                              "root": 2
                             }
                           },
                           "path": [],
@@ -12054,7 +12054,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 2
+                          "root": 4
                         }
                       },
                       "path": [],
@@ -12091,7 +12091,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 2
+                              "root": 4
                             }
                           },
                           "path": [],
@@ -12192,7 +12192,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 6
+                          "root": 5
                         }
                       },
                       "path": [],
@@ -12217,7 +12217,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 6
+                              "root": 5
                             }
                           },
                           "path": [],
@@ -12268,7 +12268,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 2
+                              "root": 4
                             }
                           },
                           "path": [],
@@ -12460,6 +12460,18 @@
           {
             "kind": {
               "localSlot": {
+                "name": null
+              }
+            },
+            "mutable": false,
+            "space": "memory",
+            "ty": {
+              "$ty": "core::abi::AbiFrame"
+            }
+          },
+          {
+            "kind": {
+              "localSlot": {
                 "name": "out"
               }
             },
@@ -12472,6 +12484,18 @@
           {
             "kind": {
               "localSlot": {
+                "name": null
+              }
+            },
+            "mutable": false,
+            "space": "memory",
+            "ty": {
+              "$ty": "core::abi::AbiFrame"
+            }
+          },
+          {
+            "kind": {
+              "localSlot": {
                 "name": "out"
               }
             },
@@ -12484,6 +12508,18 @@
           {
             "kind": {
               "localSlot": {
+                "name": null
+              }
+            },
+            "mutable": false,
+            "space": "memory",
+            "ty": {
+              "$ty": "core::abi::AbiFrame"
+            }
+          },
+          {
+            "kind": {
+              "localSlot": {
                 "name": "out"
               }
             },
@@ -12491,42 +12527,6 @@
             "space": "memory",
             "ty": {
               "$ty": "core::ptr::MemBuffer"
-            }
-          },
-          {
-            "kind": {
-              "localSlot": {
-                "name": null
-              }
-            },
-            "mutable": false,
-            "space": "memory",
-            "ty": {
-              "$ty": "core::abi::AbiFrame"
-            }
-          },
-          {
-            "kind": {
-              "localSlot": {
-                "name": null
-              }
-            },
-            "mutable": false,
-            "space": "memory",
-            "ty": {
-              "$ty": "core::abi::AbiFrame"
-            }
-          },
-          {
-            "kind": {
-              "localSlot": {
-                "name": null
-              }
-            },
-            "mutable": false,
-            "space": "memory",
-            "ty": {
-              "$ty": "core::abi::AbiFrame"
             }
           }
         ],
@@ -18539,7 +18539,7 @@
       "helpers": [],
       "origin": {
         "body": {
-          "key": "FeConstant::FeConstant::recv0::arm0",
+          "key": "FeConstant::FeConstant::recv<FeConstant::FeConstantMsg::Answer>",
           "params": [],
           "unwinds": false
         }

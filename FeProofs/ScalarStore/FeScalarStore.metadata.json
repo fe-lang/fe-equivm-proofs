@@ -1,7 +1,7 @@
 {
   "compiler": {
-    "commit": "fae8daa03",
-    "version": "26.6.0"
+    "commit": "a529cd513",
+    "version": "26.7.0"
   },
   "language": "Fe",
   "output": {

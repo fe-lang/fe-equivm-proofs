@@ -1153,7 +1153,7 @@
       ],
       "exported": true,
       "folds": [],
-      "key": "const_trait_provider_contract::Reader::recv0::arm0",
+      "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Compiled>",
       "trap": null
     },
     {
@@ -1268,7 +1268,7 @@
           }
         }
       ],
-      "key": "const_trait_provider_contract::Reader::recv0::arm1",
+      "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Runtime>",
       "trap": null
     },
     {
@@ -2113,7 +2113,7 @@
           }
         }
       ],
-      "key": "const_trait_provider_contract::Reader::recv0::arm2",
+      "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Length>",
       "trap": null
     },
     {
@@ -2232,7 +2232,7 @@
       ],
       "exported": true,
       "folds": [],
-      "key": "const_trait_provider_contract::Reader::recv0::arm3",
+      "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Stored>",
       "trap": null
     },
     {
@@ -2250,7 +2250,7 @@
                         "args": [],
                         "callSite": "expr2",
                         "callee": {
-                          "$fn": "const_trait_provider_contract::ends<const_trait_provider_contract::Table> uses (0 mut: const_trait_provider_contract::Table = const_trait_provider_contract::Reader.field1 as Place Storage -> const_trait_provider_contract::Table const_trait_provider_contract::Table)"
+                          "$fn": "const_trait_provider_contract::ends<const_trait_provider_contract::Table> uses (0 mut: const_trait_provider_contract::Table = const_trait_provider_contract::Reader.table as place storage -> const_trait_provider_contract::Table const_trait_provider_contract::Table)"
                         },
                         "effectArgs": [
                           {
@@ -2357,7 +2357,7 @@
       ],
       "exported": true,
       "folds": [],
-      "key": "const_trait_provider_contract::Reader::recv0::arm4",
+      "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::FromField>",
       "trap": null
     },
     {
@@ -13732,7 +13732,7 @@
                         ],
                         "callSite": "expr2",
                         "callee": {
-                          "$fn": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: Storage)"
+                          "$fn": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: storage)"
                         },
                         "effectArgs": []
                       }
@@ -13807,7 +13807,7 @@
                         ],
                         "callSite": "expr5",
                         "callee": {
-                          "$fn": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: Storage)"
+                          "$fn": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: storage)"
                         },
                         "effectArgs": []
                       }
@@ -14015,7 +14015,7 @@
       ],
       "exported": true,
       "folds": [],
-      "key": "const_trait_provider_contract::ends<const_trait_provider_contract::Table> uses (0 mut: const_trait_provider_contract::Table = const_trait_provider_contract::Reader.field1 as Place Storage -> const_trait_provider_contract::Table const_trait_provider_contract::Table)",
+      "key": "const_trait_provider_contract::ends<const_trait_provider_contract::Table> uses (0 mut: const_trait_provider_contract::Table = const_trait_provider_contract::Reader.table as place storage -> const_trait_provider_contract::Table const_trait_provider_contract::Table)",
       "trap": null
     },
     {
@@ -14639,7 +14639,7 @@
       ],
       "exported": true,
       "folds": [],
-      "key": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: Storage)",
+      "key": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: storage)",
       "trap": null
     },
     {
@@ -17276,7 +17276,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 3
+                          "root": 6
                         }
                       },
                       "path": [],
@@ -17313,7 +17313,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 3
+                              "root": 6
                             }
                           },
                           "path": [],
@@ -17771,7 +17771,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 4
+                          "root": 1
                         }
                       },
                       "path": [],
@@ -17796,7 +17796,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 4
+                              "root": 1
                             }
                           },
                           "path": [],
@@ -18191,7 +18191,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 1
+                          "root": 2
                         }
                       },
                       "path": [],
@@ -18228,7 +18228,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 1
+                              "root": 2
                             }
                           },
                           "path": [],
@@ -18329,7 +18329,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 5
+                          "root": 3
                         }
                       },
                       "path": [],
@@ -18354,7 +18354,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 5
+                              "root": 3
                             }
                           },
                           "path": [],
@@ -18405,7 +18405,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 1
+                              "root": 2
                             }
                           },
                           "path": [],
@@ -18704,7 +18704,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 2
+                          "root": 4
                         }
                       },
                       "path": [],
@@ -18741,7 +18741,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 2
+                              "root": 4
                             }
                           },
                           "path": [],
@@ -18842,7 +18842,7 @@
                     "destination": {
                       "base": {
                         "root": {
-                          "root": 6
+                          "root": 5
                         }
                       },
                       "path": [],
@@ -18867,7 +18867,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 6
+                              "root": 5
                             }
                           },
                           "path": [],
@@ -18918,7 +18918,7 @@
                         "place": {
                           "base": {
                             "root": {
-                              "root": 2
+                              "root": 4
                             }
                           },
                           "path": [],
@@ -19110,6 +19110,18 @@
           {
             "kind": {
               "localSlot": {
+                "name": null
+              }
+            },
+            "mutable": false,
+            "space": "memory",
+            "ty": {
+              "$ty": "core::abi::AbiFrame"
+            }
+          },
+          {
+            "kind": {
+              "localSlot": {
                 "name": "out"
               }
             },
@@ -19122,6 +19134,18 @@
           {
             "kind": {
               "localSlot": {
+                "name": null
+              }
+            },
+            "mutable": false,
+            "space": "memory",
+            "ty": {
+              "$ty": "core::abi::AbiFrame"
+            }
+          },
+          {
+            "kind": {
+              "localSlot": {
                 "name": "out"
               }
             },
@@ -19134,6 +19158,18 @@
           {
             "kind": {
               "localSlot": {
+                "name": null
+              }
+            },
+            "mutable": false,
+            "space": "memory",
+            "ty": {
+              "$ty": "core::abi::AbiFrame"
+            }
+          },
+          {
+            "kind": {
+              "localSlot": {
                 "name": "out"
               }
             },
@@ -19141,42 +19177,6 @@
             "space": "memory",
             "ty": {
               "$ty": "core::ptr::MemBuffer"
-            }
-          },
-          {
-            "kind": {
-              "localSlot": {
-                "name": null
-              }
-            },
-            "mutable": false,
-            "space": "memory",
-            "ty": {
-              "$ty": "core::abi::AbiFrame"
-            }
-          },
-          {
-            "kind": {
-              "localSlot": {
-                "name": null
-              }
-            },
-            "mutable": false,
-            "space": "memory",
-            "ty": {
-              "$ty": "core::abi::AbiFrame"
-            }
-          },
-          {
-            "kind": {
-              "localSlot": {
-                "name": null
-              }
-            },
-            "mutable": false,
-            "space": "memory",
-            "ty": {
-              "$ty": "core::abi::AbiFrame"
             }
           }
         ],
@@ -25554,7 +25554,7 @@
       "helpers": [],
       "origin": {
         "body": {
-          "key": "const_trait_provider_contract::Reader::recv0::arm0",
+          "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Compiled>",
           "params": [],
           "unwinds": false
         }
@@ -25618,7 +25618,7 @@
       "helpers": [],
       "origin": {
         "body": {
-          "key": "const_trait_provider_contract::Reader::recv0::arm1",
+          "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Runtime>",
           "params": [],
           "unwinds": false
         }
@@ -25682,7 +25682,7 @@
       "helpers": [],
       "origin": {
         "body": {
-          "key": "const_trait_provider_contract::Reader::recv0::arm2",
+          "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Length>",
           "params": [],
           "unwinds": false
         }
@@ -25930,7 +25930,7 @@
       "helpers": [],
       "origin": {
         "body": {
-          "key": "const_trait_provider_contract::Reader::recv0::arm3",
+          "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::Stored>",
           "params": [],
           "unwinds": false
         }
@@ -26007,7 +26007,7 @@
       "helpers": [],
       "origin": {
         "body": {
-          "key": "const_trait_provider_contract::Reader::recv0::arm4",
+          "key": "const_trait_provider_contract::Reader::recv<const_trait_provider_contract::ReaderMsg::FromField>",
           "params": [],
           "unwinds": false
         }
@@ -32244,7 +32244,7 @@
       ],
       "origin": {
         "body": {
-          "key": "const_trait_provider_contract::ends<const_trait_provider_contract::Table> uses (0 mut: const_trait_provider_contract::Table = const_trait_provider_contract::Reader.field1 as Place Storage -> const_trait_provider_contract::Table const_trait_provider_contract::Table)",
+          "key": "const_trait_provider_contract::ends<const_trait_provider_contract::Table> uses (0 mut: const_trait_provider_contract::Table = const_trait_provider_contract::Reader.table as place storage -> const_trait_provider_contract::Table const_trait_provider_contract::Table)",
           "params": [],
           "unwinds": false
         }
@@ -32750,7 +32750,7 @@
       ],
       "origin": {
         "body": {
-          "key": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: Storage)",
+          "key": "<const_trait_provider_contract::Table as const_trait_provider_contract::Lookup>::get at (0: storage)",
           "params": [
             {
               "stateRef": "storage"
