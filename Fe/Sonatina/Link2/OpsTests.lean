@@ -554,4 +554,121 @@ theorem reject_evmBuiltins :
     synOk 0 (.define 4 (.call "" 14 #[] #[default])) ⟨[(14, .int 256)], .base (.evm .gas [])⟩ = none := by
   decide +kernel
 
+
+def synRec2 : FnRec :=
+  { synRec with values := [(0, .value 10), (1, .value 11), (2, .value 12), (3, .value 13), (4, .value 15)] }
+
+def synOk2 (resTy : TypeId) (kind : StatementKind) (i1 i2 : HStmt) (r : FnRec := synRec2) : Option Abs :=
+  stmtOk synP [] (synBody resTy) r synAbs ⟨0, kind⟩ [i1, i2]
+
+/-- 2-instruction negated comparisons (`notEq`, `gtEq`, `ltEq`, `lt`, `gt`, plus numeric intrinsic) are accepted. -/
+theorem accept_cmp2 :
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 3) (synOp 3)))
+        ⟨[(14, .int 1)], .base (.cmp .eq (.var 13) (.var 13))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.binary (.comp .gtEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .lt (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.binary (.comp .gtEq) (synOp 2) (synOp 2)))
+        ⟨[(14, .int 1)], .base (.cmp .slt (.var 12) (.var 12))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.binary (.comp .ltEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .gt (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.binary (.comp .ltEq) (synOp 2) (synOp 2)))
+        ⟨[(14, .int 1)], .base (.cmp .sgt (.var 12) (.var 12))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.binary (.comp .lt) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .ge (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.binary (.comp .gt) (synOp 2) (synOp 2)))
+        ⟨[(14, .int 1)], .base (.cmp .sle (.var 12) (.var 12))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+    synOk2 2 (.define 4 (.call "" 28 #[synOp 0, synOp 1] #[]))
+        ⟨[(14, .int 1)], .base (.cmp .ge (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ := by
+  decide +kernel
+
+/-- Mismatched `cmp2` pairing, clobbered `z1`/`z2`, wrong `isZero` arg, wrong `r.val`, or `bool` order: refused. -/
+theorem reject_cmp2 :
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 99))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(10, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 10))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
+        ⟨[(14, .int 1)], .base (.isZero (.var 14))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
+        ⟨[(11, .int 1)], .base (.isZero (.var 14))⟩ synRec = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .ne (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .gtEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .slt (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .gtEq) (synOp 2) (synOp 2)))
+        ⟨[(14, .int 1)], .base (.cmp .lt (.var 12) (.var 12))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .lt) (synOp 3) (synOp 3)))
+        ⟨[(14, .int 1)], .base (.cmp .ge (.var 13) (.var 13))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.not (.var 14))⟩ = none ∧
+    synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
+        ⟨[(14, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
+        ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ synRec = none := by
+  decide +kernel
+
+private def cmp2Body : Body :=
+  { (default : Body) with
+    paramCount := 2,
+    inputs := #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩],
+    values := #[synVal 0, synVal 0, synVal 2],
+    blocks := #[⟨#[], #[⟨0, .define 2 (.binary (.comp .notEq) (synOp 0) (synOp 1))⟩],
+      .«return» (some ⟨2, .copy⟩)⟩] }
+
+private def cmp2Prog : Program :=
+  { synP with
+    funcs := #[{ name := "cmp2_neq", mayReturn := true, kind := .body .func false false 2 cmp2Body }] }
+
+private def cmp2Func : HFunc :=
+  { name := "cmp2_neq", params := [(0, .int 256), (1, .int 256)], rets := [.int 1],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [⟨[(10, .int 1)], .base (.cmp .eq (.var 0) (.var 1))⟩,
+               ⟨[(11, .int 1)], .base (.isZero (.var 10))⟩], .base (.ret [.var 11])⟩
+    ] }
+
+private def cmp2Rec : FnRec :=
+  { symbol := "cmp2_neq", origin := .body 0 [.word 256 false, .word 256 false] false,
+    params := [⟨.param 0, .word 256 false⟩, ⟨.param 1, .word 256 false⟩],
+    ret := .word 1 false, prologue := [], blocks := [(0, [1])], helpers := [],
+    values := [(0, .value 0), (1, .value 1), (2, .value 11)], roots := [],
+    stmts := [(0, [⟨1, 0, 2⟩])], phis := [], paramStores := [], edges := [], sides := [], terms := [] }
+
+private def cmp2Mod : HModule :=
+  { (default : HModule) with funcs := [cmp2Func] }
+
+theorem accept_cmp2_fn : checkFns cmp2Prog cmp2Mod [cmp2Rec] = true := by
+  decide +kernel
+
+theorem cmp2_fn_sim : FuncSim cmp2Prog cmp2Mod cmp2Rec :=
+  checkFn_sound accept_cmp2_fn List.mem_cons_self
+
 end Fe.Link2.Holder

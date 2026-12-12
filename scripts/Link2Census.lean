@@ -230,9 +230,9 @@ def segsWhy (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat 
   | st :: sts, pos =>
     match r.stmts.lookup st.id with
     | some [⟨b', a, z⟩] =>
-      if b' = bu ∧ a = pos ∧ pos ≤ z ∧ z ≤ pos + 1 then segsWhy r bu body sts z
+      if b' = bu ∧ a = pos ∧ pos ≤ z ∧ z ≤ pos + 2 then segsWhy r bu body sts z
       else if b' ≠ bu then some s!"ranges: an entry-block statement in another U block"
-      else if z > pos + 1 then some s!"ranges: a statement of more than one instruction"
+      else if z > pos + 2 then some s!"ranges: a statement of more than two instructions"
       else some s!"ranges: not in order"
     | some [] => some "ranges: a statement with no range"
     | some _ => some "ranges: a statement over several ranges"
@@ -299,7 +299,7 @@ def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : F
   let rec ranges : List Statement → Nat → Option Nat
     | [], _ => none
     | st :: sts, pos => match r.stmts.lookup st.id with
-      | some [⟨b', a, z⟩] => if b' = bUid ∧ a = pos ∧ pos ≤ z ∧ z ≤ pos + 1 then ranges sts z else some st.id
+      | some [⟨b', a, z⟩] => if b' = bUid ∧ a = pos ∧ pos ≤ z ∧ z ≤ pos + 2 then ranges sts z else some st.id
       | _ => some st.id
   let rec stmts : Abs → List (Statement × List HStmt) → Option Nat
     | _, [] => none
@@ -308,7 +308,7 @@ def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : F
       | none => some st.id
   match segsOf r bUid bU.body blkN.statements.toList 0 with
   | none => ranges blkN.statements.toList 0
-  | some segs => stmts (proAbs P body r f ((deadObjs f pro.body).getD [])) segs
+  | some segs => stmts (proAbs P body r f ((deadObjsIn f [] pro.body).getD [])) segs
 
 /-- `segsOk` with `stmtOkT folds`. -/
 def segsOkT (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs →
@@ -421,7 +421,7 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   let some u0 := jump? pro.term | return "prologue: no jump"
   if entryOk P body r f.params = false then return "entry"
   if pro.phis ≠ [] then return "prologue: phis"
-  let some zs := deadObjs f pro.body | return "prologue: instructions"
+  let some zs := deadObjsIn f [] pro.body | return "prologue: instructions"
   if r.prologue ≠ [] then return "prologue: slot objects"
   if r.helpers ≠ [] then return "helper blocks"
   if r.phis ≠ [] then return "phis"
@@ -431,6 +431,7 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   let blks ← match blocksWhy folds P f fns body r a0 with
     | .ok blks => pure blks
     | .error e => return e
+  if deadObjsIn f (blks.map (·.bU)) pro.body != some zs then return "prologue: instructions"
   let some b0 := blks.find? (·.n == body.entry) | return "no entry block"
   if b0.u ≠ u0 then return "prologue: jumps to another block"
   if Abs.le r (headAbs b0) a0 = false then return s!"entry: base ({leWhy r (headAbs b0) a0})"

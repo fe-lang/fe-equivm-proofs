@@ -144,8 +144,13 @@ end Fe.Link2.FeScalarStore
 
 namespace Fe.Link2.FeConstant
 
-/-- FeConstant's `answer` claimed covered: its `decode` and `return_value` callees have no records. -/
-theorem reject_decode : check P irU { plan with uncovered := [] } = false := by decide +kernel
+/-- FeConstant's `answer` claimed covered: all callees (`validate_runtime_head`, `return_value`, etc.) are accepted. -/
+theorem accept_full : check P irU { plan with uncovered := [] } = true := by decide +kernel
+
+/-- FeConstant's `answer` claimed covered with a callee record (`return_value`) omitted: refused. -/
+theorem reject_decode :
+    check P irU { fns := plan.fns.filter (·.symbol != "return_value"), uncovered := [] } = false := by
+  decide +kernel
 
 end Fe.Link2.FeConstant
 

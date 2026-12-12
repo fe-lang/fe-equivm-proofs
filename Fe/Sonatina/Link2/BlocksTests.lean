@@ -758,6 +758,46 @@ theorem reject_unclaimedSide :
     checkFns uaddProg (mkMod uaddFunc) [{ uaddRec with sides := [(99, .stmt 0)] }] = false := by
   decide +kernel
 
+
+/-- An `obj.alloc` in the prologue read only in an unreachable block behind constant `br 1.i1`: accepted. -/
+private def proDeadBody (b : Bool) : Body := mkBody 1
+  #[⟨.param 0 .memory false, .value 0⟩]
+  #[mkVal 1 (.entryParam 0), mkVal 0 (.statement 0 0), mkVal 1 (.statement 1 0)]
+  #[]
+  #[⟨#[], #[⟨0, .define 1 (.const (.value (.bool 0 b)))⟩], .branch ⟨1, .copy⟩ ⟨1, #[]⟩ ⟨2, #[]⟩⟩,
+    ⟨#[], #[], .«return» (some ⟨0, .copy⟩)⟩,
+    ⟨#[], #[], .«return» (some ⟨2, .copy⟩)⟩]
+
+private def proDeadProg (b : Bool) : Program := mkC5Prog "pro_dead" (proDeadBody b)
+
+private def proDeadFunc (cond : Nat) : HFunc :=
+  { name := "pro_dead", params := [(0, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [objAlloc 7], .base (.jump 1)⟩,
+      ⟨1, [], [], .base (.br (.imm 1 cond) 2 3)⟩,
+      ⟨2, [], [], .base (.ret [.var 0])⟩,
+      ⟨3, [], [], .base (.ret [.var 7])⟩
+    ] }
+
+private def proDeadRec : FnRec := mkC5Rec "pro_dead"
+  [⟨.param 0, .word 256 false⟩] [.word 256 false] (.word 256 false)
+  [(0, [1]), (1, [2])] [] [(0, .value 0), (1, .imm 1 1)] [(0, [⟨1, 0, 0⟩])]
+
+theorem accept_deadInDeadBlock :
+    checkFns (proDeadProg true) (mkMod (proDeadFunc 1)) [proDeadRec] = true := by
+  decide +kernel
+
+theorem proDead_sim : FuncSim (proDeadProg true) (mkMod (proDeadFunc 1)) proDeadRec :=
+  checkFn_sound accept_deadInDeadBlock List.mem_cons_self
+
+/-- When the constant branch instead takes the block reading `v7`, `deadObjsIn` refuses it. -/
+theorem reject_deadInLiveBlock :
+    checkFns (proDeadProg false) (mkMod (proDeadFunc 0))
+      [{ proDeadRec with
+          blocks := [(0, [1]), (2, [3])],
+          values := [(0, .value 0), (1, .imm 1 0), (2, .value 7)] }] = false := by
+  decide +kernel
+
 end C5
 
 end Fe.Link2.Holder

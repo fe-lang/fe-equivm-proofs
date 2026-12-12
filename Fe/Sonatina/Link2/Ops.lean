@@ -204,6 +204,151 @@ theorem cmp_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     simp [Fold.exprP, Array.getElem?_eq_getElem hxlt, Fold.valP, hfx', hfy', hbin]
   exact Fold.stepTo_exprP hat hinv.body (fun _ _ h => Fold.valP_some h) hexpr (hinv.envSize ▸ hv)
 
+/-- Negated comparison operator (`notEq` <-> `eq`, `lt` <-> `gtEq`, `gt` <-> `ltEq`). -/
+def negCmp : CompOp → CompOp
+  | .eq => .notEq
+  | .notEq => .eq
+  | .lt => .gtEq
+  | .ltEq => .gt
+  | .gt => .ltEq
+  | .gtEq => .lt
+
+/-- C3 (2-instruction negated comparison): `define v = binary (comp c) x y` carried by
+    `z1 = cmp cop ρ(x) ρ(y); z2 = is_zero z1`. -/
+def cmp2Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (c : CompOp) (x y : Operand) :
+    List HStmt → Option Abs
+  | [⟨[(z1, .int 1)], .base (.cmp cop ox oy)⟩, ⟨[(z2, .int 1)], .base (.isZero (.var z1'))⟩] =>
+    match a.cls x.value, a.cls y.value with
+    | some (.word bits sg), some (.word bits' sg') =>
+      if bits' = bits ∧ sg' = sg ∧ 0 < bits ∧ (bits = 1 → c = .eq ∨ c = .notEq) ∧
+          cmpIs (negCmp c) sg cop = true ∧ z1' = z1 ∧
+          valIs r x.value (some ox) = true ∧ valIs r y.value (some oy) = true ∧ v < b.values.size ∧
+          valClass P b v = some (.word 1 false) ∧ z1 ∉ a.dU ∧ z2 ∉ z1 :: a.dU ∧
+          valIs r v (some (.var z2)) = true then
+        some ⟨(v, .word 1 false) :: a.dN, z2 :: z1 :: a.dU, a.slots⟩
+      else none
+    | _, _ => none
+  | _ => none
+
+theorem cmp2Ok_nil {P : Program} {b : Body} {r : FnRec} {a : Abs} {v : ValueId} {c : CompOp} {x y : Operand} :
+    cmp2Ok P b r a v c x y [] = none := rfl
+
+theorem cmp2Ok_one {P : Program} {b : Body} {r : FnRec} {a : Abs} {v : ValueId} {c : CompOp} {x y : Operand}
+    {i : HStmt} : cmp2Ok P b r a v c x y [i] = none := by
+  simp [cmp2Ok]
+
+theorem cmp2Ok_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {c : CompOp} {x y : Operand}
+    {seg : List HStmt} (hok : cmp2Ok P b r a v c x y seg = some a') :
+    ∃ z1 z2 cop ox oy bits sg,
+      seg = [⟨[(z1, .int 1)], .base (.cmp cop ox oy)⟩, ⟨[(z2, .int 1)], .base (.isZero (.var z1))⟩] ∧
+      a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧ 0 < bits ∧
+      (bits = 1 → c = .eq ∨ c = .notEq) ∧ cmpIs (negCmp c) sg cop = true ∧ r.val x.value = some ox ∧
+      r.val y.value = some oy ∧ v < b.values.size ∧ z1 ∉ a.dU ∧ z2 ∉ z1 :: a.dU ∧ r.val v = some (.var z2) ∧
+      a' = ⟨(v, .word 1 false) :: a.dN, z2 :: z1 :: a.dU, a.slots⟩ := by
+  rcases seg with _ | ⟨⟨dsts1, inst1⟩, _ | ⟨⟨dsts2, inst2⟩, _ | _⟩⟩
+  · simp [cmp2Ok] at hok
+  · simp [cmp2Ok] at hok
+  · unfold cmp2Ok at hok
+    rcases dsts1 with _ | ⟨⟨z1, t1⟩, _ | _⟩ <;> try (simp at hok)
+    cases t1 <;> try (simp at hok)
+    rename_i w1
+    by_cases hw1 : w1 = 1
+    · subst hw1
+      cases inst1 <;> try (simp at hok)
+      rename_i binst1
+      cases binst1 <;> try (simp at hok)
+      rename_i cop ox oy
+      rcases dsts2 with _ | ⟨⟨z2, t2⟩, _ | _⟩ <;> try (simp at hok)
+      cases t2 <;> try (simp at hok)
+      rename_i w2
+      by_cases hw2 : w2 = 1
+      · subst hw2
+        cases inst2 <;> try (simp at hok)
+        rename_i binst2
+        cases binst2 <;> try (simp at hok)
+        rename_i op2
+        cases op2 <;> try (simp at hok)
+        rename_i z1'
+        split at hok
+        · next bits sg bits' sg' hx hy =>
+          split at hok
+          · next hc =>
+            obtain ⟨rfl, rfl, hb, hbool, hcop, rfl, hvx, hvy, hv, -, hz1, hz2, hvz⟩ := hc
+            cases hok
+            exact ⟨_, _, _, _, _, _, _, rfl, hx, hy, hb, hbool, hcop, valIs_eq hvx, valIs_eq hvy, hv, hz1,
+              (fun hm => (List.mem_cons.mp hm).elim hz2.1 hz2.2), valIs_eq hvz, rfl⟩
+          · cases hok
+        · cases hok
+      · simp [hw2] at hok
+    · simp [hw1] at hok
+  · simp [cmp2Ok] at hok
+
+private theorem binaryP_negCmp {P : Program} {c : CompOp} {vx vy : Value} {t : Bool}
+    (h : ∀ ty, Fold.binaryP P ty (.comp (negCmp c)) vx vy = some (.bool t)) :
+    ∀ ty, Fold.binaryP P ty (.comp c) vx vy = some (.bool !t) := by
+  intro ty
+  have h0 := h ty
+  cases vx <;> cases vy <;> simp only [Fold.binaryP, Option.some.injEq, Value.bool.injEq] at h0 ⊢ <;>
+    try contradiction
+  · subst h0
+    cases c <;> apply Bool.eq_iff_iff.mpr <;> simp [negCmp, IntTy.compare, bne]
+  · rename_i b1 b2
+    cases c <;> simp only [negCmp] at h0 ⊢ <;> cases h0 <;> cases b1 <;> cases b2 <;> rfl
+
+/-- Spec-side boolean evaluation for a 2-instruction statement (`cmp2Ok`), independent of `Host` and `ExecutionEnv`. -/
+def PureBoolEval (P : Program) (b : Body) (fr : Frame) (st : Statement) (v : ValueId) (res : Bool) : Prop :=
+  (∃ id c x y, st = ⟨id, .define v (.binary (.comp c) x y)⟩ ∧
+    ∃ vx vy, fr.env[x.value]? = some (some vx) ∧ fr.env[y.value]? = some (some vy) ∧
+      x.value < b.values.size ∧ (∀ ty, Fold.binaryP P ty (.comp c) vx vy = some (.bool res))) ∨
+  (∃ id sp g f c p q resTy tyArgs x y, st = ⟨id, .define v (.call sp g #[x, y] #[])⟩ ∧
+    P.funcs[g]? = some f ∧ f.kind = .intrinsic (.numeric (.binary (.comp c))) #[p, q] resTy tyArgs ∧
+    ∃ vx vy t t', wordTy? P p = some t ∧ wordTy? P q = some t' ∧
+      fr.env[x.value]? = some (some vx) ∧ fr.env[y.value]? = some (some vy) ∧
+      (∀ ref, vx ≠ .ref ref) ∧ (∀ ref, vy ≠ .ref ref) ∧
+      (∀ ty, Fold.binaryP P ty (.comp c) vx vy = some (.bool res)))
+
+theorem PureBoolEval.stepTo {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {b : Body}
+    {fr : Frame} {blk : Block} {st : Statement} {v : ValueId} {res : Bool} {rest : List Frame}
+    {s : InterpState} {w : World} (heval : PureBoolEval P b fr st v res) (hat : AtStmt fr blk st)
+    (hbody : fr.body = b) (hv : v < fr.env.size) :
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.bool res)).succ :: rest⟩ s w := by
+  rcases heval with ⟨id, c, x, y, rfl, vx, vy, hfx, hfy, hxlt, hbin⟩ |
+      ⟨id, sp, g, f, c, p, q, resTy, tyArgs, x, y, rfl, hf, hk, vx, vy, t, t', ht, ht', hfx, hfy, hxr, hyr, hbin⟩
+  · have hexpr : Fold.exprP P b (Fold.valP fr) (.binary (.comp c) x y) = some (.bool res) := by
+      simp [Fold.exprP, Array.getElem?_eq_getElem hxlt, Fold.valP, hfx, hfy, hbin]
+    exact Fold.stepTo_exprP hat hbody (fun _ _ h => Fold.valP_some h) hexpr hv
+  · have ha : (#[x, y].mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure #[vx, vy] := by
+      rw [Array.mapM_eq_mapM_toList]
+      simp only [List.mapM_cons, List.mapM_nil, Frame.value, hfx, hfy, pure_bind]
+      rfl
+    have hx : Fold.intrinsicP P (.numeric (.binary (.comp c))) #[p, q] resTy #[vx, vy] = some (.bool res) := by
+      simp [Fold.intrinsicP, wordTy?_spec2_vals ht ht' hxr hyr, hbin]
+    exact Fold.stepTo_intrinsicP hat hf hk ha hx hv
+
+/-- Intermediate state after the first instruction of a 2-instruction statement (`cmp2Ok`), ready for the second
+    instruction (`z2 = is_zero z1`). -/
+structure HeadOp2 where
+  st : Statement
+  v : ValueId
+  z1 : Nat
+  z2 : Nat
+  bVal : Bool
+  preExit : Abs
+  postExit : Abs
+
+def HeadOp2.inst (h2 : HeadOp2) : HStmt :=
+  ⟨[(h2.z2, .int 1)], .base (.isZero (.var h2.z1))⟩
+
+def HeadOp2.midAbs (h2 : HeadOp2) : Abs :=
+  ⟨h2.preExit.dN, h2.z1 :: h2.preExit.dU, h2.preExit.slots⟩
+
+def HeadOp2.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv) (h2 : HeadOp2) : Prop :=
+  h2.v < b.values.size ∧ h2.z1 ∉ h2.preExit.dU ∧ h2.z2 ∉ h2.z1 :: h2.preExit.dU ∧
+    r.val h2.v = some (.var h2.z2) ∧
+    h2.postExit = ⟨(h2.v, .word 1 false) :: h2.preExit.dN, h2.z2 :: h2.z1 :: h2.preExit.dU, h2.preExit.slots⟩ ∧
+    evalOp env (.var h2.z1) = some (.int 1 (if h2.bVal then 1 else 0)) ∧
+    PureBoolEval P b fr h2.st h2.v (!h2.bVal)
+
 /-! ## C7: aggregates -/
 
 /-- C7: the fields of an `aggregateMake` against the classes `cs` of the aggregate's fields and U's arguments: each field
@@ -991,7 +1136,10 @@ def intrOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (g : Fun
         match ps.toList with
         | [p, q] =>
           match wordTy? P p, wordTy? P q with
-          | some _, some _ => cmpOk P b r a v c x y seg
+          | some _, some _ =>
+            match cmpOk P b r a v c x y seg with
+            | some a' => some a'
+            | none => cmp2Ok P b r a v c x y seg
           | _, _ => none
         | _ => none
       | .intrinsic (.numeric (.binary op)) ps _ _, [x, y] =>
@@ -1012,7 +1160,8 @@ theorem intrOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Valu
     (hok : intrOk P b r a v g args effs seg = some a') :
     (∃ f c p q res tyArgs t t' x y, P.funcs[g]? = some f ∧
       f.kind = .intrinsic (.numeric (.binary (.comp c))) #[p, q] res tyArgs ∧ args = #[x, y] ∧ effs = #[] ∧
-      wordTy? P p = some t ∧ wordTy? P q = some t' ∧ cmpOk P b r a v c x y seg = some a') ∨
+      wordTy? P p = some t ∧ wordTy? P q = some t' ∧
+      (cmpOk P b r a v c x y seg = some a' ∨ cmp2Ok P b r a v c x y seg = some a')) ∨
     (∃ f op p q res tyArgs t t' x y, P.funcs[g]? = some f ∧
       f.kind = .intrinsic (.numeric (.binary op)) #[p, q] res tyArgs ∧ args = #[x, y] ∧ effs = #[] ∧
       wordTy? P p = some t ∧ wordTy? P q = some t' ∧ arithOk P b r a v op t x.value y.value seg = some a') ∨
@@ -1047,7 +1196,9 @@ theorem intrOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Valu
                   | none => simp [ht'] at hok
                   | some t' =>
                     simp only [ht, ht'] at hok
-                    exact .inl ⟨f, c, p, q, res, tyArgs, t, t', x, y, rfl, fk, rfl, rfl, ht, ht', hok⟩
+                    split at hok
+                    · next a₁ hc => cases hok; exact .inl ⟨f, c, p, q, res, tyArgs, t, t', x, y, rfl, fk, rfl, rfl, ht, ht', .inl hc⟩
+                    · exact .inl ⟨f, c, p, q, res, tyArgs, t, t', x, y, rfl, fk, rfl, rfl, ht, ht', .inr hok⟩
               | _ =>
                 cases args with | mk argl =>
                 rcases argl with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;> simp only [fk] at hok <;> try cases hok
@@ -1085,7 +1236,9 @@ theorem intrOk_nil {P : Program} {b : Body} {r : FnRec} {a : Abs} {v : ValueId} 
   | some a' =>
     rcases intrOk_cases h with ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hok⟩ |
         ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hok⟩ | ⟨hs, -⟩
-    · rw [cmpOk_nil] at hok; cases hok
+    · rcases hok with hok | hok
+      · rw [cmpOk_nil] at hok; cases hok
+      · rw [cmp2Ok_nil] at hok; cases hok
     · rw [arithOk_nil] at hok; cases hok
     · cases hs
 
@@ -1099,7 +1252,9 @@ theorem intr_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionE
     (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
   rcases intrOk_cases hok with ⟨f, c, p, q, res, tyArgs, t, t', x, y, hf, hk, rfl, rfl, ht, ht', hok⟩ |
       ⟨f, op, p, q, res, tyArgs, t, t', x, y, hf, hk, rfl, rfl, ht, ht', hok⟩ | ⟨-, hbc⟩
-  · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, hv, -⟩ := cmpOk_cases hok
+  · rcases hok with hok | hok
+    swap; exact absurd hok (by rw [cmp2Ok_one]; simp)
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, hv, -⟩ := cmpOk_cases hok
     refine cmp_sim hok hinv (fun vx vy bval hfx hfy hxr hyr hbin => ?_) hrel hrun
     have ha : (#[x, y].mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure #[vx, vy] := by
       rw [Array.mapM_eq_mapM_toList]
@@ -1128,7 +1283,10 @@ theorem intr_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionE
     instructions `seg` that carry it, from the checker's state `a`: the state after it. -/
 def opOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) : Option Abs :=
   match st.kind with
-  | .define v (.binary (.comp c) x y) => cmpOk P b r a v c x y seg
+  | .define v (.binary (.comp c) x y) =>
+    match cmpOk P b r a v c x y seg with
+    | some a' => some a'
+    | none => cmp2Ok P b r a v c x y seg
   | .define v (.binary op x y) =>
     (b.values[x.value]?).bind fun info => arithOk P b r a v op info.ty x.value y.value seg
   | .define v (.unary op u) => unOk P b r a v op u.value seg
@@ -1163,7 +1321,9 @@ theorem op1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
   · next v c x y hk =>
     simp only at hk
     subst hk
-    exact cmp_sound hok hinv hat hrel hrun
+    split at hok
+    · next a₁ hc => cases hok; exact cmp_sound hc hinv hat hrel hrun
+    · rw [cmp2Ok_one] at hok; cases hok
   · next v op x y _ hk =>
     simp only at hk
     subst hk
@@ -1213,10 +1373,13 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
     i.inst ≠ .base (.call g ops) := by
   unfold opOk at hok
   split at hok
-  · obtain ⟨z, cop, ox, oy, -, -, hi, -⟩ := cmpOk_cases hok
-    simp only [List.cons.injEq, and_true] at hi
-    subst hi
-    simp
+  · split at hok
+    · next a₁ hc =>
+      obtain ⟨z, cop, ox, oy, -, -, hi, -⟩ := cmpOk_cases hc
+      simp only [List.cons.injEq, and_true] at hi
+      subst hi
+      simp
+    · rw [cmp2Ok_one] at hok; cases hok
   · simp only [Option.bind_eq_some_iff] at hok
     obtain ⟨_, _, hok⟩ := hok
     obtain ⟨z, zt, bop, ox, oy, _, _, hi, -⟩ := arithOk_cases hok
@@ -1239,10 +1402,12 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
     · next a₁ hi =>
       rcases intrOk_cases hi with ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hok'⟩ |
           ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hok'⟩ | ⟨-, hbc⟩
-      · obtain ⟨z, cop, ox, oy, -, -, hi, -⟩ := cmpOk_cases hok'
-        simp only [List.cons.injEq, and_true] at hi
-        subst hi
-        simp
+      · rcases hok' with hok' | hok'
+        · obtain ⟨z, cop, ox, oy, -, -, hi, -⟩ := cmpOk_cases hok'
+          simp only [List.cons.injEq, and_true] at hi
+          subst hi
+          simp
+        · rw [cmp2Ok_one] at hok'; cases hok'
       · obtain ⟨z, zt, bop, ox, oy, _, _, hi, -⟩ := arithOk_cases hok'
         simp only [List.cons.injEq, and_true] at hi
         subst hi
@@ -1260,5 +1425,190 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
     subst hi
     simp
   · cases hok
+
+
+theorem HeadOp2.step {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {blk : Block}
+    {h2 : HeadOp2} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hinv : Inv G s base P b r fr env h2.midAbs) (hv : h2.Valid P b r fr env)
+    (hat : AtStmt fr blk h2.st) (hrel : StRel G s w hs) (hrun : InstRun S I env hs h2.inst o) :
+    Sim P host I base b r rest G s w fr h2.postExit 1 o := by
+  obtain ⟨hvlt, -, hz2, hvz, hpost, hev, heval⟩ := hv
+  have hstep : stepInst S.ctx I env hs (.base (.isZero (.var h2.z1))) =
+      .ok [.int 1 (if !h2.bVal then 1 else 0)] hs := by
+    cases hb : h2.bVal <;> simp [stepInst, hev, hb, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
+      Fe.Sonatina.H.Val.word]
+  rw [hpost]
+  exact inst1_sim hinv (.single (heval.stepTo hat hinv.body (hinv.envSize ▸ hvlt))) hstep
+    (fun _ h => by cases h) (fun _ h => by cases h) ⟨rfl, rfl, rfl⟩ hvlt hz2 hvz hrel hrun
+
+theorem cmp2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
+    {b : Body} {r : FnRec} {fr : Frame} {env env' : HEnv} {a a' : Abs} {st : Statement} {v : ValueId}
+    {c : CompOp} {x y : Operand} {i1 i2 : HStmt} {hs hs' : Fe.Sonatina.H.State}
+    {vals : List Fe.Sonatina.H.Val}
+    (hok : cmp2Ok P b r a v c x y [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
+    (heval : ∀ vx vy bval, fr.env[x.value]? = some (some vx) → fr.env[y.value]? = some (some vy) →
+      (∀ ref, vx ≠ .ref ref) → (∀ ref, vy ≠ .ref ref) →
+      (∀ ty, Fold.binaryP P ty (.comp c) vx vy = some (.bool bval)) → PureBoolEval P b fr st v bval)
+    (hstep : stepInst S.ctx I env hs i1.inst = .ok vals hs')
+    (hbv : bindVals S.module.structs env i1.dsts vals = some env') :
+    hs' = hs ∧ ∃ h2 : HeadOp2, h2.inst = i2 ∧ h2.st = st ∧ h2.preExit = a ∧ h2.postExit = a' ∧
+      h2.Valid P b r fr env' ∧ Inv G s base P b r fr env' h2.midAbs := by
+  obtain ⟨z1, z2, cop, ox, oy, bits, sg, hi, hx, hy, hb, hbool, hcop, hvx, hvy, hv, hz1, hz2, hvz, rfl⟩ :=
+    cmp2Ok_cases hok
+  simp only [List.cons.injEq, and_true] at hi
+  obtain ⟨rfl, rfl⟩ := hi
+  obtain ⟨vx, hfx, hrx⟩ := hinv.vals _ _ hx
+  obtain ⟨vy, hfy, hry⟩ := hinv.vals _ _ hy
+  rw [hvx, Option.bind_some] at hrx
+  rw [hvy, Option.bind_some] at hry
+  have hbool' : bits = 1 → negCmp c = .eq ∨ negCmp c = .notEq := fun h1 => by
+    rcases hbool h1 with rfl | rfl <;> simp [negCmp]
+  obtain ⟨p, q, t, hex, hey, hbin, hev⟩ := cmp_rel (P := P) hrx hry hb hbool' hcop
+  have hxr : ∀ ref, vx ≠ .ref ref := by
+    rcases valRel_word_cases hrx with ⟨_, rfl, -⟩ | ⟨_, rfl, -⟩ <;> intro ref h <;> cases h
+  have hyr : ∀ ref, vy ≠ .ref ref := by
+    rcases valRel_word_cases hry with ⟨_, rfl, -⟩ | ⟨_, rfl, -⟩ <;> intro ref h <;> cases h
+  have hsc : stepInst S.ctx I env hs (.base (.cmp cop ox oy)) = .ok [.int 1 (if t then 1 else 0)] hs := by
+    rw [stepInst_cmp hex hey, hev]
+  rw [hsc] at hstep
+  simp only [IRes.ok.injEq] at hstep
+  obtain ⟨rfl, rfl⟩ := hstep
+  have henv := bindVals_one hbv
+  subst henv
+  have hag : ∀ k ∈ a.dU, (env.insert z1 (Sonatina.H.Val.int 1 (if t = true then 1 else 0)))[k]? = env[k]? :=
+    fun k hk => insert_ne (fun he => hz1 (he ▸ hk))
+  refine ⟨rfl, ⟨st, v, z1, z2, t, a, _⟩, rfl, rfl, rfl, rfl,
+    ⟨hv, hz1, hz2, hvz, rfl, by simp [evalOp],
+      heval vx vy (!t) hfx hfy hxr hyr (binaryP_negCmp hbin)⟩,
+    ⟨hinv.work, hinv.pending, hinv.borrows, hinv.sessions,
+      fun u cu hu => (hinv.vals u cu hu).imp fun _ hx =>
+        ⟨hx.1, by rw [bind_evalOp_agree (hinv.rho u cu hu) hag]; exact hx.2⟩,
+      fun u cu hu k hk => List.mem_cons_of_mem _ (hinv.rho u cu hu k hk),
+      hinv.roots.agree fun j hj => hag j (hinv.varsIn j hj),
+      fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
+      hinv.body, hinv.flags, hinv.envSize, hinv.baseLe⟩⟩
+
+theorem cmp2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
+    {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {v : ValueId} {c : CompOp} {x y : Operand}
+    {i1 i2 : HStmt} {hs : Fe.Sonatina.H.State} {out : Fe.Sonatina.H.Outcome}
+    (hok : cmp2Ok P b r a v c x y [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
+    (hrun : InstRun S I env hs i1 (.halt out)) : False := by
+  obtain ⟨z1, z2, cop, ox, oy, bits, sg, hi, hx, hy, hb, hbool, hcop, hvx, hvy, -⟩ := cmp2Ok_cases hok
+  simp only [List.cons.injEq, and_true] at hi
+  obtain ⟨rfl, rfl⟩ := hi
+  obtain ⟨vx, hfx, hrx⟩ := hinv.vals _ _ hx
+  obtain ⟨vy, hfy, hry⟩ := hinv.vals _ _ hy
+  rw [hvx, Option.bind_some] at hrx
+  rw [hvy, Option.bind_some] at hry
+  have hbool' : bits = 1 → negCmp c = .eq ∨ negCmp c = .notEq := fun h1 => by
+    rcases hbool h1 with rfl | rfl <;> simp [negCmp]
+  obtain ⟨p, q, t, hex, hey, -, hev⟩ := cmp_rel (P := P) hrx hry hb hbool' hcop
+  have hsc : stepInst S.ctx I env hs (.base (.cmp cop ox oy)) = .ok [.int 1 (if t then 1 else 0)] hs := by
+    rw [stepInst_cmp hex hey, hev]
+  cases hrun with
+  | exit hi => rw [hsc] at hi; cases hi
+  | ub hi => rw [hsc] at hi; cases hi
+  | exhausted hi => simp at hi
+
+private theorem castOk_two_false {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v u : ValueId}
+    {src dst : TypeId} {i1 i2 : HStmt} (h : castOk P b r a v u src dst [i1, i2] = some a') : False := by
+  unfold castOk at h
+  split at h
+  · split at h <;> simp at h
+  · cases h
+
+private theorem opOk_two_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Statement}
+    {i1 i2 : HStmt} (hok : opOk P b r a st [i1, i2] = some a') :
+    (∃ id v c x y, st = ⟨id, .define v (.binary (.comp c) x y)⟩ ∧
+      cmp2Ok P b r a v c x y [i1, i2] = some a') ∨
+    (∃ id v sp g f c p q resTy tyArgs t t' x y, st = ⟨id, .define v (.call sp g #[x, y] #[])⟩ ∧
+      P.funcs[g]? = some f ∧ f.kind = .intrinsic (.numeric (.binary (.comp c))) #[p, q] resTy tyArgs ∧
+      wordTy? P p = some t ∧ wordTy? P q = some t' ∧ cmp2Ok P b r a v c x y [i1, i2] = some a') := by
+  obtain ⟨id, kind⟩ := st
+  unfold opOk at hok
+  split at hok
+  · next v c x y hk =>
+    simp only at hk
+    subst hk
+    split at hok
+    · next a₁ hc => obtain ⟨_, _, _, _, _, _, hseg, _⟩ := cmpOk_cases hc; cases hseg
+    · exact .inl ⟨id, v, c, x, y, rfl, hok⟩
+  · next v op x y _ hk =>
+    simp only [Option.bind_eq_some_iff] at hok
+    obtain ⟨_, _, hok⟩ := hok
+    obtain ⟨_, _, _, _, _, _, _, hseg, _⟩ := arithOk_cases hok
+    cases hseg
+  · next v op u hk =>
+    simp [unOk] at hok
+  · next v ty fields hk =>
+    simp [aggOk] at hok
+  · next v u dst hk =>
+    split at hok
+    · cases hok
+    · simp only [Option.bind_eq_some_iff] at hok
+      obtain ⟨_, _, hok⟩ := hok
+      exact (castOk_two_false hok).elim
+  · next v sp g args effs hk =>
+    simp only at hk
+    subst hk
+    split at hok
+    · next a₁ hi =>
+      cases hok
+      rcases intrOk_cases hi with ⟨f, c, p, q, resTy, tyArgs, t, t', x, y, hf, hfk, rfl, rfl, ht, ht', hcmp⟩ |
+          ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, ha⟩ | ⟨-, hbc⟩
+      · rcases hcmp with hcmp | hcmp
+        · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := cmpOk_cases hcmp; cases hseg
+        · exact .inr ⟨id, v, sp, g, f, c, p, q, resTy, tyArgs, t, t', x, y, rfl, hf, hfk, ht, ht', hcmp⟩
+      · obtain ⟨_, _, _, _, _, _, _, hseg, _⟩ := arithOk_cases ha; cases hseg
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hc⟩ := bitcastOk_cases hbc
+        exact (castOk_two_false hc).elim
+    · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := aggFoldOk_cases hok; cases hseg
+  · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := aggFoldOk_cases hok; cases hseg
+  · cases hok
+
+/-- The first instruction of a 2-instruction statement accepted by `opOk` is always a `cmp` (never a call or
+    allocation). -/
+theorem op2_isCmp {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Statement} {i1 i2 : HStmt}
+    (hok : opOk P b r a st [i1, i2] = some a') :
+    ∃ z1 cop ox oy, i1 = ⟨[(z1, .int 1)], .base (.cmp cop ox oy)⟩ := by
+  rcases opOk_two_cases hok with ⟨_, _, _, _, _, -, hcmp⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hcmp⟩
+  all_goals
+    obtain ⟨z1, _, cop, ox, oy, _, _, hseg, _⟩ := cmp2Ok_cases hcmp
+    simp only [List.cons.injEq, and_true] at hseg
+    exact ⟨z1, cop, ox, oy, hseg.1⟩
+
+/-- First instruction of a 2-instruction `opOk` statement: `hs` unchanged, `HeadOp2` ready for the second
+    instruction. -/
+theorem op2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
+    {b : Body} {r : FnRec} {fr : Frame} {env env' : HEnv} {a a' : Abs} {st : Statement} {i1 i2 : HStmt}
+    {hs hs' : Fe.Sonatina.H.State} {vals : List Fe.Sonatina.H.Val}
+    (hok : opOk P b r a st [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
+    (hstep : stepInst S.ctx I env hs i1.inst = .ok vals hs')
+    (hbv : bindVals S.module.structs env i1.dsts vals = some env') :
+    hs' = hs ∧ ∃ h2 : HeadOp2, h2.inst = i2 ∧ h2.st = st ∧ h2.preExit = a ∧ h2.postExit = a' ∧
+      h2.Valid P b r fr env' ∧ Inv G s base P b r fr env' h2.midAbs := by
+  rcases opOk_two_cases hok with ⟨id, v, c, x, y, rfl, hcmp⟩ |
+      ⟨id, v, sp, g, f, c, p, q, resTy, tyArgs, t, t', x, y, rfl, hf, hfk, ht, ht', hcmp⟩
+  · refine cmp2_step1 hcmp hinv (fun vx vy bval hfx hfy _ _ hbin => ?_) hstep hbv
+    obtain ⟨_, _, _, _, _, _, _, _, hx, _⟩ := cmp2Ok_cases hcmp
+    obtain ⟨_, hfx0, -⟩ := hinv.vals _ _ hx
+    have hxlt : x.value < b.values.size := hinv.envSize ▸ (Array.getElem?_eq_some_iff.mp hfx0).1
+    exact .inl ⟨id, c, x, y, rfl, vx, vy, hfx, hfy, hxlt, hbin⟩
+  · exact cmp2_step1 hcmp hinv (fun vx vy bval hfx hfy hxr hyr hbin =>
+      .inr ⟨id, sp, g, f, c, p, q, resTy, tyArgs, x, y, rfl, hf, hfk, vx, vy, t, t', ht, ht', hfx, hfy,
+        hxr, hyr, hbin⟩) hstep hbv
+
+/-- The first instruction of a 2-instruction `opOk` statement never halts under `Inv`. -/
+theorem op2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
+    {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {st : Statement} {i1 i2 : HStmt}
+    {hs : Fe.Sonatina.H.State} {out : Fe.Sonatina.H.Outcome}
+    (hok : opOk P b r a st [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
+    (hrun : InstRun S I env hs i1 (.halt out)) : False := by
+  rcases opOk_two_cases hok with ⟨_, _, _, _, _, -, hcmp⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hcmp⟩
+  · exact cmp2_noHalt hcmp hinv hrun
+  · exact cmp2_noHalt hcmp hinv hrun
 
 end Fe.Link2
