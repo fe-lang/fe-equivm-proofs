@@ -14,11 +14,16 @@ decoded `CallData` U holds in `v1`; statements 6 and 11 are `define 6 = makeView
   slot's class (the checker state's, not the N type's); a store that drops the views (classes that read a cell) the
   state had, every entry of a value whose latest class reads a cell.
 - Refused, each a change to one thing the check reads.  A store: a path into the slot; a root the plan does not hold in
-  SSA values, or one that is no local slot; a place that is no root; a source not yet defined, held nowhere, or of a
-  class that reads a cell (also when an earlier entry of it is of one that reads none); a U instruction carrying it.  A
-  view or a load: a slot not yet stored; a path; a root the plan does not hold in SSA values; a value held elsewhere,
-  or not of the body; a U instruction carrying it.  The entry: a local slot the plan holds nowhere, marks erased, or
-  holds in an object.
+  SSA values, or one that is no local slot and no parameter's place; a place that is no root; a source not yet
+  defined, held nowhere, or of a class that reads a cell (also when an earlier entry of it is of one that reads none);
+  a U instruction carrying it.  A view or a load: a slot not yet stored; a path; a root the plan does not hold in SSA
+  values; a value held elsewhere, or not of the body; a U instruction carrying it.  The entry: a local slot the plan
+  holds nowhere, marks erased, or holds in an object.
+- The entry's inputs (E1), on `draBody` with a parameter's place added: accepted, the place U promotes written by
+  argument 0 (also with no value input), its slot state the U parameter carrying it, a store to it; an argument the
+  plan erases whose value U holds nowhere.  Refused: that value held; the place not promoted, or of a view type; its
+  argument carried by no plan parameter or at a class that reads a cell; a session copy, of a value or into the place;
+  two inputs to one value or one root.
 - Block bases (`SlotAbs.le`, a base against an exit state): accepted, no slot, the same entries, fewer; refused, a slot
   of another U operand, of another class, a root the exit state does not name.  `SlotAbs.meet` keeps the entries two
   states have alike.
@@ -108,9 +113,9 @@ def anInst : HStmt := ⟨[(1, .struct "layout_1")], .base (.call "input" [])⟩
 #guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3) (r := { draRec with roots := [(0, .obj 0)] }) = none
 #guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3) (r := { draRec with roots := [(0, .erased)] }) = none
 
--- a root that is no local slot (a parameter's place)
+-- a root that is no local slot and no parameter's place (a temporary)
 #guard slot ⟨[(3, callData)], [1], {}⟩ (storeRoot 3)
-  (b := { draBody with roots := #[⟨.paramPlace 0, 15, .memory, false⟩] }) = none
+  (b := { draBody with roots := #[⟨.temporary 3, 15, .memory, false⟩] }) = none
 
 -- a place that is no root
 #guard slot ⟨[(3, callData)], [1], {}⟩ ⟨3, .store ⟨.capabilityTarget 0, #[], 15⟩ ⟨3, .move⟩⟩ = none
@@ -154,6 +159,59 @@ def anInst : HStmt := ⟨[(1, .struct "layout_1")], .base (.call "input" [])⟩
 #guard !entryOk P draBody { draRec with roots := [] } draParams
 #guard !entryOk P draBody { draRec with roots := [(0, .erased)] } draParams
 #guard !entryOk P draBody { draRec with roots := [(0, .obj 0)] } draParams
+
+/-! ## The entry's inputs (E1) -/
+
+/-- `draBody` with a parameter's place, root 1 (a `CallData`), that argument 0 starts out in, besides its value 0. -/
+def placeBody : Body :=
+  { draBody with
+    roots := draBody.roots.push ⟨.paramPlace 0, 15, .memory, false⟩
+    inputs := draBody.inputs.push ⟨.param 0 .memory false, .root 1⟩ }
+
+/-- The same with the place's input only. -/
+def placeOnly : Body := { placeBody with inputs := #[⟨.param 0 .memory false, .root 1⟩] }
+
+/-- `draRec` promoting the place too. -/
+def placeRec : FnRec := { draRec with roots := draRec.roots ++ [(1, .ssa)] }
+
+/-- `draRec` erasing argument 0 (no plan parameter carries it, no U parameter), its value 0 held nowhere. -/
+def erasedRec : FnRec := { draRec with params := [], values := draRec.values.filter (·.1 != 0) }
+
+-- a parameter's place U promotes, written by argument 0, which `v0` carries as an unread reference
+#guard entryOk P placeBody placeRec draParams
+#guard entryOk P placeOnly placeRec draParams
+
+-- the place holds what `v0` holds, of its class
+#guard (entryAbs P placeBody placeRec draParams).slots == ⟨[(1, .var 0, .zeroRef)]⟩
+
+-- a store to the place, like one to a local slot
+#guard slot ⟨[(3, callData)], [1], {}⟩ ⟨3, .store ⟨.root 1, #[], 15⟩ ⟨3, .move⟩⟩ (r := placeRec)
+  (b := placeBody) = some ⟨[(3, callData)], [1], ⟨[(1, .var 1, callData)]⟩⟩
+
+-- an argument the plan erases, its value held nowhere
+#guard entryOk P draBody erasedRec []
+
+-- refused: an argument the plan erases whose value U holds
+#guard !entryOk P draBody { erasedRec with values := draRec.values } []
+
+-- refused: a parameter's place the plan does not promote
+#guard !entryOk P placeOnly { placeRec with roots := draRec.roots ++ [(1, .erased)] } draParams
+
+-- refused: a parameter's place of a view type (`materialize` would copy the argument into a cell)
+#guard !entryOk P { placeOnly with roots := draBody.roots.push ⟨.paramPlace 0, 28, .memory, false⟩ } placeRec
+  draParams
+
+-- refused: its argument carried by no plan parameter, or at a class that reads a cell
+#guard !entryOk P placeOnly { placeRec with params := [] } []
+#guard !entryOk P placeOnly { placeRec with params := [⟨.param 0, .snap callData⟩] } draParams
+
+-- refused: a session copy, of a value or into a place
+#guard !entryOk P { draBody with inputs := #[⟨.param 0 .memory true, .value 0⟩] } draRec draParams
+#guard !entryOk P { placeOnly with inputs := #[⟨.param 0 .memory true, .root 1⟩] } placeRec draParams
+
+-- refused: two inputs to one value, or to one root
+#guard !entryOk P { draBody with inputs := draBody.inputs ++ draBody.inputs } draRec draParams
+#guard !entryOk P { placeOnly with inputs := placeOnly.inputs ++ placeOnly.inputs } placeRec draParams
 
 /-! ## Block bases -/
 
