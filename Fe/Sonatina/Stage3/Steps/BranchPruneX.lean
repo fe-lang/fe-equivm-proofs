@@ -30,8 +30,19 @@ open Fe.Sonatina.Stage3.Place.AliasGen (LocatedDef same_stmt mem_of_idx complete
 /-- The flag `(o, 1, flag)` of an overflow operation on immediates, once the constants `K` are substituted for its operands. -/
 def flagK (K : Konst) (s : HStmt) : Option (Nat × Nat × Nat) := (ovfOf (s.mapOps (aliasOp K.alias))).map (·.2)
 
+/-- `flagK` reading constants from a precomputed `NatMap`. -/
+def flagKM (KM : Steps.NatMap Operand) (s : HStmt) : Option (Nat × Nat × Nat) :=
+  (ovfOf (s.mapOps (aliasOpM KM))).map (·.2)
+
 /-- The constant a decided condition has, from its statement: a fold (`foldK`), or an overflow flag (`flagK`). -/
 def condK (K : Konst) (s : HStmt) : Option (Nat × Nat × Nat) := (foldK K s).or (flagK K s)
+
+/-- `condK` reading constants from a precomputed `NatMap` (`condKM_eq`). -/
+def condKM (KM : Steps.NatMap Operand) (s : HStmt) : Option (Nat × Nat × Nat) :=
+  (foldAM KM s).or (flagKM KM s)
+
+theorem condKM_eq (K : Konst) (s : HStmt) : condKM (Steps.NatMap.ofList K.alias) s = condK K s := by
+  simp only [condKM, condK, flagKM, flagK, foldAM_eq, aliasOpM_eq]
 
 theorem flagK_mem {K : Konst} {s : HStmt} {v w n : Nat} (h : flagK K s = some (v, w, n)) : v ∈ s.dsts.map (·.1) := by
   obtain ⟨⟨r₁, r₂⟩, hr, rfl⟩ := Option.map_eq_some_iff.mp h
@@ -171,8 +182,12 @@ end sim
 
 /-- `WfDO f K L` as a check: the statement that defines each decided condition gives it. -/
 def wfDOB (f : HFunc) (K : Konst) (L : List (Nat × Operand)) : Bool :=
+  let KM := Steps.NatMap.ofList K.alias
+  let dm := f.defMap
   L.all fun p => match p.2 with
-    | .imm w n => f.blocks.any fun b => b.body.any fun s => condK K s == some (p.1, w, n)
+    | .imm w n => match dm.find? p.1 with
+      | some (_, _, s) => condKM KM s == some (p.1, w, n)
+      | none => false
     | .var _ => false
 
 theorem wfDO_of_wfDOB {f : HFunc} (hP : hPre f = true) {K : Konst} {L : List (Nat × Operand)} (h : wfDOB f K L = true) :
@@ -183,14 +198,20 @@ theorem wfDO_of_wfDOB {f : HFunc} (hP : hPre f = true) {K : Konst} {L : List (Na
   cases o with
   | var x => simp at this
   | imm w n =>
-    simp only [List.any_eq_true, beq_iff_eq] at this
-    obtain ⟨b, hbm, s, hsm, hf⟩ := this
-    obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hsm
-    exact ⟨b.id, k, b, s, w, n, hblock?_of_mem hP hbm, hk, hf, rfl⟩
+    simp only at this
+    cases hdm : f.defMap.find? v with
+    | none => rw [hdm] at this; cases this
+    | some q =>
+      rcases q with ⟨ba, ka, s⟩
+      rw [hdm] at this
+      simp only [beq_iff_eq, condKM_eq] at this
+      obtain ⟨blk, hbm, rfl, hk, _⟩ := HFunc.defMap_mem hdm
+      exact ⟨blk.id, ka, blk, s, w, n, hblock?_of_mem hP hbm, hk, this, rfl⟩
 
 /-- `f₁` with the terminators `f'` has where they are a branch or table on an immediate made the jump it takes. -/
 def jumpsOf (f₁ f' : HFunc) : HFunc :=
-  { f₁ with blocks := f₁.blocks.map fun b => match f'.block? b.id with
+  let bm' := f'.blockMap
+  { f₁ with blocks := f₁.blocks.map fun b => match bm'.find? b.id with
     | some b' => if BrConstX.termOkX b b'.term then { b with term := b'.term } else b
     | none => b }
 
@@ -208,7 +229,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
     | none => false
     | some L =>
       let K := constsOf f
-      kOkB f K && wfDOB f K L && tailOk structs globals (mapFunc L f) f'
+      kOkB f K && wfDOB f K L && tailOk structs globals (mapFuncM L f) f'
 
 /-! ## Soundness -/
 
@@ -233,7 +254,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   rcases hd : decideOf f f' with _ | L
   · rw [hd] at h; cases h
   rw [hd] at h
-  simp only [Bool.and_eq_true] at h
+  simp only [Bool.and_eq_true, mapFuncM_eq] at h
   obtain ⟨⟨hk, hw⟩, ht⟩ := h
   exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang c I)) (E₂ := Rel.subEnv (HLang c I)) (E₃ := Rel.subEnv (HLang c I))
     (tail_sound ht c I hc hg) (constSimO hP (kOk_of_kOkB hk) (wfDO_of_wfDOB hP hw) c I)
@@ -301,7 +322,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
         some ("a decided condition is not a constant: its definition does not fold from immediates, constants or a value against " ++
           "itself, nor is it the flag of an overflow operation on them")
       else
-        let f₁ := mapFunc L f
+        let f₁ := mapFuncM L f
         let f₁j := jumpsOf f₁ f'
         let f₂ := restrictF f₁j f'
         -- a branch or table the output made a jump that `jumpsOf` did not take, which the checks below then refuse

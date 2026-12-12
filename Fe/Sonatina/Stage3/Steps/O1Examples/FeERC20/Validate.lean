@@ -1,3 +1,4 @@
+import Fe.Sonatina.Steps.ValidateCheck
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeERC20.Slice1Fixture
 
 /-! # FeERC20 at `-O1`: `Sidecar.validate`, the machine pipeline's steps of both sections, in the kernel -/

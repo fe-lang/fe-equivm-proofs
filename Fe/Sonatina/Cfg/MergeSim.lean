@@ -139,7 +139,7 @@ theorem merge_sim {f f' : F} (hc : checkMerge Y f f' = true) (hL : MergeLang L)
     (hw : ESLaws L (Rel.eqSub L) C f fun _ => True)
     {args : List L.V} {st : L.St} {o' : L.FO} (h : ExecFuncO L C' f' args st o') :
     ∃ o, ExecFuncO L C f args st o ∧ ((∃ x, o = .halt x ∧ L.Excuse x) ∨ o' = o) := by
-  simp only [checkMerge, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at hc
+  simp only [checkMerge, removedFreshAll_eq, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true] at hc
   obtain ⟨⟨⟨⟨_, hparams⟩, hentry⟩, hfr⟩, hblocks⟩ := hc
   generalize hX : MCtx.of Y f f' = X at hfr hblocks
   have hB : ∀ id, X.B.find? id = Y.block? f id := fun id => by

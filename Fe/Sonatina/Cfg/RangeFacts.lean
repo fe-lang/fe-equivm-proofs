@@ -71,6 +71,27 @@ def Facts.impliesIv (F G : List (Nat × Iv)) : Bool :=
     | some j => j.subset p.2
     | none => false
 
+/-- `F` claims at least what `G` does about the intervals, indexing `F` in a `NatMap` when `G` has several entries (`impliesIvM_eq`). -/
+def Facts.impliesIvM (F G : List (Nat × Iv)) : Bool :=
+  match G with
+  | [] => true
+  | [p] => match F.lookup p.1 with
+    | some j => j.subset p.2
+    | none => false
+  | _ =>
+    let M := Steps.NatMap.ofList F
+    G.all fun p => match M.find? p.1 with
+      | some j => j.subset p.2
+      | none => false
+
+theorem Facts.impliesIvM_eq (F G : List (Nat × Iv)) : Facts.impliesIvM F G = Facts.impliesIv F G := by
+  cases G with
+  | nil => rfl
+  | cons p ps =>
+    cases ps with
+    | nil => simp [Facts.impliesIvM, Facts.impliesIv]
+    | cons q qs => simp only [Facts.impliesIvM, Facts.impliesIv, Steps.NatMap.find?_ofList]
+
 /-- The operands of a variable are read the same in two environments. -/
 theorem evalOp_frame {e e' : HEnv} {o : Operand} (h : ∀ v, o = .var v → e'[v]? = e[v]?) :
     evalOp e' o = evalOp e o := by
@@ -196,5 +217,163 @@ theorem Facts.holds_opIv {F : Facts} {e : HEnv} (hF : F.Holds e) {o : Operand} {
     · have h' : F.opIv (.imm w c) = none := by simp [Facts.opIv, hw]
       rw [h'] at h
       cases h
+
+/-! ## Map-backed range facts (`FactsM`) -/
+
+/-- Map-backed representation of `Facts` for `O(log |iv|)` lookup/update/erase and `O(1)` condition
+    tracking (only conditions targeting `target` are retained). -/
+structure FactsM where
+  iv : Steps.NatMap (Option Iv)
+  cond : List Cond
+
+/-- Look up the interval of variable `v` in `M`. -/
+def FactsM.getIv (M : FactsM) (v : Nat) : Option Iv := (M.iv.find? v).join
+
+/-- Build a `FactsM` from a list of `(var, interval)` claims, preserving first-entry precedence of `List.lookup`. -/
+def FactsM.ofList (l : List (Nat × Iv)) : FactsM :=
+  ⟨l.foldr (fun p m => m.insert p.1 (some p.2)) .empty, []⟩
+
+/-- The interval of an operand in `M`. -/
+def FactsM.opIv (M : FactsM) : Operand → Option Iv
+  | .imm 256 c => if c < 2 ^ 256 then some ⟨c, c⟩ else none
+  | .imm _ _ => none
+  | .var v => M.getIv v
+
+/-- Erase the intervals for variables `ds` from `M` and drop any tracked condition mentioning them,
+    skipping tree writes for variables not currently bound. -/
+def FactsM.erase (M : FactsM) (ds : List Nat) : FactsM :=
+  ⟨ds.foldl (fun m d => match m.find? d with | some (some _) => m.insert d none | _ => m) M.iv,
+   if M.cond.isEmpty then [] else M.cond.filter fun k => !k.vars.any ds.contains⟩
+
+/-- Set the interval of operand `o` to `i` in `M` (no-op for immediates). -/
+def FactsM.setIv (M : FactsM) (o : Operand) (i : Iv) : FactsM :=
+  match o with
+  | .var v => ⟨M.iv.insert v (some i), M.cond⟩
+  | _ => M
+
+/-- `M` agrees with `F` on every interval lookup, and on all conditions targeting `c` when `target = some c`. -/
+def FactsM.Equiv (target : Option Nat) (M : FactsM) (F : Facts) : Prop :=
+  (∀ v, M.getIv v = F.iv.lookup v) ∧
+    (∀ c, target = some c → M.cond = F.cond.filter (·.dst == c))
+
+private theorem foldr_ofList_getIv : ∀ (l : List (Nat × Iv)) (v : Nat),
+    ((l.foldr (fun p m => m.insert p.1 (some p.2)) (.empty : Steps.NatMap (Option Iv))).find? v).join = l.lookup v
+  | [], v => by simp [List.lookup]
+  | (k, i) :: l, v => by
+    simp only [List.foldr_cons, Steps.NatMap.find?_insert, List.lookup]
+    by_cases h : v = k
+    · subst h; simp
+    · have hne : (v == k) = false := beq_false_of_ne h
+      simp only [h, ↓reduceIte, hne]
+      exact foldr_ofList_getIv l v
+
+theorem FactsM.ofList_equiv (target : Option Nat) (l : List (Nat × Iv)) :
+    (FactsM.ofList l).Equiv target ⟨l, []⟩ :=
+  ⟨fun v => foldr_ofList_getIv l v, fun _ _ => rfl⟩
+
+theorem FactsM.opIv_eq {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (o : Operand) :
+    M.opIv o = F.opIv o := by
+  cases o with
+  | imm w c =>
+    by_cases hw : w = 256
+    · subst hw; rfl
+    · simp only [FactsM.opIv, Facts.opIv, hw]
+  | var v => exact h.1 v
+
+private theorem lookup_filter_not_contains (ds : List Nat) :
+    ∀ (l : List (Nat × Iv)) (v : Nat),
+      (l.filter fun p => !ds.contains p.1).lookup v = if ds.contains v then none else l.lookup v
+  | [], v => by simp [List.lookup]
+  | (k, i) :: l, v => by
+    by_cases hc : ds.contains k = true
+    · simp only [List.filter_cons, hc, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        lookup_filter_not_contains ds l v, List.lookup]
+      by_cases hv : v = k
+      · subst hv; simp only [beq_self_eq_true, hc, ↓reduceIte]
+      · simp only [beq_false_of_ne hv]
+    · have hcf : ds.contains k = false := Bool.eq_false_iff.mpr hc
+      simp only [List.filter_cons, hcf, Bool.not_false, ↓reduceIte, List.lookup]
+      by_cases hv : v = k
+      · subst hv; simp only [beq_self_eq_true, hcf, Bool.false_eq_true, ↓reduceIte]
+      · simp only [beq_false_of_ne hv, lookup_filter_not_contains ds l v]
+
+private theorem foldl_erase_getIv : ∀ (ds : List Nat) (m : Steps.NatMap (Option Iv)) (v : Nat),
+    ((ds.foldl (fun m d => match m.find? d with | some (some _) => m.insert d none | _ => m) m).find? v).join =
+      if ds.contains v then none else (m.find? v).join
+  | [], m, v => by simp
+  | d :: ds, m, v => by
+    simp only [List.foldl_cons, foldl_erase_getIv ds, List.contains_cons]
+    by_cases hv : v = d
+    · subst hv; simp
+      cases hf : m.find? v with
+      | none => simp [hf]
+      | some o =>
+        cases o with
+        | none => simp [hf]
+        | some i => simp
+    · have hne : (v == d) = false := beq_false_of_ne hv
+      simp only [hne, Bool.false_or]
+      cases hf : m.find? d with
+      | none => rfl
+      | some o =>
+        cases o with
+        | none => rfl
+        | some i => simp [Steps.NatMap.find?_insert, hv]
+
+/-- Lookup of `v` after `FactsM.erase M ds` is `none` if `v ∈ ds` and `M.getIv v` otherwise. -/
+theorem FactsM.getIv_erase (M : FactsM) (ds : List Nat) (v : Nat) :
+    (M.erase ds).getIv v = if ds.contains v then none else M.getIv v :=
+  foldl_erase_getIv ds M.iv v
+
+private theorem filter_comm {α : Type} (p q : α → Bool) :
+    ∀ (l : List α), (l.filter p).filter q = (l.filter q).filter p
+  | [] => rfl
+  | a :: l => by
+    cases hp : p a <;> cases hq : q a <;> simp [List.filter_cons, hp, hq, filter_comm p q l]
+
+theorem FactsM.erase_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (ds : List Nat) :
+    (M.erase ds).Equiv target (F.erase ds) := by
+  refine ⟨fun v => ?_, fun c hc => ?_⟩
+  · rw [FactsM.getIv_erase, Facts.erase, lookup_filter_not_contains, h.1 v]
+  · simp only [FactsM.erase, Facts.erase]
+    rw [h.2 c hc]
+    split
+    · rename_i hemp
+      have hnil := List.isEmpty_iff.mp hemp
+      rw [← filter_comm, hnil]; rfl
+    · exact filter_comm _ _ _
+
+theorem FactsM.setIv_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (o : Operand) (i : Iv) :
+    (M.setIv o i).Equiv target (F.setIv o i) := by
+  cases o with
+  | imm _ _ => exact h
+  | var v =>
+    refine ⟨fun u => ?_, fun c hc => h.2 c hc⟩
+    show ((M.iv.insert v (some i)).find? u).join = ((v, i) :: F.iv).lookup u
+    rw [Steps.NatMap.find?_insert]
+    by_cases huv : u = v
+    · subst huv; simp [List.lookup]
+    · simp only [huv, ↓reduceIte, List.lookup, beq_false_of_ne huv]
+      exact h.1 u
+
+theorem FactsM.head?_cond_eq {c : Nat} {M : FactsM} {F : Facts} (h : M.Equiv (some c) F) :
+    M.cond.head? = F.cond.find? (·.dst == c) := by
+  rw [h.2 c rfl]
+  induction F.cond with
+  | nil => rfl
+  | cons k ks ih =>
+    cases hk : (k.dst == c) <;> simp [List.filter_cons, List.find?_cons, hk, ih]
+
+theorem FactsM.Equiv.opIv_eq {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (o : Operand) :
+    M.opIv o = F.opIv o := FactsM.opIv_eq h o
+
+theorem FactsM.Equiv.erase_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (ds : List Nat) :
+    (M.erase ds).Equiv target (F.erase ds) := FactsM.erase_equiv h ds
+
+theorem FactsM.Equiv.setIv_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (o : Operand) (i : Iv) :
+    (M.setIv o i).Equiv target (F.setIv o i) := FactsM.setIv_equiv h o i
+
+theorem FactsM.Equiv.head?_cond_eq {c : Nat} {M : FactsM} {F : Facts} (h : M.Equiv (some c) F) :
+    M.cond.head? = F.cond.find? (·.dst == c) := FactsM.head?_cond_eq h
 
 end Fe.Sonatina.Cfg.RangeH

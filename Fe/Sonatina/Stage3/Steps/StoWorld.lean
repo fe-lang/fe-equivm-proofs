@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.StoDead
+import Fe.Sonatina.Cfg.AdceH
 
 /-!
 # Storage loads and stores in H (`load_store`, E2)

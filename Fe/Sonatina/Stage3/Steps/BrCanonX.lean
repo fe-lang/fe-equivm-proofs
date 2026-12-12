@@ -1,3 +1,4 @@
+import Fe.Sonatina.Stage3.Steps.BrCanonXCheck
 import Fe.Sonatina.Stage3.Steps.TermEq
 import Fe.Sonatina.Stage3.Steps.PureSpec
 import Fe.Sonatina.Stage3.Steps.SccpAlias
@@ -36,82 +37,6 @@ open Fe.Sonatina.Stage3.Place.Gvn (pureSpec pureVal pureOne pureSpec_not_call)
 open Fe.Sonatina.Stage3.Place.DefFacts (DefPoint DefBlk)
 open Fe.Sonatina.Stage3.Place.SccpAlias (tysOf declsNodup_of_hPre fitAt_tysOf)
 open Fe.Sonatina.Stage3.Place.MemLeg (hblock?_of_mem root_anc stmtAt_of_hblock term_ops_domAt uniqueDefs_of)
-
-/-! ## The normal form of a condition -/
-
-/-- What a condition's `≠ 0` is: a word that is not zero, or a comparison. -/
-inductive Atom where
-  | nz (x : Operand)
-  | cmp (op : CmpOp) (a b : Operand)
-  deriving DecidableEq, Repr
-
-/-- The comparisons whose negation is another: `le` is `¬gt`, `ge` is `¬lt`, … -/
-def invCmp : CmpOp → Option CmpOp
-  | .le => some .gt
-  | .ge => some .lt
-  | .sle => some .sgt
-  | .sge => some .slt
-  | .ne => some .eq
-  | _ => none
-
-/-- A comparison of `x` with `0` that is `x ≠ 0` (`false`) or its negation (`true`). -/
-def zeroCmp (op : CmpOp) (a b : Operand) : Option (Bool × Operand) :=
-  match op, a, b with
-  | .ne, x, .imm _ 0 | .ne, .imm _ 0, x | .gt, x, .imm _ 0 | .lt, .imm _ 0, x => some (false, x)
-  | .eq, x, .imm _ 0 | .eq, .imm _ 0, x | .le, x, .imm _ 0 | .ge, .imm _ 0, x => some (true, x)
-  | _, _, _ => none
-
-/-- `eq x 1.i1` (`false`) and `ne x 1.i1` (`true`), in either order, of `x` declared `i1`. -/
-def litCmp (tys : Nat → Option Ty) (op : CmpOp) (a b : Operand) : Option (Bool × Operand) :=
-  match op, a, b with
-  | .eq, .var x, .imm 1 1 | .eq, .imm 1 1, .var x => if tys x = some (.int 1) then some (false, .var x) else none
-  | .ne, .var x, .imm 1 1 | .ne, .imm 1 1, .var x => if tys x = some (.int 1) then some (true, .var x) else none
-  | _, _, _ => none
-
-/-- An instruction whose value is `≠ 0` exactly when an operand's is (`false`) or is not (`true`). -/
-def stepOf (tys : Nat → Option Ty) : HInst → Option (Bool × Operand)
-  | .base (.isZero a) => some (true, a)
-  | .base (.not (.var a)) => if tys a = some (.int 1) then some (true, .var a) else none
-  | .base (.cmp op a b) => (zeroCmp op a b).or (litCmp tys op a b)
-  | _ => none
-
-/-- A comparison as an atom, its negation for `le`, `ge`, `sle`, `sge`, `ne`. -/
-def atomOf : HInst → Option (Bool × Atom)
-  | .base (.cmp op a b) =>
-    some (match invCmp op with
-      | some op' => (true, .cmp op' a b)
-      | none => (false, .cmp op a b))
-  | _ => none
-
-/-- The instructions `normCond` reads, and the ones the check adds: comparisons, `is_zero`, `not`. -/
-def condInst : HInst → Bool
-  | .base (.cmp ..) | .base (.isZero _) | .base (.not _) => true
-  | _ => false
-
-/-- The single-result statements of `f` of `condInst`, by result. -/
-def condList (f : HFunc) : List (Nat × HStmt) :=
-  f.blocks.flatMap fun b => b.body.filterMap fun s =>
-    match s.dsts with
-    | [(v, _)] => if condInst s.inst then some (v, s) else none
-    | _ => none
-
-def condDefs (f : HFunc) : Steps.NatMap HStmt := Steps.NatMap.ofList (condList f)
-
-/-- `c ≠ 0` as `(neg, atom)`: `neg ⊕ atom` (`normCond_spec`). -/
-def normCond (defs : Steps.NatMap HStmt) (tys : Nat → Option Ty) : Nat → Operand → Bool × Atom
-  | 0, c => (false, .nz c)
-  | n + 1, c =>
-    match c with
-    | .var v =>
-      match defs.find? v with
-      | some s =>
-        match stepOf tys s.inst with
-        | some (ng, x) =>
-          let r := normCond defs tys n x
-          (ng != r.1, r.2)
-        | none => (atomOf s.inst).getD (false, .nz c)
-      | none => (false, .nz c)
-    | .imm .. => (false, .nz c)
 
 /-! ## What the normal form means -/
 
@@ -430,33 +355,9 @@ end meaning
 
 /-! ## The terminators -/
 
-/-- What `termEqOk` reads of `f₁`: the definitions, the declared types, the fuel and the scope. -/
-structure TCtx where
-  defs : Steps.NatMap HStmt
-  tys : Nat → Option Ty
-  fuel : Nat
-  D : Steps.NatMap Steps.Def
-  dom : Steps.DomTree
-
-def ctxOf (f : HFunc) : TCtx :=
-  let decls := Cfg.declsOf f
-  ⟨condDefs f, fun x => decls.lookup x, f.blocks.foldl (fun n b => n + b.body.length) 1, Steps.defsOf f.skel, f.dom⟩
-
-theorem ctxOf_tys (f : HFunc) : (ctxOf f).tys = tysOf f := rfl
-
-theorem ctxOf_defs (f : HFunc) : (ctxOf f).defs = condDefs f := rfl
-
-/-- The terminator `t'` replaces the block `b`'s: it is `b`'s, or a `br c' T' F'` where `b` ends in `br c T F`, `c'` is in scope at the
-    end of `b`, the two conditions have one atom, the targets are the same and the negations equal, or swapped and different. -/
-def termEqOk (X : TCtx) (b : HBlock) (t' : HTerm) : Bool :=
-  decide (t' = b.term) ||
-    match b.term, t' with
-    | .base (.br c nz z), .base (.br c' nz' z') =>
-      Steps.useOk X.D X.dom b.id b.body.length c' &&
-        let r₁ := normCond X.defs X.tys X.fuel c
-        let r₂ := normCond X.defs X.tys X.fuel c'
-        decide (r₁.2 = r₂.2) && ((nz' == nz && z' == z && r₁.1 == r₂.1) || (nz' == z && z' == nz && r₁.1 != r₂.1))
-    | _, _ => false
+theorem ctxOf_tys (f : HFunc) : (ctxOf f).tys = tysOf f := by
+  funext x
+  simp [ctxOf, ctxOfWith, tysOf, Steps.NatMap.find?_ofList]
 
 theorem br_hTRes {I : ExecutionEnv} {e : HEnv} {st : H.State} {c : Operand} {nz z : Nat} {r : TRes H.Val H.State H.Outcome}
     (h : hTRes st (H.stepTerm I e st (.base (.br c nz z))) = some r) :
@@ -498,7 +399,7 @@ def client (hP : hPre f = true) : AliasGen.ClientV f [] c I (AliasGen.SimInv.eqS
         exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
       EnvFits.bindVals (declsNodup_of_hPre hP)
         (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.2 hbv⟩
-  stepCall hb hr hs _ hV hd hsi hbv _ hadv :=
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv _ :=
     ⟨DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.1 hV.1 hadv) hbv fun hsupp =>
         (pureSpec_not_call hsi hsupp).elim,
       EnvFits.bindVals (declsNodup_of_hPre hP)
@@ -526,10 +427,10 @@ theorem termOk_sound (hP : hPre f = true) : TermEq.TermOk (client (c := c) (I :=
     obtain ⟨x', hx', hs', hr'⟩ := br_hTRes ht'
     rw [hr']
     have hid : blk.id = b := by simpa using List.find?_some hb
-    have hu' : Steps.useOk (Steps.defsOf f.skel) f.dom b blk.body.length c' = true := by rw [← hid]; exact hu
+    have hu' : Steps.useOkE (Steps.defsOf f.skel) f.dom b blk.body.length c' = true := by rw [← hid]; exact hu
     have hc'dom : ∀ y, c' = .var y → DomAt f.skel f.dom b blk.body.length y := fun y hy => by
       subst hy
-      exact Steps.useOk_sound (hPre_ids hP) hu'
+      exact Steps.useOkE_sound (hPre_ids hP) (hPre_valid hP) hu'
     have hcdom := term_ops_domAt hP hb hr cnd (by rw [hbt]; simp [HTerm.ops, Term.args])
     have h₂ := normCond_spec hP hb hr hd hfit (ctxOf f).fuel c' hc'dom
     have h₁ := normCond_spec hP hb hr hd hfit (ctxOf f).fuel cnd hcdom
@@ -557,34 +458,9 @@ end client
 
 /-! ## The check -/
 
-/-- The block's statements with the output's new ones (results the input lacks) put where the output has them (fuel: the two
-    lengths; untrusted). -/
-def addNew (fids : Steps.NatMap Unit) : Nat → List HStmt → List HStmt → List HStmt
-  | 0, inp, _ => inp
-  | _ + 1, [], out => out.filter fun o => !o.dsts.isEmpty && o.dsts.all fun d => (fids.find? d.1).isNone
-  | n + 1, s :: inp, [] => s :: addNew fids n inp []
-  | n + 1, s :: inp, o :: out =>
-    if s = o then s :: addNew fids n inp out
-    else if !o.dsts.isEmpty && o.dsts.all (fun d => (fids.find? d.1).isNone) then o :: addNew fids n (s :: inp) out
-    else s :: addNew fids n inp (o :: out)
-
-/-- `f` with the output's new statements, and that with the output's terminators (untrusted). -/
-def mids (f f' : HFunc) : HFunc × HFunc :=
-  let fids : Steps.NatMap Unit := f.ids.foldl (fun m x => m.insert x ()) .empty
-  let f₁ : HFunc := { f with blocks := (f.blocks.zip f'.blocks).map fun (b, b') =>
-    { b with body := addNew fids (b.body.length + b'.body.length + 1) b.body b'.body } }
-  (f₁, { f₁ with blocks := (f₁.blocks.zip f'.blocks).map fun (b, b') => { b with term := b'.term } })
-
-/-- `f₂` is `f₁` with terminators `termEqOk` accepts. -/
-def termsOk (f₁ f₂ : HFunc) : Bool :=
-  let X := ctxOf f₁
-  decide (f₂.params = f₁.params) && f₂.blocks.length == f₁.blocks.length &&
-    (f₂.blocks.zip f₁.blocks).all fun (b', b) =>
-      b'.id == b.id && decide (b'.phis = b.phis) && decide (b'.body = b.body) && termEqOk X b b'.term
-
 theorem termsOk_spec {f₁ f₂ : HFunc} (h : termsOk f₁ f₂ = true) :
     TermEq.Spec (fun b t' => termEqOk (ctxOf f₁) b t' = true) f₁ f₂ := by
-  simp only [termsOk, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
+  simp only [termsOk, termsOkWith, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
   obtain ⟨⟨hp, hlen⟩, hall⟩ := h
   refine ⟨hp, List.forall₂_iff_zip.mpr ⟨hlen, fun {b' b} hm => ?_⟩⟩
   have := hall (b', b) hm
@@ -623,21 +499,30 @@ theorem condInst_pure {c : H.Ctx} {I : ExecutionEnv} (s : HStmt) (h : condInst s
   | malloc hs' => rw [hs'] at h; simp [condInst] at h
   | exhausted hs' => rw [hs'] at h; simp [condInst] at h
 
-/-- `f'` is `f` with conditions of branches rewritten to say the same, perhaps negated with the targets swapped: the new statements
-    added, the terminators replaced, the statements no longer needed removed.  `hPre`, the costliest, is checked last. -/
-def checkFunc (S : HSection) (f f' : HFunc) : Bool :=
-  let p := mids f f'
-  AddFresh.addOkWithB condInst f p.1 && termsOk p.1 p.2 && AdceH.checkFunc S.module.structs S.module.globals p.2 f' &&
-    hPre p.1
-
 theorem checkFunc_sound {S : HSection} {f f' : HFunc} (h : checkFunc S f f' = true) (I : ExecutionEnv) :
     FuncSimV S.ctx I f' f := by
   unfold checkFunc at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hA, hT⟩, hD⟩, hP⟩ := h
+  simp only [DomScope.defs_of, DomScope.dom_of, DomScope.hPreWith_of, Bool.and_eq_true] at h
+  obtain ⟨hA, ⟨hT, hD⟩, hP⟩ := h
   exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hD S.ctx I rfl rfl))
     (FuncSimV.trans (TermEq.termSimV hP (client hP) (termsOk_spec hT) (termOk_sound hP))
       (FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkWithB_sound (fun s hs => condInst_pure s hs) hA))))
+
+/-- Soundness of `checkWitness`. -/
+theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List HGlobal}
+    {f f' f₁ f₂ : HFunc} (h : checkWitness structs globals f f' f₁ f₂ = true)
+    (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) (hg : c.globals = globals) :
+    FuncSimV c I f' f := by
+  unfold checkWitness at h
+  simp only [DomScope.defs_of, DomScope.dom_of, DomScope.hPreWith_of, Bool.and_eq_true,
+    Bool.or_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hA, ⟨hT, hD⟩, hP⟩ := h
+  have h1 : FuncSimV c I f₁ f := by
+    rcases hA with rfl | hA
+    · exact FuncSim.ofEqSub (FuncSim.refl (fundH c I) f₁)
+    · exact FuncSim.ofEqSub (AddFresh.addFresh_sim (AddFresh.addOkWithB_sound (fun s hs => condInst_pure s hs) hA))
+  exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound hD c I hc hg))
+    (FuncSimV.trans (TermEq.termSimV hP (client hP) (termsOk_spec hT) (termOk_sound hP)) h1)
 
 /-! ## As a step -/
 

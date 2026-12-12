@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.EarlyHeadCheck
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeCodeScalar.S13Fixture
 
 /-! # FeCodeScalar at `-O1`: `expand_abi`, `prune_funcs` and `evm_legalize` (`Early.Head.check`), in the kernel -/

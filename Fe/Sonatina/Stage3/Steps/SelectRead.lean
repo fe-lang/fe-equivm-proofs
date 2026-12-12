@@ -1,4 +1,5 @@
 import Fe.Sonatina.H.Parse
+import Fe.Sonatina.Stage3.Steps.PipeData
 
 /-!
 # Reading the handover module `ir` (`s3/select`)
@@ -19,13 +20,6 @@ namespace Fe.Sonatina.Stage3.Place.Select
 
 open Lean Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Parse
 
-/-- The module a sidecar compiles and the entries of its object's two sections. -/
-structure Handover where
-  module : HModule
-  initEntry : String
-  runtimeEntry : String
-  deriving Repr
-
 /-- The module of the sidecar text's IR text `ir` (the field `ir` or `ir_unoptimized`), and the entries of the sections
     `init` and `runtime` of the object it names.  `json` is the sidecar and `sections` its sections. -/
 def moduleOfText (json : Json) (sections : Array Json) (ir : String) : P Handover := do
@@ -39,7 +33,7 @@ def moduleOfText (json : Json) (sections : Array Json) (ir : String) : P Handove
     let some sec := obj.sections.find? (·.name == name) | throw s!"no section {name}"
     unless (module.func? sec.entry).isSome do
       throw s!"the entry {sec.entry} of section {name} is not a function of the module"
-    let some s := sections.find? (·.getObjValAs? String "name" == .ok name)
+    let some s := sections.find? (fun s => match s.getObjValAs? String "name" with | .ok n => n == name | _ => false)
       | throw s!"no compiled section {name}"
     let symbols ← parseSymbols s
     for (sym, _) in sec.embeds do

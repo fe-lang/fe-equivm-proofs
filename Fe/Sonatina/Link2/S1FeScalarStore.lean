@@ -11,17 +11,18 @@ import Fe.IR.Load
 and `__FeScalarStore_init` (`init`), each against the body it lowers.  Function-level theorems: nothing contract-level is
 claimed here.
 
-- `P`: the spec-ir of corpus v23-l2's `feproofs/O0/FeScalarStore` (`Tests/FeScalarStore.O0.spec-ir{,.library}.json`),
+- `P`: the spec-ir of corpus v24's `feproofs/O0/FeScalarStore` (`Tests/FeScalarStore.O0.spec-ir{,.library}.json`),
   loaded by `fe_program`.
 - `irU`: the module `ir_unoptimized` of the same compile's sidecar (`Stage3/Steps/S13Tests/FeScalarStore.O0.sidecar.json`,
-  byte-identical to corpus v23's and v23-l2's), read by `select_unoptimized` (equal to `ir` at `-O0`).
+  byte-identical to corpus v24's), read by `select_unoptimized` (equal to `ir` at `-O0`).
 - The records (`arm0Rec`, `arm1Rec`, `initRec`) are the compiler's (§2.2), read from the same compile's lowering record
   (`Tests/FeScalarStore.O0.link2.json`) by `link2_plan`; the checker verifies every field it reads, so a wrong record
   fails the check, never the soundness.
 
-The rejected tests are one per reason the checker refuses: a range cut that does not follow the block's instructions, a
-statement no template carries (`decode_error`'s call of `revert_empty`, whose U is the block's terminal), a root held by a
-parameter that does not carry its provider's effect argument, and a U function whose first block is not a prologue.
+`decode_error`, whose call of `revert_empty` U's terminal carries, is accepted (C11a's halting builtins, tip T4c7).  The
+rejected tests are one per reason the checker refuses: a range cut that does not follow the block's instructions, a root
+held by a parameter that does not carry its provider's effect argument, and a U function whose first block is not a
+prologue.
 -/
 
 namespace Fe.Link2.FeScalarStore
@@ -34,7 +35,7 @@ fe_program P from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.spec-ir.json" using 
 select_fixture ir "Fe/Sonatina/Stage3/Steps/S13Tests/FeScalarStore.O0.sidecar.json"
 select_unoptimized irU "Fe/Sonatina/Stage3/Steps/S13Tests/FeScalarStore.O0.sidecar.json" like ir
 
-/- The compiler's lowering record of the same compile (`Tests/FeScalarStore.O0.link2.json`, corpus v23-l2's): a record
+/- The compiler's lowering record of the same compile (`Tests/FeScalarStore.O0.link2.json`, corpus v24's): a record
     per function of `irU` with no gap but located ones in dead code (`Read.gapsWhy`), `plan.«symbol»`. -/
 link2_plan plan from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.link2.json"
   for P from "Fe/Sonatina/Link2/Tests/FeScalarStore.O0.spec-ir.json" using lib
@@ -64,6 +65,10 @@ theorem arm1_sim : FuncSim P irU.module arm1Rec :=
 theorem init_sim : FuncSim P irU.module initRec :=
   checkFn_sound (fs := [initRec]) (by decide +kernel) (List.mem_singleton_self _)
 
+/-- `decode_error`'s `define v0 = call revert_empty()`, `unreachable` after it, against U's terminal `evm_revert 0 0`:
+    the halting builtin `RevertEmpty` (`haltOk`, tip T4c7). -/
+theorem accept_revertEmpty : checkFns P irU.module [plan.decode_error] = true := by decide +kernel
+
 /-! ## Rejected plans -/
 
 /-- A range cut that does not follow the instructions: the `set` arm's unit statement said to start at instruction 0,
@@ -71,10 +76,6 @@ theorem init_sim : FuncSim P irU.module initRec :=
 theorem reject_cut :
     checkFns P irU.module [{ arm1Rec with stmts := [(0, [⟨1, 0, 1⟩]), (1, [⟨1, 0, 1⟩])] }] = false := by
   decide +kernel
-
-/-- A statement no template carries: `decode_error`'s `define v0 = call revert_empty()`, its U the block's terminal
-    `evm_revert 0 0` (template C2, tip T4). -/
-theorem reject_noTemplate : checkFns P irU.module [plan.decode_error] = false := by decide +kernel
 
 /-- A root held by a parameter that does not carry its provider's effect argument: the `set` arm's field said to be
     `v0`, which carries argument 0. -/

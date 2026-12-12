@@ -1,6 +1,7 @@
-import Fe.Sonatina.Stage3.Steps.EarlyHead
+import Fe.Sonatina.Global
+import Fe.Sonatina.H.Skel
+import Fe.Sonatina.Stage3.Steps.PipeData
 import Fe.Sonatina.Stage3.Steps.UpdateF
-import Fe.Sonatina.Stage3.Place.Globals
 
 /-!
 # The `const_data` pass as a step (`s3/constdata`, tier 1)
@@ -37,11 +38,15 @@ def words (structs : List (String × List Ty)) : Nat → Ty → Option Nat
     some ws.sum
   | _, _ => none
 
+/-- The 32 big-endian bytes of a word, pure Lean (matches `(H.wordBytes w).toList`). -/
+def wordBytesL (w : Nat) : List UInt8 :=
+  List.ofFn fun i : Fin 32 => ((w % 2 ^ 256) >>> (8 * (31 - i.val))).toUInt8
+
 /-- The bytes `const.load` of the initializer reads: one big-endian word for each leaf (`i1` is `0` or `1`, a negative leaf its
     two's complement at its width), in row-major order.  The blob of the pass holds exactly these. -/
 def encodeConstWords (structs : List (String × List Ty)) : Nat → Ty → GInit → Option (List UInt8)
   | _, .int bits, .int n =>
-    if widths.contains bits && intFits bits n then some (wordBytes (wrap bits n)).toList else none
+    if widths.contains bits && intFits bits n then some (wordBytesL (wrap bits n)) else none
   | 0, _, _ => none
   | f + 1, .array e len, .array items =>
     if items.length == len then ((items.mapM (encodeConstWords structs f e)).map List.flatten) else none
@@ -427,6 +432,95 @@ def usesOf (f : HFunc) (x : Nat) : Nat :=
     n + (b.phis.map fun φ => (φ.incoming.filter fun q => q.1 == .var x).length).sum +
       (b.body.map fun s => (s.inst.ops.filter (· == .var x)).length).sum +
       (b.term.ops.filter (· == .var x)).length) 0
+
+/-- Single-pass use-count map for all variables in `f`. -/
+def addUseOp (m : Steps.NatMap Nat) : Operand → Steps.NatMap Nat
+  | .var x => m.insert x ((m.find? x).getD 0 + 1)
+  | .imm .. => m
+
+def usesMap (f : HFunc) : Steps.NatMap Nat :=
+  f.blocks.foldl (fun m b =>
+    let m := b.phis.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m
+    let m := b.body.foldl (fun m s => s.inst.ops.foldl addUseOp m) m
+    b.term.ops.foldl addUseOp m) .empty
+
+private theorem foldl_addUseOp (l : List Operand) (m : Steps.NatMap Nat) (x : Nat) :
+    ((l.foldl addUseOp m).find? x).getD 0 = (m.find? x).getD 0 + (l.filter (· == .var x)).length := by
+  induction l generalizing m with
+  | nil => simp
+  | cons o rest ih =>
+    simp only [List.foldl_cons, List.filter_cons]
+    cases o with
+    | imm w n =>
+      have hne : (Operand.imm w n == Operand.var x) = false := rfl
+      simp [addUseOp, ih, hne]
+    | var y =>
+      rw [ih]
+      have hbeq : (Operand.var y == Operand.var x) = (y == x) := rfl
+      simp only [addUseOp, Steps.NatMap.find?_insert, hbeq]
+      by_cases h : x = y
+      · subst h; simp; omega
+      · have hny : (y == x) = false := by simp [Ne.symm h]
+        simp [h, hny]
+
+private theorem foldl_addUseOp_inc (l : List (Operand × Nat)) (m : Steps.NatMap Nat) (x : Nat) :
+    ((l.foldl (fun m q => addUseOp m q.1) m).find? x).getD 0 =
+      (m.find? x).getD 0 + (l.filter fun q => q.1 == .var x).length := by
+  induction l generalizing m with
+  | nil => simp
+  | cons q rest ih =>
+    simp only [List.foldl_cons, List.filter_cons]
+    cases hq : q.1 with
+    | imm w n =>
+      have hne : (Operand.imm w n == Operand.var x) = false := rfl
+      simp only [addUseOp, hne, Bool.false_eq_true, ↓reduceIte]
+      exact ih m
+    | var y =>
+      rw [ih]
+      have hbeq : (Operand.var y == Operand.var x) = (y == x) := rfl
+      simp only [addUseOp, Steps.NatMap.find?_insert, hbeq]
+      by_cases h : x = y
+      · subst h; simp; omega
+      · have hny : (y == x) = false := by simp [Ne.symm h]
+        simp [h, hny]
+
+private theorem foldl_phis_uses (ps : List Phi) (m : Steps.NatMap Nat) (x : Nat) :
+    ((ps.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m).find? x).getD 0 =
+      (m.find? x).getD 0 + (ps.map fun φ => (φ.incoming.filter fun q => q.1 == .var x).length).sum := by
+  induction ps generalizing m with
+  | nil => simp
+  | cons φ rest ih =>
+    simp only [List.foldl_cons, List.map_cons, List.sum_cons]
+    rw [ih, foldl_addUseOp_inc]; omega
+
+private theorem foldl_body_uses (bs : List HStmt) (m : Steps.NatMap Nat) (x : Nat) :
+    ((bs.foldl (fun m s => s.inst.ops.foldl addUseOp m) m).find? x).getD 0 =
+      (m.find? x).getD 0 + (bs.map fun s => (s.inst.ops.filter (· == .var x)).length).sum := by
+  induction bs generalizing m with
+  | nil => simp
+  | cons s rest ih =>
+    simp only [List.foldl_cons, List.map_cons, List.sum_cons]
+    rw [ih, foldl_addUseOp]; omega
+
+theorem usesMap_getD (f : HFunc) (x : Nat) : ((usesMap f).find? x).getD 0 = usesOf f x := by
+  unfold usesMap usesOf
+  suffices h : ∀ (bs : List HBlock) (m : Steps.NatMap Nat),
+      ((bs.foldl (fun m b =>
+        let m := b.phis.foldl (fun m φ => φ.incoming.foldl (fun m q => addUseOp m q.1) m) m
+        let m := b.body.foldl (fun m s => s.inst.ops.foldl addUseOp m) m
+        b.term.ops.foldl addUseOp m) m).find? x).getD 0 =
+      bs.foldl (fun n b =>
+        n + (b.phis.map fun φ => (φ.incoming.filter fun q => q.1 == .var x).length).sum +
+          (b.body.map fun s => (s.inst.ops.filter (· == .var x)).length).sum +
+          (b.term.ops.filter (· == .var x)).length) ((m.find? x).getD 0) by
+    simpa [Steps.NatMap.find?_empty] using h f.blocks .empty
+  intro bs
+  induction bs with
+  | nil => intro m; rfl
+  | cons b rest ih =>
+    intro m
+    simp only [List.foldl_cons]
+    rw [ih, foldl_addUseOp, foldl_body_uses, foldl_phis_uses]
 
 /-- The window of a scalar `const.load` (`S3`): `alloca i256; evm_code_copy p a 32; mload p iN`, `a` the address of the reference. -/
 def stepLoadScalar (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt) :
@@ -989,6 +1083,57 @@ def walkBlocks (fx : Fx) (idom : Nat → Option Nat) : St → Ends → List (HBl
         if bo.isEmpty then walkBlocks fx idom st1 ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) rest
         else throw s!"block{b.id}: the output has statements no window explains"
 
+/-- `fzOf` using precomputed `f.ids` and a `NatMap` set for `blockDefs`. -/
+def fzOfWith (refParams fids : List Nat) (b : HBlock) : List Nat :=
+  let defs := natSet (blockDefs b)
+  refParams ++ fids.filter fun y => (defs.find? y).isNone
+
+theorem fzOfWith_eq (fx : Fx) (b : HBlock) : fzOfWith fx.refParams fx.f.ids b = fzOf fx b := by
+  simp only [fzOfWith, fzOf, natSet_find?_isNone]
+
+/-- `startOf` given precomputed `fz` for `b`. -/
+def startOfWith (st : St) (idom : Nat → Option Nat) (E : Ends) (b : HBlock) (fz : List Nat) :
+    Except String (List (Nat × Lin) × List Nat) :=
+  match idom b.id with
+  | none => pure ([], [])
+  | some p =>
+    match E.lookup p with
+    | some e => pure (stableLin fz e.lin, e.loc.filter (locKeyOk fz st))
+    | none => throw s!"block{b.id}: walked before its dominator"
+
+/-- `walkBlocks` computing `fzOf` once per block from precomputed `fids`. -/
+def walkBlocksM (fx : Fx) (fids : List Nat) (idom : Nat → Option Nat) : St → Ends → List (HBlock × HBlock) → Except String (St × Ends)
+  | st, E, [] => pure (st, E)
+  | st, E, (b, b') :: rest =>
+    let fz := fzOfWith fx.refParams fids b
+    match startOfWith st idom E b fz with
+    | .error e => .error e
+    | .ok (l₀, loc₀) =>
+      match walkBody fx { st with lin := l₀, loc := loc₀, fz := b.phis.map (·.dst) ++ fz, ints := [] } b.body b'.body with
+      | .error e => .error e
+      | .ok (st1, bo) =>
+        if bo.isEmpty then walkBlocksM fx fids idom st1 ((b.id, ⟨l₀, loc₀, st1.lin, st1.loc⟩) :: E) rest
+        else throw s!"block{b.id}: the output has statements no window explains"
+
+theorem walkBlocksM_eq (fx : Fx) (idom : Nat → Option Nat) :
+    ∀ st E bs, walkBlocksM fx fx.f.ids idom st E bs = walkBlocks fx idom st E bs
+  | _, _, [] => rfl
+  | st, E, (b, b') :: rest => by
+    simp only [walkBlocksM, walkBlocks, fzOfWith_eq, fzStart]
+    have hst : startOfWith st idom E b (fzOf fx b) = startOf fx st idom E b := rfl
+    rw [hst]
+    cases startOf fx st idom E b with
+    | error _ => rfl
+    | ok p =>
+      dsimp only
+      cases walkBody fx { st with lin := p.1, loc := p.2, fz := b.phis.map (·.dst) ++ fzOf fx b, ints := [] } b.body b'.body with
+      | error _ => rfl
+      | ok q =>
+        dsimp only
+        by_cases h : q.2.isEmpty
+        · simp [h, walkBlocksM_eq]
+        · simp [h]
+
 /-- The block that ended with `eb` hands the block that started with `ed` every form and reference it starts with. -/
 def edgeOk (eb ed : End) : Bool :=
   ed.linIn.all (fun (k, l) => decide (eb.lin.lookup k = some l)) && ed.locIn.all eb.loc.contains
@@ -1034,6 +1179,17 @@ def checkEnds (st : St) : List (HBlock × HBlock) → Except String Unit
 def outputBinds (f' : HFunc) (x : Nat) : Bool :=
   f'.blocks.any fun b => b.phis.any (·.dst == x) || b.body.any fun s => s.dsts.any (·.1 == x)
 
+/-- The output defines the id with a phi or a statement, as a `NatMap` set. -/
+def outputBindsSet (f' : HFunc) : Steps.NatMap Unit :=
+  natSet (f'.blocks.flatMap fun b => b.phis.map (·.dst) ++ b.body.flatMap fun s => s.dsts.map (·.1))
+
+theorem in_outputBindsSet (f' : HFunc) (x : Nat) :
+    inSet (outputBindsSet f') x = outputBinds f' x := by
+  rw [outputBindsSet, natSet_find?_isSome]
+  apply Bool.eq_iff_iff.mpr
+  simp only [outputBinds, List.contains_iff_mem, List.mem_flatMap, List.mem_append, List.mem_map,
+    List.any_eq_true, Bool.or_eq_true, beq_iff_eq]
+
 /-- The reference parameters of a function, with their origins. -/
 def org0Of (f : HFunc) : List (Nat × COrigin) :=
   f.params.filterMap fun (p, T) =>
@@ -1043,7 +1199,8 @@ def org0Of (f : HFunc) : List (Nat × COrigin) :=
 
 /-- What the walk of a function reads: an id is the output's own when the input does not have it. -/
 def fxOf (cx : Cx) (f : HFunc) : Fx :=
-  { cx, f, fresh := fun x => !f.ids.contains x, decls := f.decls, refParams := (org0Of f).map (·.1) }
+  let ids := f.idSet
+  { cx, f, fresh := fun x => (ids.find? x).isNone, decls := f.decls, refParams := (org0Of f).map (·.1) }
 
 /-- A reference parameter points at constant data. -/
 def refParamOk (cx : Cx) (p : Nat × Ty) : Bool :=
@@ -1055,6 +1212,1952 @@ def refParamOk (cx : Cx) (p : Nat × Ty) : Bool :=
     parameter.  Checked on the final tables, once every statement has been walked. -/
 def dynIndexOk (fx : Fx) (st : St) (y : Nat) : Bool :=
   (st.org.lookup y).isNone && (st.agg.lookup y).isNone && (st.sub.lookup y).isNone && !fx.refParams.contains y
+
+/-- `NatMap` shadow indices mirroring the lookup tables of `St` during `walkBlocksF`, plus the
+    per-block kept-id set `fzKept` so `st.fz` need not be materialized as a `List Nat`. -/
+structure StIdx where
+  orgM : Steps.NatMap COrigin
+  subM : Steps.NatMap Operand
+  aggM : Steps.NatMap (Ty × COrigin)
+  ownedM : Steps.NatMap Unit
+  fzKept : Steps.NatMap Unit
+
+/-- Agreement of the `NatMap` shadows in `StIdx` with the list tables of `St`. -/
+structure StIdx.Matches (idx : StIdx) (st : St) : Prop where
+  org_eq : ∀ x, idx.orgM.find? x = st.org.lookup x
+  sub_eq : ∀ x, idx.subM.find? x = st.sub.lookup x
+  agg_eq : ∀ x, idx.aggM.find? x = st.agg.lookup x
+  owned_eq : ∀ x, inSet idx.ownedM x = st.isOwned x
+
+/-- Agreement of `idx.fzKept` + `fzBase` with `fz.contains`. -/
+def StIdx.FzMatches (idx : StIdx) (fzBase : Nat → Bool) (fz : List Nat) : Prop :=
+  ∀ x, (inSet idx.fzKept x || fzBase x) = fz.contains x
+
+/-- Rebuild the `sub`, `agg`, and `owned` shadow maps from `st'` after a `const.load` window. -/
+def StIdx.refreshLoad (idx : StIdx) (st' : St) : StIdx :=
+  { idx with
+    subM := Steps.NatMap.ofList st'.sub
+    aggM := Steps.NatMap.ofList st'.agg
+    ownedM := natSet (st'.owned.map (·.1)) }
+
+/-- Rebuild the `owned` shadow map from `st'` after a `stepStore` window. -/
+def StIdx.refreshOwned (idx : StIdx) (st' : St) : StIdx :=
+  { idx with ownedM := natSet (st'.owned.map (·.1)) }
+
+/-- Update `fzKept` with the kept destination ids of a statement. -/
+def StIdx.freeze (idx : StIdx) (s : HStmt) : StIdx :=
+  { idx with fzKept := (keptIds s).foldl (fun m x => m.insert x ()) idx.fzKept }
+
+/-- `St.subOp` using `idx.subM`. -/
+def subOpF (idx : StIdx) : Operand → Operand
+  | .var x => (idx.subM.find? x).getD (.var x)
+  | .imm b v => .imm b v
+
+/-- `originOf` using `idx.orgM`. -/
+def originOfF (idx : StIdx) (loc : List Nat) : Operand → Option COrigin
+  | .var x =>
+    match idx.orgM.find? x with
+    | some o => if o.dyn.isEmpty || loc.contains x then some o else none
+    | none => none
+  | .imm _ _ => none
+
+/-- `staleRef` using `idx.orgM`. -/
+def staleRefF (idx : StIdx) (loc : List Nat) : Operand → Bool
+  | .var x => (idx.orgM.find? x).isSome && (originOfF idx loc (.var x)).isNone
+  | .imm .. => false
+
+/-- `readsRef` using `idx`. -/
+def readsRefF (idx : StIdx) (s : HStmt) : Option Nat :=
+  s.inst.ops.findSome? fun o => match o with
+    | .var x => if (idx.orgM.find? x).isSome || ((idx.aggM.find? x).isSome && (idx.subM.find? x).isNone) then some x else none
+    | .imm _ _ => none
+
+/-- `St.newKey` using `idx`. -/
+def newKeyF (idx : StIdx) (d : Nat) : Bool :=
+  (idx.orgM.find? d).isNone && (idx.subM.find? d).isNone && (idx.aggM.find? d).isNone
+
+/-- `skipFresh` checking `fx.fresh d` and `idx.ownedM` before `addrStmt`, using `fzHas`. -/
+def skipFreshF (fx : Fx) (fzBase : Nat → Bool) :
+    St → StIdx → List HStmt → St × StIdx × List HStmt
+  | st, idx, [] => (st, idx, [])
+  | st, idx, s :: rest =>
+    match s.dsts with
+    | [(d, .int 256)] =>
+      if !fx.fresh d || inSet idx.ownedM d then (st, idx, s :: rest)
+      else
+        match addrStmt fx.cx.blobs fx.refParams st.lin s with
+        | some (d', l) =>
+          if l.terms.all (fun (x, _) => inSet idx.fzKept x || fzBase x) && noClobber d' l rest then
+            skipFreshF fx fzBase
+              { st with lin := (d', l) :: st.lin, owned := (d', d') :: st.owned }
+              { idx with ownedM := idx.ownedM.insert d' () } rest
+          else (st, idx, s :: rest)
+        | none => (st, idx, s :: rest)
+    | _ => (st, idx, s :: rest)
+
+/-- `stepRef` using `declsM`, `idx`, and `fzHas`. -/
+def stepRefF (fx : Fx) (declsM : Steps.NatMap Ty) (fzBase : Nat → Bool)
+    (st : St) (idx : StIdx) : HStmt → Except String (Option (St × StIdx))
+  | ⟨[(d, T)], .constRef ty g⟩ =>
+    match fx.cx.globals.find? (·.name == g) with
+    | some gl =>
+      if gl.ty == ty && T == .constRef ty && Ty.constData fx.cx.structs sizeFuel ty && newKeyF idx d then
+        let o := mkOrigin fx.cx st (.global g) ty [] 0 []
+        pure (some (st.addOrg d o, { idx with orgM := idx.orgM.insert d o }))
+      else throw s!"const.ref {g}: a type other than the global's"
+    | none => throw s!"const.ref of {g}, which is no global of the module"
+  | ⟨[(d, T)], .constProj baseTy base idxs⟩ =>
+    match originOfF idx st.loc base with
+    | some o =>
+      if o.ty != baseTy then throw "const.proj: the reference is of another type"
+      else if idxs.isEmpty then throw "const.proj: no index"
+      else
+        match projWalk fx.cx.structs baseTy o.off o.path idxs with
+        | .ok (ty, off, path) =>
+          if T == .constRef ty && newKeyF idx d then
+            let o' := mkOrigin fx.cx st o.root ty path off o.dyn (o.projPin path)
+            pure (some (st.addOrg d o', { idx with orgM := idx.orgM.insert d o' }))
+          else throw "const.proj: the result is of another type"
+        | .error e => throw e
+    | none =>
+      if staleRefF idx st.loc base then throw "const.proj: a reference with a dynamic index made in another block (no reaching-definition condition)"
+      else throw "const.proj of a value that is no reference"
+  | ⟨[(d, T)], .constIndex baseTy base idxOp⟩ =>
+    match originOfF idx st.loc base with
+    | some o =>
+      match baseTy with
+      | .array e _ =>
+        if o.ty != baseTy then throw "const.index: the reference is of another type"
+        else
+          match words fx.cx.structs sizeFuel e with
+          | some w =>
+            if T != .constRef e || !newKeyF idx d then throw "const.index: the result is of another type"
+            else
+              match idxOp with
+              | .imm _ k =>
+                let o' := mkOrigin fx.cx st o.root e (o.path ++ [k]) (o.off + k * w) o.dyn
+                pure (some (st.addOrg d o', { idx with orgM := idx.orgM.insert d o' }))
+              | .var x =>
+                if declsM.find? x != some (.int 256) then throw "const.index: an index that is no i256"
+                else if (idx.orgM.find? x).isSome || (idx.aggM.find? x).isSome || (idx.subM.find? x).isSome then
+                  throw "const.index: an index that is a reference or a value the pass removed"
+                else if !(inSet idx.fzKept x || fzBase x) then
+                  throw "const.index: an index the block defines (no reaching-definition condition)"
+                else
+                  let o' := mkOrigin fx.cx st o.root e o.path o.off (o.dyn ++ [(x, w)]) o.pinOf
+                  pure (some (st.addOrg d o', { idx with orgM := idx.orgM.insert d o' }))
+          | none => throw "const.index: an element type with no words"
+      | _ => throw "const.index of a type that is not an array"
+    | none =>
+      if staleRefF idx st.loc base then throw "const.index: a reference with a dynamic index made in another block (no reaching-definition condition)"
+      else throw "const.index of a value that is no reference"
+  | _ => pure none
+
+/-- `stepStore` using `skipFreshF` and `idx`. -/
+def stepStoreF (fx : Fx) (fzBase : Nat → Bool) (st : St) (idx : StIdx) (ty : Ty) (dst : Operand)
+    (aty : Ty) (o : COrigin) (bo : List HStmt) : Except String (St × StIdx × List HStmt) := do
+  if ty != aty then throw "an obj.store of another type than the loaded aggregate"
+  else
+    let some w := words fx.cx.structs sizeFuel ty | throw "an aggregate with no words"
+    let n := 32 * w
+    if n == 0 then throw "a zero-sized aggregate"
+    else
+      let dst' := subOpF idx dst
+      if startsLeaves dst' bo then
+        if !dst'.settled fx st then
+          throw "a leaf-by-leaf write at an id the walk has not taken"
+        else
+          match staticLeaf fx ty o with
+          | some linit =>
+            match matchLeaves fx sizeFuel ty linit dst' st bo with
+            | .ok (st1, bo1) => pure (st1, idx.refreshOwned st1, bo1)
+            | .error e => throw e
+          | none => throw "a leaf-by-leaf write of an aggregate that reads nothing static"
+      else
+      match bo with
+      | ⟨[(p, .ptr ty2)], .objMaterializeStack ty3 dst2⟩ :: rest =>
+        if !(ty2 == ty && ty3 == ty && decide (dst2 = dst') && fx.fresh p) then throw "an obj.materialize.stack differs"
+        else
+          match st.claim p [p] with
+          | none => throw "an obj.materialize.stack differs"
+          | some st0 =>
+          let idx0 := { idx with ownedM := idx.ownedM.insert p () }
+          let (st, idx, rest) := skipFreshF fx fzBase st0 idx0 rest
+          match rest with
+          | ⟨[(z, .int 256)], .base (.evm .codeSize [])⟩ ::
+              ⟨[], .base (.evm .codeCopy [.var p', .var z', .imm 256 n'])⟩ :: rest2 =>
+            match st.claim p [z] with
+            | some st1 =>
+              if fx.cx.allowZeroFill && zeroLeaf fx o && p == p' && z == z' && n == n' && fx.fresh z then
+                pure ({ st1 with scratch := (p, 1) :: (z, 1) :: st1.scratch },
+                  { idx with ownedM := idx.ownedM.insert z () }, rest2)
+              else throw "a zero fill that is not one"
+            | none => throw "a zero fill that is not one"
+          | ⟨[], .base (.evm .codeCopy [.var p', a, .imm 256 n'])⟩ :: rest2 =>
+            let exp ← o.exp
+            if p == p' && n == n' && decide (linOf st.lin a = exp) && addOperand fx.refParams st.lin a then
+              pure ({ st with scratch := (p, 1) :: st.scratch }, idx, rest2)
+            else throw "a bulk copy that is not one"
+          | _ => throw "unmatched deferred obj.store"
+      | _ => throw "unmatched deferred obj.store"
+
+/-- `keep` branch of `stepStmt` using `idx`. -/
+def keepF (st : St) (idx : StIdx) (s : HStmt) (bo : List HStmt) : Except String (St × StIdx × List HStmt) :=
+  match readsRefF idx s with
+  | some x => throw s!"a statement keeps v{x}, a constref or an aggregate load the pass removed"
+  | none =>
+    if s.inst.isConst then throw "a constant-reference statement the pass cannot have written"
+    else
+      match bo with
+      | s' :: rest =>
+        if decide (s' = s.mapOps (subOpF idx)) then pure (st, idx, rest) else throw "a statement differs"
+      | [] => throw "the output lacks a statement"
+
+/-- `stepStmt` using `idx` and `fzBase`, delegating `const.load` and `call` to the original helpers. -/
+def stepStmtF (fx : Fx) (fzBase : Nat → Bool) (st : St) (idx : StIdx) (s : HStmt) (bo : List HStmt) :
+    Except String (St × StIdx × List HStmt) :=
+  match s with
+  | ⟨[(d, T)], .constLoad ty r⟩ =>
+    match originOfF idx st.loc r with
+    | some o =>
+      if T != ty then throw "const.load: the result is of another type"
+      else if Ty.value ty then
+        let res : Except String (St × List HStmt) :=
+          match stepLoadAffine fx st d ty o bo with
+          | .ok r => .ok r
+          | .error _ =>
+            match stepLoadAffine1 fx st d ty o bo with
+            | .ok r => .ok r
+            | .error _ =>
+              match stepLoadTable fx st d ty o bo with
+              | .ok r => .ok r
+              | .error _ => stepLoadScalar fx st d ty o bo
+        res.map fun (st1, bo1) => (st1, idx.refreshLoad st1, bo1)
+      else
+        (stepLoadAgg fx st d ty o bo).map fun (st1, bo1) => (st1, idx.refreshLoad st1, bo1)
+    | none =>
+      if staleRefF idx st.loc r then throw "const.load: a reference with a dynamic index made in another block (no reaching-definition condition)"
+      else throw "const.load of a value that is no reference"
+  | ⟨[], .objStore ty dst (.var v)⟩ =>
+    match idx.aggM.find? v with
+    | some (aty, o) =>
+      if !(o.dyn.isEmpty || st.loc.contains v) then throw "a deferred aggregate with a dynamic index, used where its index may have changed"
+      else
+        match originOfF idx st.loc dst with
+        | some _ => throw "an obj.store into a reference"
+        | none =>
+          match stepStoreF fx fzBase st idx ty dst aty o bo with
+          | .ok r => pure r
+          | .error e =>
+            if (idx.subM.find? v).isSome then
+              match keepF st idx s bo with
+              | .ok r => pure r
+              | .error _ => throw e
+            else throw e
+    | none => keepF st idx s bo
+  | ⟨_, .base (.call g args)⟩ =>
+    match fx.cx.calleeParams g with
+    | some ps => (stepCall fx st s g args ps bo).map fun (st1, bo1) => (st1, idx, bo1)
+    | none => keepF st idx s bo
+  | _ => keepF st idx s bo
+
+/-- Fast `walkBody` backed by `StIdx` and `fzBase`. -/
+def walkBodyF (fx : Fx) (declsM : Steps.NatMap Ty) (fzBase : Nat → Bool) :
+    St → StIdx → List HStmt → List HStmt → Except String (St × StIdx × List HStmt)
+  | st, idx, [], bo => pure (skipFreshF fx fzBase st idx bo)
+  | st, idx, s :: rest, bo => do
+    let (st, idx, bo) := skipFreshF fx fzBase st idx bo
+    match ← stepRefF fx declsM fzBase st idx s with
+    | some (st', idx') => walkBodyF fx declsM fzBase st' idx' rest bo
+    | none =>
+      let (st', idx', bo') ← stepStmtF fx fzBase st idx s bo
+      walkBodyF fx declsM fzBase { st' with ints := intIds s ++ st'.ints } (idx'.freeze s) rest bo'
+
+/-- `locKeyOk` using `idx` and a frozen-id predicate `fzHas`. -/
+def locKeyOkF (fzHas : Nat → Bool) (idx : StIdx) (x : Nat) : Bool :=
+  match idx.orgM.find? x, idx.aggM.find? x with
+  | some o, _ => o.dyn.all fun y => fzHas y.1
+  | none, some a => a.2.dyn.all fun y => fzHas y.1
+  | none, none => false
+
+/-- `startOf` using `EM : NatMap End`, `idx`, and `fzBase`. -/
+def startOfF (idx : StIdx) (idom : Nat → Option Nat) (EM : Steps.NatMap End)
+    (b : HBlock) (fzBase : Nat → Bool) : Except String (List (Nat × Lin) × List Nat) :=
+  match idom b.id with
+  | none => pure ([], [])
+  | some p =>
+    match EM.find? p with
+    | some e =>
+      pure (e.lin.filter (fun (_, l) => l.terms.all fun (x, _) => fzBase x),
+        e.loc.filter (locKeyOkF fzBase idx))
+    | none => throw s!"block{b.id}: walked before its dominator"
+
+/-- Fast `walkBlocks` backed by `StIdx`, `declsM`, `fidsSet`, `refParamsSet`, and `EM`. -/
+def walkBlocksF (fx : Fx) (declsM : Steps.NatMap Ty) (fidsSet refParamsSet : Steps.NatMap Unit)
+    (idom : Nat → Option Nat) :
+    St → StIdx → Ends → Steps.NatMap End → List (HBlock × HBlock) →
+      Except String (St × StIdx × Ends × Steps.NatMap End)
+  | st, idx, E, EM, [] => pure (st, idx, E, EM)
+  | st, idx, E, EM, (b, b') :: rest =>
+    let bDefs := natSet (blockDefs b)
+    let fzBase : Nat → Bool := fun x => inSet refParamsSet x || (inSet fidsSet x && !inSet bDefs x)
+    match startOfF idx idom EM b fzBase with
+    | .error e => .error e
+    | .ok (l₀, loc₀) =>
+      let idx0 := { idx with fzKept := natSet (b.phis.map (·.dst)) }
+      match walkBodyF fx declsM fzBase { st with lin := l₀, loc := loc₀, fz := [], ints := [] } idx0 b.body b'.body with
+      | .error e => .error e
+      | .ok (st1, idx1, bo) =>
+        if bo.isEmpty then
+          let endB : End := ⟨l₀, loc₀, st1.lin, st1.loc⟩
+          walkBlocksF fx declsM fidsSet refParamsSet idom st1 idx1 ((b.id, endB) :: E) (EM.insert b.id endB) rest
+        else throw s!"block{b.id}: the output has statements no window explains"
+
+/-- `checkEdges` using `EM : NatMap End`. -/
+def checkEdgesF (reach : Nat → Bool) (EM : Steps.NatMap End) : List (HBlock × HBlock) → Except String Unit
+  | [] => pure ()
+  | (b, _) :: rest =>
+    if !reach b.id then checkEdgesF reach EM rest
+    else
+      match EM.find? b.id with
+      | none => throw s!"block{b.id}: not walked"
+      | some eb =>
+        match b.term.succs.find? fun d => !((EM.find? d).any (edgeOk eb)) with
+        | some d => throw s!"block{d}: starts with forms or references that its predecessor block{b.id} lacks (no reaching-definition condition)"
+        | none => checkEdgesF reach EM rest
+
+/-- `erasedOp` using `idx`. -/
+def erasedOpF (idx : StIdx) : Operand → Bool
+  | .var x => (idx.orgM.find? x).isSome || ((idx.aggM.find? x).isSome && (idx.subM.find? x).isNone)
+  | .imm .. => false
+
+/-- `checkEnds` using `idx`. -/
+def checkEndsF (idx : StIdx) : List (HBlock × HBlock) → Except String Unit
+  | [] => pure ()
+  | (b, b') :: rest =>
+    if !(b.phis.all fun φ => !(hasRef φ.ty)) then throw "a constref phi"
+    else
+      match b.phis.findSome? (fun φ => φ.incoming.findSome? fun q => match q.1 with
+          | .var x => if erasedOpF idx q.1 then some x else none
+          | .imm .. => none) with
+      | some x => throw s!"block{b.id}: a phi reads v{x}, a constref or an aggregate load the pass removed"
+      | none =>
+        if !decide (b'.phis = b.phis.map (mapPhi (subOpF idx))) then throw s!"block{b.id}: phis differ"
+        else
+          match b.term.ops.find? (erasedOpF idx) with
+          | some (.var x) => throw s!"block{b.id}: a terminator reads v{x}, a constref"
+          | _ =>
+            if !decide (b'.term = b.term.mapOps (subOpF idx)) then throw s!"block{b.id}: the terminator differs"
+            else checkEndsF idx rest
+
+/-- `dynIndexOk` using `idx` and `refParamsSet`. -/
+def dynIndexOkF (refParamsSet : Steps.NatMap Unit) (idx : StIdx) (y : Nat) : Bool :=
+  (idx.orgM.find? y).isNone && (idx.aggM.find? y).isNone && (idx.subM.find? y).isNone && !inSet refParamsSet y
+
+private theorem withFz_eq_self (st : St) : ({ st with fz := st.fz } : St) = st := by cases st; rfl
+
+private theorem withFz_self_eq {α : Type} {f : St → Except String (St × α)} {st st1 : St} {r : α}
+    (hf : ∀ fz, f { st with fz := fz } = (f st).map fun (s, x) => ({ s with fz := fz }, x))
+    (h : f st = .ok (st1, r)) : st1 = { st1 with fz := st.fz } := by
+  have h1 := hf st.fz
+  rw [withFz_eq_self st, h] at h1
+  simp only [Except.map, Except.ok.injEq, Prod.mk.injEq] at h1
+  exact h1.1
+
+private theorem claim_withFz (st : St) (fz : List Nat) (key : Nat) (xs : List Nat) :
+    ({ st with fz := fz } : St).claim key xs = (st.claim key xs).map fun s => { s with fz := fz } := by
+  unfold St.claim
+  have hown : ∀ x, ({ st with fz := fz } : St).isOwned x = st.isOwned x := fun _ => rfl
+  simp only [hown]
+  split <;> rfl
+
+private theorem newKey_withFz (st : St) (fz : List Nat) (d : Nat) :
+    ({ st with fz := fz } : St).newKey d = st.newKey d := rfl
+
+private theorem claim_org {st st1 : St} {key : Nat} {xs : List Nat} (h : st.claim key xs = some st1) :
+    st1.org = st.org ∧ st1.sub = st.sub ∧ st1.agg = st.agg := by
+  unfold St.claim at h
+  by_cases hc : (distinct xs && xs.all (fun x => !st.isOwned x)) = true
+  · simp only [hc, ↓reduceIte, Option.some.injEq] at h
+    subst h; exact ⟨rfl, rfl, rfl⟩
+  · simp [hc] at h
+
+private def ExRel {α β : Type} (P : α → β → Prop) : Except String α → Except String β → Prop
+  | .error e1, .error e2 => e1 = e2
+  | .ok a, .ok b => P a b
+  | _, _ => False
+
+private theorem map_ite_ex {α β : Type} (f : α → β) (c : Bool) (a b : Except String α) :
+    (if c then a.map f else b.map f) = (if c then a else b).map f := by
+  cases c <;> rfl
+
+private theorem exRel_ite {α β : Type} {P : α → β → Prop} (c : Bool)
+    {a1 a2 : Except String α} {b1 b2 : Except String β}
+    (ht : c = true → ExRel P a1 b1) (hf : c = false → ExRel P a2 b2) :
+    ExRel P (if c then a1 else a2) (if c then b1 else b2) := by
+  cases c
+  · exact hf rfl
+  · exact ht rfl
+
+private theorem expDyn_irrel (s1 s2 : St) : ∀ l d, expDyn s1 l d = expDyn s2 l d
+  | _, [] => rfl
+  | l, (x, w) :: rest => by
+    unfold expDyn
+    cases l.add ⟨none, 0, [(x, 32 * w)]⟩ with
+    | none => rfl
+    | some l' => exact expDyn_irrel s1 s2 l' rest
+
+private theorem mkOrigin_withFz (cx : Cx) (st : St) (fz : List Nat) (root : CRoot) (ty : Ty)
+    (path : List Nat) (off : Nat) (dyn : List (Nat × Nat)) (pin : Option (List Nat × List Nat)) :
+    mkOrigin cx { st with fz := fz } root ty path off dyn pin = mkOrigin cx st root ty path off dyn pin := by
+  unfold mkOrigin expLin
+  cases root with
+  | global g =>
+    dsimp only
+    cases cx.blobMap.lookup g with
+    | none => rfl
+    | some b =>
+      dsimp only
+      rw [expDyn_irrel { st with fz := fz } st]
+  | param p =>
+    dsimp only
+    rw [expDyn_irrel { st with fz := fz } st]
+
+private theorem stepLoadScalar_withFz (fx : Fx) (st : St) (fz : List Nat) (d : Nat) (ty : Ty)
+    (o : COrigin) (bo : List HStmt) :
+    stepLoadScalar fx { st with fz := fz } d ty o bo =
+      (stepLoadScalar fx st d ty o bo).map fun (s, r) => ({ s with fz := fz }, r) := by
+  unfold stepLoadScalar
+  cases ty with
+  | int bits =>
+    dsimp only
+    split; · rfl
+    cases o.exp with
+    | error _ => rfl
+    | ok exp =>
+      dsimp only [Bind.bind, Except.bind]
+      split <;> try rfl
+      next p p' a d' ty' p'' ty'' rest =>
+      rw [claim_withFz]
+      cases st.claim d [p, d'] with
+      | none => rfl
+      | some st1 =>
+        dsimp only [Option.map_some]
+        rw [newKey_withFz, ← map_ite_ex]
+        rfl
+  | _ => rfl
+
+private theorem stepLoadAffine_withFz (fx : Fx) (st : St) (fz : List Nat) (d : Nat) (ty : Ty)
+    (o : COrigin) (bo : List HStmt) :
+    stepLoadAffine fx { st with fz := fz } d ty o bo =
+      (stepLoadAffine fx st d ty o bo).map fun (s, r) => ({ s with fz := fz }, r) := by
+  unfold stepLoadAffine
+  split <;> try rfl
+  dsimp only
+  split <;> try rfl
+  split <;> try rfl
+  split <;> try rfl
+  rw [newKey_withFz, ← map_ite_ex]
+  congr 1
+  rw [claim_withFz]
+  cases st.claim _ _ <;> rfl
+
+private theorem stepLoadAffine1_withFz (fx : Fx) (st : St) (fz : List Nat) (d : Nat) (ty : Ty)
+    (o : COrigin) (bo : List HStmt) :
+    stepLoadAffine1 fx { st with fz := fz } d ty o bo =
+      (stepLoadAffine1 fx st d ty o bo).map fun (s, r) => ({ s with fz := fz }, r) := by
+  unfold stepLoadAffine1
+  split <;> try rfl
+  dsimp only
+  split <;> try rfl
+  split <;> try rfl
+  split <;> try rfl
+  rw [newKey_withFz, ← map_ite_ex]
+  congr 1
+  rw [claim_withFz]
+  cases st.claim _ _ <;> rfl
+
+private theorem matchTerm_withFz (fx : Fx) (key x N b k : Nat) (n : Int) (acc : Operand)
+    (st : St) (fz : List Nat) (bo : List HStmt) :
+    matchTerm fx key x N b k n acc { st with fz := fz } bo =
+      (matchTerm fx key x N b k n acc st bo).map fun (o, s, r) => (o, { s with fz := fz }, r) := by
+  unfold matchTerm
+  split <;> try rfl
+  next e x' k' z N₁ e' N₂ m N₃ z' N₄ δ a N₅ acc' m' bo' =>
+  dsimp only
+  rw [claim_withFz]
+  cases st.claim key [e, z, m, a] with
+  | none => rfl
+  | some st1 =>
+    dsimp only [Option.map_some]
+    split <;> rfl
+
+private theorem matchTable_withFz (fx : Fx) (key x N b : Nat) (fz : List Nat) :
+    ∀ k items acc st bo,
+      matchTable fx key x N b k items acc { st with fz := fz } bo =
+        (matchTable fx key x N b k items acc st bo).map fun (o, s, r) => (o, { s with fz := fz }, r)
+  | _, [], _, _, _ => rfl
+  | k, .int n :: rest, acc, st, bo => by
+    unfold matchTable
+    split; · rfl
+    rw [matchTerm_withFz]
+    cases matchTerm fx key x N b k n acc st bo with
+    | some p =>
+      dsimp only [Option.map_some]
+      exact matchTable_withFz fx key x N b fz (k + 1) rest p.1 p.2.1 p.2.2
+    | none =>
+      dsimp only [Option.map_none]
+      split
+      · exact matchTable_withFz fx key x N b fz (k + 1) rest acc st bo
+      · rfl
+  | _, .array _ :: _, _, _, _ => rfl
+  | _, .struct _ :: _, _, _, _ => rfl
+
+private theorem stepLoadTable_withFz (fx : Fx) (st : St) (fz : List Nat) (d : Nat) (ty : Ty)
+    (o : COrigin) (bo : List HStmt) :
+    stepLoadTable fx { st with fz := fz } d ty o bo =
+      (stepLoadTable fx st d ty o bo).map fun (s, r) => ({ s with fz := fz }, r) := by
+  unfold stepLoadTable
+  split <;> try rfl
+  split <;> try rfl
+  split <;> try rfl
+  rw [newKey_withFz, ← map_ite_ex]
+  congr 1
+  rw [matchTable_withFz]
+  cases matchTable fx _ _ _ _ _ _ _ st _ with
+  | error _ => rfl
+  | ok p =>
+    dsimp only [Except.map]
+    cases p with | mk o p2 =>
+    cases o <;> rfl
+
+private theorem stepLoadAlloc_withFz (fx : Fx) (st : St) (fz : List Nat) (d : Nat) (ty : Ty)
+    (o : COrigin) (bo : List HStmt) :
+    stepLoadAlloc fx { st with fz := fz } d ty o bo =
+      (stepLoadAlloc fx st d ty o bo).map fun (s, r) => ({ s with fz := fz }, r) := by
+  unfold stepLoadAlloc
+  cases words fx.cx.structs sizeFuel ty with
+  | none => rfl
+  | some w =>
+    dsimp only
+    split <;> try rfl
+    split
+    · rw [claim_withFz]
+      cases st.claim _ _ with
+      | none => rfl
+      | some st1 =>
+        dsimp only [Option.map_some]
+        rw [← map_ite_ex]; rfl
+    · rw [claim_withFz]
+      cases o.exp with
+      | error _ => rfl
+      | ok exp =>
+        cases st.claim _ _ with
+        | none => rfl
+        | some st1 =>
+          dsimp only [Option.map_some]
+          rw [← map_ite_ex]; rfl
+    · rfl
+
+private theorem matchMake_withFz (fx : Fx) (key : Nat) (ty : Ty) (args : List AggArg)
+    (st : St) (fz : List Nat) (bo : List HStmt) :
+    matchMake fx key ty args { st with fz := fz } bo =
+      (matchMake fx key ty args st bo).map fun (o, s, r) => (o, { s with fz := fz }, r) := by
+  unfold matchMake
+  split <;> try rfl
+  next d ty' ty'' args' rest =>
+  dsimp only
+  split
+  · rw [claim_withFz]
+    cases st.claim key [d] <;> rfl
+  · rfl
+
+private theorem matchKids_withFz {m : Ty → GInit → St → List HStmt → Except String (Operand × St × List HStmt)}
+    (fz : List Nat)
+    (hm : ∀ t g st bo, m t g { st with fz := fz } bo = (m t g st bo).map fun (o, s, r) => (o, { s with fz := fz }, r)) :
+    ∀ kids args st bo,
+      matchKids m kids args { st with fz := fz } bo =
+        (matchKids m kids args st bo).map fun (a, s, r) => (a, { s with fz := fz }, r)
+  | [], _, _, _ => rfl
+  | (t, g) :: rest, args, st, bo => by
+    unfold matchKids
+    dsimp only [Bind.bind, Except.bind]
+    rw [hm]
+    cases m t g st bo with
+    | error _ => rfl
+    | ok p =>
+      dsimp only [Except.map]
+      exact matchKids_withFz fz hm rest (args ++ [.op p.1]) p.2.1 p.2.2
+
+private theorem matchAgg_withFz (fx : Fx) (key : Nat) (fz : List Nat) :
+    ∀ fuel ty g st bo,
+      matchAgg fx key fuel ty g { st with fz := fz } bo =
+        (matchAgg fx key fuel ty g st bo).map fun (o, s, r) => (o, { s with fz := fz }, r) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty g st bo
+    cases ty <;> cases g <;> try rfl
+    unfold matchAgg; split <;> rfl
+  | succ f ih =>
+    intro ty g st bo
+    cases ty with
+    | int bits =>
+      cases g with
+      | int n => unfold matchAgg; split <;> rfl
+      | _ => rfl
+    | array e len =>
+      cases g with
+      | array items =>
+        unfold matchAgg
+        split; · rfl
+        dsimp only [Bind.bind, Except.bind]
+        rw [matchKids_withFz fz ih]
+        cases matchKids (fun t g st bo => matchAgg fx key f t g st bo) (items.map (e, ·)) [] st bo with
+        | error _ => rfl
+        | ok p =>
+          dsimp only [Except.map]
+          exact matchMake_withFz fx key (.array e len) p.1 p.2.1 fz p.2.2
+      | _ => rfl
+    | struct name =>
+      cases g with
+      | struct fields =>
+        unfold matchAgg
+        cases fx.cx.structs.lookup name with
+        | none => rfl
+        | some tys =>
+          dsimp only
+          split; · rfl
+          dsimp only [Bind.bind, Except.bind]
+          rw [matchKids_withFz fz ih]
+          cases matchKids (fun t g st bo => matchAgg fx key f t g st bo) (tys.zip fields) [] st bo with
+          | error _ => rfl
+          | ok p =>
+            dsimp only [Except.map]
+            exact matchMake_withFz fx key (.struct name) p.1 p.2.1 fz p.2.2
+      | _ => rfl
+    | _ => rfl
+
+private theorem stepLoadAgg_withFz (fx : Fx) (st : St) (fz : List Nat) (d : Nat) (ty : Ty)
+    (o : COrigin) (bo : List HStmt) :
+    stepLoadAgg fx { st with fz := fz } d ty o bo =
+      (stepLoadAgg fx st d ty o bo).map fun (s, r) => ({ s with fz := fz }, r) := by
+  unfold stepLoadAgg
+  dsimp only
+  rw [newKey_withFz]
+  by_cases hc : (o.ty != ty || !st.newKey d) = true
+  · simp only [hc, ↓reduceIte]; rfl
+  · simp only [hc]
+    by_cases hs : storeOnly fx.f d = true
+    · simp only [hs, ↓reduceIte]
+      cases ((match o.root with | .global _ => o.dyn.isEmpty | .param _ => true) &&
+          ((staticLeaf fx ty o).isSome || (match o.root with | .param _ => true | _ => false))) <;> rfl
+    · simp only [hs]
+      cases bo with
+      | nil =>
+        cases staticLeaf fx ty o with
+        | none => rfl
+        | some linit =>
+          dsimp only [Bind.bind, Except.bind]
+          rw [matchAgg_withFz]
+          cases matchAgg fx d sizeFuel ty linit st [] <;> rfl
+      | cons s1 rest =>
+        cases s1 with | mk d1 i1 =>
+        cases i1 with
+        | objAlloc ty0 => exact stepLoadAlloc_withFz fx st fz d ty o (⟨d1, .objAlloc ty0⟩ :: rest)
+        | _ =>
+          cases staticLeaf fx ty o with
+          | none => rfl
+          | some linit =>
+            dsimp only [Bind.bind, Except.bind]
+            rw [matchAgg_withFz]
+            cases matchAgg fx d sizeFuel ty linit st (⟨d1, _⟩ :: rest) <;> rfl
+
+private theorem matchElems_withFz (fx : Fx)
+    {m : Ty → GInit → Operand → St → List HStmt → Except String (St × List HStmt)} (fz : List Nat)
+    (hm : ∀ t g b st bo, m t g b { st with fz := fz } bo = (m t g b st bo).map fun (s, r) => ({ s with fz := fz }, r))
+    (aty e : Ty) (base : Operand) :
+    ∀ i gs st bo,
+      matchElems fx m aty e base i gs { st with fz := fz } bo =
+        (matchElems fx m aty e base i gs st bo).map fun (s, r) => ({ s with fz := fz }, r)
+  | _, [], _, _ => rfl
+  | i, g :: gs, st, bo => by
+    unfold matchElems
+    split <;> try rfl
+    next v e' aty' base' i' bo' =>
+    dsimp only
+    split
+    · rw [claim_withFz]
+      cases st.claim v [v] with
+      | none => rfl
+      | some st1 =>
+        dsimp only [Option.map_some]
+        rw [hm]
+        cases m e g (.var v) st1 bo' with
+        | error _ => rfl
+        | ok p =>
+          dsimp only [Except.map]
+          exact matchElems_withFz fx fz hm aty e base (i + 1) gs p.1 p.2
+    · rfl
+
+private theorem matchFields_withFz (fx : Fx)
+    {m : Ty → GInit → Operand → St → List HStmt → Except String (St × List HStmt)} (fz : List Nat)
+    (hm : ∀ t g b st bo, m t g b { st with fz := fz } bo = (m t g b st bo).map fun (s, r) => ({ s with fz := fz }, r))
+    (sty : Ty) (base : Operand) :
+    ∀ k fs st bo,
+      matchFields fx m sty base k fs { st with fz := fz } bo =
+        (matchFields fx m sty base k fs st bo).map fun (s, r) => ({ s with fz := fz }, r)
+  | _, [], _, _ => rfl
+  | k, (t, g) :: rest, st, bo => by
+    unfold matchFields
+    split <;> try rfl
+    next v t' sty' base' k' bo' =>
+    dsimp only
+    split
+    · rw [claim_withFz]
+      cases st.claim v [v] with
+      | none => rfl
+      | some st1 =>
+        dsimp only [Option.map_some]
+        rw [hm]
+        cases m t g (.var v) st1 bo' with
+        | error _ => rfl
+        | ok p =>
+          dsimp only [Except.map]
+          exact matchFields_withFz fx fz hm sty base (k + 1) rest p.1 p.2
+    · rfl
+
+private theorem matchLeaves_withFz (fx : Fx) (fz : List Nat) :
+    ∀ fuel ty g base st bo,
+      matchLeaves fx fuel ty g base { st with fz := fz } bo =
+        (matchLeaves fx fuel ty g base st bo).map fun (s, r) => ({ s with fz := fz }, r) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty g base st bo
+    cases ty <;> cases g <;> try rfl
+    cases bo with
+    | nil => rfl
+    | cons s1 rest =>
+      cases s1 with | mk d1 i1 =>
+      cases d1 with
+      | cons _ _ => rfl
+      | nil =>
+        cases i1 with
+        | objStore t1 o1 v1 =>
+          cases t1 with
+          | int b1 =>
+            cases v1 with
+            | imm b2 v2 =>
+              unfold matchLeaves
+              cases (b1 == _ && o1 == base && b2 == _ && v2 == wrap _ _ && widths.contains _ && intFits _ _) <;> rfl
+            | var _ => rfl
+          | _ => rfl
+        | _ => rfl
+  | succ f ih =>
+    intro ty g base st bo
+    cases ty with
+    | int bits =>
+      cases g with
+      | int n =>
+        cases bo with
+        | nil => rfl
+        | cons s1 rest =>
+          cases s1 with | mk d1 i1 =>
+          cases d1 with
+          | cons _ _ => rfl
+          | nil =>
+            cases i1 with
+            | objStore t1 o1 v1 =>
+              cases t1 with
+              | int b1 =>
+                cases v1 with
+                | imm b2 v2 =>
+                  unfold matchLeaves
+                  cases (b1 == bits && o1 == base && b2 == bits && v2 == wrap bits n && widths.contains bits && intFits bits n) <;> rfl
+                | var _ => rfl
+              | _ => rfl
+            | _ => rfl
+      | _ => rfl
+    | array e len =>
+      cases g with
+      | array items =>
+        unfold matchLeaves
+        split; · rfl
+        cases words fx.cx.structs f e with
+        | none => rfl
+        | some w =>
+          dsimp only
+          split; · rfl
+          exact matchElems_withFz fx fz ih (.array e len) e base 0 items st bo
+      | _ => rfl
+    | struct name =>
+      cases g with
+      | struct fields =>
+        unfold matchLeaves
+        cases fx.cx.structs.lookup name with
+        | none => rfl
+        | some tys =>
+          dsimp only
+          split; · rfl
+          cases tys.mapM (words fx.cx.structs f) with
+          | none => rfl
+          | some ws =>
+            dsimp only
+            split; · rfl
+            exact matchFields_withFz fx fz ih (.struct name) base 0 (tys.zip fields) st bo
+      | _ => rfl
+    | _ => rfl
+
+private theorem checkArgs_withFz (fx : Fx) (st : St) (fz : List Nat) (g : String) :
+    ∀ as as' ps, checkArgs fx { st with fz := fz } g as as' ps = checkArgs fx st g as as' ps
+  | a :: as, a' :: as', pt :: ps => by
+    unfold checkArgs
+    have h1 : argOk fx.refParams { st with fz := fz } pt a a' = argOk fx.refParams st pt a a' := rfl
+    have h2 : argWhy { st with fz := fz } g pt a a' = argWhy st g pt a a' := rfl
+    simp only [h1, h2, checkArgs_withFz]
+  | [], [], [] => rfl
+  | [], [], _ :: _ => rfl
+  | [], _ :: _, [] => rfl
+  | [], _ :: _, _ :: _ => rfl
+  | _ :: _, [], _ => rfl
+  | _ :: _, _ :: _, [] => rfl
+
+private theorem stepCall_withFz (fx : Fx) (st : St) (fz : List Nat) (s : HStmt) (g : String)
+    (args : List Operand) (ps : List Ty) (bo : List HStmt) :
+    stepCall fx { st with fz := fz } s g args ps bo =
+      (stepCall fx st s g args ps bo).map fun (st', bo') => ({ st' with fz := fz }, bo') := by
+  unfold stepCall
+  split <;> try rfl
+  next dsts' g' args' rest =>
+  dsimp only [Bind.bind, Except.bind]
+  cases (g' == g && decide (dsts' = s.dsts) && args'.length == args.length && ps.length == args.length)
+  · rfl
+  · rw [checkArgs_withFz]
+    cases checkArgs fx st g args args' ps <;> rfl
+
+private theorem stepLoadScalar_org (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt)
+    {st' bo'} (h : stepLoadScalar fx st d ty o bo = .ok (st', bo')) : st'.org = st.org := by
+  unfold stepLoadScalar at h
+  cases ty with
+  | int bits =>
+    dsimp only at h
+    split at h; · cases h
+    cases ho : o.exp with
+    | error _ => rw [ho] at h; cases h
+    | ok exp =>
+      rw [ho] at h
+      dsimp only [Bind.bind, Except.bind] at h
+      split at h
+      · next p p' a d' ty' p'' ty'' rest =>
+        cases hc : st.claim d [p, d'] with
+        | none => rw [hc] at h; cases h
+        | some st1 =>
+          rw [hc] at h; dsimp only at h
+          split at h
+          · simp only [Pure.pure, Except.pure] at h
+            cases h; exact (claim_org hc).1
+          · cases h
+      · cases h
+  | _ => cases h
+
+private theorem stepLoadAffine_org (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt)
+    {st' bo'} (h : stepLoadAffine fx st d ty o bo = .ok (st', bo')) : st'.org = st.org := by
+  unfold stepLoadAffine at h
+  split at h <;> try (cases h)
+  split at h <;> try (cases h)
+  cases hg : fx.cx.globals.find? _ with
+  | none => rw [hg] at h; cases h
+  | some gl =>
+    rw [hg] at h; dsimp only at h
+    split at h <;> try (cases h)
+    split at h <;> try (cases h)
+    cases hc : st.claim _ _ with
+    | none => rw [hc] at h; cases h
+    | some st1 =>
+      rw [hc] at h; dsimp only [Pure.pure, Except.pure] at h
+      cases h; exact (claim_org hc).1
+
+private theorem stepLoadAffine1_org (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt)
+    {st' bo'} (h : stepLoadAffine1 fx st d ty o bo = .ok (st', bo')) : st'.org = st.org := by
+  unfold stepLoadAffine1 at h
+  split at h <;> try (cases h)
+  split at h <;> try (cases h)
+  cases hg : fx.cx.globals.find? _ with
+  | none => rw [hg] at h; cases h
+  | some gl =>
+    rw [hg] at h; dsimp only at h
+    split at h <;> try (cases h)
+    split at h <;> try (cases h)
+    cases hc : st.claim _ _ with
+    | none => rw [hc] at h; cases h
+    | some st1 =>
+      rw [hc] at h; dsimp only [Pure.pure, Except.pure] at h
+      cases h; exact (claim_org hc).1
+
+private theorem matchTerm_org (fx : Fx) (key x N b k : Nat) (n : Int) (acc : Operand) (st : St) (bo : List HStmt)
+    {o' st' bo'} (h : matchTerm fx key x N b k n acc st bo = some (o', st', bo')) : st'.org = st.org := by
+  unfold matchTerm at h
+  split at h <;> try (cases h)
+  cases hc : st.claim _ _ with
+  | none => rw [hc] at h; cases h
+  | some st1 =>
+    rw [hc] at h; dsimp only at h
+    split at h
+    · cases h; exact (claim_org hc).1
+    · cases h
+
+private theorem matchTable_org (fx : Fx) (key x N b : Nat) :
+    ∀ k items acc st bo o' st' bo',
+      matchTable fx key x N b k items acc st bo = .ok (o', st', bo') → st'.org = st.org
+  | _, [], _, _, _, _, _, _, h => by cases h; rfl
+  | k, .int n :: rest, acc, st, bo, o', st', bo', h => by
+    unfold matchTable at h
+    split at h; · cases h
+    cases hm : matchTerm fx key x N b k n acc st bo with
+    | some p =>
+      rw [hm] at h
+      exact (matchTable_org fx key x N b (k + 1) rest p.1 p.2.1 p.2.2 o' st' bo' h).trans (matchTerm_org fx key x N b k n acc st bo hm)
+    | none =>
+      rw [hm] at h
+      by_cases hw : (wrap N n == b) = true
+      · simp only [hw, ↓reduceIte] at h
+        exact matchTable_org fx key x N b (k + 1) rest acc st bo o' st' bo' h
+      · simp [hw] at h
+  | _, .array _ :: _, _, _, _, _, _, _, h => by cases h
+  | _, .struct _ :: _, _, _, _, _, _, _, h => by cases h
+
+private theorem stepLoadTable_org (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt)
+    {st' bo'} (h : stepLoadTable fx st d ty o bo = .ok (st', bo')) : st'.org = st.org := by
+  unfold stepLoadTable at h
+  split at h <;> try (cases h)
+  cases hg : fx.cx.globals.find? _ with
+  | none => rw [hg] at h; cases h
+  | some gl =>
+    rw [hg] at h; dsimp only at h
+    split at h <;> try (cases h)
+    split at h <;> try (cases h)
+    cases hm : matchTable fx d _ _ _ 0 _ _ st _ with
+    | error _ => rw [hm] at h; cases h
+    | ok p =>
+      rw [hm] at h
+      cases p with | mk o p2 =>
+      cases o with
+      | imm _ _ => cases h
+      | var r =>
+        cases h
+        exact matchTable_org fx d _ _ _ 0 _ _ st _ (.var r) p2.1 p2.2 hm
+
+private theorem stepLoadAlloc_org (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt)
+    {st' bo'} (h : stepLoadAlloc fx st d ty o bo = .ok (st', bo')) : st'.org = st.org := by
+  unfold stepLoadAlloc at h
+  cases hw : words fx.cx.structs sizeFuel ty with
+  | none => rw [hw] at h; cases h
+  | some w =>
+    rw [hw] at h; dsimp only at h
+    split at h <;> try (cases h)
+    split at h
+    · cases hc : st.claim _ _ with
+      | none => rw [hc] at h; cases h
+      | some st1 =>
+        rw [hc] at h; dsimp only at h
+        split at h
+        · dsimp only [Pure.pure, Except.pure] at h; cases h; exact (claim_org hc).1
+        · cases h
+    · cases ho : o.exp with
+      | error _ => rw [ho] at h; cases h
+      | ok exp =>
+        rw [ho] at h
+        cases hc : st.claim _ _ with
+        | none => rw [hc] at h; cases h
+        | some st1 =>
+          rw [hc] at h; dsimp only at h
+          split at h
+          · dsimp only [Pure.pure, Except.pure] at h; cases h; exact (claim_org hc).1
+          · cases h
+    · cases h
+
+private theorem matchMake_org (fx : Fx) (key : Nat) (ty : Ty) (args : List AggArg) (st : St) (bo : List HStmt)
+    {o' st' bo'} (h : matchMake fx key ty args st bo = .ok (o', st', bo')) : st'.org = st.org := by
+  unfold matchMake at h
+  split at h <;> try (cases h)
+  split at h <;> try (cases h)
+  cases hc : st.claim _ _ with
+  | none => rw [hc] at h; cases h
+  | some st1 =>
+    rw [hc] at h; dsimp only [Pure.pure, Except.pure] at h
+    cases h; exact (claim_org hc).1
+
+private theorem matchKids_org {m : Ty → GInit → St → List HStmt → Except String (Operand × St × List HStmt)}
+    (hm : ∀ t g st bo o' st' bo', m t g st bo = .ok (o', st', bo') → st'.org = st.org) :
+    ∀ kids args st bo a' st' bo', matchKids m kids args st bo = .ok (a', st', bo') → st'.org = st.org
+  | [], _, _, _, _, _, _, h => by cases h; rfl
+  | (t, g) :: rest, args, st, bo, a', st', bo', h => by
+    unfold matchKids at h
+    dsimp only [Bind.bind, Except.bind] at h
+    cases hr : m t g st bo with
+    | error _ => rw [hr] at h; cases h
+    | ok p =>
+      rw [hr] at h
+      exact (matchKids_org hm rest _ p.2.1 p.2.2 a' st' bo' h).trans (hm t g st bo p.1 p.2.1 p.2.2 hr)
+
+private theorem matchAgg_org (fx : Fx) (key : Nat) :
+    ∀ fuel ty g st bo o' st' bo', matchAgg fx key fuel ty g st bo = .ok (o', st', bo') → st'.org = st.org := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty g st bo o' st' bo' h
+    cases ty <;> cases g <;> try (cases h)
+    unfold matchAgg at h; split at h <;> cases h; rfl
+  | succ f ih =>
+    intro ty g st bo o' st' bo' h
+    cases ty with
+    | int _ =>
+      cases g with
+      | int _ => unfold matchAgg at h; split at h <;> cases h; rfl
+      | _ => cases h
+    | array e len =>
+      cases g with
+      | array items =>
+        unfold matchAgg at h
+        split at h; · cases h
+        dsimp only [Bind.bind, Except.bind] at h
+        cases hk : matchKids (fun t g st bo => matchAgg fx key f t g st bo) (items.map (e, ·)) [] st bo with
+        | error _ => rw [hk] at h; cases h
+        | ok p =>
+          rw [hk] at h
+          exact (matchMake_org fx key (.array e len) p.1 p.2.1 p.2.2 h).trans
+            (matchKids_org ih _ [] st bo p.1 p.2.1 p.2.2 hk)
+      | _ => cases h
+    | struct name =>
+      cases g with
+      | struct fields =>
+        unfold matchAgg at h
+        cases hl : fx.cx.structs.lookup name with
+        | none => rw [hl] at h; cases h
+        | some tys =>
+          rw [hl] at h; dsimp only at h
+          split at h; · cases h
+          dsimp only [Bind.bind, Except.bind] at h
+          cases hk : matchKids (fun t g st bo => matchAgg fx key f t g st bo) (tys.zip fields) [] st bo with
+          | error _ => rw [hk] at h; cases h
+          | ok p =>
+            rw [hk] at h
+            exact (matchMake_org fx key (.struct name) p.1 p.2.1 p.2.2 h).trans
+              (matchKids_org ih _ [] st bo p.1 p.2.1 p.2.2 hk)
+      | _ => cases h
+    | _ => cases h
+
+private theorem stepLoadAgg_org (fx : Fx) (st : St) (d : Nat) (ty : Ty) (o : COrigin) (bo : List HStmt)
+    {st' bo'} (h : stepLoadAgg fx st d ty o bo = .ok (st', bo')) : st'.org = st.org := by
+  unfold stepLoadAgg at h; dsimp only at h
+  split at h; · cases h
+  split at h
+  · by_cases hc : ((match o.root with | .global _ => o.dyn.isEmpty | .param _ => true) &&
+        ((staticLeaf fx ty o).isSome || (match o.root with | .param _ => true | _ => false))) = true
+    · simp only [hc, ↓reduceIte, Pure.pure, Except.pure] at h; cases h; rfl
+    · simp [hc] at h
+  · split at h
+    · exact stepLoadAlloc_org fx st d ty o _ h
+    · cases hl : staticLeaf fx ty o with
+      | none => rw [hl] at h; cases h
+      | some linit =>
+        rw [hl] at h; dsimp only [Bind.bind, Except.bind] at h
+        cases hm : matchAgg fx d sizeFuel ty linit st bo with
+        | error _ => rw [hm] at h; cases h
+        | ok p =>
+          rw [hm] at h; dsimp only [Pure.pure, Except.pure] at h; cases h
+          exact matchAgg_org fx d sizeFuel ty linit st bo p.1 p.2.1 p.2.2 hm
+
+private theorem matchElems_tables (fx : Fx)
+    {m : Ty → GInit → Operand → St → List HStmt → Except String (St × List HStmt)}
+    (hm : ∀ t g b st bo st' bo', m t g b st bo = .ok (st', bo') →
+      st'.org = st.org ∧ st'.sub = st.sub ∧ st'.agg = st.agg)
+    (aty e : Ty) (base : Operand) :
+    ∀ i gs st bo st' bo', matchElems fx m aty e base i gs st bo = .ok (st', bo') →
+      st'.org = st.org ∧ st'.sub = st.sub ∧ st'.agg = st.agg
+  | _, [], _, _, _, _, h => by cases h; exact ⟨rfl, rfl, rfl⟩
+  | i, g :: gs, st, bo, st', bo', h => by
+    unfold matchElems at h
+    split at h <;> try (cases h)
+    next v e' aty' base' i' bo1 =>
+    split at h <;> try (cases h)
+    cases hc : st.claim v [v] with
+    | none => rw [hc] at h; cases h
+    | some st1 =>
+      rw [hc] at h; dsimp only at h
+      have h1 := claim_org hc
+      cases hr : m e g (.var v) st1 bo1 with
+      | error _ => rw [hr] at h; cases h
+      | ok p =>
+        rw [hr] at h; dsimp only at h
+        have h2 := hm e g (.var v) st1 bo1 p.1 p.2 hr
+        have h3 := matchElems_tables fx hm aty e base (i + 1) gs p.1 p.2 st' bo' h
+        exact ⟨h3.1.trans (h2.1.trans h1.1), h3.2.1.trans (h2.2.1.trans h1.2.1), h3.2.2.trans (h2.2.2.trans h1.2.2)⟩
+
+private theorem matchFields_tables (fx : Fx)
+    {m : Ty → GInit → Operand → St → List HStmt → Except String (St × List HStmt)}
+    (hm : ∀ t g b st bo st' bo', m t g b st bo = .ok (st', bo') →
+      st'.org = st.org ∧ st'.sub = st.sub ∧ st'.agg = st.agg)
+    (sty : Ty) (base : Operand) :
+    ∀ k fs st bo st' bo', matchFields fx m sty base k fs st bo = .ok (st', bo') →
+      st'.org = st.org ∧ st'.sub = st.sub ∧ st'.agg = st.agg
+  | _, [], _, _, _, _, h => by cases h; exact ⟨rfl, rfl, rfl⟩
+  | k, (t, g) :: rest, st, bo, st', bo', h => by
+    unfold matchFields at h
+    split at h <;> try (cases h)
+    next v t' sty' base' k' bo1 =>
+    split at h <;> try (cases h)
+    cases hc : st.claim v [v] with
+    | none => rw [hc] at h; cases h
+    | some st1 =>
+      rw [hc] at h; dsimp only at h
+      have h1 := claim_org hc
+      cases hr : m t g (.var v) st1 bo1 with
+      | error _ => rw [hr] at h; cases h
+      | ok p =>
+        rw [hr] at h; dsimp only at h
+        have h2 := hm t g (.var v) st1 bo1 p.1 p.2 hr
+        have h3 := matchFields_tables fx hm sty base (k + 1) rest p.1 p.2 st' bo' h
+        exact ⟨h3.1.trans (h2.1.trans h1.1), h3.2.1.trans (h2.2.1.trans h1.2.1), h3.2.2.trans (h2.2.2.trans h1.2.2)⟩
+
+private theorem matchLeaves_tables (fx : Fx) :
+    ∀ fuel ty g base st bo st' bo', matchLeaves fx fuel ty g base st bo = .ok (st', bo') →
+      st'.org = st.org ∧ st'.sub = st.sub ∧ st'.agg = st.agg := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro ty g base st bo st' bo' h
+    cases ty <;> cases g <;> try (cases h)
+    cases bo with
+    | nil => unfold matchLeaves at h; cases h
+    | cons s1 rest =>
+      unfold matchLeaves at h
+      split at h <;> first | (cases h) | (split at h <;> cases h; exact ⟨rfl, rfl, rfl⟩) | contradiction
+  | succ f ih =>
+    intro ty g base st bo st' bo' h
+    cases ty with
+    | int _ =>
+      cases g with
+      | int _ =>
+        cases bo with
+        | nil => unfold matchLeaves at h; cases h
+        | cons s1 rest =>
+          unfold matchLeaves at h
+          split at h <;> first | (cases h) | (split at h <;> cases h; exact ⟨rfl, rfl, rfl⟩) | contradiction
+      | _ => cases h
+    | array e len =>
+      cases g with
+      | array items =>
+        unfold matchLeaves at h; split at h; · cases h
+        cases hw : words fx.cx.structs f e with
+        | none => rw [hw] at h; cases h
+        | some w =>
+          rw [hw] at h; dsimp only at h; split at h; · cases h
+          exact matchElems_tables fx ih (.array e len) e base 0 items st bo st' bo' h
+      | _ => cases h
+    | struct name =>
+      cases g with
+      | struct fields =>
+        unfold matchLeaves at h
+        cases hl : fx.cx.structs.lookup name with
+        | none => rw [hl] at h; cases h
+        | some tys =>
+          rw [hl] at h; dsimp only at h; split at h; · cases h
+          cases hw : tys.mapM (words fx.cx.structs f) with
+          | none => rw [hw] at h; cases h
+          | some ws =>
+            rw [hw] at h; dsimp only at h; split at h; · cases h
+            exact matchFields_tables fx ih (.struct name) base 0 (tys.zip fields) st bo st' bo' h
+      | _ => cases h
+    | _ => cases h
+
+private theorem StIdx.matches_refreshLoad {idx : StIdx} {st st' : St}
+    (hm : idx.Matches st) (horg : st'.org = st.org) : (idx.refreshLoad st').Matches st' :=
+  { org_eq := fun x => by rw [refreshLoad, hm.org_eq, horg]
+    sub_eq := fun x => Steps.NatMap.find?_ofList st'.sub x
+    agg_eq := fun x => Steps.NatMap.find?_ofList st'.agg x
+    owned_eq := fun x => natSet_find?_isSome (st'.owned.map fun p : Nat × Nat => p.1) x }
+
+private theorem StIdx.matches_refreshOwned {idx : StIdx} {st st' : St}
+    (hm : idx.Matches st) (ht : st'.org = st.org ∧ st'.sub = st.sub ∧ st'.agg = st.agg) :
+    (idx.refreshOwned st').Matches st' :=
+  { org_eq := fun x => by rw [refreshOwned, hm.org_eq, ht.1]
+    sub_eq := fun x => by rw [refreshOwned, hm.sub_eq, ht.2.1]
+    agg_eq := fun x => by rw [refreshOwned, hm.agg_eq, ht.2.2]
+    owned_eq := fun x => natSet_find?_isSome (st'.owned.map fun p : Nat × Nat => p.1) x }
+
+private theorem StIdx.matches_insertOwned {idx : StIdx} {st : St} (hm : idx.Matches st) (d k : Nat) :
+    ({ idx with ownedM := idx.ownedM.insert d () } : StIdx).Matches
+      { st with owned := (d, k) :: st.owned } :=
+  { org_eq := hm.org_eq
+    sub_eq := hm.sub_eq
+    agg_eq := hm.agg_eq
+    owned_eq := fun x => by
+      simp only [inSet, Steps.NatMap.find?_insert, St.isOwned, List.map_cons, List.contains_cons]
+      by_cases hx : x = d
+      · subst hx; simp
+      · have hbeq : (x == d) = false := by simp [hx]
+        simp only [hx, ↓reduceIte, hbeq, Bool.false_or]
+        exact hm.owned_eq x }
+
+private theorem StIdx.matches_insertOrg {idx : StIdx} {st : St} (hm : idx.Matches st) (d : Nat) (o : COrigin) :
+    ({ idx with orgM := idx.orgM.insert d o } : StIdx).Matches (st.addOrg d o) :=
+  { org_eq := fun x => by
+      simp only [Steps.NatMap.find?_insert, St.addOrg, List.lookup]
+      by_cases hx : x = d
+      · subst hx; simp
+      · have hbeq : (x == d) = false := by simp [hx]
+        simp only [hx, ↓reduceIte, hbeq]
+        exact hm.org_eq x
+    sub_eq := hm.sub_eq
+    agg_eq := hm.agg_eq
+    owned_eq := hm.owned_eq }
+
+private theorem foldl_insert_unit (l : List Nat) (m : Steps.NatMap Unit) (x : Nat) :
+    inSet (l.foldl (fun m y => m.insert y ()) m) x = (l.contains x || inSet m x) := by
+  induction l generalizing m with
+  | nil => simp
+  | cons y rest ih =>
+    rw [List.foldl_cons, ih]
+    simp only [inSet, Steps.NatMap.find?_insert, List.contains_cons]
+    by_cases hx : x = y
+    · subst hx; simp
+    · have hbeq : (x == y) = false := by simp [hx]
+      simp [hx, hbeq]
+
+private theorem StIdx.fzMatches_freeze {idx : StIdx} {fzBase : Nat → Bool} {fz : List Nat}
+    (hfz : idx.FzMatches fzBase fz) (s : HStmt) :
+    (idx.freeze s).FzMatches fzBase (keptIds s ++ fz) := by
+  intro x
+  simp only [StIdx.freeze, foldl_insert_unit, List.contains_append, Bool.or_assoc, hfz x]
+
+private theorem subOpF_eq {idx : StIdx} {st : St} (hm : idx.Matches st) (o : Operand) :
+    subOpF idx o = st.subOp o := by
+  cases o <;> simp [subOpF, St.subOp, hm.sub_eq]
+
+private theorem originOfF_eq {idx : StIdx} {st : St} (hm : idx.Matches st) (o : Operand) :
+    originOfF idx st.loc o = originOf st o := by
+  cases o <;> simp [originOfF, originOf, hm.org_eq]
+
+private theorem staleRefF_eq {idx : StIdx} {st : St} (hm : idx.Matches st) (o : Operand) :
+    staleRefF idx st.loc o = staleRef st o := by
+  cases o <;> simp [staleRefF, staleRef, hm.org_eq, originOfF_eq hm]
+
+private theorem readsRefF_eq {idx : StIdx} {st : St} (hm : idx.Matches st) (s : HStmt) :
+    readsRefF idx s = readsRef st s := by
+  unfold readsRefF readsRef
+  congr 1; funext o
+  cases o with
+  | imm _ _ => rfl
+  | var x => simp only [hm.org_eq x, hm.agg_eq x, hm.sub_eq x]
+
+private theorem newKeyF_eq {idx : StIdx} {st : St} (hm : idx.Matches st) (d : Nat) :
+    newKeyF idx d = st.newKey d := by
+  simp [newKeyF, St.newKey, hm.org_eq, hm.sub_eq, hm.agg_eq]
+
+private theorem skipFreshF_eq (fx : Fx) (fzBase : Nat → Bool) (fz : List Nat) :
+    ∀ st idx bo, idx.Matches st → idx.FzMatches fzBase fz →
+      let r := skipFreshF fx fzBase st idx bo
+      let r0 := skipFresh fx { st with fz := fz } bo
+      r.1 = { r0.1 with fz := st.fz } ∧ r.2.2 = r0.2 ∧ r.2.1.Matches r0.1 ∧ r.2.1.FzMatches fzBase r0.1.fz
+  | st, idx, [], hm, hfz => ⟨(by cases st; rfl), rfl, ⟨hm.org_eq, hm.sub_eq, hm.agg_eq, hm.owned_eq⟩, hfz⟩
+  | st, idx, s :: rest, hm, hfz => by
+    have hmFz : idx.Matches { st with fz := fz } := ⟨hm.org_eq, hm.sub_eq, hm.agg_eq, hm.owned_eq⟩
+    unfold skipFreshF skipFresh
+    have hlin : ({ st with fz := fz } : St).lin = st.lin := rfl
+    rw [hlin]
+    cases ha : addrStmt fx.cx.blobs fx.refParams st.lin s with
+    | none =>
+      dsimp only
+      split
+      · simp only [ite_self]
+        exact ⟨trivial, trivial, hmFz, hfz⟩
+      · exact ⟨(by cases st; rfl), rfl, hmFz, hfz⟩
+    | some p =>
+      obtain ⟨d', l⟩ := p
+      have hds : s.dsts = [(d', .int 256)] := by
+        unfold addrStmt at ha
+        split at ha
+        · split at ha <;> cases ha; rfl
+        · split at ha
+          · cases hadd : Lin.add _ _ with
+            | none => rw [hadd] at ha; cases ha
+            | some _ => rw [hadd] at ha; cases ha; rfl
+          · cases ha
+        · cases hsc : Lin.scale _ _ with
+          | none => rw [hsc] at ha; cases ha
+          | some _ => rw [hsc] at ha; cases ha; rfl
+        · cases hsc : Lin.scale _ _ with
+          | none => rw [hsc] at ha; cases ha
+          | some _ => rw [hsc] at ha; cases ha; rfl
+        · split at ha
+          · cases hsc : Lin.scale _ _ with
+            | none => rw [hsc] at ha; cases ha
+            | some _ => rw [hsc] at ha; cases ha; rfl
+          · cases ha
+        · cases ha; rfl
+        · cases ha
+      rw [hds]
+      dsimp only
+      have hstab : (l.terms.all fun (x, _) => inSet idx.fzKept x || fzBase x) = l.stable fz := by
+        unfold Lin.stable
+        induction l.terms with
+        | nil => rfl
+        | cons t ts ih => simp only [List.all_cons, hfz t.1, ih]
+      have hown : inSet idx.ownedM d' = ({ st with fz := fz } : St).isOwned d' := hm.owned_eq d'
+      by_cases hfr : fx.fresh d' = true
+      · by_cases ho : ({ st with fz := fz } : St).isOwned d' = true
+        · simp only [hfr, hown, ho, Bool.not_true, Bool.false_or, ↓reduceIte, Bool.and_false, Bool.false_and]
+          exact ⟨(by cases st; rfl), rfl, hmFz, hfz⟩
+        · have hoF : ({ st with fz := fz } : St).isOwned d' = false := by cases h' : ({ st with fz := fz } : St).isOwned d' <;> simp_all
+          simp only [hfr, hown, hoF, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte, hstab, Bool.not_false, Bool.and_true]
+          by_cases hcond : (l.stable fz && noClobber d' l rest) = true
+          · simp only [Bool.and_eq_true] at hcond
+            simp only [hcond.1, hcond.2, Bool.and_self, ↓reduceIte]
+            have hm' : ({ idx with ownedM := idx.ownedM.insert d' () } : StIdx).Matches
+                { st with lin := (d', l) :: st.lin, owned := (d', d') :: st.owned } := by
+              have h1 := StIdx.matches_insertOwned hm d' d'
+              exact ⟨h1.org_eq, h1.sub_eq, h1.agg_eq, h1.owned_eq⟩
+            exact skipFreshF_eq fx fzBase fz
+              { st with lin := (d', l) :: st.lin, owned := (d', d') :: st.owned }
+              { idx with ownedM := idx.ownedM.insert d' () } rest hm' hfz
+          · have hcondF : (l.stable fz && noClobber d' l rest) = false := by cases h' : (l.stable fz && noClobber d' l rest) <;> simp_all
+            simp only [hcondF, Bool.false_eq_true, ↓reduceIte]
+            exact ⟨trivial, trivial, hmFz, hfz⟩
+      · have hfrF : fx.fresh d' = false := by cases h' : fx.fresh d' <;> simp_all
+        simp only [hfrF, Bool.not_false, Bool.true_or, ↓reduceIte, Bool.and_false, Bool.false_and]
+        exact ⟨(by cases st; rfl), rfl, hmFz, hfz⟩
+
+private theorem stepRefF_eq (fx : Fx) (declsM : Steps.NatMap Ty) (fzBase : Nat → Bool) (fz : List Nat)
+    (hdecl : ∀ x, declsM.find? x = fx.decls.lookup x)
+    (st : St) (idx : StIdx) (rest : List HStmt) (s : HStmt)
+    (hm : idx.Matches st) (hfz : idx.FzMatches fzBase fz) :
+    ExRel (fun (p1 : Option (St × StIdx)) (p0 : Option St) =>
+      match p1, p0 with
+      | none, none => True
+      | some (st1, idx1), some st0 =>
+        st1 = { st0 with fz := st.fz } ∧ idx1.Matches st0 ∧ idx1.FzMatches fzBase st0.fz
+      | _, _ => False)
+      (stepRefF fx declsM fzBase st idx s) (stepRef fx { st with fz := fz } rest s) := by
+  have hmFz : idx.Matches { st with fz := fz } := ⟨hm.org_eq, hm.sub_eq, hm.agg_eq, hm.owned_eq⟩
+  unfold stepRefF stepRef
+  split
+  · next d T ty g =>
+    cases fx.cx.globals.find? (·.name == g) with
+    | none => rfl
+    | some gl =>
+      dsimp only
+      rw [newKeyF_eq hmFz]
+      apply exRel_ite
+      · intro _
+        dsimp only [ExRel, Pure.pure, Except.pure]
+        rw [mkOrigin_withFz]
+        exact ⟨(by cases st; rfl), StIdx.matches_insertOrg hmFz d _, hfz⟩
+      · intro _; rfl
+  · next d T baseTy base idxs =>
+    rw [originOfF_eq hmFz, staleRefF_eq hmFz]
+    cases originOf { st with fz := fz } base with
+    | none => apply exRel_ite <;> (intro _; rfl)
+    | some o =>
+      dsimp only
+      apply exRel_ite; · intro _; rfl
+      intro _
+      apply exRel_ite; · intro _; rfl
+      intro _
+      cases projWalk fx.cx.structs baseTy o.off o.path idxs with
+      | error _ => rfl
+      | ok p =>
+        dsimp only
+        rw [newKeyF_eq hmFz]
+        apply exRel_ite
+        · intro _
+          dsimp only [ExRel, Pure.pure, Except.pure]
+          simp only [St.addOrg, mkOrigin_withFz]
+          exact ⟨trivial, StIdx.matches_insertOrg hmFz d _, hfz⟩
+        · intro _; rfl
+  · next d T baseTy base idxOp =>
+    rw [originOfF_eq hmFz, staleRefF_eq hmFz]
+    cases originOf { st with fz := fz } base with
+    | none => apply exRel_ite <;> (intro _; rfl)
+    | some o =>
+      cases baseTy with
+      | array e len =>
+        dsimp only
+        apply exRel_ite; · intro _; rfl
+        intro _
+        cases words fx.cx.structs sizeFuel e with
+        | none => rfl
+        | some w =>
+          dsimp only
+          rw [newKeyF_eq hmFz]
+          apply exRel_ite; · intro _; rfl
+          intro _
+          cases idxOp with
+          | imm _ k =>
+            dsimp only [ExRel, Pure.pure, Except.pure]
+            simp only [St.addOrg, mkOrigin_withFz]
+            exact ⟨trivial, StIdx.matches_insertOrg hmFz d _, hfz⟩
+          | var x =>
+            dsimp only
+            simp only [hdecl x, hmFz.org_eq x, hmFz.agg_eq x, hmFz.sub_eq x, hfz x]
+            apply exRel_ite; · intro _; rfl
+            intro _
+            apply exRel_ite; · intro _; rfl
+            intro _
+            apply exRel_ite; · intro _; rfl
+            intro _
+            dsimp only [ExRel, Pure.pure, Except.pure]
+            simp only [St.addOrg, mkOrigin_withFz]
+            exact ⟨trivial, StIdx.matches_insertOrg hmFz d _, hfz⟩
+      | _ => rfl
+  · trivial
+
+private theorem stepStoreF_eq (fx : Fx) (fzBase : Nat → Bool) (fz : List Nat)
+    (st : St) (idx : StIdx) (ty : Ty) (dst : Operand) (aty : Ty) (o : COrigin) (bo : List HStmt)
+    (hm : idx.Matches st) (hfz : idx.FzMatches fzBase fz) :
+    ExRel (fun (p1 : St × StIdx × List HStmt) (p0 : St × List HStmt) =>
+      p1.1 = { p0.1 with fz := st.fz } ∧ p1.2.2 = p0.2 ∧ p1.2.1.Matches p0.1 ∧ p1.2.1.FzMatches fzBase p0.1.fz)
+      (stepStoreF fx fzBase st idx ty dst aty o bo) (stepStore fx { st with fz := fz } ty dst aty o bo) := by
+  have hmFz : idx.Matches { st with fz := fz } := ⟨hm.org_eq, hm.sub_eq, hm.agg_eq, hm.owned_eq⟩
+  unfold stepStoreF stepStore
+  apply exRel_ite; · intro _; rfl
+  intro _
+  cases words fx.cx.structs sizeFuel ty with
+  | none => rfl
+  | some w =>
+    dsimp only
+    apply exRel_ite; · intro _; rfl
+    intro _
+    rw [subOpF_eq hmFz]
+    have hset : (({ st with fz := fz } : St).subOp dst).settled fx { st with fz := fz } =
+        (({ st with fz := fz } : St).subOp dst).settled fx st := rfl
+    apply exRel_ite
+    · intro _
+      rw [hset]
+      apply exRel_ite; · intro _; rfl
+      intro _
+      cases staticLeaf fx ty o with
+      | none => rfl
+      | some linit =>
+        dsimp only
+        rw [matchLeaves_withFz fx fz]
+        cases hml : matchLeaves fx sizeFuel ty linit (({ st with fz := fz } : St).subOp dst) st bo with
+        | error _ => rfl
+        | ok p =>
+          dsimp only [Except.map]
+          have htbl := matchLeaves_tables fx sizeFuel ty linit _ st bo p.1 p.2 hml
+          have hmr := StIdx.matches_refreshOwned hm htbl
+          have hfzEq := withFz_self_eq (f := fun s => matchLeaves fx sizeFuel ty linit (({ st with fz := fz } : St).subOp dst) s bo)
+            (fun fz' => matchLeaves_withFz fx fz' sizeFuel ty linit _ st bo) hml
+          exact ⟨hfzEq, rfl, ⟨hmr.org_eq, hmr.sub_eq, hmr.agg_eq, hmr.owned_eq⟩, hfz⟩
+    · intro _
+      split <;> try rfl
+      next p ty2 ty3 dst2 rest _ =>
+      apply exRel_ite; · intro _; rfl
+      intro _
+      rw [claim_withFz st fz p [p]]
+      cases hc : st.claim p [p] with
+      | none => rfl
+      | some st0 =>
+        dsimp only [Option.map_some]
+        have hcl : st0 = { st with owned := (p, p) :: st.owned } := by
+          unfold St.claim at hc; split at hc <;> cases hc; rfl
+        have hm0 : ({ idx with ownedM := idx.ownedM.insert p () } : StIdx).Matches st0 := by
+          rw [hcl]; exact StIdx.matches_insertOwned hm p p
+        have hsk := skipFreshF_eq fx fzBase fz st0 { idx with ownedM := idx.ownedM.insert p () } rest hm0 hfz
+        dsimp only at hsk
+        obtain ⟨hsk1, hsk2, hsk3, hsk4⟩ := hsk
+        generalize hrf : skipFreshF fx fzBase st0 { idx with ownedM := idx.ownedM.insert p () } rest = rF at hsk1 hsk2 hsk3 hsk4
+        generalize hr0 : skipFresh fx { st0 with fz := fz } rest = r0 at hsk1 hsk2 hsk3 hsk4
+        rw [hsk2]
+        have hst0fz : st0.fz = st.fz := by rw [hcl]
+        have hr1eq : rF.1 = { r0.1 with fz := st.fz } := by rw [hsk1, hst0fz]
+        cases r0.2 with
+        | nil => rfl
+        | cons sa ra =>
+          split
+          · next z p' z' n' rest2 _ =>
+            have hcl2 : rF.1.claim p [z] = (r0.1.claim p [z]).map fun s => { s with fz := st.fz } := by
+              rw [hr1eq]; exact claim_withFz r0.1 st.fz p [z]
+            rw [hcl2]
+            cases hc2 : r0.1.claim p [z] with
+            | none => rfl
+            | some st2 =>
+              dsimp only [Option.map_some]
+              apply exRel_ite
+              · intro _
+                have hst2 : st2 = { r0.1 with owned := (z, p) :: r0.1.owned } := by
+                  unfold St.claim at hc2; split at hc2 <;> cases hc2; rfl
+                have hm2 : ({ rF.2.1 with ownedM := rF.2.1.ownedM.insert z () } : StIdx).Matches
+                    { st2 with scratch := (p, 1) :: (z, 1) :: st2.scratch } := by
+                  have h1 := StIdx.matches_insertOwned hsk3 z p
+                  rw [hst2]
+                  exact ⟨h1.org_eq, h1.sub_eq, h1.agg_eq, h1.owned_eq⟩
+                exact ⟨rfl, rfl, hm2, by rw [hst2]; exact hsk4⟩
+              · intro _; rfl
+          · next p' a n' rest2 _ =>
+            cases o.exp with
+            | error _ => rfl
+            | ok exp =>
+              dsimp only [Bind.bind, Except.bind]
+              have hlin : rF.1.lin = r0.1.lin := by rw [hr1eq]
+              rw [hlin]
+              apply exRel_ite
+              · intro _; exact ⟨(by rw [hr1eq]), rfl, ⟨hsk3.org_eq, hsk3.sub_eq, hsk3.agg_eq, hsk3.owned_eq⟩, hsk4⟩
+              · intro _; rfl
+          · rfl
+
+private theorem keepF_eq (_fx : Fx) (st : St) (idx : StIdx) (fz : List Nat) (s : HStmt) (bo : List HStmt)
+    (hm : idx.Matches st) :
+    ExRel (fun (p1 : St × StIdx × List HStmt) (p0 : St × List HStmt) =>
+      p1.1 = { p0.1 with fz := st.fz } ∧ p1.2.2 = p0.2 ∧ p1.2.1 = idx ∧ p0.1 = { st with fz := fz })
+      (keepF st idx s bo) (stepStmt.keep { st with fz := fz } s bo) := by
+  have hmFz : idx.Matches { st with fz := fz } := ⟨hm.org_eq, hm.sub_eq, hm.agg_eq, hm.owned_eq⟩
+  unfold keepF stepStmt.keep
+  rw [readsRefF_eq hmFz]
+  cases readsRef { st with fz := fz } s with
+  | some _ => rfl
+  | none =>
+    dsimp only
+    apply exRel_ite; · intro _; rfl
+    intro _
+    cases bo with
+    | nil => rfl
+    | cons s' rest =>
+      dsimp only
+      have hsub : subOpF idx = ({ st with fz := fz } : St).subOp := funext (subOpF_eq hmFz)
+      rw [hsub]
+      apply exRel_ite
+      · intro _; exact ⟨(by cases st; rfl), rfl, rfl, rfl⟩
+      · intro _; rfl
+
+private theorem stepStmtF_eq (fx : Fx) (fzBase : Nat → Bool) (fz : List Nat)
+    (st : St) (idx : StIdx) (s : HStmt) (bo : List HStmt)
+    (hm : idx.Matches st) (hfz : idx.FzMatches fzBase fz) :
+    ExRel (fun (p1 : St × StIdx × List HStmt) (p0 : St × List HStmt) =>
+      p1.1 = { p0.1 with fz := st.fz } ∧ p1.2.2 = p0.2 ∧ p1.2.1.Matches p0.1 ∧ p1.2.1.FzMatches fzBase p0.1.fz)
+      (stepStmtF fx fzBase st idx s bo) (stepStmt fx { st with fz := fz } s bo) := by
+  have hmFz : idx.Matches { st with fz := fz } := ⟨hm.org_eq, hm.sub_eq, hm.agg_eq, hm.owned_eq⟩
+  have hkeep : ∀ s', ExRel (fun (p1 : St × StIdx × List HStmt) (p0 : St × List HStmt) =>
+      p1.1 = { p0.1 with fz := st.fz } ∧ p1.2.2 = p0.2 ∧ p1.2.1.Matches p0.1 ∧ p1.2.1.FzMatches fzBase p0.1.fz)
+      (keepF st idx s' bo) (stepStmt.keep { st with fz := fz } s' bo) := fun s' => by
+    have hk := keepF_eq fx st idx fz s' bo hm
+    cases h1 : keepF st idx s' bo <;> cases h2 : stepStmt.keep { st with fz := fz } s' bo <;> rw [h1, h2] at hk
+    · exact hk
+    · cases hk
+    · cases hk
+    · dsimp only [ExRel] at hk ⊢
+      obtain ⟨ha, hb, rfl, hd⟩ := hk
+      exact ⟨ha, hb, by rw [hd]; exact hmFz, by rw [hd]; exact hfz⟩
+  cases s with | mk dsts inst =>
+  cases inst with
+  | constLoad ty r =>
+    cases dsts with
+    | cons p ps =>
+      cases ps with
+      | nil =>
+        cases p with | mk d T =>
+        unfold stepStmtF stepStmt
+        dsimp only
+        rw [originOfF_eq hmFz, staleRefF_eq hmFz]
+        cases originOf { st with fz := fz } r with
+        | none => apply exRel_ite <;> (intro _; rfl)
+        | some o =>
+          dsimp only
+          apply exRel_ite; · intro _; rfl
+          intro _
+          apply exRel_ite
+          · intro _
+            rw [stepLoadAffine_withFz fx st fz, stepLoadAffine1_withFz fx st fz,
+              stepLoadTable_withFz fx st fz, stepLoadScalar_withFz fx st fz]
+            cases h1 : stepLoadAffine fx st d ty o bo with
+            | ok p =>
+              dsimp only [Except.map]
+              have hm1 := StIdx.matches_refreshLoad hm (stepLoadAffine_org fx st d ty o bo h1)
+              have hfz1 := withFz_self_eq (f := fun s => stepLoadAffine fx s d ty o bo) (fun fz' => stepLoadAffine_withFz fx st fz' d ty o bo) h1
+              exact ⟨hfz1, rfl, ⟨hm1.org_eq, hm1.sub_eq, hm1.agg_eq, hm1.owned_eq⟩, hfz⟩
+            | error _ =>
+              cases h2 : stepLoadAffine1 fx st d ty o bo with
+              | ok p =>
+                dsimp only [Except.map]
+                have hm2 := StIdx.matches_refreshLoad hm (stepLoadAffine1_org fx st d ty o bo h2)
+                have hfz2 := withFz_self_eq (f := fun s => stepLoadAffine1 fx s d ty o bo) (fun fz' => stepLoadAffine1_withFz fx st fz' d ty o bo) h2
+                exact ⟨hfz2, rfl, ⟨hm2.org_eq, hm2.sub_eq, hm2.agg_eq, hm2.owned_eq⟩, hfz⟩
+              | error _ =>
+                cases h3 : stepLoadTable fx st d ty o bo with
+                | ok p =>
+                  dsimp only [Except.map]
+                  have hm3 := StIdx.matches_refreshLoad hm (stepLoadTable_org fx st d ty o bo h3)
+                  have hfz3 := withFz_self_eq (f := fun s => stepLoadTable fx s d ty o bo) (fun fz' => stepLoadTable_withFz fx st fz' d ty o bo) h3
+                  exact ⟨hfz3, rfl, ⟨hm3.org_eq, hm3.sub_eq, hm3.agg_eq, hm3.owned_eq⟩, hfz⟩
+                | error _ =>
+                  cases h4 : stepLoadScalar fx st d ty o bo with
+                  | error _ => rfl
+                  | ok p =>
+                    dsimp only [Except.map]
+                    have hm4 := StIdx.matches_refreshLoad hm (stepLoadScalar_org fx st d ty o bo h4)
+                    have hfz4 := withFz_self_eq (f := fun s => stepLoadScalar fx s d ty o bo) (fun fz' => stepLoadScalar_withFz fx st fz' d ty o bo) h4
+                    exact ⟨hfz4, rfl, ⟨hm4.org_eq, hm4.sub_eq, hm4.agg_eq, hm4.owned_eq⟩, hfz⟩
+          · intro _
+            rw [stepLoadAgg_withFz fx st fz]
+            cases h5 : stepLoadAgg fx st d ty o bo with
+            | error _ => rfl
+            | ok p =>
+              dsimp only [Except.map]
+              have hm5 := StIdx.matches_refreshLoad hm (stepLoadAgg_org fx st d ty o bo h5)
+              have hfz5 := withFz_self_eq (f := fun s => stepLoadAgg fx s d ty o bo) (fun fz' => stepLoadAgg_withFz fx st fz' d ty o bo) h5
+              exact ⟨hfz5, rfl, ⟨hm5.org_eq, hm5.sub_eq, hm5.agg_eq, hm5.owned_eq⟩, hfz⟩
+      | cons _ _ => unfold stepStmtF stepStmt; exact hkeep _
+    | nil => unfold stepStmtF stepStmt; exact hkeep _
+  | objStore ty dst val =>
+    cases dsts with
+    | nil =>
+      cases val with
+      | var v =>
+        unfold stepStmtF stepStmt
+        dsimp only
+        rw [hmFz.agg_eq v]
+        cases st.agg.lookup v with
+        | none => exact hkeep _
+        | some av =>
+          dsimp only
+          apply exRel_ite; · intro _; rfl
+          intro _
+          rw [originOfF_eq hmFz]
+          cases originOf { st with fz := fz } dst with
+          | some _ => rfl
+          | none =>
+            dsimp only
+            have hst := stepStoreF_eq fx fzBase fz st idx ty dst av.1 av.2 bo hm hfz
+            cases hsf : stepStoreF fx fzBase st idx ty dst av.1 av.2 bo <;>
+              cases hs0 : stepStore fx { st with fz := fz } ty dst av.1 av.2 bo <;>
+              rw [hsf, hs0] at hst
+            · dsimp only [ExRel] at hst
+              subst hst
+              simp only [hmFz.sub_eq v]
+              apply exRel_ite
+              · intro _
+                have hk := hkeep ⟨[], .objStore ty dst (.var v)⟩
+                cases hkf : keepF st idx ⟨[], .objStore ty dst (.var v)⟩ bo <;>
+                  cases hk0 : stepStmt.keep { st with fz := fz } ⟨[], .objStore ty dst (.var v)⟩ bo <;>
+                  rw [hkf, hk0] at hk
+                · rfl
+                · cases hk
+                · cases hk
+                · exact hk
+              · intro _; rfl
+            · cases hst
+            · cases hst
+            · exact hst
+      | imm _ _ => simp only [stepStmtF, stepStmt]; exact hkeep _
+    | cons _ _ => simp only [stepStmtF, stepStmt]; exact hkeep _
+  | base bi =>
+    cases bi with
+    | call g args =>
+      simp only [stepStmtF, stepStmt]
+      cases fx.cx.calleeParams g with
+      | none => exact hkeep _
+      | some ps =>
+        dsimp only
+        rw [stepCall_withFz fx st fz]
+        cases hsc : stepCall fx st ⟨dsts, .base (.call g args)⟩ g args ps bo with
+        | error _ => rfl
+        | ok p =>
+          dsimp only [Except.map]
+          have hst_eq : p.1 = st := by
+            unfold stepCall at hsc
+            split at hsc <;> try (cases hsc)
+            dsimp only [Bind.bind, Except.bind] at hsc
+            split at hsc
+            · cases hca : checkArgs fx st g args _ ps with
+              | error _ => rw [hca] at hsc; cases hsc
+              | ok _ => rw [hca] at hsc; cases hsc; rfl
+            · cases hsc
+          subst hst_eq
+          exact ⟨(by cases p.1; rfl), rfl, hmFz, hfz⟩
+    | _ => simp only [stepStmtF, stepStmt]; exact hkeep _
+  | _ => simp only [stepStmtF, stepStmt]; exact hkeep _
+
+private theorem walkBodyF_eq (fx : Fx) (declsM : Steps.NatMap Ty) (fzBase : Nat → Bool)
+    (hdecl : ∀ x, declsM.find? x = fx.decls.lookup x) :
+    ∀ fz st idx body bo, idx.Matches st → idx.FzMatches fzBase fz →
+      ExRel (fun (p1 : St × StIdx × List HStmt) (p0 : St × List HStmt) =>
+        p1.1 = { p0.1 with fz := st.fz } ∧ p1.2.2 = p0.2 ∧ p1.2.1.Matches p0.1 ∧ p1.2.1.FzMatches fzBase p0.1.fz)
+        (walkBodyF fx declsM fzBase st idx body bo) (walkBody fx { st with fz := fz } body bo)
+  | fz, st, idx, [], bo, hm, hfz => by
+    unfold walkBodyF walkBody
+    exact skipFreshF_eq fx fzBase fz st idx bo hm hfz
+  | fz, st, idx, s :: rest, bo, hm, hfz => by
+    unfold walkBodyF walkBody
+    dsimp only [Bind.bind, Except.bind]
+    have hsk := skipFreshF_eq fx fzBase fz st idx bo hm hfz
+    dsimp only at hsk
+    obtain ⟨hsk1, hsk2, hsk3, hsk4⟩ := hsk
+    generalize hrf : skipFreshF fx fzBase st idx bo = rF at hsk1 hsk2 hsk3 hsk4
+    generalize hr0 : skipFresh fx { st with fz := fz } bo = r0 at hsk1 hsk2 hsk3 hsk4
+    have hr0eq : r0.1 = { rF.1 with fz := r0.1.fz } := by rw [hsk1]
+    have hmrF : rF.2.1.Matches rF.1 := by rw [hsk1]; exact ⟨hsk3.org_eq, hsk3.sub_eq, hsk3.agg_eq, hsk3.owned_eq⟩
+    have hsr := stepRefF_eq fx declsM fzBase r0.1.fz hdecl rF.1 rF.2.1 rest s hmrF hsk4
+    rw [← hr0eq] at hsr
+    cases hsf : stepRefF fx declsM fzBase rF.1 rF.2.1 s <;>
+      cases hs0 : stepRef fx r0.1 rest s <;>
+      rw [hsf, hs0] at hsr
+    · exact hsr
+    · cases hsr
+    · cases hsr
+    · next o1 o2 =>
+      dsimp only [ExRel] at hsr
+      cases o1 with
+      | none =>
+        cases o2 with
+        | some _ => cases hsr
+        | none =>
+          dsimp only
+          have hst := stepStmtF_eq fx fzBase r0.1.fz rF.1 rF.2.1 s r0.2 hmrF hsk4
+          rw [← hr0eq, ← hsk2] at hst
+          rw [← hsk2]
+          cases htf : stepStmtF fx fzBase rF.1 rF.2.1 s rF.2.2 <;>
+            cases ht0 : stepStmt fx r0.1 s rF.2.2 <;>
+            rw [htf, ht0] at hst
+          · exact hst
+          · cases hst
+          · cases hst
+          · next p1 p2 =>
+            dsimp only [ExRel] at hst
+            dsimp only
+            obtain ⟨hp1, hp2, hp3, hp4⟩ := hst
+            have hr1fz : rF.1.fz = st.fz := by rw [hsk1]
+            have hp1' : p1.1 = { p2.1 with fz := st.fz } := by rw [hp1, hr1fz]
+            have hp1fz : p1.1.fz = st.fz := by rw [hp1']
+            have hfrzEq : St.freeze p2.1 s = { ({ p1.1 with ints := intIds s ++ p1.1.ints } : St) with fz := keptIds s ++ p2.1.fz } := by
+              rw [hp1']; cases p2.1; rfl
+            have hmfrz : (p1.2.1.freeze s).Matches { p1.1 with ints := intIds s ++ p1.1.ints } := by
+              rw [hp1']; exact ⟨hp3.org_eq, hp3.sub_eq, hp3.agg_eq, hp3.owned_eq⟩
+            have hfzfrz := StIdx.fzMatches_freeze hp4 s
+            rw [hfrzEq, ← hp2]
+            have hrec := walkBodyF_eq fx declsM fzBase hdecl (keptIds s ++ p2.1.fz)
+              { p1.1 with ints := intIds s ++ p1.1.ints } (p1.2.1.freeze s) rest p1.2.2 hmfrz hfzfrz
+            simpa only [hp1fz] using hrec
+      | some q1 =>
+        cases o2 with
+        | none => cases hsr
+        | some q2 =>
+          dsimp only
+          obtain ⟨hq1, hq2, hq3⟩ := hsr
+          have hr1fz : rF.1.fz = st.fz := by rw [hsk1]
+          have hq1' : q1.1 = { q2 with fz := st.fz } := by rw [hq1, hr1fz]
+          have hq1fz : q1.1.fz = st.fz := by rw [hq1']
+          have hq2eq : q2 = { q1.1 with fz := q2.fz } := by rw [hq1']
+          have hmq : q1.2.Matches q1.1 := by rw [hq1']; exact ⟨hq2.org_eq, hq2.sub_eq, hq2.agg_eq, hq2.owned_eq⟩
+          rw [hq2eq, ← hsk2]
+          have hrec := walkBodyF_eq fx declsM fzBase hdecl q2.fz q1.1 q1.2 rest rF.2.2 hmq hq3
+          rw [hq1fz] at hrec
+          exact hrec
+
+private theorem fzBase_eq (fx : Fx) (fidsSet refParamsSet : Steps.NatMap Unit)
+    (hfids : ∀ x, inSet fidsSet x = fx.f.ids.contains x)
+    (href : ∀ x, inSet refParamsSet x = fx.refParams.contains x)
+    (b : HBlock) (x : Nat) :
+    (inSet refParamsSet x || (inSet fidsSet x && !inSet (natSet (blockDefs b)) x)) = (fzOf fx b).contains x := by
+  simp only [fzOf, List.contains_append, href x]
+  congr 1
+  rw [hfids x, natSet_find?_isSome]
+  apply Bool.eq_iff_iff.mpr
+  simp [List.mem_filter]
+
+private theorem startOfF_eq (fx : Fx) (idx : StIdx) (st : St) (idom : Nat → Option Nat)
+    (E : Ends) (EM : Steps.NatMap End) (b : HBlock) (fzBase : Nat → Bool)
+    (hm : idx.Matches st) (hE : ∀ k, EM.find? k = E.lookup k)
+    (hfz : ∀ x, fzBase x = (fzOf fx b).contains x) :
+    startOfF idx idom EM b fzBase = startOf fx st idom E b := by
+  unfold startOfF startOf
+  cases idom b.id with
+  | none => rfl
+  | some p =>
+    dsimp only
+    rw [hE p]
+    cases E.lookup p with
+    | none => rfl
+    | some e =>
+      dsimp only
+      congr 1
+      · congr 1
+        · unfold stableLin
+          congr 1; funext kl
+          cases kl with | mk k l =>
+          dsimp only [Lin.stable]
+          induction l.terms with
+          | nil => rfl
+          | cons t ts ih => simp only [List.all_cons, hfz t.1, ih]
+        · congr 1; funext x
+          unfold locKeyOkF locKeyOk
+          rw [hm.org_eq x, hm.agg_eq x]
+          cases st.org.lookup x with
+          | some o =>
+            dsimp only
+            induction o.dyn with
+            | nil => rfl
+            | cons y ys ih => simp only [List.all_cons, hfz y.1, ih]
+          | none =>
+            cases st.agg.lookup x with
+            | none => rfl
+            | some a =>
+              dsimp only
+              induction a.2.dyn with
+              | nil => rfl
+              | cons y ys ih => simp only [List.all_cons, hfz y.1, ih]
+
+private theorem walkBlocksF_eq (fx : Fx) (declsM : Steps.NatMap Ty) (fidsSet refParamsSet : Steps.NatMap Unit)
+    (idom : Nat → Option Nat)
+    (hdecl : ∀ x, declsM.find? x = fx.decls.lookup x)
+    (hfids : ∀ x, inSet fidsSet x = fx.f.ids.contains x)
+    (href : ∀ x, inSet refParamsSet x = fx.refParams.contains x) :
+    ∀ stF st idx E EM bs,
+      stF = { st with fz := stF.fz } → idx.Matches st → (∀ k, EM.find? k = E.lookup k) →
+      ExRel (fun (p1 : St × StIdx × Ends × Steps.NatMap End) (p0 : St × Ends) =>
+        p1.1 = { p0.1 with fz := p1.1.fz } ∧ p1.2.2.1 = p0.2 ∧ p1.2.1.Matches p0.1 ∧
+          ∀ k, p1.2.2.2.find? k = p0.2.lookup k)
+        (walkBlocksF fx declsM fidsSet refParamsSet idom stF idx E EM bs) (walkBlocks fx idom st E bs)
+  | stF, st, idx, E, EM, [], hst, hm, hE => ⟨hst, rfl, hm, hE⟩
+  | stF, st, idx, E, EM, (b, b') :: rest, hst, hm, hE => by
+    unfold walkBlocksF walkBlocks
+    dsimp only
+    have hfb : ∀ x, (inSet refParamsSet x || (inSet fidsSet x && !inSet (natSet (blockDefs b)) x)) = (fzOf fx b).contains x :=
+      fzBase_eq fx fidsSet refParamsSet hfids href b
+    rw [startOfF_eq fx idx st idom E EM b _ hm hE hfb]
+    cases startOf fx st idom E b with
+    | error _ => rfl
+    | ok p =>
+      dsimp only
+      have hst0 : ({ st with lin := p.1, loc := p.2, fz := fzStart fx b, ints := [] } : St) =
+          { ({ stF with lin := p.1, loc := p.2, fz := [], ints := [] } : St) with fz := fzStart fx b } := by
+        rw [hst]
+      have hm0 : ({ idx with fzKept := natSet (b.phis.map (·.dst)) } : StIdx).Matches
+          { stF with lin := p.1, loc := p.2, fz := [], ints := [] } := by
+        rw [hst]; exact ⟨hm.org_eq, hm.sub_eq, hm.agg_eq, hm.owned_eq⟩
+      have hfz0 : ({ idx with fzKept := natSet (b.phis.map (·.dst)) } : StIdx).FzMatches
+          (fun x => inSet refParamsSet x || (inSet fidsSet x && !inSet (natSet (blockDefs b)) x))
+          (fzStart fx b) := by
+        intro x
+        rw [fzStart, List.contains_append, ← hfb x, natSet_find?_isSome]
+      have hwb := walkBodyF_eq fx declsM _ hdecl (fzStart fx b)
+        { stF with lin := p.1, loc := p.2, fz := [], ints := [] }
+        { idx with fzKept := natSet (b.phis.map (·.dst)) } b.body b'.body hm0 hfz0
+      rw [← hst0] at hwb
+      cases hwf : walkBodyF fx declsM _ { stF with lin := p.1, loc := p.2, fz := [], ints := [] }
+          { idx with fzKept := natSet (b.phis.map (·.dst)) } b.body b'.body <;>
+        cases hw0 : walkBody fx { st with lin := p.1, loc := p.2, fz := fzStart fx b, ints := [] } b.body b'.body <;>
+        rw [hwf, hw0] at hwb
+      · exact hwb
+      · cases hwb
+      · cases hwb
+      · next q1 q2 =>
+        dsimp only
+        obtain ⟨hq1, hq2, hq3, _⟩ := hwb
+        rw [hq2]
+        split
+        · have hlin : q1.1.lin = q2.1.lin := by rw [hq1]
+          have hloc : q1.1.loc = q2.1.loc := by rw [hq1]
+          rw [hlin, hloc]
+          have hE' : ∀ k, (EM.insert b.id ⟨p.1, p.2, q2.1.lin, q2.1.loc⟩).find? k =
+              ((b.id, ⟨p.1, p.2, q2.1.lin, q2.1.loc⟩) :: E).lookup k := by
+            intro k
+            simp only [Steps.NatMap.find?_insert, List.lookup]
+            by_cases hk : k = b.id
+            · subst hk; simp
+            · have hbeq : (k == b.id) = false := by simp [hk]
+              simp only [hk, ↓reduceIte, hbeq, hE k]
+          exact walkBlocksF_eq fx declsM fidsSet refParamsSet idom hdecl hfids href
+            q1.1 q2.1 q1.2.1 ((b.id, ⟨p.1, p.2, q2.1.lin, q2.1.loc⟩) :: E)
+            (EM.insert b.id ⟨p.1, p.2, q2.1.lin, q2.1.loc⟩) rest
+            (by rw [hq1]) hq3 hE'
+        · rfl
+
+theorem walkBlocksF_ok (fx : Fx) (declsM : Steps.NatMap Ty) (fidsSet refParamsSet : Steps.NatMap Unit)
+    (idom : Nat → Option Nat)
+    (hdecl : ∀ x, declsM.find? x = fx.decls.lookup x)
+    (hfids : ∀ x, inSet fidsSet x = fx.f.ids.contains x)
+    (href : ∀ x, inSet refParamsSet x = fx.refParams.contains x)
+    (st0 : St) (bs : List (HBlock × HBlock)) {st1 idx1 E1 EM1}
+    (h : walkBlocksF fx declsM fidsSet refParamsSet idom st0
+      ⟨Steps.NatMap.ofList st0.org, Steps.NatMap.ofList st0.sub, Steps.NatMap.ofList st0.agg,
+       natSet (st0.owned.map (·.1)), .empty⟩ [] .empty bs = .ok (st1, idx1, E1, EM1)) :
+    ∃ st, walkBlocks fx idom st0 [] bs = .ok (st, E1) ∧
+      st1 = { st with fz := st1.fz } ∧ idx1.Matches st ∧ (∀ k, EM1.find? k = E1.lookup k) := by
+  have hm0 : (⟨Steps.NatMap.ofList st0.org, Steps.NatMap.ofList st0.sub, Steps.NatMap.ofList st0.agg,
+      natSet (st0.owned.map (·.1)), .empty⟩ : StIdx).Matches st0 :=
+    ⟨Steps.NatMap.find?_ofList st0.org, Steps.NatMap.find?_ofList st0.sub,
+     Steps.NatMap.find?_ofList st0.agg, natSet_find?_isSome (st0.owned.map (·.1))⟩
+  have hwb := walkBlocksF_eq fx declsM fidsSet refParamsSet idom hdecl hfids href
+    st0 st0 _ [] .empty bs (by cases st0; rfl) hm0 (fun _ => rfl)
+  rw [h] at hwb
+  cases hw : walkBlocks fx idom st0 [] bs with
+  | error _ => rw [hw] at hwb; cases hwb
+  | ok p =>
+    rw [hw] at hwb
+    obtain ⟨h1, h2, h3, h4⟩ := hwb
+    subst h2
+    exact ⟨p.1, rfl, h1, h3, h4⟩
+
+theorem checkEdgesF_eq (reach : Nat → Bool) (E : Ends) (EM : Steps.NatMap End)
+    (hE : ∀ k, EM.find? k = E.lookup k) :
+    ∀ bs, checkEdgesF reach EM bs = checkEdges reach E bs
+  | [] => rfl
+  | (b, b') :: rest => by
+    unfold checkEdgesF checkEdges
+    split
+    · exact checkEdgesF_eq reach E EM hE rest
+    · rw [hE b.id]
+      cases E.lookup b.id with
+      | none => rfl
+      | some eb =>
+        dsimp only
+        have hf : (b.term.succs.find? fun d => !((EM.find? d).any (edgeOk eb))) =
+            (b.term.succs.find? fun d => !((E.lookup d).any (edgeOk eb))) := by
+          congr 1; funext d; rw [hE d]
+        rw [hf]
+        cases b.term.succs.find? fun d => !((E.lookup d).any (edgeOk eb)) with
+        | some _ => rfl
+        | none => exact checkEdgesF_eq reach E EM hE rest
+
+theorem checkEndsF_eq (idx : StIdx) (st : St) (hm : idx.Matches st) :
+    ∀ bs, checkEndsF idx bs = checkEnds st bs
+  | [] => rfl
+  | (b, b') :: rest => by
+    unfold checkEndsF checkEnds
+    have her : erasedOpF idx = erasedOp st := funext fun o => by
+      cases o <;> simp [erasedOpF, erasedOp, hm.org_eq, hm.agg_eq, hm.sub_eq]
+    have hsub : subOpF idx = st.subOp := funext (subOpF_eq hm)
+    simp only [her, hsub]
+    split; · rfl
+    cases b.phis.findSome? _ with
+    | some _ => rfl
+    | none =>
+      dsimp only
+      split; · rfl
+      cases b.term.ops.find? (erasedOp st) with
+      | some o =>
+        cases o with
+        | var _ => rfl
+        | imm _ _ =>
+          dsimp only
+          split; · rfl
+          exact checkEndsF_eq idx st hm rest
+      | none =>
+        dsimp only
+        split; · rfl
+        exact checkEndsF_eq idx st hm rest
+
+theorem dynIndexOkF_eq (fx : Fx) (refParamsSet : Steps.NatMap Unit) (idx : StIdx) (st : St)
+    (href : ∀ x, inSet refParamsSet x = fx.refParams.contains x)
+    (hm : idx.Matches st) (y : Nat) :
+    dynIndexOkF refParamsSet idx y = dynIndexOk fx st y := by
+  simp [dynIndexOkF, dynIndexOk, hm.org_eq, hm.agg_eq, hm.sub_eq, href]
+
+/-- Precomputed dominator-tree depth table for `byDepth` so `domDepth` is evaluated once per block. -/
+def depthMap (T : Steps.DomTree) (pairs : List (HBlock × HBlock)) : Steps.NatMap Nat :=
+  Steps.NatMap.ofList (pairs.map fun p => (p.1.id, domDepth T p.1.id))
 
 /-- A function of the input that the pass changed, against its output: the signature (`constref` parameters are `i256`), each
     block's statements against its windows, the phis and terminators with the loads renamed, and the values the windows introduce
@@ -1069,25 +3172,37 @@ def checkFunc (cx : Cx) (f f' : HFunc) : Except String Unit :=
   else if !f.params.all (refParamOk cx) then throw "a parameter that is a reference to a type that is no constant data"
   else if !((f.blocks.zip f'.blocks).all fun (b, b') => b.id == b'.id) then throw "block ids differ"
   else
-    let fx := fxOf cx f
+    let fids := f.ids
+    let fidsSet := natSet fids
+    let decls := f.decls
+    let declsM := Steps.NatMap.ofList decls
+    let org0 := org0Of f
+    let refParams := org0.map (·.1)
+    let refParamsSet := natSet refParams
+    let fx := { cx, f, fresh := fun x => (fidsSet.find? x).isNone, decls := decls, refParams := refParams : Fx }
+    let T := Steps.domTree f.skel
     let pairs := f.blocks.zip f'.blocks
-    match walkBlocks fx (fun b => (Steps.domTree f.skel).idom.find? b) { org := org0Of f } []
-        (byDepth (domDepth (Steps.domTree f.skel)) [] pairs) with
+    let dm := depthMap T pairs
+    let idx0 : StIdx := ⟨Steps.NatMap.ofList org0, .empty, .empty, .empty, .empty⟩
+    match walkBlocksF fx declsM fidsSet refParamsSet (fun b => T.idom.find? b)
+        { org := org0 } idx0 [] .empty (byDepth (fun b => (dm.find? b).getD 0) [] pairs) with
     | .error e => .error e
-    | .ok (st, E) =>
-      match checkEdges (fun b => ((Steps.domTree f.skel).reach.find? b).isSome) E pairs with
+    | .ok (st, idx, _, EM) =>
+      match checkEdgesF (fun b => (T.reach.find? b).isSome) EM pairs with
       | .error e => .error e
       | .ok () =>
-      match checkEnds st pairs with
+      match checkEndsF idx pairs with
       | .error e => .error e
       | .ok () =>
-        match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (outputBinds f') with
+        let outBinds := outputBindsSet f'
+        match ((st.org.map (·.1)) ++ (st.sub.map (·.1)) ++ (st.agg.map (·.1))).find? (inSet outBinds) with
         | some x => throw s!"v{x}, a value the pass removes, is defined by the output"
         | none =>
-          match (st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn)).find? (fun y => !dynIndexOk fx st y.1) with
+          match (st.org.flatMap (·.2.dyn) ++ st.agg.flatMap (·.2.2.dyn)).find? (fun y => !dynIndexOkF refParamsSet idx y.1) with
           | some y => throw s!"v{y.1}, an index of a reference, is a value the pass removes"
           | none =>
-            match st.scratch.find? (fun (x, n) => usesOf f' x != n) with
+            let um := usesMap f'
+            match st.scratch.find? (fun (x, n) => (um.find? x).getD 0 != n) with
             | some (x, _) => throw s!"v{x}, a value of a window, is read other than the window reads it"
             | none => pure ()
 
@@ -1104,11 +3219,15 @@ def blobMapOf (S S' : HSection) (added : List HGlobal) : List (String × String)
     let b ← added.find? fun b => (encodeGlobal S'.module.structs b.ty b.init).map (·.data.toList) == some w
     some (gl.name, b.name)
 
+/-- Whether a symbol name starts with `$` (kernel-reducible over UTF-8 bytes). -/
+def isDollarSym (s : String) : Bool :=
+  s.toUTF8.toList.head? == some 36
+
 /-- Each added global is a `$` byte array with a symbol of its size that fits the address space. -/
 def checkAdded (S' : HSection) : List HGlobal → Except String Unit
   | [] => pure ()
   | b :: rest =>
-    if !b.name.startsWith "$" then throw s!"the added global {b.name} is not a $ symbol"
+    if !isDollarSym b.name then throw s!"the added global {b.name} is not a $ symbol"
     else
       match b.ty, S'.symbols.lookup b.name, encodeGlobal S'.module.structs b.ty b.init with
       | .array (.int 8) n, some (off, size), some bs =>
@@ -1143,7 +3262,7 @@ def undeclaredSym (S : HSection) : Option (String × String) :=
   S.module.funcs.findSome? fun f => f.blocks.findSome? fun b => b.body.findSome? fun s =>
     match s.inst with
     | .base (.symAddr n) | .base (.symSize n) =>
-      if n.startsWith "$" && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
+      if isDollarSym n && !(S.module.globals.any (·.name == n)) then some (f.name, n) else none
     | _ => none
 
 /-- The globals the output adds to the input's. -/

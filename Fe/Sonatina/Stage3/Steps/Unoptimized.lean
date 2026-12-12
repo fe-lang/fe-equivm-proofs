@@ -15,7 +15,7 @@ of the field only), so the module optimizer's record in which no pass changed an
 
 namespace Fe.Sonatina.Stage3.Place
 
-open Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
+open Fe Fe.Sonatina Fe.Sonatina.H
 
 /-- Two fields of a sidecar that hold the same text give the same module. -/
 theorem Select.moduleOfJson_eq {j : Lean.Json} {a : String} (h1 : j.getObjValAs? String "ir" = .ok a)

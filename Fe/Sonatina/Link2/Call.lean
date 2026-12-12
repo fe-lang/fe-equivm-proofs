@@ -202,12 +202,26 @@ def CalleeRet (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (
     ∀ argv rest, ArgsRel G s r' argv #[] vs → ∃ G' x s' w', G ≤ G' ∧ CellsKeep s.cells.size s s' ∧
       ReturnsTo P host I f argv #[] rest s w x s' w' ∧ ValRel G' s' r'.ret x vals.head? ∧ StRel G' s' w' hs'
 
-/-- As `CalleeRet`, for a run of the callee that halts with `o`: a call of its body exits with an exit `o` matches. -/
+/-- The caller frames `rest` under a frame that halts are quiet: each has no work, holds no lane copies
+    (`frameCopies`) and is at a block of its body.  The spec's `ReturnWord` unwinds through them (`unwind`, the
+    `storeBacks` of `heldCopies`) to its `stop`; so each caller takes the unwind's two steps and stores nothing back.
+    A revert does not unwind and needs none of this, but it is not exempted: one condition for every halt is simpler,
+    and `Inv` gives it anyway for each caller parked at its call (`quiet_park`). -/
+def Quiet (rest : List Frame) : Prop :=
+  ∀ c ∈ rest, c.work = [] ∧ frameCopies c = #[] ∧ (c.body.blocks[c.block]?).isSome
+
+theorem quiet_nil : Quiet [] := by
+  intro c hc
+  cases hc
+
+/-- As `CalleeRet`, for a run of the callee that halts with `o`: a call of its body under quiet caller frames
+    (`Quiet`) exits with an exit `o` matches. -/
 def CalleeHalt (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (fns : List FnRec) (g : String)
     (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World) (o : Fe.Sonatina.H.Outcome) : Prop :=
   ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
     func.kind = .body owner proj dimpl res body ∧
-    ∀ argv rest, ArgsRel G s r' argv #[] vs → ∃ e, ExitsWith P host I f argv #[] rest s w e ∧ OutMatches o e
+    ∀ argv rest, ArgsRel G s r' argv #[] vs → Quiet rest → ∃ e, ExitsWith P host I f argv #[] rest s w e ∧
+      OutMatches o e
 
 section Sound
 
@@ -307,12 +321,38 @@ theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
     rw [hvy]
     simpa [evalOp] using hx
 
-/-- C1, a call that halts: `Sim` of the statement, from the callee's exit (`CalleeHalt`). -/
+/-- A frame `Inv` relates holds no lane copy: it has no work, no pending call, no session and no borrow. -/
+theorem Inv.noCopies (hinv : Inv G s base P b r fr env a) : frameCopies fr = #[] := by
+  have hw := hinv.work
+  have hp := hinv.pending
+  have hb := hinv.borrows
+  have hs := hinv.sessions
+  clear hinv
+  cases fr
+  simp_all [frameCopies, workCopies, sessionsCopies]
+
+/-- A caller parked at its call (`Fold.steps_invoke`'s frame) over quiet frames is quiet: it has no work (it has just
+    made the call), and no lane copies, as `Inv` gives (the call's pending copies none, `sessions` and `borrows`
+    empty); its block is the statement's (`AtStmt`). -/
+theorem quiet_park {rest : List Frame} {v : ValueId} (hinv : Inv G s base P b r fr env a) (hat : AtStmt fr blk st)
+    (hq : Quiet rest) : Quiet ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) := by
+  have hb := hinv.borrows
+  have hs := hinv.sessions
+  have hblk := hat.block
+  intro c hc
+  rcases List.mem_cons.mp hc with rfl | hc
+  · refine ⟨rfl, ?_, by simp [hblk]⟩
+    clear hinv hat hq hblk
+    cases fr
+    simp_all [frameCopies, workCopies, sessionsCopies]
+  · exact hq c hc
+
+/-- C1, a call that halts: `Sim` of the statement under quiet caller frames, from the callee's exit (`CalleeHalt`). -/
 theorem callHalt_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
     {rest : List Frame} {o : Fe.Sonatina.H.Outcome}
     (hok : callOk P fns b r a st [i] = some a') (hinv : Inv G s base P b r fr env a) (hat : AtStmt fr blk st)
     (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
-    (hc : CalleeHalt P (specHost regionLen creations) I fns g vs G s w o) :
+    (hc : CalleeHalt P (specHost regionLen creations) I fns g vs G s w o) (hq : Quiet rest) :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.halt o) := by
   obtain ⟨i', g', ops', r', v, sp, f, args, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, hps, -, -, -⟩ :=
     callOk_cases hok
@@ -326,7 +366,8 @@ theorem callHalt_sound {regionLen : Nat} {creations : List (String × ByteArray)
   simp only at hkind
   subst hkind
   obtain ⟨argv, hargv, hargs⟩ := callOk_args hinv hsz hlen hall hps ha
-  obtain ⟨e, hex, hm⟩ := hrun argv ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs
+  obtain ⟨e, hex, hm⟩ :=
+    hrun argv ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs (quiet_park hinv hat hq)
   refine ⟨e, ?_, hm⟩
   rcases hex with he | ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩
   · exact ⟨_, s, w, .single (stepTo_callWork hat hfunc hfk hargv), stepExits_invoke hat.block he⟩

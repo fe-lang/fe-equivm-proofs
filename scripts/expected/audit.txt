@@ -10,7 +10,13 @@ Fe.Link2.FeScalarStore.arm1_sim: [Classical.choice, Quot.sound, propext] + 0 nat
 Fe.Link2.FeScalarStore.init_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Fold.callP_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Fold.foldP_steps: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.Holder.decodeError_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.Holder.dynamicPayloadSize_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.Holder.indexOutOfBounds_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Holder.newCallData_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.Holder.u64FromWordDead_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.Holder.u64FromWord_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.Inv.weaken: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Reader.aps_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.aggFold_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.agg_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -21,10 +27,13 @@ Fe.Link2.check_deploy_sound: [Classical.choice, Quot.sound, propext] + 0 native_
 Fe.Link2.check_runtime_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.cmp_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.enter_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.haltOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.noRet_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.op1_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.runtime_exec_armOf: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.slot0_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.slot1_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.stopOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_eq_inj: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.FuncSim.trans_inj_eq: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.AdceAlloc.Via.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -106,7 +115,7 @@ Fe.Sonatina.Cfg.ConvTests.ExB.extract_across_contexts: [Classical.choice, Quot.s
 Fe.Sonatina.Cfg.ConvTests.OutParam.outParam_call: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.blockInv_of_point: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.blockInv_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
-Fe.Sonatina.Cfg.DefinedH.decl_unique: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Cfg.DefinedH.decl_unique: [Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.defined: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.domAt_edge: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Cfg.DefinedH.domAt_succ: [Quot.sound, propext] + 0 native_decide
@@ -290,6 +299,7 @@ Fe.Sonatina.Stage3.Place.AggAlias.checkUpdate_sound: [Classical.choice, Quot.sou
 Fe.Sonatina.Stage3.Place.AggComb.aliasSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggComb.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggComb.rwSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Stage3.Place.AggEnum.dropSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggSplit.aliasSim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggSplit.checkFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Stage3.Place.AggSplit.checkUpdate_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide

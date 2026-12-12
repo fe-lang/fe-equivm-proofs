@@ -348,10 +348,10 @@ theorem SF.term_sp {E : SpEnv} {Cl : SpCallRel} {inh : List Nat} {b : Nat} {ib o
     · subst hv
       have := hssa _ ha
       rw [hid] at this
-      exact useOk_sound (Func.wf_ids Sf.wf) this
+      exact useOkE_sound_of_check (Func.wf_ids Sf.wf) (ssa_euler Sf.hs) this
     · have := hssa' _ (hw ▸ ha')
       rw [hid'] at this
-      exact useOk_sound (Func.wf_ids Sf.wf') this
+      exact useOkE_sound_of_check (Func.wf_ids Sf.wf') (ssa_euler Sf.hs') this
   have hdef := term_defined Sf.wf Sf.hs hib H.side.reach H.side.pi
   have hrt : runTerm e ob.term = runTerm e ib.term := by rw [ht]; exact runTerm_mapOps _ hal
   have hdef' : ∀ op ∈ ob.term.args, ∃ v, intVal e op = some v := by

@@ -52,10 +52,168 @@ def prologue (low : Lowering) (isEntry : Bool) (events : List Event) : List Even
   | some ptr, true => { op := .MSTORE, args := [.const 0x40, .const ptr], result := none } :: events
   | _, _ => events
 
+private theorem foldl_insert_isSome (l : List Nat) (m : Steps.NatMap Unit) (x : Nat) :
+    ((l.foldl (fun m k => m.insert k ()) m).find? x).isSome = ((m.find? x).isSome || l.contains x) := by
+  induction l generalizing m with
+  | nil => simp
+  | cons a rest ih =>
+    simp only [List.foldl_cons, List.contains_cons]
+    rw [ih, Steps.NatMap.find?_insert]
+    by_cases h : x = a
+    · subst h; simp
+    · have h1 : (x == a) = false := beq_false_of_ne h
+      simp [h, h1]
+
+private theorem foldl_dsts_isSome (ds : List (Nat × Ty)) (m : Steps.NatMap Unit) (x : Nat) :
+    ((ds.foldl (fun m d => m.insert d.1 ()) m).find? x).isSome = ((m.find? x).isSome || (ds.map (·.1)).contains x) := by
+  induction ds generalizing m with
+  | nil => simp
+  | cons d rest ih =>
+    simp only [List.foldl_cons, List.map_cons, List.contains_cons]
+    rw [ih, Steps.NatMap.find?_insert]
+    by_cases h : x = d.1
+    · subst h; simp
+    · have h1 : (x == d.1) = false := beq_false_of_ne h
+      simp [h, h1]
+
+private theorem readsM_eq {m : Steps.NatMap Unit} {D : List Nat}
+    (h : ∀ x, (m.find? x).isSome = D.contains x) (ops : List Operand) :
+    readsM m ops = reads D ops := by
+  simp only [readsM, reads]
+  congr 1; funext o; cases o <;> simp [Operand.var?, h]
+
+private theorem definedAfterM_eq : ∀ (stmts : List Stmt) (m : Steps.NatMap Unit) (D : List Nat),
+    (∀ x, (m.find? x).isSome = D.contains x) →
+    match definedAfterM m stmts, definedAfter D stmts with
+    | none, none => True
+    | some m', some D' => ∀ x, (m'.find? x).isSome = D'.contains x
+    | _, _ => False
+  | [], m, D, h => h
+  | s :: rest, m, D, h => by
+    simp only [definedAfterM, definedAfter, readsM_eq h]
+    have hnd : (s.dsts.all fun d => (m.find? d.1).isNone) = s.dsts.all (!D.contains ·.1) := by
+      congr 1; funext d
+      rw [← h d.1]
+      cases m.find? d.1 <;> rfl
+    rw [hnd]
+    by_cases hc : (reads D s.inst.operands && s.dsts.all (!D.contains ·.1)) = true
+    · simp only [hc, ↓reduceIte]
+      exact definedAfterM_eq rest _ _ fun x => by
+        rw [foldl_dsts_isSome, h x, List.contains_append]
+    · simp only [hc, ↓reduceIte]
+      trivial
+
+theorem definedM_eq (f : Func) (hints : List BlockHint) (sp : FuncSpill) (b : Block) (entry : List Nat) :
+    definedM f hints sp b entry = defined f hints sp b entry := by
+  unfold definedM defined
+  dsimp only
+  have hinit : ∀ x, (((entry ++ b.phis.map (·.dst) ++ (sp.spillIn b.id).map (·.1)).foldl
+      (fun (m : Steps.NatMap Unit) k => m.insert k ()) .empty).find? x).isSome =
+      (entry ++ b.phis.map (·.dst) ++ (sp.spillIn b.id).map (·.1)).contains x := fun x => by
+    rw [foldl_insert_isSome, Steps.NatMap.find?_empty]; rfl
+  have h := definedAfterM_eq b.body _ _ hinit
+  cases hm : definedAfterM _ b.body with
+  | none =>
+    cases hl : definedAfter _ b.body with
+    | none => simp [hm, hl]
+    | some _ => rw [hm, hl] at h; cases h
+  | some defs =>
+    cases hl : definedAfter _ b.body with
+    | none => rw [hm, hl] at h; cases h
+    | some D =>
+      rw [hm, hl] at h
+      simp only [readsM_eq h]
+      congr 1; congr 1; funext succ
+      cases f.block? succ with
+      | none => rfl
+      | some sb =>
+        dsimp only
+        have h3 : (fun va : Nat × Nat => sb.phis.any (·.dst == va.1) || (defs.find? va.1).isSome) =
+            (fun va : Nat × Nat => sb.phis.any (·.dst == va.1) || D.contains va.1) := by
+          funext va; simp [h]
+        rw [h3]
+        congr 2; congr 1; funext hb; congr 1; funext s
+        cases s <;> simp [slotDefined, h]
+
+private theorem filterMap_lookup_place (bs : List BlockHint) (g : Nat → Option Nat) (b : Nat) :
+    (bs.filterMap fun hb => (g hb.block).map (hb.block, ·)).lookup b =
+      if bs.any (·.block == b) then g b else none := by
+  induction bs with
+  | nil => rfl
+  | cons hb rest ih =>
+    simp only [List.filterMap_cons, List.any_cons]
+    by_cases h : hb.block = b
+    · subst h
+      cases hg : g hb.block with
+      | none => simp [hg, ih]
+      | some pc => simp [hg]
+    · have h1 : (b == hb.block) = false := beq_false_of_ne (Ne.symm h)
+      have h2 : (hb.block == b) = false := beq_false_of_ne h
+      cases hg : g hb.block with
+      | none => simp [h2, ih]
+      | some pc => simp [List.lookup, h1, h2, ih]
+
+theorem placeMapOf_eq (low : Lowering) (func : String) :
+    (fun b => (placeMapOf low func).find? b) = placeIn low func := by
+  funext b
+  unfold placeMapOf
+  cases hf : low.funcs.find? (nameEq ·.name func) with
+  | none =>
+    rw [Steps.NatMap.find?_empty, placeIn, Hints.place]
+    simp [hf]
+  | some fh =>
+    rw [Steps.NatMap.find?_ofList, filterMap_lookup_place]
+    by_cases ha : fh.blocks.any (·.block == b) = true
+    · simp [ha]
+    · have ha' : fh.blocks.any (·.block == b) = false := Bool.eq_false_iff.mpr ha
+      have hfn : fh.blocks.find? (·.block == b) = none := by
+        cases h : fh.blocks.find? (·.block == b) with
+        | none => rfl
+        | some x =>
+          have hxm := List.mem_of_find?_eq_some h
+          have hxb := List.find?_some h
+          have : fh.blocks.any (·.block == b) = true := List.any_eq_true.mpr ⟨x, hxm, hxb⟩
+          rw [this] at ha'; cases ha'
+      simp only [ha', Bool.false_eq_true, ↓reduceIte]
+      rw [placeIn, Hints.place]
+      simp [hf, hfn]
+
+theorem calleesWith_eq (low : Lowering) (entry : String) :
+    calleesWith (retTable low) low entry = callees low entry := by
+  funext g
+  unfold calleesWith callees
+  by_cases hge : (g == entry) = true
+  · simp [hge]
+  · simp only [hge, Bool.false_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+    cases low.funcs.find? (nameEq ·.name g) with
+    | none => rfl
+    | some _ =>
+      dsimp only
+      cases hf : low.machine.funcN g with
+      | none => rfl
+      | some f =>
+        dsimp only
+        have hfind : (retTable low).find? (fun p => nameEq p.1 g) = some (f.name, returns f) := by
+          unfold retTable
+          rw [Module.funcN] at hf
+          generalize low.machine.funcs = fs at hf ⊢
+          induction fs with
+          | nil => cases hf
+          | cons f0 rest ih =>
+            simp only [List.map_cons, List.find?_cons] at hf ⊢
+            by_cases hn : nameEq f0.name g = true
+            · simp only [hn] at hf ⊢
+              cases hf; rfl
+            · have hnf : nameEq f0.name g = false := Bool.eq_false_iff.mpr hn
+              simp only [hnf] at hf ⊢
+              exact ih hf
+        simp [hfind]
+
+/-- What a block the checker accepts is. -/
 theorem checkBlock_ok {code : CodeSection} {low : Lowering} {hint : FuncHint} {f : Func}
     {fr : Frame} {sp : FuncSpill} {isRoot : Bool} {entryBlock : Block} {place : Nat → Option Nat}
     {rank : Nat → Nat} {b : Block}
-    (h : checkBlock code low hint f fr sp isRoot entryBlock place rank b = .ok ()) :
+    (h : checkBlock code (codeTree code.bytecode) low hint f fr sp isRoot entryBlock place rank b = .ok ()) :
     ∃ hb pc stack events calls exit,
       hint.blocks.find? (·.block == b.id) = some hb ∧ place b.id = some pc ∧
       (Ctx.ofBlock f b code.symbols fr sp).entryStack hb = some stack ∧
@@ -71,6 +229,7 @@ theorem checkBlock_ok {code : CodeSection} {low : Lowering} {hint : FuncHint} {f
         ⟨pc, stack, prologue low (isRoot && b.id == entryBlock.id) events, exit, calls,
           (sp.spillIn b.id).map fun (v, a) => ⟨a, .atom v, some v⟩⟩ = true := by
   unfold checkBlock at h
+  simp only [definedM_eq] at h
   cases hhb : hint.blocks.find? (·.block == b.id) with
   | none => simp [hhb] at h
   | some hb =>
@@ -131,16 +290,16 @@ theorem forM_bind_ok {α ε : Type} {g : α → Except ε Unit} {l : List α} {k
 
 /-- What a function the checker accepts is. -/
 theorem checkFunc_ok {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G : Guard}
-    {entry : String} {hint : FuncHint} (h : checkFunc code low plan G entry hint = .ok ()) :
+    {entry : String} {hint : FuncHint} (h : checkFunc code (codeTree code.bytecode) low plan G entry hint = .ok ()) :
     ∃ f entryBlock, low.machine.func? hint.name = some f ∧ f.blocks.head? = some entryBlock ∧
       (∀ x ∈ funcChecks low entry hint f entryBlock ((plan.lookup hint.name).getD [])
         (funcSpill plan G hint.name f entryBlock).live, x.1 = true) ∧
-      ∀ b ∈ f.blocks, checkBlock code low hint f (frameOf low entry f)
+      ∀ b ∈ f.blocks, checkBlock code (codeTree code.bytecode) low hint f (frameOf low entry f)
         (funcSpill plan G hint.name f entryBlock) (hint.name == entry)
         entryBlock (placeIn low hint.name) (zeroRank f (placeIn low hint.name) f.blocks.length)
           b = .ok () := by
   unfold checkFunc at h
-  simp only [Module.funcN_eq] at h
+  simp only [Module.funcN_eq, placeMapOf_eq, calleesWith_eq] at h
   cases hf : low.machine.func? hint.name with
   | none => simp [hf] at h
   | some f =>
@@ -149,6 +308,8 @@ theorem checkFunc_ok {code : CodeSection} {low : Lowering} {plan : SpillPlan} {G
   | none => simp [he] at h
   | some eb =>
   simp only [he] at h
+  have hfr : frameOfWith (callees low entry) f = frameOf low entry f := rfl
+  simp only [hfr] at h
   obtain ⟨h1, h2⟩ := forM_bind_ok h
   refine ⟨f, eb, rfl, he, fun x hx => ?_, forM_ok h2⟩
   have := forM_ok h1 x hx
@@ -162,7 +323,7 @@ theorem checkSection_ok {code : CodeSection} {entry : String} {plan : SpillPlan}
     (h : checkSection code entry plan = .ok ()) :
     ∃ low, code.lowering = some low ∧ code.bytecode.size < UInt256.size ∧
       low.funcs.any (·.name == entry) = true ∧
-      ∀ hint ∈ low.funcs, checkFunc code { low with machine := low.machine.instrument plan } plan
+      ∀ hint ∈ low.funcs, checkFunc code (codeTree code.bytecode) { low with machine := low.machine.instrument plan } plan
         (plan.guard (low.machine.instrument plan)) entry hint = .ok () := by
   unfold checkSection at h
   cases hlow : code.lowering with
@@ -803,9 +964,30 @@ theorem find_table {v : UInt256} : ∀ {cs : List (Nat × Nat)},
         simp [h, this]
     simp only [List.find?_cons, heq, find_table fun kd' h' => hcs kd' (List.mem_cons_of_mem _ h')]
 
-theorem nodup_iff : ∀ (l : List Nat), nodup l = true ↔ l.Nodup
-  | [] => by simp [nodup]
-  | x :: xs => by simp [nodup, nodup_iff xs]
+theorem nodupAux_iff (seen : Steps.NatMap Unit) :
+    ∀ (l : List Nat), nodupAux seen l = true ↔ l.Nodup ∧ ∀ x ∈ l, seen.find? x = none
+  | [] => by simp [nodupAux]
+  | x :: xs => by
+    simp only [nodupAux, Bool.and_eq_true, Option.isNone_iff_eq_none, nodupAux_iff, List.nodup_cons,
+      List.mem_cons, forall_eq_or_imp]
+    constructor
+    · rintro ⟨hx, hnd, hrest⟩
+      refine ⟨⟨fun hmem => ?_, hnd⟩, hx, fun y hy => ?_⟩
+      · have := hrest x hmem; simp [Steps.NatMap.find?_insert] at this
+      · have := hrest y hy
+        rw [Steps.NatMap.find?_insert] at this
+        by_cases h : y = x
+        · simp [h] at this
+        · simp [h] at this; exact this
+    · rintro ⟨⟨hnot, hnd⟩, hx, hrest⟩
+      refine ⟨hx, hnd, fun y hy => ?_⟩
+      rw [Steps.NatMap.find?_insert]
+      split_ifs with h
+      · exact absurd (h ▸ hy) hnot
+      · exact hrest y hy
+
+theorem nodup_iff (l : List Nat) : nodup l = true ↔ l.Nodup := by
+  simp [nodup, nodupAux_iff, Steps.NatMap.find?_empty]
 
 /-- The successor's entry slots, as the predecessor's expressions give them, have the words
     its values have once entered. -/

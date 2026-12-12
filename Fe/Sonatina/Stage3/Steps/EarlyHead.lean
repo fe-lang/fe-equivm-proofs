@@ -1,4 +1,5 @@
 import Fe.Sonatina.Stage3.Steps.Early
+import Fe.Sonatina.Stage3.Steps.EarlyHeadCheck
 import Fe.Sonatina.Stage3.Steps.EvmLegSec
 import Fe.Sonatina.Stage3.Steps.ExpandAbiSound
 import Fe.Sonatina.Stage3.Steps.Prune
@@ -51,72 +52,7 @@ namespace Fe.Sonatina.Stage3.Place.Early.Head
 
 open Fe.Sonatina Fe.Sonatina.H
 
-/-- The declarations of a section's module besides its functions: what a pass that changes the declarations
-    changes (`decls` of the record).  The section's entry and symbols are its own. -/
-structure Decls where
-  structs : List (String × List Ty)
-  fixedLimit : Option Nat
-  globals : List HGlobal
-  deriving Repr, DecidableEq
-
-/-- The declarations of a module. -/
-def Decls.ofModule (M : HModule) : Decls := ⟨M.structs, M.fixedLimit, M.globals⟩
-
-/-- The section with the declarations `d` in place of its own, if there are some. -/
-def withDecls (S : HSection) : Option Decls → HSection
-  | none => S
-  | some d => { S with module := { S.module with structs := d.structs, fixedLimit := d.fixedLimit, globals := d.globals } }
-
-@[simp] theorem withDecls_none (S : HSection) : withDecls S none = S := rfl
-
-@[simp] theorem withDecls_entry (S : HSection) (d : Option Decls) : (withDecls S d).entry = S.entry := by
-  cases d <;> rfl
-
-@[simp] theorem withDecls_funcs (S : HSection) (d : Option Decls) :
-    (withDecls S d).module.funcs = S.module.funcs := by
-  cases d <;> rfl
-
-/-- The functions a pass lists in each section, as before it, and the declarations before it in a section whose
-    `decls` the pass changed. -/
-structure DChanged where
-  changed : Pre.Changed
-  declsInit : Option Decls
-  declsRuntime : Option Decls
-  deriving Repr
-
-/-- The object before the pass, from the object `h` after it: the listed functions put back (by name), and the
-    declarations before the pass where it changed them. -/
-def DChanged.before (c : DChanged) (h : H.Object) : H.Object :=
-  ⟨withDecls (h.init.updateF c.changed.init) c.declsInit, withDecls (h.runtime.updateF c.changed.runtime) c.declsRuntime⟩
-
-theorem DChanged.before_eq (c : DChanged) (h : H.Object) :
-    c.before h = ⟨withDecls (h.init.update c.changed.init) c.declsInit,
-      withDecls (h.runtime.update c.changed.runtime) c.declsRuntime⟩ := by
-  simp only [DChanged.before, HSection.updateF_eq]
-
 /-! ## Globals across a change of declarations -/
-
-/-- The declarations `d` before a pass agree with the section `S` after it on the globals the section emits (`S.symbols`
-    has the global's name): each such global before is one the section has (a pass may add globals: `const_data`),
-    and encodes to the same bytes under the struct table before as under the one after (a global whose type names a
-    widened struct would not).  Nothing is asked of a pass that changed no declarations, nor of a declared global with
-    no symbol: `HSection.GlobalsRead` quantifies over the globals that have one, and `sym_addr` and `sym_size` of a name
-    with none are stuck in H.  Such a global is a dead declaration (`const_data` leaves its `$const_region_K` behind: no
-    symbol, no bytes, no reference after it; 22 `-O0` sidecars first refused at `evm_legalize` for one whose struct type
-    is widened). -/
-def globalsAgree (S : HSection) : Option Decls → Bool
-  | none => true
-  | some d => d.globals.all fun g => (S.symbols.lookup g.name).isNone ||
-      (decide (g ∈ S.module.globals) &&
-        decide (g.init.encode d.structs g.ty = g.init.encode S.module.structs g.ty))
-
-/-- Both sections of `h` agree with the declarations before the pass on their globals. -/
-def DChanged.globalsOk (c : DChanged) (h : H.Object) : Bool :=
-  globalsAgree h.init c.declsInit && globalsAgree h.runtime c.declsRuntime
-
-theorem globalsAgree_update (S : HSection) (fs : List HFunc) (d : Option Decls) :
-    globalsAgree (S.update fs) d = globalsAgree S d := by
-  cases d <;> rfl
 
 /-- The code that reads each global of `S` at its symbol reads each global of the section with the declarations
     before the pass: the symbols are `S`'s, and each global before that has a symbol is among `S`'s and encodes as it did. -/
@@ -151,37 +87,6 @@ theorem DChanged.globalsRead_before (c : DChanged) {h : H.Object} {rc ic : ByteA
       (by rw [globalsAgree_update]; exact hg.1) hr.2⟩
 
 /-! ## The record and its checks -/
-
-/-- Passes 9 to 11, in the order the compiler runs them: what each changed, as it stood before the pass
-    (`prune_funcs`: what it dropped), or why the reader could not say. -/
-structure Rec where
-  expandAbi : Slot Pre.Changed
-  pruneFuncs : Slot Prune.Dropped
-  evmLegalize : Slot DChanged
-  deriving Repr
-
-/-- The object just before `expand_abi`, from the object `h` just after `evm_legalize`. -/
-def Rec.before (d : Rec) (h : H.Object) : H.Object :=
-  d.expandAbi.apply Pre.Changed.before (d.pruneFuncs.apply Prune.Dropped.before (d.evmLegalize.apply DChanged.before h))
-
-/-- `expand_abi` is accepted if, in each section of the object after the pass (the first argument), the functions
-    it lists as they were before it, put back, are the section before the pass (`ExpandAbi.checkUpdate`). -/
-def checkExpandAbi (h : H.Object) : Slot Pre.Changed → Bool
-  | .step c => ExpandAbi.checkUpdate h c.init c.runtime
-  | .unread _ => false
-
-/-- `prune_funcs` is accepted if no function it dropped has the name of one the object after it has
-    (`Prune.checkUpdate`). -/
-def checkPruneFuncs (h : H.Object) : Slot Prune.Dropped → Bool
-  | .step d => Prune.checkUpdate h d
-  | .unread _ => false
-
-/-- `evm_legalize` is accepted if the object after the pass is the legalization of the object before it
-    (`EvmLeg.check` of `c.before h` and `h`, for an unchanged and for a widened struct table), and (what a
-    changed table needs) the globals encode as before. -/
-def checkEvmLegalize (h : H.Object) : Slot DChanged → Bool
-  | .step c => EvmLeg.check (c.before h) h && c.globalsOk h
-  | .unread _ => false
 
 theorem checkExpandAbi_sound {h : H.Object} {c : Slot Pre.Changed} (hc : checkExpandAbi h c = true) :
     ObjRefines (c.apply Pre.Changed.before h) h := by
@@ -229,16 +134,6 @@ theorem checkEvmLegalize_globalsRead {h : H.Object} {c : Slot DChanged} {rc ic :
     simp only [checkEvmLegalize, Bool.and_eq_true] at hc
     exact c.globalsRead_before hc.2 hr
   | unread _ => simp [checkEvmLegalize] at hc
-
-/-- Each of the three steps is accepted by its checker, `h` being the object just after `evm_legalize`: the
-    object after a step is the object before the next.  `check` is `checkWith` of the three checkers above. -/
-def checkWith (ce : H.Object → Slot Pre.Changed → Bool) (cp : H.Object → Slot Prune.Dropped → Bool)
-    (cv : H.Object → Slot DChanged → Bool) (d : Rec) (h : H.Object) : Bool :=
-  let h₂ := d.evmLegalize.apply DChanged.before h
-  let h₁ := d.pruneFuncs.apply Prune.Dropped.before h₂
-  cv h d.evmLegalize && cp h₂ d.pruneFuncs && ce h₁ d.expandAbi
-
-def check (d : Rec) (h : H.Object) : Bool := checkWith checkExpandAbi checkPruneFuncs checkEvmLegalize d h
 
 /-- Any three checkers with the statements of `checkExpandAbi_sound`, `checkPruneFuncs_sound` and
     `checkEvmLegalize_sound` give a step. -/

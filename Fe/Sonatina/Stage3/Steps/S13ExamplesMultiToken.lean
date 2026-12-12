@@ -1,6 +1,8 @@
 import Fe.Sonatina.Stage3.Place.ExamplesSpill
 import Fe.Sonatina.Stage3.Steps.S13Examples
-import Fe.Sonatina.Stage3.Steps.SelectExamples
+import Fe.Sonatina.Stage3.Steps.S13ExamplesMultiTokenEarly
+import Fe.Sonatina.Stage3.Steps.S13ExamplesMultiTokenHead
+import Fe.Sonatina.Stage3.Steps.S13ExamplesMultiTokenFront
 import Fe.Sonatina.Stage3.Steps.Slice3g
 
 /-!
@@ -18,50 +20,20 @@ namespace Fe.Sonatina.Stage3.Place.S13.Examples
 
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H
 
--- The kernel checks the fixtures' terms, deep lists, by recursion.
-set_option maxRecDepth 1000000
-
-s13_fixture MultiToken "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
-select_fixture MultiToken.ir "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json"
-select_unoptimized MultiToken.irU "Fe/Sonatina/Stage3/Place/Tests/MultiToken.O0.sidecar.json" like MultiToken.ir
-
-/-- `ir` and `ir_unoptimized` of MultiToken are the same text (`S13.irIsUnoptimized` holds: `select_unoptimized` checks it), so the module read from
-either is the same (`Select.moduleOfUnoptimized_eq`). -/
-theorem MultiToken.irU_eq : MultiToken.irU = MultiToken.ir := rfl
-
-/-- The four early passes of MultiToken are accepted (every one empty). -/
-theorem MultiToken.pre_check : Pre.check MultiToken.pre MultiToken.before = true := by
-  decide +kernel
-
-/-- The split, from the object before it to the Slice-1 fixture's (the same sidecar file as the S13 fixture's). -/
-theorem MultiToken.s13_check_h : check MultiToken.before _root_.Fe.Sonatina.Stage3.Place.ExamplesSpill.MultiToken.h = true := by
-  decide +kernel
-
 /-- The memory legalization of MultiToken, accepted by the kernel. -/
-theorem MultiToken.mem_check : Mem.check MultiToken.mem (MultiToken.pre.before MultiToken.before) = true := by
-  decide +kernel
+theorem MultiToken.mem_check : Mem.check MultiToken.mem (MultiToken.pre.before MultiToken.before) = true :=
+  Mem.check_of_checkCore MultiToken.mem_core MultiToken.mem_raw_len MultiToken.mem_raw_empty
 
 /-- The five early passes after `evm_legalize` of MultiToken, accepted by the kernel. -/
 theorem MultiToken.early_check :
-    Early.check MultiToken.early (MultiToken.mem.before (MultiToken.pre.before MultiToken.before)) = true := by
-  decide +kernel
-
-/-- The three passes `expand_abi`, `prune_funcs` and `evm_legalize` of MultiToken, accepted by the kernel. -/
-theorem MultiToken.head_check :
-    Early.Head.check MultiToken.head (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))) = true := by
-  decide +kernel
+    Early.check MultiToken.early (MultiToken.mem.before (MultiToken.pre.before MultiToken.before)) = true :=
+  Early.check_of_checkCore MultiToken.early_core MultiToken.early_agg_len MultiToken.early_agg_empty
 
 /-- The eight passes `constref_specialize` to `obj_lower` of MultiToken, accepted by the kernel: `obj_byval_abi` by `ObjByval.checkUpdate`
 on its 8 functions, `obj_lower` by `ObjLower.checkUpdate` on its 23, the other six empty. -/
 theorem MultiToken.front_check :
-    Early.Front.check MultiToken.front (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before)))) = true := by
-  decide +kernel
-
-/-- Each section of the object just before `constref_specialize` is a selection from the module `ir` of MultiToken for the entries of
-its object declaration, accepted by the kernel. -/
-theorem MultiToken.select_check :
-    Select.check MultiToken.ir.module MultiToken.ir.initEntry MultiToken.ir.runtimeEntry (MultiToken.front.before (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before))))) = true := by
-  decide +kernel
+    Early.Front.check MultiToken.front (MultiToken.head.before (MultiToken.early.before (MultiToken.mem.before (MultiToken.pre.before MultiToken.before)))) = true :=
+  Early.Front.check_of_checkCore MultiToken.front_core MultiToken.front_cr_len MultiToken.front_cr_empty
 
 /-- MultiToken's bytes refine the object its module `ir` denotes, on every call and deployment. -/
 theorem MultiToken.refines_code_ir :

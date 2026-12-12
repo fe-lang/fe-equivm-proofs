@@ -525,10 +525,10 @@ theorem mergeShifts_sound {l r : Term} (h : mergeShifts kb l r = true) :
           split
           · next h1 =>
             rw [testBit_sarW' hx h1]
-            split_ifs <;> first | (exfalso; omega) | (congr 1; omega) | rfl
+            split <;> split <;> first | (exfalso; omega) | (congr 1; omega) | rfl
           · next h1 =>
             rw [testBit_sarW' hx (by decide)]
-            split_ifs <;> first | (exfalso; omega) | (congr 1; omega) | rfl
+            split <;> split <;> first | (exfalso; omega) | (congr 1; omega) | rfl
       · subst h
         rw [testBit_hi (i := i) (Op2.eval_lt _ hna' (Op2.eval_lt _ hnb' hx)) (by omega),
           testBit_hi (i := i) (Op2.eval_lt _ hnt' hx) (by omega)]
@@ -558,7 +558,7 @@ theorem divPow2_sound {l r : Term} (h : divPow2 kb l r = true) : l.eval ρ = r.e
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, h⟩ := h
     obtain ⟨n, hd, hk, h1, h2⟩ := pow2C_eq hf h
-    have hp : (2 : Nat) ^ n ≠ 0 := Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos n)
+    have hp : (2 : Nat) ^ n ≠ 0 := Nat.pos_iff_ne_zero.mp (Nat.pow_pos (by decide))
     simp only [Term.eval, Op2.eval, hd, hk, shrW, if_neg (show ¬ 256 ≤ n by omega),
       Nat.shiftRight_eq_div_pow, hp, ite_false]
   · next x d a b =>
@@ -568,7 +568,7 @@ theorem divPow2_sound {l r : Term} (h : divPow2 kb l r = true) : l.eval ρ = r.e
       obtain ⟨⟨n, hn⟩, h⟩ := h
       obtain ⟨rfl, h1, h2⟩ := pow2Shift?_eq hn
       have hd := Term.const?_eval hf hnd
-      have hp : (2 : Nat) ^ n ≠ 0 := Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos n)
+      have hp : (2 : Nat) ^ n ≠ 0 := Nat.pos_iff_ne_zero.mp (Nat.pow_pos (by decide))
       rcases h with ⟨h3, h4⟩ | ⟨h3, h4⟩
       · subst h3
         simp only [Term.eval, Op2.eval, hd, isC_eval hf h4, hp, ite_false,

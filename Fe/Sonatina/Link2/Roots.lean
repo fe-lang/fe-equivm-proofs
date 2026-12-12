@@ -190,8 +190,8 @@ structure RootsInv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Bod
     fr.roots[k₁]? = some (some (.cell id [])) → fr.roots[k₂]? = some (some (.cell id [])) → k₁ = k₂
   /-- A root of a root provider (the contract's `Evm` object): located at a plain reference (`plainRef`), which a
       borrow reaches with no codec call and no lane copy. -/
-  rootProvs : ∀ k (info : RootInfo) (bd : ProviderBinding), b.roots[k]? = some info → info.kind = .provider bd →
-    bd.source = .rootProvider → ∃ ref, fr.roots[k]? = some (some ref) ∧ plainRef ref = true
+  rootProvs : ∀ (k : Nat) (info : RootInfo) (bd : ProviderBinding), b.roots[k]? = some info →
+    info.kind = .provider bd → bd.source = .rootProvider → ∃ ref, fr.roots[k]? = some (some ref) ∧ plainRef ref = true
 
 /-! ## The interface -/
 
@@ -215,7 +215,8 @@ theorem RootsInv.roots_setVal {v : ValueId} {y : Value} (h : RootsInv G s base P
 theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r fr x env) (hb : fr.body = b) :
     RootsInv G s base P b r (fr.setVal v y) x env := by
   obtain ⟨hp, hs⟩ := h.roots_setVal (v := v) (y := y) hb
-  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_, fun k info bd hi hk hsrc => ?_⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
+    fun k info bd hi hk hsrc => ?_⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hp k info p hi hr ref hfr, hv⟩
   · obtain ⟨id, hfr, hrest⟩ := h.slots k hk

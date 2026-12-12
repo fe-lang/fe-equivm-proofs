@@ -54,20 +54,22 @@ def successors (f : Func) (block : Nat) : List Nat :=
 def place (low : Lowering) : Nat → CodeLabel → Option Nat
   | 0, _ => none
   | depth + 1, label =>
-    let redirected := (low.redirects.lookup label).bind (place low depth)
     match label with
     | .block func block => do
       let f ← low.funcs.find? (nameEq ·.name func)
       let b ← f.blocks.find? (·.block == block)
-      b.offset <|> (b.aliasOf.bind fun a => place low depth (.block func a)) <|> redirected <|>
+      b.offset <|> (b.aliasOf.bind fun a => place low depth (.block func a)) <|>
+        ((low.redirects.lookup label).bind (place low depth)) <|>
         -- A function merged into another has the other's code, block for block.
         (if f.offset.isNone then
           match low.redirects.lookup (.func func) with
           | some (.func g) => place low depth (.block g block)
           | _ => none
         else none)
-    | .func name => ((low.funcs.find? (·.name == name)).bind (·.offset)) <|> redirected
-    | .unit name => ((low.units.find? (·.1 == name)).map (·.2.1)) <|> redirected
+    | .func name => ((low.funcs.find? (·.name == name)).bind (·.offset)) <|>
+        ((low.redirects.lookup label).bind (place low depth))
+    | .unit name => ((low.units.find? (·.1 == name)).map (·.2.1)) <|>
+        ((low.redirects.lookup label).bind (place low depth))
     | .inst => none
 
 /-- The failures of the hints of section `code`, each in a few words. -/

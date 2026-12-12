@@ -42,7 +42,7 @@ def stateClient (f : HFunc) (c : H.Ctx) (I : ExecutionEnv) :
     ClientV f ([] : List (Nat × Operand)) c I (SimInv.eqSubV c I) where
   P _ _ e st := EnvValid st.blocks.size e ∧ MemValid st
   stepOk _ _ _ _ _ _ _ _ hV₁ _ := hV₁
-  stepCall _ _ _ _ _ _ _ _ hV₁ _ := hV₁
+  stepCall _ _ _ _ _ _ _ _ hV₁ _ _ := hV₁
   hidStep _ _ _ _ _ _ _ _ _ _ hl := (lookup_nil hl).elim
   hidCall _ _ _ _ _ _ _ _ _ _ hl := (lookup_nil hl).elim
   Pb e st _ _ := EnvValid st.blocks.size e ∧ MemValid st

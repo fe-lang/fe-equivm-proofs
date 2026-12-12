@@ -94,7 +94,9 @@ built worktree (as the other worktrees do), and build it once under the heavy lo
 worktree (it never cleans one), refuses to start when a `lake` or `lean` process has it as its working directory,
 and takes the heavy lock (`LAND_LOCK`) for every build and corpus run: one acquisition for the base phase (only
 when a baseline is missing) and one for the merge.  `land.lock` in the state directory keeps two landings from
-running at once.
+running at once.  The builds, the audit and the corpus stages run capped: `LAND_BUILD_THREADS` parallel Lean
+processes in a build, niced, in a systemd user scope with the memory ceiling `LAND_BUILD_MEM` (`config.sh`); a step
+that passes the ceiling is killed and fails, and the machine stays up.
 
 ## Other options
 

@@ -285,9 +285,12 @@ theorem fwdListB_mem {stores : Bool} {f f' : HFunc} {R : Entry} (hP : hPre f = t
   simp only [Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
   simp only [fwdListB] at hm
-  obtain ⟨blk, hbm, hm⟩ := List.mem_flatMap.mp hm
-  obtain ⟨k, s, hs, hf⟩ := scanBody_mem blk.body _ hm
-  exact ⟨blk.id, k, blk, s, src, MemLeg.hblock?_of_mem hP hbm, hs, hf⟩
+  split at hm
+  · cases hm
+  · simp only [Steps.NatMap.find?_ofList] at hm
+    obtain ⟨blk, hbm, hm⟩ := List.mem_flatMap.mp hm
+    obtain ⟨k, s, hs, hf⟩ := scanBody_mem blk.body _ hm
+    exact ⟨blk.id, k, blk, s, src, MemLeg.hblock?_of_mem hP hbm, hs, hf⟩
 
 theorem fwdAt_spec {F : List SFact} {s : HStmt} {v : Nat} {o : Operand} {src : Bool} (h : fwdAt F s = some (v, o, src)) :
     ∃ t a φ, loadOf s.inst = some (t, a) ∧ s.dsts = [(v, .int 256)] ∧ F.find? (·.at t a) = some φ ∧ φ.val = o := by
@@ -341,12 +344,12 @@ theorem svOf_spec {stores : Bool} {f : HFunc} {v : Operand} (h : svOf stores f v
   simpa [svOf, svIn, classOf] using h
 
 theorem hintOk_int {stores : Bool} {f : HFunc} {R : Entry} (h : hintOk stores f R = true) : intOk (classOf stores f) f = true := by
-  simp only [hintOk, Bool.and_eq_true] at h
+  simp only [hintOk, hintOkWith, DomScope.of, Bool.and_eq_true] at h
   exact h.1
 
 theorem hintOk_claims {stores : Bool} {f : HFunc} {R : Entry} (h : hintOk stores f R = true) :
     EntryHint.hintOk (tr (svOf stores f) f.decls) (SFact.entryOk (Steps.defsOf f.skel) f.dom) f R = true := by
-  simp only [hintOk, Bool.and_eq_true] at h
+  simp only [hintOk, hintOkWith, DomScope.of, EntryHint.hintOkM_eq, Bool.and_eq_true] at h
   exact h.2
 
 /-- An entry of the resolved list has the value of its key's entry in the list resolved, or that of the variable that value is. -/
@@ -410,7 +413,7 @@ def bodyClient (S : SimInv c I) (hSE : ∀ {e st}, S.V e st → EnvValid st.bloc
     refine tr_inv hP hb hr hs (hSE hV) (hSA hadv) (hF blk hb) hst hbv fun t a v hsto hsv => ?_
     obtain ⟨hst', hv⟩ := svOf_spec hsv
     exact store_holds hI hst hbv hsto hv (hself hst' hV t)
-  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ hK hsi hbv _ _ := by
+  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ _ hK hsi hbv _ _ _ := by
     refine ⟨point_succ hP hb hs hK.1 hbv,
       intEnv_call hC (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hsi hK.2.1 hbv, fun blk' hb' => ?_⟩
     obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')

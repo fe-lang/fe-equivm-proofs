@@ -1,3 +1,6 @@
+import Fe.Sonatina.Cfg.DefinedH
+import Fe.Sonatina.Cfg.Rename
+import Fe.Sonatina.H.StepSyntax
 import Fe.Sonatina.Stage3.Steps.EvmLeg
 
 /-!

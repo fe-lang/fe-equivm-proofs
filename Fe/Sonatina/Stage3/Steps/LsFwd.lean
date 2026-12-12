@@ -14,6 +14,10 @@ values for the loads' results (`mapFunc L f`): a client of the aliases (`AliasGe
 end of each predecessor give: `hintOk`), so the fact the scan used holds, and the load reads what the fact says (`load_of_reads`):
 `o`'s value, or the field at the path of the fact's value (`reads_field`), which the chain `x` holds wherever it is in scope
 (`chain_val`, from the `extract_value`s' definitions, `DefPoint extractSpec`).  So the load gives `o`'s value (`hid_fwd`).
+
+An entry may also have the value of another entry's: a load `v` the scan forwards to `y`, itself a forwarded load `y ↦ o`, is
+given `o` (`StoFwd.resolve`, `fwdWf_chain`).  The scan's value `y` is then in scope at `v` (`fwd_dom`: a fact's value is, and `y`
+is no `extract_value`), so its alias holds there and `v` gives `o`'s value too.
 -/
 namespace Fe.Sonatina.Stage3.Place.LsFwd
 
@@ -75,6 +79,7 @@ theorem fwdOf_mem {structs : List (String × List Ty)} {f : HFunc} {X : List (Na
       fwdAt structs f X (factsAt R structs f blk k) s = some (v, o) ∧ rm v = true := by
   unfold fwdOf at h
   obtain ⟨blk, hbm, h⟩ := List.mem_flatMap.mp h
+  rw [scanBodyM_eq, Steps.NatMap.find?_ofList] at h
   obtain ⟨k, s, hs, hf, hrm⟩ := scanBody_mem blk.body (EntryHint.get R blk.id) h
   exact ⟨blk.id, k, blk, s, hblock?_of_mem hP hbm, hs, hf, hrm⟩
 
@@ -481,17 +486,47 @@ theorem hid_fwd {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {X : List (Nat × Nat
         simpa using hwp
   exact ⟨w, load_of_reads hinst hh hsz hn0 hx' hreads hi, hw⟩
 
+/-- The scan's value for a load is in scope at the load when it is a variable no `extract_value` defines: a fact's value is
+    (`Fact.Scoped`), and a field's chain is the fact's value or an `extract_value`. -/
+theorem fwd_dom {structs : List (String × List Ty)} {f : HFunc} {X : List (Nat × Nat)} {F : List Fact} {b k : Nat}
+    {s : HStmt} {v y : Nat} (hfwd : fwdAt structs f X F s = some (v, .var y)) (hF : ∀ φ ∈ F, φ.Scoped f b k)
+    (hy : ∀ s' w j, defStmt f y = some s' → s'.inst ≠ .extractConst (.var w) j) : DomAt f.skel f.dom b k y := by
+  obtain ⟨a, ty, r, off, n, -, -, -, -, hcase⟩ := fwdAt_spec hfwd
+  rcases hcase with ⟨φ, hfind, hval⟩ | ⟨x, φ, hx, hφm, hfield⟩
+  · exact (hF φ (List.mem_of_find?_eq_some hfind)).2 y hval
+  · obtain rfl : x = y := by cases hx; rfl
+    simp only [Fact.field, Bool.and_eq_true] at hfield
+    cases hp : fieldPath structs fieldFuel φ.ty (off - φ.off) ty with
+    | none => simp [hp] at hfield
+    | some p =>
+      have hpath := hfield.2
+      simp only [hp, Option.any_some] at hpath
+      cases hrp : p.reverse with
+      | nil =>
+        simp only [hrp, chainTo, beq_iff_eq] at hpath
+        exact (hF φ hφm).2 x hpath
+      | cons j rp =>
+        simp only [hrp, chainTo] at hpath
+        cases hdx : defStmt f x with
+        | none => simp [hdx] at hpath
+        | some s' =>
+          simp only [hdx] at hpath
+          split at hpath
+          · rename_i _ _ d w j' hd hi
+            exact absurd hi (hy s' w j' hdx)
+          · cases hpath
+
 /-! ## The client -/
 
 section sim
 
 variable {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {X : List (Nat × Nat)} {R : Entry} {L : List (Nat × Operand)}
 
-/-- The entries of `L` are the scan's, with the field values `X` proposes, and each is located at its load's definition, with
-    its value in scope there. -/
+/-- Each entry of `L` is located at its load's definition, with its value in scope there, and is a load the scan forwards, with
+    the field values `X` proposes, to its value or to a variable whose own entry has its value. -/
 def FwdWf (c : H.Ctx) (f : HFunc) (X : List (Nat × Nat)) (R : Entry) (L : List (Nat × Operand)) : Prop :=
-  LocatedDef f L ∧ ∀ v o, L.lookup v = some o → ∃ b k blk s, f.block? b = some blk ∧ blk.body[k]? = some s ∧
-    fwdAt c.structs f X (factsAt R c.structs f blk k) s = some (v, o)
+  LocatedDef f L ∧ ∀ v o, L.lookup v = some o → ∃ b k blk s o₀, f.block? b = some blk ∧ blk.body[k]? = some s ∧
+    fwdAt c.structs f X (factsAt R c.structs f blk k) s = some (v, o₀) ∧ (o₀ = o ∨ ∃ y, o₀ = .var y ∧ L.lookup y = some o)
 
 /-- What the client carries at the point before statement `k` of block `b`. -/
 def PointP (c : H.Ctx) (f : HFunc) (R : Entry) (b k : Nat) (e : HEnv) (st : H.State) : Prop :=
@@ -514,7 +549,7 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf c f X R L) : BodyClientV f L c I
     · obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
       rw [factsAt_succ hs]
       exact tr_inv hP hb hr hs hpf (hF blk hb) hst hbv
-  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv := by
+  stepCall {b k blk s e e₁ st st' g as vals} hb hr hs _ hV hK hsi hbv _ hadv _ := by
     obtain ⟨hpi, hdp, hdx, hri, hF⟩ := hK
     refine ⟨point_succ hP hb hs hpi hbv, ?_, ?_, ?_, fun blk' hb' => ?_⟩
     · exact DefFacts.defPoint_succ hP hb hr hs hdp hbv (fun hsupp => by
@@ -528,22 +563,37 @@ def bodyClient (hP : hPre f = true) (hW : FwdWf c f X R L) : BodyClientV f L c I
       rw [factsAt_succ hs]
       intro φ hφ
       simp [tr, trWith, hsi, writeFree] at hφ
-  hidStep {b k blk s e e₁ st st' vals} hb hr hs _ hV hK hst hbv :=
+  hidStep {b k blk s e e₁ st st' vals} hb hr hs hα hV hK hst hbv :=
     completes_of_idx hP hW.1.mix hb hr hs hbv fun v o hl j hj => by
       obtain ⟨hpi, hdp, hdx, hri, hF⟩ := hK
-      obtain ⟨b₀, k₀, blk₀, s₀, hb₀, hs₀, hfwd⟩ := hW.2 v o hl
+      obtain ⟨b₀, k₀, blk₀, s₀, o₀, hb₀, hs₀, hfwd, hch⟩ := hW.2 v o hl
       obtain ⟨a, ty, r, off, n, hinst, hd, -⟩ := fwdAt_spec hfwd
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb hs (mem_of_idx hj) hb₀ hs₀ (by simp [hd])
       obtain ⟨ba, ka, blka, sa, hba, hsa, hva, hoa⟩ := hW.1 v o hl
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb hs (mem_of_idx hj) hba hsa hva
-      obtain ⟨w, hvals, hw⟩ := hid_fwd hP hb hr hs hfwd hoa ⟨hpi, hdp, hri, hV.1, hV.2⟩ hdx (hF _ hb) hst
+      have hpf : PointFacts c f _ _ e st := ⟨hpi, hdp, hri, hV.1, hV.2⟩
       rw [hd] at hj
       cases j with
-      | zero => exact ⟨w, by simp [hvals], hw⟩
       | succ j => simp at hj
+      | zero =>
+        rcases hch with rfl | ⟨y, rfl, hly⟩
+        · obtain ⟨w, hvals, hw⟩ := hid_fwd hP hb hr hs hfwd hoa hpf hdx (hF _ hb) hst
+          exact ⟨w, by simp [hvals], hw⟩
+        · -- the scan's value is a forwarded load `y`, in scope at the load (no `extract_value` defines it), whose alias `o`
+          -- holds its value
+          have hdy := fwd_dom hfwd (fun φ hφ => (hF _ hb φ hφ).2.1) fun s' w j' hds => by
+            obtain ⟨by', ky, blky, sy, oy, hby, hsy, hfy, -⟩ := hW.2 y o hly
+            obtain ⟨_, _, _, _, _, hiy, hdsy, -⟩ := fwdAt_spec hfy
+            obtain ⟨bd, kd, blkd, hbd, hsd, hyd⟩ := defStmt_pos hP hds
+            obtain ⟨-, -, -, rfl⟩ := same_stmt hP hbd hsd hyd hby hsy (by simp [hdsy])
+            rcases hiy with h | h <;> rw [h] <;> simp
+          obtain ⟨w, hvals, hw⟩ := hid_fwd hP hb hr hs hfwd (fun x hx => by cases hx; exact hdy) hpf hdx (hF _ hb) hst
+          obtain ⟨w', hey, heo⟩ := hα y o hly hdy (LocatedDef.target hP hW.1 hly hb hr hdy)
+          simp only [H.evalOp, hey, Option.some.injEq] at hw
+          exact ⟨w, by simp [hvals], hw ▸ heo⟩
   hidCall {b k blk s e e₁ st g as vals} hb hr hs _ _ _ hsi hbv :=
     completes_of_idx hP hW.1.mix hb hr hs hbv fun v o hl j hj => by
-      obtain ⟨b₀, k₀, blk₀, s₀, hb₀, hs₀, hfwd⟩ := hW.2 v o hl
+      obtain ⟨b₀, k₀, blk₀, s₀, o₀, hb₀, hs₀, hfwd, -⟩ := hW.2 v o hl
       obtain ⟨a, ty, r, off, n, hinst, hd, -⟩ := fwdAt_spec hfwd
       obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hb hs (mem_of_idx hj) hb₀ hs₀ (by simp [hd])
       rcases hinst with h | h <;> rw [h] at hsi <;> cases hsi
@@ -562,7 +612,7 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
         rw [factsAt_zero, hbid] at hφ
         obtain ⟨hWf, hH⟩ := hpb.2.2.2 blk hb φ hφ
         obtain ⟨hS, hrn, hvn⟩ :=
-          entryOk_spec hP (EntryHint.hintOk_ok hR (List.mem_of_find?_eq_some hb) φ (by rw [hbid]; exact hφ))
+          entryOk_spec hP (EntryHint.hintOk_ok (hintOk_eq .. ▸ hR) (List.mem_of_find?_eq_some hb) φ (by rw [hbid]; exact hφ))
         rw [hbid] at hS
         exact ⟨hWf, hS, holds_enter he hrn hvn hH⟩⟩
   edge {b blk e st dest} hb hr _ _ hK hterm :=
@@ -571,22 +621,30 @@ def client (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c
       have hbid : blk.id = b := by simpa using List.find?_some hb
       have hp : blk ∈ predsOf f dblk.id :=
         List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hb, by simpa [hdid] using stepTerm_goto hterm⟩
-      have hex := EntryHint.hintOk_pred hR (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
+      have hex := EntryHint.hintOk_pred (hintOk_eq .. ▸ hR) (List.mem_of_find?_eq_some hd) hp (by rw [hbid]; exact hr) φ
         (by rw [hdid]; exact hφ)
       rw [exitOf_eq] at hex
       obtain ⟨hWf, -, hH⟩ := hK.2.2.2.2 blk hb φ hex
       exact ⟨hWf, hH⟩⟩
   init {blk args env st} hhead hp _ :=
     ⟨rootInv_init hP hp, (fun p hp' => by cases hp'), (fun p hp' => by cases hp'), fun dblk _ φ hφ => by
-      rw [EntryHint.hintOk_entry hR hhead] at hφ
+      rw [EntryHint.hintOk_entry (hintOk_eq .. ▸ hR) hhead] at hφ
       cases hφ⟩
+
+/-- A located list whose entries have the values of the scan's entries, or the values of the variables those are in the list
+    (`StoFwd.resolve`), is well formed. -/
+theorem fwdWf_chain {rm : Nat → Bool} (hP : hPre f = true) (hloc : LocatedDef f L)
+    (hL : ∀ v o, L.lookup v = some o → ∃ o₀, (fwdOf c.structs f X R rm).lookup v = some o₀ ∧
+      (o₀ = o ∨ ∃ y, o₀ = .var y ∧ L.lookup y = some o)) : FwdWf c f X R L :=
+  ⟨hloc, fun v o hl => by
+    obtain ⟨o₀, hl₀, hch⟩ := hL v o hl
+    obtain ⟨b, k, blk, s, hb, hs, hf, -⟩ := fwdOf_mem hP (Steps.mem_of_lookup hl₀)
+    exact ⟨b, k, blk, s, o₀, hb, hs, hf, hch⟩⟩
 
 /-- The forwardable loads the scan lists, where each is located, are its own entries. -/
 theorem fwdWf_of {rm : Nat → Bool} (hP : hPre f = true) (hloc : LocatedDef f (fwdOf c.structs f X R rm)) :
     FwdWf c f X R (fwdOf c.structs f X R rm) :=
-  ⟨hloc, fun v o hl => by
-    obtain ⟨b, k, blk, s, hb, hs, hf, -⟩ := fwdOf_mem hP (Steps.mem_of_lookup hl)
-    exact ⟨b, k, blk, s, hb, hs, hf⟩⟩
+  fwdWf_chain hP hloc fun _ o hl => ⟨o, hl, .inl rfl⟩
 
 /-- The aliases `L` of forwarded loads are a refinement at the relation that carries pointer validity. -/
 theorem fwdSim (hP : hPre f = true) (hR : hintOk c.structs f R = true) (hW : FwdWf c f X R L) :

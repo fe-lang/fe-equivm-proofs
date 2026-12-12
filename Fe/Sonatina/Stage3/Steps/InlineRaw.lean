@@ -81,6 +81,28 @@ structure Raw.ContOk (structs : List (String × List Ty)) (nv : Nat) (g : HFunc)
       R.cphis = ((R.rs.zip ps).zipIdx.map fun ((d, p), i) =>
         (⟨p, d.2, rets.map fun (Rt, os) => (sigma g.params R.args R.vals (os.getD i (.imm 0 0)), nu R.blks Rt)⟩ : Phi)).reverse)
 
+/-- What `full`'s checks give about the pieces, for arbitrary valid dominator trees `Tf`, `Tg`. -/
+structure Raw.OkW (structs : List (String × List Ty)) (f g : HFunc) (Tf Tg : Steps.DomTree) (R : Raw) : Prop where
+  mem : R.b ∈ f.blocks
+  body : R.b.body = R.pre ++ ⟨R.rs, .base (.call R.n R.args)⟩ :: R.post
+  hpf : hPreWith f.skel Tf = true
+  hpg : hPreWith g.skel Tg = true
+  arity : g.params.length = R.args.length
+  argOk : ∀ p ∈ R.args.zip g.params, argOk structs f.decls p.1 p.2.2 = true
+  vfresh : runsFresh (nextVal f) R.vals = true
+  bfresh : runsFresh (nextBlock f) R.blks = true
+  cfresh : nextBlock f ≤ R.c ∧ inDst R.blks R.c = false
+  entry : ∃ e, g.blocks.head? = some e ∧ runMap R.blks e.id = some R.E
+  copies : List.Forall₂ (fun (p : Nat × Nat) (cp : HBlock) => ∃ blk, g.block? p.1 = some blk ∧
+      copyOk g.params R.vals R.blks R.cont R.returns blk = true ∧
+      cp = copyBlock (sigma g.params R.args R.vals) (nu R.vals) (nu R.blks) R.c p.2 blk) (runPairs R.blks) R.copies
+  inScope : (Tf.reach.find? R.b.id).isSome = true →
+    ∀ q ∈ R.rs.zip R.res, freshOp (nextVal f) q.2 = false →
+    ∀ x, q.2 = .var x → Steps.DomAt f.skel Tf R.b.id R.pre.length x
+  inIds : ∀ q ∈ R.rs.zip R.res, freshOp (nextVal f) q.2 = false →
+    ∀ x, q.2 = .var x → x ∈ f.ids ∧ x ∉ R.rsIds
+  cont : (R.cont = none ∧ R.returns = [] ∧ R.res = [] ∧ R.cphis = []) ∨ (R.cont = some R.c ∧ R.ContOk structs (nextVal f) g)
+
 /-- What `full`'s checks give about the pieces, for the caller `f` and the callee `g` (`structs`: the module's). -/
 structure Raw.Ok (structs : List (String × List Ty)) (f g : HFunc) (R : Raw) : Prop where
   mem : R.b ∈ f.blocks
@@ -104,7 +126,7 @@ structure Raw.Ok (structs : List (String × List Ty)) (f g : HFunc) (R : Raw) : 
 
 section lookup
 
-variable {structs : List (String × List Ty)} {f g : HFunc} {R : Raw}
+variable {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg : Steps.DomTree} {R : Raw}
 
 theorem Raw.fix_id (B : HBlock) : (R.fix B).id = B.id := rfl
 
@@ -119,15 +141,15 @@ theorem copy_ids_aux {R : Raw} {g : HFunc} : ∀ {ps : List (Nat × Nat)} {cs : 
     simp only [List.map_cons, copy_ids_aux hr]
     rfl
 
-theorem Raw.Ok.copy_ids (h : R.Ok structs f g) : R.copies.map (·.id) = (runPairs R.blks).map (·.2) :=
+theorem Raw.OkW.copy_ids (h : R.OkW structs f g Tf Tg) : R.copies.map (·.id) = (runPairs R.blks).map (·.2) :=
   copy_ids_aux h.copies
 
-theorem Raw.Ok.copy_lo (h : R.Ok structs f g) {cp : HBlock} (hc : cp ∈ R.copies) : nextBlock f ≤ cp.id := by
+theorem Raw.OkW.copy_lo (h : R.OkW structs f g Tf Tg) {cp : HBlock} (hc : cp ∈ R.copies) : nextBlock f ≤ cp.id := by
   have hm : cp.id ∈ (runPairs R.blks).map (·.2) := h.copy_ids ▸ List.mem_map_of_mem hc
   obtain ⟨⟨x, y⟩, hxy, rfl⟩ := List.mem_map.mp hm
   exact runPairs_lo h.bfresh hxy
 
-theorem Raw.Ok.copy_ne_c (h : R.Ok structs f g) {cp : HBlock} (hc : cp ∈ R.copies) : cp.id ≠ R.c := by
+theorem Raw.OkW.copy_ne_c (h : R.OkW structs f g Tf Tg) {cp : HBlock} (hc : cp ∈ R.copies) : cp.id ≠ R.c := by
   have hm : cp.id ∈ (runPairs R.blks).map (·.2) := h.copy_ids ▸ List.mem_map_of_mem hc
   obtain ⟨⟨x, y⟩, hxy, hy⟩ := List.mem_map.mp hm
   simp only at hy
@@ -138,7 +160,7 @@ theorem Raw.Ok.copy_ne_c (h : R.Ok structs f g) {cp : HBlock} (hc : cp ∈ R.cop
   rw [he, h.cfresh.2] at this
   cases this
 
-theorem Raw.Ok.b_lt (h : R.Ok structs f g) : R.b.id < nextBlock f := lt_nextBlock (id_mem_blockLabels h.mem)
+theorem Raw.OkW.b_lt (h : R.OkW structs f g Tf Tg) : R.b.id < nextBlock f := lt_nextBlock (id_mem_blockLabels h.mem)
 
 theorem find_flatMap_eq {l : List HBlock} {F : HBlock → List HBlock} {G : HBlock → HBlock} {x : Nat}
     (hF : ∀ B ∈ l, (F B).find? (·.id == x) = if B.id == x then some (G B) else none) :
@@ -151,7 +173,7 @@ theorem find_flatMap_eq {l : List HBlock} {F : HBlock → List HBlock} {G : HBlo
     cases hB : B.id == x <;> simp
 
 /-- A label of the caller: the caller's block of that id, fixed (the call's block becomes `b'`). -/
-theorem Raw.Ok.block_out (h : R.Ok structs f g) {x : Nat} (hx : x < nextBlock f) :
+theorem Raw.OkW.block_out (h : R.OkW structs f g Tf Tg) {x : Nat} (hx : x < nextBlock f) :
     (R.blocks f).find? (·.id == x) =
       (f.blocks.find? (·.id == x)).map fun B => if B.id == R.b.id then R.fix R.b' else R.fix B := by
   unfold Raw.blocks
@@ -195,7 +217,7 @@ theorem Raw.head_blocks (f : HFunc) :
     · simp [hb]
 
 /-- An id at or above `nextBlock f`: found only in the copies of the call's block's expansion. -/
-theorem Raw.Ok.find_fresh (h : R.Ok structs f g) {y : Nat} (hy : nextBlock f ≤ y) (hc : y ≠ R.c) :
+theorem Raw.OkW.find_fresh (h : R.OkW structs f g Tf Tg) {y : Nat} (hy : nextBlock f ≤ y) (hc : y ≠ R.c) :
     ∀ l : List HBlock, (∀ B ∈ l, B.id < nextBlock f) →
       (l.flatMap fun B => if B.id == R.b.id then R.fix R.b' :: R.copies ++ [R.C] else [R.fix B]).find? (·.id == y) =
         if l.any (·.id == R.b.id) then R.copies.find? (·.id == y) else none
@@ -216,10 +238,10 @@ theorem Raw.Ok.find_fresh (h : R.Ok structs f g) {y : Nat} (hy : nextBlock f ≤
       rw [hF, List.find?_cons_of_neg (by simp [Raw.fix_id]; omega)]
       simp [hb]
 
-theorem Raw.Ok.lt_of_mem (h : R.Ok structs f g) {B : HBlock} (hB : B ∈ f.blocks) : B.id < nextBlock f :=
+theorem Raw.OkW.lt_of_mem (h : R.OkW structs f g Tf Tg) {B : HBlock} (hB : B ∈ f.blocks) : B.id < nextBlock f :=
   lt_nextBlock (id_mem_blockLabels hB)
 
-theorem Raw.Ok.any_b (h : R.Ok structs f g) : f.blocks.any (·.id == R.b.id) = true :=
+theorem Raw.OkW.any_b (h : R.OkW structs f g Tf Tg) : f.blocks.any (·.id == R.b.id) = true :=
   List.any_eq_true.mpr ⟨R.b, h.mem, by simp⟩
 
 /-- A copy, by its id: the copy of the callee's block it maps. -/
@@ -244,7 +266,7 @@ theorem copy_find {R : Raw} {g : HFunc} : ∀ {ps : List (Nat × Nat)} {cs : Lis
       exact ⟨blk, hb, hok, by rw [List.find?_cons_of_neg (by simp [copyBlock]; exact Ne.symm hy)]; exact hf⟩
 
 /-- A copy in the caller after the site, by its id. -/
-theorem Raw.Ok.block_copy (h : R.Ok structs f g) {x y : Nat} (hxy : (x, y) ∈ runPairs R.blks) :
+theorem Raw.OkW.block_copy (h : R.OkW structs f g Tf Tg) {x y : Nat} (hxy : (x, y) ∈ runPairs R.blks) :
     ∃ blk, g.block? x = some blk ∧ copyOk g.params R.vals R.blks R.cont R.returns blk = true ∧
       (R.blocks f).find? (·.id == y) =
         some (copyBlock (sigma g.params R.args R.vals) (nu R.vals) (nu R.blks) R.c y blk) := by
@@ -261,7 +283,7 @@ theorem Raw.Ok.block_copy (h : R.Ok structs f g) {x y : Nat} (hxy : (x, y) ∈ r
   rw [h.find_fresh hy hyc f.blocks (fun B hB => h.lt_of_mem hB), if_pos h.any_b, hf]
 
 /-- The continuation in the caller after the site. -/
-theorem Raw.Ok.block_cont (h : R.Ok structs f g) : (R.blocks f).find? (·.id == R.c) = some R.C := by
+theorem Raw.OkW.block_cont (h : R.OkW structs f g Tf Tg) : (R.blocks f).find? (·.id == R.c) = some R.C := by
   have key : ∀ l : List HBlock, (∀ B ∈ l, B.id < nextBlock f) →
       (l.flatMap fun B => if B.id == R.b.id then R.fix R.b' :: R.copies ++ [R.C] else [R.fix B]).find? (·.id == R.c) =
         if l.any (·.id == R.b.id) then some R.C else none := by

@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.InlineFull
+import Fe.Sonatina.Stage3.Steps.InlinePres
 
 /-!
 # The inline pass checker and its soundness (`s4/inline`)
@@ -18,15 +18,17 @@ open Ethereum Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Cf
 open Fe.Sonatina.Stage3.Place.Early.Head Fe.Sonatina.Stage3.Place.Group
 open OptFacts (IdRun InlineSite InlineShape)
 
-/-- What `ok` holds of the running module: each name is a function's, which `hPre` accepts. -/
-def OkInv (M : HModule) (ok : List String) : Prop := ∀ n ∈ ok, ∃ h, M.func? n = some h ∧ hPre h = true
+/-- What `ok` holds of the running module: each name is a function's, which `hPreWith` accepts for some `DomTree`. -/
+def OkInv (M : HModule) (ok : List String) : Prop :=
+  ∀ n ∈ ok, ∃ h, M.func? n = some h ∧ ∃ T, hPreWith h.skel T = true
 
 theorem funcN_name {M : HModule} {n : String} {h : HFunc} (hf : M.funcN n = some h) : h.name = n := by
   have := List.find?_some hf
   simpa [nameEq_eq] using this
 
 theorem ensure_ok {M : HModule} {ok ok' : List String} {h : HFunc} (hinv : OkInv M ok)
-    (hm : M.func? h.name = some h) (he : ensure ok h = .ok ok') : OkInv M ok' ∧ hPre h = true := by
+    (hm : M.func? h.name = some h) (he : ensure ok h = .ok ok') :
+    OkInv M ok' ∧ ∃ T, hPreWith h.skel T = true := by
   unfold ensure at he
   by_cases hin : ok.any (nameEq · h.name) = true
   · rw [if_pos hin] at he
@@ -43,9 +45,10 @@ theorem ensure_ok {M : HModule} {ok ok' : List String} {h : HFunc} (hinv : OkInv
     by_cases hp : hPre h = true
     · rw [if_pos hp] at he
       cases he
-      refine ⟨fun n hn => ?_, hp⟩
+      have hpw : ∃ T, hPreWith h.skel T = true := ⟨Steps.domTree h.skel, hp⟩
+      refine ⟨fun n hn => ?_, hpw⟩
       rcases List.mem_cons.mp hn with rfl | hn
-      · exact ⟨h, hm, hp⟩
+      · exact ⟨h, hm, hpw⟩
       · exact hinv n hn
     · rw [if_neg hp] at he; cases he
 
@@ -91,11 +94,11 @@ theorem site_sound {S : HSection} {ok ok' : List String} {s : InlineSite} {M' : 
   have hgn : g.name = s.callee := funcN_name hg
   have hf' : S.module.func? s.caller = some f := (HModule.funcN_eq _ _).symm.trans hf
   have hg' : S.module.func? s.callee = some g := (HModule.funcN_eq _ _).symm.trans hg
-  obtain ⟨hok₁, hpg⟩ := ensure_ok hok (hgn ▸ hg') he₁
-  obtain ⟨hok₂, hpf⟩ := ensure_ok hok₁ (hfn ▸ hf') he₂
+  obtain ⟨hok₁, Tg, hpg⟩ := ensure_ok hok (hgn ▸ hg') he₁
+  obtain ⟨hok₂, Tf, hpf⟩ := ensure_ok hok₁ (hfn ▸ hf') he₂
   obtain ⟨f', hfull, h⟩ := bind_ok h
   cases h
-  have hname : f'.name = f.name := rebuild_name hpf hpg hfull
+  have hname : f'.name = f.name := rebuild_nameW hpf hpg hfull
   have hfunc : ∀ n, (S.module.updateF [f']).func? n =
       (S.module.func? n).map fun h => if h.name == f'.name then f' else h := updateF_func? _ _
   refine ⟨?_, fun n hn => ?_, rfl, rfl, rfl, fun n hn => ?_⟩
@@ -117,21 +120,33 @@ theorem site_sound {S : HSection} {ok ok' : List String} {s : InlineSite} {M' : 
           subst this
           rw [hf'] at hS
           cases hS
-          exact rebuild_funcSimAt hg' hpf hpg hfull I
+          exact rebuild_funcSimAtW hg' hpf hpg hfull I
         · rw [if_neg (by simpa using hh)] at hn
           subst hn
           exact FuncSim.refl (Rel.eq_fund _) _ _
-  · simp only [List.mem_filter, Bool.not_eq_true'] at hn
-    obtain ⟨hn, hne⟩ := hn
-    obtain ⟨h₀, hh₀, hp₀⟩ := hok₂ n hn
-    refine ⟨h₀, ?_, hp₀⟩
-    rw [hfunc, hh₀]
-    have : h₀.name ≠ f'.name := by
-      rw [func?_name hh₀, hname]
-      intro he
-      rw [he, nameEq_eq, beq_self_eq_true] at hne
-      cases hne
-    simp [this]
+  · by_cases hk : (s.shape != .full || s.cont.isSome) = true
+    · simp only [hk, ↓reduceIte] at hn
+      by_cases hnf : n = f.name
+      · subst hnf
+        refine ⟨f', ?_, rebuild_preserves_hPreWith hpf hpg hk hfull⟩
+        rw [hfunc, hfn, hf']
+        simp [hname]
+      · obtain ⟨h₀, hh₀, hp₀⟩ := hok₂ n hn
+        refine ⟨h₀, ?_, hp₀⟩
+        rw [hfunc, hh₀]
+        have : h₀.name ≠ f'.name := by rw [func?_name hh₀, hname]; exact hnf
+        simp [this]
+    · simp only [hk, Bool.false_eq_true, ↓reduceIte, List.mem_filter, Bool.not_eq_true'] at hn
+      obtain ⟨hn, hne⟩ := hn
+      obtain ⟨h₀, hh₀, hp₀⟩ := hok₂ n hn
+      refine ⟨h₀, ?_, hp₀⟩
+      rw [hfunc, hh₀]
+      have : h₀.name ≠ f'.name := by
+        rw [func?_name hh₀, hname]
+        intro he
+        rw [he, nameEq_eq, beq_self_eq_true] at hne
+        cases hne
+      simp [this]
   · rw [hfunc]
     cases hS : S.module.func? n with
     | none => rfl

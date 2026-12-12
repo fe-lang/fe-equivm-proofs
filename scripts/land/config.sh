@@ -25,13 +25,22 @@ export TMPDIR=$LAND_TMP
 : "${LAND_CHAIN:=chain}"
 : "${LAND_BRANCH_PREFIX:=land}"
 
-# The corpus: v23 (sidecar version 15) at -O1 and -Os and with the verified profile (`-O1 --verified`, `-Os --verified`:
+# The corpus: v24 (sidecar version 16) at -O1 and -Os and with the verified profile (`-O1 --verified`, `-Os --verified`:
 # feproofs/O1v, feproofs/Osv, top265v), and the 265 top sidecars of each of top265 and top265v, which PassTable runs in six
 # parts each (hard-linked copies in $LAND_SPLITS, named dir__name, the parts of roots21's split).
-: "${LAND_CORPUS:=$PIPE/corpus-v23}"
-: "${LAND_SPLITS:=$PIPE/s4/cutover/roots23}"
+: "${LAND_CORPUS:=$PIPE/corpus-v24}"
+: "${LAND_SPLITS:=$PIPE/s4/cutover/roots24}"
 # At most this many parallel corpus streams (lindog ran out of memory when a table ran beside a build).
 : "${LAND_STREAMS:=8}"
+# The builds, the audit and the corpus stages run capped (`capped` in land.sh): at most LAND_BUILD_THREADS parallel
+# Lean processes in a build, at niceness LAND_BUILD_NICE, in a systemd user scope with the memory ceiling
+# LAND_BUILD_MEM and no swap.  Past the ceiling the kernel kills processes of the scope, and the step fails; without
+# it an uncapped build of twelve processes ran lindog (29 GB) out of memory and the kernel killed other sessions.
+# Six processes of a near-full rebuild reached the 24 GB ceiling (the instance modules take 3 to 9 GB each); four
+# stay below it.  A build stopped at the ceiling keeps what it built: the next landing of the tree goes on from there.
+: "${LAND_BUILD_THREADS:=4}"
+: "${LAND_BUILD_NICE:=10}"
+: "${LAND_BUILD_MEM:=24G}"
 # PassTable parts, NAME:DIRECTORY.  Their `.out` files are the table.
 : "${LAND_PT_PARTS:=feproofs-O1:$LAND_CORPUS/feproofs/O1 feproofs-Os:$LAND_CORPUS/feproofs/Os \
 roots-top265-0:$LAND_SPLITS/top265-0 roots-top265-1:$LAND_SPLITS/top265-1 roots-top265-2:$LAND_SPLITS/top265-2 \
@@ -60,4 +69,5 @@ feproofs-O1v:$LAND_CORPUS/feproofs/O1v feproofs-Osv:$LAND_CORPUS/feproofs/Osv to
 : "${LAND_HOLD_PATHS:=(^|/)(lean-toolchain|lake-manifest\\.json|lakefile[^/]*)\$|^scripts/check_audit\\.sh\$|^scripts/land/}"
 
 export LAND_WORKTREE LAND_LOCK LAND_STATE LAND_REMOTE LAND_CHAIN LAND_BRANCH_PREFIX LAND_CORPUS LAND_SPLITS LAND_STREAMS \
+  LAND_BUILD_THREADS LAND_BUILD_NICE LAND_BUILD_MEM \
   LAND_TMP LAND_PT_PARTS LAND_MACHINE_ROOTS LAND_MACHINE_KINDS LAND_EXPECT_SIDECARS LAND_STAGE_PASSTABLE LAND_STAGE_MACHINE LAND_HOLD_PATHS

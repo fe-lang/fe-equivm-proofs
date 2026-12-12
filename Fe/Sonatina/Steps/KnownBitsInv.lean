@@ -1,4 +1,5 @@
 import Fe.Sonatina.Steps.SchemasStep
+import Fe.Sonatina.Steps.SchemasCheck
 import Fe.Sonatina.Steps.L2
 
 /-!

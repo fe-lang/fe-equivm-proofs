@@ -4,7 +4,7 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 /-!
 # The module optimizer's record on a corpus
 
-`lake lean scripts/ModOptCount.lean -- --run scripts/ModOptCount.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 15)
+`lake lean scripts/ModOptCount.lean -- --run scripts/ModOptCount.lean ROOT…`: for each sidecar (`*.sidecar.json`, version 16)
 under each `ROOT`, read the profile and the record of the module optimizer (`ModRead.recordOf`, which replays it from
 `ir_unoptimized` to `ir`) and the two modules (`Select.moduleOfUnoptimized`, `Select.moduleOf`), and decide
 `ModOpt.check U M mo` with the sidecar's symbol tables.  Prints one line per sidecar, tab separated:

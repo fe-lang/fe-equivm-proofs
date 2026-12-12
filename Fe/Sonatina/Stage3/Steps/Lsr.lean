@@ -2,6 +2,7 @@ import Fe.Sonatina.Stage3.Steps.LsrAlias
 import Fe.Sonatina.Stage3.Steps.LsrPlan
 import Fe.Sonatina.Stage3.Steps.OptFacts
 import Fe.Sonatina.Cfg.AddArith
+import Fe.Sonatina.Cfg.Scope
 
 /-!
 # The `loop_strength_reduce` checker (`s3/loops`)
@@ -84,16 +85,18 @@ def checkFunc (structs : List (String × List Ty)) (fams : List Fam) (f f' : HFu
   let f₁ := LsrPlan.mid f f'
   let L := LsrPlan.aliasesOf f₁ f'
   let X := xOf f₁ fams
-  let D := Steps.defsOf f₁.skel
-  AddFresh.addOkWithB AddFresh.arithInst f f₁ && hPre f₁ && intVarsOk f₁ X && fams.all (famOk structs f₁ X D) &&
-    L.all (fun q => entryOk structs f₁ X D fams q.1 q.2) && coveredB f₁ D L && decide (mapFunc L f₁ = f')
+  let S := DomScope.of f₁
+  AddFresh.addOkWithB AddFresh.arithInst f f₁ && hPreWith S.skel S.dom && intVarsOk f₁ X &&
+    fams.all (famOk structs f₁ X S.defs S.dom) &&
+    L.all (fun q => entryOk structs f₁ X S.defs S.dom fams q.1 q.2) && coveredB f₁ S.defs S.dom L &&
+    decide (mapFunc L f₁ = f')
 
 /-- A pair `checkFunc` accepts is a refinement. -/
 theorem checkFunc_sound {structs : List (String × List Ty)} {fams : List Fam} {f f' : HFunc}
     (h : checkFunc structs fams f f' = true) (c : H.Ctx) (I : ExecutionEnv) (hc : c.structs = structs) :
     FuncSim (HLang c I) (Rel.eqSub (HLang c I)) f' f := by
   unfold checkFunc at h
-  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  simp only [DomScope.hPreWith_of, DomScope.defs_of, DomScope.dom_of, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨⟨hadd, hP⟩, hX⟩, hfam⟩, hent⟩, hcov⟩, heq⟩ := h
   subst hc
   have hW : Wf c (LsrPlan.mid f f') (xOf (LsrPlan.mid f f') fams) fams (LsrPlan.aliasesOf (LsrPlan.mid f f') f') :=
@@ -166,16 +169,16 @@ def whyFunc (structs : List (String × List Ty)) (fams : List Fam) (f f' : HFunc
   let f₁ := LsrPlan.mid f f'
   let L := LsrPlan.aliasesOf f₁ f'
   let X := xOf f₁ fams
-  let D := Steps.defsOf f₁.skel
+  let S := DomScope.of f₁
   if !AddFresh.addOkWithB AddFresh.arithInst f f₁ then
     some "the output is not the input with fresh phis and arithmetic statements added (a created preheader, or another change)"
-  else if !hPre f₁ then some "the input with the additions is not in strict SSA form"
+  else if !hPreWith S.skel S.dom then some "the input with the additions is not in strict SSA form"
   else if !intVarsOk f₁ X then some "the induction variables are not integers"
-  else if !fams.all (famOk structs f₁ X D) then
+  else if !fams.all (famOk structs f₁ X S.defs S.dom) then
     some "a recorded recurrence is not a phi at a loop header over an induction variable, a preheader value and a step in the latch"
-  else if !L.all (fun q => entryOk structs f₁ X D fams q.1 q.2) then
+  else if !L.all (fun q => entryOk structs f₁ X S.defs S.dom fams q.1 q.2) then
     some "an address replaced is not read from the base and the induction variable to the recurrence's address"
-  else if !coveredB f₁ D L then some "the new address is not in scope where the old one is read"
+  else if !coveredB f₁ S.defs S.dom L then some "the new address is not in scope where the old one is read"
   else if !decide (mapFunc L f₁ = f') then some "an old address is replaced by two different new ones"
   else none
 

@@ -1,5 +1,4 @@
 import Fe.Sonatina.Global
-import Fe.Sonatina.Plan
 import Fe.Sonatina.Steps.Eq
 
 /-!

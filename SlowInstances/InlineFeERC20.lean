@@ -5,7 +5,7 @@ import Fe.Sonatina.Stage3.Steps.InlineInstance
 
 `FeERC20.modopt_check : ModOpt.check FeERC20.U FeERC20.M FeERC20.mo [] [] = true`, by `inline_instance`, for FeERC20
 compiled with the one-round module schedule `Inline, DeadFuncElim` (`inline1`, fixture
-`Fe/Sonatina/Stage3/Steps/ModTests/FeERC20.inline1.sidecar.json` from `s4/cutover/first15/inline1/FeERC20`): the module
+`Fe/Sonatina/Stage3/Steps/ModTests/FeERC20.inline1.sidecar.json` from `s4/v24/rungs/inline1/FeERC20`): the module
 optimizer's slice alone, not `slice3g_sound`.  The `inline` pass inlines 291 call sites into 22 callers and drops 123
 functions.  About 775 s and 9.4 GB on mb16: this library is not among the default targets; build it with
 `lake build SlowInstances`.

@@ -6,8 +6,8 @@ import Fe.IR.Load
 /-!
 # The compiler's record as read: classes from N types, gaps in dead code, and a plan of the folded body renamed
 
-`Reader` (corpus v23-l2 `top265-O0/const_trait_provider_contract/Reader`, `-O0`, record version 2; fixtures in
-`Link2/Tests/`, the sidecar byte-identical to corpus v23's).
+`Reader` (corpus v24 `top265-O0/const_trait_provider_contract/Reader`, `-O0`, record version 3; fixtures in
+`Link2/Tests/`, the sidecar byte-identical to the corpus's).
 
 - The record marks the classes it has no `Class` for `{"unsupported": kind}`; the reader takes each from the value's N
   type (`Read.resolve`, `Read.effectClass`) when the compiler's kind is that class's.  Three of Reader's: a struct by
@@ -33,7 +33,7 @@ fe_program P from "Fe/Sonatina/Link2/Tests/Reader.O0.spec-ir.json" using lib
 select_fixture ir "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json"
 select_unoptimized irU "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json" like ir
 
-/- The compiler's lowering record of the same compile (`Tests/Reader.O0.link2.json`, corpus v23-l2's). -/
+/- The compiler's lowering record of the same compile (`Tests/Reader.O0.link2.json`, corpus v24's). -/
 link2_plan records from "Fe/Sonatina/Link2/Tests/Reader.O0.link2.json"
   for P from "Fe/Sonatina/Link2/Tests/Reader.O0.spec-ir.json" using lib
   on irU from "Fe/Sonatina/Link2/Tests/Reader.O0.sidecar.json"
@@ -77,5 +77,60 @@ theorem returnValue_params : records.return_value.arity = 2 := rfl
 
 /-- The checker, against the spec-ir's body, refuses it. -/
 theorem reject_returnValue : checkFns P irU.module [records.return_value] = false := by decide +kernel
+
+/-! ## Record version 3: the reference classes
+
+The writer's four new class shapes read, strictly, as the kind a plan had before (`{"unsupported": kind}`), so each plan
+is refused for the reason it was.  The record's version is 3 only. -/
+
+open Lean in
+/-- The kind the reader gives the class of JSON text `s`, or none if it refuses it. -/
+def kindOf (s : String) : Option String :=
+  match Json.parse s >>= Read.cls with
+  | .ok (.kind k) => some k
+  | _ => none
+
+private def laneJson : String := "{\"lane\": {\"offset\": 1, \"width\": 2, \"shared\": true}}"
+
+#guard kindOf "{\"scalar\": {\"role\": \"pointer\", \"space\": \"memory\", \"word\": {\"bits\": 256, \"signed\": false}}}" == some "scalar"
+#guard kindOf "{\"providerRef\": {\"space\": \"code\", \"view\": \"whole\"}}" == some "providerRef"
+#guard kindOf "{\"providerRef\": {\"space\": \"code\", \"view\": {\"variant\": 1}}}" == some "providerRef"
+#guard kindOf s!"\{\"providerRef\": \{\"space\": \"storage\", \"view\": {laneJson}}}" == some "providerRef"
+#guard kindOf s!"\{\"providerRef\": \{\"space\": \"transient\", \"view\": {laneJson}}}" == some "providerRef"
+#guard kindOf "{\"constRef\": {\"view\": \"whole\"}}" == some "constRef"
+#guard kindOf "{\"objectRef\": {\"view\": \"whole\"}}" == some "objectRef"
+#guard kindOf "{\"objectRef\": {\"view\": {\"variant\": 0}}}" == some "objectRef"
+#guard kindOf s!"\{\"objectRef\": \{\"view\": {laneJson}}}" == some "objectRef"
+-- the shapes the writer has no use for, and every other deviation, are refused
+#guard kindOf "{\"scalar\": {\"role\": \"plain\", \"space\": \"memory\", \"word\": {\"bits\": 256, \"signed\": false}}}" == none
+#guard kindOf "{\"scalar\": {\"role\": \"pointer\", \"space\": \"storage\", \"word\": {\"bits\": 256, \"signed\": false}}}" == none
+#guard kindOf "{\"scalar\": {\"role\": \"pointer\", \"space\": \"memory\", \"word\": {\"bits\": \"256\", \"signed\": false}}}" == none
+#guard kindOf "{\"scalar\": {\"role\": \"pointer\", \"space\": \"memory\"}}" == none
+#guard kindOf "{\"scalar\": {\"role\": \"pointer\", \"space\": \"memory\", \"word\": {\"bits\": 256, \"signed\": false}, \"x\": 1}}" == none
+#guard kindOf "{\"providerRef\": {\"space\": \"memory\", \"view\": \"whole\"}}" == none
+#guard kindOf "{\"providerRef\": {\"space\": \"calldata\", \"view\": \"whole\"}}" == none
+#guard kindOf "{\"providerRef\": {\"space\": \"storage\", \"view\": \"whole\"}}" == none
+#guard kindOf s!"\{\"providerRef\": \{\"space\": \"calldata\", \"view\": {laneJson}}}" == none
+#guard kindOf "{\"providerRef\": {\"space\": \"code\"}}" == none
+#guard kindOf "{\"providerRef\": \"code\"}" == none
+#guard kindOf "{\"constRef\": {\"view\": \"partial\"}}" == none
+#guard kindOf "{\"constRef\": {}}" == none
+#guard kindOf "{\"objectRef\": {\"view\": \"whole\", \"x\": 1}}" == none
+#guard kindOf "{\"objectRef\": {\"view\": {\"lane\": {\"offset\": 1, \"width\": 2}}}}" == none
+#guard kindOf "{\"objectRef\": {\"view\": {\"variant\": \"0\"}}}" == none
+-- the older shapes still read as they did
+#guard kindOf "{\"unsupported\": \"objectRef\"}" == some "objectRef"
+#guard kindOf "{\"unsupported\": \"scalar\"}" == some "scalar"
+#guard kindOf "{\"unsupported\": \"view\"}" == none
+
+open Lean in
+/-- The plans of an empty lowering record of version `v`, read against Reader's program. -/
+def emptyRecord (v : Nat) : Except String (List (String × Except String FnRec)) :=
+  Read.planOf P (fun _ => none) pure irU.module
+    s!"\{\"version\": {v}, \"object\": \"C\", \"specIrError\": null, \"bodies\": [], \"plans\": []}"
+
+#guard (emptyRecord 3).isOk
+#guard (emptyRecord 2) matches .error "lowering record version 2, this reader reads 3"
+#guard (emptyRecord 4) matches .error "lowering record version 4, this reader reads 3"
 
 end Fe.Link2.Reader

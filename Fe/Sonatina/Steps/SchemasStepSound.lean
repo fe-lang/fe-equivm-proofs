@@ -66,18 +66,12 @@ theorem phis_nil_of_root {g : Func} (hwf : g.wf sig syms = true) (hv : (domTree 
   have hid : blk.id = b := by simpa using List.find?_some hb
   rcases hh : g.blocks.head? with _ | e
   · simp [DomTree.valid, hh] at hv
-  have hv' := hv
-  simp only [DomTree.valid, hh, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
-    Bool.not_eq_true', Option.isNone_iff_eq_none, beq_iff_eq] at hv'
-  rcases hv'.1.2 blk hmem with h | ⟨h, _⟩
-  · rw [hid, hr] at h; cases h
-  rcases h with h | h
-  · have hemem : e ∈ g.blocks := List.mem_of_mem_head? hh
-    have := block?_of_mem (Func.wf_ids hwf) hemem
-    rw [← h, hid, hb] at this
-    cases this
-    exact entry_phis hwf hh
-  · rw [hid, hroot] at h; cases h
+  have h := DomTree.valid_no_idom hv hh hmem (hid.symm ▸ hr) (hid.symm ▸ hroot)
+  have hemem : e ∈ g.blocks := List.mem_of_mem_head? hh
+  have := block?_of_mem (Func.wf_ids hwf) hemem
+  rw [← h, hid, hb] at this
+  cases this
+  exact entry_phis hwf hh
 
 /-- The point at the end of the block a block state was entered from. -/
 theorem sidePt_prev {g : Func} (hwf : g.wf sig syms = true) (hv : (domTree g).valid g = true)
@@ -96,9 +90,9 @@ theorem sidePt_prev {g : Func} (hwf : g.wf sig syms = true) (hv : (domTree g).va
 
 /-- A phi's operand from a reachable predecessor dominates the end of the predecessor. -/
 theorem domAt_of_phiUse {g : Func} (hwf : g.wf sig syms = true) {T : DomTree}
-    {p : Nat} {pblk : Block} (hpb : g.block? p = some pblk) {v : Nat}
-    (h : phiUseOk (defsOf g) T p (.var v) = true) : DomAt g T p pblk.body.length v := by
-  rcases phiUseOk_sound (Func.wf_ids hwf) h with hp | ⟨d, ha, hdef⟩
+    (he : T.eulerCheck = true) {p : Nat} {pblk : Block} (hpb : g.block? p = some pblk) {v : Nat}
+    (h : phiUseOkE (defsOf g) T p (.var v) = true) : DomAt g T p pblk.body.length v := by
+  rcases phiUseOkE_sound_of_check (Func.wf_ids hwf) he h with hp | ⟨d, ha, hdef⟩
   · exact Or.inl hp
   · by_cases hdp : d = p
     · subst hdp
@@ -417,13 +411,8 @@ theorem root_is_entry {g : Func} (hv : (domTree g).valid g = true) {b : Nat} {bl
   | none => rw [List.head?_eq_none_iff] at h0; rw [h0] at hmem; cases hmem
   | some e0 =>
     refine ⟨e0, rfl, ?_⟩
-    have hv' := hv
-    simp only [DomTree.valid, h0, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true,
-      Bool.not_eq_true', Option.isNone_iff_eq_none, beq_iff_eq] at hv'
-    rcases hv'.1.2 blk hmem with h1 | ⟨h1 | h1, _⟩
-    · rw [hid, hr] at h1; cases h1
-    · rw [← hid, h1]
-    · rw [hid, hroot] at h1; cases h1
+    have h := DomTree.valid_no_idom hv h0 hmem (hid.symm ▸ hr) (hid.symm ▸ hroot)
+    rw [← hid, h]
 
 /-- Entering the block of a related state. -/
 theorem SF.enter_approx (c : Ctx) {env' env : Env} {prev : Option Nat} {b : Nat}
@@ -481,9 +470,9 @@ theorem SF.enter_approx (c : Ctx) {env' env : Env} {prev : Option Nat} {b : Nat}
           (fun cls pts hm v y hv hyw h => entryGvn_sound rfl rfl rfl rfl
             (Sf.cs_empty (by rw [hm]; exact fun h => Mode.noConfusion h)) (Sf.cert hm).1 (Sf.cert hm).2
             c SP hkb (hgq cls pts hm qblk hqb).1 (hgq cls pts hm qblk hqb).2 hv hyw h)
-          (fun v hv => domAt_of_phiUse Sf.wf hqb (hv ▸ hssa φ hφ _ hin hqr))
+          (fun v hv => domAt_of_phiUse Sf.wf (ssa_euler Sf.hs) hqb (hv ▸ hssa φ hφ _ hin hqr))
           ((opsWf_block Sf.A.opsWf' hobm).1 φ' hφ' _ hin')
-          (fun w hw => domAt_of_phiUse Sf.wf' hqb' (hw ▸ hssa' φ' hφ' _ hin' hqr'))
+          (fun w hw => domAt_of_phiUse Sf.wf' (ssa_euler Sf.hs') hqb' (hw ▸ hssa' φ' hφ' _ hin' hqr'))
           (fun v x hv hx => Sf.A.keys _ hp v (by
             simp only [lineOps]; exact List.mem_map.mpr ⟨(o, q), hin, by rw [hv]⟩) x hx)
       obtain ⟨hs₁, hd₁⟩ := enter_sub hes hds hobm hS (hU.phis hmem) he₁' he₁

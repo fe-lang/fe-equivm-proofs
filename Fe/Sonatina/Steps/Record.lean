@@ -96,4 +96,9 @@ structure MachineSteps where
 def MachineSteps.kinds (r : MachineSteps) : List StepKind :=
   r.passes.flatMap fun p => p.steps.map (·.kind)
 
+/-- The lowered module of a record, with the struct types `structs`, which no machine
+    instruction reads. -/
+def MachineSteps.module (r : MachineSteps) (structs : List (String × List Ty)) : Module :=
+  ⟨structs, r.lowered.map (·.func)⟩
+
 end Fe.Sonatina.Steps

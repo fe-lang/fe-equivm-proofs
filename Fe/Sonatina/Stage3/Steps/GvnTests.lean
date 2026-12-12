@@ -568,7 +568,7 @@ def ipOut : String := branch "" "" "" ("v30.i1 = phi (0.i1 block1) (1.i1 block2)
 -- refuses it too (`enter` reads the first operand from `block1`, 1; the check asks every operand from it to be the fold, 0)
 def ipInst : H.HInst := .base (.cast .bitcast (.var 20) (.int 1))
 #guard match read ipOut, read (ipOut.replace "(0.i1 block1)" "(1.i1 block1) (0.i1 block1)") with
-  | .ok g, .ok g' => Gvn.phiOk g [] [(30, ipInst)] 30 ipInst && !Gvn.phiOk g' [] [(30, ipInst)] 30 ipInst
+  | .ok g, .ok g' => Gvn.phiOk (Gvn.Scope.of g) g [] [(30, ipInst)] 30 ipInst && !Gvn.phiOk (Gvn.Scope.of g') g' [] [(30, ipInst)] 30 ipInst
   | _, _ => false
 -- the operands in another order than the phi read: paired by block
 #guard accepts ipIn (branch "" "" "" ("v30.i1 = phi (1.i1 block2) (0.i1 block1);\n" ++ ipTail))

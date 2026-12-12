@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.HopCheck
+import Fe.Sonatina.Cfg.HopRel
 
 /-!
 # The simulation of a block duplication (`s4/passes/DESIGN-CFG.md` §3, tip T3)

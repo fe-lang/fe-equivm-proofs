@@ -314,4 +314,193 @@ theorem enterFacts_holds {structs : List (String × List Ty)} {G : Facts} {e e�
           (j := j) (d := (φ.dst, φ.ty)) (by simp [hj]) hvj, hlt, hsat⟩
   · exact (Facts.holds_erase hG hframe).1 v i hB
 
+/-! ## Map-backed edge refinement and block-entry checks -/
+
+/-- The branch condition variable that `edgeFacts` inspects for terminator `t`, or `none` if none. -/
+def brVar : HTerm → Option Nat
+  | .base (.br (.var cv) nz z) => if nz = z then none else some cv
+  | _ => none
+
+/-- Map-backed `Facts.refine` (`FactsM.refine_equiv`). -/
+def FactsM.refine (M : FactsM) (k : Cond) (pol : Bool) : FactsM :=
+  match k with
+  | .cmp _ op a b =>
+    match M.opIv a, M.opIv b with
+    | some ia, some ib =>
+      let r : Option (Iv × Iv) := match op, pol with
+        | .lt, true | .ge, false => some (ia.refLt ib)
+        | .ge, true | .lt, false => some (ia.refGe ib)
+        | .le, true | .gt, false => some (ia.refLe ib)
+        | .gt, true | .le, false => some (ia.refGt ib)
+        | .eq, true | .ne, false => some (ia.meet ib, ib.meet ia)
+        | .eq, false | .ne, true => some (ia.dropPoint ib, ib.dropPoint ia)
+        | _, _ => none
+      match r with
+      | some (ia', ib') => (M.setIv a ia').setIv b ib'
+      | none => M
+    | _, _ => M
+  | .isZero _ a =>
+    match M.opIv a with
+    | some ia => M.setIv a (if pol then ia.meet ⟨0, 0⟩ else ia.meet ⟨1, ia.hi⟩)
+    | none => M
+
+theorem FactsM.refine_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (k : Cond) (pol : Bool) :
+    (M.refine k pol).Equiv target (F.refine k pol) := by
+  cases k with
+  | cmp _ op a b =>
+    unfold FactsM.refine Facts.refine
+    simp only [h.opIv_eq]
+    cases F.opIv a with
+    | none => exact h
+    | some ia =>
+      cases F.opIv b with
+      | none => exact h
+      | some ib =>
+        dsimp only
+        split
+        · exact (h.setIv_equiv _ _).setIv_equiv _ _
+        · exact h
+  | isZero _ a =>
+    unfold FactsM.refine Facts.refine
+    simp only [h.opIv_eq]
+    cases F.opIv a with
+    | none => exact h
+    | some ia => exact h.setIv_equiv _ _
+
+theorem FactsM.Equiv.refine_equiv {target : Option Nat} {M : FactsM} {F : Facts} (h : M.Equiv target F) (k : Cond) (pol : Bool) :
+    (M.refine k pol).Equiv target (F.refine k pol) := FactsM.refine_equiv h k pol
+
+/-- Map-backed `edgeFacts` (`edgeFactsM_equiv`). -/
+def edgeFactsM (M : FactsM) (t : HTerm) (dest : Nat) : FactsM :=
+  match t with
+  | .base (.br (.var _) nz z) =>
+    if nz = z then M else
+    match M.cond.head? with
+    | some k => if dest = nz then M.refine k true else if dest = z then M.refine k false else M
+    | none => M
+  | _ => M
+
+theorem edgeFactsM_equiv {M : FactsM} {F : Facts} {t : HTerm} (h : M.Equiv (brVar t) F) (dest : Nat) :
+    (edgeFactsM M t dest).Equiv (brVar t) (edgeFacts F t dest) := by
+  cases t with
+  | base bi =>
+    cases bi with
+    | br c nz z =>
+      cases c with
+      | imm _ _ => exact h
+      | var cv =>
+        unfold edgeFactsM edgeFacts
+        by_cases hnz : nz = z
+        · subst hnz; simp only [↓reduceIte]; exact h
+        · have hbv : brVar (.base (.br (.var cv) nz z)) = some cv := by simp [brVar, hnz]
+          rw [hbv] at h ⊢
+          simp only [hnz, ↓reduceIte, h.head?_cond_eq]
+          cases F.cond.find? (·.dst == cv) with
+          | none => exact h
+          | some k =>
+            by_cases h1 : dest = nz
+            · subst h1; simp only [↓reduceIte]; exact h.refine_equiv k true
+            · by_cases h2 : dest = z
+              · subst h2; simp only [Ne.symm hnz, ↓reduceIte]; exact h.refine_equiv k false
+              · simp only [h1, h2, ↓reduceIte]; exact h
+    | _ => exact h
+  | _ => exact h
+
+private theorem lookup_append_eq {α : Type} : ∀ (A B : List (Nat × α)) (v : Nat),
+    (A ++ B).lookup v = match A.lookup v with | some x => some x | none => B.lookup v
+  | [], B, v => rfl
+  | (k, x) :: A, B, v => by
+    by_cases hv : (v == k) = true
+    · simp [List.lookup, hv]
+    · have hvf : (v == k) = false := Bool.eq_false_iff.mpr hv
+      simp [List.lookup, hvf, lookup_append_eq A B v]
+
+private theorem foldl_phiDsts_isSome : ∀ (ps : List Phi) (m : Steps.NatMap Unit) (v : Nat),
+    ((ps.foldl (fun m φ => m.insert φ.dst ()) m).find? v).isSome =
+      ((m.find? v).isSome || (ps.map (·.dst)).contains v)
+  | [], m, v => by simp
+  | φ :: ps, m, v => by
+    simp only [List.foldl_cons, List.map_cons, List.contains_cons, foldl_phiDsts_isSome ps,
+      Steps.NatMap.find?_insert]
+    by_cases hv : v = φ.dst
+    · subst hv; simp
+    · simp [hv, beq_false_of_ne hv]
+
+/-- Check `Facts.impliesIv (enterFacts F blk p) c` directly on `G : FactsM`, avoiding materializing `F.iv` as a list
+    (`impliesEnterM_eq`). -/
+def impliesEnterM (G : FactsM) (blk : HBlock) (p : Nat) (c : List (Nat × Iv)) : Bool :=
+  if blk.phis.isEmpty then
+    c.all fun q => match G.getIv q.1 with
+      | some j => j.subset q.2
+      | none => false
+  else
+    let phiIvs := blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
+      | some (o, _) => (G.opIv o).map (φ.dst, ·)
+      | none => none
+    let phiMap : Steps.NatMap Iv := .ofList phiIvs
+    let phiDsts : Steps.NatMap Unit := blk.phis.foldl (fun m φ => m.insert φ.dst ()) .empty
+    c.all fun q =>
+      let iv? := match phiMap.find? q.1 with
+        | some j => some j
+        | none => if (phiDsts.find? q.1).isSome then none else G.getIv q.1
+      match iv? with
+      | some j => j.subset q.2
+      | none => false
+
+theorem impliesEnterM_eq {target : Option Nat} {G : FactsM} {F : Facts} (h : G.Equiv target F)
+    (blk : HBlock) (p : Nat) (c : List (Nat × Iv)) :
+    impliesEnterM G blk p c = Facts.impliesIv (enterFacts F blk p) c := by
+  have hphi : (blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
+      | some (o, _) => (G.opIv o).map (φ.dst, ·)
+      | none => none) =
+      (blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
+      | some (o, _) => (F.opIv o).map (φ.dst, ·)
+      | none => none) := by
+    congr 1; funext φ; cases φ.incoming.find? (·.2 == p) with
+    | none => rfl
+    | some oo => dsimp only; rw [h.opIv_eq]
+  have herase : ∀ (ds : List Nat) (M : FactsM) (v : Nat),
+      (M.erase ds).getIv v = if ds.contains v then none else M.getIv v :=
+    fun ds M v => FactsM.getIv_erase M ds v
+  have hlookup : ∀ v, (enterFacts F blk p).lookup v =
+      match (blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
+          | some (o, _) => (G.opIv o).map (φ.dst, ·)
+          | none => none).lookup v with
+      | some j => some j
+      | none => if (blk.phis.map (·.dst)).contains v then none else G.getIv v := by
+    intro v
+    unfold enterFacts
+    rw [lookup_append_eq, hphi]
+    have he := (h.erase_equiv (blk.phis.map (·.dst))).1 v
+    rw [← he, herase]
+    cases List.lookup v (List.filterMap (fun φ => match List.find? (fun x => x.2 == p) φ.incoming with
+      | some (o, _) => Option.map (fun x => (φ.dst, x)) (F.opIv o)
+      | none => none) blk.phis) <;> rfl
+  unfold impliesEnterM Facts.impliesIv
+  split
+  · rename_i hemp
+    have hnil : blk.phis = [] := List.isEmpty_iff.mp hemp
+    congr 1; funext q
+    rw [hlookup q.1, hnil]; rfl
+  · dsimp only
+    congr 1; funext q
+    rw [hlookup q.1, Steps.NatMap.find?_ofList, foldl_phiDsts_isSome]
+    simp only [Steps.NatMap.find?_empty, Option.isSome_none, Bool.false_or]
+    cases List.lookup q.1 (List.filterMap (fun φ => match List.find? (fun x => x.2 == p) φ.incoming with
+      | some (o, _) => Option.map (fun x => (φ.dst, x)) (G.opIv o)
+      | none => none) blk.phis) <;> rfl
+
+/-- Compute the live intervals at the entry of `blk` entered from `p` directly from `G : FactsM`,
+    visiting only `blk.phis` and the variables in `live`. -/
+def enterLiveM (G : FactsM) (blk : HBlock) (p : Nat) (live : List Nat) : List (Nat × Iv) :=
+  if blk.phis.isEmpty then
+    live.filterMap fun v => (G.getIv v).map (v, ·)
+  else
+    let phiIvs := blk.phis.filterMap fun φ => match φ.incoming.find? (·.2 == p) with
+      | some (o, _) => (G.opIv o).map (φ.dst, ·)
+      | none => none
+    let phiDsts : Steps.NatMap Unit := blk.phis.foldl (fun m φ => m.insert φ.dst ()) .empty
+    phiIvs ++ live.filterMap fun v =>
+      if (phiDsts.find? v).isSome then none else (G.getIv v).map (v, ·)
+
 end Fe.Sonatina.Cfg.RangeH

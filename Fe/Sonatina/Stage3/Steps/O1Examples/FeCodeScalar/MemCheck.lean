@@ -1,4 +1,4 @@
-import Fe.Sonatina.Stage3.Steps.Slice3f
+import Fe.Sonatina.Stage3.Steps.Mem
 import Fe.Sonatina.Stage3.Steps.O1Examples.FeCodeScalar.S13Fixture
 
 /-! # FeCodeScalar at `-O1`: the memory legalization and the raw memory cleanup (`Mem.check`), in the kernel -/

@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.EnvFacts
+import Fe.Sonatina.Cfg.Scope
 import Fe.Sonatina.Stage3.Steps.AliasGen
 import Fe.Sonatina.Stage3.Steps.DefFacts
 import Fe.Sonatina.Stage3.Steps.AggAlias
@@ -83,27 +84,33 @@ theorem innerOf_eq {D : List (Nat × Ty)} {s : HStmt} {t : Nat} {o : Operand} (h
 
 /-- The inner casts of `g`: `(t, o)` for `t = bitcast o i256` as `innerOf` reads it. -/
 def innersOf (g : HFunc) : List (Nat × Operand) :=
-  g.blocks.flatMap fun b => b.body.filterMap (innerOf (Cfg.declsOf g))
+  let D := Cfg.declsOf g
+  g.blocks.flatMap fun b => b.body.filterMap (innerOf D)
 
 /-- The outer casts of `g` that `f₂` no longer defines: `(u, t)`. -/
 def lost (g f₂ : HFunc) : List (Nat × Nat) :=
+  let ids₂ := f₂.idSet
   g.blocks.flatMap fun b => b.body.filterMap fun s => match outerOf s with
-    | some (u, t) => if f₂.ids.contains u then none else some (u, t)
+    | some (u, t) => if inSet ids₂ u then none else some (u, t)
     | none => none
 
 /-- The aliases of the casts `f₂` lost: `u ↦ o` when `t = bitcast o i256` is an inner cast of `g`. -/
 def aliases (g f₂ : HFunc) : List (Nat × Operand) :=
-  (lost g f₂).filterMap fun (u, t) => ((innersOf g).lookup t).map fun o => (u, o)
+  let I := Steps.NatMap.ofList (innersOf g)
+  (lost g f₂).filterMap fun (u, t) => (I.find? t).map fun o => (u, o)
 
 /-- `u ↦ o` is an entry the proof can use: `u = bitcast t i1` is a statement of `g`, `t = bitcast o i256` is an inner cast, `o` is
     not itself aliased, and `o` is in scope at `u`'s statement. -/
-def entryOk (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (L : List (Nat × Operand)) (u : Nat) (o : Operand) : Bool :=
+def entryOk (g : HFunc) (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (I : Steps.NatMap Operand)
+    (L : List (Nat × Operand)) (u : Nat) (o : Operand) : Bool :=
   g.blocks.any fun b => b.body.zipIdx.any fun p => match outerOf p.1 with
-    | some (u', t) => u' == u && (innersOf g).lookup t == some o && aliasOp L o == o && useOk D T b.id p.2 o
+    | some (u', t) => u' == u && I.find? t == some o && aliasOp L o == o && useOk D T b.id p.2 o
     | none => false
 
 def castWf (g : HFunc) (L : List (Nat × Operand)) : Bool :=
-  L.all fun p => entryOk g (Steps.defsOf g.skel) g.dom L p.1 p.2
+  let S := DomScope.of g
+  let I := Steps.NatMap.ofList (innersOf g)
+  L.all fun p => entryOk g S.defs S.dom I L p.1 p.2
 
 /-- The check of a pair: `g` is well formed, its variables declared once, the entries are the casts of `g` `f₂` lost, and `f₂` is
     `g` with them substituted and the dead statements removed.  (No entry: refused, so that `AdceH` alone decides such pairs.) -/
@@ -153,7 +160,8 @@ theorem wf_of_castWf {g : HFunc} (hP : hPre g = true) {L : List (Nat × Operand)
   | some r =>
     obtain ⟨u', t⟩ := r
     have he3 : (u' == u && (innersOf g).lookup t == some o && aliasOp L o == o &&
-        useOk (Steps.defsOf g.skel) g.dom b.id k o) = true := by simpa [hx] using he2
+        useOk (Steps.defsOf g.skel) g.dom b.id k o) = true := by
+      simpa [hx, DomScope.defs_of, DomScope.dom_of, Steps.NatMap.find?_ofList] using he2
     simp only [Bool.and_eq_true, beq_iff_eq] at he3
     obtain ⟨⟨⟨hu, hin⟩, -⟩, huse⟩ := he3
     subst hu

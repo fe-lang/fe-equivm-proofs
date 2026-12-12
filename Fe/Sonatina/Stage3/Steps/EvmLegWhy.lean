@@ -141,6 +141,7 @@ theorem spec_of_whyWith {M : HModule} {f f' : HFunc} {m : List (Nat × Nat)}
   split_ifs at h with hp
   have hP : hPre f = true := by simpa using hp
   have h : whyRest M f f' m = none := by
+    rw [← whyRestM_eq]
     cases hty : typesWhy M.structs f <;> simp_all
   unfold whyRest at h
   split_ifs at h with h1 h2 h3 h4 h5
