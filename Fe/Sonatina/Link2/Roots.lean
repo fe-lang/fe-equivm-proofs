@@ -20,8 +20,9 @@ The roots `RootsInv` relates:
 - a root the plan holds in a U parameter: a provider's, located, the parameter holding it as a whole-slot place in the
   root's space (A7);
 - a local slot or a parameter's place U promotes to SSA values (`ssaSlot`, C8): located at a whole cell of the frame's
-  own, no other such slot at the same cell; when the slot state names a U operand and a class for it (set by the template that stores it, not
-  read from the root's type), the cell holds a value related to the operand under that class, one that reads no cell;
+  own, no other such slot at the same cell; when the slot state names a U operand and a class for it (set by the
+  template that stores it, not read from the root's type), the cell holds a value related to the operand under that
+  class, one that reads no cell;
 - a root of a root provider (the `Evm` object): located at a plain reference (`plainRef`: no entry lane, no partial
   lane), the caller's effect argument (`EffectsOk`) or a fresh cell.
 

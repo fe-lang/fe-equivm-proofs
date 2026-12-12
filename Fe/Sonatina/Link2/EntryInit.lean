@@ -490,7 +490,7 @@ theorem callFunc_emptyBody {P : Program} {f : FuncId} (he : emptyBody P f = true
           helpers := [], values := [], roots := [], stmts := [], phis := [], paramStores := [], edges := [],
           sides := [], terms := [] }
       have hE : EntryFacts P b r0 [] := by
-        refine ⟨by simp [r0, FnRec.arity, hpc], rfl, List.nodup_nil, noFlags_of hdr, ?_, ?_, ?_⟩
+        refine ⟨by simp [r0, FnRec.arity, hpc], rfl, List.nodup_nil, noFlags_of hdr, ?_, ?_, by simp [hin], ?_⟩
         · intro k info hk'; simp [hro] at hk'
         · intro input hm; simp [hin] at hm
         · intro k p hk'; simp [r0] at hk'
