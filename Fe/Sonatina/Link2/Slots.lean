@@ -487,7 +487,7 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   · -- store: the slot's cell written
     simp only at hst
     subst hst
-    obtain ⟨-, info, name, hk, -⟩ := ssaSlot_kind hsl
+    obtain ⟨-, info, hk, -⟩ := ssaSlot_kind hsl
     obtain ⟨id, hfr, hbase, hid, -⟩ := _hinv.roots.slots k hsl
     obtain ⟨y, hy, hry⟩ := _hinv.vals op.value c hc
     rw [ho] at hry
@@ -530,7 +530,7 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   · -- load: the slot's value
     simp only at hst
     subst hst
-    obtain ⟨-, info, name, hk, -⟩ := ssaSlot_kind hsl
+    obtain ⟨-, info, hk, -⟩ := ssaSlot_kind hsl
     obtain ⟨id, hfr, -, -, hcont⟩ := _hinv.roots.slots k hsl
     obtain ⟨-, y, hy, hry⟩ := hcont o c hl
     have hv' : v < fr.env.size := _hinv.envSize ▸ hv
@@ -544,7 +544,7 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   · -- makeView: a view of the slot's cell
     simp only at hst
     subst hst
-    obtain ⟨-, info, name, hk, -⟩ := ssaSlot_kind hsl
+    obtain ⟨-, info, hk, -⟩ := ssaSlot_kind hsl
     obtain ⟨id, hfr, -, -, hcont⟩ := _hinv.roots.slots k hsl
     obtain ⟨-, y, hy, hry⟩ := hcont o c hl
     have hv' : v < fr.env.size := _hinv.envSize ▸ hv
