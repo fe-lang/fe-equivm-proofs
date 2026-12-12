@@ -152,7 +152,9 @@ theorem slotRoot_kept {info : RootInfo} (h : slotRoot info = true) :
 
 /-- The root `k` is a local slot or a parameter's place U promotes to SSA values (C8). -/
 def ssaSlot (b : Body) (r : FnRec) (k : RootId) : Bool :=
-  r.root k == some .ssa && (b.roots[k]?).any slotRoot
+  (match r.root k with
+    | some .ssa | some (.param _) => true
+    | _ => false) && (b.roots[k]?).any slotRoot
 
 /-- A root that is no temporary and no capability's representation: a definition keeps its location. -/
 theorem setVal_roots_kept {fr : Frame} {v : ValueId} {y : Value} {k : RootId} {ref : Option Ref} {info : RootInfo}
@@ -167,9 +169,13 @@ theorem setVal_roots_kept {fr : Frame} {v : ValueId} {y : Value} {k : RootId} {r
   · rfl
 
 theorem ssaSlot_kind {b : Body} {r : FnRec} {k : RootId} (h : ssaSlot b r k = true) :
-    r.root k = some .ssa ∧ ∃ info, b.roots[k]? = some info ∧ slotRoot info = true := by
-  simp only [ssaSlot, Bool.and_eq_true, beq_iff_eq, Option.any_eq_true] at h
-  exact ⟨h.1, h.2⟩
+    (r.root k = some .ssa ∨ ∃ p, r.root k = some (.param p)) ∧
+      ∃ info, b.roots[k]? = some info ∧ slotRoot info = true := by
+  simp only [ssaSlot, Bool.and_eq_true, Option.any_eq_true] at h
+  refine ⟨?_, h.2⟩
+  cases hr : r.root k with
+  | none => simp [hr] at h
+  | some src => cases src <;> simp_all
 
 /-! ## The relation -/
 
@@ -179,8 +185,11 @@ structure RootsInv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Bod
     (x : SlotAbs) (env : HEnv) : Prop where
   /-- A root the plan holds in a U parameter: a provider's, located, the parameter holding it as a whole-slot place in
       the root's space. -/
-  params : ∀ k info p, b.roots[k]? = some info → r.root k = some (.param p) → ∃ bd ref, info.kind = .provider bd ∧
-    fr.roots[k]? = some (some ref) ∧ ValRel G s (.stateRef info.space) (.ref ref) env[p]?
+  params : ∀ k info p, b.roots[k]? = some info → r.root k = some (.param p) →
+    ∃ (bd : Option ProviderBinding) (ref : Ref),
+      ((∃ bd', bd = some bd' ∧ info.kind = .provider bd') ∨ (bd = none ∧ slotRoot info = true)) ∧
+      ((∃ bd', info.kind = .provider bd') → fr.roots[k]? = some (some ref)) ∧
+      ((∃ bd', info.kind = .provider bd') → ValRel G s (.stateRef info.space) (.ref ref) env[p]?)
   /-- A promoted slot: at a whole cell of the frame's own, which holds a value related to the slot's U operand under
       the slot's class, one that reads no cell. -/
   slots : ∀ k, ssaSlot b r k = true → ∃ id, fr.roots[k]? = some (some (.cell id [])) ∧ base ≤ id ∧
@@ -209,8 +218,10 @@ theorem RootsInv.roots_setVal {v : ValueId} {y : Value} (h : RootsInv G s base P
       (fr.setVal v y).roots[k]? = some (some ref)) ∧
     (∀ k, ssaSlot b r k = true → ∀ ref, fr.roots[k]? = some ref → (fr.setVal v y).roots[k]? = some ref) := by
   refine ⟨fun k info p hi hr ref href => ?_, fun k hk ref href => ?_⟩
-  · obtain ⟨bd, -, hkind, -, -⟩ := h.params k info p hi hr
-    exact setVal_roots_kept href (hb ▸ hi) fun src => by rw [hkind]; exact ⟨nofun, nofun⟩
+  · obtain ⟨bd, ref, hkind, -, -⟩ := h.params k info p hi hr
+    rcases hkind with ⟨bd', -, hk'⟩ | ⟨-, hsr⟩
+    · exact setVal_roots_kept href (hb ▸ hi) fun src => by rw [hk']; exact ⟨nofun, nofun⟩
+    · exact setVal_roots_kept href (hb ▸ hi) (slotRoot_kept hsr)
   · obtain ⟨-, info, hi, hsr⟩ := ssaSlot_kind hk
     exact setVal_roots_kept href (hb ▸ hi) (slotRoot_kept hsr)
 
@@ -221,7 +232,7 @@ theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r f
   refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
     fun k info bd hi hk hsrc => ?_, h.paramsLt⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
-    exact ⟨bd, ref, hkind, hp k info p hi hr ref hfr, hv⟩
+    exact ⟨bd, ref, hkind, fun hprov => hp k info p hi hr ref (hfr hprov), hv⟩
   · obtain ⟨id, hfr, hrest⟩ := h.slots k hk
     exact ⟨id, hs k hk _ hfr, hrest⟩
   · obtain ⟨id₁, hf₁, -⟩ := h.slots k₁ h₁
@@ -244,7 +255,7 @@ theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ r
   refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, h.distinct, h.rootProvs,
     fun k p ad hr he => h.paramsLt k p ad hr (by rwa [← hag p (param_mem_rootVars hr)])⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
-    exact ⟨bd, ref, hkind, hfr, by rw [hag p (param_mem_rootVars hr)]; exact hv⟩
+    exact ⟨bd, ref, hkind, hfr, fun hprov => by rw [hag p (param_mem_rootVars hr)]; exact hv hprov⟩
   · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hk
     refine ⟨id, hfr, hb, hid, fun o c ho => ?_⟩
     obtain ⟨hc, y, hy, hr⟩ := hv o c ho
@@ -258,7 +269,7 @@ theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G') (hk
     RootsInv G' s' base P b r fr x env := by
   refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct, h.rootProvs, h.paramsLt⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
-    exact ⟨bd, ref, hkind, hfr, ValRel.mono hW hk _ hv⟩
+    exact ⟨bd, ref, hkind, hfr, fun hprov => ValRel.mono hW hk _ (hv hprov)⟩
   · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hsl
     refine ⟨id, hfr, hb, Nat.lt_of_lt_of_le hid hk.1, fun o c ho => ?_⟩
     obtain ⟨hc, y, hy, hr⟩ := hv o c ho
@@ -267,10 +278,11 @@ theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G') (hk
 /-- A root the plan holds in a U parameter: located, where the parameter holds it as a whole-slot place in the root's
     space. -/
 theorem RootsInv.param {k p : Nat} {info : RootInfo} (h : RootsInv G s base P b r fr x env)
-    (hk : b.roots[k]? = some info) (hr : r.root k = some (.param p)) :
+    (hk : b.roots[k]? = some info) (hr : r.root k = some (.param p))
+    (hp : ∃ bd, info.kind = .provider bd) :
     ∃ ref, fr.roots[k]? = some (some ref) ∧ ValRel G s (.stateRef info.space) (.ref ref) env[p]? := by
-  obtain ⟨bd, ref, -, hfr, hv⟩ := h.params k info p hk hr
-  exact ⟨ref, hfr, hv⟩
+  obtain ⟨_, ref, -, hfr, hv⟩ := h.params k info p hk hr
+  exact ⟨ref, hfr hp, hv hp⟩
 
 end Interface
 

@@ -80,7 +80,8 @@ def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonat
       | _ => valClass P b v == some ic
   | .param index _ sc, .root k =>
     !sc && decide (index < r.arity) && ssaSlot b r k && (b.roots[k]?).any (fun info => plainTy P info.ty) &&
-      (carrier? r params index).any (·.2.cellFree)
+      (carrier? r params index).any fun q =>
+        q.2.cellFree && (match r.root k with | some (.param p) => q.1 == p | _ => true)
   | _, _ => false
 
 /-- Where an input puts its argument: a value, or a root. -/
@@ -106,6 +107,7 @@ def rootOk (P : Program) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) (k 
       | _ => false) &&
     (emptyRootVal? P (P.types.size + 1) info.ty).isSome
   | .localSlot _, some .ssa | .paramPlace _, some .ssa => true
+  | .localSlot _, some (.param p) | .paramPlace _, some (.param p) => (params.map (·.1)).contains p
   | _, _ => false
 
 /-- A7: the body against its U function's parameters `params`: as many arguments as the plan's origin, one plan
@@ -589,7 +591,7 @@ theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat �
     cases tgt with
     | root k =>
       simp only [inputOk, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, Option.any_eq_true] at h
-      obtain ⟨⟨⟨⟨hsc, hi⟩, hs⟩, info, hk, hpl⟩, ⟨p, c⟩, hc, hcf⟩ := h
+      obtain ⟨⟨⟨⟨hsc, hi⟩, hs⟩, info, hk, hpl⟩, ⟨p, c⟩, hc, hcf, -⟩ := h
       subst hsc
       exact .inr ⟨index, sp, k, info, p, c, rfl, hi, hs, hk, hpl, hc, hcf⟩
     | value v =>
@@ -732,6 +734,8 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
       cases bd.source <;> simp
     · next name hkind _ => exact .inr (.inr (by simp [slotRoot, hkind]))
     · next name hkind _ => exact .inr (.inr (by simp [slotRoot, hkind]))
+    · next name p hkind _ => exact .inr (.inr (by simp [slotRoot, hkind]))
+    · next param p hkind _ => exact .inr (.inr (by simp [slotRoot, hkind]))
     · cases hro
   unfold enter
   simp only [hf, expectSome_some, pure_bind, hk, hpc, bne_self_eq_false, Bool.false_eq_true, ite_false]
@@ -1137,8 +1141,8 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       · cases hjj
   -- each root the plan holds in a U parameter: a provider's, located where the parameter holds it
   have hroot : ∀ (k : Nat) (info : RootInfo) (p : Nat), b.roots[k]? = some info → r.root k = some (.param p) →
-      ∃ bd ref, info.kind = .provider bd ∧ effectOf effects bd.provider = some ref ∧
-        ValRel W s (.stateRef info.space) (.ref ref) env[p]? := by
+      (∃ bd ref, info.kind = .provider bd ∧ effectOf effects bd.provider = some ref ∧
+        ValRel W s (.stateRef info.space) (.ref ref) env[p]?) ∨ slotRoot info = true := by
     intro k info p hk hrp
     have hro := he.roots k info hk
     unfold rootOk at hro
@@ -1158,12 +1162,14 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       rw [hpj'] at hpj
       simp only [Option.map_some, Option.some.injEq] at hpj
       subst hpj
-      refine ⟨bd, ref, hkind, href, ?_⟩
+      refine .inl ⟨bd, ref, hkind, href, ?_⟩
       rw [bindVals_get hp he.nodup hpj' hx]
       exact hrel
     · next bd hkind hrk => rw [hrp] at hrk; cases hrk
     · next name hkind hrk => rw [hrp] at hrk; cases hrk
     · next name hkind hrk => rw [hrp] at hrk; cases hrk
+    · next name p' hkind _ => exact .inr (by simp [slotRoot, hkind])
+    · next param p' hkind _ => exact .inr (by simp [slotRoot, hkind])
     · cases hro
   refine ⟨hbl, hst, ⟨hw, hpe, hbr, hss, ?_, ?_, ?_, ?_, hb, he.flags, by rw [hsz]; simp [frame0],
     by rw [pushRoots_size] at hsize; omega⟩, hrel⟩
@@ -1239,22 +1245,25 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     -- arguments, root providers at plain references
     refine ⟨fun k info p hk hrp => ?_, fun k hsl => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
       fun k info bd hk hkind hsrc => ?_, fun _ _ _ _ h => bindVals_empty_int_lt hp h⟩
-    · obtain ⟨bd, ref, hkind, href, hrr⟩ := hroot k info p hk hrp
-      have hsrc : bd.source matches .usesParam _ | .contractField _ := by
-        have hro := he.roots k info hk
-        unfold rootOk at hro
-        rw [hkind, hrp] at hro
-        simp only [Bool.and_eq_true] at hro
-        revert hro
-        cases bd.source <;> simp
-      have h := foldl_roots_keep (P := P) (b := b) (args := args) (ref := some ref) b.inputs.toList
-        (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (by simpa [frame0] using hk)
-        (fun src => by rw [hkind]; exact ⟨nofun, nofun⟩)
-        (by
-          simp [frame0, rootsFrom_get effects _ _ _ (by simpa using hk : b.roots.toList[k]? = some info)]
-          cases hs : bd.source <;> simp_all [rootRefAt])
-      rw [hfold] at h
-      exact ⟨bd, ref, hkind, h, ValRel.mono W.le_refl hkeep₀ _ hrr⟩
+    · rcases hroot k info p hk hrp with ⟨bd, ref, hkind, href, hrr⟩ | hsr
+      · have hsrc : bd.source matches .usesParam _ | .contractField _ := by
+          have hro := he.roots k info hk
+          unfold rootOk at hro
+          rw [hkind, hrp] at hro
+          simp only [Bool.and_eq_true] at hro
+          revert hro
+          cases bd.source <;> simp
+        have h := foldl_roots_keep (P := P) (b := b) (args := args) (ref := some ref) b.inputs.toList
+          (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (by simpa [frame0] using hk)
+          (fun src => by rw [hkind]; exact ⟨nofun, nofun⟩)
+          (by
+            simp [frame0, rootsFrom_get effects _ _ _ (by simpa using hk : b.roots.toList[k]? = some info)]
+            cases hs : bd.source <;> simp_all [rootRefAt])
+        rw [hfold] at h
+        exact ⟨some bd, ref, .inl ⟨bd, rfl, hkind⟩, fun _ => h, fun _ => ValRel.mono W.le_refl hkeep₀ _ hrr⟩
+      · exact ⟨none, .cell 0 [], .inr ⟨rfl, hsr⟩,
+          fun ⟨bd, hk'⟩ => by simp [slotRoot, hk'] at hsr,
+          fun ⟨bd, hk'⟩ => by simp [slotRoot, hk'] at hsr⟩
     · obtain ⟨-, info, hk, hsr⟩ := ssaSlot_kind hsl
       have hlt := allocsBefore_lt effects _ _ (by simpa using hk : b.roots.toList[k]? = some info)
         (slotRoot_allocRoot hsr)

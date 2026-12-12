@@ -65,18 +65,24 @@ theorem int256?_some {P : Program} {ty : TypeId} {sg : Bool} (h : int256? P ty =
 def storageRoot (P : Program) (b : Body) (r : FnRec) (k : RootId) : Option Nat :=
   match r.root k, b.roots[k]? with
   | some (.param p), some info =>
-    if info.space = .storage ∧ pinnedSpace P info.ty .storage = .storage then some p else none
+    match info.kind with
+    | .provider _ =>
+      if info.space = .storage ∧ pinnedSpace P info.ty .storage = .storage then some p else none
+    | _ => none
   | _, _ => none
 
 theorem storageRoot_some {P : Program} {b : Body} {r : FnRec} {k : RootId} {p : Nat}
     (h : storageRoot P b r k = some p) :
-    ∃ info, r.root k = some (.param p) ∧ b.roots[k]? = some info ∧ info.space = .storage ∧
-      pinnedSpace P info.ty .storage = .storage := by
+    ∃ info, r.root k = some (.param p) ∧ b.roots[k]? = some info ∧ (∃ bd, info.kind = .provider bd) ∧
+      info.space = .storage ∧ pinnedSpace P info.ty .storage = .storage := by
   unfold storageRoot at h
   split at h
   · next p' info hr hi =>
     split at h
-    · next hc => cases h; exact ⟨info, hr, hi, hc.1, hc.2⟩
+    · next bd hk =>
+      split at h
+      · next hc => cases h; exact ⟨info, hr, hi, ⟨bd, hk⟩, hc.1, hc.2⟩
+      · cases h
     · cases h
   · cases h
 
@@ -1841,8 +1847,8 @@ theorem Inv.storageRoot {W : W} {s : InterpState} {base : Nat} {P : Program} {b 
     {env : HEnv} {a : Abs} {k p : Nat} (hinv : Inv W s base P b r fr env a) (hroot : storageRoot P b r k = some p) :
     ∃ info ad, b.roots[k]? = some info ∧ pinnedSpace P info.ty .storage = .storage ∧
       fr.roots[k]? = some (some (.host .storage ad none)) ∧ env[p]? = some (.int 256 ad) := by
-  obtain ⟨info, hrk, hbk, hsp, hpin⟩ := storageRoot_some hroot
-  obtain ⟨ref, href, hrr⟩ := hinv.roots.param hbk hrk
+  obtain ⟨info, hrk, hbk, hprov, hsp, hpin⟩ := storageRoot_some hroot
+  obtain ⟨ref, href, hrr⟩ := hinv.roots.param hbk hrk hprov
   rw [hsp] at hrr
   obtain ⟨ad, rfl, ha⟩ := valRel_stateRef hrr
   exact ⟨info, ad, hbk, hpin, href, ha⟩
