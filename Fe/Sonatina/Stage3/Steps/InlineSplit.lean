@@ -57,4 +57,15 @@ theorem check_of_checkFrom {U M : Select.Handover} {mo : ModOpt.Rec} {si sr : Li
   have hs' : Select.check U.module M.initEntry M.runtimeEntry top = true := hi ▸ hr ▸ hs
   simp [ModOpt.check, hi, hr, hc, hs']
 
+/-- An empty pass is accepted without running any checker. -/
+theorem passOk_of_isEmpty {h : H.Object} {p : ModOpt.Pass} (hp : p.isEmpty = true) :
+    ModOpt.passOk h p = true := by
+  simp [ModOpt.passOk, hp]
+
+/-- An empty pass steps `checkFrom` without invoking a pass checker. -/
+theorem checkFrom_cons_empty {p : ModOpt.Pass} {ps : ModOpt.Rec} {h hb : H.Object}
+    (hc : ModOpt.checkFrom ps h = some hb) (hp : p.isEmpty = true) :
+    ModOpt.checkFrom (p :: ps) h = some (p.step.apply Changed.before hb) :=
+  checkFrom_cons_of hc (passOk_of_isEmpty hp)
+
 end Fe.Sonatina.Stage3.Place.Inline

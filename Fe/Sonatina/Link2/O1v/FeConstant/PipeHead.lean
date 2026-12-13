@@ -1,0 +1,13 @@
+import Fe.Sonatina.Stage3.Steps.PipeData
+
+namespace Fe.Link2.O1v.FeConstant
+
+open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place
+
+private noncomputable def hd_el_c_r_f0 : HFunc :=
+  HFunc.mk "contract_runtime_root_FeConstant" [] [] [HBlock.mk 0 [] [HStmt.mk [(1, Ty.int 256)] (HInst.base (Inst.evm EvmOp.calldataSize [])), HStmt.mk [(2, Ty.int 1)] (HInst.base (Inst.cmp CmpOp.lt (Operand.var 1) (Operand.imm 256 4)))] (HTerm.base (Term.br (Operand.var 2) 3 2)), HBlock.mk 2 [] [HStmt.mk [(4, Ty.int 256)] (HInst.base (Inst.evm EvmOp.calldataLoad [Operand.imm 256 0])), HStmt.mk [(6, Ty.int 256)] (HInst.base (Inst.bin BinOp.shr (Operand.imm 256 224) (Operand.var 4))), HStmt.mk [(7, Ty.int 32)] (HInst.base (Inst.cast CastOp.trunc (Operand.var 6) (Ty.int 32)))] (HTerm.base (Term.brTable (Operand.var 7) (some 3) [(Operand.imm 32 2243657065, 6)])), HBlock.mk 3 [] [] (HTerm.base (Term.evmRevert (Operand.imm 256 0) (Operand.imm 256 0))), HBlock.mk 6 [] [HStmt.mk [(11, Ty.int 256)] (HInst.base (Inst.evm EvmOp.callValue [])), HStmt.mk [(12, Ty.int 1)] (HInst.base (Inst.isZero (Operand.var 11)))] (HTerm.base (Term.br (Operand.var 12) 8 7)), HBlock.mk 7 [] [] (HTerm.base (Term.evmRevert (Operand.imm 256 0) (Operand.imm 256 0))), HBlock.mk 8 [] [] (HTerm.returnWord (Operand.imm 256 42))]
+
+noncomputable def head : Early.Head.Rec :=
+  { expandAbi := (.step ({ init := [], runtime := [] })), pruneFuncs := (.step ({ init := [], runtime := [] })), evmLegalize := (.step ({ changed := { init := [], runtime := [hd_el_c_r_f0] }, declsInit := none, declsRuntime := none })) }
+
+end Fe.Link2.O1v.FeConstant

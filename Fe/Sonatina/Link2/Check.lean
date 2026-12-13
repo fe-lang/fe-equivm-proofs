@@ -50,4 +50,15 @@ theorem check_runtime_sound {P : Program} {U : Select.Handover} {plan : Plan} (h
   simp only [check, Bool.and_eq_true] at hc
   exact runtimeOk_sound hc.2 si sr initLen runtimeLen creations
 
+/-- **The checker's soundness on all calls**: when no arm is left out (`uncovered := []`), every call admitting
+    `CalldataFits` is covered and ends as `P`'s `runtime` does. -/
+theorem check_runtime_sound_all {P : Program} {U : Select.Handover} {fns : List FnRec}
+    (hc : check P U { fns, uncovered := [] } = true)
+    (si sr : List (String × Nat × Nat)) (initLen runtimeLen : Nat) (creations : List (String × ByteArray)) :
+    HRefinesFe (Object.ofModule U.module U.initEntry U.runtimeEntry si sr) (feModel P initLen runtimeLen creations)
+      CalldataFits := by
+  have h := check_runtime_sound hc si sr initLen runtimeLen creations
+  intro I σ A feed out ho ha hout
+  exact h I σ A feed out ho ⟨ha, fun _ _ hmem => nomatch hmem⟩ hout
+
 end Fe.Link2

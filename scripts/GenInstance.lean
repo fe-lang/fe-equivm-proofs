@@ -10,6 +10,9 @@ import Fe.Sonatina.Stage3.Steps.ModStep
 import Fe.Sonatina.Stage3.Steps.ModOpt
 import Fe.Sonatina.Stage3.Steps.InlineSplit
 import Fe.Sonatina.Stage3.Steps.GroupWitnessCheck
+import Fe.IR.Json
+import Fe.Sonatina.Link2.Read
+import Fe.Sonatina.Link2.Check
 
 /-!
 # Standalone `.lean` contract instance generator
@@ -697,6 +700,8 @@ def writeOut (dir file content : String) : IO Unit := do
 /-- Summary of generated `slice3f` modules and handover metadata, reused by `runSlice3g`. -/
 structure Slice3fMeta where
   s : Sidecar
+  initBin : ByteArray
+  runtimeBin : ByteArray
   h : H.Object
   front : Early.Front.Rec
   head : Early.Head.Rec
@@ -957,7 +962,7 @@ def buildAllStepRefines : List String → String
   | [] => "(Group.AllStepRefines.nil _ _ _ _)"
   | t :: rest => s!"(Group.AllStepRefines.cons {t} {buildAllStepRefines rest})"
 
-def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String) : IO Slice3fMeta := do
+def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String) (nsOverride : Option String := none) : IO Slice3fMeta := do
   let text ← IO.FS.readFile sidecarPath
   let .ok (s, h, rr, ri) := slice1FixtureOf text
     | throw (IO.userError s!"slice1FixtureOf failed on {sidecarPath}")
@@ -1003,7 +1008,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     throw (IO.userError "pre-flight failed: Select.check")
   IO.println s!"pre-flight OK: {name} (deployTail = some {tailK}, runtimeSpills = {planRuntime.length}, initSpills = {planInit.length})"
 
-  let ns := s!"Fe.Generated.{name}"
+  let ns := nsOverride.getD s!"Fe.Generated.{name}"
   let imp (m : String) := s!"import {modPrefix}.{m}"
 
   -- Layer 0: Bin.lean (~0.80 GB)
@@ -1767,7 +1772,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       extraNames := extraNames ++ [modNm]
   let refinesDeps := ["Code", "ValidateInit", "ValidateRuntime", "CheckSpills", "PlaceCheck",
     "DeployCheck", "S13Check", "PreCheck", "MemCheck", "EarlyCheck", "HeadCheck", "FrontCheck", "SelectCheck"] ++ extraNames
-  return { s, h, front, head, early, mem, pre, before, ir, tailK, layer0Mods, layer1LightMods := layer1Light, layer1HeavyMods := layer1Heavy, refinesDeps }
+  return { s, initBin, runtimeBin, h, front, head, early, mem, pre, before, ir, tailK, layer0Mods, layer1LightMods := layer1Light, layer1HeavyMods := layer1Heavy, refinesDeps }
 
 def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String) : IO Unit := do
   let _ ← runSlice3fWithMeta sidecarPath initBinPath runtimeBinPath outDir modPrefix name
@@ -2689,10 +2694,16 @@ def fmtManifestEntry (modName layer tier : String) (deps : List String) : String
   "  {\"module\": " ++ fmtJsonStr modName ++ ", \"layer\": " ++ fmtJsonStr layer ++
     ", \"tier\": " ++ fmtJsonStr tier ++ ", \"deps\": " ++ fmtJsonStrList deps ++ "}"
 
-def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String)
-    (chunkSize : Nat := 25) : IO Unit := do
+structure Slice3gMeta where
+  s3f : Slice3fMeta
+  unopt : Select.Handover
+  isO0 : Bool
+  manifestEntries : Array String
+
+def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String)
+    (chunkSize : Nat := 25) (nsOverride : Option String := none) (emitAudit : Bool := true) : IO Slice3gMeta := do
   -- 1. Emit Slice3f files first
-  let s3f ← runSlice3fWithMeta sidecarPath initBinPath runtimeBinPath outDir modPrefix name
+  let s3f ← runSlice3fWithMeta sidecarPath initBinPath runtimeBinPath outDir modPrefix name nsOverride
   let text ← IO.FS.readFile sidecarPath
   let .ok U := Select.moduleOfUnoptimized text
     | throw (IO.userError s!"Select.moduleOfUnoptimized failed on {sidecarPath}")
@@ -2715,7 +2726,7 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
         | none => none
       else none).eraseDups
 
-  let ns := s!"Fe.Generated.{name}"
+  let ns := nsOverride.getD s!"Fe.Generated.{name}"
   let imp (m : String) := s!"import {modPrefix}.{m}"
   let mut manifestEntries : Array String := #[]
   for (m, ds) in s3f.layer0Mods do
@@ -2787,18 +2798,19 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
       s!"      ({objUnopt0}).init.GlobalsRead initBin :=\n" ++
       "  globalsRead_ir\n\n" ++
       s!"end {ns}\n"
-    writeOut outDir "Audit.lean" <|
-      s!"{imp "Slice3gRefines"}\n\n" ++
-      s!"#check @{ns}.refines_bin_unopt\n" ++
-      s!"#print axioms {ns}.refines_bin_unopt\n" ++
-      s!"#print axioms {ns}.deploy_code_bin_unopt\n" ++
-      s!"#print axioms {ns}.deployed_bin_unopt\n" ++
-      s!"#print axioms {ns}.globalsRead_unopt\n"
     manifestEntries := manifestEntries.push (fmtManifestEntry "Slice3gRefines" "2" "heavy" ["Refines"])
-    manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "3" "light" ["Slice3gRefines"])
-    writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
+    if emitAudit then
+      writeOut outDir "Audit.lean" <|
+        s!"{imp "Slice3gRefines"}\n\n" ++
+        s!"#check @{ns}.refines_bin_unopt\n" ++
+        s!"#print axioms {ns}.refines_bin_unopt\n" ++
+        s!"#print axioms {ns}.deploy_code_bin_unopt\n" ++
+        s!"#print axioms {ns}.deployed_bin_unopt\n" ++
+        s!"#print axioms {ns}.globalsRead_unopt\n"
+      manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "3" "light" ["Slice3gRefines"])
+      writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
     IO.println s!"generated -O0 slice3g instance in {outDir} (0 ModOpt leaves)"
-    return
+    return { s3f, unopt := U, isO0 := true, manifestEntries }
 
   -- 2. Replay ModOpt backwards to collect forward transitions + deduplicated HFunc store
   let mut st : FnStore := {}
@@ -3897,17 +3909,22 @@ def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : S
     s!"end {ns}\n"
   manifestEntries := manifestEntries.push (fmtManifestEntry "Slice3gRefines" "2" "heavy" ["Refines", "ModOptChain"])
 
-  writeOut outDir "Audit.lean" <|
-    s!"{imp "Slice3gRefines"}\n\n" ++
-    s!"#check @{ns}.refines_bin_unopt\n" ++
-    s!"#print axioms {ns}.refines_bin_unopt\n" ++
-    s!"#print axioms {ns}.deploy_code_bin_unopt\n" ++
-    s!"#print axioms {ns}.deployed_bin_unopt\n" ++
-    s!"#print axioms {ns}.globalsRead_unopt\n"
-  manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "3" "light" ["Slice3gRefines"])
-
-  writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
+  if emitAudit then
+    writeOut outDir "Audit.lean" <|
+      s!"{imp "Slice3gRefines"}\n\n" ++
+      s!"#check @{ns}.refines_bin_unopt\n" ++
+      s!"#print axioms {ns}.refines_bin_unopt\n" ++
+      s!"#print axioms {ns}.deploy_code_bin_unopt\n" ++
+      s!"#print axioms {ns}.deployed_bin_unopt\n" ++
+      s!"#print axioms {ns}.globalsRead_unopt\n"
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "3" "light" ["Slice3gRefines"])
+    writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
   IO.println s!"generated slice3g instance in {outDir} ({manifestEntries.size} modules total)"
+  return { s3f, unopt := U, isO0 := false, manifestEntries }
+
+def runSlice3g (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String)
+    (chunkSize : Nat := 25) (nsOverride : Option String := none) (emitAudit : Bool := true) : IO Unit := do
+  let _ ← runSlice3gWithMeta sidecarPath initBinPath runtimeBinPath outDir modPrefix name chunkSize nsOverride emitAudit
 
 /-- Batch mode for corpus sweeps: reads TSV rows `slug\tsidecar\toutDir\tmodPrefix\tname`,
     runs `runSlice3g` on each in a single Lean startup, and prints `BATCH\t<slug>\t<status>\t<ms>\t<detail>`. -/
@@ -3935,21 +3952,348 @@ def runSlice3gBatch (tsvPath : String) (chunkSize : Nat) : IO Unit := do
     | _ =>
       IO.println s!"BATCH\t<bad-row>\terror\t0\t{line}"
 
+
+/-! ## Mode 5: `e2e` end-to-end (`fe-spec` → `.bin`) whole-contract instance -/
+
+/-- String-literal-aware replacer quoting Lean keyword structure field names (`partial`, `at`)
+    emitted by `deriving Repr` for `Fe.IR` values. -/
+def fixIrRepr (s : String) : String := Id.run do
+  let cs := s.toList.toArray
+  let n := cs.size
+  let mut out : String := ""
+  let mut inStr : Bool := false
+  let mut esc : Bool := false
+  let mut i : Nat := 0
+  let matchAt (pos : Nat) (pat : String) : Bool := Id.run do
+    let ps := pat.toList.toArray
+    if pos + ps.size > n then return false
+    for j in [:ps.size] do
+      if cs[pos + j]! != ps[j]! then return false
+    return true
+  while i < n do
+    let c := cs[i]!
+    if inStr then
+      out := out.push c
+      if esc then esc := false
+      else if c == '\\' then esc := true
+      else if c == '"' then inStr := false
+      i := i + 1
+    else if c == '"' then
+      inStr := true
+      out := out.push c
+      i := i + 1
+    else if matchAt i "{ partial :=" then
+      out := out ++ "{ «partial» :="
+      i := i + 12
+    else if matchAt i ", partial :=" then
+      out := out ++ ", «partial» :="
+      i := i + 12
+    else if matchAt i "{ at :=" then
+      out := out ++ "{ «at» :="
+      i := i + 7
+    else if matchAt i ", at :=" then
+      out := out ++ ", «at» :="
+      i := i + 7
+    else
+      out := out.push c
+      i := i + 1
+  return out
+
+def repIr {α : Type} [Repr α] (x : α) : String :=
+  fixIrRepr (rep x)
+
+def fmtArrayBalanced {α : Type} (f : α → String) (xs : Array α) (chunk : Nat := 32) : String :=
+  s!"Array.mk ({fmtList f xs.toList chunk})"
+
+def fmtIrBlock (b : Fe.IR.Block) : String :=
+  s!"\{ params := {fmtArrayBalanced repIr b.params 32}, statements := {fmtArrayBalanced repIr b.statements 16}, terminator := {repIr b.terminator} }"
+
+def fmtIrBody (b : Fe.IR.Body) : String :=
+  s!"\{ paramCount := {b.paramCount}, inputs := {fmtArrayBalanced repIr b.inputs 32}, values := {fmtArrayBalanced repIr b.values 32}, roots := {fmtArrayBalanced repIr b.roots 32}, blocks := {fmtArrayBalanced fmtIrBlock b.blocks 16}, entry := {b.entry}, unsafeSplits := {repIr b.unsafeSplits}, drops := {repIr b.drops}, entries := {fmtArrayBalanced repIr b.entries 16}, requirements := {fmtArrayBalanced repIr b.requirements 32} }"
+
+def fmtIrFunc (f : Fe.IR.Func) : String :=
+  let kindStr := match f.kind with
+    | .intrinsic kind params result tyArgs =>
+      s!"Fe.IR.FuncKind.intrinsic ({repIr kind}) ({repIr params}) {result} ({repIr tyArgs})"
+    | .body owner projection dropImpl result body =>
+      s!"Fe.IR.FuncKind.body ({repIr owner}) {projection} {dropImpl} {result} ({fmtIrBody body})"
+  s!"\{ name := {fmtStr f.name}, mayReturn := {f.mayReturn}, kind := {kindStr} }"
+
+def fmtFnRec (r : Fe.Link2.FnRec) : String :=
+  s!"\{ symbol := {fmtStr r.symbol}, origin := {rep r.origin}, params := {fmtList rep r.params 32}, ret := {rep r.ret}, prologue := {fmtList rep r.prologue 32}, blocks := {fmtList rep r.blocks 32}, helpers := {fmtList rep r.helpers 32}, values := {fmtList rep r.values 32}, roots := {fmtList rep r.roots 32}, stmts := {fmtList rep r.stmts 32}, phis := {fmtList rep r.phis 32}, paramStores := {fmtList rep r.paramStores 32}, edges := {fmtList rep r.edges 32}, sides := {fmtList rep r.sides 32}, terms := {fmtList rep r.terms 32} }"
+
+def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryPath
+    outDir modPrefix name : String)
+    (chunkSize : Nat := 10)
+    (feProgram : Option (String × String) := none)
+    (nsOverride : Option String := none)
+    (emitAuditOpt : Option Bool := none) : IO Unit := do
+  -- 1. Link2 pre-flight checks before generating files
+  let sidecarText ← IO.FS.readFile sidecarPath
+  let .ok U0 := Select.moduleOfUnoptimized sidecarText
+    | throw (IO.userError s!"Select.moduleOfUnoptimized failed on {sidecarPath}")
+  let libText ← IO.FS.readFile libraryPath
+  let specIrText ← IO.FS.readFile specIrPath
+  let .ok linked := Fe.IR.Program.link libText specIrText
+    | throw (IO.userError s!"Fe.IR.Program.link failed on {libraryPath} + {specIrPath}")
+  let P := linked.program
+  unless P.contract.codeSlotCount == 0 do
+    throw (IO.userError s!"e2e pre-flight failed: codeSlotCount = {P.contract.codeSlotCount} != 0 (immutables unsupported)")
+  let ids (keys : Array String) : Std.HashMap String Nat :=
+    keys.zipIdx.foldl (fun m (k, i) => m.insert k i) {}
+  let funcIds := ids linked.funcKeys
+  let resolve := Fe.IR.Link.resolve (ids linked.typeKeys) funcIds
+  let link2Text ← IO.FS.readFile link2Path
+  let recs ← match Fe.Link2.Read.recordsOf P (fun k => funcIds[k]?) resolve U0.module link2Text with
+    | .ok rs => pure rs
+    | .error e => throw (IO.userError s!"Fe.Link2.Read.recordsOf failed on {link2Path}: {e}")
+  let plan : Fe.Link2.Plan := { fns := recs, uncovered := [] }
+  unless Fe.Link2.check P U0 plan == true do
+    throw (IO.userError s!"e2e pre-flight failed: Fe.Link2.check returned false on {name}")
+  let some embedName := Fe.Link2.initEmbed? U0.module U0.initEntry
+    | throw (IO.userError s!"e2e pre-flight failed: initEmbed? returned none on {name}")
+
+  -- 2. Emit Slice3g files (without Audit/manifest so e2e owns them)
+  let s3g ← runSlice3gWithMeta sidecarPath initBinPath runtimeBinPath outDir modPrefix name chunkSize nsOverride false
+  let s3f := s3g.s3f
+  let some (off, size) := s3f.before.init.symbols.lookup embedName
+    | throw (IO.userError s!"e2e pre-flight failed: before.init.symbols missing {embedName}")
+  unless s3f.s.runtimeAt == some (off, size) do
+    throw (IO.userError s!"e2e pre-flight failed: s.runtimeAt ({repr s3f.s.runtimeAt}) != some ({off}, {size})")
+  let initLen := (s3f.before.init.symbols.lookup ".").map Prod.snd |>.getD s3f.initBin.size
+  let runtimeLen := (s3f.before.runtime.symbols.lookup ".").map Prod.snd |>.getD s3f.runtimeBin.size
+  unless s3f.runtimeBin.size < 2 ^ 256 do
+    throw (IO.userError s!"e2e pre-flight failed: runtimeBin.size >= 2^256")
+
+  let ns := nsOverride.getD s!"Fe.Generated.{name}"
+  let imp (m : String) := s!"import {modPrefix}.{m}"
+  let emitAudit := emitAuditOpt.getD feProgram.isNone
+  let mut manifestEntries := s3g.manifestEntries
+
+  -- 3. Emit Link2Prog.lean (either `fe_program` macro mode or zero-macro sharded mode)
+  match feProgram with
+  | some (relLib, relSpecIr) =>
+    writeOut outDir "Link2Prog.lean" <|
+      "import Fe.IR.Load\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      s!"fe_library lib from {fmtStr relLib}\n" ++
+      s!"fe_program P from {fmtStr relSpecIr} using lib\n\n" ++
+      s!"end {ns}\n"
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Prog" "0" "light" [])
+  | none =>
+    let mut tyBody :=
+      "import Fe.IR.Program\n\n" ++
+      s!"namespace {ns}\n\n"
+    let mut tyRefs : List String := []
+    for i in [:P.types.size] do
+      tyBody := tyBody ++ s!"private noncomputable def progTy_{i} : Fe.IR.TypeInfo :=\n  {repIr P.types[i]!}\n\n"
+      tyRefs := tyRefs ++ [s!"progTy_{i}"]
+    tyBody := tyBody ++
+      s!"noncomputable def progTypes : Array Fe.IR.TypeInfo :=\n  Array.mk ({fmtList id tyRefs 16})\n\n" ++
+      s!"end {ns}\n"
+    writeOut outDir "Link2ProgTypes.lean" tyBody
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Link2ProgTypes" "0" "light" [])
+
+    let fnShardSize := 24
+    let mut fnShardMods : List String := []
+    let mut fnRefs : List String := []
+    let mut shIdx := 0
+    let mut fIdx := 0
+    while fIdx < P.funcs.size do
+      let stop := min (fIdx + fnShardSize) P.funcs.size
+      let modNm := s!"Link2ProgFns_{shIdx}"
+      let mut fb :=
+        "import Fe.IR.Program\n\n" ++
+        s!"namespace {ns}\n\n"
+      for j in [fIdx:stop] do
+        fb := fb ++ s!"noncomputable def progFn_{j} : Fe.IR.Func :=\n  {fmtIrFunc P.funcs[j]!}\n\n"
+        fnRefs := fnRefs ++ [s!"progFn_{j}"]
+      fb := fb ++ s!"end {ns}\n"
+      writeOut outDir s!"{modNm}.lean" fb
+      manifestEntries := manifestEntries.push (fmtManifestEntry modNm "0" "light" [])
+      fnShardMods := fnShardMods ++ [modNm]
+      shIdx := shIdx + 1
+      fIdx := stop
+
+    let progDeps := ["Link2ProgTypes"] ++ fnShardMods
+    let progImps := String.intercalate "\n" (progDeps.map imp)
+    writeOut outDir "Link2Prog.lean" <|
+      "import Fe.IR.Program\n" ++
+      s!"{progImps}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      s!"private noncomputable def progContract : Fe.IR.Contract :=\n  {repIr P.contract}\n\n" ++
+      "noncomputable def P : Fe.IR.Program where\n" ++
+      s!"  version := {P.version}\n" ++
+      s!"  target := {repIr P.target}\n" ++
+      "  types := progTypes\n" ++
+      s!"  funcs := Array.mk ({fmtList id fnRefs 16})\n" ++
+      "  contract := progContract\n\n" ++
+      s!"end {ns}\n"
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Prog" "0" "light" progDeps)
+
+  -- 4. Emit Link2Plan.lean (sharded if large so no file is huge)
+  let recArr := recs.toArray
+  let recShardSize := 25
+  if recArr.size <= recShardSize then
+    let mut pb :=
+      "import Fe.Sonatina.Link2.Plan\n\n" ++
+      s!"namespace {ns}\n\n"
+    let mut recRefs : List String := []
+    for i in [:recArr.size] do
+      pb := pb ++ s!"private noncomputable def rec_{i} : Fe.Link2.FnRec :=\n  {fmtFnRec recArr[i]!}\n\n"
+      recRefs := recRefs ++ [s!"rec_{i}"]
+    pb := pb ++
+      s!"noncomputable def records : List Fe.Link2.FnRec :=\n  {fmtList id recRefs 16}\n\n" ++
+      "noncomputable def link2Plan : Fe.Link2.Plan := { fns := records, uncovered := [] }\n\n" ++
+      s!"end {ns}\n"
+    writeOut outDir "Link2Plan.lean" pb
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Plan" "0" "light" [])
+  else
+    let mut recShardMods : List String := []
+    let mut recRefs : List String := []
+    let mut shIdx := 0
+    let mut rIdx := 0
+    while rIdx < recArr.size do
+      let stop := min (rIdx + recShardSize) recArr.size
+      let modNm := s!"Link2Plan_{shIdx}"
+      let mut sb :=
+        "import Fe.Sonatina.Link2.Plan\n\n" ++
+        s!"namespace {ns}\n\n"
+      for j in [rIdx:stop] do
+        sb := sb ++ s!"noncomputable def rec_{j} : Fe.Link2.FnRec :=\n  {fmtFnRec recArr[j]!}\n\n"
+        recRefs := recRefs ++ [s!"rec_{j}"]
+      sb := sb ++ s!"end {ns}\n"
+      writeOut outDir s!"{modNm}.lean" sb
+      manifestEntries := manifestEntries.push (fmtManifestEntry modNm "0" "light" [])
+      recShardMods := recShardMods ++ [modNm]
+      shIdx := shIdx + 1
+      rIdx := stop
+    let planImps := String.intercalate "\n" (recShardMods.map imp)
+    writeOut outDir "Link2Plan.lean" <|
+      "import Fe.Sonatina.Link2.Plan\n" ++
+      s!"{planImps}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      s!"noncomputable def records : List Fe.Link2.FnRec :=\n  {fmtList id recRefs 16}\n\n" ++
+      "noncomputable def link2Plan : Fe.Link2.Plan := { fns := records, uncovered := [] }\n\n" ++
+      s!"end {ns}\n"
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Plan" "0" "light" recShardMods)
+
+  -- 5. Emit Link2Check.lean (Layer 1 kernel check)
+  let unoptMod := if s3g.isO0 then "PipeIr" else "ModMeta"
+  let irUExpr := if s3g.isO0 then "ir" else "unopt"
+  writeOut outDir "Link2Check.lean" <|
+    "import Fe.Sonatina.Link2.Check\nimport Fe.Sonatina.Stage3.Place.DeployCheck\n" ++
+    s!"{imp "Bin"}\n{imp "Slice1Data"}\n{imp "PipeBefore"}\n{imp unoptMod}\n{imp "Link2Prog"}\n{imp "Link2Plan"}\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    s!"theorem link2_check_ok : Fe.Link2.check P {irUExpr} link2Plan = true := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_embed : Fe.Link2.initEmbed? {irUExpr}.module {irUExpr}.initEntry = some {fmtStr embedName} := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_si_runtime : before.init.symbols.lookup {fmtStr embedName} = some ({off}, {size}) := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_runtime_at : s.runtimeAt = some ({off}, {size}) := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_immutables : (Fe.Link2.feModel P {initLen} {runtimeLen}).immutables = 0 := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_runtime_size : runtimeBin.size < 2 ^ 256 := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"end {ns}\n"
+  manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Check" "1" "heavy" ["Bin", "Slice1Data", "PipeBefore", unoptMod, "Link2Prog", "Link2Plan"])
+
+  -- 6. Emit RefinesFe.lean (Layer 2 composition: ZERO decide +kernel!)
+  let symExprI := "(front.before (head.before (early.before (mem.before (pre.before before))))).init.symbols"
+  let symExprR := "(front.before (head.before (early.before (mem.before (pre.before before))))).runtime.symbols"
+  let objUnopt := s!"Object.ofModule unopt.module unopt.initEntry unopt.runtimeEntry\n        {symExprI}\n        {symExprR}"
+  writeOut outDir "RefinesFe.lean" <|
+    "import Fe.Sonatina.Link2.Check\n" ++
+    s!"{imp "Slice3gRefines"}\n{imp "Link2Check"}\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+    s!"theorem code_read (args : ByteArray) : (initBin ++ args).readWithPadding {off} {size} = runtimeBin := by\n" ++
+    "  obtain ⟨off, size, hat, hread⟩ := embedsRuntime_read (Sidecar.deployTail_embeds deploy_tail)\n" ++
+    "  rw [link2_runtime_at] at hat\n" ++
+    "  cases hat\n" ++
+    "  rw [code_init, code_runtime] at hread\n" ++
+    "  exact hread args\n\n" ++
+    "private theorem si_runtime :\n" ++
+    s!"    {symExprI}.lookup {fmtStr embedName} = some ({off}, {size}) := by\n" ++
+    "  rw [(pipe_before_symbols front head early mem pre before).1]\n" ++
+    "  exact link2_si_runtime\n\n" ++
+    "theorem deploy_hrefines_fe :\n" ++
+    "    Fe.Link2.HRefinesDeployFe\n" ++
+    s!"      ({objUnopt})\n" ++
+    s!"      (Fe.Link2.feModel P {initLen} {runtimeLen}) initBin runtimeBin\n" ++
+    "      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=\n" ++
+    s!"  Fe.Link2.check_deploy_sound link2_check_ok link2_embed si_runtime code_read {initLen} {runtimeLen} [] _ _\n\n" ++
+    "theorem runtime_hrefines_fe :\n" ++
+    "    Fe.Link2.HRefinesFe\n" ++
+    s!"      ({objUnopt})\n" ++
+    s!"      (Fe.Link2.feModel P {initLen} {runtimeLen}) CalldataFits :=\n" ++
+    s!"  Fe.Link2.check_runtime_sound_all (fns := records) link2_check_ok _ _ {initLen} {runtimeLen} []\n\n" ++
+    "theorem deploy_refines_fe :\n" ++
+    s!"    RefinesDeployFutOn .P1 initBin runtimeBin (Fe.Link2.feModel P {initLen} {runtimeLen})\n" ++
+    "      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=\n" ++
+    "  refines_bin_unopt.2.toFe deploy_hrefines_fe\n\n" ++
+    "theorem runtime_refines_fe :\n" ++
+    s!"    RefinesOnFut .P1 runtimeBin (Fe.Link2.feModel P {initLen} {runtimeLen}) CalldataFits :=\n" ++
+    "  refines_bin_unopt.1.toFe runtime_hrefines_fe link2_immutables link2_runtime_size\n\n" ++
+    s!"end {ns}\n"
+  manifestEntries := manifestEntries.push (fmtManifestEntry "RefinesFe" "2" "heavy" ["Slice3gRefines", "Link2Check"])
+
+  if emitAudit then
+    writeOut outDir "Audit.lean" <|
+      s!"{imp "RefinesFe"}\n\n" ++
+      s!"#check @{ns}.deploy_refines_fe\n" ++
+      s!"#check @{ns}.runtime_refines_fe\n" ++
+      s!"#print axioms {ns}.deploy_refines_fe\n" ++
+      s!"#print axioms {ns}.runtime_refines_fe\n"
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "3" "light" ["RefinesFe"])
+    writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
+  IO.println s!"generated e2e instance in {outDir} ({manifestEntries.size} modules total; initLen={initLen}, runtimeLen={runtimeLen}, embed={embedName}@({off},{size}), recs={recArr.size})"
+
 end GenInstance
+
+private def parseFlags (rest : List String) :
+    Nat × Option (String × String) × Option String × Option Bool := Id.run do
+  let mut chunkSize := 10
+  let mut feProgram : Option (String × String) := none
+  let mut nsOverride : Option String := none
+  let mut emitAuditOpt : Option Bool := none
+  let mut cur := rest
+  while !cur.isEmpty do
+    match cur with
+    | "--chunk" :: n :: tl =>
+      chunkSize := n.toNat?.getD 10
+      cur := tl
+    | "--fe-program" :: relLib :: relSpec :: tl =>
+      feProgram := some (relLib, relSpec)
+      cur := tl
+    | "--ns" :: ns :: tl =>
+      nsOverride := some ns
+      cur := tl
+    | "--no-audit" :: tl =>
+      emitAuditOpt := some false
+      cur := tl
+    | "--audit" :: tl =>
+      emitAuditOpt := some true
+      cur := tl
+    | _ :: tl =>
+      cur := tl
+    | [] => break
+  return (chunkSize, feProgram, nsOverride, emitAuditOpt)
 
 def main (args : List String) : IO Unit := do
   match args with
   | ["slice3f", sidecar, initBin, runtimeBin, outDir, modPrefix, name] =>
     GenInstance.runSlice3f sidecar initBin runtimeBin outDir modPrefix name
   | "slice3g" :: sidecar :: initBin :: runtimeBin :: outDir :: modPrefix :: name :: rest =>
-    let chunkSize := match rest with
-      | ["--chunk", n] => n.toNat?.getD 10
-      | _ => 10
-    GenInstance.runSlice3g sidecar initBin runtimeBin outDir modPrefix name chunkSize
+    let (chunkSize, _, nsOverride, emitAuditOpt) := parseFlags rest
+    GenInstance.runSlice3g sidecar initBin runtimeBin outDir modPrefix name chunkSize nsOverride (emitAuditOpt.getD true)
+  | "e2e" :: sidecar :: initBin :: runtimeBin :: link2 :: specIr :: library :: outDir :: modPrefix :: name :: rest =>
+    let (chunkSize, feProgram, nsOverride, emitAuditOpt) := parseFlags rest
+    GenInstance.runE2e sidecar initBin runtimeBin link2 specIr library outDir modPrefix name chunkSize feProgram nsOverride emitAuditOpt
   | "slice3g-batch" :: tsvPath :: rest =>
-    let chunkSize := match rest with
-      | ["--chunk", n] => n.toNat?.getD 10
-      | _ => 10
+    let (chunkSize, _, _, _) := parseFlags rest
     GenInstance.runSlice3gBatch tsvPath chunkSize
   | "objls" :: sidecar :: func :: outDir :: modPrefix :: name :: rest =>
     GenInstance.runObjLs sidecar func outDir modPrefix name (rest.contains "--split")
@@ -3961,6 +4305,7 @@ def main (args : List String) : IO Unit := do
   | _ =>
     IO.println "usage:"
     IO.println "  slice3f SIDECAR INIT.BIN RUNTIME.BIN OUTDIR MODPREFIX NAME"
-    IO.println "  slice3g SIDECAR INIT.BIN RUNTIME.BIN OUTDIR MODPREFIX NAME [--chunk N]"
+    IO.println "  slice3g SIDECAR INIT.BIN RUNTIME.BIN OUTDIR MODPREFIX NAME [--chunk N] [--ns NS] [--no-audit]"
+    IO.println "  e2e SIDECAR INIT.BIN RUNTIME.BIN LINK2 SPEC_IR LIBRARY OUTDIR MODPREFIX NAME [--chunk N] [--fe-program REL_LIB REL_SPEC_IR] [--ns NS] [--no-audit]"
     IO.println "  objls SIDECAR FUNC OUTDIR MODPREFIX NAME [--split]"
     IO.println "  inline SIDECAR OUTDIR MODPREFIX NAME [--chunk N]"
