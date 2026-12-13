@@ -1326,7 +1326,9 @@ theorem check : LoadStore.checkFunc structs globals pre post = true := by decide
 theorem forwards : (LsPlan.fwdList structs pre post).map (fun p => p.1) = [447, 344] := by decide +kernel
 
 /-- The claims the checker finds are inductive, and a block that forwards a load has them: three at the entry of block 349. -/
-theorem claims : MemAvail.hintOk structs pre (MemAvail.availHint structs pre) = true := by decide +kernel
+theorem claims :
+    MemAvail.hintOk structs pre (MemAvail.privRoots structs pre)
+      (MemAvail.availHint structs pre (MemAvail.privRoots structs pre)) = true := by decide +kernel
 
 /-- A section made of the function after the step, and the object of two of them. -/
 def sec : HSection := ⟨⟨structs, [post], none, globals⟩, "contract_runtime_root_Wallet", []⟩

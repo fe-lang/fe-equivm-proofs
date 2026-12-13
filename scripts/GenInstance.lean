@@ -1807,7 +1807,8 @@ def runObjLs (sidecarPath funcName outDir modPrefix name : String) (split : Bool
   let some (structs, globals, f, f') := findObjLsStep mo M funcName
     | throw (IO.userError s!"no object_load_store step found for {funcName} in {sidecarPath}")
   let P := ObjLs.plan structs f f'
-  let L := ObjLs.fwdsOf structs f' P
+  let Pr := Cfg.MemAvail.privRoots structs P.f₁
+  let L := ObjLs.fwdsOf structs f' P Pr
   let f₂ := LoadStore.stage2With L [] P.f₁
   let f₃ := LoadStore.stage2With (ObjLs.foldsOf P f₂) [] f₂
   let aliasL := AggAlias.aliases f₂ f₃
@@ -1816,7 +1817,7 @@ def runObjLs (sidecarPath funcName outDir modPrefix name : String) (split : Bool
   -- Pre-flight check
   unless AddFresh.addOkB f P.f₁ do throw (IO.userError "pre-flight failed: AddFresh.addOkB")
   unless hPre P.f₁ do throw (IO.userError "pre-flight failed: hPre f1")
-  unless Cfg.MemAvail.hintOk structs P.f₁ P.R do throw (IO.userError "pre-flight failed: hintOk")
+  unless Cfg.MemAvail.hintOk structs P.f₁ Pr P.R do throw (IO.userError "pre-flight failed: hintOk")
   unless LoadStore.locatedB P.f₁ L do throw (IO.userError "pre-flight failed: locatedB")
   unless Cfg.AdceH.checkFunc structs globals (ImmFold.mapFunc L P.f₁) f₂ do
     throw (IO.userError "pre-flight failed: AdceH")
@@ -1856,8 +1857,8 @@ def runObjLs (sidecarPath funcName outDir modPrefix name : String) (split : Bool
   let checks : List (String × String × String) := [
     ("C1", "c1_add", "AddFresh.addOkB pre kf1 = true"),
     ("C2", "c2_hPre1", "hPre kf1 = true"),
-    ("C3", "c3_hintOk", "Cfg.MemAvail.hintOk structs kf1 kR = true"),
-    ("C4", "c4_fwds", "Cfg.MemAvail.fwdOf structs kf1 kX kR (fun y => !inSet (natSet post.ids) y) = kL"),
+    ("C3", "c3_hintOk", "Cfg.MemAvail.hintOk structs kf1 (Cfg.MemAvail.privRoots structs kf1) kR = true"),
+    ("C4", "c4_fwds", "Cfg.MemAvail.fwdOf structs kf1 (Cfg.MemAvail.privRoots structs kf1) kX kR (fun y => !inSet (natSet post.ids) y) = kL"),
     ("C5", "c5_loc", "LoadStore.locatedB kf1 kL = true"),
     ("C6", "c6_adceH", "Cfg.AdceH.checkFunc structs globals (ImmFold.mapFunc kL kf1) kf2 = true"),
     ("C7p", "c7p_hPre2", "hPre kf2 = true"),
@@ -2388,7 +2389,7 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     Except String (PairArm × FnStore) := do
   let tryObjLs (st : FnStore) : Except String (PairArm × FnStore) := do
     let P := ObjLs.plan structs f f'
-    let L := ObjLs.fwdsOf structs f' P
+    let L := ObjLs.fwdsOf structs f' P (Cfg.MemAvail.privRoots structs P.f₁)
     let f₂ := LoadStore.stage2With L [] P.f₁
     let f₃ := LoadStore.stage2With (ObjLs.foldsOf P f₂) [] f₂
     let aliasL := AggAlias.aliases f₂ f₃

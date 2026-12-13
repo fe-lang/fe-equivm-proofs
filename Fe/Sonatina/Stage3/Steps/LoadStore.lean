@@ -22,9 +22,10 @@ import Fe.Sonatina.Stage3.Steps.MemFwdSim
    or that load's result in their uses (`mapFunc Ls f`, aliases of `AliasGen` at `Rel.eqSubVO`, which keeps the code owner's
    account: `StoFwd.fwdSim`);
 1. the memory loads `f'` lacks that a fact forwards (`MemAvailHint.fwdOf`: the facts of the load's block before it, from the facts
-   claimed at the block's entry, `availHint`, which `hintOk` checks inductive over the edges; chains resolved, `StoFwd.resolve`: a
-   load forwarded to another forwarded load's result gets that load's value) replaced by the fact's value in their uses
-   (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
+   claimed at the block's entry, `availHint`, which `hintOk` checks inductive over the edges; a call or a write the scan cannot
+   read keeps the facts at the private roots none of its operands is derived from, `privRoots`, computed once; chains resolved,
+   `StoFwd.resolve`: a load forwarded to another forwarded load's result gets that load's value) replaced by the fact's value in
+   their uses (`mapFunc L g`, the aliases of `AliasGen`, a refinement at `Rel.eqSubV`: `LsFwd.fwdSim`);
 2. the loads of hops 0m, 0 and 1 removed (`AdceH.checkFunc`, at `Rel.eqSub`);
 2b. the `memzero`s and `mstore`s `f'` lacks whose bytes the statements after them, in their block or the blocks after it,
    rewrite before memory can be read, or that no run reads before an exit that reads no memory (the zero-fill of a buffer the
@@ -74,7 +75,8 @@ theorem locatedB_sound {f : HFunc} {L : List (Nat × Operand)} (hP : hPre f = tr
 
 theorem fwdWf {c : H.Ctx} {g f' : HFunc} (hP : hPre g = true)
     (hL : locatedB g (StoFwd.resolve (fwdList c.structs g f')) = true) :
-    FwdWf c g [] (availHint c.structs g) (StoFwd.resolve (fwdList c.structs g f')) :=
+    FwdWf c g (privRoots c.structs g) [] (availHint c.structs g (privRoots c.structs g))
+      (StoFwd.resolve (fwdList c.structs g f')) :=
   fwdWf_chain hP (locatedB_sound hP hL) fun _ _ hl => StoFwd.resolve_spec hl
 
 theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlobal} {f f' : HFunc}
@@ -84,7 +86,8 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
         StoFwd.hintOk true (stage0m f f') (StoFwd.stoHint true (stage0m f f')) = true ∧
         locatedB (stage0m f f') (stoOfPair f f') = true) ∧
       (fwdOfPair structs f f' = [] ∨ hPre (stage0 f f') = true ∧
-        hintOk structs (stage0 f f') (availHint structs (stage0 f f')) = true ∧
+        hintOk structs (stage0 f f') (privRoots structs (stage0 f f'))
+          (availHint structs (stage0 f f') (privRoots structs (stage0 f f'))) = true ∧
         locatedB (stage0 f f') (fwdOfPair structs f f') = true) ∧
       ((fwdOfPair structs f f' = [] ∧ stoOfPair f f' = [] ∧ memOfPair f f' = []) ∨
         Cfg.AdceH.checkFunc structs globals (mapFunc (fwdOfPair structs f f') (stage0 f f'))
@@ -140,10 +143,12 @@ theorem checkFunc_spec {structs : List (String × List Ty)} {globals : List HGlo
       simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, DomScope.ofWithDom, DomScope.of]
       exact congrArg (DomScope.mk _ _) hdom0.symm
   rw [hRM, hf₀, hS₀, hRS, hg, hSg] at h
-  have hR : availHintFast (stage0 f f') (DomScope.of (stage0 f f')) (accessM structs (stage0 f f').defMap) =
-      availHint structs (stage0 f f') := rfl
+  have hR : availHintFast (stage0 f f') (DomScope.of (stage0 f f')) (accessM structs (stage0 f f').defMap)
+      (rootOfM structs (stage0 f f').defMap) (inPriv (privRootsM structs (stage0 f f').defMap (stage0 f f'))) =
+      availHint structs (stage0 f f') (privRoots structs (stage0 f f')) := rfl
   rw [hR] at h
-  have hL : StoFwd.resolve (fwdListFrom structs (stage0 f f') f' (availHint structs (stage0 f f'))) = fwdOfPair structs f f' := rfl
+  have hL : StoFwd.resolve (fwdListFrom structs (stage0 f f') f' (privRootsM structs (stage0 f f').defMap (stage0 f f'))
+      (availHint structs (stage0 f f') (privRoots structs (stage0 f f')))) = fwdOfPair structs f f' := rfl
   rw [hL] at h
   cases hn : Cfg.AdceNorm.checkFunc structs globals (stage3 structs f f') f' with
   | false =>
@@ -191,7 +196,7 @@ theorem hopV {structs : List (String × List Ty)} {globals : List HGlobal} {f f'
   have s1 : FuncSimVO c I (mapFunc (fwdOfPair c.structs f f') (stage0 f f')) (stage0 f f') := by
     rcases h1 with hem | ⟨hPg, hR, hL⟩
     · rw [hem, mapFunc_nil]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH c I) _)).toVO
-    · exact (fwdSim hPg hR (fwdWf hPg hL)).toVO
+    · exact (fwdSim hPg (LsFacts.privRoots_ok hPg) hR (fwdWf hPg hL)).toVO
   have s2 : FuncSimVO c I (stage2With (fwdOfPair c.structs f f') (stoOfPair f f' ++ memOfPair f f') (stage0 f f'))
       (mapFunc (fwdOfPair c.structs f f') (stage0 f f')) := by
     rcases h2 with ⟨hl, hs, hm⟩ | hA
@@ -494,7 +499,7 @@ theorem checkWitness_sound {Q : ExecutionEnv → Prop} {S' : HSection} {f f' : H
             (f₀.blocks.foldl (fun n b => n + b.body.length) 1) .empty
         else .empty) RS).map fun p => (p.1, p.2.1)) else []) = Ls at h hLs_eq
   generalize hg : (if Ls.isEmpty then f₀ else mapFuncM Ls f₀) = g at h
-  generalize hL : StoFwd.resolve (fwdListFrom S'.module.structs g f' R) = L at h
+  generalize hL : StoFwd.resolve (fwdListFrom S'.module.structs g f' (privRootsM S'.module.structs g.defMap g) R) = L at h
   generalize hf₁ : stage2With L (Ls ++ Lm) g = f₁ at h
   generalize hf₂ : LsCover.dropCov S'.module.structs f₁ f' = f₂ at h
   generalize hf₂s : StoDead.dropSto f₂ f' = f₂s at h
@@ -607,13 +612,13 @@ theorem checkWitness_sound {Q : ExecutionEnv → Prop} {S' : HSection} {f f' : H
         · rw [hem, mapFunc_nil]; exact (FuncSim.ofEqSub (FuncSim.refl (fundH S'.ctx I) _)).toVO
         · rw [hSg] at hPg hROk hLOk
           dsimp only [DomScope.of] at hPg hROk hLOk
-          have hR' : hintOk S'.ctx.structs g R = true := hROk
-          have hLwf : FwdWf S'.ctx g [] R L := by
-            refine fwdWf_chain (c := S'.ctx) (X := []) (R := R) (rm := fun y => !f'.ids.contains y)
-              hPg (locatedBM_sound hPg hLOk) fun v o hl => ?_
+          have hR' : hintOk S'.ctx.structs g (privRoots S'.ctx.structs g) R = true := hROk
+          have hLwf : FwdWf S'.ctx g (privRoots S'.ctx.structs g) [] R L := by
+            refine fwdWf_chain (c := S'.ctx) (P := privRoots S'.ctx.structs g) (X := []) (R := R)
+              (rm := fun y => !f'.ids.contains y) hPg (locatedBM_sound hPg hLOk) fun v o hl => ?_
             rw [← hL] at hl ⊢
             exact StoFwd.resolve_spec hl
-          exact (fwdSim hPg hR' hLwf).toVO
+          exact (fwdSim hPg (LsFacts.privRoots_ok hPg) hR' hLwf).toVO
       have s2 : FuncSimVO S'.ctx I f₁ (mapFunc L g) := by
         rw [mapFuncM_eq, Cfg.AdceH.checkFuncWithDom_eq hdom2.symm] at h2
         exact (FuncSim.ofEqSub (Cfg.AdceH.checkFunc_sound h2 S'.ctx I rfl rfl)).toVO
@@ -646,8 +651,9 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   let RS := StoFwd.stoHint true f₀
   let Ls := StoFwd.fwdList true f₀ f' RS
   let g := mapFunc Ls f₀
-  let R := availHint structs g
-  let L := StoFwd.resolve (fwdListFrom structs g f' R)
+  let P := privRoots structs g
+  let R := availHint structs g P
+  let L := StoFwd.resolve (fwdListFrom structs g f' P R)
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov structs f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
@@ -660,7 +666,7 @@ def whyFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f' 
   else if !StoFwd.hintOk true f₀ RS then some "the storage facts claimed at the entry of a block are not inductive"
   else if !locatedB f₀ Ls then some "a forwarded storage load's value is not in scope at the load"
   else if !hPre g then some "the input with forwarded storage loads aliased is not in strict SSA form"
-  else if !hintOk structs g R then some "the facts claimed at the entry of a block are not inductive"
+  else if !hintOk structs g P R then some "the facts claimed at the entry of a block are not inductive"
   else if !locatedB g L then some "a forwarded load's value is not in scope at the load"
   else
     ((Cfg.AdceH.whyFunc structs globals (mapFunc L g) f₁).map fun w => s!"forwarded loads: {w}") <|>

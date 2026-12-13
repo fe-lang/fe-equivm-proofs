@@ -397,57 +397,60 @@ def vsMapOfFunc (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (f : HFunc) :
         (M, true)
       | _ => (M, hasMem)) (M, hasMem)) (.empty, false)
 
-/-- The claims are inductive (`EntryHint.hintOk`) using precomputed scope and `defMap`. -/
+/-- The claims are inductive (`EntryHint.hintOk`) using precomputed scope and `defMap`, with the private roots `P`. -/
 def hintOkM (structs : List (String × List Ty)) (f : HFunc) (dm : Steps.NatMap (Nat × Nat × HStmt))
-    (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Bool :=
+    (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (P : Steps.NatMap Unit) (R : Entry) : Bool :=
   let vsM := vsMapOfEntry D T R
-  EntryHint.hintOkWith (trWith (accessM structs dm)) (allEntryOk D T vsM) factsSubOf f T.reach R
+  EntryHint.hintOkWith (trWith (accessM structs dm) (rootOfM structs dm) (inPriv P))
+    (allEntryOk D T vsM) factsSubOf f T.reach R
 
 /-- The claims are inductive (`EntryHint.hintOk`): none at the entry block, each in scope at its block, and each a fact at the
-    end of every reachable predecessor, back edges included. -/
-def hintOk (structs : List (String × List Ty)) (f : HFunc) (R : Entry) : Bool :=
+    end of every reachable predecessor, back edges included, with the private roots `P`. -/
+def hintOk (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (R : Entry) : Bool :=
   let S := DomScope.of f
-  hintOkM structs f f.defMap S.defs S.dom R
+  hintOkM structs f f.defMap S.defs S.dom P R
 
-theorem hintOkM_eq (structs : List (String × List Ty)) (f : HFunc) (R : Entry) :
-    hintOkM structs f f.defMap (Steps.defsOf f.skel) f.dom R =
-      EntryHint.hintOk (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R := by
+theorem hintOkM_eq (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (R : Entry) :
+    hintOkM structs f f.defMap (Steps.defsOf f.skel) f.dom P R =
+      EntryHint.hintOk (tr structs f P) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R := by
   unfold hintOkM
   rw [trWith_accessM_eq]
-  exact EntryHint.hintOkWith_eq (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom)
+  exact EntryHint.hintOkWith_eq (tr structs f P) (Fact.entryOk (Steps.defsOf f.skel) f.dom)
     (allEntryOk (Steps.defsOf f.skel) f.dom (vsMapOfEntry (Steps.defsOf f.skel) f.dom R))
     factsSubOf
     (fun blk fs => allEntryOk_eq (Steps.defsOf f.skel) f.dom (vsMapOfEntry_valid (Steps.defsOf f.skel) f.dom R) blk fs)
     factsSubOf_eq f R
 
-theorem hintOk_eq (structs : List (String × List Ty)) (f : HFunc) (R : Entry) :
-    hintOk structs f R = EntryHint.hintOk (tr structs f) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R :=
-  hintOkM_eq structs f R
+theorem hintOk_eq (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (R : Entry) :
+    hintOk structs f P R = EntryHint.hintOk (tr structs f P) (Fact.entryOk (Steps.defsOf f.skel) f.dom) f R :=
+  hintOkM_eq structs f P R
 
-/-- Fast untrusted claims finder reusing `DomScope` and `acc`, skipping analysis if `f` has no memory
+/-- Fast untrusted claims finder reusing `DomScope`, `acc`, `rt`, and `priv`, skipping analysis if `f` has no memory
     loads or stores and caching per-variable Euler dominance intervals across blocks. -/
-def availHintFast (f : HFunc) (S : DomScope) (acc : Operand → Ty → Option (Nat × Nat × Nat)) : Entry :=
+def availHintFast (f : HFunc) (S : DomScope) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (priv : Nat → Bool) : Entry :=
   let (vsM, hasMem) := vsMapOfFunc S.defs S.dom f
   if !hasMem then []
-  else EntryHint.hintWithFast (trWith acc) (filterEntryOk S.defs S.dom vsM) factsInter factsSubOf f S.dom.reach
+  else EntryHint.hintWithFast (trWith acc rt priv) (filterEntryOk S.defs S.dom vsM) factsInter factsSubOf f S.dom.reach
 
-/-- The checker's claims for the entry of each block of `f` (untrusted: `hintOk` checks them). -/
-def availHint (structs : List (String × List Ty)) (f : HFunc) : Entry :=
+/-- The checker's claims for the entry of each block of `f`, with the private roots `P` (untrusted: `hintOk` checks them). -/
+def availHint (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) : Entry :=
   let S := DomScope.of f
-  availHintFast f S (accessM structs f.defMap)
+  let dm := f.defMap
+  availHintFast f S (accessM structs dm) (rootOfM structs dm) (inPriv P)
 
 /-! ## The forwardable loads from the claims -/
 
-/-- `fwdOf` reusing a precomputed `f.defMap`. -/
+/-- `fwdOf` reusing a precomputed `f.defMap`, with the private roots `P`. -/
 def fwdOfWith (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt))
-    (f : HFunc) (X : List (Nat × Nat)) (R : Entry) (rm : Nat → Bool) : List (Nat × Operand) :=
+    (f : HFunc) (P : Steps.NatMap Unit) (X : List (Nat × Nat)) (R : Entry) (rm : Nat → Bool) : List (Nat × Operand) :=
   let rmM := Steps.NatMap.ofList R
-  f.blocks.flatMap fun b => scanBodyM structs dm X rm ((rmM.find? b.id).getD []) b.body
+  f.blocks.flatMap fun b => scanBodyM structs dm P X rm ((rmM.find? b.id).getD []) b.body
 
-/-- The forwardable loads of a function that `rm` names, with the field values `X` proposes: each block from the facts claimed
-    at its entry. -/
-def fwdOf (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (R : Entry) (rm : Nat → Bool) :
-    List (Nat × Operand) :=
-  fwdOfWith structs f.defMap f X R rm
+/-- The forwardable loads of a function that `rm` names, with the private roots `P` and the field values `X` proposes: each block
+    from the facts claimed at its entry. -/
+def fwdOf (structs : List (String × List Ty)) (f : HFunc) (P : Steps.NatMap Unit) (X : List (Nat × Nat)) (R : Entry)
+    (rm : Nat → Bool) : List (Nat × Operand) :=
+  fwdOfWith structs f.defMap f P X R rm
 
 end Fe.Sonatina.Cfg.MemAvail

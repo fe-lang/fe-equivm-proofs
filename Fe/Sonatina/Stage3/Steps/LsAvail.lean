@@ -625,21 +625,24 @@ theorem rootInv_root {f : HFunc} {c : H.Ctx} {I : ExecutionEnv} {s : HStmt} (hr 
         rw [hold y hy hyd] at h2
         exact hR.2 x y b₁ b₂ o₁ o₂ hx hy hxy h1 h2
 
+/-- At the entry of a function no root is bound: a root is no parameter. -/
+theorem rootVar_init_none {f : HFunc} (hP : hPre f = true) {structs : List (String × List Ty)} {env : HEnv}
+    {args : List H.Val} (hp : H.bindVals structs {} f.params args = some env) {x : Nat} (hx : RootVar f x) :
+    env[x]? = none := by
+  obtain ⟨s, hd, -⟩ := hx
+  obtain ⟨ba, ka, bl, hbA, hsA, hxA⟩ := defStmt_pos hP hd
+  by_cases hm : x ∈ f.params.map (·.1)
+  · obtain ⟨p, hp', hpx⟩ := List.mem_map.mp hm
+    exact ((stmtAt_of_hblock hbA hsA hxA).not_param (uniqueDefs_of hP) hp' hpx).elim
+  · rw [(DefinedH.bindVals_get hp).1 x hm]
+    simp
+
 /-- The entry of a function: no root is bound. -/
 theorem rootInv_init {f : HFunc} (hP : hPre f = true) {structs : List (String × List Ty)} {env : HEnv} {st : H.State}
     {args : List H.Val} (hp : H.bindVals structs {} f.params args = some env) : RootInv f env st := by
-  have hnone : ∀ x, RootVar f x → env[x]? = none := by
-    intro x hx
-    obtain ⟨s, hd, -⟩ := hx
-    obtain ⟨ba, ka, bl, hbA, hsA, hxA⟩ := defStmt_pos hP hd
-    by_cases hm : x ∈ f.params.map (·.1)
-    · obtain ⟨p, hp', hpx⟩ := List.mem_map.mp hm
-      exact ((stmtAt_of_hblock hbA hsA hxA).not_param (uniqueDefs_of hP) hp' hpx).elim
-    · rw [(DefinedH.bindVals_get hp).1 x hm]
-      simp
   refine ⟨fun x v hx hv => ?_, fun x y b₁ b₂ o₁ o₂ hx _ _ h1 _ => ?_⟩
-  · rw [hnone x hx] at hv; cases hv
-  · rw [hnone x hx] at h1; cases h1
+  · rw [rootVar_init_none hP hp hx] at hv; cases hv
+  · rw [rootVar_init_none hP hp hx] at h1; cases h1
 
 /-- An address operand that `norm` reads to `(r, d)` is, where it is in scope, the pointer `d` bytes into the block of the
     root `r`, a block whose size and cell count are one number. -/

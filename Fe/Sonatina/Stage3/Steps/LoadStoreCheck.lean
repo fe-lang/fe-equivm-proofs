@@ -79,23 +79,25 @@ theorem stage3_name (structs : List (String × List Ty)) (f f' : HFunc) : (stage
 
 /-! ## The check -/
 
-/-- `checkFunc` with the facts `R` claimed at the entry of each block of the function after hop 0 (found once: `availHint` is
-    the costly part of the planner). -/
-def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) (R : Entry) : Bool :=
+/-- `checkFunc` with the private roots `P` of the function after hop 0 and the facts `R` claimed at the entry of each of its
+    blocks (each found once: `availHint` is the costly part of the planner).  Sound when `P` is `privRoots` of that function,
+    as `checkFunc` passes it. -/
+def checkFuncFrom (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc) (P : Steps.NatMap Unit)
+    (R : Entry) : Bool :=
   let RM := MemFwd.memHint f
   let Lm := MemFwd.fwdList f f' RM
   let f₀ := mapFuncM Lm f
   let RS := StoFwd.stoHint true f₀
   let Ls := StoFwd.fwdList true f₀ f' RS
   let g := mapFuncM Ls f₀
-  let L := StoFwd.resolve (fwdListFrom structs g f' R)
+  let L := StoFwd.resolve (fwdListFrom structs g f' P R)
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov structs f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
   let D := deadVals structs f₂s f'
   let f₃ := dropStores D f₂s f'
   hPre f && MemFwd.hintOk f RM && locatedB f Lm && hPre f₀ && StoFwd.hintOk true f₀ RS && locatedB f₀ Ls && hPre g &&
-    hintOk structs g R && locatedB g L && Cfg.AdceH.checkFunc structs globals (mapFuncM L g) f₁ &&
+    hintOk structs g P R && locatedB g L && Cfg.AdceH.checkFunc structs globals (mapFuncM L g) f₁ &&
     LsCover.covOk structs f₁ f₂ && StoDead.deadOk f₂ f₂s && deadOk structs D f₂s f₃ &&
     Cfg.AdceNorm.checkFunc structs globals f₃ f'
 
@@ -113,8 +115,9 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
   let g := if Ls.isEmpty then f₀ else mapFuncM Ls f₀
   let Sg := if Ls.isEmpty then S₀ else DomScope.ofWithDom g S.dom
   let dmG := g.defMap
-  let R := availHintFast g Sg (accessM structs dmG)
-  let L := StoFwd.resolve (fwdListFrom structs g f' R)
+  let P := privRootsM structs dmG g
+  let R := availHintFast g Sg (accessM structs dmG) (rootOfM structs dmG) (inPriv P)
+  let L := StoFwd.resolve (fwdListFrom structs g f' P R)
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov structs f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
@@ -126,7 +129,7 @@ def checkFunc (structs : List (String × List Ty)) (globals : List HGlobal) (f f
       locatedBM f.defMap S.defs S.dom Lm)
     let hop0 := Ls.isEmpty || (hPreWith S₀.skel S₀.dom && StoFwd.hintOkWith true f₀ S₀.defs S₀.dom RS &&
       locatedBM f₀.defMap S₀.defs S₀.dom Ls)
-    let hop1 := L.isEmpty || (hPreWith Sg.skel Sg.dom && hintOkM structs g dmG Sg.defs Sg.dom R &&
+    let hop1 := L.isEmpty || (hPreWith Sg.skel Sg.dom && hintOkM structs g dmG Sg.defs Sg.dom P R &&
       locatedBM dmG Sg.defs Sg.dom L)
     let hop2 := (L.isEmpty && Ls.isEmpty && Lm.isEmpty) ||
       Cfg.AdceH.checkFuncWithDom structs globals S.dom (mapFuncM L g) f₁
@@ -147,7 +150,9 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (
   let K₀ := if hasSto then StoFwd.classFixM tys₀ f₀ (f₀.blocks.foldl (fun n b => n + b.body.length) 1) .empty else .empty
   let Ls := if hasSto then StoFwd.resolve ((StoFwd.fwdListBK true f₀ f' tys₀ K₀ RS).map fun p => (p.1, p.2.1)) else []
   let g := if Ls.isEmpty then f₀ else mapFuncM Ls f₀
-  let L := StoFwd.resolve (fwdListFrom structs g f' R)
+  let dmG := g.defMap
+  let P := privRootsM structs dmG g
+  let L := StoFwd.resolve (fwdListFrom structs g f' P R)
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov structs f₁ f'
   let f₂s := StoDead.dropSto f₂ f'
@@ -165,12 +170,11 @@ def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (
     let S := DomScope.of f
     let S₀ := if Lm.isEmpty then S else DomScope.ofWithDom f₀ S.dom
     let Sg := if Ls.isEmpty then S₀ else DomScope.ofWithDom g S.dom
-    let dmG := g.defMap
     let hop0m := Lm.isEmpty || (hPreWith S.skel S.dom && MemFwd.hintOkWith f S.defs S.dom RM &&
       locatedBM f.defMap S.defs S.dom Lm)
     let hop0 := Ls.isEmpty || (hPreWith S₀.skel S₀.dom && StoFwd.hintOkWithK true f₀ tys₀ K₀ S₀.defs S₀.dom RS &&
       locatedBM f₀.defMap S₀.defs S₀.dom Ls)
-    let hop1 := L.isEmpty || (hPreWith Sg.skel Sg.dom && hintOkM structs g dmG Sg.defs Sg.dom R &&
+    let hop1 := L.isEmpty || (hPreWith Sg.skel Sg.dom && hintOkM structs g dmG Sg.defs Sg.dom P R &&
       locatedBM dmG Sg.defs Sg.dom L)
     let hop2 := Cfg.AdceH.checkFuncWithDom structs globals S.dom (mapFuncM L g) f₁
     let hop2b := decide (f₂ = f₁) || LsCover.covOk structs f₁ f₂
@@ -193,9 +197,11 @@ def planWitness (structs : List (String × List Ty)) (f f' : HFunc) :
   let RS := if Ls.isEmpty || StoFwd.fwdList true f₀ f' [] == Ls then [] else RS0
   let g := if Ls.isEmpty then f₀ else mapFuncM Ls f₀
   let Sg := if Ls.isEmpty then S₀ else DomScope.ofWithDom g S.dom
-  let R0 := (availHintFast g Sg (accessM structs g.defMap)).filter (!·.2.isEmpty)
-  let L := StoFwd.resolve (fwdListFrom structs g f' R0)
-  let R := if L.isEmpty || StoFwd.resolve (fwdListFrom structs g f' []) == L then [] else R0
+  let dmG := g.defMap
+  let P := privRootsM structs dmG g
+  let R0 := (availHintFast g Sg (accessM structs dmG) (rootOfM structs dmG) (inPriv P)).filter (!·.2.isEmpty)
+  let L := StoFwd.resolve (fwdListFrom structs g f' P R0)
+  let R := if L.isEmpty || StoFwd.resolve (fwdListFrom structs g f' P []) == L then [] else R0
   let f₁ := stage2With L (Ls ++ Lm) g
   let f₂ := LsCover.dropCov structs f₁ f'
   let f₂s := StoDead.dropSto f₂ f'

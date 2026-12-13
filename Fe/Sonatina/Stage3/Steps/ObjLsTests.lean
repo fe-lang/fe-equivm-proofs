@@ -63,7 +63,8 @@ def rejects (r : String) (pre post : String) : Bool :=
 def fwds (pre post : String) : List (Nat × Operand) :=
   let (s, _, f) := readMod types pre
   let f' := (readFn types post).2
-  fwdsOf s f' (plan s f f')
+  let P := plan s f f'
+  fwdsOf s f' P (MemAvail.privRoots s P.f₁)
 
 /-- A function of the lines `ls`, with an `i256` and an `objref<i256>` parameter each side. -/
 def fn (ls : List String) : String :=
@@ -113,6 +114,18 @@ def keeps : List (List String × List String) :=
       ["v5.i256 = add v0 v8;", "v6.@E = enum.make @E #A v5;", "v10.i256 = obj.load v9;"])]
 
 #guard keeps.all fun (b, b') => accepts (kPre b) (kPost b') && fwds (kPre b) (kPost b') = [(3, .var 0)]
+
+/-- The root private (nothing lets `v1` out): the field loaded back after the lines `b`, which keep its fact when no operand of
+    theirs is derived from it; the store, the projection and the root go with the load. -/
+def pPre (b : List String) : String := fn (root ++ b ++ ["v3.i256 = obj.load v2;", "return v3;"])
+
+def pPost (b : List String) : String := fn (b ++ ["return v0;"])
+
+#guard [["call %h v8;"], ["obj.store v9 7.i256;"], ["v4.i256 = call %h v9;"]].all fun b =>
+  accepts (pPre b) (pPost b) && fwds (pPre b) (pPost b) = [(3, .var 0)]
+-- the root passed to a call lets it out: the call ends the fact
+#guard rejects "statements differ" (pPre ["call %h v1;"]) (fn (root ++ ["call %h v1;", "return v0;"])) &&
+  fwds (pPre ["call %h v1;"]) (fn (root ++ ["call %h v1;", "return v0;"])) = []
 
 -- a store of the same field again: the new value
 #guard accepts (kPre ["obj.store v2 v8;"]) (kPost ["obj.store v2 v8;"] "v8")
@@ -206,11 +219,12 @@ func private %f(v0.i256, v7.objref<i256>, v8.i256, v9.objref<i256>) -> i256 {
 
 def hk (text : String) (R : MemAvail.Entry) : Bool :=
   let (s, _, f) := readMod types text
-  MemAvail.hintOk s f R
+  MemAvail.hintOk s f (MemAvail.privRoots s f) R
 
 def hkOf (text : String) : MemAvail.Entry :=
   let (s, _, f) := readMod types text
-  availHintM s f
+  let D := defMap f
+  availHintM s D f (privRootsM s D f)
 
 def fact (root off : Nat) (val : Operand) : MemAvail.Fact := ⟨root, off, .int 256, 32, val⟩
 

@@ -26,11 +26,12 @@ def checkHopA (structs : List (String × List Ty)) (globals : List HGlobal)
   let T := Steps.domTree F
   let D := Steps.defsOf F
   let dm := f₁.defMap
+  let Pr := Cfg.MemAvail.privRootsM structs dm f₁
   let ids' := f'.idSet
   Cfg.AddFresh.addOkB f f₁ &&
   Cfg.hPreWith F T &&
-  Cfg.MemAvail.hintOkM structs f₁ dm D T R &&
-  decide (Cfg.MemAvail.fwdOfWith structs dm f₁ X R (fun y => !inSet ids' y) = L) &&
+  Cfg.MemAvail.hintOkM structs f₁ dm D T Pr R &&
+  decide (Cfg.MemAvail.fwdOfWith structs dm f₁ Pr X R (fun y => !inSet ids' y) = L) &&
   LoadStore.locatedBM dm D T L &&
   Cfg.AdceH.checkFuncNoPre structs globals (ImmFold.mapFuncM L f₁) f₂
 
