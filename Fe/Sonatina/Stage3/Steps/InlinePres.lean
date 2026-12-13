@@ -2362,7 +2362,7 @@ theorem full_pres_case1 {structs : List (String × List Ty)} {f g : HFunc} {Tf T
         simp [H.HBlock.skel, Raw.fix, fixBlock]
       rw [hlen]
       exact hsub_use (htmB o₀ ho₀)
-  exact ⟨T', by simp [hPreWith, hcfg', hvalid.1, hssa']⟩
+  exact ⟨T', by simp [hPreWith_eq, hcfg', hvalid.1, hssa']⟩
 
 /-- Shared SSA check for any reachable copied block `cp` in Cases 2 and 3. -/
 theorem copy_block_ssa_all {structs : List (String × List Ty)} {f g : HFunc} {Tf Tg T' : Steps.DomTree} {R : Raw}
@@ -3175,7 +3175,7 @@ theorem full_pres_case2 {structs : List (String × List Ty)} {f g : HFunc} {Tf T
         refine ⟨(callee_path_copied hok heg₀ hp').1, ?_⟩
         rw [← hnu']
         exact hvalid.2 (hanc_g_copy ha hRg') (hinR_mem' _ (.inr ⟨u', hRg', rfl⟩)) (.inr ⟨u', hRg', rfl⟩)
-  exact ⟨T', by simp [hPreWith, hcfg', hvalid.1, hssa']⟩
+  exact ⟨T', by simp [hPreWith_eq, hcfg', hvalid.1, hssa']⟩
 
 /-- Case 3 of `full_preserves_hPreWith`: `R.b.id` IS reachable from `e₀.id`,
     and AT LEAST ONE returning block of `g` IS reachable from `eg₀.id`. -/
@@ -4181,7 +4181,7 @@ theorem full_pres_case3 {structs : List (String × List Ty)} {f g : HFunc} {Tf T
         rw [← hnu']
         exact hanc_T' (hanc_g_copy ha hRg') (.inr (.inr ⟨u', hRg', rfl⟩))
   have hv' : T'.valid F' = true := hvalid.1
-  exact ⟨T', by simp [hPreWith, hcfg', hv', hssa']⟩
+  exact ⟨T', by simp [hPreWith_eq, hcfg', hv', hssa']⟩
 
 /-- Deleting blocks `D` (not containing the entry) from `f₀` preserves `∃ T', hPreWith f'.skel T' = true`
     whenever `f₀` has a valid `DomTree` and no surviving block jumps into `D` (`noDanglingSuccs f' = true`). -/
@@ -4520,7 +4520,7 @@ theorem deleteBlocks_preserves_hPreWith {f₀ : HFunc} {T₀ : Steps.DomTree} {D
           rw [hdef_agree hd hbinR]
           exact hanc' ha hrp
   have hv' : T'.valid F' = true := hvalid.1
-  exact ⟨T', by simp [hPreWith, hcfg', hv', hssa']⟩
+  exact ⟨T', by simp [hPreWith_eq, hcfg', hv', hssa']⟩
 
 /-- Preservation of `hPreWith` across any `full` site with a continuation (`s.cont.isSome = true`). -/
 theorem full_preserves_hPreWith {structs : List (String × List Ty)} {f g f' : HFunc}
@@ -6137,7 +6137,7 @@ theorem simple_preserves_hPreWith {structs : List (String × List Ty)} {f g f' :
       exact C.ssa_b hrb
     · simp only [show (X.id == C.b.id) = false by simpa using hXb, Bool.false_eq_true, ↓reduceIte] at hrb ⊢
       exact C.ssa_other hX hXb hrb
-  exact ⟨C.T', by simp [hPreWith, hcfg', hvalid', hssa']⟩
+  exact ⟨C.T', by simp [hPreWith_eq, hcfg', hvalid', hssa']⟩
 
 /-- Combined preservation theorem for `rebuild` when `s.shape ≠ .full ∨ s.cont.isSome = true`. -/
 theorem rebuild_preserves_hPreWith {structs : List (String × List Ty)} {f g f' : HFunc}

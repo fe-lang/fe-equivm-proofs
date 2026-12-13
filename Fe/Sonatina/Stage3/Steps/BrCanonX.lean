@@ -762,7 +762,7 @@ theorem termsOkWith_preserves_hPreWith {T : Steps.DomTree} {f₁ f₂ : HFunc}
       rcases hr.2.2.2.2 with heq | hargs
       · rw [heq] at ho; exact htm o ho
       · exact hargs o ho
-  simp only [hPreWith, hcfg₂, hval₂, hssa₂, Bool.and_self]
+  simp only [hPreWith_eq, hcfg₂, hval₂, hssa₂, Bool.and_self]
 
 theorem checkFunc_sound {S : HSection} {f f' : HFunc} (h : checkFunc S f f' = true) (I : ExecutionEnv) :
     FuncSimV S.ctx I f' f := by

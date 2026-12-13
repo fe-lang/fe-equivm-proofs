@@ -938,6 +938,178 @@ theorem callHalt_sound {regionLen : Nat} {creations : List (String × ByteArray)
   · exact ⟨_, s, w, (steps_toInvoke hat hfunc hfk hargv hrefs), stepExits_invoke hat.block he⟩
   · exact ⟨m, s', w', (steps_invoke hat hfunc hfk hargv hrefs hent).trans hsteps, hx⟩
 
+
+/-! ## Budgeted calls (`Budgets`, `CalleeRetB`, `CalleeHaltB`, T5d) -/
+
+/-- Like `callOk`, additionally charging `budgetOf B g` to `a.spent` and verifying `a.spent + budgetOf B g ≤ myBudget`. -/
+def callOkB (B : Budgets) (myBudget : Nat) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs)
+    (st : Statement) (seg : List HStmt) : Option Abs :=
+  match seg with
+  | [⟨_, .base (.call g _)⟩] =>
+    let bg := budgetOf B g
+    if a.spent + bg ≤ myBudget then
+      (callOk P fns b r a st seg).map fun a' => { a' with spent := a.spent + bg }
+    else none
+  | _ => none
+
+/-- Like `CalleeRet`, permitting `ArgsRelB` and bounding the callee's heap spend by `budgetOf B g`. -/
+def CalleeRetB (B : Budgets) (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (fns : List FnRec)
+    (g : String) (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World)
+    (vals : List Fe.Sonatina.H.Val) (hs' : Fe.Sonatina.H.State) : Prop :=
+  ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
+    func.kind = .body owner proj dimpl res body ∧
+    ∀ argv effects rest, ArgsRelB G s r' argv effects vs →
+      ∃ G' x s' w', G ≤ G' ∧ G'.spent ≤ G.spent + budgetOf B g ∧ CellsKeep s.cells.size s s' G G' ∧
+        ReturnsTo P host I f argv effects rest s w x s' w' ∧ ValRel G' s' r'.ret x vals.head? ∧ StRel G' s' w' hs'
+
+/-- Like `Quiet`, allowing caller frames with non-unwinding work items (such as `[.located ...]`
+    waiting for `StorageMap::locate` during a compositional `.entry` place walk). -/
+def QuietB (rest : List Frame) : Prop :=
+  ∀ c ∈ rest, c.work.all (fun i => !(i matches .unwind ..)) = true ∧ frameCopies c = #[] ∧ (c.body.blocks[c.block]?).isSome
+
+theorem Quiet.toB {rest : List Frame} (h : Quiet rest) : QuietB rest :=
+  fun c hc => let ⟨hw, hcp, hbl⟩ := h c hc; ⟨by simp [hw], hcp, hbl⟩
+
+theorem quietB_nil : QuietB [] := fun _ h => nomatch h
+
+theorem quietB_park {rest : List Frame} {v : ValueId} (hinv : Inv G s base P b r fr env a) (hat : AtStmt fr blk st)
+    (hq : QuietB rest) : QuietB ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) := by
+  have hb := hinv.borrows
+  have hs := hinv.sessions
+  have hblk := hat.block
+  intro c hc
+  rcases List.mem_cons.mp hc with rfl | hc
+  · refine ⟨rfl, ?_, by simp [hblk]⟩
+    clear hinv hat hq hblk
+    cases fr
+    simp_all [frameCopies, workCopies, sessionsCopies]
+  · exact hq c hc
+
+/-- Like `CalleeHalt`, permitting `ArgsRelB` and `QuietB` caller frames. -/
+def CalleeHaltB (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (fns : List FnRec) (g : String)
+    (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World) (o : Fe.Sonatina.H.Outcome) : Prop :=
+  ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
+    func.kind = .body owner proj dimpl res body ∧
+    ∀ argv effects rest, ArgsRelB G s r' argv effects vs → QuietB rest → ∃ e,
+      ExitsWith P host I f argv effects rest s w e ∧ OutMatches o e
+
+theorem callOkB_spec {B : Budgets} {myBudget : Nat} {a a' : Abs} {i : HStmt} {g : String} {ops : List Fe.Sonatina.Operand}
+    (hok : callOkB B myBudget P fns b r a st [i] = some a') (hsi : i.inst = .base (.call g ops)) :
+    a.spent + budgetOf B g ≤ myBudget ∧
+    ∃ a0, callOk P fns b r a st [i] = some a0 ∧ a' = { a0 with spent := a.spent + budgetOf B g } := by
+  obtain ⟨dsts, inst⟩ := i
+  simp only at hsi; subst hsi
+  simp only [callOkB] at hok
+  split at hok
+  · next hle =>
+    simp only [Option.map_eq_some_iff] at hok
+    obtain ⟨a0, h0, rfl⟩ := hok
+    exact ⟨hle, a0, h0, rfl⟩
+  · cases hok
+
+theorem callOkB_inst {B : Budgets} {myBudget : Nat} {a a' : Abs} {i : HStmt}
+    (hok : callOkB B myBudget P fns b r a st [i] = some a') :
+    ∃ g ops, i.inst = .base (.call g ops) := by
+  obtain ⟨dsts, inst⟩ := i
+  unfold callOkB at hok
+  cases inst with
+  | base bi =>
+    cases bi with
+    | call g ops => exact ⟨g, ops, rfl⟩
+    | _ => simp at hok
+  | _ => simp at hok
+
+theorem call_soundB {B : Budgets} {myBudget : Nat} {regionLen : Nat} {creations : List (String × ByteArray)}
+    {I : ExecutionEnv} {S : HSection} {rest : List Frame} {vals : List Fe.Sonatina.H.Val}
+    {hs' : Fe.Sonatina.H.State} {env' : HEnv}
+    (hok : callOkB B myBudget P fns b r a st [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk st) (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
+    (hc : CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs')
+    (hb : bindVals S.module.structs env i.dsts vals = some env') :
+    Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.cont env' hs') := by
+  obtain ⟨_, a0, hok0, rfl⟩ := callOkB_spec hok hsi
+  obtain ⟨i', g', ops', r', v, sp, f, args, effs, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, heffs, hps,
+      hv, -, hres⟩ := callOk_cases hok0
+  cases hseg
+  rw [hsi] at hinst
+  cases hinst
+  obtain ⟨f', func, owner, proj, dimpl, res, body, hf', hfunc, hfk, hrun⟩ := hc r' hrec
+  rw [hfun] at hf'
+  cases hf'
+  obtain ⟨id, kind⟩ := st
+  simp only at hkind
+  subst hkind
+  obtain ⟨argv, refs, hargv, hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
+  obtain ⟨G', x, s', w', hG, hsp, hk, ⟨fr₀, s₀, w₀, frR, hent, hsteps, hatr⟩, hx, hrel'⟩ :=
+    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs.toB
+  have hv' : v < fr.env.size := hinv.envSize ▸ hv
+  have hsp' : G'.spent ≤ a.spent + budgetOf B g := Nat.le_trans hsp (Nat.add_le_add_right hinv.spent _)
+  refine ⟨G', s', w', (fr.setVal v x).succ, hG, hk.mono hinv.baseLe,
+    (steps_invoke hat hfunc hfk hargv hrefs hent).trans (hsteps.trans
+      (Fold.steps_return hatr hinv.frOk hat.block hat.stmt hv')), rfl, rfl, ?_, hrel'⟩
+  have hinv0 : Inv G' s' base P b r fr env { a with spent := a.spent + budgetOf B g } :=
+    ⟨hinv.work, hinv.pending, hinv.borrows, hinv.sessions,
+      fun u cu hu => (hinv.vals u cu hu).imp fun _ hc => ⟨hc.1, ValRel.mono hG hk _ hc.2⟩,
+      hinv.rho, hinv.roots.mono hG hk, hinv.varsIn, hinv.body, hinv.flags, hinv.envSize,
+      Nat.le_trans hinv.baseLe hk.1,
+      fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨hk', fun blk o he => hG.2.2.1 _ (hwr blk o he)⟩,
+      hsp'⟩
+  rcases hres with ⟨hd, hvn, rfl⟩ | ⟨y, t, hd, hy, hvy, rfl⟩
+  · rw [hd] at hb
+    have hvals : vals = [] := by
+      unfold bindVals at hb
+      split at hb
+      · next hl =>
+        simp only [Bool.and_eq_true, beq_iff_eq, List.length_nil] at hl
+        exact List.eq_nil_of_length_eq_zero hl.1.symm
+      · cases hb
+    subst hvals
+    have henv := bindVals_nil hb
+    subst henv
+    refine Inv.setVal hinv0 (fun _ _ => rfl) (fun _ h => h) hv ?_ (fun k hk => by rw [hvn] at hk; cases hk)
+    rw [hvn]
+    exact hx
+  · rw [hd] at hb
+    obtain ⟨hv1, rfl⟩ : ∃ hv1, vals = [hv1] := by
+      unfold bindVals at hb
+      split at hb
+      · next hl =>
+        simp only [Bool.and_eq_true, beq_iff_eq, List.length_cons, List.length_nil] at hl
+        exact List.length_eq_one_iff.mp hl.1.symm
+      · cases hb
+    have henv := bindVals_one hb
+    subst henv
+    refine Inv.setVal hinv0 (fun j hj => insert_ne (fun he => hy (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h)
+      hv ?_ (fun k hk => by rw [hvy] at hk; cases hk; exact List.mem_cons_self)
+    rw [hvy]
+    simpa [evalOp] using hx
+
+theorem callHalt_soundB {B : Budgets} {myBudget : Nat} {regionLen : Nat} {creations : List (String × ByteArray)}
+    {I : ExecutionEnv} {rest : List Frame} {o : Fe.Sonatina.H.Outcome}
+    (hok : callOkB B myBudget P fns b r a st [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk st) (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
+    (hc : CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o) (hq : QuietB rest) :
+    Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.halt o) := by
+  obtain ⟨_, a0, hok0, rfl⟩ := callOkB_spec hok hsi
+  obtain ⟨i', g', ops', r', v, sp, f, args, effs, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, heffs, hps,
+      -, -, -⟩ := callOk_cases hok0
+  cases hseg
+  rw [hsi] at hinst
+  cases hinst
+  obtain ⟨f', func, owner, proj, dimpl, res, body, hf', hfunc, hfk, hrun⟩ := hc r' hrec
+  rw [hfun] at hf'
+  cases hf'
+  obtain ⟨id, kind⟩ := st
+  simp only at hkind
+  subst hkind
+  obtain ⟨argv, refs, hargv, hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
+  obtain ⟨e, hex, hm⟩ :=
+    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs.toB (quietB_park hinv hat hq)
+  refine ⟨e, ?_, hm⟩
+  rcases hex with he | ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩
+  · exact ⟨_, s, w, (steps_toInvoke hat hfunc hfk hargv hrefs), stepExits_invoke hat.block he⟩
+  · exact ⟨m, s', w', (steps_invoke hat hfunc hfk hargv hrefs hent).trans hsteps, hx⟩
+
 end Sound
 
 end Fe.Link2

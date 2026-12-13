@@ -646,4 +646,186 @@ theorem DomTree.dominates {T : DomTree} {f : Func} {e : Block} (hv : T.valid f =
       · rw [hi] at hd'; cases hd'
         exact List.mem_cons_of_mem _ (ih (hai.trans hanc))
 
+/-! ## Fused validation with a precomputed unique block-id set -/
+
+/-- Insert all block ids of `bs` into `m`, returning `none` if any id is duplicated. -/
+def blockIdSet : NatMap Unit → List Block → Option (NatMap Unit)
+  | m, [] => some m
+  | m, b :: rest =>
+    match m.insertNew b.id () with
+    | some m' => blockIdSet m' rest
+    | none => none
+
+private theorem nat_beq_self (a : Nat) : (a == a) = true := Nat.beq_refl a
+
+theorem blockIdSet_spec : ∀ (m : NatMap Unit) (bs : List Block) (B : NatMap Unit),
+    blockIdSet m bs = some B →
+      (bs.map (·.id)).Nodup ∧
+      (∀ b ∈ bs, m.find? b.id = none) ∧
+      (∀ k, (B.find? k).isSome = ((m.find? k).isSome || bs.any (·.id == k)))
+  | m, [], B, h => by
+    cases h
+    exact ⟨List.nodup_nil, (fun _ hb => by cases hb), (fun k => by simp)⟩
+  | m, b :: rest, B, h => by
+    simp only [blockIdSet, NatMap.insertNew_spec] at h
+    cases hnone : (m.find? b.id).isNone with
+    | false => simp only [hnone, Bool.false_eq_true, ↓reduceIte] at h; cases h
+    | true =>
+      simp only [hnone, ↓reduceIte] at h
+      have hm0 : m.find? b.id = none := Option.isNone_iff_eq_none.mp hnone
+      obtain ⟨hnd, hfresh, hfind⟩ := blockIdSet_spec (m.insert b.id ()) rest B h
+      refine ⟨List.nodup_cons.mpr ⟨fun hmem => ?_, hnd⟩, fun b' hb' => ?_, fun k => ?_⟩
+      · obtain ⟨b', hb', hid⟩ := List.mem_map.mp hmem
+        have hf := hfresh b' hb'
+        rw [hid, NatMap.find?_insert] at hf
+        simp at hf
+      · rcases List.mem_cons.mp hb' with rfl | hrest
+        · exact hm0
+        · have hf := hfresh b' hrest
+          rw [NatMap.find?_insert] at hf
+          exact if heq : b'.id = b.id then by
+            simp only [heq, ↓reduceIte] at hf; cases hf
+          else by
+            simp only [heq, ↓reduceIte] at hf; exact hf
+      · rw [hfind k, NatMap.find?_insert]
+        simp only [List.any_cons]
+        exact if heq : k = b.id then by
+          subst heq; simp only [↓reduceIte, Option.isSome_some, Bool.true_or, nat_beq_self, Bool.or_true]
+        else by
+          have hbe : (b.id == k) = false := by
+            cases h' : (b.id == k) with
+            | false => rfl
+            | true => exact absurd (Nat.eq_of_beq_eq_true h').symm heq
+          simp only [heq, ↓reduceIte, hbe, Bool.false_or]
+
+/-- Dominator-tree validation reusing a precomputed unique block-id set `B` and reading
+    `blk.term.succs` directly without constructing `succMap f` (`DomTree.validWithB_eq`). -/
+def DomTree.validWithB (T : DomTree) (B : NatMap Unit) (f : Func) : Bool :=
+  match f.blocks.head? with
+  | none => false
+  | some e =>
+    let inR := fun b => (T.reach.find? b).isSome
+    inR e.id && (T.idom.find? e.id).isNone && Nat.ble f.blocks.length T.size && T.eulerCheck &&
+    match T.post.find? e.id with
+    | none => false
+    | some pe =>
+      f.blocks.all fun blk => !inR blk.id ||
+        ((blk.id == e.id || match T.idom.find? blk.id, T.post.find? blk.id with
+          | some d, some kb => inR d && (B.find? d).isSome && match T.post.find? d with
+            | some kd => Nat.blt kb kd && Nat.ble kd pe
+            | none => false
+          | _, _ => false) &&
+         blk.term.succs.all fun b => inR b && (b == e.id || match T.idom.find? b with
+           | some d => d == e.id || d == blk.id || T.ancE d blk.id
+           | none => false))
+
+private theorem ancE_self (T : DomTree) (b : Nat) : T.ancE b b = true := by
+  unfold DomTree.ancE
+  cases T.euler.isEmpty with
+  | true =>
+    simp only [↓reduceIte, DomTree.anc]
+    cases T.size with
+    | zero => exact nat_beq_self b
+    | succ n => simp only [DomTree.ancAux, nat_beq_self, Bool.true_or]
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, nat_beq_self, Bool.true_or]
+
+private theorem lookup_map_succs_of_nodup :
+    ∀ {bs : List Block} {blk : Block},
+      (bs.map (·.id)).Nodup → blk ∈ bs →
+      (bs.map fun b => (b.id, b.term.succs)).lookup blk.id = some blk.term.succs
+  | [], _, _, h => nomatch h
+  | b :: rest, blk, hnd, hmem => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    simp only [List.map_cons, List.lookup]
+    rcases List.mem_cons.mp hmem with rfl | hrest
+    · rw [nat_beq_self]
+    · have hne : (blk.id == b.id) = false := by
+        cases h' : (blk.id == b.id) with
+        | false => rfl
+        | true =>
+          have heq := Nat.eq_of_beq_eq_true h'
+          exact absurd (heq ▸ List.mem_map_of_mem hrest) hnd.1
+      rw [hne]
+      exact lookup_map_succs_of_nodup hnd.2 hrest
+
+private theorem lookup_map_succs_isSome (bs : List Block) (k : Nat) :
+    ((bs.map fun b => (b.id, b.term.succs)).lookup k).isSome = bs.any (·.id == k) := by
+  induction bs with
+  | nil => rfl
+  | cons b rest ih =>
+    simp only [List.map_cons, List.lookup, List.any_cons]
+    cases h : (k == b.id) with
+    | true =>
+      have heq := Nat.eq_of_beq_eq_true h
+      subst heq; simp only [Option.isSome_some, nat_beq_self, Bool.true_or]
+    | false =>
+      have h' : (b.id == k) = false := by
+        cases h2 : (b.id == k) with
+        | false => rfl
+        | true =>
+          have heq := Nat.eq_of_beq_eq_true h2
+          subst heq; exact absurd (h.symm.trans (nat_beq_self _)) Bool.false_ne_true
+      rw [h', Bool.false_or, ih]
+
+private theorem list_all_congr {α : Type} {l : List α} {p q : α → Bool}
+    (h : ∀ x ∈ l, p x = q x) : l.all p = l.all q := by
+  induction l with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.all_cons, h a List.mem_cons_self, ih fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+theorem DomTree.validWithB_eq {T : DomTree} {B : NatMap Unit} {f : Func}
+    (hB : blockIdSet .empty f.blocks = some B) :
+    T.validWithB B f = T.valid f := by
+  obtain ⟨hnd, _, hfind⟩ := blockIdSet_spec .empty f.blocks B hB
+  have hBsucc : ∀ k, (B.find? k).isSome = ((succMap f).find? k).isSome := by
+    intro k
+    rw [hfind k, NatMap.find?_empty, Option.isSome_none, Bool.false_or,
+      succMap, NatMap.find?_ofList, lookup_map_succs_isSome]
+  unfold DomTree.validWithB DomTree.valid
+  cases hfb : f.blocks with
+  | nil => rfl
+  | cons e rest =>
+    simp only [List.head?_cons]
+    cases T.post.find? e.id with
+    | none => rfl
+    | some pe =>
+      congr 1
+      apply list_all_congr
+      intro blk hblk
+      have hblk' : blk ∈ f.blocks := hfb.symm ▸ hblk
+      have hsucc : succsOf (succMap f) blk.id = blk.term.succs := by
+        unfold succsOf succMap
+        rw [NatMap.find?_ofList, lookup_map_succs_of_nodup hnd hblk']
+        rfl
+      rw [hsucc]
+      congr 1
+      congr 1
+      · cases (blk.id == e.id) with
+        | true => rfl
+        | false =>
+          cases T.idom.find? blk.id with
+          | none => rfl
+          | some d =>
+            cases T.post.find? blk.id with
+            | none => rfl
+            | some kb => simp only [hBsucc d]
+      · apply list_all_congr
+        intro b _
+        congr 1
+        cases (b == e.id) with
+        | true => rfl
+        | false =>
+          cases T.idom.find? b with
+          | none => rfl
+          | some d =>
+            dsimp only
+            cases hdb : (d == blk.id) with
+            | false => simp only [Bool.false_or, Bool.or_false]
+            | true =>
+              have heq := Nat.eq_of_beq_eq_true hdb
+              subst heq
+              simp only [ancE_self, Bool.or_true]
+
 end Fe.Sonatina.Steps

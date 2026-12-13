@@ -3,6 +3,8 @@ import Fe.Sonatina.Link2.Ops
 import Fe.Sonatina.Link2.Entry
 import Fe.Sonatina.Link2.Blocks
 import Fe.Sonatina.Link2.Obj
+import Fe.Sonatina.Link2.MapEntry
+import Fe.Sonatina.Link2.MappingSlotBody
 
 /-!
 # `funcSim`: one U function simulates one normalized body (`s4/link2/POC-PLAN.md` §3.1, tips T2c, T4c7)
@@ -75,37 +77,56 @@ def segsOf (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat �
   | st :: sts, pos =>
     match r.stmts.lookup st.id with
     | some [⟨b', a, z⟩] =>
-      if b' = bu ∧ a = pos ∧ pos ≤ z ∧ z ≤ pos + 2 then
+      if b' = bu ∧ a = pos ∧ pos ≤ z ∧ z ≤ body.length then
         (segsOf r bu body sts z).map ((st, (body.drop pos).take (z - pos)) :: ·)
       else none
     | _ => none
 
-/-- The checker's statement kinds: the statement `st` against the U instructions `seg` that carry it, from the checker's
-    state `a` before it: the state after it, if a template accepts the pair (A1–A5 and folds, then the templates of one
-    pure instruction, then C1's calls, whose callees' records `fns` holds, then the slot templates). -/
-def stmtOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt)
-    (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
-  match tmplOk P b r a st seg with
-  | some a' => some a'
-  | none =>
-    match opOk P b r a st seg with
+/-- Non-walk statement kinds (0, 1, or 2 U instructions): templates, ops, budgeted calls (`callOkB`), slots, objects. -/
+def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
+    (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
+  match seg with
+  | [] | [_] | [_, _] =>
+    match tmplOk P b r a st seg with
     | some a' => some a'
     | none =>
-      match callOk P fns b r a st seg with
+      match opOk P b r a st seg with
       | some a' => some a'
       | none =>
-        match slotOk P b r a st seg with
+        match callOkB B (budgetOf B r.symbol) P fns b r a st seg with
         | some a' => some a'
-        | none => objOk structs P b r a st seg
+        | none =>
+          match slotOk P b r a st seg with
+          | some a' => some a'
+          | none => objOk structs P b r a st seg
+  | _ => none
 
-/-- The statements with their ranges, each a template's, from the checker's state `a`: the state after them. -/
-def segsOk (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) :
-    Abs → List (Statement × List HStmt) → Option Abs
+/-- Budgeted statement checker: non-walk statement kinds, then compositional `.storage`/`.transient` path walk
+    (`statePathOk`, any length `≥ 1`). -/
+def stmtOkB (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
+    (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
+  match stmtNonWalkOk B P fns b r a st seg structs with
+  | some a' => some a'
+  | none => statePathOk B (budgetOf B r.symbol) P fns b r a st seg
+
+/-- The checker's statement kinds at zero budget (`B := []`). -/
+def stmtOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt)
+    (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
+  stmtOkB [] P fns b r a st seg structs
+
+/-- The statements with their ranges, each accepted by `stmtOkB B`, from the checker's state `a`. -/
+def segsOkB (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec) (b : Body)
+    (r : FnRec) : Abs → List (Statement × List HStmt) → Option Abs
   | a, [] => some a
   | a, (st, seg) :: rest =>
-    match stmtOk P fns b r a st seg structs with
-    | some a' => segsOk structs P fns b r a' rest
+    match stmtOkB B P fns b r a st seg structs with
+    | some a' => segsOkB B structs P fns b r a' rest
     | none => none
+
+/-- The statements with their ranges, each a template's, from the checker's state `a` at zero budget (`B := []`). -/
+def segsOk (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) :
+    Abs → List (Statement × List HStmt) → Option Abs :=
+  segsOkB [] structs P fns b r
 
 /-! ## Blocks -/
 
@@ -113,30 +134,30 @@ def segsOk (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns :
     its phis and parameters matching `r.phis` and `base` (`blockPhisOk`), no instruction of its terminator in the plan
     (`r.terms`), its statements with their ranges (`segsOf`, `carried`), each a template's from `base` on (`segsOk`),
     the state after them. -/
-def mkBlock (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body)
-    (r : FnRec) (n : BlockId) (base : Abs) : Option BlockSh :=
+def mkBlock (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
+    (body : Body) (r : FnRec) (n : BlockId) (base : Abs) : Option BlockSh :=
   match r.blocks.lookup n with
   | some [u] =>
     (f.block? u).bind fun bU =>
     (body.blocks[n]?).bind fun blkN =>
     if blockPhisOk body r n u blkN bU base = true ∧ (r.terms.lookup n).all List.isEmpty = true then
       (segsOf r u bU.body (carried blkN bU.term) 0).bind fun segs =>
-      (segsOk structs P fns body r base segs).map fun exit => ⟨n, u, blkN, bU, base, segs, exit⟩
+      (segsOkB B structs P fns body r base segs).map fun exit => ⟨n, u, blkN, bU, base, segs, exit⟩
     else none
   | _ => none
 
 /-- What `mkBlock` checks of a block, as propositions. -/
-structure BlockFacts (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (body : Body) (r : FnRec) (bs : BlockSh) : Prop where
+structure BlockFacts (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (bs : BlockSh) : Prop where
   bU : f.block? bs.u = some bs.bU
   blkN : body.blocks[bs.n]? = some bs.blkN
   phisOk : blockPhisOk body r bs.n bs.u bs.blkN bs.bU bs.base = true
   segs : segsOf r bs.u bs.bU.body (carried bs.blkN bs.bU.term) 0 = some bs.segs
-  segsOk : segsOk structs P fns body r bs.base bs.segs = some bs.exit
+  segsOk : segsOkB B structs P fns body r bs.base bs.segs = some bs.exit
 
-theorem mkBlock_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {body : Body} {r : FnRec} {n : BlockId} {base : Abs} {bs : BlockSh}
-    (h : mkBlock structs P f fns body r n base = some bs) : BlockFacts structs P f fns body r bs := by
+theorem mkBlock_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {n : BlockId} {base : Abs} {bs : BlockSh}
+    (h : mkBlock B structs P f fns body r n base = some bs) : BlockFacts B structs P f fns body r bs := by
   unfold mkBlock at h
   split at h
   · next u hl =>
@@ -160,7 +181,7 @@ def takeStagePrefix (r : FnRec) (bu : Nat) (body : List HStmt) :
   | st :: rest, pos =>
     match r.stmts.lookup st.id with
     | some [⟨b', a, z⟩] =>
-      if b' = bu ∧ a = pos ∧ a ≤ z ∧ z ≤ a + 2 ∧ z < body.length then
+      if b' = bu ∧ a = pos ∧ a ≤ z ∧ z < body.length then
         (takeStagePrefix r bu body rest z).map fun (pre, sp, rem) =>
           ((st, (body.drop a).take (z - a)) :: pre, sp, rem)
       else if b' = bu ∧ a = pos ∧ (a + 1 = body.length ∨ a + 2 = body.length) ∧ z = body.length then
@@ -175,7 +196,7 @@ def takeStagePrefix (r : FnRec) (bu : Nat) (body : List HStmt) :
 theorem takeStagePrefix_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
     ∀ {sts : List Statement} {pos : Nat} {pre : List (Statement × List HStmt)} {sp : Statement} {rem : List Statement},
     takeStagePrefix r bu body sts pos = some (pre, sp, rem) →
-    sts = pre.map (·.1) ++ sp :: rem ∧ (∀ x ∈ pre, x.2.length ≤ 2) ∧
+    sts = pre.map (·.1) ++ sp :: rem ∧
       ((∃ i1, body[body.length - 1]? = some i1 ∧ body.drop pos = pre.flatMap (·.2) ++ [i1] ∧
           ∀ b' a z, r.stmts.lookup sp.id = some [⟨b', a, z⟩] → z - a = 1) ∨
        (∃ i0 i1, 2 ≤ body.length ∧ body[body.length - 2]? = some i0 ∧ body[body.length - 1]? = some i1 ∧
@@ -188,7 +209,7 @@ theorem takeStagePrefix_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
     · next b' a z hl =>
       split at h
       · next hc =>
-        obtain ⟨-, rfl, haz, hle, hlt⟩ := hc
+        obtain ⟨-, rfl, haz, hlt⟩ := hc
         cases hp : takeStagePrefix r bu body rest z with
         | none => rw [hp] at h; cases h
         | some res =>
@@ -196,16 +217,12 @@ theorem takeStagePrefix_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
           rcases res with ⟨pre', sp', rem'⟩
           simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl, rfl⟩ := h
-          obtain ⟨h1, h2, hdisj⟩ := takeStagePrefix_spec hp
-          refine ⟨by simp [h1], ?_, ?_⟩
-          · intro x hx
-            rcases List.mem_cons.mp hx with rfl | hx
-            · simp only [List.length_take]; exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
-            · exact h2 x hx
-          · have hd : body.drop z = (body.drop a).drop (z - a) := by rw [List.drop_drop]; congr 1; omega
-            rcases hdisj with ⟨i1, hi1, h3, hsz⟩ | ⟨i0, i1, hb2, hi0, hi1, h3, hsz⟩
-            · exact .inl ⟨i1, hi1, by simp only [List.flatMap_cons, List.append_assoc]; rw [← h3, hd, List.take_append_drop], hsz⟩
-            · exact .inr ⟨i0, i1, hb2, hi0, hi1, by simp only [List.flatMap_cons, List.append_assoc]; rw [← h3, hd, List.take_append_drop], hsz⟩
+          obtain ⟨h1, hdisj⟩ := takeStagePrefix_spec hp
+          refine ⟨by simp [h1], ?_⟩
+          have hd : body.drop z = (body.drop a).drop (z - a) := by rw [List.drop_drop]; congr 1; omega
+          rcases hdisj with ⟨i1, hi1, h3, hsz⟩ | ⟨i0, i1, hb2, hi0, hi1, h3, hsz⟩
+          · exact .inl ⟨i1, hi1, by simp only [List.flatMap_cons, List.append_assoc]; rw [← h3, hd, List.take_append_drop], hsz⟩
+          · exact .inr ⟨i0, i1, hb2, hi0, hi1, by simp only [List.flatMap_cons, List.append_assoc]; rw [← h3, hd, List.take_append_drop], hsz⟩
       · split at h
         · next hc =>
           obtain ⟨-, rfl, ha, hz⟩ := hc
@@ -213,14 +230,14 @@ theorem takeStagePrefix_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
           obtain ⟨rfl, rfl, rfl⟩ := h
           rcases ha with ha1 | ha2
           · have hlt : a < body.length := by omega
-            refine ⟨rfl, (fun _ hx => by cases hx), .inl ⟨body[a], ?_, ?_, fun _ _ _ h' => ?_⟩⟩
+            refine ⟨rfl, .inl ⟨body[a], ?_, ?_, fun _ _ _ h' => ?_⟩⟩
             · simp [show body.length - 1 = a by omega, List.getElem?_eq_getElem hlt]
             · simp only [List.flatMap_nil, List.nil_append]
               rw [List.drop_eq_getElem_cons hlt, List.drop_of_length_le (by omega)]
             · rw [hl] at h'; cases h'; omega
           · have hlt0 : a < body.length := by omega
             have hlt1 : a + 1 < body.length := by omega
-            refine ⟨rfl, (fun _ hx => by cases hx), .inr ⟨body[a], body[a + 1], by omega, ?_, ?_, ?_,
+            refine ⟨rfl, .inr ⟨body[a], body[a + 1], by omega, ?_, ?_, ?_,
               b', a, z, hl, by omega⟩⟩
             · simp [show body.length - 2 = a by omega, List.getElem?_eq_getElem hlt0]
             · simp [show body.length - 1 = a + 1 by omega, List.getElem?_eq_getElem hlt1]
@@ -234,7 +251,7 @@ theorem takeStagePrefix_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl, rfl⟩ := h
         have hlt : a < body.length := by omega
-        refine ⟨rfl, (fun _ hx => by cases hx), .inl ⟨body[a], ?_, ?_, fun _ _ _ h' => by rw [hl] at h'; cases h'⟩⟩
+        refine ⟨rfl, .inl ⟨body[a], ?_, ?_, fun _ _ _ h' => by rw [hl] at h'; cases h'⟩⟩
         · simp [show body.length - 1 = a by omega, List.getElem?_eq_getElem hlt]
         · simp only [List.flatMap_nil, List.nil_append]
           rw [List.drop_eq_getElem_cons hlt, List.drop_of_length_le (by omega)]
@@ -242,11 +259,11 @@ theorem takeStagePrefix_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
     · cases h
 
 /-- Read one intermediate split stage from `(u, bU, pos, a, sts)` transitioning to `uNext`. -/
-def readStage (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body)
-    (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) (uNext : Nat) :
+def readStage (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
+    (b : Body) (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) (uNext : Nat) :
     Option (SplitStage × List Statement) :=
   (takeStagePrefix r u bU.body sts pos).bind fun (preSegs, sp, remSts) =>
-  (segsOk structs P fns b r a preSegs).bind fun preExit =>
+  (segsOkB B structs P fns b r a preSegs).bind fun preExit =>
   (f.block? uNext).bind fun bUNext =>
   (bU.body[bU.body.length - 1]?).bind fun i1 =>
   if bUNext.phis.isEmpty then
@@ -278,23 +295,23 @@ def readStage (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f 
   else none
 
 /-- Read the stages and final tail of a U-block chain from `(u, bU, pos, a, sts)` across `rest`. -/
-def readStages (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body)
-    (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) :
+def readStages (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
+    (b : Body) (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) :
     List Nat → Option (List SplitStage × Nat × HBlock × Nat × Abs × List (Statement × List HStmt) × Abs)
   | [] =>
     (segsOf r u bU.body sts pos).bind fun tailSegs =>
-    (segsOk structs P fns b r a tailSegs).map fun exit =>
+    (segsOkB B structs P fns b r a tailSegs).map fun exit =>
       ([], u, bU, pos, a, tailSegs, exit)
   | uNext :: rest =>
-    (readStage structs P f fns b r u bU pos a sts uNext).bind fun (stg, remSts) =>
+    (readStage B structs P f fns b r u bU pos a sts uNext).bind fun (stg, remSts) =>
     (f.block? uNext).bind fun bUNext =>
-    (readStages structs P f fns b r uNext bUNext stg.nextPos stg.postExit remSts rest).map
+    (readStages B structs P f fns b r uNext bUNext stg.nextPos stg.postExit remSts rest).map
       fun (stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit) =>
         (stg :: stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit)
 
 /-- Read an N block `n` from state `base` as a chain of U blocks (`r.blocks.lookup n`). -/
-def mkChain (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body)
-    (r : FnRec) (n : BlockId) (base : Abs) : Option ChainSh :=
+def mkChain (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
+    (body : Body) (r : FnRec) (n : BlockId) (base : Abs) : Option ChainSh :=
   match r.blocks.lookup n with
   | some (u0 :: rest) =>
     match (u0 :: rest).getLast? with
@@ -303,7 +320,7 @@ def mkChain (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : 
       (f.block? exitU).bind fun exitBU =>
       (body.blocks[n]?).bind fun blkN =>
       if blockPhisOk body r n u0 blkN entryBU base = true ∧ (r.terms.lookup n).all List.isEmpty = true then
-        (readStages structs P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest).bind
+        (readStages B structs P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest).bind
           fun (stages, exitU', exitBU', tailOffset, tailBase, tailSegs, exit) =>
           if exitU' == exitU then
             some ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit⟩
@@ -313,18 +330,17 @@ def mkChain (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : 
   | _ => none
 
 /-- Inductive linkage invariant across the stages of a chain down to `(exitU, exitBU, tailOffset, tailBase, tailSegs, exit)`. -/
-def ChainLinked (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (body : Body) (r : FnRec) (exitU : Nat) (exitBU : HBlock) (tailOffset : Nat) (tailBase : Abs)
+def ChainLinked (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (exitU : Nat) (exitBU : HBlock) (tailOffset : Nat) (tailBase : Abs)
     (tailSegs : List (Statement × List HStmt)) (exit : Abs) :
     List SplitStage → Nat → HBlock → Nat → Abs → List Statement → Prop
   | [], u, bU, pos, a, sts =>
     u = exitU ∧ bU = exitBU ∧ pos = tailOffset ∧ a = tailBase ∧ f.block? exitU = some exitBU ∧
       segsOf r exitU exitBU.body sts tailOffset = some tailSegs ∧
-      segsOk structs P fns body r tailBase tailSegs = some exit
+      segsOkB B structs P fns body r tailBase tailSegs = some exit
   | stg :: suf, u, bU, pos, a, sts =>
     stg.u = u ∧ stg.bU = bU ∧ stg.startPos = pos ∧ stg.base = a ∧ f.block? stg.u = some stg.bU ∧
-      (∀ x ∈ stg.preSegs, x.2.length ≤ 2) ∧
-      segsOk structs P fns body r stg.base stg.preSegs = some stg.preExit ∧
+      segsOkB B structs P fns body r stg.base stg.preSegs = some stg.preExit ∧
       stg.bU.body.drop stg.startPos = stg.preSegs.flatMap (·.2) ++ stg.tailInsts ∧
       SplitStageOk P body r stg ∧
       ∃ remSts bUNext, sts = stg.preSegs.map (·.1) ++ stg.splitStmt :: remSts ∧
@@ -335,26 +351,25 @@ def ChainLinked (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (
         (match stg.kind with
          | .divChecked _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ midU _ bMid => f.block? midU = some bMid
          | _ => True) ∧
-        ChainLinked structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit suf stg.nextU bUNext
+        ChainLinked B structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit suf stg.nextU bUNext
           stg.nextPos stg.postExit remSts
 
 /-- What `mkChain` checks of an N block's U-block chain, as propositions. -/
-structure ChainFacts (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (body : Body) (r : FnRec) (cs : ChainSh) : Prop where
+structure ChainFacts (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (cs : ChainSh) : Prop where
   entryBU : f.block? cs.u = some cs.entryBU
   exitBU : f.block? cs.exitU = some cs.exitBU
   blkN : body.blocks[cs.n]? = some cs.blkN
   phisOk : blockPhisOk body r cs.n cs.u cs.blkN cs.entryBU cs.base = true
-  linked : ChainLinked structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
+  linked : ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
     cs.stages cs.u cs.entryBU 0 cs.base (carried cs.blkN cs.exitBU.term)
 
-theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {b : Body} {r : FnRec} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement} {uNext : Nat}
-    {stg : SplitStage} {remSts : List Statement} (hbU : f.block? u = some bU)
-    (h : readStage structs P f fns b r u bU pos a sts uNext = some (stg, remSts)) :
+theorem readStage_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {b : Body} {r : FnRec} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement}
+    {uNext : Nat} {stg : SplitStage} {remSts : List Statement} (hbU : f.block? u = some bU)
+    (h : readStage B structs P f fns b r u bU pos a sts uNext = some (stg, remSts)) :
     stg.u = u ∧ stg.bU = bU ∧ stg.startPos = pos ∧ stg.base = a ∧ stg.nextU = uNext ∧ f.block? stg.u = some stg.bU ∧
-      (∀ x ∈ stg.preSegs, x.2.length ≤ 2) ∧
-      segsOk structs P fns b r stg.base stg.preSegs = some stg.preExit ∧
+      segsOkB B structs P fns b r stg.base stg.preSegs = some stg.preExit ∧
       stg.bU.body.drop stg.startPos = stg.preSegs.flatMap (·.2) ++ stg.tailInsts ∧
       SplitStageOk P b r stg ∧
       ∃ bUNext, sts = stg.preSegs.map (·.1) ++ stg.splitStmt :: remSts ∧
@@ -368,7 +383,7 @@ theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Pr
   unfold readStage at h
   simp only [Option.bind_eq_some_iff] at h
   obtain ⟨⟨preSegs, sp, rem'⟩, htake, preExit, hpreOk, bUNext, hbUNext, i1, hi1, h⟩ := h
-  obtain ⟨hsts, hlen, hdisj⟩ := takeStagePrefix_spec htake
+  obtain ⟨hsts, hdisj⟩ := takeStagePrefix_spec htake
   split at h
   · next hphis =>
     have hphis' : bUNext.phis = [] := List.isEmpty_iff.mp hphis
@@ -392,7 +407,7 @@ theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Pr
                   ⟨u, bU, pos, a, preSegs, preExit, sp,
                     .checkIndex bits' len' index' array' cop' lhs' rhs' z1c z1tc none panicU' pot', uNext, 0, postExit⟩ = [i1] := by
                 simp [SplitStage.tailInsts, SplitStage.tailInst, SplitStage.tailInst2?, hti_eq]
-              refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hlen, hpreOk, by simpa [hti] using hdrop, ?_,
+              refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hpreOk, by simpa [hti] using hdrop, ?_,
                 bUNext, hsts, hbUNext, hphis', ?_, ?_⟩
               · dsimp only [SplitStageOk, SplitStage.tailInst, SplitStage.tailInst2?]
                 rw [← hti_eq]; exact hsp
@@ -408,7 +423,7 @@ theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Pr
                 ⟨u, bU, pos, a, preSegs, preExit, sp,
                   .checkedArith op_c oop bits' sg' x_c.value y_c.value ox oy v_c z ovf zt ovft panicU', uNext, 0, postExit⟩ = [i1] := by
               simp [SplitStage.tailInsts, SplitStage.tailInst, SplitStage.tailInst2?, hi1_eq]
-            refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hlen, hpreOk, by simpa [hti] using hdrop, ?_,
+            refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hpreOk, by simpa [hti] using hdrop, ?_,
               bUNext, hsts, hbUNext, hphis', ?_, ?_⟩
             · dsimp only [SplitStageOk, SplitStage.tailInst, SplitStage.tailInst2?]
               rw [← hi1_eq]; simpa [hsk] using hsp
@@ -443,7 +458,7 @@ theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Pr
                       .checkIndex bits' len' index' array' cop' lhs' rhs' z1c z1tc (some (z2c, z2tc)) panicU' pot',
                       uNext, 0, postExit⟩ = [i0', i1] := by
                   simp [SplitStage.tailInsts, SplitStage.tailInst, hti2, hti_eq]
-                refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hlen, hpreOk, by simpa [hti] using hdrop, ?_,
+                refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hpreOk, by simpa [hti] using hdrop, ?_,
                   bUNext, hsts, hbUNext, hphis', ?_, ?_⟩
                 · dsimp only [SplitStageOk]
                   have ht1 : SplitStage.tailInst
@@ -469,7 +484,7 @@ theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Pr
               ⟨u, bU, pos, a, preSegs, preExit, sp,
                 .divRem op' bop bits' sg' x'.value y'.value ox oy v' fz z fzt zt a0 b0 panicU', uNext, 1, postExit⟩ = [i1] := by
             simp [SplitStage.tailInsts, SplitStage.tailInst, SplitStage.tailInst2?, hi1_eq]
-          refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hlen, hpreOk, by simpa [hti] using hdrop, ?_,
+          refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hpreOk, by simpa [hti] using hdrop, ?_,
             bUNext, hsts, hbUNext, hphis', ?_, ?_⟩
           · dsimp only [SplitStageOk, SplitStage.tailInst]; refine ⟨i2, ?_⟩; rw [← hi1_eq]; exact hsp
           · simp [SplitStage.nextHeadInst?, ← hi2_eq, hi2]
@@ -486,7 +501,7 @@ theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Pr
                   .divChecked bits' sg' x'.value y'.value ox oy v' fz z ovf fzt zt ovft a0 b0 panicZeroU' bu2 panicOvfU' bMid,
                   uNext, 0, postExit⟩ = [i1] := by
               simp [SplitStage.tailInsts, SplitStage.tailInst, SplitStage.tailInst2?, hi1_eq]
-            refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hlen, hpreOk, by simpa [hti] using hdrop, ?_,
+            refine ⟨rfl, rfl, rfl, rfl, rfl, hbU, hpreOk, by simpa [hti] using hdrop, ?_,
               bUNext, hsts, hbUNext, hphis', ?_, ?_⟩
             · dsimp only [SplitStageOk, SplitStage.tailInst]; rw [← hi1_eq]; exact hsp
             · simp [SplitStage.nextHeadInst?]
@@ -496,16 +511,16 @@ theorem readStage_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Pr
     · cases h
   · cases h
 
-theorem readStages_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {b : Body} {r : FnRec} :
+theorem readStages_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {b : Body} {r : FnRec} :
     ∀ {rest : List Nat} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement}
       {stages : List SplitStage} {exitU : Nat} {exitBU : HBlock} {tailOffset : Nat} {tailBase : Abs}
       {tailSegs : List (Statement × List HStmt)} {exit : Abs},
     f.block? u = some bU →
-    readStages structs P f fns b r u bU pos a sts rest =
+    readStages B structs P f fns b r u bU pos a sts rest =
       some (stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit) →
     f.block? exitU = some exitBU ∧
-      ChainLinked structs P f fns b r exitU exitBU tailOffset tailBase tailSegs exit stages u bU pos a sts
+      ChainLinked B structs P f fns b r exitU exitBU tailOffset tailBase tailSegs exit stages u bU pos a sts
   | [], u, bU, pos, a, sts, stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit, hbU, h => by
     simp only [readStages, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨ts, hts, ex, hex, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
@@ -516,19 +531,19 @@ theorem readStages_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : P
     rcases p with ⟨stg, remSts⟩
     rcases res' with ⟨stgs', eU', eBU', tOff', tB', tS', ex'⟩
     dsimp only at hbUNext hrest
-    obtain ⟨hu, hbU', hpos, ha, hnu, hfb, hlen, hpreOk, hdrop, hspOk, bUN', hsts, hbUN', hphis', hnh, hmid⟩ :=
+    obtain ⟨hu, hbU', hpos, ha, hnu, hfb, hpreOk, hdrop, hspOk, bUN', hsts, hbUN', hphis', hnh, hmid⟩ :=
       readStage_facts hbU hst
     rw [hnu, hbUNext] at hbUN'
     cases hbUN'
     obtain ⟨heBU, hlink⟩ := readStages_facts hbUNext hrest
-    refine ⟨heBU, hu, hbU', hpos, ha, hfb, hlen, hpreOk, hdrop, hspOk, remSts, bUNext,
+    refine ⟨heBU, hu, hbU', hpos, ha, hfb, hpreOk, hdrop, hspOk, remSts, bUNext,
       hsts, ?_, hphis', hnh, hmid, ?_⟩
     · dsimp only; rw [hnu]; exact hbUNext
     · dsimp only; rw [hnu]; exact hlink
 
-theorem mkChain_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {body : Body} {r : FnRec} {n : BlockId} {base : Abs} {cs : ChainSh}
-    (h : mkChain structs P f fns body r n base = some cs) : ChainFacts structs P f fns body r cs := by
+theorem mkChain_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {n : BlockId} {base : Abs} {cs : ChainSh}
+    (h : mkChain B structs P f fns body r n base = some cs) : ChainFacts B structs P f fns body r cs := by
   unfold mkChain at h
   split at h
   · next u0 rest hl =>
@@ -642,55 +657,55 @@ def phiBaseOf (P : Program) (f : HFunc) (body : Body) (r : FnRec) (blks : List C
     | none => pre
   | _, _ => pre
 
-private def refineStep (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (body : Body) (r : FnRec) (a0 : Abs) (blks : List ChainSh) : Option (List ChainSh × Bool) :=
+private def refineStep (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) (blks : List ChainSh) : Option (List ChainSh × Bool) :=
   (blks.map (·.n)).foldlM (fun (cur, changed) n =>
     let init := if n = body.entry then some a0 else none
     let base' := phiBaseOf P f body r cur n init
     match cur.find? (·.n == n) with
     | some cs =>
       if base' == cs.base then some (cur, changed)
-      else (mkChain structs P f fns body r n base').map fun cs' =>
+      else (mkChain B structs P f fns body r n base').map fun cs' =>
         (cur.map (fun x => if x.n == n then cs' else x), true)
     | none => none) (blks, false)
 
-private def refineChains (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (body : Body) (r : FnRec) (a0 : Abs) : Nat → List ChainSh → Option (List ChainSh)
+private def refineChains (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) : Nat → List ChainSh → Option (List ChainSh)
   | 0, blks => some blks
   | fuel + 1, blks => do
-    let (blks', changed) ← refineStep structs P f fns body r a0 blks
-    if changed then refineChains structs P f fns body r a0 fuel blks' else some blks'
+    let (blks', changed) ← refineStep B structs P f fns body r a0 blks
+    if changed then refineChains B structs P f fns body r a0 fuel blks' else some blks'
 
 /-- The chains the checker reads from the entry, each from its base, `a0` the entry's state: the finder's, which
     nothing trusts (`chainTermOk` checks every edge). -/
-def chainsOf (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body)
-    (r : FnRec) (a0 : Abs) : Option (List ChainSh) := do
+def chainsOf (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
+    (body : Body) (r : FnRec) (a0 : Abs) : Option (List ChainSh) := do
   let ns := (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2
   let blks ← ns.foldlM
-    (fun blks n => (mkChain structs P f fns body r n
+    (fun blks n => (mkChain B structs P f fns body r n
       (phiBaseOf P f body r blks n (if n = body.entry then some a0 else none))).map (blks ++ [·])) []
-  refineChains structs P f fns body r a0 (blks.length + 2) blks
+  refineChains B structs P f fns body r a0 (blks.length + 2) blks
 
-private theorem refineStep_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+private theorem refineStep_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
     {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} :
     ∀ {blks cur' : List ChainSh} {changed : Bool},
-    (∀ cs ∈ blks, ChainFacts structs P f fns body r cs) →
-    refineStep structs P f fns body r a0 blks = some (cur', changed) →
-    ∀ cs ∈ cur', ChainFacts structs P f fns body r cs := by
+    (∀ cs ∈ blks, ChainFacts B structs P f fns body r cs) →
+    refineStep B structs P f fns body r a0 blks = some (cur', changed) →
+    ∀ cs ∈ cur', ChainFacts B structs P f fns body r cs := by
   intro blks cur' changed hblks h
   unfold refineStep at h
   suffices H : ∀ (ns : List BlockId) (cur : List ChainSh) (ch : Bool),
-      (∀ cs ∈ cur, ChainFacts structs P f fns body r cs) →
+      (∀ cs ∈ cur, ChainFacts B structs P f fns body r cs) →
       ns.foldlM (fun (cur, changed) n =>
         let init := if n = body.entry then some a0 else none
         let base' := phiBaseOf P f body r cur n init
         match cur.find? (·.n == n) with
         | some cs =>
           if base' == cs.base then some (cur, changed)
-          else (mkChain structs P f fns body r n base').map fun cs' =>
+          else (mkChain B structs P f fns body r n base').map fun cs' =>
             (cur.map (fun x => if x.n == n then cs' else x), true)
         | none => none) (cur, ch) = some (cur', changed) →
-      ∀ cs ∈ cur', ChainFacts structs P f fns body r cs from
+      ∀ cs ∈ cur', ChainFacts B structs P f fns body r cs from
     H (blks.map (·.n)) blks false hblks h
   intro ns
   induction ns with
@@ -720,12 +735,12 @@ private theorem refineStep_facts {structs : List (String × List Fe.Sonatina.Ty)
         · exact mkChain_facts hcs'
         · exact hcur y hy
 
-private theorem refineChains_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
-    {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} :
+private theorem refineChains_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program}
+    {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} :
     ∀ (fuel : Nat) {blks blks' : List ChainSh},
-    (∀ cs ∈ blks, ChainFacts structs P f fns body r cs) →
-    refineChains structs P f fns body r a0 fuel blks = some blks' →
-    ∀ cs ∈ blks', ChainFacts structs P f fns body r cs
+    (∀ cs ∈ blks, ChainFacts B structs P f fns body r cs) →
+    refineChains B structs P f fns body r a0 fuel blks = some blks' →
+    ∀ cs ∈ blks', ChainFacts B structs P f fns body r cs
   | 0, blks, blks', hblks, h => by
     simp only [refineChains, Option.some.injEq] at h
     exact h ▸ hblks
@@ -737,18 +752,18 @@ private theorem refineChains_facts {structs : List (String × List Fe.Sonatina.T
     · exact refineChains_facts fuel hcur' hrest
     · cases hrest; exact hcur'
 
-theorem chainsOf_facts {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {body : Body} {r : FnRec} {a0 : Abs} {blks : List ChainSh}
-    (h : chainsOf structs P f fns body r a0 = some blks) : ∀ cs ∈ blks, ChainFacts structs P f fns body r cs := by
+theorem chainsOf_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} {blks : List ChainSh}
+    (h : chainsOf B structs P f fns body r a0 = some blks) : ∀ cs ∈ blks, ChainFacts B structs P f fns body r cs := by
   unfold chainsOf at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨blks0, hinit, href⟩ := h
   refine refineChains_facts (blks0.length + 2) ?_ href
   generalize (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2 = ns at hinit
-  suffices H : ∀ (ns : List BlockId) (acc : List ChainSh), (∀ cs ∈ acc, ChainFacts structs P f fns body r cs) →
-      ns.foldlM (fun blks n => (mkChain structs P f fns body r n (phiBaseOf P f body r blks n
+  suffices H : ∀ (ns : List BlockId) (acc : List ChainSh), (∀ cs ∈ acc, ChainFacts B structs P f fns body r cs) →
+      ns.foldlM (fun blks n => (mkChain B structs P f fns body r n (phiBaseOf P f body r blks n
         (if n = body.entry then some a0 else none))).map (blks ++ [·])) acc = some blks0 →
-      ∀ cs ∈ blks0, ChainFacts structs P f fns body r cs from
+      ∀ cs ∈ blks0, ChainFacts B structs P f fns body r cs from
     H ns [] (fun _ h => absurd h List.not_mem_nil) hinit
   intro ns
   induction ns with
@@ -925,7 +940,7 @@ def Shape.blks (sh : Shape) : List BlockSh := sh.chains.map (·.exitBlockSh)
 
 /-- The checker's reading of the plan `r` of a U function of `U` against the program `P`, the records of its callees in
     `fns` (see the header). -/
-def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Shape :=
+def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Shape :=
   (U.func? r.symbol).bind fun f =>
   r.func?.bind fun fid =>
   (P.funcs[fid]?).bind fun func =>
@@ -933,7 +948,7 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
   f.blocks.head?.bind fun pro =>
   (deadObjsIn f [] pro.body).bind fun zs =>
   (jump? pro.term).bind fun u0 =>
-  (chainsOf U.structs P f fns body r (proAbs P body r f zs)).bind fun chains =>
+  (chainsOf B U.structs P f fns body r (proAbs P body r f zs)).bind fun chains =>
   (chains.find? (·.n == body.entry)).bind fun b0 =>
   if entryOk P body r f.params = true ∧ pro.phis = [] ∧ r.prologue = [] ∧
       helpersOk f r.helpers = true ∧ r.edges = [] ∧
@@ -942,15 +957,28 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
       b0.u = u0 ∧ b0.entryBU.phis.isEmpty = true ∧ b0.blkN.params.isEmpty = true ∧
       Abs.le r (headAbsChain b0) (proAbs P body r f zs) = true ∧
       chains.all (chainTermOk P U r chains) = true ∧
-      chains.all (·.exit.spent == 0) = true then
+      chains.all (fun cs => decide (cs.exit.spent ≤ budgetOf B r.symbol)) = true then
     some ⟨f, fid, body, pro, zs, chains⟩
   else none
 
-/-- The per-function checker: the plan `r` of a U function of `U` against the program `P`, the records of its callees
-    in `fns`. -/
+/-- Zero-budget `shapeOf` (`B := []`). -/
+def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Shape :=
+  shapeOfB [] P U fns r
+
+/-- Budgeted per-function checker: accepts a regular body (`shapeOfB`) or a checked `mapping_slot` helper
+    (`mappingSlotOk`). -/
+def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
+  (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r
+
+/-- Budgeted checker over a set of records: each accepted under `B`. -/
+def checkFnsB (B : Budgets) (P : Program) (U : HModule) (fs : List FnRec) : Bool :=
+  fs.all (checkFnB B P U fs)
+
+/-- The per-function checker at zero budget: the plan `r` of a U function of `U` against `P`, the records of its
+    callees in `fns`. -/
 def checkFn (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool := (shapeOf P U fns r).isSome
 
-/-- The checker over a set of records: each accepted, its callees' records in the set. -/
+/-- The checker over a set of records at zero budget: each accepted, its callees' records in the set. -/
 def checkFns (P : Program) (U : HModule) (fs : List FnRec) : Bool := fs.all (checkFn P U fs)
 
 /-- The U functions the function `g` of `U` calls. -/
@@ -985,8 +1013,22 @@ theorem mem_recsReach {U : HModule} {fns : List FnRec} {r : FnRec} :
 theorem mem_closure (U : HModule) (fns : List FnRec) (r : FnRec) : r ∈ closure U fns r :=
   mem_recsReach List.mem_cons_self
 
-/-- What `shapeOf` checks, as propositions. -/
-structure ShapeFacts (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) (sh : Shape) : Prop where
+/-- Untrusted static allocation-budget inference over a set of function records: seeds `mapping_slot` with `64` bytes,
+    then sums callee budgets per U call site (capped at `Fe.Sonatina.H.heapBudget`) to a fixpoint.  Soundness never trusts this. -/
+def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
+  let msSyms : List String := (fns.filter fun r => mappingSlotOk P U [(r.symbol, 64)] r).map (·.symbol)
+  let init : Budgets := fns.map fun r => (r.symbol, if msSyms.contains r.symbol then 64 else 0)
+  let callMap : List (String × List String) := fns.map fun r => (r.symbol, callsOf U r.symbol)
+  let step (B : Budgets) : Budgets :=
+    callMap.map fun (sym, cs) =>
+      if msSyms.contains sym then (sym, 64)
+      else
+        let sum := cs.foldl (fun acc g => min Fe.Sonatina.H.heapBudget (acc + budgetOf B g)) 0
+        (sym, max (budgetOf B sym) sum)
+  (List.range (fns.length + 1)).foldl (fun B _ => step B) init
+
+/-- What `shapeOfB` checks, as propositions. -/
+structure ShapeFacts (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) (sh : Shape) : Prop where
   func : U.func? r.symbol = some sh.f
   fid : r.func? = some sh.fid
   body : ∃ func, P.funcs[sh.fid]? = some func ∧ func.body? = some sh.body
@@ -998,13 +1040,13 @@ structure ShapeFacts (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) 
   b0 : ∃ b0 ∈ sh.chains, b0.n = sh.body.entry ∧ sh.pro.term = .base (.jump b0.u) ∧
     b0.entryBU.phis = [] ∧ b0.blkN.params = #[] ∧
     Abs.le r (headAbsChain b0) (proAbs P sh.body r sh.f sh.zs) = true
-  chains : ∀ cs ∈ sh.chains, ChainFacts U.structs P sh.f fns sh.body r cs
+  chains : ∀ cs ∈ sh.chains, ChainFacts B U.structs P sh.f fns sh.body r cs
   terms : ∀ cs ∈ sh.chains, chainTermOk P U r sh.chains cs = true
-  spentZero : ∀ cs ∈ sh.chains, cs.exit.spent = 0
+  spentLe : ∀ cs ∈ sh.chains, cs.exit.spent ≤ budgetOf B r.symbol
 
-theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {sh : Shape}
-    (h : shapeOf P U fns r = some sh) : ShapeFacts P U fns r sh := by
-  simp only [shapeOf, Option.bind_eq_some_iff] at h
+theorem shapeFacts {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {sh : Shape}
+    (h : shapeOfB B P U fns r = some sh) : ShapeFacts B P U fns r sh := by
+  simp only [shapeOfB, Option.bind_eq_some_iff] at h
   obtain ⟨f, hf, fid, hfid, func, hfunc, body, hbody, pro, hpro, zs, hzs, u0, hj, chains, hchains, b0, hb0, h⟩ := h
   split at h
   · next hc =>
@@ -1015,15 +1057,42 @@ theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {s
       ⟨b0, List.mem_of_find?_eq_some hb0, hn, by rw [jump?_some hj, hu],
         List.isEmpty_iff.mp hb0p, Array.isEmpty_iff.mp hb0a, hle⟩,
       chainsOf_facts hchains, List.all_eq_true.mp ht,
-      fun cs hcs => beq_iff_eq.mp (List.all_eq_true.mp hsp cs hcs)⟩
+      fun cs hcs => of_decide_eq_true (List.all_eq_true.mp hsp cs hcs)⟩
   · cases h
+
+theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
+    (h : checkFnB B P U fns r = true) :
+    ∃ f func owner proj dimpl res body,
+      r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
+  unfold checkFnB at h
+  rcases Bool.or_eq_true _ _ |>.mp h with hsh | hms
+  · obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp hsh
+    have F := shapeFacts hsh
+    obtain ⟨func, hfunc, hbody⟩ := F.body
+    obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
+    exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk⟩
+  · unfold mappingSlotOk at hms
+    rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hms
+    obtain ⟨-, hmatch⟩ := hms
+    split at hmatch
+    · rename_i keyCls fid nparams unw hpar horig
+      unfold nBodyOf at hmatch
+      cases hfn : P.funcs[fid]? with
+      | none => simp [hfn] at hmatch
+      | some func =>
+        rw [hfn] at hmatch
+        cases hfk : func.kind with
+        | intrinsic _ _ _ _ => simp [hfk] at hmatch
+        | body owner proj dimpl res body =>
+          exact ⟨fid, func, owner, proj, dimpl, res, body, by simp [FnRec.func?, horig], hfn, hfk⟩
+    · cases hmatch
 
 /-! ## Facts of the checker's pieces -/
 
 theorem segsOf_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
     ∀ {sts : List Statement} {pos : Nat} {segs : List (Statement × List HStmt)},
     segsOf r bu body sts pos = some segs →
-    segs.map (·.1) = sts ∧ (∀ x ∈ segs, x.2.length ≤ 2) ∧ body.drop pos = segs.flatMap (·.2)
+    segs.map (·.1) = sts ∧ body.drop pos = segs.flatMap (·.2)
   | [], pos, segs, h => by
     simp only [segsOf] at h
     split at h
@@ -1041,76 +1110,56 @@ theorem segsOf_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
         | some segs' =>
           rw [hs] at h
           cases h
-          obtain ⟨h1, h2, h3⟩ := segsOf_spec hs
-          refine ⟨by simp [h1], ?_, ?_⟩
-          · intro x hx
-            rcases List.mem_cons.mp hx with rfl | hx
-            · simp only [List.length_take]; exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
-            · exact h2 x hx
-          · simp only [List.flatMap_cons, ← h3]
-            have hd : body.drop z = (body.drop pos).drop (z - pos) := by
-              rw [List.drop_drop]
-              congr 1
-              omega
-            rw [hd, List.take_append_drop]
+          obtain ⟨h1, h3⟩ := segsOf_spec hs
+          refine ⟨by simp [h1], ?_⟩
+          simp only [List.flatMap_cons, ← h3]
+          have hd : body.drop z = (body.drop pos).drop (z - pos) := by
+            rw [List.drop_drop]
+            congr 1
+            omega
+          rw [hd, List.take_append_drop]
       · cases h
     · cases h
 
-theorem segsOk_append {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {fns : List FnRec} {b : Body}
-    {r : FnRec} :
+theorem segsOk_append {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {fns : List FnRec}
+    {b : Body} {r : FnRec} :
     ∀ {pre : List (Statement × List HStmt)} {x : Statement × List HStmt} {post : List (Statement × List HStmt)}
       {a a' : Abs},
-    segsOk structs P fns b r a (pre ++ x :: post) = some a' →
-    ∃ a₁ a₂, segsOk structs P fns b r a pre = some a₁ ∧ stmtOk P fns b r a₁ x.1 x.2 structs = some a₂ ∧
-      segsOk structs P fns b r a₂ post = some a'
+    segsOkB B structs P fns b r a (pre ++ x :: post) = some a' →
+    ∃ a₁ a₂, segsOkB B structs P fns b r a pre = some a₁ ∧ stmtOkB B P fns b r a₁ x.1 x.2 structs = some a₂ ∧
+      segsOkB B structs P fns b r a₂ post = some a'
   | [], ⟨st, seg⟩, post, a, a', h => by
-    simp only [List.nil_append, segsOk] at h
+    simp only [List.nil_append, segsOkB] at h
     split at h
     · next a₂ hp => exact ⟨a, a₂, rfl, hp, h⟩
     · cases h
   | ⟨st, seg⟩ :: pre, x, post, a, a', h => by
-    simp only [List.cons_append, segsOk] at h
+    simp only [List.cons_append, segsOkB] at h
     split at h
     · next a₀ hp =>
       obtain ⟨a₁, a₂, h1, h2, h3⟩ := segsOk_append h
-      exact ⟨a₁, a₂, by simp only [segsOk, hp]; exact h1, h2, h3⟩
+      exact ⟨a₁, a₂, by simp only [segsOkB, hp]; exact h1, h2, h3⟩
     · cases h
 
-/-- The first U instruction of the ranges, and the statements with no instruction before it. -/
+/-- The first U instruction of the ranges, its statement's remaining instructions, and the 0-inst statements before it. -/
 theorem segs_split : ∀ {segs : List (Statement × List HStmt)} {i : HStmt} {rest : List HStmt},
-    i :: rest = segs.flatMap (·.2) → (∀ x ∈ segs, x.2.length ≤ 2) →
-    ∃ pre st post,
-      (segs = pre ++ (st, [i]) :: post ∧ (∀ x ∈ pre, x.2 = []) ∧ rest = post.flatMap (·.2)) ∨
-      (∃ i2, segs = pre ++ (st, [i, i2]) :: post ∧ (∀ x ∈ pre, x.2 = []) ∧ rest = i2 :: post.flatMap (·.2))
-  | [], _, _, h, _ => by simp at h
-  | ⟨st, seg⟩ :: segs, i, rest, h, hl => by
+    i :: rest = segs.flatMap (·.2) →
+    ∃ pre st tail post,
+      segs = pre ++ (st, i :: tail) :: post ∧ (∀ x ∈ pre, x.2 = []) ∧ rest = tail ++ post.flatMap (·.2)
+  | [], _, _, h => by simp at h
+  | ⟨st, seg⟩ :: segs, i, rest, h => by
     cases seg with
     | nil =>
       simp only [List.flatMap_cons, List.nil_append] at h
-      obtain ⟨pre, st', post, hcase⟩ := segs_split h (fun x hx => hl x (List.mem_cons_of_mem _ hx))
-      rcases hcase with ⟨rfl, hpre, hr⟩ | ⟨i2, rfl, hpre, hr⟩
-      · refine ⟨(st, []) :: pre, st', post, .inl ⟨rfl, fun x hx => ?_, hr⟩⟩
-        rcases List.mem_cons.mp hx with rfl | hx
-        · rfl
-        · exact hpre x hx
-      · refine ⟨(st, []) :: pre, st', post, .inr ⟨i2, rfl, fun x hx => ?_, hr⟩⟩
-        rcases List.mem_cons.mp hx with rfl | hx
-        · rfl
-        · exact hpre x hx
+      obtain ⟨pre, st', tail, post, rfl, hpre, hr⟩ := segs_split h
+      refine ⟨(st, []) :: pre, st', tail, post, rfl, fun x hx => ?_, hr⟩
+      rcases List.mem_cons.mp hx with rfl | hx
+      · rfl
+      · exact hpre x hx
     | cons j seg' =>
-      have hlen := hl _ List.mem_cons_self
-      cases seg' with
-      | nil =>
-        simp only [List.flatMap_cons, List.cons_append, List.nil_append, List.cons.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact ⟨[], st, segs, .inl ⟨rfl, by simp, rfl⟩⟩
-      | cons k seg'' =>
-        cases seg'' with
-        | nil =>
-          simp only [List.flatMap_cons, List.cons_append, List.nil_append, List.cons.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact ⟨[], st, segs, .inr ⟨k, rfl, by simp, rfl⟩⟩
-        | cons => simp at hlen
+      simp only [List.flatMap_cons, List.cons_append, List.cons.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨[], st, seg', segs, rfl, by simp, rfl⟩
 
 theorem segs_nil : ∀ {segs : List (Statement × List HStmt)}, [] = segs.flatMap (·.2) → ∀ x ∈ segs, x.2 = []
   | [], _ => by simp
@@ -1129,45 +1178,73 @@ section Stmt
 variable {P : Program} {fns : List FnRec} {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame}
   {env : HEnv} {a a' : Abs} {blk : Block} {st : Statement} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State}
 
+/-- Classification of a non-empty statement segment accepted by `stmtOkB`. -/
+theorem stmtOkB_nonempty {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)}
+    {i : HStmt} {tail : List HStmt}
+    (hok : stmtOkB B P fns b r a st (i :: tail) structs = some a') :
+    (tail = [] ∧ stmtNonWalkOk B P fns b r a st [i] structs = some a') ∨
+    (∃ i2, tail = [i2] ∧ stmtNonWalkOk B P fns b r a st [i, i2] structs = some a') ∨
+    statePathOk B (budgetOf B r.symbol) P fns b r a st (i :: tail) = some a' := by
+  unfold stmtOkB at hok
+  cases hnw : stmtNonWalkOk B P fns b r a st (i :: tail) structs with
+  | none =>
+    rw [hnw] at hok; exact .inr (.inr hok)
+  | some a₁ =>
+    rw [hnw] at hok; cases hok
+    cases tail with
+    | nil => exact .inl ⟨rfl, hnw⟩
+    | cons i2 rest =>
+      cases rest with
+      | nil => exact .inr (.inl ⟨i2, rfl, hnw⟩)
+      | cons i3 rest' => simp [stmtNonWalkOk] at hnw
+
 /-- A statement no U instruction carries: `Sim`. -/
-theorem stmt0_sound {structs : List (String × List Fe.Sonatina.Ty)} {host : Fe.Host.Host Env World} {I : ExecutionEnv}
-    (hok : stmtOk P fns b r a st [] structs = some a')
+theorem stmt0_sound {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {host : Fe.Host.Host Env World}
+    {I : ExecutionEnv} (hok : stmtOkB B P fns b r a st [] structs = some a')
     (hinv : Inv G s base P b r fr env a) (hat : AtStmt fr blk st) (hrel : StRel G s w hs) :
     Sim P host I base b r rest G s w fr a' 1 (.cont env hs) := by
-  unfold stmtOk at hok
-  split at hok
-  · next a₁ ht => cases hok; exact tmpl0_sound ht hinv hat hrel
-  · rw [opOk_nil, callOk_nil] at hok
-    dsimp only at hok
-    split at hok
-    · next a₁ hs0 => cases hok; exact slot0_sound hs0 hinv hat hrel
-    · exact obj0_sound hok hinv hat hrel
+  have hsp : statePathOk B (budgetOf B r.symbol) P fns b r a st [] = none := by simp [statePathOk]
+  unfold stmtOkB at hok
+  cases hnw : stmtNonWalkOk B P fns b r a st [] structs with
+  | none => rw [hnw, hsp] at hok; cases hok
+  | some a₁ =>
+    rw [hnw] at hok; cases hok
+    simp only [stmtNonWalkOk] at hnw
+    split at hnw
+    · next a₂ ht => cases hnw; exact tmpl0_sound ht hinv hat hrel
+    · rw [opOk_nil] at hnw
+      have hcn : callOkB B (budgetOf B r.symbol) P fns b r a st [] = none := rfl
+      rw [hcn] at hnw
+      dsimp only at hnw
+      split at hnw
+      · next a₂ hs0 => cases hnw; exact slot0_sound hs0 hinv hat hrel
+      · exact obj0_sound hnw hinv hat hrel
 
-/-- A statement one U instruction carries, other than a call: `Sim` of the instruction's run. -/
-theorem stmt1_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv} {S : HSection}
-    {i : HStmt} {o : BOut} (hok : stmtOk P fns b r a st [i] S.module.structs = some a')
+/-- A non-walk statement one U instruction carries, other than a call: `Sim` of the instruction's run. -/
+theorem stmt1_sound {B : Budgets} {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv}
+    {S : HSection} {i : HStmt} {o : BOut}
+    (hok : stmtNonWalkOk B P fns b r a st [i] S.module.structs = some a')
     (hinv : Inv G s base P b r fr env a) (hat : AtStmt fr blk st) (hrel : StRel G s w hs)
     (hrun : InstRun S I env hs i o) :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 o := by
-  unfold stmtOk at hok
+  simp only [stmtNonWalkOk] at hok
   split at hok
   · next a₁ ht => cases hok; exact tmpl1_sound ht hinv hat hrel hrun
   · split at hok
     · next a₁ ho => cases hok; exact op1_sound ho hinv hat hrel hrun
     · split at hok
       · next a₁ hc =>
-        obtain ⟨i', g, ops, -, -, -, -, -, -, hseg, hinst, -⟩ := callOk_cases hc
-        cases hseg
+        obtain ⟨g, ops, hinst⟩ := callOkB_inst hc
         exact absurd hinst (hrun.noCall g ops)
       · split at hok
         · next a₁ hs1 => cases hok; exact slot1_sound hs1 hinv hat hrel hrun
         · exact obj1_sound hok hinv hat hrel hrun
 
-/-- A statement one U instruction carries, a call: C1's. -/
-theorem stmt1_call {structs : List (String × List Fe.Sonatina.Ty)} {i : HStmt} {g : String}
-    {ops : List Fe.Sonatina.Operand} (hok : stmtOk P fns b r a st [i] structs = some a')
-    (hsi : i.inst = .base (.call g ops)) : callOk P fns b r a st [i] = some a' := by
-  unfold stmtOk at hok
+/-- A non-walk statement one U instruction carries, a call: C1's (`callOkB`). -/
+theorem stmt1_call {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {i : HStmt} {g : String}
+    {ops : List Fe.Sonatina.Operand} (hok : stmtNonWalkOk B P fns b r a st [i] structs = some a')
+    (hsi : i.inst = .base (.call g ops)) : callOkB B (budgetOf B r.symbol) P fns b r a st [i] = some a' := by
+  simp only [stmtNonWalkOk] at hok
   split at hok
   · next a₁ ht => exact absurd hsi (tmpl1_noCall ht g ops)
   · split at hok
@@ -1178,9 +1255,9 @@ theorem stmt1_call {structs : List (String × List Fe.Sonatina.Ty)} {i : HStmt} 
         · next a₁ hs1 => exact absurd hsi (slot1_noCall hs1 g ops)
         · exact absurd hsi (obj1_noCall hok g ops)
 
-/-- A statement two U instructions carry: `opOk`'s, `slotOk`'s, or `objOk`'s. -/
-theorem stmt2_cases {structs : List (String × List Fe.Sonatina.Ty)} {i1 i2 : HStmt}
-    (hok : stmtOk P fns b r a st [i1, i2] structs = some a') :
+/-- A non-walk statement two U instructions carry: `opOk`'s, `slotOk`'s, or `objOk`'s. -/
+theorem stmt2_cases {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {i1 i2 : HStmt}
+    (hok : stmtNonWalkOk B P fns b r a st [i1, i2] structs = some a') :
     opOk P b r a st [i1, i2] = some a' ∨
       (opOk P b r a st [i1, i2] = none ∧ slotOk P b r a st [i1, i2] = some a') ∨
       (opOk P b r a st [i1, i2] = none ∧ slotOk P b r a st [i1, i2] = none ∧
@@ -1191,8 +1268,8 @@ theorem stmt2_cases {structs : List (String × List Fe.Sonatina.Ty)} {i1 i2 : HS
     · simp [loadOk]
     · simp [storeOk]
     · simp [envOk]
-  have hcall : callOk P fns b r a st [i1, i2] = none := by simp [callOk]
-  unfold stmtOk at hok
+  have hcall : callOkB B (budgetOf B r.symbol) P fns b r a st [i1, i2] = none := by simp [callOkB]
+  simp only [stmtNonWalkOk] at hok
   rw [htmpl] at hok
   dsimp only at hok
   split at hok
@@ -1204,8 +1281,8 @@ theorem stmt2_cases {structs : List (String × List Fe.Sonatina.Ty)} {i1 i2 : HS
     · next a₁ hslot => cases hok; exact .inr (.inl ⟨hno, hslot⟩)
     · next hns => exact .inr (.inr ⟨hno, hns, hok⟩)
 
-theorem stmt2_i1_pure {structs : List (String × List Fe.Sonatina.Ty)} {i1 i2 : HStmt}
-    (hok : stmtOk P fns b r a st [i1, i2] structs = some a') :
+theorem stmt2_i1_pure {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {i1 i2 : HStmt}
+    (hok : stmtNonWalkOk B P fns b r a st [i1, i2] structs = some a') :
     (∃ z1 cop ox oy, i1 = ⟨[(z1, .int 1)], .base (.cmp cop ox oy)⟩) ∨
       (∃ u1 ty1 a1 a2, i1 = ⟨[(u1, ty1)], .base (.bin .add a1 a2)⟩) ∨
       (∃ p pty baseTy op k, i1 = ⟨[(p, pty)], .objProj baseTy op [.imm 256 k]⟩) := by
@@ -1214,9 +1291,9 @@ theorem stmt2_i1_pure {structs : List (String × List Fe.Sonatina.Ty)} {i1 i2 : 
   · exact .inr (.inl (slot2_i1_add hs))
   · exact .inr (.inr (obj2_i1_proj hobj))
 
-theorem stmt2_step1 {S : HSection} {I : ExecutionEnv} {i1 i2 : HStmt} {hs hs' : Fe.Sonatina.H.State}
+theorem stmt2_step1 {B : Budgets} {S : HSection} {I : ExecutionEnv} {i1 i2 : HStmt} {hs hs' : Fe.Sonatina.H.State}
     {env env' : HEnv} {vals : List Fe.Sonatina.H.Val}
-    (hok : stmtOk P fns b r a st [i1, i2] S.module.structs = some a') (hinv : Inv G s base P b r fr env a)
+    (hok : stmtNonWalkOk B P fns b r a st [i1, i2] S.module.structs = some a') (hinv : Inv G s base P b r fr env a)
     (hrel : StRel G s w hs)
     (hstep : stepInst S.ctx I env hs i1.inst = .ok vals hs')
     (hbv : bindVals S.module.structs env i1.dsts vals = some env') :
@@ -1235,8 +1312,8 @@ theorem stmt2_step1 {S : HSection} {I : ExecutionEnv} {i1 i2 : HStmt} {hs hs' : 
   · obtain ⟨rfl, o2⟩ := obj2_step1 hobj hinv hrel hstep hbv
     exact ⟨rfl, .inr (.inr o2)⟩
 
-theorem stmt2_noHalt {S : HSection} {I : ExecutionEnv} {i1 i2 : HStmt} {hs : Fe.Sonatina.H.State}
-    {out : Fe.Sonatina.H.Outcome} (hok : stmtOk P fns b r a st [i1, i2] S.module.structs = some a')
+theorem stmt2_noHalt {B : Budgets} {S : HSection} {I : ExecutionEnv} {i1 i2 : HStmt} {hs : Fe.Sonatina.H.State}
+    {out : Fe.Sonatina.H.Outcome} (hok : stmtNonWalkOk B P fns b r a st [i1, i2] S.module.structs = some a')
     (hinv : Inv G s base P b r fr env a) (hrel : StRel G s w hs)
     (hrun : InstRun S I env hs i1 (.halt out)) : False := by
   rcases stmt2_cases hok with ho | ⟨-, hslot⟩ | ⟨-, -, hobj⟩
@@ -1260,20 +1337,20 @@ theorem Aligned.at {blk : Block} {fr : Frame} {segs : List (Statement × List HS
   hal j st hj
 
 /-- The statements no U instruction carries: `Sim`. -/
-theorem segs0_run {structs : List (String × List Fe.Sonatina.Ty)} {base : Nat} {b : Body} {r : FnRec} {blk : Block}
-    {env : HEnv} {rest : List Frame} {hs : Fe.Sonatina.H.State} {host : Fe.Host.Host Env World} :
+theorem segs0_run {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {base : Nat} {b : Body} {r : FnRec}
+    {blk : Block} {env : HEnv} {rest : List Frame} {hs : Fe.Sonatina.H.State} {host : Fe.Host.Host Env World} :
     ∀ {segs : List (Statement × List HStmt)} {a a' : Abs} {G : W} {s : InterpState} {w : World} {fr : Frame},
-    (∀ x ∈ segs, x.2 = []) → segsOk structs P fns b r a segs = some a' → Aligned blk fr segs →
+    (∀ x ∈ segs, x.2 = []) → segsOkB B structs P fns b r a segs = some a' → Aligned blk fr segs →
     b.blocks[fr.block]? = some blk → Inv G s base P b r fr env a → StRel G s w hs →
     Sim P host I base b r rest G s w fr a' segs.length (.cont env hs)
   | [], a, a', G, s, w, fr, _, h, _, _, hinv, hrel => by
-    simp only [segsOk, Option.some.injEq] at h
+    simp only [segsOkB, Option.some.injEq] at h
     subst h
     exact Sim.refl hinv hrel
   | ⟨st, seg⟩ :: segs, a, a', G, s, w, fr, h0, h, hal, hb, hinv, hrel => by
     have hseg : seg = [] := h0 _ List.mem_cons_self
     subst hseg
-    simp only [segsOk] at h
+    simp only [segsOkB] at h
     split at h
     · next a₁ hp =>
       have hat : AtStmt fr blk st := hinv.atStmt hb (by simpa using hal 0 st (by simp))
@@ -1369,6 +1446,23 @@ theorem Sim.bind_post {P : Program} {host : Fe.Host.Host Env World} {I : Executi
     obtain ⟨e, ⟨m, s₂, w₂, hst₂, hx⟩, hm⟩ := hrest
     exact ⟨e, ⟨m, s₂, w₂, hst₁.trans hst₂, hx⟩, hm⟩
 
+theorem BodyPost.preSteps {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {base : Nat} {b : Body}
+    {r : FnRec} {blk : Block} {tail : Option SplitStage} {rest : List Frame} {G G₁ : W} {s s₁ : InterpState}
+    {w w₁ : World} {fr fr₁ : Frame} {a : Abs} {n : Nat} {o : BOut}
+    (hG₁ : G ≤ G₁) (hk₁ : CellsKeep base s s₁ G G₁)
+    (hst₁ : Steps P host I ⟨fr :: rest⟩ s w ⟨fr₁ :: rest⟩ s₁ w₁)
+    (hb₁ : fr₁.block = fr.block) (hn₁ : fr₁.stmt = fr.stmt)
+    (hrest : BodyPost P host I base b r blk tail rest G₁ s₁ w₁ fr₁ a n o) :
+    BodyPost P host I base b r blk tail rest G s w fr a n o := by
+  cases o with
+  | cont env hs =>
+    obtain ⟨G₂, s₂, w₂, fr₂, hG₂, hk₂, hst₂, hb₂, hn₂, hinv₂, hrel₂, htail⟩ := hrest
+    exact ⟨G₂, s₂, w₂, fr₂, W.le_trans hG₁ hG₂, hk₁.trans hk₂ hG₁.2.2.2.1, hst₁.trans hst₂, hb₂.trans hb₁,
+      by rw [hn₂, hn₁], hinv₂, hrel₂, htail⟩
+  | halt out =>
+    obtain ⟨e, ⟨m, s₂, w₂, hst₂, hx⟩, hm⟩ := hrest
+    exact ⟨e, ⟨m, s₂, w₂, hst₁.trans hst₂, hx⟩, hm⟩
+
 inductive BodyHead where
   | nil
   | div (hd : HeadDiv)
@@ -1376,6 +1470,7 @@ inductive BodyHead where
   | slot2 (s2 : HeadSlot2)
   | obj2 (o2 : HeadObj2)
   | split2 (sp2 : HeadSplit2)
+  | stateWalk (sw : HeadStateWalk)
 
 def tailInsts : BodyHead → Option SplitStage → List HStmt
   | .split2 _, _ => []
@@ -1413,6 +1508,11 @@ theorem tailInsts_slot2 (s2 : HeadSlot2) (t : Option SplitStage) : tailInsts (.s
 theorem tailInsts_obj2 (o2 : HeadObj2) (t : Option SplitStage) : tailInsts (.obj2 o2) t = tailInsts .nil t := by
   cases t <;> rfl
 
+@[simp]
+theorem tailInsts_stateWalk (sw : HeadStateWalk) (t : Option SplitStage) :
+    tailInsts (.stateWalk sw) t = tailInsts .nil t := by
+  cases t <;> rfl
+
 def segsAtStmt0 (fr : Frame) : BodyHead → Nat
   | .nil => fr.stmt
   | .div _ => fr.stmt + 1
@@ -1420,14 +1520,14 @@ def segsAtStmt0 (fr : Frame) : BodyHead → Nat
   | .slot2 _ => fr.stmt + 1
   | .obj2 _ => fr.stmt + 1
   | .split2 _ => fr.stmt
+  | .stateWalk _ => fr.stmt + 1
 
 @[simp]
 theorem segsAtStmt0_nil (fr : Frame) : segsAtStmt0 fr .nil = fr.stmt := rfl
 
-@[simp]
 theorem segsAtStmt0_ofDiv (fr : Frame) (hd : Option HeadDiv) :
-    segsAtStmt0 fr (BodyHead.ofDiv hd) = match hd with | none => fr.stmt | some _ => fr.stmt + 1 := by
-  cases hd <;> rfl
+    segsAtStmt0 fr (BodyHead.ofDiv hd) = fr.stmt + (if hd.isSome then 1 else 0) := by
+  cases hd <;> simp [BodyHead.ofDiv, segsAtStmt0]
 
 def segsStepCount (segs : List (Statement × List HStmt)) : BodyHead → Nat
   | .nil => segs.length
@@ -1435,15 +1535,15 @@ def segsStepCount (segs : List (Statement × List HStmt)) : BodyHead → Nat
   | .op2 _ => 1 + segs.length
   | .slot2 _ => 1 + segs.length
   | .obj2 _ => 1 + segs.length
-  | .split2 _ => segs.length
+  | .split2 _ => 0
+  | .stateWalk _ => 1 + segs.length
 
 @[simp]
 theorem segsStepCount_nil (segs : List (Statement × List HStmt)) : segsStepCount segs .nil = segs.length := rfl
 
-@[simp]
 theorem segsStepCount_ofDiv (segs : List (Statement × List HStmt)) (hd : Option HeadDiv) :
-    segsStepCount segs (BodyHead.ofDiv hd) = match hd with | none => segs.length | some _ => 1 + segs.length := by
-  cases hd <;> rfl
+    segsStepCount segs (BodyHead.ofDiv hd) = (if hd.isSome then 1 else 0) + segs.length := by
+  cases hd <;> simp [BodyHead.ofDiv, segsStepCount]
 
 @[simp]
 def bodyHeadInsts : BodyHead → List HStmt → List HStmt
@@ -1453,47 +1553,52 @@ def bodyHeadInsts : BodyHead → List HStmt → List HStmt
   | .slot2 s2, rest => s2.inst :: rest
   | .obj2 o2, rest => o2.inst :: rest
   | .split2 sp2, rest => sp2.inst :: rest
+  | .stateWalk sw, rest => sw.remInsts ++ rest
 
-def segsBaseInv (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (b : Body) (r : FnRec) (blk : Block)
-    (G : W) (s : InterpState) (base : Nat) (fr : Frame) (env : HEnv) (a : Abs) : BodyHead → Prop
+def segsBaseInv (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec)
+    (b : Body) (r : FnRec) (blk : Block) (G : W) (s : InterpState) (base : Nat) (fr : Frame) (env : HEnv) (a : Abs) :
+    BodyHead → Prop
   | .nil => Inv G s base P b r fr env a
   | .div hd => Inv G s base P b r fr env hd.preExit ∧ hd.postExit = a ∧ hd.Valid P b r fr env ∧ AtStmt fr blk hd.st
   | .op2 h2 => Inv G s base P b r fr env h2.midAbs ∧ h2.postExit = a ∧ h2.Valid P b r fr env ∧ AtStmt fr blk h2.st
   | .slot2 s2 => Inv G s base P b r fr env s2.midAbs ∧ s2.postExit = a ∧ s2.Valid P b r fr env ∧ AtStmt fr blk s2.st
   | .obj2 o2 => Inv G s base P b r fr env o2.midAbs ∧ o2.postExit = a ∧ o2.Valid structs P b r G s fr env ∧ AtStmt fr blk o2.st
   | .split2 sp2 => sp2.Valid P b r fr env ∧ Inv G s base P b r fr env sp2.stg.preExit ∧ AtStmt fr blk sp2.stg.splitStmt
+  | .stateWalk sw => sw.B = B ∧ sw.myBudget = budgetOf B r.symbol ∧ sw.a' = a ∧ sw.Valid P fns b r blk G s base fr env
 
-/-- What a run of statements of an accepted stage or chain tail gives the spec: the motive of `ExecBody`. -/
-def BodyMotive (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec) (regionLen : Nat)
-    (creations : List (String × ByteArray)) (I : ExecutionEnv) (env : HEnv) (stmts : List HStmt)
+/-- What a run of a block's statements from a statement boundary gives the spec: the motive of `ExecBody`. -/
+def BodyMotive (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec)
+    (regionLen : Nat) (creations : List (String × ByteArray)) (I : ExecutionEnv) (env : HEnv) (stmts : List HStmt)
     (hs : Fe.Sonatina.H.State) (o : BOut) : Prop :=
   (stmts = [] → o = .cont env hs) ∧
   ∀ (b : Body) (r : FnRec) (blk : Block) (head : BodyHead) (segs : List (Statement × List HStmt))
     (tail : Option SplitStage) (a a' : Abs) (base : Nat) (G : W) (s : InterpState) (w : World)
     (fr : Frame) (rest : List Frame),
     stmts = bodyHeadInsts head (segs.flatMap (·.2) ++ tailInsts head tail) →
-    (∀ x ∈ segs, x.2.length ≤ 2) → segsOk structs P fns b r a segs = some a' →
+    segsOkB B structs P fns b r a segs = some a' →
     (∀ j st, (segs.map (·.1))[j]? = some st → blk.statements[segsAtStmt0 fr head + j]? = some st) →
     (∀ stg, tail = some stg → SplitStageOk P b r stg ∧ stg.preExit = a' ∧
       blk.statements[fr.stmt + segsStepCount segs head]? = some stg.splitStmt) →
     (∀ sp2, head = .split2 sp2 → segs = [] ∧ tail = some sp2.stg) →
     b.blocks[fr.block]? = some blk →
-    segsBaseInv structs P b r blk G s base fr env a head → StRel G s w hs →
-    (∀ out, o = .halt out → Quiet rest) →
+    segsBaseInv B structs P fns b r blk G s base fr env a head → StRel G s w hs →
+    (budgetOf B r.symbol > 0 → G.req0 + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
+    (∀ out, o = .halt out → QuietB rest) →
     BodyPost P (specHost regionLen creations) I base b r blk tail rest G s w fr a' (segsStepCount segs head) o
 
-theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Body} {r : FnRec} {blk : Block}
-    {head : BodyHead} {segs : List (Statement × List HStmt)} {tail : Option SplitStage} {a a' : Abs} {base : Nat}
-    {G : W} {s : InterpState} {w : World} {fr : Frame} {rest : List Frame} {env env' : HEnv}
+theorem body_split_cont {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {b : Body} {r : FnRec}
+    {blk : Block} {head : BodyHead} {segs : List (Statement × List HStmt)} {tail : Option SplitStage} {a a' : Abs}
+    {base : Nat} {G : W} {s : InterpState} {w : World} {fr : Frame} {rest : List Frame} {env env' : HEnv}
     {hs hs' : Fe.Sonatina.H.State} {i : HStmt} {is : List HStmt} {o : BOut}
     (hst : i :: is = bodyHeadInsts head (segs.flatMap (·.2) ++ tailInsts head tail))
-    (hl : ∀ x ∈ segs, x.2.length ≤ 2) (hok : segsOk structs P fns b r a segs = some a')
+    (hok : segsOkB B structs P fns b r a segs = some a')
     (hal : ∀ j st, (segs.map (·.1))[j]? = some st → blk.statements[segsAtStmt0 fr head + j]? = some st)
     (htail : ∀ stg, tail = some stg → SplitStageOk P b r stg ∧ stg.preExit = a' ∧
       blk.statements[fr.stmt + segsStepCount segs head]? = some stg.splitStmt)
     (hsp2 : ∀ sp2, head = .split2 sp2 → segs = [] ∧ tail = some sp2.stg)
     (hb : b.blocks[fr.block]? = some blk)
-    (hbi : segsBaseInv structs P b r blk G s base fr env a head) (hrel : StRel G s w hs)
+    (hbi : segsBaseInv B structs P fns b r blk G s base fr env a head) (hrel : StRel G s w hs)
+    (hbd : budgetOf B r.symbol > 0 → G.req0 + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget)
     (h_head : ∀ hd : HeadDiv, head = .div hd → i = hd.inst →
       Sim P (specHost regionLen creations) I base b r rest G s w fr hd.postExit 1 (.cont env' hs'))
     (h_head2 : ∀ h2 : HeadOp2, head = .op2 h2 → i = h2.inst →
@@ -1510,11 +1615,17 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
           SplitTarget P (specHost regionLen creations) I base b r rest G s w fr env' sp2.stg dest) ∧
         (∀ vals, stepTerm I env' hs' sp2.stg.bU.term ≠ .ret vals) ∧
         (∀ out, stepTerm I env' hs' sp2.stg.bU.term ≠ .halt out))
+    (h_walk : ∀ {sw : HeadStateWalk} {rem' : List HStmt} {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame},
+      sw.B = B → sw.myBudget = budgetOf B r.symbol → sw.remInsts = i :: rem' →
+      sw.Valid P fns b r blk G₁ s₁ base fr₁ env → StRel G₁ s₁ w₁ hs → G₁.req0 = G.req0 →
+      WalkStepRes B (budgetOf B r.symbol) P (specHost regionLen creations) I fns base b r blk rest G₁ s₁ w₁ fr₁
+        sw.a' rem' (.cont env' hs'))
     (h_segs : ∀ {a₁ a₂ : Abs} {st : Statement} {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame},
-      stmtOk P fns b r a₁ st [i] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ → AtStmt fr₁ blk st →
-      StRel G₁ s₁ w₁ hs → Sim P (specHost regionLen creations) I base b r rest G₁ s₁ w₁ fr₁ a₂ 1 (.cont env' hs'))
+      stmtNonWalkOk B P fns b r a₁ st [i] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ → AtStmt fr₁ blk st →
+      StRel G₁ s₁ w₁ hs → G₁.req0 = G.req0 →
+      Sim P (specHost regionLen creations) I base b r rest G₁ s₁ w₁ fr₁ a₂ 1 (.cont env' hs'))
     (h_segs2 : ∀ {a₁ a₂ : Abs} {st : Statement} {i2 : HStmt} {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame},
-      stmtOk P fns b r a₁ st [i, i2] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ → AtStmt fr₁ blk st →
+      stmtNonWalkOk B P fns b r a₁ st [i, i2] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ → AtStmt fr₁ blk st →
       StRel G₁ s₁ w₁ hs →
       hs' = hs ∧
         ((∃ h2 : HeadOp2, h2.inst = i2 ∧ h2.st = st ∧ h2.preExit = a₁ ∧ h2.postExit = a₂ ∧
@@ -1538,8 +1649,8 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
         StRel G₁ s₁ w₁ hs → hs' = hs ∧
           ∃ sp2 : HeadSplit2, sp2.stg = stg ∧ sp2.inst = i2 ∧ sp2.Valid P b r fr₁ env' ∧
             Inv G₁ s₁ base P b r fr₁ env' stg.preExit))
-    (ih : BodyMotive structs P fns regionLen creations I env' is hs' o)
-    (hq : ∀ out, o = .halt out → Quiet rest) :
+    (ih : BodyMotive B structs P fns regionLen creations I env' is hs' o)
+    (hq : ∀ out, o = .halt out → QuietB rest) :
     BodyPost P (specHost regionLen creations) I base b r blk tail rest G s w fr a' (segsStepCount segs head) o := by
   cases head with
   | div hd =>
@@ -1549,13 +1660,13 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     have hsim := h_head hd rfl rfl
     simp only [segsStepCount]
     refine Sim.bind_post hsim ?_
-    intro G₂ s₂ w₂ fr₂ _ _ _ hb₂ hn₂ hinv₂ hrel₂
-    simpa [segsStepCount] using ih.2 b r blk .nil segs tail hd.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hl hok
+    intro G₂ s₂ w₂ fr₂ hG₂ _ _ hb₂ hn₂ hinv₂ hrel₂
+    simpa [segsStepCount] using ih.2 b r blk .nil segs tail hd.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hok
       (fun j st hj => by rw [segsAtStmt0, hn₂]; exact hal j st hj)
       (fun stg hts => by
         obtain ⟨h1, h2, h3⟩ := htail stg hts
         exact ⟨h1, h2, by simpa [segsStepCount, hn₂, Nat.add_assoc] using h3⟩)
-      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ hq
+      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ (fun hpos => hG₂.2.2.2.2.1 ▸ hbd hpos) hq
   | op2 h2 =>
     simp only [bodyHeadInsts, List.cons.injEq] at hst
     obtain ⟨rfl, rfl⟩ := hst
@@ -1563,13 +1674,13 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     have hsim := h_head2 h2 rfl rfl
     simp only [segsStepCount]
     refine Sim.bind_post hsim ?_
-    intro G₂ s₂ w₂ fr₂ _ _ _ hb₂ hn₂ hinv₂ hrel₂
-    simpa [segsStepCount] using ih.2 b r blk .nil segs tail h2.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hl hok
+    intro G₂ s₂ w₂ fr₂ hG₂ _ _ hb₂ hn₂ hinv₂ hrel₂
+    simpa [segsStepCount] using ih.2 b r blk .nil segs tail h2.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hok
       (fun j st hj => by rw [segsAtStmt0, hn₂]; exact hal j st hj)
       (fun stg hts => by
         obtain ⟨h1, h2', h3⟩ := htail stg hts
         exact ⟨h1, h2', by simpa [segsStepCount, hn₂, Nat.add_assoc] using h3⟩)
-      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ hq
+      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ (fun hpos => hG₂.2.2.2.2.1 ▸ hbd hpos) hq
   | slot2 s2 =>
     simp only [bodyHeadInsts, List.cons.injEq] at hst
     obtain ⟨rfl, rfl⟩ := hst
@@ -1577,13 +1688,13 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     have hsim := h_headS2 s2 rfl rfl
     simp only [segsStepCount]
     refine Sim.bind_post hsim ?_
-    intro G₂ s₂ w₂ fr₂ _ _ _ hb₂ hn₂ hinv₂ hrel₂
-    simpa [segsStepCount] using ih.2 b r blk .nil segs tail s2.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hl hok
+    intro G₂ s₂ w₂ fr₂ hG₂ _ _ hb₂ hn₂ hinv₂ hrel₂
+    simpa [segsStepCount] using ih.2 b r blk .nil segs tail s2.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hok
       (fun j st hj => by rw [segsAtStmt0, hn₂]; exact hal j st hj)
       (fun stg hts => by
         obtain ⟨h1, h2', h3⟩ := htail stg hts
         exact ⟨h1, h2', by simpa [segsStepCount, hn₂, Nat.add_assoc] using h3⟩)
-      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ hq
+      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ (fun hpos => hG₂.2.2.2.2.1 ▸ hbd hpos) hq
   | obj2 o2 =>
     simp only [bodyHeadInsts, List.cons.injEq] at hst
     obtain ⟨rfl, rfl⟩ := hst
@@ -1591,13 +1702,13 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     have hsim := h_headO2 o2 rfl rfl
     simp only [segsStepCount]
     refine Sim.bind_post hsim ?_
-    intro G₂ s₂ w₂ fr₂ _ _ _ hb₂ hn₂ hinv₂ hrel₂
-    simpa [segsStepCount] using ih.2 b r blk .nil segs tail o2.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hl hok
+    intro G₂ s₂ w₂ fr₂ hG₂ _ _ hb₂ hn₂ hinv₂ hrel₂
+    simpa [segsStepCount] using ih.2 b r blk .nil segs tail o2.postExit a' base G₂ s₂ w₂ fr₂ rest (by simp) hok
       (fun j st hj => by rw [segsAtStmt0, hn₂]; exact hal j st hj)
       (fun stg hts => by
         obtain ⟨h1, h2', h3⟩ := htail stg hts
         exact ⟨h1, h2', by simpa [segsStepCount, hn₂, Nat.add_assoc] using h3⟩)
-      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ hq
+      (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂ (fun hpos => hG₂.2.2.2.2.1 ▸ hbd hpos) hq
   | split2 sp2 =>
     obtain ⟨rfl, rfl⟩ := hsp2 sp2 rfl
     simp only [bodyHeadInsts, tailInsts, List.flatMap_nil, List.nil_append, List.cons.injEq] at hst
@@ -1608,6 +1719,38 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     rw [ho]
     exact ⟨G, s, w, fr, W.le_refl G, CellsKeep.refl base s G, .refl _ _ _, rfl, by simp [segsStepCount],
       heq_a ▸ hinv', hrel', fun stg' hts => by cases hts; exact ⟨hat, hgt, hret, hhalt⟩⟩
+  | stateWalk sw =>
+    obtain ⟨hB, hmy, ha', hval⟩ := hbi
+    cases hrem : sw.remInsts with
+    | nil => exact absurd hrem hval.1
+    | cons j rem' =>
+      simp only [bodyHeadInsts, hrem, List.cons_append, List.cons.injEq] at hst
+      obtain ⟨rfl, rfl⟩ := hst
+      have hres := h_walk hB hmy hrem hval hrel rfl
+      cases hres with
+      | contWalk hG₂ hk₂ hst₂ hb₂ hn₂ hB' hmy' hrest' ha'' hval' hrel' =>
+        refine BodyPost.preSteps hG₂ hk₂ hst₂ hb₂ hn₂ ?_
+        simpa [segsStepCount] using ih.2 b r blk (.stateWalk _) segs tail a a' base _ _ _ _ rest
+          (by simp [bodyHeadInsts, hrest', tailInsts_stateWalk]) hok
+          (fun k st hk => by rw [segsAtStmt0, hn₂]; exact hal k st hk)
+          (fun stg hts => by
+            obtain ⟨h1, h2, h3⟩ := htail stg hts
+            exact ⟨h1, h2, by simpa [segsStepCount, hn₂] using h3⟩)
+          (fun _ h => by cases h) (by rw [hb₂]; exact hb) ⟨hB', hmy', ha''.trans ha', hval'⟩ hrel'
+          (fun hpos => hG₂.2.2.2.2.1 ▸ hbd hpos) hq
+      | done hremNil hsim =>
+        subst hremNil; subst ha'
+        simp only [segsStepCount]
+        refine Sim.bind_post hsim ?_
+        intro G₂ s₂ w₂ fr₂ hG₂ _ _ hb₂ hn₂ hinv₂ hrel₂
+        simpa [segsStepCount] using ih.2 b r blk .nil segs tail sw.a' a' base G₂ s₂ w₂ fr₂ rest
+          (by simp [tailInsts_stateWalk]) hok
+          (fun k st hk => by rw [segsAtStmt0, hn₂]; exact hal k st hk)
+          (fun stg hts => by
+            obtain ⟨h1, h2, h3⟩ := htail stg hts
+            exact ⟨h1, h2, by simpa [segsStepCount, hn₂, Nat.add_assoc] using h3⟩)
+          (fun _ h => by cases h) (by rw [hb₂]; exact hb) hinv₂ hrel₂
+          (fun hpos => hG₂.2.2.2.2.1 ▸ hbd hpos) hq
   | nil =>
     dsimp only [bodyHeadInsts] at hst
     cases hfm : segs.flatMap (·.2) with
@@ -1648,13 +1791,14 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
           obtain ⟨rfl, sp2, hstg_eq, hi2_eq, hval2, hinv₁'⟩ :=
             h_tail2 stg i2 rfl rfl hi2 hfm rfl rfl G₁ s₁ w₁ fr₁ (heq_a ▸ hinv₁) hat₁ hrel₁
           have hpost2 := ih.2 b r blk (.split2 sp2) [] (some sp2.stg) stg.preExit stg.preExit base G₁ s₁ w₁ fr₁ rest
-            (by simp [bodyHeadInsts, tailInsts, hi2_eq]) (fun _ hx => by cases hx) rfl
+            (by simp [bodyHeadInsts, tailInsts, hi2_eq]) rfl
             (fun _ _ hj => by cases hj)
             (fun stg' hts => by
               cases hts
               exact ⟨hstg_eq ▸ hok_s, congrArg SplitStage.preExit hstg_eq, (by rw [hstg_eq]; simpa [segsStepCount, hn₁] using hsp)⟩)
             (fun sp2' hspEq => by cases hspEq; exact ⟨rfl, rfl⟩)
-            (hb₁ ▸ hb) ⟨hval2, hstg_eq ▸ hinv₁', hstg_eq ▸ hat₁⟩ hrel₁ hq
+            (hb₁ ▸ hb) ⟨hval2, hstg_eq ▸ hinv₁', hstg_eq ▸ hat₁⟩ hrel₁
+            (fun hpos => hG₁.2.2.2.2.1 ▸ hbd hpos) hq
           rw [hstg_eq] at hpost2
           rcases o with ⟨env'', hs''⟩ | out
           · obtain ⟨G₂, s₂, w₂, fr₂, hG₂, hk₂, hst₂, hb₂, hn₂, hinv₂, hrel₂, htail₂⟩ := hpost2
@@ -1665,22 +1809,21 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     | cons i' is' =>
       rw [hfm, List.cons_append, List.cons.injEq] at hst
       obtain ⟨rfl, rfl⟩ := hst
-      obtain ⟨pre, st, post, hcase⟩ := segs_split hfm.symm hl
-      rcases hcase with ⟨rfl, hpre, his⟩ | ⟨i2, rfl, hpre, his⟩
-      · obtain ⟨a₁, a₂, hp1, hp2, hp3⟩ := segsOk_append hok
-        have hal' : Aligned blk fr (pre ++ (st, [i]) :: post) := hal
-        obtain ⟨halp, hstm, halq⟩ := aligned_split hal'
-        have hlen : (pre ++ (st, [i]) :: post).length = pre.length + (1 + post.length) := by
-          simp only [List.length_append, List.length_cons]; omega
-        simp only [segsStepCount]
-        rw [hlen]
-        refine Sim.bind_post (segs0_run hpre hp1 halp hb hbi hrel) ?_
-        intro G₁ s₁ w₁ fr₁ _ _ _ hb₁ hn₁ hinv₁ hrel₁
-        have hat₁ : AtStmt fr₁ blk st := hinv₁.atStmt (hb₁ ▸ hb) (hn₁ ▸ hstm)
-        refine Sim.bind_post (h_segs hp2 hinv₁ hat₁ hrel₁) ?_
-        intro G₂ s₂ w₂ fr₂ _ _ _ hb₂ hn₂ hinv₂ hrel₂
-        simpa [segsStepCount] using ih.2 b r blk .nil post tail a₂ a' base G₂ s₂ w₂ fr₂ rest (by simp [his])
-          (fun x hx => hl x (by simp [hx])) hp3
+      obtain ⟨pre, st, tailSeg, post, rfl, hpre, his⟩ := segs_split hfm.symm
+      obtain ⟨a₁, a₂, hp1, hp2, hp3⟩ := segsOk_append hok
+      have hal' : Aligned blk fr (pre ++ (st, i :: tailSeg) :: post) := hal
+      obtain ⟨halp, hstm, halq⟩ := aligned_split hal'
+      have hlen : (pre ++ (st, i :: tailSeg) :: post).length = pre.length + (1 + post.length) := by
+        simp only [List.length_append, List.length_cons]; omega
+      simp only [segsStepCount]
+      rw [hlen]
+      refine Sim.bind_post (segs0_run hpre hp1 halp hb hbi hrel) ?_
+      intro G₁ s₁ w₁ fr₁ hG₁ _ _ hb₁ hn₁ hinv₁ hrel₁
+      have hat₁ : AtStmt fr₁ blk st := hinv₁.atStmt (hb₁ ▸ hb) (hn₁ ▸ hstm)
+      rcases stmtOkB_nonempty hp2 with ⟨rfl, hnw1⟩ | ⟨i2, rfl, hnw2⟩ | hspw
+      · refine Sim.bind_post (h_segs hnw1 hinv₁ hat₁ hrel₁ hG₁.2.2.2.2.1) ?_
+        intro G₂ s₂ w₂ fr₂ hG₂ _ _ hb₂ hn₂ hinv₂ hrel₂
+        simpa [segsStepCount] using ih.2 b r blk .nil post tail a₂ a' base G₂ s₂ w₂ fr₂ rest (by simp [his]) hp3
           (fun j st' hj => halq fr₂ (by rw [hn₂, hn₁]) j st' hj)
           (fun stg hts => by
             obtain ⟨h1, h2, h3⟩ := htail stg hts
@@ -1688,22 +1831,13 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
             simp only [segsStepCount, hn₂, hn₁, List.length_append, List.length_cons] at h3 ⊢
             rw [show fr.stmt + pre.length + 1 + post.length = fr.stmt + (pre.length + (post.length + 1)) by omega]
             exact h3)
-          (fun _ h => by cases h) (by rw [hb₂, hb₁]; exact hb) hinv₂ hrel₂ hq
-      · obtain ⟨a₁, a₂, hp1, hp2, hp3⟩ := segsOk_append hok
-        have hal' : Aligned blk fr (pre ++ (st, [i, i2]) :: post) := hal
-        obtain ⟨halp, hstm, halq⟩ := aligned_split hal'
-        have hlen : (pre ++ (st, [i, i2]) :: post).length = pre.length + (1 + post.length) := by
-          simp only [List.length_append, List.length_cons]; omega
-        simp only [segsStepCount]
-        rw [hlen]
-        refine Sim.bind_post (segs0_run hpre hp1 halp hb hbi hrel) ?_
-        intro G₁ s₁ w₁ fr₁ _ _ _ hb₁ hn₁ hinv₁ hrel₁
-        have hat₁ : AtStmt fr₁ blk st := hinv₁.atStmt (hb₁ ▸ hb) (hn₁ ▸ hstm)
-        rcases h_segs2 hp2 hinv₁ hat₁ hrel₁ with
+          (fun _ h => by cases h) (by rw [hb₂, hb₁]; exact hb) hinv₂ hrel₂
+          (fun hpos => (hG₂.2.2.2.2.1.trans hG₁.2.2.2.2.1) ▸ hbd hpos) hq
+      · rcases h_segs2 hnw2 hinv₁ hat₁ hrel₁ with
           ⟨rfl, ⟨h2, rfl, rfl, rfl, rfl, hval2, hinv2⟩ | ⟨s2, rfl, rfl, rfl, rfl, hval2, hinv2⟩ |
             ⟨o2, rfl, rfl, rfl, rfl, hval2, hinv2⟩⟩
         · simpa [segsStepCount] using ih.2 b r blk (.op2 h2) post tail h2.postExit a' base G₁ s₁ w₁ fr₁ rest
-            (by simp [his]) (fun x hx => hl x (by simp [hx])) hp3
+            (by simp [his]) hp3
             (fun j st' hj => by simpa [segsAtStmt0, Frame.succ] using halq fr₁.succ (by simp [Frame.succ, hn₁]) j st' hj)
             (fun stg hts => by
               obtain ⟨h1, h2', h3⟩ := htail stg hts
@@ -1711,9 +1845,10 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
               simp only [segsStepCount, hn₁, List.length_append, List.length_cons] at h3 ⊢
               rw [show fr.stmt + pre.length + (1 + post.length) = fr.stmt + (pre.length + (post.length + 1)) by omega]
               exact h3)
-            (fun _ h => by cases h) (by rw [hb₁]; exact hb) ⟨hinv2, rfl, hval2, hat₁⟩ hrel₁ hq
+            (fun _ h => by cases h) (by rw [hb₁]; exact hb) ⟨hinv2, rfl, hval2, hat₁⟩ hrel₁
+            (fun hpos => hG₁.2.2.2.2.1 ▸ hbd hpos) hq
         · simpa [segsStepCount] using ih.2 b r blk (.slot2 s2) post tail s2.postExit a' base G₁ s₁ w₁ fr₁ rest
-            (by simp [his]) (fun x hx => hl x (by simp [hx])) hp3
+            (by simp [his]) hp3
             (fun j st' hj => by simpa [segsAtStmt0, Frame.succ] using halq fr₁.succ (by simp [Frame.succ, hn₁]) j st' hj)
             (fun stg hts => by
               obtain ⟨h1, h2', h3⟩ := htail stg hts
@@ -1721,9 +1856,10 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
               simp only [segsStepCount, hn₁, List.length_append, List.length_cons] at h3 ⊢
               rw [show fr.stmt + pre.length + (1 + post.length) = fr.stmt + (pre.length + (post.length + 1)) by omega]
               exact h3)
-            (fun _ h => by cases h) (by rw [hb₁]; exact hb) ⟨hinv2, rfl, hval2, hat₁⟩ hrel₁ hq
+            (fun _ h => by cases h) (by rw [hb₁]; exact hb) ⟨hinv2, rfl, hval2, hat₁⟩ hrel₁
+            (fun hpos => hG₁.2.2.2.2.1 ▸ hbd hpos) hq
         · simpa [segsStepCount] using ih.2 b r blk (.obj2 o2) post tail o2.postExit a' base G₁ s₁ w₁ fr₁ rest
-            (by simp [his]) (fun x hx => hl x (by simp [hx])) hp3
+            (by simp [his]) hp3
             (fun j st' hj => by simpa [segsAtStmt0, Frame.succ] using halq fr₁.succ (by simp [Frame.succ, hn₁]) j st' hj)
             (fun stg hts => by
               obtain ⟨h1, h2', h3⟩ := htail stg hts
@@ -1731,20 +1867,56 @@ theorem body_split_cont {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
               simp only [segsStepCount, hn₁, List.length_append, List.length_cons] at h3 ⊢
               rw [show fr.stmt + pre.length + (1 + post.length) = fr.stmt + (pre.length + (post.length + 1)) by omega]
               exact h3)
-            (fun _ h => by cases h) (by rw [hb₁]; exact hb) ⟨hinv2, rfl, hval2, hat₁⟩ hrel₁ hq
+            (fun _ h => by cases h) (by rw [hb₁]; exact hb) ⟨hinv2, rfl, hval2, hat₁⟩ hrel₁
+            (fun hpos => hG₁.2.2.2.2.1 ▸ hbd hpos) hq
+      · obtain ⟨frW, sw, hstW, hbW, hnW, hBW, hmyW, hremW, ha'W, hvalW⟩ :=
+          statePath_start (regionLen := regionLen) (creations := creations) (I := I) (w := w₁) (rest := rest)
+            hspw hinv₁ hat₁
+        refine BodyPost.preSteps (W.le_refl G₁) (CellsKeep.refl base s₁ G₁) hstW hbW hnW ?_
+        have hres := h_walk hBW hmyW hremW hvalW hrel₁ hG₁.2.2.2.2.1
+        cases hres with
+        | contWalk hG₂ hk₂ hst₂ hb₂ hn₂ hB' hmy' hrest' ha'' hval' hrel' =>
+          refine BodyPost.preSteps hG₂ hk₂ hst₂ hb₂ hn₂ ?_
+          simpa [segsStepCount] using ih.2 b r blk (.stateWalk _) post tail a₂ a' base _ _ _ _ rest
+            (by simp [bodyHeadInsts, hrest', his, tailInsts_stateWalk, List.append_assoc]) hp3
+            (fun j st' hj => by simpa [segsAtStmt0, hn₂, hnW, Frame.succ] using halq fr₁.succ (by simp [Frame.succ, hn₁]) j st' hj)
+            (fun stg hts => by
+              obtain ⟨h1, h2', h3⟩ := htail stg hts
+              refine ⟨h1, h2', ?_⟩
+              simp only [segsStepCount, hn₂, hnW, hn₁, List.length_append, List.length_cons] at h3 ⊢
+              rw [show fr.stmt + pre.length + (1 + post.length) = fr.stmt + (pre.length + (post.length + 1)) by omega]
+              exact h3)
+            (fun _ h => by cases h) (by rw [hb₂, hbW, hb₁]; exact hb)
+            ⟨hB', hmy', ha''.trans ha'W, hval'⟩ hrel'
+            (fun hpos => (hG₂.2.2.2.2.1.trans hG₁.2.2.2.2.1) ▸ hbd hpos) hq
+        | done hremNil hsim =>
+          rw [ha'W] at hsim
+          refine Sim.bind_post hsim ?_
+          intro G₂ s₂ w₂ fr₂ hG₂ _ _ hb₂ hn₂ hinv₂ hrel₂
+          simpa [segsStepCount] using ih.2 b r blk .nil post tail a₂ a' base G₂ s₂ w₂ fr₂ rest
+            (by simp [his, hremNil]) hp3
+            (fun j st' hj => halq fr₂ (by rw [hn₂, hnW, hn₁]) j st' hj)
+            (fun stg hts => by
+              obtain ⟨h1, h2, h3⟩ := htail stg hts
+              refine ⟨h1, h2, ?_⟩
+              simp only [segsStepCount, hn₂, hnW, hn₁, List.length_append, List.length_cons] at h3 ⊢
+              rw [show fr.stmt + pre.length + 1 + post.length = fr.stmt + (pre.length + (post.length + 1)) by omega]
+              exact h3)
+            (fun _ h => by cases h) (by rw [hb₂, hbW, hb₁]; exact hb) hinv₂ hrel₂
+            (fun hpos => (hG₂.2.2.2.2.1.trans hG₁.2.2.2.2.1) ▸ hbd hpos) hq
 
-theorem body_split_halt {structs : List (String × List Fe.Sonatina.Ty)} {b : Body} {r : FnRec} {blk : Block}
-    {head : BodyHead} {segs : List (Statement × List HStmt)} {tail : Option SplitStage} {a a' : Abs} {base : Nat}
-    {G : W} {s : InterpState} {w : World} {fr : Frame} {rest : List Frame} {out : Fe.Sonatina.H.Outcome}
+theorem body_split_halt {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {b : Body} {r : FnRec}
+    {blk : Block} {head : BodyHead} {segs : List (Statement × List HStmt)} {tail : Option SplitStage} {a a' : Abs}
+    {base : Nat} {G : W} {s : InterpState} {w : World} {fr : Frame} {rest : List Frame} {out : Fe.Sonatina.H.Outcome}
     {i : HStmt} {is : List HStmt}
     (hst : i :: is = bodyHeadInsts head (segs.flatMap (·.2) ++ tailInsts head tail))
-    (hl : ∀ x ∈ segs, x.2.length ≤ 2) (hok : segsOk structs P fns b r a segs = some a')
+    (hok : segsOkB B structs P fns b r a segs = some a')
     (hal : ∀ j st, (segs.map (·.1))[j]? = some st → blk.statements[segsAtStmt0 fr head + j]? = some st)
     (htail : ∀ stg, tail = some stg → SplitStageOk P b r stg ∧ stg.preExit = a' ∧
       blk.statements[fr.stmt + segsStepCount segs head]? = some stg.splitStmt)
     (hsp2 : ∀ sp2, head = .split2 sp2 → segs = [] ∧ tail = some sp2.stg)
     (hb : b.blocks[fr.block]? = some blk)
-    (hbi : segsBaseInv structs P b r blk G s base fr env a head) (hrel : StRel G s w hs)
+    (hbi : segsBaseInv B structs P fns b r blk G s base fr env a head) (hrel : StRel G s w hs)
     (h_head : ∀ hd : HeadDiv, head = .div hd → i = hd.inst →
       Sim P (specHost regionLen creations) I base b r rest G s w fr hd.postExit 1 (.halt out))
     (h_head2 : ∀ h2 : HeadOp2, head = .op2 h2 → i = h2.inst →
@@ -1756,11 +1928,18 @@ theorem body_split_halt {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     (h_headSp2 : ∀ sp2 : HeadSplit2, head = .split2 sp2 → i = sp2.inst →
       sp2.Valid P b r fr env → Inv G s base P b r fr env sp2.stg.preExit → AtStmt fr blk sp2.stg.splitStmt →
       StRel G s w hs → False)
+    (h_walk : ∀ {sw : HeadStateWalk} {rem' : List HStmt} {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame},
+      sw.B = B → sw.myBudget = budgetOf B r.symbol → sw.remInsts = i :: rem' →
+      sw.Valid P fns b r blk G₁ s₁ base fr₁ env → StRel G₁ s₁ w₁ hs → G₁.req0 = G.req0 →
+      ∃ e, (∃ m s' w', Steps P (specHost regionLen creations) I ⟨fr₁ :: rest⟩ s₁ w₁ m s' w' ∧
+        StepExits P (specHost regionLen creations) I m s' w' e) ∧ OutMatches out e)
     (h_segs : ∀ {a₁ a₂ : Abs} {st : Statement} {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame},
-      stmtOk P fns b r a₁ st [i] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ → AtStmt fr₁ blk st →
-      StRel G₁ s₁ w₁ hs → Sim P (specHost regionLen creations) I base b r rest G₁ s₁ w₁ fr₁ a₂ 1 (.halt out))
+      stmtNonWalkOk B P fns b r a₁ st [i] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ → AtStmt fr₁ blk st →
+      StRel G₁ s₁ w₁ hs → G₁.req0 = G.req0 →
+      Sim P (specHost regionLen creations) I base b r rest G₁ s₁ w₁ fr₁ a₂ 1 (.halt out))
     (h_segs2 : ∀ {a₁ a₂ : Abs} {st : Statement} {i2 : HStmt} {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame},
-      stmtOk P fns b r a₁ st [i, i2] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ → StRel G₁ s₁ w₁ hs → False)
+      stmtNonWalkOk B P fns b r a₁ st [i, i2] structs = some a₂ → Inv G₁ s₁ base P b r fr₁ env a₁ →
+      StRel G₁ s₁ w₁ hs → False)
     (h_tail : ∀ stg : SplitStage, head = .nil → tail = some stg → stg.tailInst2? = none → i = stg.tailInst →
       ∀ G₁ s₁ w₁ fr₁, Inv G₁ s₁ base P b r fr₁ env stg.preExit → AtStmt fr₁ blk stg.splitStmt →
         StRel G₁ s₁ w₁ hs → False)
@@ -1791,6 +1970,14 @@ theorem body_split_halt {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     simp only [bodyHeadInsts, tailInsts, List.flatMap_nil, List.nil_append, List.cons.injEq] at hst
     obtain ⟨rfl, rfl⟩ := hst
     exact False.elim (h_headSp2 sp2 rfl rfl hbi.1 hbi.2.1 hbi.2.2 hrel)
+  | stateWalk sw =>
+    obtain ⟨hB, hmy, _, hval⟩ := hbi
+    cases hrem : sw.remInsts with
+    | nil => exact absurd hrem hval.1
+    | cons j rem' =>
+      simp only [bodyHeadInsts, hrem, List.cons_append, List.cons.injEq] at hst
+      obtain ⟨rfl, rfl⟩ := hst
+      exact h_walk hB hmy hrem hval hrel rfl
   | nil =>
     dsimp only [bodyHeadInsts] at hst
     cases hfm : segs.flatMap (·.2) with
@@ -1822,24 +2009,25 @@ theorem body_split_halt {structs : List (String × List Fe.Sonatina.Ty)} {b : Bo
     | cons i' is' =>
       rw [hfm, List.cons_append, List.cons.injEq] at hst
       obtain ⟨rfl, rfl⟩ := hst
-      obtain ⟨pre, st, post, hcase⟩ := segs_split hfm.symm hl
-      rcases hcase with ⟨rfl, hpre, his⟩ | ⟨i2, rfl, hpre, his⟩
-      · obtain ⟨a₁, a₂, hp1, hp2, hp3⟩ := segsOk_append hok
-        have hal' : Aligned blk fr (pre ++ (st, [i]) :: post) := hal
-        obtain ⟨halp, hstm, _⟩ := aligned_split hal'
-        have hlen : (pre ++ (st, [i]) :: post).length = pre.length + (1 + post.length) := by
-          simp only [List.length_append, List.length_cons]; omega
-        simp only [segsStepCount]
-        rw [hlen]
-        refine Sim.bind_post (segs0_run hpre hp1 halp hb hbi hrel) ?_
-        intro G₁ s₁ w₁ fr₁ _ _ _ hb₁ hn₁ hinv₁ hrel₁
-        exact BodyPost.halt (h_segs hp2 hinv₁ (hinv₁.atStmt (hb₁ ▸ hb) (hn₁ ▸ hstm)) hrel₁)
-      · obtain ⟨a₁, a₂, hp1, hp2, hp3⟩ := segsOk_append hok
-        have hal' : Aligned blk fr (pre ++ (st, [i, i2]) :: post) := hal
-        obtain ⟨halp, hstm, _⟩ := aligned_split hal'
-        obtain ⟨G₁, s₁, w₁, fr₁, _, _, _, _, _, hinv₁, hrel₁⟩ :=
-          segs0_run (host := specHost regionLen creations) (I := I) (rest := rest) hpre hp1 halp hb hbi hrel
-        exact False.elim (h_segs2 hp2 hinv₁ hrel₁)
+      obtain ⟨pre, st, tailSeg, post, rfl, hpre, his⟩ := segs_split hfm.symm
+      obtain ⟨a₁, a₂, hp1, hp2, hp3⟩ := segsOk_append hok
+      have hal' : Aligned blk fr (pre ++ (st, i :: tailSeg) :: post) := hal
+      obtain ⟨halp, hstm, _⟩ := aligned_split hal'
+      have hlen : (pre ++ (st, i :: tailSeg) :: post).length = pre.length + (1 + post.length) := by
+        simp only [List.length_append, List.length_cons]; omega
+      simp only [segsStepCount]
+      rw [hlen]
+      refine Sim.bind_post (segs0_run hpre hp1 halp hb hbi hrel) ?_
+      intro G₁ s₁ w₁ fr₁ hG₁ _ _ hb₁ hn₁ hinv₁ hrel₁
+      have hat₁ : AtStmt fr₁ blk st := hinv₁.atStmt (hb₁ ▸ hb) (hn₁ ▸ hstm)
+      rcases stmtOkB_nonempty hp2 with ⟨rfl, hnw1⟩ | ⟨i2, rfl, hnw2⟩ | hspw
+      · exact BodyPost.halt (h_segs hnw1 hinv₁ hat₁ hrel₁ hG₁.2.2.2.2.1)
+      · exact False.elim (h_segs2 hnw2 hinv₁ hrel₁)
+      · obtain ⟨frW, sw, hstW, hbW, hnW, hBW, hmyW, hremW, _, hvalW⟩ :=
+          statePath_start (regionLen := regionLen) (creations := creations) (I := I) (w := w₁) (rest := rest)
+            hspw hinv₁ hat₁
+        refine BodyPost.preSteps (W.le_refl G₁) (CellsKeep.refl base s₁ G₁) hstW hbW hnW ?_
+        exact h_walk hBW hmyW hremW hvalW hrel₁ hG₁.2.2.2.2.1
 
 /-- Linkage helpers for chains in `BlocksMotive`. -/
 theorem stageStmtCount_eq_length : ∀ stgs : List SplitStage,
@@ -1856,36 +2044,36 @@ theorem stageStmtCount_snoc (pre : List SplitStage) (stg : SplitStage) :
     stageStmtCount (pre ++ [stg]) = stageStmtCount pre + (stg.preSegs.length + 1) := by
   simp [stageStmtCount, List.sum_append]
 
-theorem ChainLinked.sts_eq {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {body : Body} {r : FnRec} {exitU : Nat} {exitBU : HBlock} {tailOffset : Nat} {tailBase : Abs}
+theorem ChainLinked.sts_eq {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {exitU : Nat} {exitBU : HBlock} {tailOffset : Nat} {tailBase : Abs}
     {tailSegs : List (Statement × List HStmt)} {exit : Abs} :
     ∀ {suf : List SplitStage} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement},
-    ChainLinked structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit suf u bU pos a sts →
+    ChainLinked B structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit suf u bU pos a sts →
     sts = (suf.flatMap fun s => s.preSegs.map (·.1) ++ [s.splitStmt]) ++ tailSegs.map (·.1)
   | [], _, _, _, _, _, h => (segsOf_spec h.2.2.2.2.2.1).1.symm
   | stg :: suf, _, _, _, _, _, h => by
-    obtain ⟨_, _, _, _, _, _, _, _, _, remSts, _, hsts, _, _, _, _, hlink⟩ := h
+    obtain ⟨_, _, _, _, _, _, _, _, remSts, _, hsts, _, _, _, _, hlink⟩ := h
     simp [hsts, ChainLinked.sts_eq hlink]
 
-theorem ChainLinked.block? {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {body : Body} {r : FnRec} {exitU : Nat} {exitBU : HBlock} {tailOffset : Nat} {tailBase : Abs}
+theorem ChainLinked.block? {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {exitU : Nat} {exitBU : HBlock} {tailOffset : Nat} {tailBase : Abs}
     {tailSegs : List (Statement × List HStmt)} {exit : Abs} :
     ∀ {suf : List SplitStage} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement},
-    ChainLinked structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit suf u bU pos a sts →
+    ChainLinked B structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit suf u bU pos a sts →
     f.block? u = some bU
   | [], _, _, _, _, _, h => h.1 ▸ h.2.1 ▸ h.2.2.2.2.1
   | _ :: _, _, _, _, _, _, h => h.1 ▸ h.2.1 ▸ h.2.2.2.2.1
 
-theorem ChainFacts.stmtList_eq {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+theorem ChainFacts.stmtList_eq {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
     {fns : List FnRec} {body : Body} {r : FnRec} {cs : ChainSh}
-    (F : ChainFacts structs P f fns body r cs) : cs.stmtList = carried cs.blkN cs.exitBU.term :=
+    (F : ChainFacts B structs P f fns body r cs) : cs.stmtList = carried cs.blkN cs.exitBU.term :=
   (ChainLinked.sts_eq F.linked).symm
 
-theorem ChainFacts.sts_drop {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc} {fns : List FnRec}
-    {body : Body} {r : FnRec} {cs : ChainSh} (F : ChainFacts structs P f fns body r cs)
+theorem ChainFacts.sts_drop {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {cs : ChainSh} (F : ChainFacts B structs P f fns body r cs)
     {pre suf : List SplitStage} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement}
     (hpp : pre ++ suf = cs.stages)
-    (hl : ChainLinked structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit suf u bU
+    (hl : ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit suf u bU
       pos a sts) :
     ∀ j st, sts[j]? = some st → cs.blkN.statements[stageStmtCount pre + j]? = some st := by
   intro j st hj
@@ -1901,11 +2089,12 @@ theorem ChainFacts.sts_drop {structs : List (String × List Fe.Sonatina.Ty)} {P 
   exact hj
 
 /-- Chain continuation state inside `BlocksMotive` for suffix `suf` of `cs.stages`. -/
-def ChainCont (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body)
-    (r : FnRec) (G : W) (s : InterpState) (base : Nat) (fr : Frame) (env : HEnv) (id : Nat) (cs : ChainSh) : Prop :=
+def ChainCont (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
+    (b : Body) (r : FnRec) (G : W) (s : InterpState) (base : Nat) (fr : Frame) (env : HEnv) (id : Nat) (cs : ChainSh) :
+    Prop :=
   ∃ pre, ∃ suf, ∃ hd : Option HeadDiv, ∃ u bU pos a sts,
     pre ++ suf = cs.stages ∧
-    ChainLinked structs P f fns b r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
+    ChainLinked B structs P f fns b r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
       suf u bU pos a sts ∧
     id = u ∧ fr.block = cs.n ∧ bU.phis = [] ∧
     fr.stmt + (if hd.isSome then 1 else 0) = stageStmtCount pre ∧
@@ -1915,11 +2104,12 @@ def ChainCont (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f 
       d.Valid P b r fr env ∧ AtStmt fr cs.blkN d.st ∧ bU.body[0]? = some d.inst
 
 /-- Middle-block state for `divChecked` inside `BlocksMotive`. -/
-def DivMidAt (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body)
-    (r : FnRec) (G : W) (s : InterpState) (base : Nat) (fr : Frame) (env : HEnv) (id : Nat) (cs : ChainSh) : Prop :=
+def DivMidAt (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
+    (b : Body) (r : FnRec) (G : W) (s : InterpState) (base : Nat) (fr : Frame) (env : HEnv) (id : Nat) (cs : ChainSh) :
+    Prop :=
   ∃ pre, ∃ stg, ∃ suf, ∃ dm : DivMid, ∃ remSts bUNext,
     pre ++ stg :: suf = cs.stages ∧
-    ChainLinked structs P f fns b r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
+    ChainLinked B structs P f fns b r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
       (stg :: suf) stg.u stg.bU stg.startPos stg.base (stg.preSegs.map (·.1) ++ stg.splitStmt :: remSts) ∧
     id = dm.midU ∧ f.block? dm.midU = some dm.bMid ∧
     dm.nextU = stg.nextU ∧ dm.st = stg.splitStmt ∧ dm.preExit = stg.preExit ∧ dm.postExit = stg.postExit ∧
@@ -1929,37 +2119,42 @@ def DivMidAt (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f :
 
 /-- What a run of an accepted function from its prologue, chain entry/continuation, `divChecked` middle block, or
     helper block gives the spec: the motive of `ExecBlocks`. -/
-def BlocksMotive (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
+def BlocksMotive (B : Budgets) (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
     (creations : List (String × ByteArray)) (I : ExecutionEnv) (f : HFunc) (env : HEnv) (prev : Option Nat) (id : Nat)
     (hs : Fe.Sonatina.H.State) (o : FOut) : Prop :=
   ∀ (r : FnRec) (sh : Shape) (base : Nat) (G : W) (s : InterpState) (w : World) (fr : Frame) (rest : List Frame),
-    shapeOf P S.module fns r = some sh → f = sh.f →
+    shapeOfB B P S.module fns r = some sh → f = sh.f →
+    (budgetOf B r.symbol > 0 → G.req0 + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
     ((id = sh.pro.id ∧ fr.block = sh.body.entry ∧ fr.stmt = 0 ∧
         Inv G s base P sh.body r fr env (entryAbs P sh.body r sh.f.params)) ∨
       (∃ cs ∈ sh.chains, id = cs.u ∧ fr.block = cs.n ∧ fr.stmt = 0 ∧
         ∀ env₁, Fe.Sonatina.H.enter S.module.structs env prev cs.entryBU = some env₁ →
           Inv G s base P sh.body r fr env₁ (headAbsChain cs)) ∨
-      (∃ cs ∈ sh.chains, ChainCont S.module.structs P sh.f fns sh.body r G s base fr env id cs) ∨
-      (∃ cs ∈ sh.chains, DivMidAt S.module.structs P sh.f fns sh.body r G s base fr env id cs) ∨
+      (∃ cs ∈ sh.chains, ChainCont B S.module.structs P sh.f fns sh.body r G s base fr env id cs) ∨
+      (∃ cs ∈ sh.chains, DivMidAt B S.module.structs P sh.f fns sh.body r G s base fr env id cs) ∨
       (∃ hk, r.helpers.lookup id = some hk ∧ HelperExit P (specHost regionLen creations) I ⟨fr :: rest⟩ s w hk)) →
     StRel G s w hs →
-    (∀ vals hs', o = .ret vals hs' → ∃ v G' s' w' fr', G ≤ G' ∧ G'.spent = 0 ∧ CellsKeep base s s' G G' ∧
+    (∀ vals hs', o = .ret vals hs' → ∃ v G' s' w' fr', G ≤ G' ∧ G'.spent ≤ budgetOf B r.symbol ∧
+        CellsKeep base s s' G G' ∧
         Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s' w' ∧ AtReturn fr' v ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' hs') ∧
-    (∀ out, o = .halt out → Quiet rest → ∃ e, (∃ m s' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
+    (∀ out, o = .halt out → QuietB rest → ∃ e, (∃ m s' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
         m s' w' ∧ StepExits P (specHost regionLen creations) I m s' w' e) ∧ OutMatches out e)
 
 /-- What a run of an accepted function from its entry gives the spec: the motive of `ExecFunc`. -/
-def FuncMotive (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
+def FuncMotive (B : Budgets) (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
     (creations : List (String × ByteArray)) (I : ExecutionEnv) (g : String) (vs : List Fe.Sonatina.H.Val)
     (hs : Fe.Sonatina.H.State) (o : FOut) : Prop :=
-  ∀ (r : FnRec) (sh : Shape) (G : W) (s : InterpState) (w : World) (args : Array Value) (effects : Array (Nat × Ref))
+  ∀ (r : FnRec) (fid : FuncId) (G : W) (s : InterpState) (w : World) (args : Array Value) (effects : Array (Nat × Ref))
     (rest : List Frame),
-    shapeOf P S.module fns r = some sh → g = r.symbol → ArgsRel G s r args effects vs → StRel G s w hs →
-    (∀ vals hs', o = .ret vals hs' → ∃ G' v s' w', G ≤ G' ∧ G'.spent = G.spent ∧ CellsKeep s.cells.size s s' G G' ∧
-        ReturnsTo P (specHost regionLen creations) I sh.fid args effects rest s w v s' w' ∧
+    checkFnB B P S.module fns r = true → r.func? = some fid → g = r.symbol →
+    (budgetOf B r.symbol > 0 → G.req0 + G.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
+    ArgsRelB G s r args effects vs → StRel G s w hs →
+    (∀ vals hs', o = .ret vals hs' → ∃ G' v s' w', G ≤ G' ∧ G'.spent ≤ G.spent + budgetOf B r.symbol ∧
+        CellsKeep s.cells.size s s' G G' ∧
+        ReturnsTo P (specHost regionLen creations) I fid args effects rest s w v s' w' ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' hs') ∧
-    (∀ out, o = .halt out → Quiet rest → ∃ e, ExitsWith P (specHost regionLen creations) I sh.fid args effects rest s w e ∧
+    (∀ out, o = .halt out → QuietB rest → ∃ e, ExitsWith P (specHost regionLen creations) I fid args effects rest s w e ∧
         OutMatches out e)
 
 private theorem divMid_phis {P : Program} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {dm : DivMid}
@@ -2029,56 +2224,63 @@ theorem block?_head {f : HFunc} {e : HBlock} (h : f.blocks.head? = some e) : f.b
     subst h
     simp [HFunc.block?]
 
-/-- A callee's return, by the induction's hypothesis for its run: what C1's soundness needs (`CalleeRet`). -/
-theorem calleeRet {S : HSection} {g : String} {vs vals : List Fe.Sonatina.H.Val} {hs hs' : Fe.Sonatina.H.State}
-    {G : W} {s : InterpState} {w : World} (hall : checkFns P S.module fns = true)
-    (ih : FuncMotive P S fns regionLen creations I g vs hs (.ret vals hs')) (hrel : StRel G s w hs) :
-    CalleeRet P (specHost regionLen creations) I fns g vs G s w vals hs' := by
+/-- A callee's return, by the induction's hypothesis for its run: what `call_soundB` & `HeadStateWalk.stepCall` need. -/
+theorem calleeRetB {B : Budgets} {S : HSection} {g : String} {vs vals : List Fe.Sonatina.H.Val}
+    {hs hs' : Fe.Sonatina.H.State} {G : W} {s : InterpState} {w : World} (hall : checkFnsB B P S.module fns = true)
+    (ih : FuncMotive B P S fns regionLen creations I g vs hs (.ret vals hs')) (hrel : StRel G s w hs)
+    (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
+    CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs' := by
   intro r' hrec
-  obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp hall r' (recOf_mem hrec))
-  have F := shapeFacts hsh
-  obtain ⟨func, hfunc, hbody⟩ := F.body
-  obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
-  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv effects rest hargs =>
-    (ih r' sh G s w argv effects rest hsh (recOf_symbol hrec).symm hargs hrel).1 vals hs' rfl⟩
+  have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
+  have hsym := recOf_symbol hrec
+  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
+  refine ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs => ?_⟩
+  have h := (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs hrel).1 vals hs' rfl
+  rw [hsym] at h
+  exact h
 
-/-- A callee's halt, by the induction's hypothesis for its run (`CalleeHalt`). -/
-theorem calleeHalt {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val} {hs : Fe.Sonatina.H.State}
-    {o : Fe.Sonatina.H.Outcome} {G : W} {s : InterpState} {w : World} (hall : checkFns P S.module fns = true)
-    (ih : FuncMotive P S fns regionLen creations I g vs hs (.halt o)) (hrel : StRel G s w hs) :
-    CalleeHalt P (specHost regionLen creations) I fns g vs G s w o := by
+/-- A callee's halt, by the induction's hypothesis for its run (`CalleeHaltB`). -/
+theorem calleeHaltB {B : Budgets} {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val}
+    {hs : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {G : W} {s : InterpState} {w : World}
+    (hall : checkFnsB B P S.module fns = true)
+    (ih : FuncMotive B P S fns regionLen creations I g vs hs (.halt o)) (hrel : StRel G s w hs)
+    (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
+    CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o := by
   intro r' hrec
-  obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp (List.all_eq_true.mp hall r' (recOf_mem hrec))
-  have F := shapeFacts hsh
-  obtain ⟨func, hfunc, hbody⟩ := F.body
-  obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
-  exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk, fun argv effects rest hargs hq =>
-    (ih r' sh G s w argv effects rest hsh (recOf_symbol hrec).symm hargs hrel).2 o rfl hq⟩
+  have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
+  have hsym := recOf_symbol hrec
+  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
+  exact ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hq =>
+    (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs hrel).2 o rfl hq⟩
 
 /-- **`funcSim`, by mutual induction on H's derivations**: a run of a function `checkFn` accepts, a run of its blocks
     from its prologue or its one block, and a run of that block's statements from a statement boundary, each give the
     spec's steps (`FuncMotive`, `BlocksMotive`, `BodyMotive`), every record of `fns` accepted with `fns` (`checkFns`).
     A call's callee runs in a part of the caller's derivation, so its hypothesis is the induction's, whatever calls
     whom among `fns`. -/
-theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creations : List (String × ByteArray)}
+theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : Nat} {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val} {st : Fe.Sonatina.H.State}
-    {out : FOut} (hall : checkFns P S.module fns = true) (h : ExecFunc S I g vs st out) :
-    FuncMotive P S fns regionLen creations I g vs st out := by
+    {out : FOut} (hall : checkFnsB B P S.module fns = true) (h : ExecFunc S I g vs st out) :
+    FuncMotive B P S fns regionLen creations I g vs st out := by
   refine ExecFunc.rec
-    (motive_1 := fun env stmts hs o _ => BodyMotive S.module.structs P fns regionLen creations I env stmts hs o)
-    (motive_2 := fun f env prev id hs o _ => BlocksMotive P S fns regionLen creations I f env prev id hs o)
-    (motive_3 := fun g vs hs o _ => FuncMotive P S fns regionLen creations I g vs hs o)
+    (motive_1 := fun env stmts hs o _ => BodyMotive B S.module.structs P fns regionLen creations I env stmts hs o)
+    (motive_2 := fun f env prev id hs o _ => BlocksMotive B P S fns regionLen creations I f env prev id hs o)
+    (motive_3 := fun g vs hs o _ => FuncMotive B P S fns regionLen creations I g vs hs o)
     ?nil ?step ?exit ?ub ?alloca ?objAlloc ?malloc ?exhausted ?call ?callHalt ?goto ?ret ?halt ?bodyHalt ?mk h
   case nil =>
     intro env hs
     refine ⟨fun _ => rfl, ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel _
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel _ _
     cases head with
     | div hd => cases hst
     | op2 h2 => cases hst
     | slot2 s2 => cases hst
     | obj2 o2 => cases hst
     | split2 sp2 => cases hst
+    | stateWalk sw =>
+      have hne := hbi.2.2.2.1
+      simp only [bodyHeadInsts] at hst
+      exact absurd (List.append_eq_nil_iff.mp hst.symm).1 hne
     | nil =>
       cases tail with
       | some stg =>
@@ -2093,8 +2295,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
   case step =>
     intro env env' i is hs hs' vals o hi hbv _ ih
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel hq
-    refine body_split_cont hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel hbd hq
+    refine body_split_cont hst hok hal htail hsp2 hb hbi hrel hbd
       (fun hd hh heqi => by
         subst hh
         exact headDiv_step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel (by rw [← heqi]; exact InstRun.step (S := S) (I := I) hi hbv))
@@ -2114,7 +2316,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           (by rw [← heqi]; exact InstRun.step (S := S) (I := I) hi hbv)
         obtain ⟨hr1, hinv1', hg1, hnr1, hnh1⟩ := hcc env' hs' rfl
         exact ⟨ih.1 his, hr1, hinv1', hg1, hnr1, hnh1⟩)
-      (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (.step hi hbv))
+      (fun hBW hmyW hremW hvalW hrel₁ _ => by
+        rw [← hmyW, ← hBW]
+        exact HeadStateWalk.stepInst hremW hvalW hrel₁ (.step hi hbv))
+      (fun h1 hinv₁ hat hrel₁ _ => stmt1_sound h1 hinv₁ hat hrel₁ (.step hi hbv))
       (fun h1 hinv₁ _ hrel₁ => stmt2_step1 h1 hinv₁ hrel₁ hi hbv)
       (fun stg hh ht ht2 hfm heqi his G₁ s₁ w₁ fr₁ hinv₁ hat₁ hrel₁ => by
         have hokS := (htail stg ht).1
@@ -2130,8 +2335,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
   case exit =>
     intro env i is hs e hi
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel _
-    exact body_split_halt hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel _ _
+    exact body_split_halt hst hok hal htail hsp2 hb hbi hrel
       (fun hd hh heqi => by
         subst hh
         exact headDiv_step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel (by rw [← heqi]; exact InstRun.exit (S := S) (I := I) hi))
@@ -2149,7 +2354,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       (fun sp2 hh heqi hval hinv hat hrel' =>
         (HeadSplit2.step (host := specHost regionLen creations) (rest := rest) hinv hval hat hrel'
           (by rw [← heqi]; exact InstRun.exit (S := S) (I := I) hi)).1 _ rfl)
-      (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (.exit hi))
+      (fun hBW hmyW hremW hvalW hrel₁ _ => by
+        cases HeadStateWalk.stepInst hremW hvalW hrel₁ (InstRun.exit (S := S) (I := I) hi) with
+        | done _ hsim => exact hsim)
+      (fun h1 hinv₁ hat hrel₁ _ => stmt1_sound h1 hinv₁ hat hrel₁ (.exit hi))
       (fun h1 hinv₁ hrel₁ => stmt2_noHalt h1 hinv₁ hrel₁ (.exit hi))
       (fun stg hh ht ht2 heqi G₁ s₁ w₁ fr₁ hinv₁ hat₁ hrel₁ =>
         (splitTail_step (host := specHost regionLen creations) (rest := rest) (htail stg ht).1 ht2 hinv₁ hat₁ hrel₁
@@ -2174,8 +2382,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
   case ub =>
     intro env i is hs hi
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel _
-    exact body_split_halt hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel _ _
+    exact body_split_halt hst hok hal htail hsp2 hb hbi hrel
       (fun hd hh heqi => by
         subst hh
         exact headDiv_step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel (by rw [← heqi]; exact InstRun.ub (S := S) (I := I) hi))
@@ -2193,7 +2401,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       (fun sp2 hh heqi hval hinv hat hrel' =>
         (HeadSplit2.step (host := specHost regionLen creations) (rest := rest) hinv hval hat hrel'
           (by rw [← heqi]; exact InstRun.ub (S := S) (I := I) hi)).1 _ rfl)
-      (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (.ub hi))
+      (fun hBW hmyW hremW hvalW hrel₁ _ => by
+        cases HeadStateWalk.stepInst hremW hvalW hrel₁ (InstRun.ub (S := S) (I := I) hi) with
+        | done _ hsim => exact hsim)
+      (fun h1 hinv₁ hat hrel₁ _ => stmt1_sound h1 hinv₁ hat hrel₁ (.ub hi))
       (fun h1 hinv₁ hrel₁ => stmt2_noHalt h1 hinv₁ hrel₁ (.ub hi))
       (fun stg hh ht ht2 heqi G₁ s₁ w₁ fr₁ hinv₁ hat₁ hrel₁ =>
         (splitTail_step (host := specHost regionLen creations) (rest := rest) (htail stg ht).1 ht2 hinv₁ hat₁ hrel₁
@@ -2218,8 +2429,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
   case alloca =>
     intro env env' i is hs ty n addr fresh o hsi hn ha hf hbv _ ih
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel hq
-    refine body_split_cont hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel hbd hq
+    refine body_split_cont hst hok hal htail hsp2 hb hbi hrel hbd
       (fun hd hh heqi => by
         subst hh
         exact headDiv_step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
@@ -2237,7 +2448,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         exact HeadObj2.step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
           (by rw [← heqi]; exact InstRun.alloca (S := S) (I := I) hsi hn ha hf hbv))
       (fun sp2 _ heqi _ _ _ _ _ => by rw [heqi] at hsi; simp [HeadSplit2.inst] at hsi)
-      (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (.alloca hsi hn ha hf hbv))
+      (fun hBW hmyW hremW hvalW hrel₁ _ => by
+        rw [← hmyW, ← hBW]
+        exact HeadStateWalk.stepInst hremW hvalW hrel₁ (.alloca hsi hn ha hf hbv))
+      (fun h1 hinv₁ hat hrel₁ _ => stmt1_sound h1 hinv₁ hat hrel₁ (.alloca hsi hn ha hf hbv))
       (fun h1 _ _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg hh ht ht2 hfm heqi his G₁ s₁ w₁ fr₁ hinv₁ hat₁ hrel₁ => by
         obtain ⟨-, hcc⟩ := splitTail_step (host := specHost regionLen creations) (rest := rest) (htail stg ht).1 ht2 hinv₁ hat₁ hrel₁
@@ -2250,8 +2464,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
   case objAlloc =>
     intro env env' i is hs ty n addr fresh o hsi hn ha hf hbv _ ih
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel hq
-    refine body_split_cont hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel hbd hq
+    refine body_split_cont hst hok hal htail hsp2 hb hbi hrel hbd
       (fun hd hh heqi => by
         subst hh
         exact headDiv_step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
@@ -2269,7 +2483,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         exact HeadObj2.step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
           (by rw [← heqi]; exact InstRun.objAlloc (S := S) (I := I) hsi hn ha hf hbv))
       (fun sp2 _ heqi _ _ _ _ _ => by rw [heqi] at hsi; simp [HeadSplit2.inst] at hsi)
-      (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (.objAlloc hsi hn ha hf hbv))
+      (fun hBW hmyW hremW hvalW hrel₁ _ => by
+        rw [← hmyW, ← hBW]
+        exact HeadStateWalk.stepInst hremW hvalW hrel₁ (.objAlloc hsi hn ha hf hbv))
+      (fun h1 hinv₁ hat hrel₁ _ => stmt1_sound h1 hinv₁ hat hrel₁ (.objAlloc hsi hn ha hf hbv))
       (fun h1 _ _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg hh ht ht2 hfm heqi his G₁ s₁ w₁ fr₁ hinv₁ hat₁ hrel₁ => by
         obtain ⟨-, hcc⟩ := splitTail_step (host := specHost regionLen creations) (rest := rest) (htail stg ht).1 ht2 hinv₁ hat₁ hrel₁
@@ -2282,8 +2499,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
   case malloc =>
     intro env env' i is hs op v addr fresh o hsi hv hsc hbud ha hf hbv _ ih
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel hq
-    refine body_split_cont hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel hbd hq
+    refine body_split_cont hst hok hal htail hsp2 hb hbi hrel hbd
       (fun hd hh heqi => by
         subst hh
         exact headDiv_step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
@@ -2301,7 +2518,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         exact HeadObj2.step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
           (by rw [← heqi]; exact InstRun.malloc (S := S) (I := I) hsi hv hsc hbud ha hf hbv))
       (fun sp2 _ heqi _ _ _ _ _ => by rw [heqi] at hsi; simp [HeadSplit2.inst] at hsi)
-      (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (.malloc hsi hv hsc hbud ha hf hbv))
+      (fun hBW hmyW hremW hvalW hrel₁ _ => by
+        rw [← hmyW, ← hBW]
+        exact HeadStateWalk.stepInst hremW hvalW hrel₁ (.malloc hsi hv hsc hbud ha hf hbv))
+      (fun h1 hinv₁ hat hrel₁ _ => stmt1_sound h1 hinv₁ hat hrel₁ (.malloc hsi hv hsc hbud ha hf hbv))
       (fun h1 _ _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg hh ht ht2 hfm heqi his G₁ s₁ w₁ fr₁ hinv₁ hat₁ hrel₁ => by
         obtain ⟨-, hcc⟩ := splitTail_step (host := specHost regionLen creations) (rest := rest) (htail stg ht).1 ht2 hinv₁ hat₁ hrel₁
@@ -2316,8 +2536,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
   case exhausted =>
     intro env i is hs op v hsi hv hsc hbud
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel _
-    exact body_split_halt hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel _ _
+    exact body_split_halt hst hok hal htail hsp2 hb hbi hrel
       (fun hd hh heqi => by
         subst hh
         exact headDiv_step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
@@ -2335,7 +2555,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         exact HeadObj2.step hbi.1 hbi.2.2.1 hbi.2.2.2 hrel
           (by rw [← heqi]; exact InstRun.exhausted (S := S) (I := I) hsi hv hsc hbud))
       (fun sp2 _ heqi _ _ _ _ => by rw [heqi] at hsi; simp [HeadSplit2.inst] at hsi)
-      (fun h1 hinv₁ hat hrel₁ => stmt1_sound h1 hinv₁ hat hrel₁ (InstRun.exhausted (S := S) hsi hv hsc hbud))
+      (fun hBW hmyW hremW hvalW hrel₁ _ => by
+        cases HeadStateWalk.stepInst hremW hvalW hrel₁ (InstRun.exhausted (S := S) (I := I) hsi hv hsc hbud) with
+        | done _ hsim => exact hsim)
+      (fun h1 hinv₁ hat hrel₁ _ => stmt1_sound h1 hinv₁ hat hrel₁ (InstRun.exhausted (S := S) hsi hv hsc hbud))
       (fun h1 _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg hh ht ht2 heqi G₁ s₁ w₁ fr₁ hinv₁ hat₁ hrel₁ =>
         (splitTail_step (host := specHost regionLen creations) (rest := rest) (htail stg ht).1 ht2 hinv₁ hat₁ hrel₁
@@ -2344,16 +2567,36 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         obtain ⟨_, _, _, _, _, htiEq⟩ := splitCheckIndex2_i1_cmp (htail stg ht).1 hi2
         rw [heqi, htiEq] at hsi; simp at hsi)
   case call =>
-    intro env env' i is hs hs' callee args vs vals o hsi ha _ hbv _ ihc ih
+    intro env env' i is hs hs' callee args vs vals o hsi ha hcall hbv _ ihc ih
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel hq
-    refine body_split_cont hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel hbd hq
+    refine body_split_cont hst hok hal htail hsp2 hb hbi hrel hbd
       (fun hd _ heqi => by rw [heqi] at hsi; simp [HeadDiv.inst] at hsi)
       (fun h2 _ heqi => by rw [heqi] at hsi; simp [HeadOp2.inst] at hsi)
       (fun s2 _ heqi => by rw [heqi] at hsi; cases hsk : s2.kind <;> simp [HeadSlot2.inst, hsk] at hsi)
       (fun o2 _ heqi => by rw [heqi] at hsi; simp [HeadObj2.inst] at hsi)
       (fun sp2 _ heqi _ _ _ _ _ => by rw [heqi] at hsi; simp [HeadSplit2.inst] at hsi)
-      (fun h1 hinv₁ hat hrel₁ => call_sound (stmt1_call h1 hsi) hinv₁ hat hsi ha (calleeRet hall ihc hrel₁) hbv)
+      (fun {sw rem' G₁ s₁ w₁ fr₁} hBW hmyW hremW hvalW hrel₁ hreq₁ => by
+        have hcf := HeadStateWalk.call_facts hremW hsi hvalW
+        have hspG := hvalW.2.2.2.1
+        have hbdC : budgetOf B callee > 0 → G₁.req0 + G₁.spent + budgetOf B callee < Fe.Sonatina.H.heapBudget := fun hpos => by
+          rw [hBW, hmyW] at hcf
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          omega
+        have hcr : CalleeRetB sw.B P (specHost regionLen creations) I fns callee vs G₁ s₁ w₁ vals hs' := by
+          rw [hBW]; exact calleeRetB hall ihc hrel₁ hbdC
+        rw [← hmyW, ← hBW]
+        exact HeadStateWalk.stepCall hremW hsi ha hcall hbv hcr hvalW)
+      (fun {a₁ a₂ st G₁ s₁ w₁ fr₁} h1 hinv₁ hat hrel₁ hreq₁ => by
+        have hc := stmt1_call h1 hsi
+        have hle := (callOkB_spec hc hsi).1
+        have hspG := hinv₁.spent
+        have hbdC : budgetOf B callee > 0 → G₁.req0 + G₁.spent + budgetOf B callee < Fe.Sonatina.H.heapBudget := fun hpos => by
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          omega
+        exact call_soundB hc hinv₁ hat hsi ha (calleeRetB hall ihc hrel₁ hbdC) hbv)
       (fun h1 _ _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg _ _ _ _ heqi _ _ _ _ _ _ _ _ => by
         rw [heqi] at hsi
@@ -2363,17 +2606,33 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         obtain ⟨_, _, _, _, _, htiEq⟩ := splitCheckIndex2_i1_cmp (htail stg ht).1 hi2
         rw [heqi, htiEq] at hsi; simp at hsi) ih hq
   case callHalt =>
-    intro env i is hs callee args vs o hsi ha _ ihc
+    intro env i is hs callee args vs o hsi ha hcall ihc
     refine ⟨fun h => (by cases h), ?_⟩
-    intro b r blk head segs tail a a' base G s w fr rest hst hl hok hal htail hsp2 hb hbi hrel hq
-    exact body_split_halt hst hl hok hal htail hsp2 hb hbi hrel
+    intro b r blk head segs tail a a' base G s w fr rest hst hok hal htail hsp2 hb hbi hrel hbd hq
+    exact body_split_halt hst hok hal htail hsp2 hb hbi hrel
       (fun hd _ heqi => by rw [heqi] at hsi; simp [HeadDiv.inst] at hsi)
       (fun h2 _ heqi => by rw [heqi] at hsi; simp [HeadOp2.inst] at hsi)
       (fun s2 _ heqi => by rw [heqi] at hsi; cases hsk : s2.kind <;> simp [HeadSlot2.inst, hsk] at hsi)
       (fun o2 _ heqi => by rw [heqi] at hsi; simp [HeadObj2.inst] at hsi)
       (fun sp2 _ heqi _ _ _ _ => by rw [heqi] at hsi; simp [HeadSplit2.inst] at hsi)
-      (fun h1 hinv₁ hat hrel₁ => callHalt_sound (stmt1_call h1 hsi) hinv₁ hat hsi ha (calleeHalt hall ihc hrel₁)
-        (hq _ rfl))
+      (fun {sw rem' G₁ s₁ w₁ fr₁} hBW hmyW hremW hvalW hrel₁ hreq₁ => by
+        have hcf := HeadStateWalk.call_facts hremW hsi hvalW
+        have hspG := hvalW.2.2.2.1
+        have hbdC : budgetOf B callee > 0 → G₁.req0 + G₁.spent + budgetOf B callee < Fe.Sonatina.H.heapBudget := fun hpos => by
+          rw [hBW, hmyW] at hcf
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          omega
+        exact HeadStateWalk.stepCallHalt hremW hsi ha hcall (calleeHaltB hall ihc hrel₁ hbdC) (hq _ rfl) hvalW)
+      (fun {a₁ a₂ st G₁ s₁ w₁ fr₁} h1 hinv₁ hat hrel₁ hreq₁ => by
+        have hc := stmt1_call h1 hsi
+        have hle := (callOkB_spec hc hsi).1
+        have hspG := hinv₁.spent
+        have hbdC : budgetOf B callee > 0 → G₁.req0 + G₁.spent + budgetOf B callee < Fe.Sonatina.H.heapBudget := fun hpos => by
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          omega
+        exact callHalt_soundB hc hinv₁ hat hsi ha (calleeHaltB hall ihc hrel₁ hbdC) (hq _ rfl))
       (fun h1 _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg _ _ _ heqi _ _ _ _ _ _ _ => by
         rw [heqi] at hsi
@@ -2383,7 +2642,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         obtain ⟨_, _, _, _, _, htiEq⟩ := splitCheckIndex2_i1_cmp (htail stg ht).1 hi2
         rw [heqi, htiEq] at hsi; simp at hsi)
   case goto =>
-    intro f env env₁ env₂ prev id dest hs hs₂ blk o hb he hbody ht hr ihb ihr r sh base G s w fr rest hsh hf hpre
+    intro f env env₁ env₂ prev id dest hs hs₂ blk o hb he hbody ht hr ihb ihr r sh base G s w fr rest hsh hf hbd hpre
       hrel
     have F := shapeFacts hsh
     subst hf
@@ -2400,7 +2659,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       simp only [stepTerm, TRes.goto.injEq] at ht
       subst ht
       have hrel' : StRel G s w hs₂ := hrel.keepBlocks hw hh hsz hbl
-      exact ihr r sh base G s w fr rest hsh rfl
+      exact ihr r sh base G s w fr rest hsh rfl hbd
         (.inr (.inl ⟨b0, hb0, rfl, hentry.trans hn0.symm, hst0, fun env₁ he₁ => by
           rw [enter_noPhis hb0p] at he₁
           cases he₁
@@ -2414,7 +2673,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨hu_eq, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
         rw [hbU_eq] at ht
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hflat' : cs.entryBU.body = cs.tailSegs.flatMap (·.2) := by
           simpa [← hto, ← hbU_eq] using hflat
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
@@ -2422,8 +2681,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [segsAtStmt0, hst0]
           exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by simpa [tailInsts] using hflat') hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel (fun _ h => by cases h)
+          (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨h1, h2, h3⟩ := stepTerm_goto ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
@@ -2439,7 +2698,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           chain_term_goto (host := specHost regionLen creations) (rest := rest) (w := w')
             (F.terms cs hcs) (fun ct hct => ⟨(F.chains ct hct).blkN, (F.chains ct hct).phisOk⟩) hat hinv' ht
         subst hdu
-        obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl
+        obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
           (.inr (.inl ⟨ct, hct, rfl, hblk'', hst'', fun env₁ h => hinvT S.module.structs env₁ (by rw [← hu_eq]; exact h)⟩)) hrel'
         refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
         · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
@@ -2449,7 +2708,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           exact ⟨e, ⟨m, s'', w'', hsteps.trans (.step hstep hst'''), hx⟩, hm⟩
       | cons stg suf' =>
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
-        obtain ⟨hu_eq, hbU_eq, hpos_eq, hb_eq, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨hu_eq, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           hbUNext, hphis', hnh, hmid, hlink'⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
           rw [← hdrop, hpos_eq]; simp
@@ -2467,13 +2726,13 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hlen hpreOk hal htail
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel (fun _ h => by cases h)
+          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel', hspTgt⟩ := hpost
         obtain ⟨hat₁, hgt, -, -⟩ := hspTgt stg rfl
         have htgt := hgt dest (by rw [hbU_eq]; exact ht)
         rcases htgt with ⟨hk', hlook, hx⟩ | hm
-        · obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
+        · obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
             (.inr (.inr (.inr (.inr ⟨hk', hlook, hx⟩)))) hrel'
           refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
           · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
@@ -2485,7 +2744,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             simp only [hkS] at hm
             obtain ⟨rfl, fr₂, hsteps₂, hb₂, hn₂, hinv₂⟩ := hm
             have hnh' : stg.nextPos = 0 := by simpa [SplitStage.nextHeadInst?, hkS] using hnh
-            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr₂ rest hsh rfl
+            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr₂ rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
               (.inr (.inr (.inl ⟨cs, hcs, [stg], suf', none, stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hstgs.symm, hlink', rfl, hb₂.trans (hb'.trans hblk), hphis',
                 by rw [hn₂, hst₁, segsStepCount, hst0]; simp [stageStmtCount], hnh', hinv₂⟩))) hrel'
@@ -2500,7 +2759,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             obtain ⟨hd', rfl, hu_eq, hst_eq, hpe_eq, hpo_eq, hnh_inst, hinv_pre, hval'⟩ := hm
             simp only [hnh_inst] at hnh
             obtain ⟨hb0, hnp1⟩ := hnh
-            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
+            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
               (.inr (.inr (.inl ⟨cs, hcs, [stg], suf', some hd', stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hstgs.symm, hlink', rfl, hb'.trans hblk, hphis',
                 by rw [hst₁, segsStepCount, hst0]; simp [stageStmtCount],
@@ -2515,9 +2774,9 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             obtain ⟨dm, rfl, hmu, hbm, hnu, hst_eq, hpe_eq, hpo_eq, hinv_pre, hval'⟩ := hm
             have hbMid : sh.f.block? dm.midU = some dm.bMid := by simpa [hkS, hmu, hbm] using hmid
             have hnp0 : stg.nextPos = 0 := by simpa [SplitStage.nextHeadInst?, hkS] using hnh
-            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
+            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
               (.inr (.inr (.inr (.inl ⟨cs, hcs, [], stg, suf', dm, remSts, bUNext, by simpa using hstgs.symm,
-                ⟨rfl, rfl, rfl, rfl, hu_eq ▸ hbU_eq ▸ CF.entryBU, hlen, hpreOk, hdrop, hspOk, remSts, bUNext,
+                ⟨rfl, rfl, rfl, rfl, hu_eq ▸ hbU_eq ▸ CF.entryBU, hpreOk, hdrop, hspOk, remSts, bUNext,
                   rfl, hbUNext, hphis', hnh, hmid, hlink'⟩,
                 rfl, hbMid, hnu, hst_eq, hpe_eq, hpo_eq, hnp0, hphis', hbUNext,
                 hb'.trans hblk, by rw [hst₁, segsStepCount, hst0]; simp [stageStmtCount],
@@ -2536,11 +2795,11 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       cases suf with
       | nil =>
         obtain ⟨rfl, rfl, rfl, rfl, _, hts, htok⟩ := hlink
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hbody_eq := chain_nil_body_eq (hd := hd) hflat
           (fun h => by rw [h] at hhd; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -2551,8 +2810,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [this]
           exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ h => by cases h)
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨h1, h2, h3⟩ := stepTerm_goto ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
@@ -2571,7 +2830,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           chain_term_goto (host := specHost regionLen creations) (rest := rest) (w := w')
             (F.terms cs hcs) (fun ct hct => ⟨(F.chains ct hct).blkN, (F.chains ct hct).phisOk⟩) hat hinv' ht
         subst hdu
-        obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl
+        obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
           (.inr (.inl ⟨ct, hct, rfl, hblk'', hst'', hinvT S.module.structs⟩)) hrel'
         refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
         · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
@@ -2580,12 +2839,12 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         · obtain ⟨e, ⟨m, s'', w'', hst''', hx⟩, hm⟩ := hhalt out heq hq
           exact ⟨e, ⟨m, s'', w'', hsteps.trans (.step hstep hst'''), hx⟩, hm⟩
       | cons stg suf' =>
-        obtain ⟨rfl, rfl, hpos_eq, rfl, hfb, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨rfl, rfl, hpos_eq, rfl, hfb, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           hbUNext, hphis', hnh, hmid, hlink'⟩ := hlink
         have hbody_eq := chain_cons_body_eq (hd := hd) hdrop
           (fun h => by rw [h] at hhd; rw [hpos_eq]; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨by rw [hpos_eq]; exact hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -2607,15 +2866,15 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen hpreOk hal htail
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ h => by cases h)
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel', hspTgt⟩ := hpost
         obtain ⟨hat₁, hgt, -, -⟩ := hspTgt stg rfl
         have htgt := hgt dest ht
         have hst₁' : fr'.stmt = stageStmtCount pre + stg.preSegs.length := by
           cases hd <;> simp [segsStepCount] at hst0 hst₁ <;> omega
         rcases htgt with ⟨hk', hlook, hx⟩ | hm
-        · obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
+        · obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
             (.inr (.inr (.inr (.inr ⟨hk', hlook, hx⟩)))) hrel'
           refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
           · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
@@ -2627,7 +2886,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             simp only [hkS] at hm
             obtain ⟨rfl, fr₂, hsteps₂, hb₂, hn₂, hinv₂⟩ := hm
             have hnh' : stg.nextPos = 0 := by simpa [SplitStage.nextHeadInst?, hkS] using hnh
-            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr₂ rest hsh rfl
+            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr₂ rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
               (.inr (.inr (.inl ⟨cs, hcs, pre ++ [stg], suf', none, stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hpp, hlink', rfl, hb₂.trans (hb'.trans hblk), hphis',
                 by rw [hn₂, hst₁', stageStmtCount_snoc]; simp [Nat.add_assoc], hnh', hinv₂⟩))) hrel'
@@ -2642,7 +2901,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             obtain ⟨hd', rfl, hu_eq, hst_eq, hpe_eq, hpo_eq, hnh_inst, hinv_pre, hval'⟩ := hm
             simp only [hnh_inst] at hnh
             obtain ⟨hb0, hnp1⟩ := hnh
-            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
+            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
               (.inr (.inr (.inl ⟨cs, hcs, pre ++ [stg], suf', some hd', stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hpp, hlink', rfl, hb'.trans hblk, hphis',
                 by rw [hst₁', stageStmtCount_snoc]; simp [Nat.add_assoc],
@@ -2657,9 +2916,9 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             obtain ⟨dm, rfl, hmu, hbm, hnu, hst_eq, hpe_eq, hpo_eq, hinv_pre, hval'⟩ := hm
             have hbMid : sh.f.block? dm.midU = some dm.bMid := by simpa [hkS, hmu, hbm] using hmid
             have hnp0 : stg.nextPos = 0 := by simpa [SplitStage.nextHeadInst?, hkS] using hnh
-            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
+            obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
               (.inr (.inr (.inr (.inl ⟨cs, hcs, pre, stg, suf', dm, remSts, bUNext, hpp,
-                ⟨rfl, rfl, rfl, rfl, hfb, hlen, hpreOk, hdrop, hspOk, remSts, bUNext,
+                ⟨rfl, rfl, rfl, rfl, hfb, hpreOk, hdrop, hspOk, remSts, bUNext,
                   rfl, hbUNext, hphis', hnh, hmid, hlink'⟩,
                 rfl, hbMid, hnu, hst_eq, hpe_eq, hpo_eq, hnp0, hphis', hbUNext,
                 hb'.trans hblk, hst₁', hst_eq ▸ hat₁, hpe_eq ▸ hinv', hval'⟩)))) hrel'
@@ -2678,10 +2937,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       obtain ⟨hrel₂, hgt, -, -⟩ := hcont env₂ hs₂ rfl
       rcases hgt dest ht with ⟨rfl, hx⟩ | ⟨rfl, fr', hsteps, hb', hn', hinv'⟩
       · have hpan := divMid_panic hval
-        exact ihr r sh base G s w fr rest hsh rfl (.inr (.inr (.inr (.inr ⟨.panic 0x11, hpan, hx⟩)))) hrel₂
-      · obtain ⟨_, _, _, _, _, _, _, _, _, remSts', bUNext', hsts', hbUNext', hphis', _, _, hlink'⟩ := hlink
+        exact ihr r sh base G s w fr rest hsh rfl hbd (.inr (.inr (.inr (.inr ⟨.panic 0x11, hpan, hx⟩)))) hrel₂
+      · obtain ⟨_, _, _, _, _, _, _, _, remSts', bUNext', hsts', hbUNext', hphis', _, _, hlink'⟩ := hlink
         rw [hbUNext] at hbUNext'; cases hbUNext'
-        obtain ⟨hret, hhalt⟩ := ihr r sh base G s w fr' rest hsh rfl
+        obtain ⟨hret, hhalt⟩ := ihr r sh base G s w fr' rest hsh rfl hbd
           (.inr (.inr (.inl ⟨cs, hcs, pre ++ [stg], suf, none, stg.nextU, bUNext, stg.nextPos, stg.postExit,
             remSts', by simpa using hpp, hlink', hnu, hb'.trans hblk, hphis,
             by simp [hn', hfr_stmt, stageStmtCount_snoc, Nat.add_assoc], hnp0, hpo_eq ▸ hinv'⟩))) hrel₂
@@ -2695,7 +2954,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       rw [hbH] at hb; cases hb
       exact absurd ht ((helperTerm_noGoto (I := I) (env := env₂) (hs := hs₂) hterm).1 dest)
   case ret =>
-    intro f env env₁ env₂ prev id hs hs₂ blk vals hb he hbody ht ihb r sh base G s w fr rest hsh hf hpre hrel
+    intro f env env₁ env₂ prev id hs hs₂ blk vals hb he hbody ht ihb r sh base G s w fr rest hsh hf hbd hpre hrel
     have F := shapeFacts hsh
     subst hf
     refine ⟨fun vals' hs' heq => ?_, fun out heq _ => (by cases heq)⟩
@@ -2713,7 +2972,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
         rw [hbU_eq] at ht
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hflat' : cs.entryBU.body = cs.tailSegs.flatMap (·.2) := by
           simpa [← hto, ← hbU_eq] using hflat
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
@@ -2721,8 +2980,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [segsAtStmt0, hst0]
           exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by simpa [tailInsts] using hflat') hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel (fun _ h => by cases h)
+          (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨ops, hU⟩ := stepTerm_ret ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
@@ -2737,10 +2996,10 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
         obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) ht) hinv'
           (by rw [hb', hblk]; exact CF.blkN) hat.stmt ht
-        exact ⟨v, G', s', w', fr', hG, Nat.le_zero.mp (F.spentZero cs hcs ▸ hinv'.spent), hk, hsteps, hret, hv, hrel'⟩
+        exact ⟨v, G', s', w', fr', hG, Nat.le_trans hinv'.spent (F.spentLe cs hcs), hk, hsteps, hret, hv, hrel'⟩
       | cons stg suf' =>
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
-        obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
           rw [← hdrop, hpos_eq]; simp
@@ -2758,8 +3017,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hlen hpreOk hal htail
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel (fun _ h => by cases h)
+          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hspTgt⟩ := hpost
         exact absurd (by rw [hbU_eq]; exact ht) ((hspTgt stg rfl).2.2.1 vals)
     · obtain ⟨pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
@@ -2770,11 +3029,11 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       cases suf with
       | nil =>
         obtain ⟨rfl, rfl, rfl, rfl, -, hts, htok⟩ := hlink
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hbody_eq := chain_nil_body_eq (hd := hd) hflat
           (fun h => by rw [h] at hhd; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -2785,8 +3044,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [this]
           exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ h => by cases h)
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨ops, hU⟩ := stepTerm_ret ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
@@ -2804,14 +3063,14 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
         obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) ht) hinv'
           (by rw [hb', hblk]; exact CF.blkN) hat.stmt ht
-        exact ⟨v, G', s', w', fr', hG, Nat.le_zero.mp (F.spentZero cs hcs ▸ hinv'.spent), hk, hsteps, hret, hv, hrel'⟩
+        exact ⟨v, G', s', w', fr', hG, Nat.le_trans hinv'.spent (F.spentLe cs hcs), hk, hsteps, hret, hv, hrel'⟩
       | cons stg suf' =>
-        obtain ⟨rfl, rfl, hpos_eq, rfl, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨rfl, rfl, hpos_eq, rfl, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbody_eq := chain_cons_body_eq (hd := hd) hdrop
           (fun h => by rw [h] at hhd; rw [hpos_eq]; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨by rw [hpos_eq]; exact hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -2833,8 +3092,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen hpreOk hal htail
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ h => by cases h)
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hspTgt⟩ := hpost
         exact absurd ht ((hspTgt stg rfl).2.2.1 vals)
     · obtain ⟨_, _, _, dm, _, _, _, _, rfl, hbMid, _, _, _, _, _, _, _, _, _, hat, hinv, hval⟩ := hdm
@@ -2845,7 +3104,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       rw [hbH] at hb; cases hb
       exact absurd ht ((helperTerm_noGoto (I := I) (env := env₂) (hs := hs₂) hterm).2 vals)
   case halt =>
-    intro f env env₁ env₂ prev id hs hs₂ blk o hb he hbody ht ihb r sh base G s w fr rest hsh hf hpre hrel
+    intro f env env₁ env₂ prev id hs hs₂ blk o hb he hbody ht ihb r sh base G s w fr rest hsh hf hbd hpre hrel
     have F := shapeFacts hsh
     subst hf
     refine ⟨fun vals hs' heq => (by cases heq), fun out heq hq => ?_⟩
@@ -2863,7 +3122,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
         rw [hbU_eq] at hbody ht
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hflat' : cs.entryBU.body = cs.tailSegs.flatMap (·.2) := by
           simpa [← hto, ← hbU_eq] using hflat
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
@@ -2871,21 +3130,21 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [segsAtStmt0, hst0]
           exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by simpa [tailInsts] using hflat') hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel (fun _ h => by cases h)
+          (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         have hlen_eq : fr'.stmt = (carried cs.blkN cs.exitBU.term).length := by
           have hlen_stmt := congrArg List.length CF.stmtList_eq
           simp only [ChainSh.stmtList] at hlen_stmt
           rw [← stageStmtCount_eq_stmtList_len, hstgs] at hlen_stmt
           rw [hst₁, hst0]; simpa [segsStepCount, stageStmtCount] using hlen_stmt
-        obtain ⟨e, ⟨m, s'', w'', hst'', hx⟩, hm⟩ := chain_term_halt (host := specHost regionLen creations)
+        obtain ⟨e, ⟨m, s'', w'', hst'', hx⟩, hm⟩ := chain_term_haltB (host := specHost regionLen creations)
           (rest := rest) (w := w') (F.terms cs hcs) hbody ht hinv' (by rw [hb', hblk]; exact CF.blkN)
           hlen_eq hq hrel'
         exact ⟨e, ⟨m, s'', w'', hsteps.trans hst'', hx⟩, hm⟩
       | cons stg suf' =>
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
-        obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
           rw [← hdrop, hpos_eq]; simp
@@ -2903,8 +3162,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hlen hpreOk hal htail
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel (fun _ h => by cases h)
+          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hspTgt⟩ := hpost
         exact absurd (by rw [hbU_eq]; exact ht) ((hspTgt stg rfl).2.2.2 o)
     · obtain ⟨pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
@@ -2915,11 +3174,11 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       cases suf with
       | nil =>
         obtain ⟨rfl, rfl, rfl, rfl, -, hts, htok⟩ := hlink
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hbody_eq := chain_nil_body_eq (hd := hd) hflat
           (fun h => by rw [h] at hhd; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -2930,8 +3189,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [this]
           exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ h => by cases h)
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         have hlen_eq : fr'.stmt = (carried cs.blkN cs.exitBU.term).length := by
           have hlen_stmt := congrArg List.length CF.stmtList_eq
@@ -2941,17 +3200,17 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             cases hd <;> simp [segsStepCount] at hst0 ⊢ <;> omega
           rw [hst₁, hst_sum]
           exact hlen_stmt
-        obtain ⟨e, ⟨m, s'', w'', hst'', hx⟩, hm⟩ := chain_term_halt (host := specHost regionLen creations)
+        obtain ⟨e, ⟨m, s'', w'', hst'', hx⟩, hm⟩ := chain_term_haltB (host := specHost regionLen creations)
           (rest := rest) (w := w') (F.terms cs hcs) hbody ht hinv' (by rw [hb', hblk]; exact CF.blkN)
           hlen_eq hq hrel'
         exact ⟨e, ⟨m, s'', w'', hsteps.trans hst'', hx⟩, hm⟩
       | cons stg suf' =>
-        obtain ⟨rfl, rfl, hpos_eq, rfl, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨rfl, rfl, hpos_eq, rfl, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbody_eq := chain_cons_body_eq (hd := hd) hdrop
           (fun h => by rw [h] at hhd; rw [hpos_eq]; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨by rw [hpos_eq]; exact hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -2973,8 +3232,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen hpreOk hal htail
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ h => by cases h)
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hspTgt⟩ := hpost
         exact absurd ht ((hspTgt stg rfl).2.2.2 o)
     · obtain ⟨_, _, _, dm, _, _, _, _, rfl, hbMid, _, _, _, _, _, _, _, _, _, hat, hinv, hval⟩ := hdm
@@ -2989,7 +3248,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       rw [ho'] at ht; cases ht
       exact ⟨hk.specExit, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
   case bodyHalt =>
-    intro f env env₁ prev id hs blk o hb he hbody ihb r sh base G s w fr rest hsh hf hpre hrel
+    intro f env env₁ prev id hs blk o hb he hbody ihb r sh base G s w fr rest hsh hf hbd hpre hrel
     have F := shapeFacts hsh
     subst hf
     refine ⟨fun vals hs' heq => (by cases heq), fun out heq hq => ?_⟩
@@ -3007,7 +3266,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       | nil =>
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hflat' : cs.entryBU.body = cs.tailSegs.flatMap (·.2) := by
           simpa [← hto, ← hbU_eq] using hflat
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
@@ -3015,11 +3274,11 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [segsAtStmt0, hst0]
           exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         exact (ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by simpa [tailInsts] using hflat') hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel (fun _ _ => hq)).toSim
+          (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ _ => hq)).toSim
       | cons stg suf' =>
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
-        obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
           rw [← hdrop, hpos_eq]; simp
@@ -3037,8 +3296,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         exact ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hlen hpreOk hal htail
-          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel (fun _ _ => hq)
+          (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
+          (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel hbd (fun _ _ => hq)
     · obtain ⟨pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
       have CF := F.chains cs hcs
       rw [hlink.block?] at hb; cases hb
@@ -3047,11 +3306,11 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       cases suf with
       | nil =>
         obtain ⟨rfl, rfl, rfl, rfl, -, hts, htok⟩ := hlink
-        obtain ⟨hmap, hlen, hflat⟩ := segsOf_spec hts
+        obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hbody_eq := chain_nil_body_eq (hd := hd) hflat
           (fun h => by rw [h] at hhd; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env cs.tailBase (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -3062,15 +3321,15 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           rw [this]
           exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
         exact (ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen htok hal (fun _ h => by cases h)
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ _ => hq)).toSim
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ _ => hq)).toSim
       | cons stg suf' =>
-        obtain ⟨rfl, rfl, hpos_eq, rfl, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
+        obtain ⟨rfl, rfl, hpos_eq, rfl, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbody_eq := chain_cons_body_eq (hd := hd) hdrop
           (fun h => by rw [h] at hhd; rw [hpos_eq]; exact hhd.1)
           (fun d h => by rw [h] at hhd; exact ⟨by rw [hpos_eq]; exact hhd.1, hhd.2.2.2.2.2.2⟩)
-        have hbi : segsBaseInv S.module.structs P sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
+        have hbi : segsBaseInv B S.module.structs P fns sh.body r cs.blkN G s base fr env stg.base (BodyHead.ofDiv hd) := by
           cases hd with
           | none => exact hhd.2
           | some d => exact ⟨hhd.2.2.2.1, hhd.2.2.1, hhd.2.2.2.2.1, hhd.2.2.2.2.2.1⟩
@@ -3092,8 +3351,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         exact ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
-          (by cases hd <;> simpa [tailInsts] using hbody_eq) hlen hpreOk hal htail
-          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel (fun _ _ => hq)
+          (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
+          (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ _ => hq)
     · obtain ⟨_, _, _, dm, _, _, _, _, rfl, hbMid, _, _, _, _, _, _, _, _, _, hat, hinv, hval⟩ := hdm
       rw [hbMid] at hb; cases hb
       rw [enter_noPhis (divMid_phis hval)] at he; cases he
@@ -3103,31 +3362,98 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       rw [enter_noPhis hphis] at he; cases he
       rw [hbody_nil] at hbody; cases hbody
   case mk =>
-    intro name vs hs f e env o hf he hp hr ihr r sh G s w args effects rest hsh hg ha hrel
-    have F := shapeFacts hsh
-    subst hg
-    rw [F.func] at hf
-    cases hf
-    rw [F.pro] at he
-    cases he
-    obtain ⟨func, hfunc, hbody⟩ := F.body
-    obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
-    obtain ⟨fr₀, G₀, s₀, w₀, hent, hG₀, hk₀, hblk, hst0, hinv, hrel₀⟩ :=
-      enter_sound (host := specHost regionLen creations) (I := I) hfunc hk F.entry (ha.forCall hs.heapReq) hp hrel.forCall rfl
-    obtain ⟨hret, hhalt⟩ := ihr r sh s.cells.size G₀ s₀ w₀ fr₀ rest hsh rfl (.inl ⟨rfl, hblk, hst0, hinv⟩) hrel₀
-    refine ⟨fun vals hs' heq => ?_, fun out heq hq => ?_⟩
-    · obtain ⟨v, G_out, s', w', fr', hG, hsp_out, hk', hsteps, hatr, hv, hrel'⟩ := hret vals hs' heq
-      have hGall : G.forCall G.frozen hs.heapReq ≤ G_out := W.le_trans hG₀ hG
-      refine ⟨G.afterCall G_out, v, s', w',
-        ⟨hGall.1, hGall.2.1, hGall.2.2.1, rfl, rfl, Nat.le_add_right _ _, hGall.2.2.2.2.2.2⟩,
-        by simp [W.afterCall, hsp_out], hk₀.trans hk' hG₀.2.2.2.1,
-        ⟨fr₀, s₀, w₀, fr', hent, hsteps, hatr⟩,
-        ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hGall.2.2.2.1.symm rfl _ hv,
-        hrel.afterCall hrel' hGall.2.2.2.2.1 hGall.2.2.2.1⟩
-    · obtain ⟨e, ⟨m, s', w', hsteps, hx⟩, hm⟩ := hhalt out heq hq
-      exact ⟨e, .inr ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩, hm⟩
+    intro name vs hs f e env o hf he hp hr ihr r fid G s w args effects rest hchk hfid hg hbd ha hrel
+    unfold checkFnB at hchk
+    rcases Bool.or_eq_true _ _ |>.mp hchk with hsh_some | hms
+    · obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp hsh_some
+      have F := shapeFacts hsh
+      have hfidEq : fid = sh.fid := by
+        rw [F.fid] at hfid; exact (Option.some.inj hfid).symm
+      subst hfidEq
+      subst hg
+      rw [F.func] at hf
+      cases hf
+      rw [F.pro] at he
+      cases he
+      obtain ⟨func, hfunc, hbody⟩ := F.body
+      obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
+      obtain ⟨fr₀, G₀, s₀, w₀, hent, hG₀, hk₀, hblk, hst0, hinv, hrel₀⟩ :=
+        enter_soundB (host := specHost regionLen creations) (I := I) hfunc hk F.entry (ha.forCall hs.heapReq) hp
+          hrel.forCall rfl
+      have hbd₀ : budgetOf B r.symbol > 0 → G₀.req0 + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget := fun hpos => by
+        have hreq0 : G₀.req0 = hs.heapReq := hG₀.2.2.2.2.1
+        have hreqHs : hs.heapReq ≤ G.req0 + G.spent := hrel.req
+        have hlt := hbd hpos
+        omega
+      obtain ⟨hret, hhalt⟩ := ihr r sh s.cells.size G₀ s₀ w₀ fr₀ rest hsh rfl hbd₀ (.inl ⟨rfl, hblk, hst0, hinv⟩) hrel₀
+      refine ⟨fun vals hs' heq => ?_, fun out heq hq => ?_⟩
+      · obtain ⟨v, G_out, s', w', fr', hG, hsp_out, hk', hsteps, hatr, hv, hrel'⟩ := hret vals hs' heq
+        have hGall : G.forCall G.frozen hs.heapReq ≤ G_out := W.le_trans hG₀ hG
+        refine ⟨G.afterCall G_out, v, s', w',
+          ⟨hGall.1, hGall.2.1, hGall.2.2.1, rfl, rfl, Nat.le_add_right _ _, hGall.2.2.2.2.2.2⟩,
+          by simp [W.afterCall]; exact hsp_out, hk₀.trans hk' hG₀.2.2.2.1,
+          ⟨fr₀, s₀, w₀, fr', hent, hsteps, hatr⟩,
+          ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hGall.2.2.2.1.symm rfl _ hv,
+          hrel.afterCall hrel' hGall.2.2.2.2.1 hGall.2.2.2.1⟩
+      · obtain ⟨e, ⟨m, s', w', hsteps, hx⟩, hm⟩ := hhalt out heq hq
+        exact ⟨e, .inr ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩, hm⟩
+    · have horig : ∃ nparams unw, r.origin = .body fid nparams unw := by
+        cases ho : r.origin with
+        | body fid' nparams unw =>
+          simp [FnRec.func?, ho] at hfid; subst hfid; exact ⟨nparams, unw, rfl⟩
+        | synthetic _ => simp [FnRec.func?, ho] at hfid
+      obtain ⟨nparams, unw, horig⟩ := horig
+      have hbud64 : 64 ≤ budgetOf B r.symbol := by
+        unfold mappingSlotOk at hms
+        rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hms
+        exact of_decide_eq_true hms.1.1.1
+      have hrun : ExecFunc S I r.symbol vs hs o := by
+        subst hg; exact ExecFunc.mk hf he hp hr
+      have ⟨hret, hhalt⟩ := mappingSlot_sound (regionLen := regionLen) (creations := creations) (I := I) (rest := rest)
+        hms horig (hbd (by omega)) ha hrel hrun
+      exact ⟨hret, fun out heq _ => False.elim (hhalt out heq)⟩
 
 /-! ## The statements -/
+
+/-- Budgeted function simulation (`FuncSimB`): like `FuncSim`, under a static allocation budget `budgetOf B r.symbol`
+    (assuming `W.req0 + W.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget` whenever `budgetOf B r.symbol > 0`), with
+    `ArgsRelB`, `QuietB`, and `W'.spent ≤ W.spent + budgetOf B r.symbol`. -/
+def FuncSimB (B : Budgets) (P : Program) (U : HModule) (r : FnRec) : Prop :=
+  ∀ (S : HSection), S.module = U → ∀ (f : FuncId), r.func? = some f →
+  ∀ (regionLen : Nat) (creations : List (String × ByteArray)) (I : ExecutionEnv) (vs : List Fe.Sonatina.H.Val)
+    (st : Fe.Sonatina.H.State) (out : FOut), ExecFunc S I r.symbol vs st out →
+  ∀ (W : W) (s : InterpState) (w : World) (args : Array Value) (effects : Array (Nat × Ref)) (rest : List Frame),
+    (budgetOf B r.symbol > 0 → W.req0 + W.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
+    ArgsRelB W s r args effects vs → StRel W s w st →
+    (∀ vals st', out = .ret vals st' → ∃ W' v s' w', W ≤ W' ∧ W'.spent ≤ W.spent + budgetOf B r.symbol ∧
+        CellsKeep s.cells.size s s' W W' ∧
+        ReturnsTo P (specHost regionLen creations) I f args effects rest s w v s' w' ∧
+        ValRel W' s' r.ret v vals.head? ∧ StRel W' s' w' st') ∧
+    (∀ o, out = .halt o → QuietB rest → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
+        OutMatches o e)
+
+/-- Budgeted `funcSim` (`funcSimB`). -/
+theorem funcSimB {B : Budgets} {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f : FuncId}
+    (hall : checkFnsB B P S.module fns = true) (hc : checkFnB B P S.module fns r = true) (hf : r.func? = some f)
+    {regionLen : Nat} {creations : List (String × ByteArray)} {I : ExecutionEnv} {vs : List Fe.Sonatina.H.Val}
+    {st : Fe.Sonatina.H.State} {out : FOut} (h : ExecFunc S I r.symbol vs st out) {G : W} {s : InterpState}
+    {w : World} {args : Array Value} {effects : Array (Nat × Ref)} {rest : List Frame}
+    (hbd : budgetOf B r.symbol > 0 → G.req0 + G.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget)
+    (ha : ArgsRelB G s r args effects vs) (hs : StRel G s w st) :
+    (∀ vals st', out = .ret vals st' → ∃ G' v s' w', G ≤ G' ∧ G'.spent ≤ G.spent + budgetOf B r.symbol ∧
+        CellsKeep s.cells.size s s' G G' ∧
+        ReturnsTo P (specHost regionLen creations) I f args effects rest s w v s' w' ∧
+        ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' st') ∧
+    (∀ o, out = .halt o → QuietB rest → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
+        OutMatches o e) :=
+  funcSim_all (regionLen := regionLen) (creations := creations) hall h r f G s w args effects rest hc hf rfl hbd ha hs
+
+/-- Budgeted checker soundness (`checkFn_soundB`). -/
+theorem checkFn_soundB {B : Budgets} {P : Program} {U : HModule} {fs : List FnRec} {r : FnRec}
+    (hc : checkFnsB B P U fs = true) (hr : r ∈ fs) : FuncSimB B P U r := by
+  intro S hS f hf regionLen creations I vs st out h W s w args effects rest hbd ha hs
+  subst hS
+  exact funcSimB hc (List.all_eq_true.mp hc r hr) hf h hbd ha hs
 
 /-- One U function simulates one normalized body (§3.1): every run of the function `r.symbol` of any section whose
     module is `U`, on U values related to a spec call's arguments, from related states, is matched by fe-spec's call of
@@ -3160,13 +3486,20 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' st') ∧
     (∀ o, out = .halt o → Quiet rest → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
         OutMatches o e) := by
-  obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp hc
-  have hfid : f = sh.fid := by
-    rw [(shapeFacts hsh).fid] at hf
-    exact (Option.some.inj hf).symm
-  subst hfid
-  have hres := funcSim_all (regionLen := regionLen) (creations := creations) hall h r sh G s w args effects rest hsh rfl ha hs
-  exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq; ⟨G', v, s', w', hG, hk, hret, hv, hrel⟩, hres.2⟩
+  have hallB : checkFnsB [] P S.module fns = true := by
+    rw [checkFnsB, List.all_eq_true]
+    intro r' hr'
+    have h' := List.all_eq_true.mp hall r' hr'
+    simp [checkFnB, checkFn, shapeOf] at h' ⊢
+    exact .inl h'
+  have hcB : checkFnB [] P S.module fns r = true := by
+    simp [checkFnB, checkFn, shapeOf] at hc ⊢
+    exact .inl hc
+  have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
+    (fun hpos => by simp [budgetOf] at hpos) ha.toB hs
+  exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq;
+      ⟨G', v, s', w', hG, hk, hret, hv, hrel⟩,
+    fun o heq hq => hres.2 o heq hq.toB⟩
 
 /-- **The checker's soundness**: each plan of a set `checkFns` accepts is a simulation (`FuncSim`). -/
 theorem checkFn_sound {P : Program} {U : HModule} {fs : List FnRec} {r : FnRec} (hc : checkFns P U fs = true)

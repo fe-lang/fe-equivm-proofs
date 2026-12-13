@@ -141,8 +141,10 @@ def entryCallOk (P : Program) (M : HModule) (fns : List FnRec) (func : FuncId) (
     (g : String) (os : List Fe.Sonatina.Operand) : Bool :=
   match recOf fns g with
   | some r =>
+    let fs := closure M fns r
+    let B := computeBudgets P M fs
     decide (r.func? = some func) && r.arity == 0 && effectArgsOk P effects r.params os &&
-      checkFns P M (closure M fns r)
+      decide (budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) && checkFnsB B P M fs
   | none => false
 
 /-- B2: the init ABI function `abi` for an init plan `initPlanOk` accepts: after `entryStart?`, a block with no phi
@@ -496,7 +498,7 @@ theorem callFunc_emptyBody {P : Program} {f : FuncId} (he : emptyBody P f = true
         · intro k p hk'; simp [r0] at hk'
       have hA : (#[] : Array Value).size = r0.arity ∧ ([] : List Fe.Sonatina.H.Val).length = r0.params.length ∧
           ∀ (j : Nat) p x, r0.params[j]? = some p → ([] : List Fe.Sonatina.H.Val)[j]? = some x →
-            InputRel ({} : W) s #[] effects p x :=
+            InputRelB ({} : W) s #[] effects p x :=
         ⟨by simp [r0, FnRec.arity], rfl, by intro j p x hp; simp [r0] at hp⟩
       have hent := enter_run (host := host) (s := s) hfunc hk hE hA
       rw [hin, hro] at hent
@@ -575,9 +577,12 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
         | some r =>
           rw [hrec] at hcall
           simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcall
-          obtain ⟨⟨⟨hfid, har⟩, hargs⟩, hchk⟩ := hcall
+          obtain ⟨⟨⟨⟨hfid, har⟩, hargs⟩, hbud⟩, hchk⟩ := hcall
           have hsym := recOf_symbol hrec
-          have hsim := checkFn_sound hchk (mem_closure _ fns r) S rfl _ hfid regionLen creations I
+          have hsim := checkFn_soundB hchk (mem_closure _ fns r) S rfl _ hfid regionLen creations I
+          have hbd : budgetOf (computeBudgets P S.module (closure S.module fns r)) r.symbol > 0 →
+              ({} : W).req0 + ({} : W).spent + budgetOf (computeBudgets P S.module (closure S.module fns r)) r.symbol <
+                Fe.Sonatina.H.heapBudget := fun _ => by simpa using hbud
           have hargsRel : ∀ {vs : List H.Val}, os.mapM (evalOp env') = some vs →
               ArgsRel ({} : W) s r #[] (effectArgs P P.contract.init.effects) vs := by
             intro vs hvs
@@ -592,8 +597,8 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
               simp only [stepTerm, List.mapM_nil, Option.pure_def, TRes.ret.injEq] at ht
               subst ht ho
               rw [← hsym] at hc
-              obtain ⟨W', v, s', w', -, -, hret, -, hrel'⟩ :=
-                (hsim _ _ _ hc {} s w #[] _ [] (hargsRel hvs) hrel).1 _ _ rfl
+              obtain ⟨W', v, s', w', -, -, -, hret, -, hrel'⟩ :=
+                (hsim _ _ _ hc {} s w #[] _ [] hbd (hargsRel hvs).toB hrel).1 _ _ rfl
               refine ⟨fun vals'' st'' h => ?_, fun out h => (by cases h)⟩
               cases h
               exact ⟨s', w', by rw [exec_bind_ok (callFunc_returnsTo hret)]; rfl, hrel'.world⟩
@@ -605,7 +610,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
               cases hr''
             · cases ho'
               rw [← hsym] at hc
-              obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s w #[] _ [] (hargsRel hvs) hrel).2 _ rfl quiet_nil
+              obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s w #[] _ [] hbd (hargsRel hvs).toB hrel).2 _ rfl quietB_nil
               refine ⟨fun vals st' h => (by cases h), fun out h => ?_⟩
               cases h
               exact ⟨e', exec_bind_exit (callFunc_exitsWith hex), hm⟩

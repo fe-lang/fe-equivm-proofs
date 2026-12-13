@@ -709,6 +709,8 @@ structure HeapRel (G : W) (w : World) (st : Fe.Sonatina.H.State) : Prop where
   inMem : ∀ e ∈ G.heap, reservedMemory ≤ e.addr ∧ e.addr + e.len ≤ w.memory.size
   bytes : ∀ e ∈ G.heap, ∀ o < e.len, Written G e.block o → PlainByte st e.block o (w.memory.get! (e.addr + o))
   size : w.memory.size ≤ reservedMemory + G.alignedSum
+  memGe : reservedMemory ≤ w.memory.size
+  memLt : w.memory.size < UInt256.size
 
 /-- The spec state against H's (`DESIGN-T5.md` §1.5): worlds related, objects related, heap related, written ranges
     refer to allocated blocks (and if object blocks, their bytes are written), H's `heapReq` within `G.req0 + G.spent`,
@@ -745,7 +747,15 @@ theorem StRel.initWith (structs : List (String × List Fe.Sonatina.Ty))
         size := by
           have hsz : (World.init σ A feed).reserved.memory.size = reservedMemory := by
             simp [World.reserved_size, World.init, reservedMemory]
-          simp [hsz, W.alignedSum] }
+          simp [hsz, W.alignedSum]
+        memGe := by
+          have hsz : (World.init σ A feed).reserved.memory.size = reservedMemory := by
+            simp [World.reserved_size, World.init, reservedMemory]
+          omega
+        memLt := by
+          have hsz : (World.init σ A feed).reserved.memory.size = reservedMemory := by
+            simp [World.reserved_size, World.init, reservedMemory]
+          unfold reservedMemory UInt256.size at *; omega }
     writtenLt := fun _ _ _ h => nomatch h
     objWritten := fun _ _ _ h => nomatch h
     req := Nat.zero_le _
@@ -914,7 +924,9 @@ theorem StRel.setWorld {G : W} {s : InterpState} {w w' : World} {st st' : Fe.Son
           bytes := fun e he o ho hw' => by
             obtain ⟨blk, hblk, hbyte⟩ := h.heap.bytes e he o ho hw'
             exact ⟨blk, by rw [hb]; exact hblk, by rw [hm]; exact hbyte⟩
-          size := by rw [hm]; exact h.heap.size }
+          size := by rw [hm]; exact h.heap.size
+          memGe := by rw [hm]; exact h.heap.memGe
+          memLt := by rw [hm]; exact h.heap.memLt }
       writtenLt := fun b lo hi hw' => by rw [hb]; exact h.writtenLt b lo hi hw'
       objWritten := fun b lo hi hw' ⟨blk, hblk, hkind⟩ => by
         rw [hcells]
@@ -1017,7 +1029,9 @@ theorem StRel.keepBlocks {G : W} {s : InterpState} {w : World} {st st' : Fe.Sona
             obtain ⟨blk, hblk, hbyte⟩ := h.heap.bytes e he o ho hw'
             have hlt : e.block < st.blocks.size := (Array.getElem?_eq_some_iff.mp hblk).1
             exact ⟨blk, (hb e.block hlt).trans hblk, hbyte⟩
-          size := h.heap.size }
+          size := h.heap.size
+          memGe := h.heap.memGe
+          memLt := h.heap.memLt }
       writtenLt := fun b lo hi hw' => Nat.lt_of_lt_of_le (h.writtenLt b lo hi hw') hsz
       objWritten := fun b lo hi hw' ⟨blk, hblk, hkind⟩ => by
         have hlt := h.writtenLt b lo hi hw'
@@ -1045,7 +1059,7 @@ theorem StRel.forCall {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.
             obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
             exact ⟨n, hv, hn, hall, hld,
               ValRel.worldFields (G := G) (G' := G.forCall G.frozen st.heapReq) rfl rfl rfl rfl _ hvr⟩ }
-    heap := ⟨h.heap.block, h.heap.inj, h.heap.disj, h.heap.inMem, h.heap.bytes, h.heap.size⟩
+    heap := ⟨h.heap.block, h.heap.inj, h.heap.disj, h.heap.inMem, h.heap.bytes, h.heap.size, h.heap.memGe, h.heap.memLt⟩
     writtenLt := h.writtenLt
     objWritten := h.objWritten
     req := by simp [W.forCall]
@@ -1072,7 +1086,7 @@ theorem StRel.afterCall {G G_out : W} {s s' : InterpState} {w w' : World} {st st
             obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
             exact ⟨n, hv, hn, hall, hld,
               ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hfr.symm rfl _ hvr⟩ }
-    heap := ⟨h_out.heap.block, h_out.heap.inj, h_out.heap.disj, h_out.heap.inMem, h_out.heap.bytes, h_out.heap.size⟩
+    heap := ⟨h_out.heap.block, h_out.heap.inj, h_out.heap.disj, h_out.heap.inMem, h_out.heap.bytes, h_out.heap.size, h_out.heap.memGe, h_out.heap.memLt⟩
     writtenLt := h_out.writtenLt
     objWritten := h_out.objWritten
     req := by
@@ -1263,5 +1277,66 @@ theorem callFunc_exitsWith {f args effects s w e} (h : ExitsWith P host I f args
     rw [run_steps hs, run_exits hx]
 
 end Run
+
+/-! ## Static heap allocation budgets and materializing `view` arguments (T5d) -/
+
+/-- Per-function static `align32` heap allocation upper bounds (`symbol ↦ bytes`). -/
+abbrev Budgets := List (String × Nat)
+
+/-- The static heap allocation budget assigned to U function `g` (0 if absent). -/
+def budgetOf (B : Budgets) (g : String) : Nat := (B.lookup g).getD 0
+
+@[simp] theorem budgetOf_nil (g : String) : budgetOf [] g = 0 := rfl
+
+/-- Like `InputRel`, additionally permitting an owned (non-reference) value for a `.snap c` parameter,
+    which `enter`'s `materialize` places into a fresh cell on entry (e.g. `StorageMap::locate` called
+    from an `.entry` place step with an owned key). -/
+def InputRelB (W : W) (s : InterpState) (args : Array Value) (effects : Array (Nat × Ref)) (p : ParamRec)
+    (x : Fe.Sonatina.H.Val) : Prop :=
+  match p.input with
+  | .param i => ∃ a, args[i]? = some a ∧
+    match p.cls with
+    | .snap c => ValRel W s (.snap c) a (some x) ∨ ((∀ r, a ≠ .ref r) ∧ ValRel W s c a (some x))
+    | cls => ValRel W s cls a (some x)
+  | .effect q => ∃ ref, (effects.find? (·.1 == q)).map (·.2) = some ref ∧ ValRel W s p.cls (.ref ref) (some x)
+
+/-- Like `ArgsRel`, using `InputRelB` so owned values passed to `view` parameters are admitted. -/
+def ArgsRelB (W : W) (s : InterpState) (r : FnRec) (args : Array Value) (effects : Array (Nat × Ref))
+    (vs : List Fe.Sonatina.H.Val) : Prop :=
+  args.size = r.arity ∧ vs.length = r.params.length ∧
+  (∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRelB W s args effects p x) ∧ EffectsOk effects
+
+theorem InputRel.toB {W : W} {s : InterpState} {args : Array Value} {effects : Array (Nat × Ref)}
+    {p : ParamRec} {x : Fe.Sonatina.H.Val} (h : InputRel W s args effects p x) :
+    InputRelB W s args effects p x := by
+  obtain ⟨inp, cls⟩ := p
+  cases inp with
+  | param i =>
+    obtain ⟨a, ha, hv⟩ := h
+    cases cls <;> exact ⟨a, ha, by first | exact .inl hv | exact hv⟩
+  | effect q => exact h
+
+theorem ArgsRel.toB {W : W} {s : InterpState} {r : FnRec} {args : Array Value} {effects : Array (Nat × Ref)}
+    {vs : List Fe.Sonatina.H.Val} (h : ArgsRel W s r args effects vs) : ArgsRelB W s r args effects vs :=
+  ⟨h.1, h.2.1, fun j p x hp hx => (h.2.2.1 j p x hp hx).toB, h.2.2.2⟩
+
+theorem ArgsRelB.forCall {G : W} {s : InterpState} {r : FnRec} {args : Array Value} {effects : Array (Nat × Ref)}
+    {vs : List Fe.Sonatina.H.Val} (h : ArgsRelB G s r args effects vs) (req0' : Nat) :
+    ArgsRelB (G.forCall G.frozen req0') s r args effects vs := by
+  refine ⟨h.1, h.2.1, fun j p x hp hx => ?_, h.2.2.2⟩
+  have hi := h.2.2.1 j p x hp hx
+  obtain ⟨inp, cls⟩ := p
+  cases inp with
+  | param i =>
+    obtain ⟨a, ha, hv⟩ := hi
+    cases cls with
+    | snap c =>
+      rcases hv with h1 | ⟨hnr, h2⟩
+      · exact ⟨a, ha, .inl (ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ h1)⟩
+      · exact ⟨a, ha, .inr ⟨hnr, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ h2⟩⟩
+    | _ => exact ⟨a, ha, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ hv⟩
+  | effect q =>
+    obtain ⟨ref, href, hv⟩ := hi
+    exact ⟨ref, href, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ hv⟩
 
 end Fe.Link2
