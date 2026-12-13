@@ -100,17 +100,65 @@ def Fields.get? : Fields → Nat → Option Class
   | .cons c _, 0 => some c
   | .cons _ cs, k + 1 => cs.get? k
 
+mutual
+/-- Byte size of a value of class `c` in H object layout, independent of struct names. -/
+def Class.byteSize : Class → Option Nat
+  | .word _ _ | .stateRef _ | .str | .statePtr _ | .laneRef .. | .obj _ | .zeroRef | .memWord => some 32
+  | .agg cs => Fields.byteSize cs
+  | .erased | .snap _ => none
+
+def Fields.byteSize : Fields → Option Nat
+  | .nil => some 0
+  | .cons c cs => do return (← c.byteSize) + (← cs.byteSize)
+end
+
+/-- Sum of `Class.byteSize` of the first `k` fields of `cs`. -/
+def Fields.prefixSize : Fields → Nat → Option Nat
+  | _, 0 => some 0
+  | .cons c cs, k + 1 => do return (← c.byteSize) + (← cs.prefixSize k)
+  | .nil, _ + 1 => none
+
+/-- Structurally recursive field-list matcher (avoids well-founded recursion so `decide +kernel` reduces). -/
+def matchFields (f : Fe.Sonatina.Ty → Class → Bool) : List Fe.Sonatina.Ty → Fields → Bool
+  | [], .nil => true
+  | t :: ts, .cons c cs => f t c && matchFields f ts cs
+  | _, _ => false
+
+/-- Whether H type `ty` has the leaf-for-leaf layout of class `c` under `structs` within `fuel`. -/
+def tyMatchesClass (structs : List (String × List Fe.Sonatina.Ty)) : Nat → Fe.Sonatina.Ty → Class → Bool
+  | _, .int bits, .word bits' _ => bits == bits' && Fe.Sonatina.H.widths.contains bits
+  | _, .int bits, .stateRef _ => bits == 256
+  | _, .int bits, .str => bits == 256
+  | _, .int bits, .statePtr _ => bits == 256
+  | _, .int bits, .laneRef .. => bits == 256
+  | _, .ptr _, .memWord => true
+  | _, .int bits, .memWord => bits == 256
+  | _, .objRef _, .obj _ | _, .ptr _, .obj _ => true
+  | _, .objRef _, .zeroRef | _, .ptr _, .zeroRef => true
+  | fuel + 1, .struct name, .agg cs =>
+    match structs.lookup name with
+    | some tys => matchFields (tyMatchesClass structs fuel) tys cs
+    | none => false
+  | fuel + 1, .array elem len, .agg cs =>
+    Fe.Sonatina.H.Ty.hType structs fuel elem && (Fe.Sonatina.H.sizeOf structs fuel elem).isSome &&
+      matchFields (tyMatchesClass structs fuel) (List.replicate len elem) cs
+  | _, _, _ => false
+
+def fieldsMatchClass (structs : List (String × List Fe.Sonatina.Ty)) (fuel : Nat) :
+    List Fe.Sonatina.Ty → Fields → Bool :=
+  matchFields (tyMatchesClass structs fuel)
+
 /-- The class and byte offset of the part at `path` inside an object of root class `c` and U type `ty`, under struct
-    table `structs`: `[]` gives `(c, 0)`; `.field k` steps through an `.agg` class and a `.struct` U type via
-    `H.gepOffset`; `.index k` steps through an `.agg` class and an `.array` U type (in bounds) via `H.gepOffset`. -/
+    table `structs`: `[]` gives `(c, 0)`; `.field k` steps through an `.agg` class via `Ty.fieldTys` and `sizeOf`;
+    `.index k` steps through an `.agg` class and an `.array` U type (in bounds) via `H.gepOffset`. -/
 def partAt (structs : List (String × List Fe.Sonatina.Ty)) :
     Class → Fe.Sonatina.Ty → List CellStep → Option (Class × Nat)
   | c, _, [] => some (c, 0)
-  | .agg cs, .struct name, .field k :: rest => do
+  | .agg cs, ty, .field k :: rest => do
     let c' ← cs.get? k
-    let fields ← structs.lookup name
+    let fields ← ty.fieldTys structs
     let fty ← fields[k]?
-    let off ← Fe.Sonatina.H.gepOffset structs (·.word fun _ => 0) (.struct name) [.int 256 k]
+    let off ← (fields.take k).foldlM (fun acc t => (acc + ·) <$> Fe.Sonatina.H.sizeOf structs Fe.Sonatina.H.sizeFuel t) 0
     let (c'', off') ← partAt structs c' fty rest
     return (c'', off + off')
   | .agg cs, .array elem len, .index k :: rest => do
@@ -122,9 +170,9 @@ def partAt (structs : List (String × List Fe.Sonatina.Ty)) :
     else none
   | _, _, _ :: _ => none
 
-/-- Block `b` of `st` is an H object block of `n` bytes. -/
+/-- Block `b` of `st` is an H object block of `n < 2 ^ 256` bytes. -/
 def ObjBlock (st : Fe.Sonatina.H.State) (b n : Nat) : Prop :=
-  ∃ blk, st.blocks[b]? = some blk ∧ blk.kind = .obj ∧ blk.size = n ∧ blk.bytes.size = n
+  ∃ blk, st.blocks[b]? = some blk ∧ blk.kind = .obj ∧ blk.size = n ∧ blk.bytes.size = n ∧ n < 2 ^ 256
 
 /-- Block `b` of `st` is an H `.malloc` block of `n` bytes. -/
 def MallocBlock (st : Fe.Sonatina.H.State) (b n : Nat) : Prop :=
@@ -193,9 +241,10 @@ def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.
   | .zeroRef, .ref r, some (.ptr _ _) => entryLane? r = false
   | .laneRef sp off wd sh pt, .ref (.host sp' a (some l)), some (.int b a') =>
     sp' = sp ∧ l.offset = off ∧ l.width = wd ∧ l.shared = sh ∧ l.partial = pt ∧ b = 256 ∧ a' = a
-  | .statePtr sp, .ptr a, some (.int b a') => sp ≠ .memory ∧ b = 256 ∧ a' = a
+  | .statePtr sp, .ptr a, some (.int b a') => sp ≠ .memory ∧ b = 256 ∧ a' = a ∧ a < 2 ^ 256
   | .obj c, .ref (.cell id path), some (.ptr blk o) =>
-    id ∉ W.frozen ∧ ∃ e ∈ W.objs, e.cell = id ∧ e.block = blk ∧ partAt W.structs e.cls e.ty path = some (c, o)
+    id ∉ W.frozen ∧ (∃ x, s.cells[id]? = some (some x)) ∧
+    ∃ e ∈ W.objs, e.cell = id ∧ e.block = blk ∧ partAt W.structs e.cls e.ty path = some (c, o)
   | .memWord, .int n, some (.ptr blk o) =>
     ∃ e ∈ W.heap, e.block = blk ∧ o ≤ e.len ∧ n = (e.addr + o : Nat)
   | .memWord, .ptr n, some (.ptr blk o) =>
@@ -216,7 +265,7 @@ mutual
 
 /-- A class whose relation reads no cell: no view of a cell anywhere in it. -/
 def Class.cellFree : Class → Bool
-  | .snap _ => false
+  | .snap _ | .obj _ => false
   | .agg cs => Fields.cellFree cs
   | _ => true
 
@@ -250,6 +299,9 @@ theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
         | _ => exact hr
       | _ => cases v <;> exact hr
   case snap =>
+    intro c _ hc
+    simp [Class.cellFree] at hc
+  case obj =>
     intro c _ hc
     simp [Class.cellFree] at hc
   case nil =>
@@ -321,8 +373,8 @@ theorem ValRel.worldFields {G G' : W} {s : InterpState}
       | ref r => cases r with
         | cell id path => cases v with
           | ptr blk o =>
-            obtain ⟨hnf, e, he, hc, hb, hp⟩ := hr
-            exact ⟨by rwa [hf], e, by rwa [ho], hc, hb, by rwa [hs]⟩
+            obtain ⟨hnf, hinit, e, he, hc, hb, hp⟩ := hr
+            exact ⟨by rwa [hf], hinit, e, by rwa [ho], hc, hb, by rwa [hs]⟩
           | _ => exact hr
         | _ => cases v <;> exact hr
       | _ => cases v <;> exact hr
@@ -374,13 +426,14 @@ theorem ValRel.worldFields {G G' : W} {s : InterpState}
 def CellsKeep (n : Nat) (s s' : InterpState) (G : W := {}) (G' : W := G) : Prop :=
   s.cells.size ≤ s'.cells.size ∧
   (∀ id, id < n → (id ∈ G.frozen ∨ ¬ ∃ e ∈ G.objs, e.cell = id) → s'.cells[id]? = s.cells[id]?) ∧
-  (∀ e ∈ G'.objs, e.cell < n → ∃ e' ∈ G.objs, e'.cell = e.cell)
+  (∀ e ∈ G'.objs, e.cell < n → ∃ e' ∈ G.objs, e'.cell = e.cell) ∧
+  (∀ id, id < n → ∀ x, s.cells[id]? = some (some x) → ∃ x', s'.cells[id]? = some (some x'))
 
 theorem CellsKeep.refl (n : Nat) (s : InterpState) (G : W := {}) : CellsKeep n s s G G :=
-  ⟨Nat.le_refl _, fun _ _ _ => rfl, fun e he _ => ⟨e, he, rfl⟩⟩
+  ⟨Nat.le_refl _, fun _ _ _ => rfl, fun e he _ => ⟨e, he, rfl⟩, fun _ _ x hx => ⟨x, hx⟩⟩
 
 theorem CellsKeep.weakenG {n : Nat} {s s' : InterpState} (h : CellsKeep n s s') (G : W) : CellsKeep n s s' G G :=
-  ⟨h.1, fun id hid _ => h.2.1 id hid (.inr fun ⟨_, hm, _⟩ => nomatch hm), fun e he _ => ⟨e, he, rfl⟩⟩
+  ⟨h.1, fun id hid _ => h.2.1 id hid (.inr fun ⟨_, hm, _⟩ => nomatch hm), fun e he _ => ⟨e, he, rfl⟩, h.2.2.2⟩
 
 theorem CellsKeep.trans {n : Nat} {s s₁ s₂ : InterpState} {G G₁ G₂ : W}
     (h₁ : CellsKeep n s s₁ G G₁) (h₂ : CellsKeep n s₁ s₂ G₁ G₂) (hf : G₁.frozen = G.frozen) :
@@ -391,18 +444,22 @@ theorem CellsKeep.trans {n : Nat} {s s₁ s₂ : InterpState} {G G₁ G₂ : W}
        rcases hok with hfr | hno
        · exact .inl (hf ▸ hfr)
        · exact .inr fun ⟨e, he, hc⟩ =>
-           let ⟨e', he', hc'⟩ := h₁.2.2 e he (hc ▸ hid)
+           let ⟨e', he', hc'⟩ := h₁.2.2.1 e he (hc ▸ hid)
            hno ⟨e', he', hc'.trans hc⟩
      (h₂.2.1 id hid hok₁).trans (h₁.2.1 id hid hok),
    fun e he hlt =>
-     let ⟨e₁, he₁, hc₁⟩ := h₂.2.2 e he hlt
-     let ⟨e₀, he₀, hc₀⟩ := h₁.2.2 e₁ he₁ (hc₁ ▸ hlt)
-     ⟨e₀, he₀, hc₀.trans hc₁⟩⟩
+     let ⟨e₁, he₁, hc₁⟩ := h₂.2.2.1 e he hlt
+     let ⟨e₀, he₀, hc₀⟩ := h₁.2.2.1 e₁ he₁ (hc₁ ▸ hlt)
+     ⟨e₀, he₀, hc₀.trans hc₁⟩,
+   fun id hid x hx =>
+     let ⟨x₁, hx₁⟩ := h₁.2.2.2 id hid x hx
+     h₂.2.2.2 id hid x₁ hx₁⟩
 
 theorem CellsKeep.mono {n m : Nat} {s s' : InterpState} {G G' : W} (h : CellsKeep n s s' G G') (hm : m ≤ n) :
     CellsKeep m s s' G G' :=
   ⟨h.1, fun id hid hok => h.2.1 id (Nat.lt_of_lt_of_le hid hm) hok,
-   fun e he hlt => h.2.2 e he (Nat.lt_of_lt_of_le hlt hm)⟩
+   fun e he hlt => h.2.2.1 e he (Nat.lt_of_lt_of_le hlt hm),
+   fun id hid x hx => h.2.2.2 id (Nat.lt_of_lt_of_le hid hm) x hx⟩
 
 /-- A related value stays related in a larger ghost world and in cells that keep the old ones. -/
 theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsKeep s.cells.size s s' G G')
@@ -436,7 +493,7 @@ theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsK
           rcases hcell with hfr | hno
           · exact .inl (hW.2.2.2.1 ▸ hfr)
           · exact .inr fun ⟨e, he, hc⟩ =>
-              let ⟨e', he', hc'⟩ := hk.2.2 e he (hc ▸ hid)
+              let ⟨e', he', hc'⟩ := hk.2.2.1 e he (hc ▸ hid)
               hno ⟨e', he', hc'.trans hc⟩
         exact ⟨hcell', y, v, by rw [hk.2.1 id hid hcell]; exact hy, hv, ih _ _ hr'⟩
       | _ => cases h with
@@ -455,8 +512,10 @@ theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsK
       | ref r => cases r with
         | cell id path => cases v with
           | ptr blk o =>
-            obtain ⟨hnf, e, he, hc, hb, hp⟩ := hr
-            exact ⟨by rw [hW.2.2.2.1]; exact hnf, e, hW.1 e he, hc, hb, by rw [hW.2.2.2.2.2.2]; exact hp⟩
+            obtain ⟨hnf, ⟨y, hy⟩, e, he, hc, hb, hp⟩ := hr
+            obtain ⟨hid, -⟩ := Array.getElem?_eq_some_iff.mp hy
+            exact ⟨by rw [hW.2.2.2.1]; exact hnf, hk.2.2.2 id hid y hy, e, hW.1 e he, hc, hb,
+              by rw [hW.2.2.2.2.2.2]; exact hp⟩
           | _ => exact hr
         | _ => cases v <;> exact hr
       | _ => cases v <;> exact hr
@@ -554,6 +613,7 @@ def fieldClass (P : Program) : Nat → TypeId → Option Class
       | .int bits signed => some (.word bits signed)
       | .bool => some (.word 1 false)
       | .string _ => some .str
+      | .ptr _ sp => if sp != .memory then some (.statePtr sp) else none
       | .tuple fields => (fields.toList.mapM (fieldClass P n)).map (.agg ∘ .ofList)
       | .struct fields => (fields.toList.mapM fun f => fieldClass P n f.ty).map (.agg ∘ .ofList)
       | _ => none
@@ -628,6 +688,7 @@ def valClass (P : Program) (b : Body) (v : ValueId) : Option Class :=
 structure ObjRel (G : W) (s : InterpState) (st : Fe.Sonatina.H.State) : Prop where
   inj : G.objs.Pairwise fun e e' => e.cell ≠ e'.cell ∧ e.block ≠ e'.block
   cellFree : ∀ e ∈ G.objs, e.cls.cellFree = true
+  tyMatch : ∀ e ∈ G.objs, tyMatchesClass G.structs Fe.Sonatina.H.sizeFuel e.ty e.cls = true
   frags : ∀ e ∈ G.objs, BlockFragsOk st e.block
   block : ∀ e ∈ G.objs, ∃ n, Fe.Sonatina.H.sizeOf G.structs Fe.Sonatina.H.sizeFuel e.ty = some n ∧
     ObjBlock st e.block n
@@ -662,13 +723,16 @@ structure StRel (G : W) (s : InterpState) (w : World) (st : Fe.Sonatina.H.State)
   req : st.heapReq ≤ G.req0 + G.spent
   sum : G.alignedSum ≤ st.heapReq
 
-/-- Initial state relation from reserved memory and empty ghost world. -/
-theorem StRel.init (σ : AccountMap) (A : Substate) (feed : List Supply) :
-    StRel ({} : W) {} (World.init σ A feed).reserved (Fe.Sonatina.H.State.init (World.init σ A feed)) :=
+/-- Initial state relation from reserved memory and empty ghost world with struct table `structs`. -/
+theorem StRel.initWith (structs : List (String × List Fe.Sonatina.Ty))
+    (σ : AccountMap) (A : Substate) (feed : List Supply) :
+    StRel ({ structs := structs } : W) {} (World.init σ A feed).reserved
+      (Fe.Sonatina.H.State.init (World.init σ A feed)) :=
   { world := ⟨rfl, rfl, rfl, rfl, rfl⟩
     objs :=
       { inj := .nil
         cellFree := fun _ h => nomatch h
+        tyMatch := fun _ h => nomatch h
         frags := fun _ h => nomatch h
         block := fun _ h => nomatch h
         cell := fun _ h => nomatch h }
@@ -686,6 +750,11 @@ theorem StRel.init (σ : AccountMap) (A : Substate) (feed : List Supply) :
     objWritten := fun _ _ _ h => nomatch h
     req := Nat.zero_le _
     sum := Nat.zero_le _ }
+
+/-- Initial state relation from reserved memory and empty ghost world. -/
+theorem StRel.init (σ : AccountMap) (A : Substate) (feed : List Supply) :
+    StRel ({} : W) {} (World.init σ A feed).reserved (Fe.Sonatina.H.State.init (World.init σ A feed)) :=
+  StRel.initWith [] σ A feed
 
 private theorem list_mapM_congr {α β : Type} {f g : α → Option β} :
     ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.mapM f = l.mapM g
@@ -819,6 +888,7 @@ theorem StRel.setWorld {G : W} {s : InterpState} {w w' : World} {st st' : Fe.Son
       objs :=
         { inj := h.objs.inj
           cellFree := h.objs.cellFree
+          tyMatch := h.objs.tyMatch
           frags := fun e he blk hblk => by
             rw [hb] at hblk ⊢; exact h.objs.frags e he blk hblk
           block := fun e he => by
@@ -860,6 +930,7 @@ theorem StRel.cellsAgree {G : W} {s s' : InterpState} {w : World} {st : Fe.Sonat
     objs :=
       { inj := h.objs.inj
         cellFree := h.objs.cellFree
+        tyMatch := h.objs.tyMatch
         frags := h.objs.frags
         block := h.objs.block
         cell := fun e he => by
@@ -897,6 +968,7 @@ theorem StRel.keepBlocks {G : W} {s : InterpState} {w : World} {st st' : Fe.Sona
       objs :=
         { inj := h.objs.inj
           cellFree := h.objs.cellFree
+          tyMatch := h.objs.tyMatch
           frags := fun e he blk hblk c hc b' o' i hfrag => by
             obtain ⟨_, _, blk₀, hblk₀, -⟩ := h.objs.block e he
             have hlt : e.block < st.blocks.size := (Array.getElem?_eq_some_iff.mp hblk₀).1
@@ -961,6 +1033,7 @@ theorem StRel.forCall {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.
     objs :=
       { inj := h.objs.inj
         cellFree := h.objs.cellFree
+        tyMatch := h.objs.tyMatch
         frags := h.objs.frags
         block := h.objs.block
         cell := fun e he => by
@@ -987,6 +1060,7 @@ theorem StRel.afterCall {G G_out : W} {s s' : InterpState} {w w' : World} {st st
     objs :=
       { inj := h_out.objs.inj
         cellFree := h_out.objs.cellFree
+        tyMatch := h_out.objs.tyMatch
         frags := h_out.objs.frags
         block := h_out.objs.block
         cell := fun e he => by

@@ -754,4 +754,113 @@ theorem reject_proj :
       [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩, ⟨[(12, .int 1)], .extractConst (.var 10) 1⟩] = none := by
   decide +kernel
 
+/-! ## Milestone 2: `evm_code_load` (`codeLoad1Ok`) and object-held cells (`Class.obj`) -/
+
+private def m2CodeArgsCls : Class := .agg (.cons (.word 256 false) .nil)
+
+private def m2P : Program :=
+  let types : Array TypeInfo := #[
+    { tyInfo "u256" (.int 256 false) with memory := some { size := 32, offsets := none } },
+    tyInfo "CodeArgs" (.struct #[⟨"offset", 0⟩]),
+    tyInfo "&CodeArgs" (.capability .view 1),
+    tyInfo "CodePtr<u256>" (.ptr 0 .code),
+    tyInfo "&u256" (.capability .view 0)
+  ]
+  { (default : Program) with types }
+
+private def m2Body : Body :=
+  { (default : Body) with
+    paramCount := 2,
+    inputs := #[⟨.param 0 .memory false, .value 0⟩, ⟨.param 1 .memory false, .value 1⟩],
+    values := #[synVal 2, synVal 0, synVal 0, synVal 0, synVal 3, synVal 0, synVal 4],
+    blocks := #[⟨#[], #[
+      ⟨0, .define 2 (.load ⟨.capabilityTarget 0, #[.field 0], 0⟩ .copy)⟩,
+      ⟨1, .define 3 (.binary (.add .wrapping) (synOp 2) (synOp 1))⟩,
+      ⟨2, .define 4 (.pointerCast (synOp 3) 3)⟩,
+      ⟨3, .define 5 (.load ⟨.deref 4, #[], 0⟩ .copy)⟩
+    ], .«return» (some (synOp 5))⟩] }
+
+private def m2Prog : Program :=
+  { m2P with
+    funcs := #[{ name := "CodeArgs::word_at", mayReturn := true, kind := .body .func false false 0 m2Body }] }
+
+private def m2Rec : FnRec :=
+  { symbol := "CodeArgs_word_at", origin := .body 0 [.obj m2CodeArgsCls, .word 256 false] false,
+    params := [⟨.param 0, .obj m2CodeArgsCls⟩, ⟨.param 1, .word 256 false⟩],
+    ret := .word 256 false, prologue := [], blocks := [(0, [1])], helpers := [],
+    values := [(0, .value 10), (1, .value 11), (2, .value 13), (3, .value 14), (4, .value 14), (5, .value 15),
+      (6, .value 12)],
+    roots := [],
+    stmts := [(0, [⟨1, 0, 2⟩]), (1, [⟨1, 2, 3⟩]), (2, [⟨1, 3, 3⟩]), (3, [⟨1, 3, 4⟩])],
+    phis := [], paramStores := [], edges := [], sides := [], terms := [] }
+
+private def m2Structs : List (String × List Fe.Sonatina.Ty) := [("layout_ca", [.int 256])]
+
+private def m2Func : HFunc :=
+  { name := "CodeArgs_word_at", params := [(10, .objRef (.struct "layout_ca")), (11, .int 256)], rets := [.int 256],
+    blocks := [
+      ⟨0, [], [], .base (.jump 1)⟩,
+      ⟨1, [], [
+        ⟨[(12, .objRef (.int 256))], .objProj (.struct "layout_ca") (.var 10) [.imm 256 0]⟩,
+        ⟨[(13, .int 256)], .objLoad (.int 256) (.var 12)⟩,
+        ⟨[(14, .int 256)], .base (.bin .add (.var 13) (.var 11))⟩,
+        ⟨[(15, .int 256)], .base (.evm .codeLoad [.var 14])⟩
+      ], .base (.ret [.var 15])⟩
+    ] }
+
+private def m2Mod : HModule :=
+  { (default : HModule) with structs := m2Structs, funcs := [m2Func] }
+
+private def m2Abs0 : Abs := ⟨[(0, .obj m2CodeArgsCls), (1, .word 256 false)], [10, 11], {}, [], 0⟩
+private def m2AbsPtr : Abs := ⟨[(3, .word 256 false), (4, .statePtr .code)], [10, 11, 12, 13, 14], {}, [], 0⟩
+private def m2AbsScalarObj : Abs := ⟨[(6, .obj (.word 256 false))], [12], {}, [], 0⟩
+
+/-- `objLoad2Ok`, `ptrCast0Ok`, `codeLoad1Ok`, `objProj1Ok`, `objLoad1Ok`, `objRef0Ok`, and full `CodeArgs::word_at`
+    `FuncSim`. -/
+theorem accept_m2_obj_and_codeload :
+    stmtOk m2Prog [] m2Body m2Rec m2Abs0
+      ⟨0, .define 2 (.load ⟨.capabilityTarget 0, #[.field 0], 0⟩ .copy)⟩
+      [⟨[(12, .objRef (.int 256))], .objProj (.struct "layout_ca") (.var 10) [.imm 256 0]⟩,
+       ⟨[(13, .int 256)], .objLoad (.int 256) (.var 12)⟩] m2Structs =
+      some ⟨(2, .word 256 false) :: m2Abs0.dN, 13 :: 12 :: m2Abs0.dU, {}, [], 0⟩ ∧
+    stmtOk m2Prog [] m2Body m2Rec m2AbsPtr
+      ⟨2, .define 4 (.pointerCast (synOp 3) 3)⟩ [] m2Structs =
+      some ⟨(4, .statePtr .code) :: m2AbsPtr.dN, m2AbsPtr.dU, {}, [], 0⟩ ∧
+    stmtOk m2Prog [] m2Body m2Rec m2AbsPtr
+      ⟨3, .define 5 (.load ⟨.deref 4, #[], 0⟩ .copy)⟩
+      [⟨[(15, .int 256)], .base (.evm .codeLoad [.var 14])⟩] m2Structs =
+      some ⟨(5, .word 256 false) :: m2AbsPtr.dN, 15 :: m2AbsPtr.dU, {}, [], 0⟩ ∧
+    stmtOk m2Prog [] m2Body m2Rec m2Abs0
+      ⟨0, .define 6 (.borrow ⟨.capabilityTarget 0, #[.field 0], 0⟩ .ref none)⟩
+      [⟨[(12, .objRef (.int 256))], .objProj (.struct "layout_ca") (.var 10) [.imm 256 0]⟩] m2Structs =
+      some ⟨(6, .obj (.word 256 false)) :: m2Abs0.dN, 12 :: m2Abs0.dU, {}, [], 0⟩ ∧
+    stmtOk m2Prog [] m2Body m2Rec m2AbsScalarObj
+      ⟨0, .define 2 (.load ⟨.capabilityTarget 6, #[], 0⟩ .copy)⟩
+      [⟨[(13, .int 256)], .objLoad (.int 256) (.var 12)⟩] m2Structs =
+      some ⟨(2, .word 256 false) :: m2AbsScalarObj.dN, 13 :: m2AbsScalarObj.dU, {}, [], 0⟩ ∧
+    checkFns m2Prog m2Mod [m2Rec] = true := by
+  decide +kernel
+
+theorem m2_code_args_word_at_sim : FuncSim m2Prog m2Mod m2Rec :=
+  checkFn_sound (by decide +kernel : checkFns m2Prog m2Mod [m2Rec] = true) List.mem_cons_self
+
+/-- Refusals for `codeLoad1Ok` (wrong address space / wrong operand) and `objLoad2Ok` (wrong field / missing struct). -/
+theorem reject_m2_obj_and_codeload :
+    stmtOk m2Prog [] m2Body m2Rec
+      ⟨[(4, .statePtr .storage)], [14], {}, [], 0⟩
+      ⟨3, .define 5 (.load ⟨.deref 4, #[], 0⟩ .copy)⟩
+      [⟨[(15, .int 256)], .base (.evm .codeLoad [.var 14])⟩] m2Structs = none ∧
+    stmtOk m2Prog [] m2Body m2Rec m2AbsPtr
+      ⟨3, .define 5 (.load ⟨.deref 4, #[], 0⟩ .copy)⟩
+      [⟨[(15, .int 256)], .base (.evm .codeLoad [.var 99])⟩] m2Structs = none ∧
+    stmtOk m2Prog [] m2Body m2Rec m2Abs0
+      ⟨0, .define 2 (.load ⟨.capabilityTarget 0, #[.field 0], 0⟩ .copy)⟩
+      [⟨[(12, .objRef (.int 256))], .objProj (.struct "layout_ca") (.var 10) [.imm 256 1]⟩,
+       ⟨[(13, .int 256)], .objLoad (.int 256) (.var 12)⟩] m2Structs = none ∧
+    stmtOk m2Prog [] m2Body m2Rec m2Abs0
+      ⟨0, .define 2 (.load ⟨.capabilityTarget 0, #[.field 0], 0⟩ .copy)⟩
+      [⟨[(12, .objRef (.int 256))], .objProj (.struct "missing") (.var 10) [.imm 256 0]⟩,
+       ⟨[(13, .int 256)], .objLoad (.int 256) (.var 12)⟩] m2Structs = none := by
+  decide +kernel
+
 end Fe.Link2.Holder

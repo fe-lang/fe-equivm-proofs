@@ -58,17 +58,23 @@ open Fe.Sonatina.H (HStmt HEnv HSection BOut evalOp stepInst)
 
 /-! ## The checks -/
 
-/-- The entries of `dN` of the values whose class, their latest entry's, reads no cell: by value, so that no entry a
-    later one shadows comes back. -/
-def cellFreeVals (dN : List (ValueId × Class)) : List (ValueId × Class) :=
-  dN.filter fun e => (dN.lookup e.1).all Class.cellFree
+/-- A class whose relation reads no promoted local slot cell: either cell-free or an object-held cell (`Class.obj`),
+    whose cell is in `G.objs` and disjoint from every promoted slot by `RootsInv.slots`. -/
+def slotSafe : Class → Bool
+  | .obj _ => true
+  | c => c.cellFree
+
+/-- The entries of `dN` of the values whose class, their latest entry's, reads no promoted local slot cell: by value,
+    so that no entry a later one shadows comes back. -/
+def slotSafeVals (dN : List (ValueId × Class)) : List (ValueId × Class) :=
+  dN.filter fun e => (dN.lookup e.1).all slotSafe
 
 /-- C8 `store place ← op`, `place` the whole of a promoted slot `k`, no U instruction (see the header). -/
 def slotStoreOk (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) (op : Operand) : Option Abs :=
   match place.base, r.val op.value, a.cls op.value with
   | .root k, some o, some c =>
     if place.path.isEmpty ∧ ssaSlot b r k = true ∧ c.cellFree = true then
-      some { a with dN := cellFreeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ }
+      some { a with dN := slotSafeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ }
     else none
   | _, _, _ => none
 
@@ -463,7 +469,7 @@ theorem slotStoreOk_some {b : Body} {r : FnRec} {a a' : Abs} {place : IR.Place} 
     (h : slotStoreOk b r a place op = some a') :
     ∃ k pty o c, place = ⟨.root k, #[], pty⟩ ∧ ssaSlot b r k = true ∧ a.cls op.value = some c ∧
       r.val op.value = some o ∧ c.cellFree = true ∧
-      a' = { a with dN := cellFreeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ } := by
+      a' = { a with dN := slotSafeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ } := by
   obtain ⟨base, path, pty⟩ := place
   unfold slotStoreOk at h
   split at h
@@ -1244,7 +1250,7 @@ theorem slot0_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Stat
     (hok : slotOk P b r a st [] = some a') :
     (∃ k pty op o c, st.kind = .store ⟨.root k, #[], pty⟩ op ∧ ssaSlot b r k = true ∧ a.cls op.value = some c ∧
       r.val op.value = some o ∧ c.cellFree = true ∧
-      a' = { a with dN := cellFreeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ }) ∨
+      a' = { a with dN := slotSafeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ }) ∨
     (∃ v k pty mode o c, st.kind = .define v (.load ⟨.root k, #[], pty⟩ mode) ∧ ssaSlot b r k = true ∧
       a.slots.slots.lookup k = some (o, c) ∧ v < b.values.size ∧ r.val v = some o ∧
       a' = { a with dN := (v, c) :: a.dN }) ∨
@@ -1311,16 +1317,37 @@ theorem lookup_filter_key {β : Type} (q : Nat → Bool) (u : Nat) :
     · have hb : (u == j) = false := by simpa using hj
       by_cases hq : q j <;> simp [hq, List.lookup_cons, hb, ih]
 
-/-- A value `cellFreeVals` keeps: of the class it had, one that reads no cell. -/
-theorem cellFreeVals_lookup {dN : List (ValueId × Class)} {u : ValueId} {c : Class}
-    (h : (cellFreeVals dN).lookup u = some c) : dN.lookup u = some c ∧ c.cellFree = true := by
-  unfold cellFreeVals at h
-  rw [lookup_filter_key (fun u => (dN.lookup u).all Class.cellFree)] at h
+/-- A value `slotSafeVals` keeps: of the class it had, one that reads no promoted local slot cell. -/
+theorem slotSafeVals_lookup {dN : List (ValueId × Class)} {u : ValueId} {c : Class}
+    (h : (slotSafeVals dN).lookup u = some c) : dN.lookup u = some c ∧ slotSafe c = true := by
+  unfold slotSafeVals at h
+  rw [lookup_filter_key (fun u => (dN.lookup u).all slotSafe)] at h
   split at h
   · next hq =>
     rw [h] at hq
     exact ⟨h, by simpa using hq⟩
   · cases h
+
+private theorem valRel_setCell_slotSafe {G : W} {s : InterpState} {id : Nat} {y : Value}
+    (hno : ∀ e ∈ G.objs, e.cell ≠ id) {c : Class} (hc : slotSafe c = true) {x : Value}
+    {h : Option Fe.Sonatina.H.Val} (hr : ValRel G s c x h) : ValRel G (s.setCell id y) c x h := by
+  cases c with
+  | obj C =>
+    cases x with
+    | ref r =>
+      cases r with
+      | cell cid path =>
+        cases h with
+        | some hv =>
+          cases hv with
+          | ptr blk o =>
+            obtain ⟨hnf, ⟨xv, hxv⟩, e, he, hcid, hblk, hpart⟩ := hr
+            exact ⟨hnf, ⟨xv, by rw [setCell_ne (hcid ▸ hno e he)]; exact hxv⟩, e, he, hcid, hblk, hpart⟩
+          | _ => exact hr
+        | none => exact hr
+      | _ => exact hr
+    | _ => exact hr
+  | _ => exact ValRel.cells _ (by simpa [slotSafe] using hc) hr
 
 /-- A U value the roots read after a store to slot `k` of operand `o`: one they read before, or `o`'s. -/
 theorem rootVars_store {r : FnRec} {x : SlotAbs} {k j : Nat} {o : Fe.Sonatina.Operand} {c : Class}
@@ -2199,18 +2226,19 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     rw [ho] at hry
     have hst := steps_storeCell P host I _hat (_hinv.body ▸ hk) hfr hy hid (rest := rest) (w := w)
     have hkeep : CellsKeep base s (s.setCell id y) G G :=
-      ⟨by rw [setCell_size], fun j hj _ => setCell_ne (by omega), fun e he _ => ⟨e, he, rfl⟩⟩
+      ⟨by rw [setCell_size], fun j hj _ => setCell_ne (by omega), fun e he _ => ⟨e, he, rfl⟩,
+       fun j hj x hx => ⟨x, (setCell_ne (by omega)).trans hx⟩⟩
     refine ⟨G, s.setCell id y, w, fr.succ, W.le_refl G, hkeep, hst, rfl, rfl, ⟨rfl, _hinv.pending, _hinv.borrows,
       _hinv.sessions, ?_, ?_, ?_, ?_, _hinv.body, _hinv.flags, _hinv.envSize, by rw [setCell_size]; exact _hinv.baseLe,
       _hinv.written, _hinv.spent⟩,
       _hrel.cellsAgree fun e he => setCell_ne (hno e he)⟩
-    · -- the values that read no cell
+    · -- the values that read no promoted local slot cell
       intro u cu hu
-      obtain ⟨hu, hcu⟩ := cellFreeVals_lookup hu
+      obtain ⟨hu, hcu⟩ := slotSafeVals_lookup hu
       obtain ⟨z, hz, hrz⟩ := _hinv.vals u cu hu
-      exact ⟨z, hz, ValRel.cells cu hcu hrz⟩
+      exact ⟨z, hz, valRel_setCell_slotSafe hno hcu hrz⟩
     · intro u cu hu j hj
-      exact _hinv.rho u cu (cellFreeVals_lookup hu).1 j hj
+      exact _hinv.rho u cu (slotSafeVals_lookup hu).1 j hj
     · -- the roots: the slot's cell holds the value stored
       refine ⟨fun k' info' p hk' hr => ?_, fun k' hsl' => ?_, _hinv.roots.distinct,
         _hinv.roots.rootProvs, _hinv.roots.paramsLt⟩

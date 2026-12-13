@@ -211,7 +211,7 @@ theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G')
     exact ⟨bd, ref, hkind, hfr, fun hprov => ValRel.mono hW hk _ (hv hprov)⟩
   · obtain ⟨id, hfr, hb, hid, hno, hv⟩ := h.slots k hsl
     refine ⟨id, hfr, hb, Nat.lt_of_lt_of_le hid hk.1, fun e he hc => ?_, fun o c ho => ?_⟩
-    · obtain ⟨e', he', hc'⟩ := hk.2.2 e he (hc ▸ hid)
+    · obtain ⟨e', he', hc'⟩ := hk.2.2.1 e he (hc ▸ hid)
       exact hno e' he' (hc'.trans hc)
     · obtain ⟨hc, y, hy, hr⟩ := hv o c ho
       have hcell := hk.2.1 id hid (.inr fun ⟨e, he, hce⟩ => hno e he hce)

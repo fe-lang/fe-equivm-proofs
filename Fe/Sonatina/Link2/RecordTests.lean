@@ -97,8 +97,13 @@ private def laneJson : String := "{\"lane\": {\"offset\": 1, \"width\": 2, \"sha
 #guard kindOf "{\"providerRef\": {\"space\": \"code\", \"view\": {\"variant\": 1}}}" == some "providerRef"
 #guard kindOf s!"\{\"providerRef\": \{\"space\": \"storage\", \"view\": {laneJson}}}" == some "providerRef"
 #guard kindOf s!"\{\"providerRef\": \{\"space\": \"transient\", \"view\": {laneJson}}}" == some "providerRef"
+private def isObjRef (s : String) : Bool :=
+  match Lean.Json.parse s >>= Read.cls with
+  | .ok .objRef => true
+  | _ => false
+
 #guard kindOf "{\"constRef\": {\"view\": \"whole\"}}" == some "constRef"
-#guard kindOf "{\"objectRef\": {\"view\": \"whole\"}}" == some "objectRef"
+#guard isObjRef "{\"objectRef\": {\"view\": \"whole\"}}" == true
 #guard kindOf "{\"objectRef\": {\"view\": {\"variant\": 0}}}" == some "objectRef"
 #guard kindOf s!"\{\"objectRef\": \{\"view\": {laneJson}}}" == some "objectRef"
 -- the shapes the writer has no use for, and every other deviation, are refused

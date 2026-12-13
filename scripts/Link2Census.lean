@@ -239,11 +239,12 @@ def segsWhy (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat 
     | none => some "ranges: a statement the plan omits"
 
 /-- `stmtOk`, or, if `folds` is false, `stmtOk` before tip T4c1: without the fold kind. -/
-def stmtOkT (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
-    (seg : List HStmt) : Option Abs :=
-  if folds then stmtOk P fns b r a st seg
+def stmtOkT (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (fns : List FnRec)
+    (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) : Option Abs :=
+  if folds then stmtOk P fns b r a st seg structs
   else match st.kind with
-    | .define _ (.load ..) | .store .. | .define _ (.forward _) | .define _ (.const _) => stmtOk P fns b r a st seg
+    | .define _ (.load ..) | .store .. | .define _ (.forward _) | .define _ (.const _) =>
+      stmtOk P fns b r a st seg structs
     | _ => none
 
 /-- Why `callOk` refuses a call of a body, in its order. -/
@@ -271,12 +272,12 @@ def callOkWhy (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) 
   | _ => "U: several"
 
 /-- `segsOk`'s refusal: the first statement no template takes. -/
-def segsOkWhy (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs →
-    List (Statement × List HStmt) → Option String
+def segsOkWhy (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (fns : List FnRec)
+    (b : Body) (r : FnRec) : Abs → List (Statement × List HStmt) → Option String
   | _, [] => none
   | a, (st, seg) :: rest =>
-    match stmtOkT folds P fns b r a st seg with
-    | some a' => segsOkWhy folds P fns b r a' rest
+    match stmtOkT structs folds P fns b r a st seg with
+    | some a' => segsOkWhy structs folds P fns b r a' rest
     | none =>
       let why := match st.kind with
         | .define _ (.call _ f _ _) => match P.funcs[f]? with
@@ -302,7 +303,7 @@ def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : F
       | _ => some st.id
   let rec stmts : Abs → List (Statement × List HStmt) → Option Nat
     | _, [] => none
-    | a, (st, seg) :: rest => match stmtOkT folds P fns body r a st seg with
+    | a, (st, seg) :: rest => match stmtOkT U.structs folds P fns body r a st seg with
       | some a' => stmts a' rest
       | none => some st.id
   match segsOf r bUid bU.body blkN.statements.toList 0 with
@@ -310,10 +311,10 @@ def whereFn (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : F
   | some segs => stmts (proAbs P body r f ((deadObjsIn f [] pro.body).getD [])) segs
 
 /-- `segsOk` with `stmtOkT folds`. -/
-def segsOkT (folds : Bool) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) : Abs →
-    List (Statement × List HStmt) → Option Abs
+def segsOkT (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (fns : List FnRec)
+    (b : Body) (r : FnRec) : Abs → List (Statement × List HStmt) → Option Abs
   | a, [] => some a
-  | a, (st, seg) :: rest => (stmtOkT folds P fns b r a st seg).bind (segsOkT folds P fns b r · rest)
+  | a, (st, seg) :: rest => (stmtOkT structs folds P fns b r a st seg).bind (segsOkT structs folds P fns b r · rest)
 
 /-- The U terminator's kind. -/
 def uTermName : HTerm → String
@@ -386,13 +387,14 @@ def takeStagePrefixWhy (r : FnRec) (bu : Nat) (body : List HStmt) :
     | none => throw "ranges: a statement the plan omits"
 
 /-- `readStage`'s refusal, or `(stage, remSts)`, with `stmtOkT folds`. -/
-def readStageWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body) (r : FnRec)
+def readStageWhy (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (f : HFunc)
+    (fns : List FnRec) (b : Body) (r : FnRec)
     (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) (uNext : Nat) :
     Except String (SplitStage × List Statement) := do
   let (preSegs, sp, remSts) ← takeStagePrefixWhy r u bU.body sts pos
-  let preExit ← match segsOkT folds P fns b r a preSegs with
+  let preExit ← match segsOkT structs folds P fns b r a preSegs with
     | some e => pure e
-    | none => throw ((segsOkWhy folds P fns b r a preSegs).getD "statement")
+    | none => throw ((segsOkWhy structs folds P fns b r a preSegs).getD "statement")
   let some bUNext := f.block? uNext | throw "split: no next U block"
   let some i1 := bU.body[bU.body.length - 1]? | throw "split: empty U block"
   unless bUNext.phis.isEmpty do throw "split: next U block has phis"
@@ -431,23 +433,25 @@ def readStageWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (b 
   | _ => throw "split: unexpected ranges"
 
 /-- `readStages`'s refusal, with `stmtOkT folds`. -/
-def readStagesWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (b : Body) (r : FnRec)
+def readStagesWhy (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (f : HFunc)
+    (fns : List FnRec) (b : Body) (r : FnRec)
     (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) :
     List Nat → Except String (List SplitStage × Nat × HBlock × Nat × Abs × List (Statement × List HStmt) × Abs)
   | [] => do
     let some tailSegs := segsOf r u bU.body sts pos | throw ((segsWhy r u bU.body sts pos).getD "ranges")
-    let some exit := segsOkT folds P fns b r a tailSegs | throw ((segsOkWhy folds P fns b r a tailSegs).getD "statement")
+    let some exit := segsOkT structs folds P fns b r a tailSegs
+      | throw ((segsOkWhy structs folds P fns b r a tailSegs).getD "statement")
     pure ([], u, bU, pos, a, tailSegs, exit)
   | uNext :: rest => do
-    let (stg, remSts) ← readStageWhy folds P f fns b r u bU pos a sts uNext
+    let (stg, remSts) ← readStageWhy structs folds P f fns b r u bU pos a sts uNext
     let some bUNext := f.block? uNext | throw "split: no next U block"
     let (stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit) ←
-      readStagesWhy folds P f fns b r uNext bUNext stg.nextPos stg.postExit remSts rest
+      readStagesWhy structs folds P f fns b r uNext bUNext stg.nextPos stg.postExit remSts rest
     pure (stg :: stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit)
 
 /-- `mkChain`'s refusal, with `stmtOkT folds`. -/
-def mkChainWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (n : BlockId)
-    (base : Abs) : Except String ChainSh := do
+def mkChainWhy (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (n : BlockId) (base : Abs) : Except String ChainSh := do
   let some (u0 :: rest) := r.blocks.lookup n | throw "blocks: no U block for N block"
   let some exitU := (u0 :: rest).getLast? | throw "blocks: no U block for N block"
   let some entryBU := f.block? u0 | throw "blocks: no U block"
@@ -456,12 +460,13 @@ def mkChainWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body
   if let some why := blockPhisWhy body r n u0 blkN entryBU base then throw why
   if !(r.terms.lookup n).all List.isEmpty then throw "terminator instructions"
   let (stages, exitU', exitBU', tailOffset, tailBase, tailSegs, exit) ←
-    readStagesWhy folds P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest
+    readStagesWhy structs folds P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest
   if exitU' != exitU then throw "blocks: exit block mismatch"
   pure ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit⟩
 
 /-- `refineStep`'s refusal, with `stmtOkT folds`. -/
-def refineStepWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs)
+def refineStepWhy (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs)
     (blks : List ChainSh) : Except String (List ChainSh × Bool) :=
   (blks.map (·.n)).foldlM (fun (cur, changed) n => do
     let init := if n = body.entry then some a0 else none
@@ -469,25 +474,27 @@ def refineStepWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (b
     let some cs := cur.find? (·.n == n) | throw "blocks: missing chain"
     if base' == cs.base then pure (cur, changed)
     else do
-      let cs' ← mkChainWhy folds P f fns body r n base'
+      let cs' ← mkChainWhy structs folds P f fns body r n base'
       pure (cur.map (fun x => if x.n == n then cs' else x), true)) (blks, false)
 
 /-- `refineChains`'s refusal, with `stmtOkT folds`. -/
-def refineChainsWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
+def refineChainsWhy (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
     Nat → List ChainSh → Except String (List ChainSh)
   | 0, blks => pure blks
   | fuel + 1, blks => do
-    let (blks', changed) ← refineStepWhy folds P f fns body r a0 blks
-    if changed then refineChainsWhy folds P f fns body r a0 fuel blks' else pure blks'
+    let (blks', changed) ← refineStepWhy structs folds P f fns body r a0 blks
+    if changed then refineChainsWhy structs folds P f fns body r a0 fuel blks' else pure blks'
 
 /-- `chainsOf`'s refusal, with `stmtOkT folds`. -/
-def chainsWhy (folds : Bool) (P : Program) (f : HFunc) (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
+def chainsWhy (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (f : HFunc)
+    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) :
     Except String (List ChainSh) := do
   let ns := (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2
   let blks ← ns.foldlM
-    (fun blks n => (mkChainWhy folds P f fns body r n
+    (fun blks n => (mkChainWhy structs folds P f fns body r n
       (phiBaseOf P f body r blks n (if n = body.entry then some a0 else none))).map (blks ++ [·])) []
-  refineChainsWhy folds P f fns body r a0 (blks.length + 2) blks
+  refineChainsWhy structs folds P f fns body r a0 (blks.length + 2) blks
 
 /-- `Abs.le`'s refusal. -/
 def leWhy (r : FnRec) (a a' : Abs) : String :=
@@ -591,7 +598,7 @@ def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : Fn
   if let some why := helpersWhy f r.helpers then return why
   if r.edges ≠ [] then return "edge blocks"
   let a0 := proAbs P body r f zs
-  let chains ← match chainsWhy folds P f fns body r a0 with
+  let chains ← match chainsWhy U.structs folds P f fns body r a0 with
     | .ok chains => pure chains
     | .error e => return e
   let some b0 := chains.find? (·.n == body.entry) | return "no entry block"
@@ -732,29 +739,117 @@ def recvWhy (P : Program) (M : HModule) (fns : List FnRec) (i : Nat) (w : String
           | none => some "ABI function: none"
   | none => some "no arm"
 
-/-- `initOk`'s first refusal. -/
+/-- `initCallOk`'s refusal. -/
+def initCallWhy (P : Program) (M : HModule) (fns : List FnRec) (ex : List (Nat × Nat × Class))
+    (g : String) (os : List Fe.Sonatina.Operand) : Option String :=
+  match recOf fns g with
+  | some r =>
+    let arity := if P.contract.init.decode.isSome then P.contract.init.argFields.size else 0
+    if r.func? ≠ some P.contract.init.func then some "callee: another body"
+    else if r.arity != arity then some "callee: arity"
+    else if !initArgsOk P ex r.params os then some "callee: arguments"
+    else if r.ret != .erased then some "callee: non-erased return"
+    else closureWhy P M fns r "init"
+  | none => some "callee: no record"
+
+/-- `initTailOk`'s refusal. -/
+def initTailWhy (P : Program) (M : HModule) (fns : List FnRec) (ex : List (Nat × Nat × Class)) :
+    List HStmt → HTerm → Option String
+  | [], .base (.ret []) =>
+    if emptyBody P P.contract.init.func && (!P.contract.init.decode.isSome || P.contract.init.argFields.isEmpty) then
+      none
+    else some "init omitted, body not empty"
+  | [⟨[], .base (.call g os)⟩], .base (.ret []) => initCallWhy P M fns ex g os
+  | _, _ => some "ABI function: shape"
+
+/-- `initAbiArgs?`'s refusal. -/
+def initAbiArgsWhy (P : Program) (M : HModule) (fns : List FnRec) (abi : String) (dec : InitDecode) : Option String :=
+  match M.func? abi with
+  | none => some "ABI function: none"
+  | some f =>
+    match prologueAlloc? f with
+    | none => some "ABI function: no prologue alloc"
+    | some (v0, layout, b1) =>
+      if M.structs.lookup layout != some [.int 256] then some "ABI function: bad CodeArgs layout"
+      else
+        let bLen? := if P.contract.init.payable then some b1 else guardNotClobber? f b1 v0
+        match bLen? with
+        | none => some "ABI function: no prologue or guard"
+        | some bLen =>
+          match f.block? bLen with
+          | some ⟨_, [], [⟨[(v5, _)], .base (.symSize ".")⟩, ⟨[(v6, _)], .base (.evm .codeSize [])⟩,
+              ⟨[(v7, _)], .base (.cmp .lt (.var v6') (.var v5'))⟩], .base (.br (.var v7') bRev bSub)⟩ =>
+            if !(v6' = v6 ∧ v5' = v5 ∧ v7' = v7 ∧ v5 ≠ v0 ∧ v6 ≠ v0 ∧ v7 ≠ v0 ∧ v6 ≠ v5 ∧ v7 ≠ v5 ∧ v7 ≠ v6 ∧
+                revertEmpty f bRev = true) then
+              some "ABI function: length check shape"
+            else
+              match f.block? bSub with
+              | some ⟨_, [], [⟨[(v10, _), (v11, _)], .base (.ovf .usubo (.var v6'') (.var v5''))⟩],
+                  .base (.br (.var v11') _bPan bDec)⟩ =>
+                if !(v6'' = v6 ∧ v5'' = v5 ∧ v11' = v11 ∧ v10 ≠ v0 ∧ v10 ≠ v5 ∧ v11 ≠ v0 ∧ v11 ≠ v5 ∧ v11 ≠ v10) then
+                  some "ABI function: sub shape"
+                else
+                  match f.block? bDec with
+                  | some ⟨_, [],
+                      ⟨[(v15, _)], .objProj (.struct layout') (.var v0') [.imm 256 0]⟩ ::
+                      ⟨[], .objStore (.int 256) (.var v15') (.var v5''')⟩ ::
+                      ⟨[(vMsg, _)], .base (.call gDec [.var v0'', .imm 256 0, .var v10'])⟩ :: rest, term⟩ =>
+                    if !(layout' = layout ∧ v0' = v0 ∧ v15' = v15 ∧ v5''' = v5 ∧ v0'' = v0 ∧ v10' = v10 ∧
+                        v15 ≠ v0 ∧ v15 ≠ v5 ∧ v15 ≠ v10) then
+                      some "ABI function: decode block shape"
+                    else
+                      match recOf fns gDec with
+                      | none => some "decode callee: no record"
+                      | some rDec =>
+                        match rDec.ret with
+                        | .agg cs =>
+                          if rDec.func? != some dec.decode then some "decode callee: another body"
+                          else if rDec.arity != 3 then some "decode callee: arity"
+                          else if rDec.params != [⟨.param 0, .obj codeArgsClass⟩, ⟨.param 1, .word 256 false⟩,
+                              ⟨.param 2, .word 256 false⟩] then some "decode callee: arguments"
+                          else if !(decMatOk P dec.decode).isSome then some "decode callee: decMatOk"
+                          else match closureWhy P M fns rDec "decode" with
+                            | some w => some w
+                            | none =>
+                              if !P.contract.init.argFields.toList.all (fun field => (cs.get? field).isSome) then
+                                some "init shape: missing decoded field"
+                              else match takeExtracts none vMsg cs [] rest with
+                                | some (ex, rest') => initTailWhy P M fns ex rest' term
+                                | none => some "init shape: extract_value"
+                        | _ => some "decode callee: result shape"
+                  | _ => some "ABI function: decode block shape"
+              | _ => some "ABI function: sub shape"
+          | _ => some "ABI function: length check shape"
+
+/-- `initOkFull`'s first refusal. -/
 def initWhy (P : Program) (M : HModule) (entry : String) (fns : List FnRec) : Option String :=
-  if P.contract.init.decode.isSome then some "decodes"
-  else if P.contract.codeSlotCount != 0 then some "immutables"
-  else if !P.contract.init.effects.toList.all (fun e => (effectSlot? P e).isSome) then some "effect: no field slot"
-  else match (M.func? entry).bind initRoot? with
-    | some (abi, _) =>
-      if !synthOk fns entry .initRoot then some "root: no record"
-      else match initAbi? P M fns abi with
-        | some user => if synthOk fns abi (.initAbi user) then none else some "ABI function: no record"
-        | none =>
-          match M.func? abi with
-          | some f =>
-            match entryStart? f P.contract.init.payable with
-            | some bC =>
-              match f.block? bC with
-              | some ⟨_, [], [], .base (.ret [])⟩ => some "init omitted, body not empty"
-              | some ⟨_, [], [⟨[], .base (.call g os)⟩], .base (.ret [])⟩ =>
-                callWhy P M fns P.contract.init.func P.contract.init.effects g os
-              | _ => some "ABI function: shape"
-            | none => some "ABI function: no prologue or guard"
-          | none => some "ABI function: none"
-    | none => some "root: shape"
+  if P.contract.codeSlotCount != 0 then some "immutables"
+  else match P.contract.init.effects.toList.findSome? (armEffectWhy P) with
+    | some why => some why
+    | none =>
+      let decTyOk := match P.contract.init.decode with
+        | none => true
+        | some dec => codeArgsTyOk P dec.inputTy
+      if !decTyOk then some "init: bad CodeArgs type"
+      else match (M.func? entry).bind initRoot? with
+        | some (abi, _) =>
+          if !synthOk fns entry .initRoot then some "root: no record"
+          else match initAbiFull? P M fns abi with
+            | some user => if synthOk fns abi (.initAbi user) then none else some "ABI function: no record"
+            | none =>
+              match P.contract.init.decode with
+              | some dec => initAbiArgsWhy P M fns abi dec
+              | none =>
+                match M.func? abi with
+                | some f =>
+                  match entryStart? f P.contract.init.payable with
+                  | some bC =>
+                    match f.block? bC with
+                    | some ⟨_, [], stmts, term⟩ => initTailWhy P M fns [] stmts term
+                    | _ => some "ABI function: shape"
+                  | none => some "ABI function: no prologue or guard"
+                | none => some "ABI function: none"
+        | none => some "root: shape"
 
 /-! ## The ABI functions of the arms, and what they reach -/
 
@@ -1081,12 +1176,16 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
                     armsLiveAccepted := c.armsLiveAccepted + (if liveBlocked.isEmpty then 1 else 0) }
       IO.println s!"arm\t{path}\t{i}\t{arm.name}\t{ok}\t{tab why}\t{fs.length}\t{unread.length}\t{blocks.length - unread.length}\t{tab (", ".intercalate cats)}\t{",".intercalate live}"
   -- init, and the whole check
-  let iok := initOk P M U.initEntry fns
-  let iwhy := if iok then "" else (initWhy P M U.initEntry fns).getD "?"
+  let iok := initOkFull P M U.initEntry fns
+  let iwhyOpt := initWhy P M U.initEntry fns
+  if iok != iwhyOpt.isNone then
+    c := { c with mismatches := c.mismatches + 1 }
+    IO.println s!"initMismatch\t{path}\t{iok}\t{iwhyOpt}"
+  let iwhy := if iok then "" else iwhyOpt.getD "?"
   c := { c with inits := c.inits + (if iok then 1 else 0), initWhy := if iok then c.initWhy else c.initWhy.add (category iwhy) }
   IO.println s!"init\t{path}\t{iok}\t{tab iwhy}"
-  let all := check P U ⟨fns, []⟩
-  let part := check P U ⟨fns, refusedArms⟩
+  let all := checkFull P U ⟨fns, []⟩
+  let part := checkFull P U ⟨fns, refusedArms⟩
   c := { c with checkAll := c.checkAll + (if all then 1 else 0), checkSome := c.checkSome + (if part then 1 else 0) }
   IO.println s!"check\t{path}\t{all}\t{part}\t{refusedArms.length}"
   return c

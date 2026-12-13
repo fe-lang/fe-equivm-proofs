@@ -508,7 +508,7 @@ theorem rootObject_exec_cell {P : Program} (h : rootEmpty P = true) {I : Executi
     refine ⟨s.cells.size, { s with cells := s.cells.push (some v), tys := s.tys.push ty }, ?_, ?_⟩
     · simp [rootObject, hrp, emptyValue_eq _ _ _ hv]
       rfl
-    · refine ⟨by simp, fun id hid _ => ?_, fun _ h => nomatch h⟩
+    · refine ⟨by simp, fun id hid _ => ?_, fun _ h _ => by simp at h, fun id hid x hx => ⟨x, by dsimp only; simp [Array.getElem?_push, Nat.ne_of_lt hid, hx]⟩⟩
       simp [Array.getElem?_push_lt hid]
 
 /-- The root object of a program whose root provider holds no data: a fresh cell, the world unchanged. -/
@@ -554,8 +554,7 @@ theorem entryEffect_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {e
           rw [hs]
           refine ⟨by simp [plainRef], ?_⟩
           intro sp' a' hfs'
-          simp only [fieldSlot?, hf, Option.bind_some, hc.1, hc.2, decide_true, Bool.and_true,
-            ite_true, Option.some.injEq] at hfs'
+          simp only [fieldSlot?, hf, Option.bind_some, hc.1, hc.2] at hfs'
           rcases hfs' with ⟨rfl, rfl⟩
           rfl
       · cases hfs
@@ -565,7 +564,7 @@ theorem entryEffect_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {e
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp he
     refine ⟨.cell s.cells.size [], { s with cells := s.cells.push (some v), tys := s.tys.push e.ty }, ?_, ?_, ?_⟩
     · simp [emptyValue_eq _ _ _ hv, newCell]
-    · refine ⟨by simp, fun id hid _ => ?_, fun _ h => nomatch h⟩
+    · refine ⟨by simp, fun id hid _ => ?_, fun _ h _ => by simp at h, fun id hid x hx => ⟨x, by dsimp only; simp [Array.getElem?_push, Nat.ne_of_lt hid, hx]⟩⟩
       simp [Array.getElem?_push_lt hid]
     · unfold EffectRefRel
       rw [hs]
