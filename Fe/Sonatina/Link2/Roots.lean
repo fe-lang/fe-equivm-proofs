@@ -74,68 +74,6 @@ theorem slot_mem_rootVars {r : FnRec} {x : SlotAbs} {k j : Nat} {c : Class}
     (h : x.slots.lookup k = some (.var j, c)) : j ∈ rootVars r x :=
   List.mem_append_right _ (List.mem_filterMap.mpr ⟨(k, .var j, c), mem_of_lookup h, rfl⟩)
 
-/-! ## Classes that read no cell -/
-
-mutual
-
-/-- A class whose relation reads no cell: no view of a cell anywhere in it. -/
-def Class.cellFree : Class → Bool
-  | .snap _ => false
-  | .agg cs => Fields.cellFree cs
-  | _ => true
-
-/-- Fields none of whose classes reads a cell. -/
-def Fields.cellFree : Fields → Bool
-  | .nil => true
-  | .cons c cs => c.cellFree && Fields.cellFree cs
-
-end
-
-/-- A value related under a class that reads no cell stays related in any cells. -/
-theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
-    c.cellFree = true → ∀ {x : Value} {h : Option Fe.Sonatina.H.Val}, ValRel G s c x h → ValRel G s' c x h := by
-  refine Class.rec
-    (motive_1 := fun c => c.cellFree = true → ∀ {x : Value} {h : Option Fe.Sonatina.H.Val},
-      ValRel G s c x h → ValRel G s' c x h)
-    (motive_2 := fun cs => Fields.cellFree cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
-      FieldsRel G s cs xs hs → FieldsRel G s' cs xs hs)
-    ?word ?erased ?stateRef ?agg ?snap ?str ?zeroRef ?nil ?cons c
-  case agg =>
-    intro cs ih hc x h hr
-    simp only [Class.cellFree] at hc
-    cases h with
-    | none => cases x with
-      | ref r => cases r <;> exact hr
-      | _ => exact hr
-    | some v => cases x with
-      | ref r => cases r <;> cases v <;> exact hr
-      | agg xs => cases v with
-        | agg hs => exact ih hc _ _ hr
-        | _ => exact hr
-      | _ => cases v <;> exact hr
-  case snap =>
-    intro c _ hc
-    simp [Class.cellFree] at hc
-  case nil =>
-    intro _ xs hs hr
-    cases xs <;> cases hs <;> exact hr
-  case cons =>
-    intro c cs ih₁ ih₂ hc xs hs hr
-    simp only [Fields.cellFree, Bool.and_eq_true] at hc
-    cases xs <;> cases hs
-    case cons.cons => exact ⟨ih₁ hc.1 hr.1, ih₂ hc.2 _ _ hr.2⟩
-    all_goals exact hr
-  all_goals
-    intros
-    rename_i x h hr
-    cases h with
-    | none => cases x with
-      | ref r => cases r <;> exact hr
-      | _ => exact hr
-    | some v => cases x with
-      | ref r => cases r <;> cases v <;> exact hr
-      | _ => cases v <;> exact hr
-
 /-! ## Promoted slots -/
 
 /-- A root `enter` makes a fresh cell for: a local slot, or the place of a parameter. -/
@@ -193,7 +131,7 @@ structure RootsInv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Bod
   /-- A promoted slot: at a whole cell of the frame's own, which holds a value related to the slot's U operand under
       the slot's class, one that reads no cell. -/
   slots : ∀ k, ssaSlot b r k = true → ∃ id, fr.roots[k]? = some (some (.cell id [])) ∧ base ≤ id ∧
-    id < s.cells.size ∧ ∀ o c, x.slots.lookup k = some (o, c) → c.cellFree = true ∧
+    id < s.cells.size ∧ (∀ e ∈ G.objs, e.cell ≠ id) ∧ ∀ o c, x.slots.lookup k = some (o, c) → c.cellFree = true ∧
       ∃ y, s.cells[id]? = some (some y) ∧ ValRel G s c y (evalOp env o)
   /-- No two promoted slots at the same cell. -/
   distinct : ∀ k₁ k₂ id, ssaSlot b r k₁ = true → ssaSlot b r k₂ = true →
@@ -256,8 +194,8 @@ theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ r
     fun k p ad hr he => h.paramsLt k p ad hr (by rwa [← hag p (param_mem_rootVars hr)])⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, fun hprov => by rw [hag p (param_mem_rootVars hr)]; exact hv hprov⟩
-  · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hk
-    refine ⟨id, hfr, hb, hid, fun o c ho => ?_⟩
+  · obtain ⟨id, hfr, hb, hid, hno, hv⟩ := h.slots k hk
+    refine ⟨id, hfr, hb, hid, hno, fun o c ho => ?_⟩
     obtain ⟨hc, y, hy, hr⟩ := hv o c ho
     refine ⟨hc, y, hy, ?_⟩
     cases o with
@@ -265,15 +203,19 @@ theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ r
     | imm => exact hr
 
 /-- `RootsInv` in a larger ghost world and in cells that keep the old ones (after a call). -/
-theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G') (hk : CellsKeep s.cells.size s s') :
+theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G')
+    (hk : CellsKeep s.cells.size s s' G G') :
     RootsInv G' s' base P b r fr x env := by
   refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct, h.rootProvs, h.paramsLt⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, fun hprov => ValRel.mono hW hk _ (hv hprov)⟩
-  · obtain ⟨id, hfr, hb, hid, hv⟩ := h.slots k hsl
-    refine ⟨id, hfr, hb, Nat.lt_of_lt_of_le hid hk.1, fun o c ho => ?_⟩
-    obtain ⟨hc, y, hy, hr⟩ := hv o c ho
-    exact ⟨hc, y, by rw [hk.2 id hid]; exact hy, ValRel.mono hW hk _ hr⟩
+  · obtain ⟨id, hfr, hb, hid, hno, hv⟩ := h.slots k hsl
+    refine ⟨id, hfr, hb, Nat.lt_of_lt_of_le hid hk.1, fun e he hc => ?_, fun o c ho => ?_⟩
+    · obtain ⟨e', he', hc'⟩ := hk.2.2 e he (hc ▸ hid)
+      exact hno e' he' (hc'.trans hc)
+    · obtain ⟨hc, y, hy, hr⟩ := hv o c ho
+      have hcell := hk.2.1 id hid (.inr fun ⟨e, he, hce⟩ => hno e he hce)
+      exact ⟨hc, y, by rw [hcell]; exact hy, ValRel.mono hW hk _ hr⟩
 
 /-- A root the plan holds in a U parameter: located, where the parameter holds it as a whole-slot place in the root's
     space. -/

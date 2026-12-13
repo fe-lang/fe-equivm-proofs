@@ -139,7 +139,7 @@ def rvRec : FnRec := { (default : FnRec) with values := [(7, .value 11)] }
     class `c` at its exit. -/
 def rvSh (t : HTerm := .returnWord (.var 11)) (c : Class := .word 256 false) : BlockSh :=
   ⟨4, 4, lib.fn.«<std::evm::effects::Evm as core::contracts::ContractHost>::return_value<std::abi::sol::Sol, u256>».blk_4,
-    ⟨4, [], [], t⟩, ⟨[], [], {}⟩, [], ⟨[(7, c)], [11], {}⟩⟩
+    ⟨4, [], [], t⟩, ⟨[], [], {}, [], 0⟩, [], ⟨[(7, c)], [11], {}, [], 0⟩⟩
 
 /-- The block's terminator against U's, with `rvSh t c`. -/
 def rvOk (t : HTerm := .returnWord (.var 11)) (c : Class := .word 256 false) : Bool :=

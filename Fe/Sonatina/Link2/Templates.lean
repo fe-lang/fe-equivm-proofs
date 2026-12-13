@@ -93,7 +93,7 @@ def loadOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place :
     | .root k, some sg, some (.word wbits sg') =>
       if bits = 256 ∧ wbits = 256 ∧ sg' = sg ∧ place.path.isEmpty = true ∧ v < b.values.size ∧ x ∉ a.dU ∧
           valIs r v (some (.var x)) = true ∧ storageRoot P b r k = some p then
-        some ⟨(v, .word wbits sg') :: a.dN, x :: a.dU, a.slots⟩
+        some { a with dN := (v, .word wbits sg') :: a.dN, dU := x :: a.dU }
       else none
     | _, _, _ => none
   | _ => none
@@ -114,7 +114,7 @@ def storeOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) (o
 def forwardOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : Operand) : Option Abs :=
   match a.cls op.value with
   | some c =>
-    if v < b.values.size ∧ valClass P b v = some c ∧ valEq r v op.value = true then some ⟨(v, c) :: a.dN, a.dU, a.slots⟩
+    if v < b.values.size ∧ valClass P b v = some c ∧ valEq r v op.value = true then some { a with dN := (v, c) :: a.dN }
     else none
   | none => none
 
@@ -138,7 +138,7 @@ def constRel (P : Program) (b : Body) (r : FnRec) (v : ValueId) : ConstValue →
 def constOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (c : SConst) : Option Abs :=
   match constOf? c, valClass P b v with
   | some cv, some cl =>
-    if v < b.values.size ∧ constRel P b r v cv = true then some ⟨(v, cl) :: a.dN, a.dU, a.slots⟩ else none
+    if v < b.values.size ∧ constRel P b r v cv = true then some { a with dN := (v, cl) :: a.dN } else none
   | _, _ => none
 
 /-- The value of the defined N value `u` of a word class (`dN`'s) that U holds as an immediate: the spec value of that
@@ -162,7 +162,7 @@ def heldAs (r : FnRec) (v : ValueId) : Class → Value → Bool
 def foldOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (e : Expr) : Option Abs :=
   match valClass P b v, Fold.foldP P b (known r a.dN) e with
   | some c, some x =>
-    if v < b.values.size ∧ heldAs r v c x = true then some ⟨(v, c) :: a.dN, a.dU, a.slots⟩ else none
+    if v < b.values.size ∧ heldAs r v c x = true then some { a with dN := (v, c) :: a.dN } else none
   | _, _ => none
 
 /-- The type a builtin reads the word of, for a parameter of type `ty` passed an integer (`scalarArgs`): the target of
@@ -204,12 +204,12 @@ def castOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v u : ValueId) (src d
       if a.cls u = some (.word bits sg) ∧ v < b.values.size ∧ valClass P b v = some (.word bits' sg') then
         match seg with
         | [] =>
-          if bits ≠ 1 ∧ bits' = bits ∧ valEq r v u = true then some ⟨(v, .word bits' sg') :: a.dN, a.dU, a.slots⟩
+          if bits ≠ 1 ∧ bits' = bits ∧ valEq r v u = true then some { a with dN := (v, .word bits' sg') :: a.dN }
           else none
         | [⟨[(z, _)], .base (.cast cop ou (.int bits''))⟩] =>
           if bits'' = bits' ∧ castIs cop sg bits bits' = true ∧ valIs r u (some ou) = true ∧ z ∉ a.dU ∧
               valIs r v (some (.var z)) = true then
-            some ⟨(v, .word bits' sg') :: a.dN, z :: a.dU, a.slots⟩
+            some { a with dN := (v, .word bits' sg') :: a.dN, dU := z :: a.dU }
           else none
         | _ => none
       else none
@@ -294,7 +294,7 @@ def envOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (g : Func
             | _, _, _ => false) = true ∧
           intTy? P res = some ⟨256, false⟩ ∧ v < b.values.size ∧ valClass P b v = some (.word 256 false) ∧
           z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .word 256 false) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .word 256 false) :: a.dN, dU := z :: a.dU }
       else none
     | _ => none
   | [⟨[], .base (.evm .sstore [o0, o1])⟩] =>
@@ -305,7 +305,7 @@ def envOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (g : Func
         if effs.isEmpty = true ∧ evmWordArgOk P r a p0 x0 o0 = true ∧
             evmWordArgOk P r a p1 x1 o1 = true ∧ v < b.values.size ∧
             valClass P b v = some .erased ∧ valIs r v none = true then
-          some ⟨(v, .erased) :: a.dN, a.dU, a.slots⟩
+          some { a with dN := (v, .erased) :: a.dN }
         else none
       | _, _ => none
     | _ => none
@@ -787,7 +787,7 @@ theorem castOk_nil {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v u : Valu
     (hok : castOk P b r a v u src dst [] = some a') :
     ∃ bits sg sg', castTys P src dst = some (.word bits sg, .word bits sg') ∧ bits ≠ 1 ∧
       a.cls u = some (.word bits sg) ∧ v < b.values.size ∧ r.val v = r.val u ∧
-      a' = ⟨(v, .word bits sg') :: a.dN, a.dU, a.slots⟩ := by
+      a' = { a with dN := (v, .word bits sg') :: a.dN } := by
   unfold castOk at hok
   split at hok
   · next bits sg bits' sg' ht =>
@@ -810,7 +810,7 @@ theorem castOk_one {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v u : Valu
     ∃ z zt cop ou bits sg bits' sg', i = ⟨[(z, zt)], .base (.cast cop ou (.int bits'))⟩ ∧
       castTys P src dst = some (.word bits sg, .word bits' sg') ∧ a.cls u = some (.word bits sg) ∧
       v < b.values.size ∧ castIs cop sg bits bits' = true ∧ r.val u = some ou ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
-      a' = ⟨(v, .word bits' sg') :: a.dN, z :: a.dU, a.slots⟩ := by
+      a' = { a with dN := (v, .word bits' sg') :: a.dN, dU := z :: a.dU } := by
   unfold castOk at hok
   split at hok
   · next bits sg bits' sg' ht =>
@@ -1117,14 +1117,14 @@ theorem envOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Value
           a.cls x2.value = some (.word 256 sg2) ∧
           r.val x0.value = some o0 ∧ r.val x1.value = some o1 ∧ r.val x2.value = some o2)) ∧
       intTy? P res = some ⟨256, false⟩ ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
-      a' = ⟨(v, .word 256 false) :: a.dN, z :: a.dU, a.slots⟩) ∨
+      a' = { a with dN := (v, .word 256 false) :: a.dN, dU := z :: a.dU }) ∨
     (∃ o0 o1 f p0 p1 t0 t1 res tyArgs x0 x1 sg0 sg1,
       seg = [⟨[], .base (.evm .sstore [o0, o1])⟩] ∧ P.funcs[g]? = some f ∧
       f.kind = .intrinsic (.builtin .Sstore) #[p0, p1] res tyArgs ∧ args = #[x0, x1] ∧ effs = #[] ∧
       wordTy? P p0 = some t0 ∧ wordTy? P p1 = some t1 ∧
       a.cls x0.value = some (.word 256 sg0) ∧ a.cls x1.value = some (.word 256 sg1) ∧
       r.val x0.value = some o0 ∧ r.val x1.value = some o1 ∧
-      v < b.values.size ∧ r.val v = none ∧ a' = ⟨(v, .erased) :: a.dN, a.dU, a.slots⟩) := by
+      v < b.values.size ∧ r.val v = none ∧ a' = { a with dN := (v, .erased) :: a.dN }) := by
   unfold envOk at hok
   split at hok
   · next z zt eop ops =>
@@ -1693,7 +1693,7 @@ theorem env_step {P : Program} {regionLen : Nat} {creations : List (String × By
         obtain ⟨sup, frest, hfeed, rfl, rfl⟩ := stepInst_gas.1 vals hs' hi
         have henv' := bindVals_one hb
         subst henv'
-        have hwfeed : w.feed = sup :: frest := hrel.1.2.2.2.1.trans hfeed
+        have hwfeed : w.feed = sup :: frest := hrel.world.2.2.2.1.trans hfeed
         let xval : Value := .int ((Sem.IntTy.mk 256 false).ofPattern sup.gas.toNat)
         have hx : (((intrinsic P (specHost regionLen creations) (.builtin .Gas) #[] res tyArgs
             #[] : InterpM Env World Value).run s).run).exec I w =
@@ -1709,8 +1709,8 @@ theorem env_step {P : Program} {regionLen : Nat} {creations : List (String × By
             simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
             exact ⟨rfl, (pattern_ofPattern' _ (toNat_lt_pow _)).symm, by decide, Sem.IntTy.ofPattern_fits _ (by simp) _⟩
           · intro j hj; rw [hvz] at hj; cases hj; exact List.mem_cons_self
-        · obtain ⟨ha, hl, hrd, -, hca⟩ := hrel.1
-          exact ⟨⟨ha, hl, hrd, rfl, hca⟩, hrel.2⟩
+        · obtain ⟨ha, hl, hrd, -, hca⟩ := hrel.world
+          exact hrel.setWorld ⟨ha, hl, hrd, rfl, hca⟩ rfl rfl rfl
       · have hnh : nonHaltBuiltin name = true := by
           cases name <;> simp only [ctxBuiltin?] at hcf <;> try contradiction
           all_goals rfl
@@ -1724,7 +1724,7 @@ theorem env_step {P : Program} {regionLen : Nat} {creations : List (String × By
         have hx : (((intrinsic P (specHost regionLen creations) (.builtin name) #[] res tyArgs
             #[] : InterpM Env World Value).run s).run).exec I w = some (.ok (.ok (xval, s), w)) := by
           rw [intrinsic_ctx hcf hres, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
-          simp [hspec hrel.1, xval]
+          simp [hspec hrel.world, xval]
         refine ⟨_, w, .single (stepTo_builtin hat hf hk hnh (by simp) (Fold.scalarArgsP_eq _ false (scalarArgsP_nil P)) hx hv'), rfl, rfl, ?_, hrel⟩
         · refine Inv.setVal hinv (fun j hj => insert_ne (fun he => hz (he ▸ hj)))
             (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_
@@ -1752,7 +1752,7 @@ theorem env_step {P : Program} {regionLen : Nat} {creations : List (String × By
       have hx : (((intrinsic P (specHost regionLen creations) (.builtin name) #[p] res tyArgs
           #[.int n] : InterpM Env World Value).run s).run).exec I w = some (.ok (.ok (xval, s), w)) := by
         rw [intrinsic_word1 hw ht hres]
-        have hm := @hspec regionLen creations w hrel.1
+        have hm := @hspec regionLen creations w hrel.world
         rcases word1Builtin?_eq hw with
           ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
         · dsimp only at hm
@@ -1850,12 +1850,12 @@ theorem env_step {P : Program} {regionLen : Nat} {creations : List (String × By
         rw [intrinsic_sstore ht0 ht1, go_bind, Fe.M.exec_bind, go_liftHost, Fe.M.exec_bind]
         simp only [specHost_sstore, exec_sstore, hperm, ite_true, hq0w, hq1w]
         rfl
-      refine ⟨_, stored I w q0 q1, .single (stepTo_builtin hat hf hk rfl ha (Fold.scalarArgsP_eq _ false (wordTy?_spec2 ht0 ht1)) hx hv'), rfl, rfl, ?_, ?_, hrel.2⟩
+      refine ⟨_, stored I w q0 q1, .single (stepTo_builtin hat hf hk rfl ha (Fold.scalarArgsP_eq _ false (wordTy?_spec2 ht0 ht1)) hx hv'), rfl, rfl, ?_, ?_⟩
       · refine Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv ?_ ?_
         · rw [hv0]; trivial
         · intro j hj; rw [hv0] at hj; cases hj
-      · obtain ⟨ha', hl, hrd, hfd, hc⟩ := hrel.1
-        exact ⟨by simp only [stored, ha']; rfl, hl, hrd, hfd, hc⟩
+      · obtain ⟨ha', hl, hrd, hfd, hc⟩ := hrel.world
+        exact hrel.setWorld ⟨by simp only [stored, ha']; rfl, hl, hrd, hfd, hc⟩ rfl rfl rfl
     · simp [hperm] at hi
 
 /-- What a statement carried by one U instruction is (A1, A2, C2's builtins that read the call). -/
@@ -1864,7 +1864,7 @@ theorem stmt1_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs}
     (∃ v pty mode x p k sg, st.kind = .define v (.load ⟨.root k, #[], pty⟩ mode) ∧
       i = ⟨[(x, .int 256)], .base (.evm .sload [.var p])⟩ ∧ int256? P pty = some sg ∧
       valClass P b v = some (.word 256 sg) ∧ v < b.values.size ∧ x ∉ a.dU ∧ r.val v = some (.var x) ∧
-      storageRoot P b r k = some p ∧ a' = ⟨(v, .word 256 sg) :: a.dN, x :: a.dU, a.slots⟩) ∨
+      storageRoot P b r k = some p ∧ a' = { a with dN := (v, .word 256 sg) :: a.dN, dU := x :: a.dU }) ∨
     (∃ pty op p o k sg sg', st.kind = .store ⟨.root k, #[], pty⟩ op ∧
       i = ⟨[], .base (.evm .sstore [.var p, o])⟩ ∧ int256? P pty = some sg ∧
       a.cls op.value = some (.word 256 sg') ∧ r.val op.value = some o ∧
@@ -1958,7 +1958,7 @@ theorem stmt1_step {P : Program} {regionLen : Nat} {creations : List (String × 
     cases hi
     have henv := bindVals_one hb
     subst henv
-    have hacc : w.accounts = hs.world.accounts := hrel.1.1
+    have hacc : w.accounts = hs.world.accounts := hrel.world.1
     refine ⟨_, w, steps_loadRoot P I hat (hinv.body ▸ hbk) hfr hpin ht hint (hinv.envSize ▸ hv), rfl, rfl, ?_,
       hrel⟩
     refine Inv.setVal hinv (fun j hj => ?_) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_
@@ -1985,9 +1985,9 @@ theorem stmt1_step {P : Program} {regionLen : Nat} {creations : List (String × 
       have henv := bindVals_nil hb
       subst henv
       refine ⟨_, _, (steps_storeRoot P I hat (hinv.body ▸ hbk) hfr hpin ht hint hxv).1 hperm, rfl, rfl,
-        hinv.succ, ?_, hrel.2⟩
-      obtain ⟨ha', hl, hrd, hfd, hc⟩ := hrel.1
-      exact ⟨by simp [stored, ha', pattern_signed 256 sg sg'], hl, hrd, hfd, hc⟩
+        hinv.succ, ?_⟩
+      obtain ⟨ha', hl, hrd, hfd, hc⟩ := hrel.world
+      exact hrel.setWorld ⟨by simp [stored, ha', pattern_signed 256 sg sg'], hl, hrd, hfd, hc⟩ rfl rfl rfl
     · simp [hperm] at hi
 
 /-- A statement carried by one U instruction (A1, A2, C2's builtins that read the call) whose instruction exits: the spec exits so too. -/
@@ -2065,7 +2065,7 @@ theorem tmpl0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     (hok : tmplOk P b r a st [] = some a') (hinv : Inv W s base P b r fr env a) (hat : AtStmt fr blk st)
     (hrel : StRel W s w hs) : Sim P host I base b r rest W s w fr a' 1 (.cont env hs) := by
   obtain ⟨fr', hst, hb, hn, hinv'⟩ := tmpl0_steps (host := host) (I := I) (rest := rest) (w := w) hok hinv hat
-  exact ⟨W, s, w, fr', W.le_refl, CellsKeep.refl base s, hst, hb, hn, hinv', hrel⟩
+  exact ⟨W, s, w, fr', W.le_refl, CellsKeep.refl base s W, hst, hb, hn, hinv', hrel⟩
 
 /-- A statement carried by one U instruction (A1, A2, C2's builtins that read the call): `Sim` of the instruction's run, the cells and the ghost world
     unchanged. -/
@@ -2080,7 +2080,7 @@ theorem tmpl1_sound {P : Program} {regionLen : Nat} {creations : List (String ×
   cases hrun with
   | step hi hb =>
     obtain ⟨fr', w', hst, hb', hn, hinv', hrel'⟩ := stmt1_step (rest := rest) hok hinv hat hrel hi hb
-    exact ⟨W, s, w', fr', W.le_refl, CellsKeep.refl base s, hst, hb', hn, hinv', hrel'⟩
+    exact ⟨W, s, w', fr', W.le_refl, CellsKeep.refl base s W, hst, hb', hn, hinv', hrel'⟩
   | exit hi =>
     obtain ⟨e', hx, hr⟩ := stmt1_exit (rest := rest) (w := w) hok hinv hat hi
     exact ⟨e', hx, ⟨_, rfl, hr⟩⟩

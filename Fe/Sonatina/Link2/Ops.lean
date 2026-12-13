@@ -63,7 +63,7 @@ def cmpOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (c : Comp
       if bits' = bits ∧ sg' = sg ∧ 0 < bits ∧ (bits = 1 → c = .eq ∨ c = .notEq) ∧ cmpIs c sg cop = true ∧
           valIs r x.value (some ox) = true ∧ valIs r y.value (some oy) = true ∧ v < b.values.size ∧
           valClass P b v = some (.word 1 false) ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .word 1 false) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .word 1 false) :: a.dN, dU := z :: a.dU }
       else none
     | _, _ => none
   | _ => none
@@ -75,7 +75,7 @@ theorem cmpOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Value
       a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧ 0 < bits ∧
       (bits = 1 → c = .eq ∨ c = .notEq) ∧ cmpIs c sg cop = true ∧ r.val x.value = some ox ∧
       r.val y.value = some oy ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
-      a' = ⟨(v, .word 1 false) :: a.dN, z :: a.dU, a.slots⟩ := by
+      a' = { a with dN := (v, .word 1 false) :: a.dN, dU := z :: a.dU } := by
   unfold cmpOk at hok
   split at hok
   · next z cop ox oy =>
@@ -172,7 +172,7 @@ theorem cmp_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv}
     obtain ⟨rfl, rfl⟩ := hi
     have henv := bindVals_one hbv
     subst henv
-    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s,
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G,
       .single (hstepSpec vx vy t hfx hfy hxr hyr hbin), rfl, rfl,
       Inv.setVal hinv (fun k hk => insert_ne (fun he => hz (he ▸ hk))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
       hrel⟩
@@ -227,7 +227,7 @@ def cmp2Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (c : Com
           valIs r x.value (some ox) = true ∧ valIs r y.value (some oy) = true ∧ v < b.values.size ∧
           valClass P b v = some (.word 1 false) ∧ z1 ∉ a.dU ∧ z2 ∉ z1 :: a.dU ∧
           valIs r v (some (.var z2)) = true then
-        some ⟨(v, .word 1 false) :: a.dN, z2 :: z1 :: a.dU, a.slots⟩
+        some { a with dN := (v, .word 1 false) :: a.dN, dU := z2 :: z1 :: a.dU }
       else none
     | _, _ => none
   | _ => none
@@ -246,7 +246,7 @@ theorem cmp2Ok_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Valu
       a.cls x.value = some (.word bits sg) ∧ a.cls y.value = some (.word bits sg) ∧ 0 < bits ∧
       (bits = 1 → c = .eq ∨ c = .notEq) ∧ cmpIs (negCmp c) sg cop = true ∧ r.val x.value = some ox ∧
       r.val y.value = some oy ∧ v < b.values.size ∧ z1 ∉ a.dU ∧ z2 ∉ z1 :: a.dU ∧ r.val v = some (.var z2) ∧
-      a' = ⟨(v, .word 1 false) :: a.dN, z2 :: z1 :: a.dU, a.slots⟩ := by
+      a' = { a with dN := (v, .word 1 false) :: a.dN, dU := z2 :: z1 :: a.dU } := by
   rcases seg with _ | ⟨⟨dsts1, inst1⟩, _ | ⟨⟨dsts2, inst2⟩, _ | _⟩⟩
   · simp [cmp2Ok] at hok
   · simp [cmp2Ok] at hok
@@ -342,12 +342,12 @@ def HeadOp2.inst (h2 : HeadOp2) : HStmt :=
   ⟨[(h2.z2, .int 1)], .base (.isZero (.var h2.z1))⟩
 
 def HeadOp2.midAbs (h2 : HeadOp2) : Abs :=
-  ⟨h2.preExit.dN, h2.z1 :: h2.preExit.dU, h2.preExit.slots⟩
+  { h2.preExit with dU := h2.z1 :: h2.preExit.dU }
 
 def HeadOp2.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv) (h2 : HeadOp2) : Prop :=
   h2.v < b.values.size ∧ h2.z1 ∉ h2.preExit.dU ∧ h2.z2 ∉ h2.z1 :: h2.preExit.dU ∧
     r.val h2.v = some (.var h2.z2) ∧
-    h2.postExit = ⟨(h2.v, .word 1 false) :: h2.preExit.dN, h2.z2 :: h2.z1 :: h2.preExit.dU, h2.preExit.slots⟩ ∧
+    h2.postExit = { h2.preExit with dN := (h2.v, .word 1 false) :: h2.preExit.dN, dU := h2.z2 :: h2.z1 :: h2.preExit.dU } ∧
     evalOp env (.var h2.z1) = some (.int 1 (if h2.bVal then 1 else 0)) ∧
     PureBoolEval P b fr h2.st h2.v (!h2.bVal)
 
@@ -369,7 +369,7 @@ def aggOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (fields :
     | some (.agg cs) =>
       if fieldsOk r a cs fields.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧
           valIs r v (some (.var z)) = true then
-        some ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU }
       else none
     | _ => none
   | _ => none
@@ -396,7 +396,7 @@ def aggFoldOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (e : 
     match valClass P b v, Fold.foldP P b (known r a.dN) e with
     | some (.agg cs), some (.agg xs) =>
       if immsIs cs xs.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU }
       else none
     | _, _ => none
   | _ => none
@@ -405,7 +405,7 @@ def aggFoldOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (e : 
 theorem aggOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {fields : Array Operand}
     {seg : List HStmt} (hok : aggOk P b r a v fields seg = some a') :
     ∃ z ty T args cs, seg = [⟨[(z, ty)], .aggMake T args⟩] ∧ fieldsOk r a cs fields.toList args = true ∧
-      v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧ a' = ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩ := by
+      v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧ a' = { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU } := by
   unfold aggOk at hok
   split at hok
   · next z ty T args =>
@@ -425,7 +425,7 @@ theorem aggFoldOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : V
     {seg : List HStmt} (hok : aggFoldOk P b r a v e seg = some a') :
     ∃ z ty T args cs xs, seg = [⟨[(z, ty)], .aggMake T args⟩] ∧ Fold.foldP P b (known r a.dN) e = some (.agg xs) ∧
       immsIs cs xs.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
-      a' = ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩ := by
+      a' = { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU } := by
   unfold aggFoldOk at hok
   split at hok
   · next z ty T args =>
@@ -512,14 +512,14 @@ theorem aggMake_sim {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     (hrel_args : ∀ hs', args.mapM (evalAggArg S.ctx env) = some hs' → FieldsRel G s cs xs.toList hs')
     (hv : v < b.values.size) (hz : z ∉ a.dU) (hvz : r.val v = some (.var z)) (hrel : StRel G s w hs)
     (hrun : InstRun S I env hs ⟨[(z, ty)], .aggMake T args⟩ o) :
-    Sim P host I base b r rest G s w fr ⟨(v, .agg cs) :: a.dN, z :: a.dU, a.slots⟩ 1 o := by
+    Sim P host I base b r rest G s w fr { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU } 1 o := by
   obtain ⟨hok, hnx, hnu⟩ := stepInst_aggMake (ctx := S.ctx) (I := I) (env := env) (st := hs) (T := T) (args := args)
   cases hrun with
   | step hi hbv =>
     obtain ⟨hs', hm, rfl, rfl⟩ := hok _ _ hi
     have henv := bindVals_one hbv
     subst henv
-    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s, hsteps, rfl, rfl,
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G, hsteps, rfl, rfl,
       Inv.setVal hinv (fun k hk => insert_ne (fun he => hz (he ▸ hk))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
       hrel⟩
     · rw [hvz]
@@ -598,7 +598,7 @@ def arithOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : B
       if 1 < bits ∧ binIs sg op bop = true ∧ a.cls x = some (.word bits sg) ∧ a.cls y = some (.word bits sg) ∧
           valIs r x (some uox) = true ∧ valIs r y (some uoy) = true ∧ v < b.values.size ∧
           valClass P b v = some (.word bits sg) ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .word bits sg) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .word bits sg) :: a.dN, dU := z :: a.dU }
       else none
     | none => none
   | _ => none
@@ -610,7 +610,7 @@ theorem arithOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Val
       1 < bits ∧ binIs sg op bop = true ∧ a.cls x = some (.word bits sg) ∧ a.cls y = some (.word bits sg) ∧
       r.val x = some (if binSwapped op then oy else ox) ∧ r.val y = some (if binSwapped op then ox else oy) ∧
       v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
-      a' = ⟨(v, .word bits sg) :: a.dN, z :: a.dU, a.slots⟩ := by
+      a' = { a with dN := (v, .word bits sg) :: a.dN, dU := z :: a.dU } := by
   unfold arithOk at hok
   split at hok
   · next z zt bop ox oy =>
@@ -807,7 +807,7 @@ theorem inst1_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     (hi : stepInst S.ctx I env hs (.base inst) = .ok [hz] hs) (hal : ∀ ty, inst ≠ .alloca ty)
     (hma : ∀ o, inst ≠ .malloc o) (hx : ValRel G s c x (some hz)) (hv : v < b.values.size) (hzU : z ∉ a.dU)
     (hvz : r.val v = some (.var z)) (hrel : StRel G s w hs) (hrun : InstRun S I env hs ⟨[(z, zt)], .base inst⟩ o) :
-    Sim P host I base b r rest G s w fr ⟨(v, c) :: a.dN, z :: a.dU, a.slots⟩ 1 o := by
+    Sim P host I base b r rest G s w fr { a with dN := (v, c) :: a.dN, dU := z :: a.dU } 1 o := by
   cases hrun with
   | step hi' hbv =>
     rw [hi] at hi'
@@ -815,7 +815,7 @@ theorem inst1_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     obtain ⟨rfl, rfl⟩ := hi'
     have henv := bindVals_one hbv
     subst henv
-    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s, hsteps, rfl, rfl,
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G, hsteps, rfl, rfl,
       Inv.setVal hinv (fun k hk => insert_ne (fun he => hzU (he ▸ hk))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
       hrel⟩
     · rw [hvz]
@@ -913,7 +913,7 @@ def unOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : UnOp
     | .not, some _, some (.word 1 _) =>
       if valIs r u (some ou) = true ∧ v < b.values.size ∧ valClass P b v = some (.word 1 false) ∧
           z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .word 1 false) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .word 1 false) :: a.dN, dU := z :: a.dU }
       else none
     | _, _, _ => none
   | [⟨[(z, _)], .base (.not ou)⟩] =>
@@ -921,7 +921,7 @@ def unOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : UnOp
     | .bitNot, some ⟨bits, sg⟩ =>
       if 1 < bits ∧ a.cls u = some (.word bits sg) ∧ valIs r u (some ou) = true ∧ v < b.values.size ∧
           valClass P b v = some (.word bits sg) ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .word bits sg) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .word bits sg) :: a.dN, dU := z :: a.dU }
       else none
     | _, _ => none
   | [⟨[(z, _)], .base (.neg ou)⟩] =>
@@ -929,7 +929,7 @@ def unOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : UnOp
     | .neg .wrapping, some ⟨bits, sg⟩ =>
       if 1 < bits ∧ a.cls u = some (.word bits sg) ∧ valIs r u (some ou) = true ∧ v < b.values.size ∧
           valClass P b v = some (.word bits sg) ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .word bits sg) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .word bits sg) :: a.dN, dU := z :: a.dU }
       else none
     | _, _ => none
   | [⟨[(z, _)], .base (.bin .sub (.imm bits' 0) ou)⟩] =>
@@ -937,7 +937,7 @@ def unOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : UnOp
     | .neg .wrapping, some ⟨bits, sg⟩ =>
       if bits' = bits ∧ 1 < bits ∧ a.cls u = some (.word bits sg) ∧ valIs r u (some ou) = true ∧
           v < b.values.size ∧ valClass P b v = some (.word bits sg) ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
-        some ⟨(v, .word bits sg) :: a.dN, z :: a.dU, a.slots⟩
+        some { a with dN := (v, .word bits sg) :: a.dN, dU := z :: a.dU }
       else none
     | _, _ => none
   | _ => none
@@ -1297,7 +1297,7 @@ def projOk (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : Operand) (path :
       match aggField? Cs k with
       | some Ck =>
         if opEq o' o = true ∧ k' = k ∧ v < b.values.size ∧ u ∉ a.dU ∧ valIs r v (some (.var u)) = true then
-          some ⟨(v, Ck) :: a.dN, u :: a.dU, a.slots⟩
+          some { a with dN := (v, Ck) :: a.dN, dU := u :: a.dU }
         else none
       | none => none
     | _, _, _ => none
@@ -1309,7 +1309,7 @@ theorem projOk_cases {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {op : Ope
     ∃ u uty o k Cs Ck, seg = [⟨[(u, uty)], .extractConst o k⟩] ∧ path = #[.field k] ∧
       a.cls op.value = some (.agg Cs) ∧ r.val op.value = some o ∧ aggField? Cs k = some Ck ∧
       v < b.values.size ∧ u ∉ a.dU ∧ r.val v = some (.var u) ∧
-      a' = ⟨(v, Ck) :: a.dN, u :: a.dU, a.slots⟩ := by
+      a' = { a with dN := (v, Ck) :: a.dN, dU := u :: a.dU } := by
   unfold projOk at hok
   split at hok
   · next u uty o' k' =>
@@ -1399,7 +1399,7 @@ theorem proj_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionE
     obtain ⟨rfl, rfl⟩ := hi'
     have henv := bindVals_one hbv
     subst henv
-    refine ⟨G, s, w, (fr.setVal v xk).succ, W.le_refl G, CellsKeep.refl _ s,
+    refine ⟨G, s, w, (fr.setVal v xk).succ, W.le_refl G, CellsKeep.refl _ s G,
       .single (stepTo_projectValue hat hx hxk' (hinv.envSize ▸ hv)), rfl, rfl,
       Inv.setVal hinv (fun j hj => insert_ne (fun he => hu (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h) hv ?_ ?_,
       hrel⟩
@@ -1648,7 +1648,9 @@ theorem cmp2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : 
       fun u cu hu k hk => List.mem_cons_of_mem _ (hinv.rho u cu hu k hk),
       hinv.roots.agree fun j hj => hag j (hinv.varsIn j hj),
       fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
-      hinv.body, hinv.flags, hinv.envSize, hinv.baseLe⟩⟩
+      hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
+      fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨List.mem_cons_of_mem _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
+      hinv.spent⟩⟩
 
 theorem cmp2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
     {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {v : ValueId} {c : CompOp} {x y : Operand}

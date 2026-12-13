@@ -41,6 +41,14 @@ inductive Class where
   /-- A reference to a place of a zero-sized type (the `Evm` root object), carried as an object reference U does not
       read through. -/
   | zeroRef
+  /-- T5b: a packed lane of a state word, carried as the slot word (`RefView::Lane`). -/
+  | laneRef (space : AddressSpace) (offset width : Nat) (shared part : Bool)
+  /-- T5b: a raw pointer into contract state or code (`*T` in storage, transient or code), carried as its word. -/
+  | statePtr (space : AddressSpace)
+  /-- T5c: a reference to a frame cell, or a part of one, held in an H object; `target` the class of what it reaches. -/
+  | obj (target : Class)
+  /-- T5d: a byte address in a heap allocation, carried as an H pointer into the block that holds it. -/
+  | memWord
   deriving Repr, DecidableEq, Inhabited
 
 /-- The classes of an aggregate's fields, in order. -/

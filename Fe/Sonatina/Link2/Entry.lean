@@ -140,7 +140,7 @@ def inputSlots (r : FnRec) (b : Body) (params : List (Nat × Fe.Sonatina.Ty)) : 
 /-- The checker's state at the body's entry: the inputs' values defined, of their arguments' classes, the U parameters
     `params` bound, the parameters' places U promotes holding their arguments (`inputSlots`). -/
 def entryAbs (_P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
-  ⟨inputVals r b, params.map (·.1), inputSlots r b params⟩
+  { dN := inputVals r b, dU := params.map (·.1), slots := inputSlots r b params }
 
 /-! ## The frame `enter` makes -/
 
@@ -320,12 +320,12 @@ theorem pushRootStep_keep (P : Program) (effects : Array (Nat × Ref)) (s : Inte
     CellsKeep s.cells.size s (pushRootStep P effects s info) := by
   unfold pushRootStep
   split
-  · refine ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
-  · refine ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
+  · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
+  · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
   · split
     · split
       · exact CellsKeep.refl _ s
-      · refine ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
+      · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
     · exact CellsKeep.refl _ s
   · exact CellsKeep.refl _ s
 
@@ -398,7 +398,7 @@ theorem pushRoots_keep (P : Program) (effects : Array (Nat × Ref)) :
   | s, [] => CellsKeep.refl _ s
   | s, i :: L =>
     CellsKeep.trans (pushRootStep_keep P effects s i)
-      ((pushRoots_keep P effects _ L).mono (by rw [pushRootStep_size]; omega))
+      ((pushRoots_keep P effects _ L).mono (by rw [pushRootStep_size]; omega)) rfl
 
 /-- A fresh cell. -/
 theorem newCell_run {ρ σ : Type} (s : InterpState) (ty : TypeId) (v : Option Value) :
@@ -471,7 +471,7 @@ theorem matRun_cells (P : Program) (ty : TypeId) (x : Value) (s : InterpState) :
   unfold matRun
   split
   · exact CellsKeep.refl _ s
-  · exact ⟨by simp, fun id hid => by simp [Array.getElem?_push, Nat.ne_of_lt hid]⟩
+  · exact ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
   · exact CellsKeep.refl _ s
 
 /-- A `foldlM` in `InterpM` each of whose steps, while `Q` holds, is a function of the value and the cells. -/
@@ -959,7 +959,7 @@ theorem stepInput_cells (q : Frame × InterpState) (input : Input) :
       q.1.roots[k]? ≠ some (some (.cell c []))) → (stepInput P b args q input).2.cells[c]? = q.2.cells[c]? := by
   unfold stepInput
   split
-  · exact ⟨(matRun_cells P _ _ q.2).1, fun c hc _ => (matRun_cells P _ _ q.2).2 c hc⟩
+  · exact ⟨(matRun_cells P _ _ q.2).1, fun c hc _ => (matRun_cells P _ _ q.2).2.1 c hc (.inr fun ⟨_, hm, _⟩ => nomatch hm)⟩
   · next index sp sc k hin htg =>
     split
     · next c' hr =>
@@ -1039,8 +1039,8 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     {env : HEnv} {hs : Fe.Sonatina.H.State}
     (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
     (hok : entryOk P b r params = true) (ha : ArgsRel W s r args effects vs)
-    (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) :
-    ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ ∧
+    (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) (hsp : W.spent = 0) :
+    ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ W G ∧
       fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs P b r params) ∧
       StRel G s₀ w₀ hs := by
   have he := entryFacts hok
@@ -1077,7 +1077,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     exact h
   have hkeep₀ : CellsKeep s.cells.size s s₀ := by
     have hpk := pushRoots_keep P effects s b.roots.toList
-    refine ⟨Nat.le_trans hpk.1 hsize, fun id hid => ?_⟩
+    refine ⟨Nat.le_trans hpk.1 hsize, fun id hid _ => ?_, fun _ h => nomatch h⟩
     have hne : ∀ index sp sc k, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
         (frame0 fid b effects s.cells.size).roots[k]? ≠ some (some (.cell id [])) := by
       intro index sp sc k hm hr
@@ -1088,7 +1088,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     have h := foldl_cell_other (P := P) (b := b) (args := args) b.inputs.toList
       (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (Nat.lt_of_lt_of_le hid hpk.1) hne
     rw [hfold] at h
-    exact h.trans (hpk.2 id hid)
+    exact h.trans (hpk.2.1 id hid (.inr fun ⟨_, hm, _⟩ => nomatch hm))
   -- the cell of a root an input writes holds its argument
   have hcell : ∀ index sp sc k info, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
       b.roots[k]? = some info → slotRoot info = true →
@@ -1111,7 +1111,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     rw [hfold] at h
     exact h
   refine ⟨fr, W, s₀, w, by unfold EnterOk; rw [enter_run hf hk he ⟨ha.1, ha.2.1, ha.2.2.1⟩, hfold]; rfl, W.le_refl,
-    hkeep₀, ?_⟩
+    hkeep₀.weakenG W, ?_⟩
   have hfields := foldl_fields (P := P) (b := b) (args := args) b.inputs.toList
     (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList)
   rw [hfold] at hfields
@@ -1172,7 +1172,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     · next param p' hkind _ => exact .inr (by simp [slotRoot, hkind])
     · cases hro
   refine ⟨hbl, hst, ⟨hw, hpe, hbr, hss, ?_, ?_, ?_, ?_, hb, he.flags, by rw [hsz]; simp [frame0],
-    by rw [pushRoots_size] at hsize; omega⟩, hrel⟩
+    by rw [pushRoots_size] at hsize; omega, (fun _ _ _ h => nomatch h), by simp [entryAbs, hsp]⟩, hrel.keepCells hkeep₀⟩
   · -- the inputs' values: defined and related, of their arguments' classes
     intro v c hv
     have hv := Abs.mem_of_cls hv
@@ -1210,14 +1210,14 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
               simp only [valClass, hinfo, Option.bind_some] at hcl
               rw [hcl, hor.resolve_right hce]
             rw [hx, matRun_keep s' fun hcap => ref_of_capTy hcls hcap hce hrel]
-            exact ValRel.mono W.le_refl hkeep₀ _ hrel
+            exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrel
           · rw [hsr] at hrel ⊢
             have href : ∃ ref, a = .ref ref := by
               cases a with
               | ref ref => exact ⟨ref, rfl⟩
               | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrel
             rw [hx, matRun_keep s' (fun _ => href)]
-            exact ValRel.mono W.le_refl hkeep₀ _ hrel
+            exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrel
       · simp [frame0, Array.getElem?_replicate] at h0
     · simp at htg
   · -- each value held in a parameter
@@ -1260,7 +1260,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
             simp [frame0, rootsFrom_get effects _ _ _ (by simpa using hk : b.roots.toList[k]? = some info)]
             cases hs : bd.source <;> simp_all [rootRefAt])
         rw [hfold] at h
-        exact ⟨some bd, ref, .inl ⟨bd, rfl, hkind⟩, fun _ => h, fun _ => ValRel.mono W.le_refl hkeep₀ _ hrr⟩
+        exact ⟨some bd, ref, .inl ⟨bd, rfl, hkind⟩, fun _ => h, fun _ => ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrr⟩
       · exact ⟨none, .cell 0 [], .inr ⟨rfl, hsr⟩,
           fun ⟨bd, hk'⟩ => by simp [slotRoot, hk'] at hsr,
           fun ⟨bd, hk'⟩ => by simp [slotRoot, hk'] at hsr⟩
@@ -1268,6 +1268,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       have hlt := allocsBefore_lt effects _ _ (by simpa using hk : b.roots.toList[k]? = some info)
         (slotRoot_allocRoot hsr)
       refine ⟨_, hslot k info hk hsr, Nat.le_add_right _ _, by rw [pushRoots_size] at hsize; omega,
+        fun e he hc => by obtain ⟨_, hx, -⟩ := hrel.objs.cell e he; obtain ⟨hlt', -⟩ := Array.getElem?_eq_some_iff.mp hx; omega,
         fun o c ho => ?_⟩
       -- the input that writes the root, and the U parameter that carries its argument
       have hm := mem_of_lookup ho
@@ -1289,7 +1290,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         refine ⟨hcf, a, ?_, ?_⟩
         · rw [hcell index sp false k info hm hk hsr, ha', Option.getD_some]
         · simp only [evalOp, bindVals_get hp he.nodup hpj hx]
-          exact ValRel.mono W.le_refl hkeep₀ _ hra
+          exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hra
     · obtain ⟨-, i₁, hk₁, hs₁⟩ := ssaSlot_kind h₁
       obtain ⟨-, i₂, hk₂, hs₂⟩ := ssaSlot_kind h₂
       rw [hslot k₁ i₁ hk₁ hs₁] at hr₁

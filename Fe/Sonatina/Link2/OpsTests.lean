@@ -68,7 +68,7 @@ def cfeCmp (op : Fe.Sonatina.CmpOp := .gt) (x : Fe.Sonatina.Operand := .var 0) (
   ⟨[dst], .base (.cmp op x y)⟩
 
 /-- The checker's state at the comparison: its operands defined, `u256`s (by default), their U values bound. -/
-def atCmp (c : Class := .word 256 false) (c' : Class := c) : Abs := ⟨[(3, c), (4, c')], [0, 2], {}⟩
+def atCmp (c : Class := .word 256 false) (c' : Class := c) : Abs := ⟨[(3, c), (4, c')], [0, 2], {}, [], 0⟩
 
 /-- The comparison statement from the state `a`, against `i`, through the dispatcher. -/
 def cfeCmpOk (a : Abs := atCmp) (i : HStmt := cfeCmp) : Option Abs :=
@@ -78,7 +78,7 @@ def cfeCmpOk (a : Abs := atCmp) (i : HStmt := cfeCmp) : Option Abs :=
 
 /-- The comparison: the result defined, a `bool`, its U value bound. -/
 theorem accept_cmp :
-    cfeCmpOk = some ⟨[(5, .word 1 false), (3, .word 256 false), (4, .word 256 false)], [5, 0, 2], {}⟩ := by
+    cfeCmpOk = some ⟨[(5, .word 1 false), (3, .word 256 false), (4, .word 256 false)], [5, 0, 2], {}, [], 0⟩ := by
   decide +kernel
 
 /-! ## Hazards -/
@@ -108,7 +108,7 @@ theorem reject_boolOrder : cfeCmpOk (a := atCmp (.word 1 false)) = none := by
   decide +kernel
 
 /-- An operand is not defined yet: refused. -/
-theorem reject_undefined : cfeCmpOk (a := ⟨[(3, .word 256 false)], [0, 2], {}⟩) = none := by
+theorem reject_undefined : cfeCmpOk (a := ⟨[(3, .word 256 false)], [0, 2], {}, [], 0⟩) = none := by
   decide +kernel
 
 /-- The result is bound to a U value already bound (an operand's): refused. -/
@@ -145,7 +145,7 @@ def cdnT : Fe.Sonatina.Ty :=
 def cdnAgg (args : List AggArg := [.op (.imm 256 0)]) (dst : Nat := 1) : HStmt := ⟨[(dst, cdnT)], .aggMake cdnT args⟩
 
 /-- The checker's state at statement 1: the field defined (a `u256` by default), no U value bound. -/
-def atAgg (c : Class := .word 256 false) (dU : List Nat := []) : Abs := ⟨[(0, c)], dU, {}⟩
+def atAgg (c : Class := .word 256 false) (dU : List Nat := []) : Abs := ⟨[(0, c)], dU, {}, [], 0⟩
 
 /-- Statement 1 from the state `a`, against `i`, through the dispatcher. -/
 def cdnAggOk (a : Abs := atAgg) (i : HStmt := cdnAgg) : Option Abs :=
@@ -164,7 +164,7 @@ theorem newCallData_sim : FuncSim P irU.module cdnRec :=
 
 /-- The aggregate: defined, of its type's class, its U value bound. -/
 theorem accept_agg :
-    cdnAggOk = some ⟨[(1, .agg (.cons (.word 256 false) .nil)), (0, .word 256 false)], [1], {}⟩ := by
+    cdnAggOk = some ⟨[(1, .agg (.cons (.word 256 false) .nil)), (0, .word 256 false)], [1], {}, [], 0⟩ := by
   decide +kernel
 
 /-- U builds the aggregate of another value than the field's: refused. -/
@@ -176,7 +176,7 @@ theorem reject_fieldClass : cdnAggOk (a := atAgg (.word 128 false)) = none := by
   decide +kernel
 
 /-- The field is not defined yet: refused. -/
-theorem reject_fieldUndefined : cdnAggOk (a := ⟨[], [], {}⟩) = none := by
+theorem reject_fieldUndefined : cdnAggOk (a := ⟨[], [], {}, [], 0⟩) = none := by
   decide +kernel
 
 /-- U builds an aggregate of no field, or of two: refused. -/
@@ -206,11 +206,11 @@ def inRec : FnRec := records.input
 def inBody : Body := Reader.bodyOf P (inRec.func?.getD 0)
 
 /-- Statement 0 from the state `a`, against `i` (by default the fold: `v0 = agg.make T [0]`), through the dispatcher. -/
-def inFoldOk (a : Abs := ⟨[], [], {}⟩) (i : HStmt := cdnAgg (dst := 0)) : Option Abs :=
+def inFoldOk (a : Abs := ⟨[], [], {}, [], 0⟩) (i : HStmt := cdnAgg (dst := 0)) : Option Abs :=
   stmtOk P [] inBody inRec a (Reader.stmtAt inBody 0) [i]
 
 /-- The call computed, carried by the aggregate of its value's immediate: defined, its U value bound. -/
-theorem accept_aggFold : inFoldOk = some ⟨[(1, .agg (.cons (.word 256 false) .nil))], [0], {}⟩ := by
+theorem accept_aggFold : inFoldOk = some ⟨[(1, .agg (.cons (.word 256 false) .nil))], [0], {}, [], 0⟩ := by
   decide +kernel
 
 /-- U builds the aggregate of another constant: refused. -/
@@ -222,11 +222,11 @@ theorem reject_foldWidth : inFoldOk (i := cdnAgg [.op (.imm 128 0)] 0) = none :=
   decide +kernel
 
 /-- U's field is a U value, not an immediate: refused. -/
-theorem reject_foldVar : inFoldOk (a := ⟨[], [3], {}⟩) (i := cdnAgg [.op (.var 3)] 0) = none := by
+theorem reject_foldVar : inFoldOk (a := ⟨[], [3], {}, [], 0⟩) (i := cdnAgg [.op (.var 3)] 0) = none := by
   decide +kernel
 
 /-- The aggregate is bound to a U value already bound: refused. -/
-theorem reject_foldRebound : inFoldOk (a := ⟨[], [0], {}⟩) = none := by
+theorem reject_foldRebound : inFoldOk (a := ⟨[], [0], {}, [], 0⟩) = none := by
   decide +kernel
 
 /-- The aggregate is bound to a U value the plan does not hold it in: refused. -/
@@ -245,7 +245,7 @@ def cfeSub (op : Fe.IR.BinOp := .sub .wrapping) : Statement :=
 def cfeBin (op : Fe.Sonatina.BinOp := .sub) : HStmt := ⟨[(12, .int 256)], .base (.bin op (.var 2) (.var 0))⟩
 
 /-- The checker's state at the subtraction: its operands defined, of the classes `c` and `c'`, their U values bound. -/
-def atSub (c : Class := .word 256 false) (c' : Class := c) : Abs := ⟨[(7, c), (8, c')], [2, 0], {}⟩
+def atSub (c : Class := .word 256 false) (c' : Class := c) : Abs := ⟨[(7, c), (8, c')], [2, 0], {}, [], 0⟩
 
 /-- The statement `st` from the state `a`, against `i`, through the dispatcher. -/
 def cfeSubOk (a : Abs := atSub) (st : Statement := cfeSub) (i : HStmt := cfeBin) : Option Abs :=
@@ -253,7 +253,7 @@ def cfeSubOk (a : Abs := atSub) (st : Statement := cfeSub) (i : HStmt := cfeBin)
 
 /-- The subtraction: defined, a `u256`, its U value bound. -/
 theorem accept_sub :
-    cfeSubOk = some ⟨[(9, .word 256 false), (7, .word 256 false), (8, .word 256 false)], [12, 2, 0], {}⟩ := by
+    cfeSubOk = some ⟨[(9, .word 256 false), (7, .word 256 false), (8, .word 256 false)], [12, 2, 0], {}, [], 0⟩ := by
   decide +kernel
 
 /-- An operand of another class than its type's (a `u128`'s; both signed): refused. -/
@@ -283,7 +283,7 @@ def u64Cast (op : Fe.Sonatina.CastOp := .trunc) (bits : Nat := 64) : HStmt :=
 
 /-- The `bitcast` from the word defined, against `seg`, with the plan `r`, through the dispatcher. -/
 def u64Ok (seg : List HStmt := [u64Cast]) (r : FnRec := u64Rec) : Option Abs :=
-  stmtOk P [] u64Body r ⟨[(0, .word 256 false)], [0], {}⟩ (Reader.stmtAt u64Body 0) seg
+  stmtOk P [] u64Body r ⟨[(0, .word 256 false)], [0], {}, [], 0⟩ (Reader.stmtAt u64Body 0) seg
 
 theorem accept_truncPlan : checkFns P irU.module [u64Rec] = true := by
   decide +kernel
@@ -298,7 +298,7 @@ theorem accept_cast0Plans :
   decide +kernel
 
 /-- The truncation: defined, a `u64`, its U value bound. -/
-theorem accept_trunc : u64Ok = some ⟨[(1, .word 64 false), (0, .word 256 false)], [2, 0], {}⟩ := by
+theorem accept_trunc : u64Ok = some ⟨[(1, .word 64 false), (0, .word 256 false)], [2, 0], {}, [], 0⟩ := by
   decide +kernel
 
 /-- `sext` of the unsigned word: refused. -/
@@ -322,14 +322,14 @@ def toWordRec : FnRec := { (default : FnRec) with values := [(1, .value 3), (2, 
 /-- Statement 1, `define 2 = scalarCast 1 u256`, `1` of the class `c`, against U's `v5 = op v3 i256`. -/
 def toWordOk (op : Fe.Sonatina.CastOp) (src : TypeId := lib.ty.«u64».id) (c : Class := .word 64 false) :
     Option Abs :=
-  stmtOk P [] (toWordBody src) toWordRec ⟨[(1, c)], [3], {}⟩ (Reader.stmtAt (toWordBody src) 1)
+  stmtOk P [] (toWordBody src) toWordRec ⟨[(1, c)], [3], {}, [], 0⟩ (Reader.stmtAt (toWordBody src) 1)
     [⟨[(5, .int 256)], .base (.cast op (.var 3) (.int 256))⟩]
 
 /-- `zext` of the `u64`; `sext` of an `i256`: defined, a `u256`, the U value bound. -/
 theorem accept_ext :
-    toWordOk .zext = some ⟨[(2, .word 256 false), (1, .word 64 false)], [5, 3], {}⟩ ∧
+    toWordOk .zext = some ⟨[(2, .word 256 false), (1, .word 64 false)], [5, 3], {}, [], 0⟩ ∧
       toWordOk .sext lib.ty.«i256».id (.word 256 true) =
-        some ⟨[(2, .word 256 false), (1, .word 256 true)], [5, 3], {}⟩ := by
+        some ⟨[(2, .word 256 false), (1, .word 256 true)], [5, 3], {}, [], 0⟩ := by
   decide +kernel
 
 /-- `zext` of the signed `i256`: refused. -/
@@ -350,18 +350,18 @@ def envRec : FnRec := { (default : FnRec) with values := [(4, .value 6), (5, .va
 
 /-- Statement 3, `define 5 = call calldataload(4)`, `4` a `u256`, against `i` (by default `v7 = evm_calldata_load v6`). -/
 def loadOk (i : HStmt := ⟨[(7, .int 256)], .base (.evm .calldataLoad [.var 6])⟩) : Option Abs :=
-  stmtOk P [] wordAtBody envRec ⟨[(4, .word 256 false)], [6], {}⟩ (Reader.stmtAt wordAtBody 3) [i]
+  stmtOk P [] wordAtBody envRec ⟨[(4, .word 256 false)], [6], {}, [], 0⟩ (Reader.stmtAt wordAtBody 3) [i]
 
 /-- `<CallData as ByteSource>::size`'s statement 0, `define 2 = call calldatasize()`, against `i` (by default
     `v1 = evm_calldata_size`). -/
 def sizeOk (i : HStmt := ⟨[(1, .int 256)], .base (.evm .calldataSize [])⟩) : Option Abs :=
   let b := lib.fn.«<std::evm::calldata::CallData as core::abi::ByteSource>::size».body
-  stmtOk P [] b envRec ⟨[], [], {}⟩ (Reader.stmtAt b 0) [i]
+  stmtOk P [] b envRec ⟨[], [], {}, [], 0⟩ (Reader.stmtAt b 0) [i]
 
 /-- Both builtins: defined, a `u256`, the U value bound. -/
 theorem accept_env :
-    loadOk = some ⟨[(5, .word 256 false), (4, .word 256 false)], [7, 6], {}⟩ ∧
-      sizeOk = some ⟨[(2, .word 256 false)], [1], {}⟩ := by
+    loadOk = some ⟨[(5, .word 256 false), (4, .word 256 false)], [7, 6], {}, [], 0⟩ ∧
+      sizeOk = some ⟨[(2, .word 256 false)], [1], {}, [], 0⟩ := by
   decide +kernel
 
 /-- `calldataload` of another operand than N's offset (a U value, an immediate): refused. -/
@@ -436,7 +436,7 @@ def synRec : FnRec :=
     values := [(0, .value 10), (1, .value 11), (2, .value 12), (3, .value 13), (4, .value 14)] }
 
 def synAbs : Abs :=
-  ⟨[(0, .word 256 false), (1, .word 256 false), (2, .word 256 true), (3, .word 1 false)], [10, 11, 12, 13], {}⟩
+  ⟨[(0, .word 256 false), (1, .word 256 false), (2, .word 256 true), (3, .word 1 false)], [10, 11, 12, 13], {}, [], 0⟩
 
 def synOp (v : Nat) : Fe.IR.Operand := ⟨v, .copy⟩
 
@@ -447,13 +447,13 @@ def synOk (resTy : TypeId) (kind : StatementKind) (i : HStmt) (r : FnRec := synR
 theorem accept_shifts :
     synOk 0 (.define 4 (.binary .shl (synOp 0) (synOp 1)))
         ⟨[(14, .int 256)], .base (.bin .shl (.var 11) (.var 10))⟩ =
-      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 0 (.define 4 (.binary .shr (synOp 0) (synOp 1)))
         ⟨[(14, .int 256)], .base (.bin .shr (.var 11) (.var 10))⟩ =
-      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 1 (.define 4 (.binary .shr (synOp 2) (synOp 2)))
         ⟨[(14, .int 256)], .base (.bin .sar (.var 12) (.var 12))⟩ =
-      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ := by
+      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ := by
   decide +kernel
 
 /-- Unswapped shift operands and signed/unsigned `shr`/`sar` mismatches are refused. -/
@@ -472,16 +472,16 @@ theorem reject_shifts :
 theorem accept_unary :
     synOk 2 (.define 4 (.unary .not (synOp 3)))
         ⟨[(14, .int 1)], .base (.isZero (.var 13))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 0 (.define 4 (.unary .bitNot (synOp 0)))
         ⟨[(14, .int 256)], .base (.not (.var 10))⟩ =
-      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 1 (.define 4 (.unary (.neg .wrapping) (synOp 2)))
         ⟨[(14, .int 256)], .base (.neg (.var 12))⟩ =
-      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 1 (.define 4 (.unary (.neg .wrapping) (synOp 2)))
         ⟨[(14, .int 256)], .base (.bin .sub (.imm 256 0) (.var 12))⟩ =
-      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ := by
+      some ⟨(4, .word 256 true) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ := by
   decide +kernel
 
 /-- Checked `neg`, non-zero `sub` for `neg`, and type/instruction mismatches for `not`/`bitNot` are refused. -/
@@ -502,7 +502,7 @@ theorem reject_unary :
 theorem accept_reject_numCmp :
     synOk 2 (.define 4 (.call "" 28 #[synOp 0, synOp 1] #[]))
         ⟨[(14, .int 1)], .base (.cmp .lt (.var 10) (.var 11))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 2 (.define 4 (.call "" 28 #[synOp 0, synOp 1] #[]))
         ⟨[(14, .int 1)], .base (.cmp .gt (.var 10) (.var 11))⟩ = none := by
   decide +kernel
@@ -521,20 +521,20 @@ private def word1Pairs : List (Nat × Fe.Sonatina.EvmOp) :=
 theorem accept_evmBuiltins :
     ctxPairs.all (fun (fid, eop) =>
       synOk 0 (.define 4 (.call "" fid #[] #[])) ⟨[(14, .int 256)], .base (.evm eop [])⟩ ==
-        some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩) = true ∧
+        some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩) = true ∧
     word1Pairs.all (fun (fid, eop) =>
       synOk 0 (.define 4 (.call "" fid #[synOp 0] #[])) ⟨[(14, .int 256)], .base (.evm eop [.var 10])⟩ ==
-        some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩) = true ∧
+        some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩) = true ∧
     synOk 0 (.define 4 (.call "" 25 #[synOp 0, synOp 1, synOp 0] #[]))
         ⟨[(14, .int 256)], .base (.evm .addMod [.var 10, .var 11, .var 10])⟩ =
-      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 0 (.define 4 (.call "" 26 #[synOp 0, synOp 1, synOp 0] #[]))
         ⟨[(14, .int 256)], .base (.evm .mulMod [.var 10, .var 11, .var 10])⟩ =
-      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 256 false) :: synAbs.dN, 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk 3 (.define 4 (.call "" 27 #[synOp 0, synOp 1] #[]))
         ⟨[], .base (.evm .sstore [.var 10, .var 11])⟩
         { synRec with values := [(0, .value 10), (1, .value 11), (2, .value 12), (3, .value 13)] } =
-      some ⟨(4, .erased) :: synAbs.dN, synAbs.dU, {}⟩ := by
+      some ⟨(4, .erased) :: synAbs.dN, synAbs.dU, {}, [], 0⟩ := by
   decide +kernel
 
 /-- Mismatched EVM ops, wrong `Sstore` dst/class, wrong arg count/class, and non-empty effects are refused. -/
@@ -566,39 +566,39 @@ theorem accept_cmp2 :
     synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 0) (synOp 1)))
         ⟨[(14, .int 1)], .base (.cmp .eq (.var 10) (.var 11))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.binary (.comp .notEq) (synOp 3) (synOp 3)))
         ⟨[(14, .int 1)], .base (.cmp .eq (.var 13) (.var 13))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.binary (.comp .gtEq) (synOp 0) (synOp 1)))
         ⟨[(14, .int 1)], .base (.cmp .lt (.var 10) (.var 11))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.binary (.comp .gtEq) (synOp 2) (synOp 2)))
         ⟨[(14, .int 1)], .base (.cmp .slt (.var 12) (.var 12))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.binary (.comp .ltEq) (synOp 0) (synOp 1)))
         ⟨[(14, .int 1)], .base (.cmp .gt (.var 10) (.var 11))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.binary (.comp .ltEq) (synOp 2) (synOp 2)))
         ⟨[(14, .int 1)], .base (.cmp .sgt (.var 12) (.var 12))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.binary (.comp .lt) (synOp 0) (synOp 1)))
         ⟨[(14, .int 1)], .base (.cmp .ge (.var 10) (.var 11))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.binary (.comp .gt) (synOp 2) (synOp 2)))
         ⟨[(14, .int 1)], .base (.cmp .sle (.var 12) (.var 12))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ ∧
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ ∧
     synOk2 2 (.define 4 (.call "" 28 #[synOp 0, synOp 1] #[]))
         ⟨[(14, .int 1)], .base (.cmp .ge (.var 10) (.var 11))⟩
         ⟨[(15, .int 1)], .base (.isZero (.var 14))⟩ =
-      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}⟩ := by
+      some ⟨(4, .word 1 false) :: synAbs.dN, 15 :: 14 :: synAbs.dU, {}, [], 0⟩ := by
   decide +kernel
 
 /-- Mismatched `cmp2` pairing, clobbered `z1`/`z2`, wrong `isZero` arg, wrong `r.val`, or `bool` order: refused. -/
@@ -716,7 +716,7 @@ private def projFunc : HFunc :=
 private def projMod : HModule :=
   { (default : HModule) with funcs := [projFunc] }
 
-private def projAbs : Abs := ⟨[(0, .agg projFields)], [10], {}⟩
+private def projAbs : Abs := ⟨[(0, .agg projFields)], [10], {}, [], 0⟩
 
 private def projStmtOk (path : Path) (seg : List HStmt) (a : Abs := projAbs) (r : FnRec := projRec)
     (v : ValueId := 1) : Option Abs :=
@@ -726,9 +726,9 @@ private def projStmtOk (path : Path) (seg : List HStmt) (a : Abs := projAbs) (r 
     the full two-projection body passes `checkFns` and yields `FuncSim`. -/
 theorem accept_proj :
     projStmtOk #[.field 0] [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩] =
-      some ⟨(1, .word 256 false) :: projAbs.dN, 11 :: projAbs.dU, {}⟩ ∧
+      some ⟨(1, .word 256 false) :: projAbs.dN, 11 :: projAbs.dU, {}, [], 0⟩ ∧
     projStmtOk #[.field 1] [⟨[(12, .int 1)], .extractConst (.var 10) 1⟩] (v := 2) =
-      some ⟨(2, .word 1 false) :: projAbs.dN, 12 :: projAbs.dU, {}⟩ ∧
+      some ⟨(2, .word 1 false) :: projAbs.dN, 12 :: projAbs.dU, {}, [], 0⟩ ∧
     checkFns projProg projMod [projRec] = true := by
   decide +kernel
 
@@ -742,7 +742,7 @@ theorem reject_proj :
     projStmtOk #[.field 2] [⟨[(11, .int 256)], .extractConst (.var 10) 2⟩] = none ∧
     projStmtOk #[.field 0] [⟨[(11, .int 256)], .extractConst (.var 99) 0⟩] = none ∧
     projStmtOk #[.field 0] [⟨[(11, .int 256)], .extractConst (.var 10) 0⟩]
-      (a := ⟨[(0, .word 256 false)], [10], {}⟩) = none ∧
+      (a := ⟨[(0, .word 256 false)], [10], {}, [], 0⟩) = none ∧
     projStmtOk #[.field 0] [⟨[(10, .int 256)], .extractConst (.var 10) 0⟩]
       (r := { projRec with values := [(0, .value 10), (1, .value 10)] }) = none ∧
     projStmtOk #[.field 0] [⟨[(13, .int 256)], .extractConst (.var 10) 0⟩] = none ∧

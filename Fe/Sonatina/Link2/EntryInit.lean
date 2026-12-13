@@ -564,7 +564,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
         subst ho
         refine ⟨fun vals' st' h => ?_, fun out h => (by cases h)⟩
         cases h
-        exact ⟨s, w, by rw [exec_bind_ok (callFunc_emptyBody hemp _ _ s w)]; rfl, hrel.1⟩
+        exact ⟨s, w, by rw [exec_bind_ok (callFunc_emptyBody hemp _ _ s w)]; rfl, hrel.world⟩
       · cases hok
     · rename_i id g os hbC
       split at hok
@@ -596,7 +596,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
                 (hsim _ _ _ hc {} s w #[] _ [] (hargsRel hvs) hrel).1 _ _ rfl
               refine ⟨fun vals'' st'' h => ?_, fun out h => (by cases h)⟩
               cases h
-              exact ⟨s', w', by rw [exec_bind_ok (callFunc_returnsTo hret)]; rfl, hrel'.1⟩
+              exact ⟨s', w', by rw [exec_bind_ok (callFunc_returnsTo hret)]; rfl, hrel'.world⟩
             · cases ho'
           · simp [stepTerm] at ht
           · subst ho
@@ -754,7 +754,7 @@ theorem initOk_deploy {P : Program} {M : HModule} {entry er : String} {fns : Lis
     exact hok.1
   intro I σ A feed args out _ hc _ _ _ hd
   have hrel : StRel ({} : W) {} (World.init σ A feed).reserved (H.State.init (World.init σ A feed)) :=
-    ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, Nat.zero_le _⟩
+    StRel.init σ A feed
   rcases initSection_sim (I := I) hok he hsym hd hrel initLen creations with ⟨s', w', hw, rfl, hweq, hx⟩ |
       ⟨e', hx, x, rfl, hxe⟩
   · refine ⟨_, rfl, ?_⟩

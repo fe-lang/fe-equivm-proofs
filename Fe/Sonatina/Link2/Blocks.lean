@@ -55,19 +55,23 @@ def Abs.le (r : FnRec) (a a' : Abs) : Bool :=
     a.dN.all (fun p => match r.val p.1 with
       | some (.var k) => a.dU.contains k
       | _ => true) &&
-    (rootVars r a.slots).all a.dU.contains && SlotAbs.le a.slots a'.slots
+    (rootVars r a.slots).all a.dU.contains && SlotAbs.le a.slots a'.slots &&
+    a.written.all (fun w => a.dU.contains w.1 && a'.written.contains w) &&
+    decide (a'.spent ≤ a.spent)
 
 /-- `Inv` under a state gives `Inv` under a weaker one. -/
 theorem Inv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a a' : Abs} (h : Inv G s base P b r fr env a') (hle : Abs.le r a a' = true) :
     Inv G s base P b r fr env a := by
-  simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, List.contains_iff_mem] at hle
-  obtain ⟨⟨⟨hcls, hrho⟩, hvars⟩, hsl⟩ := hle
+  simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, List.contains_iff_mem, decide_eq_true_eq] at hle
+  obtain ⟨⟨⟨⟨⟨hcls, hrho⟩, hvars⟩, hsl⟩, hwr⟩, hsp⟩ := hle
   refine ⟨h.work, h.pending, h.borrows, h.sessions, fun v c hc => ?_, fun v c hc k hk => ?_, h.roots.weaken hsl,
-    hvars, h.body, h.flags, h.envSize, h.baseLe⟩
+    hvars, h.body, h.flags, h.envSize, h.baseLe, fun k off len hw => ?_, Nat.le_trans h.spent hsp⟩
   · exact h.vals v c ((hcls _ (Abs.mem_of_cls hc)).trans hc)
   · have := hrho _ (Abs.mem_of_cls hc)
     simpa [hk] using this
+  · obtain ⟨hk, hm⟩ := hwr _ hw
+    exact ⟨hk, (h.written k off len hm).2⟩
 
 /-! ## Jumps -/
 
@@ -82,7 +86,7 @@ def _root_.Fe.Sem.Frame.jumpTo (fr : Frame) (j : BlockId) : Frame := { fr with b
 theorem Inv.jumpTo {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a : Abs} (h : Inv G s base P b r fr env a) (j : BlockId) : Inv G s base P b r (fr.jumpTo j) env a :=
   ⟨rfl, h.pending, h.borrows, h.sessions, h.vals, h.rho, h.roots.jump, h.varsIn, h.body, h.flags, h.envSize,
-    h.baseLe⟩
+    h.baseLe, h.written, h.spent⟩
 
 /-- A frame past its block's statements, with no work: its step runs the block's terminator. -/
 structure AtTerm (fr : Frame) (blk : Block) : Prop where
@@ -443,9 +447,11 @@ def preAbs (r : FnRec) (bs : BlockSh) : Abs :=
   let ps := bs.blkN.params.toList
   let dsts := phiDsts bs.bU
   let sroots := phiSlotRoots r bs.bU
-  ⟨bs.base.dN.filter fun p => !ps.contains p.1,
-    bs.base.dU.filter fun k => !dsts.contains k,
-    ⟨bs.base.slots.slots.filter fun e => !sroots.contains e.1⟩⟩
+  { dN := bs.base.dN.filter fun p => !ps.contains p.1
+    dU := bs.base.dU.filter fun k => !dsts.contains k
+    slots := ⟨bs.base.slots.slots.filter fun e => !sroots.contains e.1⟩
+    written := bs.base.written
+    spent := bs.base.spent }
 
 /-- Check `bU`'s phis and `blkN`'s parameters against `r.phis` and `base`:
     - `blkN.params` are distinct and in bounds of `b.values`;
@@ -1162,8 +1168,8 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
     obtain ⟨henvAgree, henvGet⟩ := enter_spec he hndD
     -- Facts from Abs.le r (preAbs r bt) srcExit
     have hle' := hle
-    simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, List.contains_iff_mem] at hle'
-    obtain ⟨⟨⟨hleCls, hleRho⟩, hleVars⟩, hleSlots⟩ := hle'
+    simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, List.contains_iff_mem, decide_eq_true_eq] at hle'
+    obtain ⟨⟨⟨⟨⟨hleCls, hleRho⟩, hleVars⟩, hleSlots⟩, hleWr⟩, hleSp⟩ := hle'
     have hzipLen : bt.blkN.params.toList.length = vsArr.toList.length := by simp [hsz, hvsSz]
     have hzipNodup : ((bt.blkN.params.toList.zip vsArr.toList).map (·.1)).Nodup := by
       rw [List.map_fst_zip (by omega)]; exact hndP
@@ -1176,7 +1182,8 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
     obtain ⟨hfrBody, hfrPend, hfrBorr, hfrSess, hfrEnvSz, hfrRoots⟩ :=
       foldl_setVal_inv (bt.blkN.params.toList.zip vsArr.toList) fr hinv.body hinv.roots
     refine ⟨rfl, hfrPend ▸ hinv.pending, hfrBorr ▸ hinv.borrows, hfrSess ▸ hinv.sessions, ?_, ?_, ?_, hvarsIn,
-      hfrBody, hinv.flags, by simpa [Frame.jumpArgs, hfrEnvSz] using hinv.envSize, hinv.baseLe⟩
+      hfrBody, hinv.flags, by simpa [Frame.jumpArgs, hfrEnvSz] using hinv.envSize, hinv.baseLe, ?_,
+      Nat.le_trans hinv.spent hleSp⟩
     · -- Inv.vals
       intro v c hvc
       by_cases hvMem : v ∈ bt.blkN.params.toList
@@ -1306,8 +1313,8 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
       · obtain ⟨bd, ref, hkind, hfr, hv⟩ := hrJump.params k info p hbi hrk
         rw [← hpreAgr p (param_mem_rootVars hrk)] at hv
         exact ⟨bd, ref, hkind, hfr, hv⟩
-      · obtain ⟨id, hfr, hb', hid, hslots⟩ := hrJump.slots k hkSsa
-        refine ⟨id, hfr, hb', hid, fun o c hl => ?_⟩
+      · obtain ⟨id, hfr, hb', hid, hno, hslots⟩ := hrJump.slots k hkSsa
+        refine ⟨id, hfr, hb', hid, hno, fun o c hl => ?_⟩
         by_cases hkPhi : k ∈ phiSlotRoots r bt.bU
         · -- k is carried by a slot phi
           unfold phiSlotRoots at hkPhi
@@ -1365,6 +1372,12 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
             have hjRV : j ∈ rootVars r (preAbs r bt).slots := slot_mem_rootVars hpreL
             simpa [evalOp, hpreAgr j hjRV] using hrel
       · exact hrJump.paramsLt k p ad hrk (by rwa [← hpreAgr p (param_mem_rootVars hrk)])
+    · -- Inv.written
+      intro k off len hw
+      obtain ⟨hkPre, hm⟩ := hleWr (k, off, len) hw
+      have hkFilt := List.mem_filter.mp hkPre
+      have hkNotDst : k ∉ phiDsts bt.bU := by simpa using hkFilt.2
+      exact ⟨hkFilt.1, fun blk o he => (hinv.written k off len hm).2 blk o (by rwa [← henvAgree k hkNotDst])⟩
 
 
 private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
@@ -2188,7 +2201,7 @@ def splitCheckedOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uNext : N
           valIs r v (some (.var z)) = true ∧ cv = ovf ∧ dNext = uNext ∧
           r.helpers.lookup panicU = some (.panic 0x11) then
         some (.checkedArith op oop bits sg x.value y.value ox oy v z ovf zt ovft panicU,
-          ⟨(v, .word bits sg) :: a.dN, z :: ovf :: a.dU, a.slots⟩)
+          { a with dN := (v, .word bits sg) :: a.dN, dU := z :: ovf :: a.dU })
       else none
     | _ => none
   | _, _ => none
@@ -2210,7 +2223,7 @@ def splitDivRemOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uNext : Na
           fz ∉ a.dU ∧ z ∉ a.dU ∧ z ≠ fz ∧ valIs r v (some (.var z)) = true ∧
           cv = fz ∧ dNext = uNext ∧ r.helpers.lookup panicU = some (.panic 0x12) then
         some (.divRem op bop bits sg x.value y.value ox oy v fz z fzt zt a0 b0 panicU,
-          ⟨(v, .word bits sg) :: a.dN, z :: fz :: a.dU, a.slots⟩)
+          { a with dN := (v, .word bits sg) :: a.dN, dU := z :: fz :: a.dU })
       else none
     | _ => none
   | _, _, _ => none
@@ -2237,7 +2250,7 @@ def splitDivCheckedOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uMid :
           r.helpers.lookup panicZeroU = some (.panic 0x12) ∧
           r.helpers.lookup panicOvfU = some (.panic 0x11) then
         some (.divChecked bits sg x.value y.value ox oy v fz z ovf fzt zt ovft a0 b0 panicZeroU uMid panicOvfU bMid,
-          ⟨(v, .word bits sg) :: a.dN, z :: ovf :: fz :: a.dU, a.slots⟩)
+          { a with dN := (v, .word bits sg) :: a.dN, dU := z :: ovf :: fz :: a.dU })
       else none
     | _, _, _ => none
   | _, _ => none
@@ -2273,7 +2286,7 @@ def splitCheckIndexOk (P : Program) (r : FnRec) (bU : HBlock) (uNext : Nat)
         if len = arrLen ∧ indexCheckOp? r a bits index idxOp = true ∧
             z1 ∉ a.dU ∧ cv = z1 ∧ dNext = uNext ∧ r.helpers.lookup panicU = some (.panic 0x32) then
           some (.checkIndex bits len index array cop lhs rhs z1 z1t none panicU panicOnTrue,
-            ⟨a.dN, z1 :: a.dU, a.slots⟩)
+            { a with dU := z1 :: a.dU })
         else none
       | .base (.br (.var cv) tDest eDest), some ⟨[(z2, z2t)], .base (.isZero (.var z1'))⟩ =>
         let panicOnTrue := isLt
@@ -2282,7 +2295,7 @@ def splitCheckIndexOk (P : Program) (r : FnRec) (bU : HBlock) (uNext : Nat)
             z1 ∉ a.dU ∧ z2 ∉ a.dU ∧ z2 ≠ z1 ∧ z1' = z1 ∧ cv = z2 ∧ dNext = uNext ∧
             r.helpers.lookup panicU = some (.panic 0x32) then
           some (.checkIndex bits len index array cop lhs rhs z1 z1t (some (z2, z2t)) panicU panicOnTrue,
-            ⟨a.dN, z2 :: z1 :: a.dU, a.slots⟩)
+            { a with dU := z2 :: z1 :: a.dU })
         else none
       | _, _ => none
     | _, _ => none
@@ -2465,7 +2478,7 @@ def HeadDiv.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv)
     hd.q = (Sem.IntTy.mk hd.bits hd.sg).pattern hd.m ∧
     hd.v < b.values.size ∧ hd.fz ∉ hd.preExit.dU ∧ hd.z ∉ hd.preExit.dU ∧ hd.z ≠ hd.fz ∧
     r.val hd.v = some (.var hd.z) ∧
-    hd.postExit = ⟨(hd.v, .word hd.bits hd.sg) :: hd.preExit.dN, hd.z :: hd.fz :: hd.preExit.dU, hd.preExit.slots⟩
+    hd.postExit = { hd.preExit with dN := (hd.v, .word hd.bits hd.sg) :: hd.preExit.dN, dU := hd.z :: hd.fz :: hd.preExit.dU }
 
 /-- Runtime invariant passed from `u_j` into side block `uMid` for `divChecked`. -/
 structure DivMid where
@@ -2509,8 +2522,9 @@ def DivMid.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv) 
       .divOvf (if dm.sg then .sdivo else .udivo) dm.ox dm.oy⟩] ∧
     dm.bMid.term = .base (.br (.var dm.ovf) dm.panicOvfU dm.nextU) ∧
     r.helpers.lookup dm.panicOvfU = some (.panic 0x11) ∧
-    dm.postExit = ⟨(dm.v, .word dm.bits dm.sg) :: dm.preExit.dN,
-      dm.z :: dm.ovf :: dm.fz :: dm.preExit.dU, dm.preExit.slots⟩
+    dm.postExit = { dm.preExit with
+      dN := (dm.v, .word dm.bits dm.sg) :: dm.preExit.dN
+      dU := dm.z :: dm.ovf :: dm.fz :: dm.preExit.dU }
 
 /-- What a split stage's tail instruction and `br` terminator achieve at `stepTerm`. -/
 def SplitTarget (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (base : Nat) (b : Body)
@@ -2572,7 +2586,7 @@ theorem headDiv_step {P : Program} {host : Fe.Host.Host Env World} {I : Executio
     rw [hstep] at hi; cases hi
     have henv := bindVals_one hbv
     subst henv
-    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s, hsteps, rfl, rfl, ?_, hrel⟩
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G, hsteps, rfl, rfl, ?_, hrel⟩
     refine Inv.setVal hinv (fun k hk => ?_) (fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h)) hv ?_ ?_
     · exact insert_ne (fun he => hz (he ▸ hk))
     · rw [hrv]
@@ -2621,7 +2635,7 @@ theorem splitCheckedOk_spec {P : Program} {b : Body} {r : FnRec} {bU : HBlock} {
       v < b.values.size ∧ z ∉ a.dU ∧ ovf ∉ a.dU ∧ ovf ≠ z ∧ r.val v = some (.var z) ∧
       r.helpers.lookup panicU = some (.panic 0x11) ∧
       kind = .checkedArith op oop bits sg x.value y.value ox oy v z ovf zt ovft panicU ∧
-      post = ⟨(v, .word bits sg) :: a.dN, z :: ovf :: a.dU, a.slots⟩ := by
+      post = { a with dN := (v, .word bits sg) :: a.dN, dU := z :: ovf :: a.dU } := by
   rcases st with ⟨sid, sk⟩
   simp only [splitCheckedOk] at h
   cases sk with
@@ -2681,7 +2695,7 @@ theorem splitDivRemOk_spec {P : Program} {b : Body} {r : FnRec} {bU : HBlock} {u
       v < b.values.size ∧ fz ∉ a.dU ∧ z ∉ a.dU ∧ z ≠ fz ∧ r.val v = some (.var z) ∧
       r.helpers.lookup panicU = some (.panic 0x12) ∧
       kind = .divRem op bop bits sg x.value y.value ox oy v fz z fzt zt a0 b0 panicU ∧
-      post = ⟨(v, .word bits sg) :: a.dN, z :: fz :: a.dU, a.slots⟩ := by
+      post = { a with dN := (v, .word bits sg) :: a.dN, dU := z :: fz :: a.dU } := by
   rcases st with ⟨sid, sk⟩
   simp only [splitDivRemOk] at h
   cases sk with
@@ -2759,7 +2773,7 @@ theorem splitDivCheckedOk_spec {P : Program} {b : Body} {r : FnRec} {bU : HBlock
       r.helpers.lookup panicZeroU = some (.panic 0x12) ∧
       r.helpers.lookup panicOvfU = some (.panic 0x11) ∧
       kind = .divChecked bits sg x.value y.value ox oy v fz z ovf fzt zt ovft a0 b0 panicZeroU uMid panicOvfU bMid ∧
-      post = ⟨(v, .word bits sg) :: a.dN, z :: ovf :: fz :: a.dU, a.slots⟩ := by
+      post = { a with dN := (v, .word bits sg) :: a.dN, dU := z :: ovf :: fz :: a.dU } := by
   rcases st with ⟨sid, sk⟩
   simp only [splitDivCheckedOk] at h
   cases sk with
@@ -2850,19 +2864,25 @@ private theorem invAgree {G : W} {s : InterpState} {base : Nat} {P : Program} {b
     fun v c hv => let ⟨y, hy, hr⟩ := h.vals v c hv
       ⟨y, hy, by rwa [bind_evalOp_agree (h.rho v c hv) hag]⟩,
     h.rho, h.roots.agree (fun j hj => hag j (h.varsIn j hj)), h.varsIn,
-    h.body, h.flags, h.envSize, h.baseLe⟩
+    h.body, h.flags, h.envSize, h.baseLe,
+    fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
+      ⟨hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
+    h.spent⟩
 
 private theorem inv_extend_dU {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
     {fr : Frame} {env env' : HEnv} {a : Abs} {extra : List Nat}
     (h : Inv G s base P b r fr env a) (hag : ∀ k ∈ a.dU, env'[k]? = env[k]?) :
-    Inv G s base P b r fr env' ⟨a.dN, extra ++ a.dU, a.slots⟩ :=
+    Inv G s base P b r fr env' { a with dU := extra ++ a.dU } :=
   ⟨h.work, h.pending, h.borrows, h.sessions,
     fun v c hv => let ⟨y, hy, hr⟩ := h.vals v c hv
       ⟨y, hy, by rwa [bind_evalOp_agree (h.rho v c hv) hag]⟩,
     fun v c hv k hk => List.mem_append_right extra (h.rho v c hv k hk),
     h.roots.agree (fun j hj => hag j (h.varsIn j hj)),
     fun j hj => List.mem_append_right extra (h.varsIn j hj),
-    h.body, h.flags, h.envSize, h.baseLe⟩
+    h.body, h.flags, h.envSize, h.baseLe,
+    fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
+      ⟨List.mem_append_right extra hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
+    h.spent⟩
 
 theorem stepTo_checkIndex {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame} {blk : Block}
     {id : Nat} {index : Index} {array : TypeId} {tinfo : TypeInfo} {elem : TypeId} {len n : Nat}
@@ -2948,10 +2968,10 @@ theorem splitCheckIndexOk_spec {P : Program} {r : FnRec} {bU : HBlock} {uNext : 
       bU.term = .base (.br (.var (match z2? with | none => z1 | some (z2, _) => z2))
         (if panicOnTrue then panicU else uNext) (if panicOnTrue then uNext else panicU)) ∧
       (match z2? with
-       | none => i2? = none ∧ panicOnTrue = !isLt ∧ post = ⟨a.dN, z1 :: a.dU, a.slots⟩
+       | none => i2? = none ∧ panicOnTrue = !isLt ∧ post = { a with dU := z1 :: a.dU }
        | some (z2, z2t) => i2? = some ⟨[(z2, z2t)], .base (.isZero (.var z1))⟩ ∧
          z2 ∉ a.dU ∧ z2 ≠ z1 ∧ panicOnTrue = isLt ∧
-         post = ⟨a.dN, z2 :: z1 :: a.dU, a.slots⟩) ∧
+         post = { a with dU := z2 :: z1 :: a.dU }) ∧
       kind = .checkIndex bits len index array cop lhs rhs z1 z1t z2? panicU panicOnTrue := by
   rcases st with ⟨sid, sk⟩
   rcases i1 with ⟨dsts, hi1⟩
@@ -3063,7 +3083,7 @@ def HeadSplit2.Valid (P : Program) (_b : Body) (r : FnRec) (fr : Frame) (env : H
       (if sp2.panicOnTrue then sp2.panicU else sp2.stg.nextU)
       (if sp2.panicOnTrue then sp2.stg.nextU else sp2.panicU)) ∧
     r.helpers.lookup sp2.panicU = some (.panic 0x32) ∧
-    sp2.stg.postExit = ⟨sp2.stg.preExit.dN, sp2.z2 :: sp2.z1 :: sp2.stg.preExit.dU, sp2.stg.preExit.slots⟩ ∧
+    sp2.stg.postExit = { sp2.stg.preExit with dU := sp2.z2 :: sp2.z1 :: sp2.stg.preExit.dU } ∧
     sp2.panicOnTrue = (sp2.isLt == true) ∧
     evalOp env (.var sp2.z1) =
       some (.int 1 (if (if sp2.isLt then decide (sp2.n < sp2.len) else !decide (sp2.n < sp2.len)) then 1 else 0))

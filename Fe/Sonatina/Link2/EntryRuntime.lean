@@ -508,7 +508,7 @@ theorem rootObject_exec_cell {P : Program} (h : rootEmpty P = true) {I : Executi
     refine ⟨s.cells.size, { s with cells := s.cells.push (some v), tys := s.tys.push ty }, ?_, ?_⟩
     · simp [rootObject, hrp, emptyValue_eq _ _ _ hv]
       rfl
-    · refine ⟨by simp, fun id hid => ?_⟩
+    · refine ⟨by simp, fun id hid _ => ?_, fun _ h => nomatch h⟩
       simp [Array.getElem?_push_lt hid]
 
 /-- The root object of a program whose root provider holds no data: a fresh cell, the world unchanged. -/
@@ -565,7 +565,7 @@ theorem entryEffect_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {e
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp he
     refine ⟨.cell s.cells.size [], { s with cells := s.cells.push (some v), tys := s.tys.push e.ty }, ?_, ?_, ?_⟩
     · simp [emptyValue_eq _ _ _ hv, newCell]
-    · refine ⟨by simp, fun id hid => ?_⟩
+    · refine ⟨by simp, fun id hid _ => ?_, fun _ h => nomatch h⟩
       simp [Array.getElem?_push_lt hid]
     · unfold EffectRefRel
       rw [hs]
@@ -593,7 +593,7 @@ theorem entryEffects_list_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env Wor
     obtain ⟨ref, s₁, h1, hk1, hrel1⟩ := entryEffect_exec (host := host) (he e List.mem_cons_self) s w
     obtain ⟨refs, s₂, h2, hk2, hpl, hfind⟩ :=
       entryEffects_list_exec (fun x hx => he x (List.mem_cons_of_mem _ hx)) s₁ w
-    refine ⟨(e.provider, ref) :: refs, s₂, ?_, hk1.trans (hk2.mono hk1.1), ?_, ?_⟩
+    refine ⟨(e.provider, ref) :: refs, s₂, ?_, hk1.trans (hk2.mono hk1.1) rfl, ?_, ?_⟩
     · rw [List.mapM_cons, exec_bind_ok h1, exec_bind_ok h2]
       rfl
     · intro p hp
@@ -3155,11 +3155,12 @@ theorem objAlloc_body {v : Nat} {ty_dst ty : Fe.Sonatina.Ty} {rest : List HStmt}
     {env : HEnv} {st : H.State} {o : BOut}
     (h : ExecBody S I env (⟨[(v, ty_dst)], .objAlloc ty⟩ :: rest) st o) :
     ∃ b off st', st'.world = st.world ∧ st'.heapReq = st.heapReq ∧
+      st.blocks.size ≤ st'.blocks.size ∧ (∀ blk, blk < st.blocks.size → st'.blocks[blk]? = st.blocks[blk]?) ∧
       ExecBody S I (env.insert v (.ptr b off)) rest st' o := by
   cases h with
   | objAlloc _ _ _ _ hbv hr =>
     obtain rfl := bindVals_one hbv
-    refine ⟨_, _, _, ?_, ?_, hr⟩ <;> simp [H.State.allocObj]
+    refine ⟨_, _, _, by simp [H.State.allocObj], by simp [H.State.allocObj], by simp [H.State.allocObj], fun blk hlt => by simp [H.State.allocObj, Array.getElem?_push_lt hlt], hr⟩
   | step hi => simp [stepInst] at hi
   | exit hi => simp [stepInst] at hi
   | ub hi => simp [stepInst] at hi
@@ -3494,7 +3495,7 @@ private theorem recvTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
     · cases hcont
       rw [stepTerm_return00] at ht
       cases ht
-      exact ⟨.stop .empty wW, by simp, ⟨_, rfl, .stop hrel.1⟩⟩
+      exact ⟨.stop .empty wW, by simp, ⟨_, rfl, .stop hrel.world⟩⟩
     · cases hh
   | some ret =>
     simp only [recvTailOk, hrv] at hok
@@ -3667,9 +3668,9 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
   cases hdec : arm.decode with
   | none =>
     simp only [recvDecodeAndRestOk, hdec] at hok
-    obtain ⟨refs, s₁, heffs, _, heffOk, heffRel⟩ := entryEffects_exec (host := specHost regionLen creations) heffAll (I := I) s wW
+    obtain ⟨refs, s₁, heffs, hkeep₁, heffOk, heffRel⟩ := entryEffects_exec (host := specHost regionLen creations) heffAll (I := I) s wW
     obtain ⟨e, hx, hm⟩ := armAndTail_sim (W := {}) (s := s₁) (id := id) (args := #[]) (refs := refs)
-      hok hvr (fun _ _ h => by simp [hdec] at h) heffRel heffOk (by simp [hdec]) hrel hb hfin
+      hok hvr (fun _ _ h => by simp [hdec] at h) heffRel heffOk (by simp [hdec]) (hrel.keepCells hkeep₁) hb hfin
     exact ⟨e, by simp only [pure_bind, exec_bind_ok heffs]; exact hx, hm⟩
   | some dec =>
     simp only [recvDecodeAndRestOk, hdec] at hok
@@ -3714,7 +3715,7 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
                   obtain ⟨refs, s₂, heffs, hkeep₂, heffOk, heffRel⟩ :=
                     entryEffects_exec (host := specHost regionLen creations) heffAll (I := I) s₁ w₁
                   obtain ⟨e, hx, hm⟩ := armAndTail_sim (W := W₁) (s := s₂) (id := id) (args := #[]) (refs := refs)
-                    harmOk hvr (fun _ _ _ h => by rw [hempty'] at h; cases h) heffRel heffOk (by rw [hdec, hempty']; simp) hrel₁ hr hfin
+                    harmOk hvr (fun _ _ _ h => by rw [hempty'] at h; cases h) heffRel heffOk (by rw [hdec, hempty']; simp) (hrel₁.keepCells hkeep₂) hr hfin
                   exact ⟨e, by rw [exec_bind_ok (callFunc_returnsTo hret), exec_bind_ok hmap, exec_bind_ok heffs]; exact hx, hm⟩
               | agg cs =>
                 rw [hretC] at hrest
@@ -3786,9 +3787,9 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
                         obtain ⟨x, h, hfx, hv, hrel⟩ := hex' fieldIdx v c (List.mem_of_find?_eq_some hfind)
                         have hfx' : fields[fieldIdx]? = some x := by simpa using hfx
                         rw [hfa] at hfx'; cases hfx'
-                        exact ⟨a, h, ha, hv, ValRel.mono (W.le_refl W₁) hkeep₂ _ hrel⟩
+                        exact ⟨a, h, ha, hv, ValRel.mono (W.le_refl W₁) (hkeep₂.weakenG W₁) _ hrel⟩
                       obtain ⟨e, hx, hm⟩ := armAndTail_sim (W := W₁) (s := s₂) (id := id) (args := args) (refs := refs)
-                        htk hvr' hexArm heffRel heffOk (by simp [hdec, hargsSz]) hrel₁ hr' hfin
+                        htk hvr' hexArm heffRel heffOk (by simp [hdec, hargsSz]) (hrel₁.keepCells hkeep₂) hr' hfin
                       exact ⟨e, by rw [exec_bind_ok (callFunc_returnsTo hret), exec_bind_ok hmapExec, exec_bind_ok heffs]; exact hx, hm⟩
               | _ => rw [hretC] at hrest; rcases resDec with _ | ⟨_, _ | _⟩ <;> simp at hrest
             · cases ho'
@@ -3897,7 +3898,7 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
         simp only [hg, show ¬(arm.payable = false ∧ I.weiValue.toNat ≠ 0) from fun ⟨h1, h2⟩ => h2 (hpay h1),
           ite_false]
       rw [exec_bind_ok hgok]
-      obtain ⟨id_r, s₁, hro, -⟩ := rootObject_exec_cell hroot (I := I) s wW
+      obtain ⟨id_r, s₁, hro, hkeep_r⟩ := rootObject_exec_cell hroot (I := I) s wW
       rw [exec_bind_ok hro]
       have hterm_shape := recvDecode_term_shape hok
       rcases blocks_noPhis hb rfl hr' with ⟨env₂, st₂, d, hbody, ht, _⟩ | ⟨env₂, st₂, vals, hbody, ht, _⟩ |
@@ -3912,11 +3913,11 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
               ExecBody S I env₁ (takeObjAlloc stmts).2 st₁ (.cont env₂ st₂) := by
           unfold takeObjAlloc
           split
-          · obtain ⟨b0, off0, st₁, hw1, hq1, hb1⟩ := objAlloc_body hbody
+          · obtain ⟨b0, off0, st₁, hw1, hq1, hsz1, hbl1, hb1⟩ := objAlloc_body hbody
             exact ⟨b0, off0, _, st₁,
-              ⟨by simpa [WorldRel, WorldEq, hw1] using hrel.1, by simpa [hq1] using hrel.2⟩,
+              (hrel.keepCells hkeep_r).keepBlocks hw1 hq1 hsz1 hbl1,
               fun vr h => by cases h; exact Std.TreeMap.getElem?_insert_self, hb1⟩
-          · exact ⟨0, 0, env', st, hrel, fun vr h => by simp at h, hbody⟩
+          · exact ⟨0, 0, env', st, hrel.keepCells hkeep_r, fun vr h => by simp at h, hbody⟩
         obtain ⟨e, hx, hm⟩ := decodeAndRest_sim (id := id_r) hok heff' hvr hrel₁ hbody' (.inl ⟨env₂, st₂, rfl, ht⟩)
         exact ⟨out, ho, e, hx, hm⟩
       · have ⟨b0, off0, env₁, st₁, hrel₁, hvr, hbody'⟩ :
@@ -3925,11 +3926,11 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
               ExecBody S I env₁ (takeObjAlloc stmts).2 st₁ (.halt out) := by
           unfold takeObjAlloc
           split
-          · obtain ⟨b0, off0, st₁, hw1, hq1, hb1⟩ := objAlloc_body hbody
+          · obtain ⟨b0, off0, st₁, hw1, hq1, hsz1, hbl1, hb1⟩ := objAlloc_body hbody
             exact ⟨b0, off0, _, st₁,
-              ⟨by simpa [WorldRel, WorldEq, hw1] using hrel.1, by simpa [hq1] using hrel.2⟩,
+              (hrel.keepCells hkeep_r).keepBlocks hw1 hq1 hsz1 hbl1,
               fun vr h => by cases h; exact Std.TreeMap.getElem?_insert_self, hb1⟩
-          · exact ⟨0, 0, env', st, hrel, fun vr h => by simp at h, hbody⟩
+          · exact ⟨0, 0, env', st, hrel.keepCells hkeep_r, fun vr h => by simp at h, hbody⟩
         obtain ⟨e, hx, hm⟩ := decodeAndRest_sim (id := id_r) hok heff' hvr hrel₁ hbody' (.inr rfl)
         exact ⟨out, ho, e, hx, hm⟩
 
@@ -4034,7 +4035,7 @@ theorem runtimeOk_sound {P : Program} {M : HModule} {ei er : String} {plan : Pla
     · rename_i k hxk; exact ⟨k, hxk⟩
     · cases this
   have hrel : StRel ({} : W) {} (World.init σ A feed).reserved (H.State.init (World.init σ A feed)) :=
-    ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, Nat.zero_le _⟩
+    StRel.init σ A feed
   obtain ⟨e₀, env, he, hr⟩ := func_mk (P := ⟨M, er, sr⟩) hf hrun
   obtain ⟨env', prev, hB⟩ := root_run hroot hk he hr
   have hmodel : ∀ e, (((armRun P (specHost runtimeLen creations) (armOf P I.calldata)).run {}).run).exec I

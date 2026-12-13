@@ -568,8 +568,11 @@ def nextOf (f : HFunc) (body : Body) (r : FnRec) (n : BlockId) : List BlockId :=
 /-- The meet of two checker states: the values both define with the same class, the U values both bind, and the
     slots both keep alike. -/
 def Abs.meet (a a' : Abs) : Abs :=
-  ⟨a.dN.filter fun p => a.cls p.1 == some p.2 && a'.cls p.1 == some p.2, a.dU.filter a'.dU.contains,
-    SlotAbs.meet a.slots a'.slots⟩
+  { dN := a.dN.filter fun p => a.cls p.1 == some p.2 && a'.cls p.1 == some p.2
+    dU := a.dU.filter a'.dU.contains
+    slots := SlotAbs.meet a.slots a'.slots
+    written := a.written.filter a'.written.contains
+    spent := max a.spent a'.spent }
 
 /-- Compatibility `baseOf` for single-block shapes (`scripts/Link2Census.lean`). -/
 def baseOf (blks : List BlockSh) (n : BlockId) (init : Option Abs) : Abs :=
@@ -625,7 +628,7 @@ def phiBaseOf (P : Program) (f : HFunc) (body : Body) (r : FnRec) (blks : List C
             | some c => (root, .var phi.dst, c) :: acc.filter (·.1 != root)
             | none => acc
           | _ => acc) slots0
-        ⟨dN1, dU1, ⟨slots1⟩⟩
+        { dN := dN1, dU := dU1, slots := ⟨slots1⟩, written := pre.written.filter fun w => !dsts.contains w.1, spent := pre.spent }
     | none => pre
   | _, _ => pre
 
@@ -787,7 +790,7 @@ def liveUBlocks (f : HFunc) (r : FnRec) (chains : List ChainSh) : List HBlock :=
 /-- The checker's state at the start of the body's entry block: `entryAbs`, the dead objects' results bound too, so
     that no template binds them again. -/
 def proAbs (P : Program) (b : Body) (r : FnRec) (f : HFunc) (zs : List Nat) : Abs :=
-  ⟨(entryAbs P b r f.params).dN, zs ++ (entryAbs P b r f.params).dU, (entryAbs P b r f.params).slots⟩
+  { entryAbs P b r f.params with dU := zs ++ (entryAbs P b r f.params).dU }
 
 /-- What `deadObjsIn` accepts of a nonempty prologue, as propositions. -/
 theorem deadObjsIn_cons {f : HFunc} {blks : List HBlock} {i : HStmt} {is : List HStmt} {zs : List Nat}
@@ -844,20 +847,23 @@ theorem deadObjsIn_run {S : HSection} {I : ExecutionEnv} {f : HFunc} {blks : Lis
     ∀ {body : List HStmt} {zs : List Nat} {env : HEnv} {hs : Fe.Sonatina.H.State} {out : BOut},
     deadObjsIn f blks body = some zs → ExecBody S I env body hs out →
     ∃ env' hs', out = .cont env' hs' ∧ (∀ k, k ∉ zs → env'[k]? = env[k]?) ∧ hs'.world = hs.world ∧
-      hs'.heapReq = hs.heapReq
+      hs'.heapReq = hs.heapReq ∧ hs.blocks.size ≤ hs'.blocks.size ∧
+      (∀ b, b < hs.blocks.size → hs'.blocks[b]? = hs.blocks[b]?)
   | [], _, _, _, _, _, hb => by
     cases hb
-    exact ⟨_, _, rfl, fun _ _ => rfl, rfl, rfl⟩
+    exact ⟨_, _, rfl, fun _ _ => rfl, rfl, rfl, Nat.le_refl _, fun _ _ => rfl⟩
   | _ :: _, _, env, hs, _, hd, hb => by
     obtain ⟨z, t, ty, zs', rfl, -, hd', rfl⟩ := deadObjsIn_cons hd
     cases hb with
     | objAlloc hsi hn ha hf hbv hr =>
-      obtain ⟨env'', hs'', rfl, hag, hw, hh⟩ := deadObjsIn_run hd' hr
+      obtain ⟨env'', hs'', rfl, hag, hw, hh, hsz, hbl⟩ := deadObjsIn_run hd' hr
       have henv := bindVals_one hbv
       subst henv
-      refine ⟨env'', hs'', rfl, fun k hk => ?_, hw, hh⟩
-      rw [hag k (fun h => hk (List.mem_cons_of_mem _ h))]
-      exact insert_ne fun he => hk (by subst he; exact List.mem_cons_self)
+      simp only [Fe.Sonatina.H.State.allocObj, Array.size_push] at hsz hbl
+      refine ⟨env'', hs'', rfl, fun k hk => ?_, hw, hh, Nat.le_trans (Nat.le_succ _) hsz, fun b hlt => ?_⟩
+      · rw [hag k (fun h => hk (List.mem_cons_of_mem _ h))]
+        exact insert_ne fun he => hk (by subst he; exact List.mem_cons_self)
+      · exact (hbl b (by omega)).trans (by simp [Array.getElem?_push_lt hlt])
     | step hi => simp [stepInst] at hi
     | exit hi => simp [stepInst] at hi
     | ub hi => simp [stepInst] at hi
@@ -873,18 +879,22 @@ theorem deadObjs_run {S : HSection} {I : ExecutionEnv} {f : HFunc} {body : List 
     {env : HEnv} {hs : Fe.Sonatina.H.State} {out : BOut} (hd : deadObjs f body = some zs)
     (hb : ExecBody S I env body hs out) :
     ∃ env' hs', out = .cont env' hs' ∧ (∀ k, k ∉ zs → env'[k]? = env[k]?) ∧ hs'.world = hs.world ∧
-      hs'.heapReq = hs.heapReq :=
+      hs'.heapReq = hs.heapReq ∧ hs.blocks.size ≤ hs'.blocks.size ∧
+      (∀ b, b < hs.blocks.size → hs'.blocks[b]? = hs.blocks[b]?) :=
   deadObjsIn_run hd hb
 
 /-- `Inv` under an environment that agrees with `env` on the U values bound, more U values bound (`zs`: the prologue's
     dead objects). -/
 theorem Inv.bindDead {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env env' : HEnv} {a : Abs} {zs : List Nat} (h : Inv G s base P b r fr env a)
-    (hag : ∀ k ∈ a.dU, env'[k]? = env[k]?) : Inv G s base P b r fr env' ⟨a.dN, zs ++ a.dU, a.slots⟩ :=
+    (hag : ∀ k ∈ a.dU, env'[k]? = env[k]?) : Inv G s base P b r fr env' { a with dU := zs ++ a.dU } :=
   ⟨h.work, h.pending, h.borrows, h.sessions,
     fun v c hv => (h.vals v c hv).imp fun _ hx => ⟨hx.1, by rw [bind_evalOp_agree (h.rho v c hv) hag]; exact hx.2⟩,
     fun v c hv k hk => List.mem_append_right _ (h.rho v c hv k hk), h.roots.agree fun j hj => hag j (h.varsIn j hj),
-    fun j hj => List.mem_append_right _ (h.varsIn j hj), h.body, h.flags, h.envSize, h.baseLe⟩
+    fun j hj => List.mem_append_right _ (h.varsIn j hj), h.body, h.flags, h.envSize, h.baseLe,
+    fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
+      ⟨List.mem_append_right _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
+    h.spent⟩
 
 /-! ## The function -/
 
@@ -918,7 +928,8 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
       deadObjsIn f (liveUBlocks f r chains) pro.body = some zs ∧
       b0.u = u0 ∧ b0.entryBU.phis.isEmpty = true ∧ b0.blkN.params.isEmpty = true ∧
       Abs.le r (headAbsChain b0) (proAbs P body r f zs) = true ∧
-      chains.all (chainTermOk P U r chains) = true then
+      chains.all (chainTermOk P U r chains) = true ∧
+      chains.all (·.exit.spent == 0) = true then
     some ⟨f, fid, body, pro, zs, chains⟩
   else none
 
@@ -976,6 +987,7 @@ structure ShapeFacts (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) 
     Abs.le r (headAbsChain b0) (proAbs P sh.body r sh.f sh.zs) = true
   chains : ∀ cs ∈ sh.chains, ChainFacts P sh.f fns sh.body r cs
   terms : ∀ cs ∈ sh.chains, chainTermOk P U r sh.chains cs = true
+  spentZero : ∀ cs ∈ sh.chains, cs.exit.spent = 0
 
 theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {sh : Shape}
     (h : shapeOf P U fns r = some sh) : ShapeFacts P U fns r sh := by
@@ -984,12 +996,13 @@ theorem shapeFacts {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {s
   split at h
   · next hc =>
     cases h
-    obtain ⟨he, hpp, -, hhelp, -, -, -, hu, hb0p, hb0a, hle, ht⟩ := hc
+    obtain ⟨he, hpp, -, hhelp, -, -, -, hu, hb0p, hb0a, hle, ht, hsp⟩ := hc
     have hn : b0.n = body.entry := by simpa using List.find?_some hb0
     exact ⟨hf, hfid, ⟨func, hfunc, hbody⟩, he, hpro, hpp, hzs, hhelp,
       ⟨b0, List.mem_of_find?_eq_some hb0, hn, by rw [jump?_some hj, hu],
         List.isEmpty_iff.mp hb0p, Array.isEmpty_iff.mp hb0a, hle⟩,
-      chainsOf_facts hchains, List.all_eq_true.mp ht⟩
+      chainsOf_facts hchains, List.all_eq_true.mp ht,
+      fun cs hcs => beq_iff_eq.mp (List.all_eq_true.mp hsp cs hcs)⟩
   · cases h
 
 /-! ## Facts of the checker's pieces -/
@@ -1260,7 +1273,7 @@ def BodyPost (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (b
     (blk : Block) (tail : Option SplitStage) (rest : List Frame) (G : W) (s : InterpState) (w : World) (fr : Frame)
     (a : Abs) (n : Nat) : BOut → Prop
   | .cont env hs =>
-    ∃ G' s' w' fr', G ≤ G' ∧ CellsKeep base s s' ∧
+    ∃ G' s' w' fr', G ≤ G' ∧ CellsKeep base s s' G G' ∧
       Steps P host I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s' w' ∧ fr'.block = fr.block ∧ fr'.stmt = fr.stmt + n ∧
       Inv G' s' base P b r fr' env a ∧ StRel G' s' w' hs ∧
       (∀ stg, tail = some stg →
@@ -1301,7 +1314,7 @@ theorem Sim.bind_post {P : Program} {host : Fe.Host.Host Env World} {I : Executi
     {r : FnRec} {blk : Block} {tail : Option SplitStage} {rest : List Frame} {G : W} {s : InterpState} {w : World}
     {fr : Frame} {a₁ a₂ : Abs} {n₁ n₂ : Nat} {env₁ : HEnv} {hs₁ : Fe.Sonatina.H.State} {o : BOut}
     (h₁ : Sim P host I base b r rest G s w fr a₁ n₁ (.cont env₁ hs₁))
-    (h₂ : ∀ {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame}, G ≤ G₁ → CellsKeep base s s₁ →
+    (h₂ : ∀ {G₁ : W} {s₁ : InterpState} {w₁ : World} {fr₁ : Frame}, G ≤ G₁ → CellsKeep base s s₁ G G₁ →
       Steps P host I ⟨fr :: rest⟩ s w ⟨fr₁ :: rest⟩ s₁ w₁ → fr₁.block = fr.block → fr₁.stmt = fr.stmt + n₁ →
       Inv G₁ s₁ base P b r fr₁ env₁ a₁ → StRel G₁ s₁ w₁ hs₁ →
       BodyPost P host I base b r blk tail rest G₁ s₁ w₁ fr₁ a₂ n₂ o) :
@@ -1311,7 +1324,7 @@ theorem Sim.bind_post {P : Program} {host : Fe.Host.Host Env World} {I : Executi
   cases o with
   | cont env hs =>
     obtain ⟨G₂, s₂, w₂, fr₂, hG₂, hk₂, hst₂, hb₂, hn₂, hinv₂, hrel₂, htail⟩ := hrest
-    exact ⟨G₂, s₂, w₂, fr₂, W.le_trans hG₁ hG₂, hk₁.trans hk₂, hst₁.trans hst₂, hb₂.trans hb₁,
+    exact ⟨G₂, s₂, w₂, fr₂, W.le_trans hG₁ hG₂, hk₁.trans hk₂ hG₁.2.2.2.1, hst₁.trans hst₂, hb₂.trans hb₁,
       by rw [hn₂, hn₁, Nat.add_assoc], hinv₂, hrel₂, htail⟩
   | halt out =>
     obtain ⟨e, ⟨m, s₂, w₂, hst₂, hx⟩, hm⟩ := hrest
@@ -1526,7 +1539,7 @@ theorem body_split_cont {b : Body} {r : FnRec} {blk : Block} {head : BodyHead}
     obtain ⟨_, heq_a, -⟩ := htail sp2.stg rfl
     obtain ⟨ho, hrel', hinv', hgt, hret, hhalt⟩ := h_headSp2 sp2 rfl rfl rfl hval hinv hat hrel
     rw [ho]
-    exact ⟨G, s, w, fr, W.le_refl G, CellsKeep.refl base s, .refl _ _ _, rfl, by simp [segsStepCount],
+    exact ⟨G, s, w, fr, W.le_refl G, CellsKeep.refl base s G, .refl _ _ _, rfl, by simp [segsStepCount],
       heq_a ▸ hinv', hrel', fun stg' hts => by cases hts; exact ⟨hat, hgt, hret, hhalt⟩⟩
   | nil =>
     dsimp only [bodyHeadInsts] at hst
@@ -1578,7 +1591,7 @@ theorem body_split_cont {b : Body} {r : FnRec} {blk : Block} {head : BodyHead}
           rw [hstg_eq] at hpost2
           rcases o with ⟨env'', hs''⟩ | out
           · obtain ⟨G₂, s₂, w₂, fr₂, hG₂, hk₂, hst₂, hb₂, hn₂, hinv₂, hrel₂, htail₂⟩ := hpost2
-            exact ⟨G₂, s₂, w₂, fr₂, W.le_trans hG₁ hG₂, hk₁.trans hk₂, hst₁.trans hst₂, hb₂.trans hb₁,
+            exact ⟨G₂, s₂, w₂, fr₂, W.le_trans hG₁ hG₂, hk₁.trans hk₂ hG₁.2.2.2.1, hst₁.trans hst₂, hb₂.trans hb₁,
               by simp [segsStepCount, hn₁, hn₂], heq_a ▸ hinv₂, hrel₂, htail₂⟩
           · obtain ⟨e, ⟨m, s₂, w₂, hst₂, hx⟩, hm⟩ := hpost2
             exact ⟨e, ⟨m, s₂, w₂, hst₁.trans hst₂, hx⟩, hm⟩
@@ -1843,7 +1856,7 @@ def BlocksMotive (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Na
       (∃ cs ∈ sh.chains, DivMidAt P sh.f fns sh.body r G s base fr env id cs) ∨
       (∃ hk, r.helpers.lookup id = some hk ∧ HelperExit P (specHost regionLen creations) I ⟨fr :: rest⟩ s w hk)) →
     StRel G s w hs →
-    (∀ vals hs', o = .ret vals hs' → ∃ v G' s' w' fr', G ≤ G' ∧ CellsKeep base s s' ∧
+    (∀ vals hs', o = .ret vals hs' → ∃ v G' s' w' fr', G ≤ G' ∧ G'.spent = 0 ∧ CellsKeep base s s' G G' ∧
         Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr' :: rest⟩ s' w' ∧ AtReturn fr' v ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' hs') ∧
     (∀ out, o = .halt out → Quiet rest → ∃ e, (∃ m s' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
@@ -1856,7 +1869,7 @@ def FuncMotive (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
   ∀ (r : FnRec) (sh : Shape) (G : W) (s : InterpState) (w : World) (args : Array Value) (effects : Array (Nat × Ref))
     (rest : List Frame),
     shapeOf P S.module fns r = some sh → g = r.symbol → ArgsRel G s r args effects vs → StRel G s w hs →
-    (∀ vals hs', o = .ret vals hs' → ∃ G' v s' w', G ≤ G' ∧ CellsKeep s.cells.size s s' ∧
+    (∀ vals hs', o = .ret vals hs' → ∃ G' v s' w', G ≤ G' ∧ G'.spent = G.spent ∧ CellsKeep s.cells.size s s' G G' ∧
         ReturnsTo P (specHost regionLen creations) I sh.fid args effects rest s w v s' w' ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' hs') ∧
     (∀ out, o = .halt out → Quiet rest → ∃ e, ExitsWith P (specHost regionLen creations) I sh.fid args effects rest s w e ∧
@@ -2262,16 +2275,13 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
       cases hb
       rw [enter_noPhis F.proPhis] at he
       cases he
-      obtain ⟨env', hs', hout, hag, hw, hh⟩ := deadObjsIn_run F.proBody hbody
+      obtain ⟨env', hs', hout, hag, hw, hh, hsz, hbl⟩ := deadObjsIn_run F.proBody hbody
       cases hout
       obtain ⟨b0, hb0, hn0, hterm, hb0p, -, hle⟩ := F.b0
       rw [hterm] at ht
       simp only [stepTerm, TRes.goto.injEq] at ht
       subst ht
-      have hrel' : StRel G s w hs₂ := by
-        unfold StRel WorldRel at hrel ⊢
-        rw [hw, hh]
-        exact hrel
+      have hrel' : StRel G s w hs₂ := hrel.keepBlocks hw hh hsz hbl
       exact ihr r sh base G s w fr rest hsh rfl
         (.inr (.inl ⟨b0, hb0, rfl, hentry.trans hn0.symm, hst0, fun env₁ he₁ => by
           rw [enter_noPhis hb0p] at he₁
@@ -2314,8 +2324,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl
           (.inr (.inl ⟨ct, hct, rfl, hblk'', hst'', fun env₁ h => hinvT S.module.structs env₁ (by rw [← hu_eq]; exact h)⟩)) hrel'
         refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-        · obtain ⟨v, G'', s'', w'', fr'', hG', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-          exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk', hsteps.trans (.step hstep hsteps'),
+        · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+          exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk' hG.2.2.2.1, hsteps.trans (.step hstep hsteps'),
             hatr, hv, hrel''⟩
         · obtain ⟨e, ⟨m, s'', w'', hst''', hx⟩, hm⟩ := hhalt out heq hq
           exact ⟨e, ⟨m, s'', w'', hsteps.trans (.step hstep hst'''), hx⟩, hm⟩
@@ -2348,8 +2358,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         · obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
             (.inr (.inr (.inr (.inr ⟨hk', hlook, hx⟩)))) hrel'
           refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-          · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-            exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'', hsteps.trans hsteps', hatr, hv, hrel''⟩
+          · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+            exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1, hsteps.trans hsteps', hatr, hv, hrel''⟩
           · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
             exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
         · cases hkS : stg.kind with
@@ -2362,8 +2372,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
                 stg.postExit, remSts, by simpa using hstgs.symm, hlink', rfl, hb₂.trans (hb'.trans hblk), hphis',
                 by rw [hn₂, hst₁, segsStepCount, hst0]; simp [stageStmtCount], hnh', hinv₂⟩))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-            · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'',
+            · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1,
                 (hsteps.trans hsteps₂).trans hsteps', hatr, hv, hrel''⟩
             · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
               exact ⟨e, ⟨m, s'', w'', (hsteps.trans hsteps₂).trans hst''', hx'⟩, hm⟩
@@ -2378,8 +2388,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
                 by rw [hst₁, segsStepCount, hst0]; simp [stageStmtCount],
                 hnp1, hu_eq, hpo_eq, hpe_eq ▸ hinv', hval', hst_eq ▸ hat₁, hb0⟩))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-            · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'', hsteps.trans hsteps', hatr, hv, hrel''⟩
+            · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1, hsteps.trans hsteps', hatr, hv, hrel''⟩
             · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
               exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
           | divChecked =>
@@ -2395,8 +2405,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
                 hb'.trans hblk, by rw [hst₁, segsStepCount, hst0]; simp [stageStmtCount],
                 hst_eq ▸ hat₁, hpe_eq ▸ hinv', hval'⟩)))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-            · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'', hsteps.trans hsteps', hatr, hv, hrel''⟩
+            · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1, hsteps.trans hsteps', hatr, hv, hrel''⟩
             · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
               exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
     · -- ChainCont (case 3): identical to ChainEntry except bU.phis = []
@@ -2446,8 +2456,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl
           (.inr (.inl ⟨ct, hct, rfl, hblk'', hst'', hinvT S.module.structs⟩)) hrel'
         refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-        · obtain ⟨v, G'', s'', w'', fr'', hG', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-          exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk', hsteps.trans (.step hstep hsteps'),
+        · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+          exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk' hG.2.2.2.1, hsteps.trans (.step hstep hsteps'),
             hatr, hv, hrel''⟩
         · obtain ⟨e, ⟨m, s'', w'', hst''', hx⟩, hm⟩ := hhalt out heq hq
           exact ⟨e, ⟨m, s'', w'', hsteps.trans (.step hstep hst'''), hx⟩, hm⟩
@@ -2490,8 +2500,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
         · obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl
             (.inr (.inr (.inr (.inr ⟨hk', hlook, hx⟩)))) hrel'
           refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-          · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-            exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'', hsteps.trans hsteps', hatr, hv, hrel''⟩
+          · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+            exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1, hsteps.trans hsteps', hatr, hv, hrel''⟩
           · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
             exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
         · cases hkS : stg.kind with
@@ -2504,8 +2514,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
                 stg.postExit, remSts, by simpa using hpp, hlink', rfl, hb₂.trans (hb'.trans hblk), hphis',
                 by rw [hn₂, hst₁', stageStmtCount_snoc]; simp [Nat.add_assoc], hnh', hinv₂⟩))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-            · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'',
+            · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1,
                 (hsteps.trans hsteps₂).trans hsteps', hatr, hv, hrel''⟩
             · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
               exact ⟨e, ⟨m, s'', w'', (hsteps.trans hsteps₂).trans hst''', hx'⟩, hm⟩
@@ -2520,8 +2530,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
                 by rw [hst₁', stageStmtCount_snoc]; simp [Nat.add_assoc],
                 hnp1, hu_eq, hpo_eq, hpe_eq ▸ hinv', hval', hst_eq ▸ hat₁, hb0⟩))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-            · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'', hsteps.trans hsteps', hatr, hv, hrel''⟩
+            · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1, hsteps.trans hsteps', hatr, hv, hrel''⟩
             · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
               exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
           | divChecked =>
@@ -2536,8 +2546,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
                 rfl, hbMid, hnu, hst_eq, hpe_eq, hpo_eq, hnp0, hphis', hbUNext,
                 hb'.trans hblk, hst₁', hst_eq ▸ hat₁, hpe_eq ▸ hinv', hval'⟩)))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-            · obtain ⟨v, G'', s'', w'', fr'', hG', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hk.trans hk'', hsteps.trans hsteps', hatr, hv, hrel''⟩
+            · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk'', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+              exact ⟨v, G'', s'', w'', fr'', W.le_trans hG hG', hsp', hk.trans hk'' hG.2.2.2.1, hsteps.trans hsteps', hatr, hv, hrel''⟩
             · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
               exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
     · -- DivMidAt (case 4)
@@ -2558,8 +2568,8 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
             remSts', by simpa using hpp, hlink', hnu, hb'.trans hblk, hphis,
             by simp [hn', hfr_stmt, stageStmtCount_snoc, Nat.add_assoc], hnp0, hpo_eq ▸ hinv'⟩))) hrel₂
         refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
-        · obtain ⟨v, G'', s'', w'', fr'', hG', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
-          exact ⟨v, G'', s'', w'', fr'', hG', hk', hsteps.trans hsteps', hatr, hv, hrel''⟩
+        · obtain ⟨v, G'', s'', w'', fr'', hG', hsp', hk', hsteps', hatr, hv, hrel''⟩ := hret vals hs'' heq
+          exact ⟨v, G'', s'', w'', fr'', hG', hsp', hk', hsteps.trans hsteps', hatr, hv, hrel''⟩
         · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
           exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
     · -- Helper block (case 5)
@@ -2609,7 +2619,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
         obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) ht) hinv'
           (by rw [hb', hblk]; exact CF.blkN) hat.stmt ht
-        exact ⟨v, G', s', w', fr', hG, hk, hsteps, hret, hv, hrel'⟩
+        exact ⟨v, G', s', w', fr', hG, Nat.le_zero.mp (F.spentZero cs hcs ▸ hinv'.spent), hk, hsteps, hret, hv, hrel'⟩
       | cons stg suf' =>
         have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
@@ -2676,7 +2686,7 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
         obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) ht) hinv'
           (by rw [hb', hblk]; exact CF.blkN) hat.stmt ht
-        exact ⟨v, G', s', w', fr', hG, hk, hsteps, hret, hv, hrel'⟩
+        exact ⟨v, G', s', w', fr', hG, Nat.le_zero.mp (F.spentZero cs hcs ▸ hinv'.spent), hk, hsteps, hret, hv, hrel'⟩
       | cons stg suf' =>
         obtain ⟨rfl, rfl, hpos_eq, rfl, -, hlen, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
@@ -2985,11 +2995,17 @@ theorem funcSim_all {P : Program} {fns : List FnRec} {regionLen : Nat} {creation
     obtain ⟨func, hfunc, hbody⟩ := F.body
     obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
     obtain ⟨fr₀, G₀, s₀, w₀, hent, hG₀, hk₀, hblk, hst0, hinv, hrel₀⟩ :=
-      enter_sound (host := specHost regionLen creations) (I := I) hfunc hk F.entry ha hp hrel
+      enter_sound (host := specHost regionLen creations) (I := I) hfunc hk F.entry (ha.forCall hs.heapReq) hp hrel.forCall rfl
     obtain ⟨hret, hhalt⟩ := ihr r sh s.cells.size G₀ s₀ w₀ fr₀ rest hsh rfl (.inl ⟨rfl, hblk, hst0, hinv⟩) hrel₀
     refine ⟨fun vals hs' heq => ?_, fun out heq hq => ?_⟩
-    · obtain ⟨v, G', s', w', fr', hG, hk', hsteps, hatr, hv, hrel'⟩ := hret vals hs' heq
-      exact ⟨G', v, s', w', W.le_trans hG₀ hG, hk₀.trans hk', ⟨fr₀, s₀, w₀, fr', hent, hsteps, hatr⟩, hv, hrel'⟩
+    · obtain ⟨v, G_out, s', w', fr', hG, hsp_out, hk', hsteps, hatr, hv, hrel'⟩ := hret vals hs' heq
+      have hGall : G.forCall G.frozen hs.heapReq ≤ G_out := W.le_trans hG₀ hG
+      refine ⟨G.afterCall G_out, v, s', w',
+        ⟨hGall.1, hGall.2.1, hGall.2.2.1, rfl, rfl, Nat.le_add_right _ _, hGall.2.2.2.2.2.2⟩,
+        by simp [W.afterCall, hsp_out], hk₀.trans hk' hG₀.2.2.2.1,
+        ⟨fr₀, s₀, w₀, fr', hent, hsteps, hatr⟩,
+        ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hGall.2.2.2.1.symm rfl _ hv,
+        hrel.afterCall hrel' hGall.2.2.2.2.1 hGall.2.2.2.1⟩
     · obtain ⟨e, ⟨m, s', w', hsteps, hx⟩, hm⟩ := hhalt out heq hq
       exact ⟨e, .inr ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩, hm⟩
 
@@ -3006,7 +3022,7 @@ def FuncSim (P : Program) (U : HModule) (r : FnRec) : Prop :=
     (st : Fe.Sonatina.H.State) (out : FOut), ExecFunc S I r.symbol vs st out →
   ∀ (W : W) (s : InterpState) (w : World) (args : Array Value) (effects : Array (Nat × Ref)) (rest : List Frame),
     ArgsRel W s r args effects vs → StRel W s w st →
-    (∀ vals st', out = .ret vals st' → ∃ W' v s' w', W ≤ W' ∧ CellsKeep s.cells.size s s' ∧
+    (∀ vals st', out = .ret vals st' → ∃ W' v s' w', W ≤ W' ∧ CellsKeep s.cells.size s s' W W' ∧
         ReturnsTo P (specHost regionLen creations) I f args effects rest s w v s' w' ∧
         ValRel W' s' r.ret v vals.head? ∧ StRel W' s' w' st') ∧
     (∀ o, out = .halt o → Quiet rest → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
@@ -3021,7 +3037,7 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     {st : Fe.Sonatina.H.State} {out : FOut} (h : ExecFunc S I r.symbol vs st out) {G : W} {s : InterpState}
     {w : World} {args : Array Value} {effects : Array (Nat × Ref)} {rest : List Frame}
     (ha : ArgsRel G s r args effects vs) (hs : StRel G s w st) :
-    (∀ vals st', out = .ret vals st' → ∃ G' v s' w', G ≤ G' ∧ CellsKeep s.cells.size s s' ∧
+    (∀ vals st', out = .ret vals st' → ∃ G' v s' w', G ≤ G' ∧ CellsKeep s.cells.size s s' G G' ∧
         ReturnsTo P (specHost regionLen creations) I f args effects rest s w v s' w' ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' st') ∧
     (∀ o, out = .halt o → Quiet rest → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
@@ -3031,7 +3047,8 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     rw [(shapeFacts hsh).fid] at hf
     exact (Option.some.inj hf).symm
   subst hfid
-  exact funcSim_all hall h r sh G s w args effects rest hsh rfl ha hs
+  have hres := funcSim_all (regionLen := regionLen) (creations := creations) hall h r sh G s w args effects rest hsh rfl ha hs
+  exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq; ⟨G', v, s', w', hG, hk, hret, hv, hrel⟩, hres.2⟩
 
 /-- **The checker's soundness**: each plan of a set `checkFns` accepts is a simulation (`FuncSim`). -/
 theorem checkFn_sound {P : Program} {U : HModule} {fs : List FnRec} {r : FnRec} (hc : checkFns P U fs = true)

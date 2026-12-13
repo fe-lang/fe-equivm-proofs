@@ -166,9 +166,9 @@ def callOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st
           (r'.params.zip ops).all (fun (p, o) => callParamOk P b r a args effs p o) = true ∧
           v < b.values.size ∧ valClass P b v = some r'.ret then
         match dsts with
-        | [] => if valIs r v none = true then some ⟨(v, r'.ret) :: a.dN, a.dU, a.slots⟩ else none
+        | [] => if valIs r v none = true then some { a with dN := (v, r'.ret) :: a.dN } else none
         | [(y, _)] =>
-          if y ∉ a.dU ∧ valIs r v (some (.var y)) = true then some ⟨(v, r'.ret) :: a.dN, y :: a.dU, a.slots⟩ else none
+          if y ∉ a.dU ∧ valIs r v (some (.var y)) = true then some { a with dN := (v, r'.ret) :: a.dN, dU := y :: a.dU } else none
         | _ => none
       else none
     | _, _ => none
@@ -183,9 +183,9 @@ theorem callOk_cases {P : Program} {fns : List FnRec} {b : Body} {r : FnRec} {a 
       (∀ e ∈ effs, (effectArgSrc P b r a e).isSome) ∧
       (∀ p o, (p, o) ∈ r'.params.zip ops → callParamOk P b r a args effs p o = true) ∧ v < b.values.size ∧
       valClass P b v = some r'.ret ∧
-      ((i.dsts = [] ∧ r.val v = none ∧ a' = ⟨(v, r'.ret) :: a.dN, a.dU, a.slots⟩) ∨
+      ((i.dsts = [] ∧ r.val v = none ∧ a' = { a with dN := (v, r'.ret) :: a.dN }) ∨
         (∃ y t, i.dsts = [(y, t)] ∧ y ∉ a.dU ∧ r.val v = some (.var y) ∧
-          a' = ⟨(v, r'.ret) :: a.dN, y :: a.dU, a.slots⟩)) := by
+          a' = { a with dN := (v, r'.ret) :: a.dN, dU := y :: a.dU })) := by
   unfold callOk at hok
   split at hok
   · next dsts g ops =>
@@ -691,7 +691,7 @@ def CalleeRet (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (
     (hs' : Fe.Sonatina.H.State) : Prop :=
   ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
     func.kind = .body owner proj dimpl res body ∧
-    ∀ argv effects rest, ArgsRel G s r' argv effects vs → ∃ G' x s' w', G ≤ G' ∧ CellsKeep s.cells.size s s' ∧
+    ∀ argv effects rest, ArgsRel G s r' argv effects vs → ∃ G' x s' w', G ≤ G' ∧ G'.spent = G.spent ∧ CellsKeep s.cells.size s s' G G' ∧
       ReturnsTo P host I f argv effects rest s w x s' w' ∧ ValRel G' s' r'.ret x vals.head? ∧ StRel G' s' w' hs'
 
 /-- The caller frames `rest` under a frame that halts are quiet: each has no work, holds no lane copy
@@ -849,13 +849,13 @@ theorem call_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
   simp only at hkind
   subst hkind
   obtain ⟨argv, refs, hargv, hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
-  obtain ⟨G', x, s', w', hG, hk, ⟨fr₀, s₀, w₀, frR, hent, hsteps, hatr⟩, hx, hrel'⟩ :=
+  obtain ⟨G', x, s', w', hG, hsp, hk, ⟨fr₀, s₀, w₀, frR, hent, hsteps, hatr⟩, hx, hrel'⟩ :=
     hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs
   have hv' : v < fr.env.size := hinv.envSize ▸ hv
   refine ⟨G', s', w', (fr.setVal v x).succ, hG, hk.mono hinv.baseLe,
     (steps_invoke hat hfunc hfk hargv hrefs hent).trans (hsteps.trans
       (Fold.steps_return hatr hinv.frOk hat.block hat.stmt hv')), rfl, rfl, ?_, hrel'⟩
-  have hinv' := hinv.mono hG hk
+  have hinv' := hinv.mono hG hk (hsp ▸ hinv.spent)
   rcases hres with ⟨hd, hvn, rfl⟩ | ⟨y, t, hd, hy, hvy, rfl⟩
   · rw [hd] at hb
     have hvals : vals = [] := by
