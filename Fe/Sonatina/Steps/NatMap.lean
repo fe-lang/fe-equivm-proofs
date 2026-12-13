@@ -13,7 +13,7 @@ namespace Fe.Sonatina.Steps
     halved. -/
 inductive NatMap (α : Type) where
   | empty
-  | node (here : Option α) (zero one : NatMap α)
+  | node (here : Option α) (c0 c1 c2 c3 : NatMap α)
   deriving Inhabited
 
 namespace NatMap
@@ -22,51 +22,69 @@ variable {α : Type}
 
 def find? : NatMap α → Nat → Option α
   | .empty, _ => none
-  | .node h z o, k =>
+  | .node h c0 c1 c2 c3, k =>
     match k with
     | 0 => h
     | _ =>
-      match Nat.mod k 2 with
-      | 0 => z.find? (Nat.div k 2)
-      | _ => o.find? (Nat.div k 2)
+      match Nat.mod k 4 with
+      | 0 => c0.find? (Nat.div k 4)
+      | 1 => c1.find? (Nat.div k 4)
+      | 2 => c2.find? (Nat.div k 4)
+      | _ => c3.find? (Nat.div k 4)
 
 /-- Insert at key `k`, with fuel at least `k`. -/
 def insertAux (v : α) : Nat → NatMap α → Nat → NatMap α
-  | _, .empty, 0 => .node (some v) .empty .empty
-  | _, .node _ z o, 0 => .node (some v) z o
+  | _, .empty, 0 => .node (some v) .empty .empty .empty .empty
+  | _, .node _ c0 c1 c2 c3, 0 => .node (some v) c0 c1 c2 c3
   | 0, t, _ + 1 => t
   | fuel + 1, .empty, k@(_ + 1) =>
-    match Nat.mod k 2 with
-    | 0 => .node none (insertAux v fuel .empty (Nat.div k 2)) .empty
-    | _ => .node none .empty (insertAux v fuel .empty (Nat.div k 2))
-  | fuel + 1, .node h z o, k@(_ + 1) =>
-    match Nat.mod k 2 with
-    | 0 => .node h (insertAux v fuel z (Nat.div k 2)) o
-    | _ => .node h z (insertAux v fuel o (Nat.div k 2))
+    match Nat.mod k 4 with
+    | 0 => .node none (insertAux v fuel .empty (Nat.div k 4)) .empty .empty .empty
+    | 1 => .node none .empty (insertAux v fuel .empty (Nat.div k 4)) .empty .empty
+    | 2 => .node none .empty .empty (insertAux v fuel .empty (Nat.div k 4)) .empty
+    | _ => .node none .empty .empty .empty (insertAux v fuel .empty (Nat.div k 4))
+  | fuel + 1, .node h c0 c1 c2 c3, k@(_ + 1) =>
+    match Nat.mod k 4 with
+    | 0 => .node h (insertAux v fuel c0 (Nat.div k 4)) c1 c2 c3
+    | 1 => .node h c0 (insertAux v fuel c1 (Nat.div k 4)) c2 c3
+    | 2 => .node h c0 c1 (insertAux v fuel c2 (Nat.div k 4)) c3
+    | _ => .node h c0 c1 c2 (insertAux v fuel c3 (Nat.div k 4))
 
 def insert (t : NatMap α) (k : Nat) (v : α) : NatMap α := insertAux v k t k
 
 /-- Insert `v` at key `k` with fuel, returning `none` if `k` is already mapped. -/
 def insertNewAux (v : α) : Nat → NatMap α → Nat → Option (NatMap α)
-  | _, .empty, 0 => some (.node (some v) .empty .empty)
-  | _, .node none z o, 0 => some (.node (some v) z o)
-  | _, .node (some _) _ _, 0 => none
+  | _, .empty, 0 => some (.node (some v) .empty .empty .empty .empty)
+  | _, .node none c0 c1 c2 c3, 0 => some (.node (some v) c0 c1 c2 c3)
+  | _, .node (some _) _ _ _ _, 0 => none
   | 0, _, _ + 1 => none
   | fuel + 1, .empty, k@(_ + 1) =>
-    match Nat.mod k 2 with
-    | 0 => match insertNewAux v fuel .empty (Nat.div k 2) with
-      | some z' => some (.node none z' .empty)
+    match Nat.mod k 4 with
+    | 0 => match insertNewAux v fuel .empty (Nat.div k 4) with
+      | some c' => some (.node none c' .empty .empty .empty)
       | none => none
-    | _ => match insertNewAux v fuel .empty (Nat.div k 2) with
-      | some o' => some (.node none .empty o')
+    | 1 => match insertNewAux v fuel .empty (Nat.div k 4) with
+      | some c' => some (.node none .empty c' .empty .empty)
       | none => none
-  | fuel + 1, .node h z o, k@(_ + 1) =>
-    match Nat.mod k 2 with
-    | 0 => match insertNewAux v fuel z (Nat.div k 2) with
-      | some z' => some (.node h z' o)
+    | 2 => match insertNewAux v fuel .empty (Nat.div k 4) with
+      | some c' => some (.node none .empty .empty c' .empty)
       | none => none
-    | _ => match insertNewAux v fuel o (Nat.div k 2) with
-      | some o' => some (.node h z o')
+    | _ => match insertNewAux v fuel .empty (Nat.div k 4) with
+      | some c' => some (.node none .empty .empty .empty c')
+      | none => none
+  | fuel + 1, .node h c0 c1 c2 c3, k@(_ + 1) =>
+    match Nat.mod k 4 with
+    | 0 => match insertNewAux v fuel c0 (Nat.div k 4) with
+      | some c' => some (.node h c' c1 c2 c3)
+      | none => none
+    | 1 => match insertNewAux v fuel c1 (Nat.div k 4) with
+      | some c' => some (.node h c0 c' c2 c3)
+      | none => none
+    | 2 => match insertNewAux v fuel c2 (Nat.div k 4) with
+      | some c' => some (.node h c0 c1 c' c3)
+      | none => none
+    | _ => match insertNewAux v fuel c3 (Nat.div k 4) with
+      | some c' => some (.node h c0 c1 c2 c')
       | none => none
 
 /-- Insert `v` at key `k` if absent, returning `none` if `k` is already mapped (`insertNew_spec`). -/
@@ -74,204 +92,205 @@ def insertNew (t : NatMap α) (k : Nat) (v : α) : Option (NatMap α) := insertN
 
 @[simp] theorem find?_empty (k : Nat) : (empty : NatMap α).find? k = none := rfl
 
-private theorem div_lt_of_succ_le {k fuel : Nat} (hk : k + 1 ≤ fuel + 1) : (k + 1) / 2 ≤ fuel := by
-  have h1 : (k + 1) / 2 < k + 1 := Nat.div_lt_self (Nat.succ_pos k) (by decide)
+private theorem div4_lt_of_succ_le {k fuel : Nat} (hk : k + 1 ≤ fuel + 1) : (k + 1) / 4 ≤ fuel := by
+  have h1 : (k + 1) / 4 < k + 1 := Nat.div_lt_self (Nat.succ_pos k) (by decide)
   exact Nat.le_of_lt_succ (Nat.lt_of_lt_of_le h1 hk)
 
-private theorem eq_of_div_mod {a b : Nat} (hd : a / 2 = b / 2) (hm : a % 2 = b % 2) : a = b := by
-  have ha := Nat.div_add_mod a 2
-  have hb := Nat.div_add_mod b 2
+private theorem eq_of_div4_mod4 {a b : Nat} (hd : a / 4 = b / 4) (hm : a % 4 = b % 4) : a = b := by
+  have ha := Nat.div_add_mod a 4
+  have hb := Nat.div_add_mod b 4
   rw [hd, hm] at ha
   exact ha.symm.trans hb
 
-private theorem ne_of_mod_ne {a b : Nat} (h : a % 2 ≠ b % 2) : a ≠ b := fun he => h (he ▸ rfl)
-private theorem ne_of_div_ne {a b : Nat} (h : a / 2 ≠ b / 2) : a ≠ b := fun he => h (he ▸ rfl)
+private theorem ne_of_mod4_ne {a b : Nat} (h : a % 4 ≠ b % 4) : a ≠ b := fun he => h (he ▸ rfl)
+private theorem ne_of_div4_ne {a b : Nat} (h : a / 4 ≠ b / 4) : a ≠ b := fun he => h (he ▸ rfl)
 
-private theorem mod_two_eq_one {a : Nat} (h : a % 2 ≠ 0) : a % 2 = 1 := by
-  cases hm : a % 2 with
-  | zero => exact absurd hm h
-  | succ n =>
-    cases n with
-    | zero => rfl
-    | succ m =>
-      have hlt : a % 2 < 2 := Nat.mod_lt a (by decide)
-      rw [hm] at hlt
-      exact absurd hlt (Nat.not_lt_of_ge (Nat.succ_le_succ (Nat.succ_le_succ (Nat.zero_le m))))
+private def childOf (c0 c1 c2 c3 : NatMap α) : Nat → NatMap α
+  | 0 => c0
+  | 1 => c1
+  | 2 => c2
+  | _ => c3
 
-private theorem find?_node_eq (h : Option α) (z o : NatMap α) (k : Nat) :
-    (NatMap.node h z o).find? k =
-      if k = 0 then h else if k % 2 = 0 then z.find? (k / 2) else o.find? (k / 2) := by
+private def setChild (c0 c1 c2 c3 : NatMap α) (r : Nat) (x : NatMap α) :
+    NatMap α × NatMap α × NatMap α × NatMap α :=
+  match r with
+  | 0 => (x, c1, c2, c3)
+  | 1 => (c0, x, c2, c3)
+  | 2 => (c0, c1, x, c3)
+  | _ => (c0, c1, c2, x)
+
+private theorem childOf_empty (r : Nat) : childOf (.empty : NatMap α) .empty .empty .empty r = .empty := by
+  cases r with
+  | zero => rfl
+  | succ r1 => cases r1 with | zero => rfl | succ r2 => cases r2 <;> rfl
+
+private theorem childOf_setChild (c0 c1 c2 c3 x : NatMap α) {r r' : Nat} (hr : r < 4) (hr' : r' < 4) :
+    let q := setChild c0 c1 c2 c3 r x
+    childOf q.1 q.2.1 q.2.2.1 q.2.2.2 r' = if r' = r then x else childOf c0 c1 c2 c3 r' := by
+  match r, r' with
+  | 0, 0 | 1, 1 | 2, 2 | 3, 3 => simp [setChild, childOf]
+  | 0, 1 | 0, 2 | 0, 3 | 1, 0 | 1, 2 | 1, 3 | 2, 0 | 2, 1 | 2, 3 | 3, 0 | 3, 1 | 3, 2 =>
+    simp [setChild, childOf]
+  | _ + 4, _ => exact absurd hr (Nat.not_lt_of_ge (Nat.le_add_left 4 _))
+  | _, _ + 4 => exact absurd hr' (Nat.not_lt_of_ge (Nat.le_add_left 4 _))
+
+private theorem find?_node_eq (h : Option α) (c0 c1 c2 c3 : NatMap α) (k : Nat) :
+    (NatMap.node h c0 c1 c2 c3).find? k =
+      if k = 0 then h else (childOf c0 c1 c2 c3 (k % 4)).find? (k / 4) := by
   cases k with
   | zero => rfl
   | succ n =>
     simp only [find?, Nat.succ_ne_zero, ↓reduceIte]
-    change (match (n + 1) % 2 with | 0 => z.find? ((n + 1) / 2) | _ => o.find? ((n + 1) / 2)) = _
-    exact if hm : (n + 1) % 2 = 0 then by
-      rw [hm]; simp only [↓reduceIte]
-    else by
-      rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
+    change (match (n + 1) % 4 with
+      | 0 => c0.find? ((n + 1) / 4)
+      | 1 => c1.find? ((n + 1) / 4)
+      | 2 => c2.find? ((n + 1) / 4)
+      | _ => c3.find? ((n + 1) / 4)) = _
+    cases (n + 1) % 4 with
+    | zero => rfl
+    | succ r1 => cases r1 with | zero => rfl | succ r2 => cases r2 <;> rfl
 
 private theorem insertAux_empty_succ (v : α) (fuel k : Nat) :
-    insertAux v (fuel + 1) .empty (k + 1) =
-      if (k + 1) % 2 = 0 then NatMap.node none (insertAux v fuel .empty ((k + 1) / 2)) .empty
-      else NatMap.node none .empty (insertAux v fuel .empty ((k + 1) / 2)) := by
-  change (match (k + 1) % 2 with
-    | 0 => NatMap.node none (insertAux v fuel .empty ((k + 1) / 2)) .empty
-    | _ => NatMap.node none .empty (insertAux v fuel .empty ((k + 1) / 2))) = _
-  exact if hm : (k + 1) % 2 = 0 then by
-    rw [hm]; simp only [↓reduceIte]
-  else by
-    rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
+    let q := setChild (.empty : NatMap α) .empty .empty .empty ((k + 1) % 4)
+      (insertAux v fuel .empty ((k + 1) / 4))
+    insertAux v (fuel + 1) .empty (k + 1) = NatMap.node none q.1 q.2.1 q.2.2.1 q.2.2.2 := by
+  change (match (k + 1) % 4 with
+    | 0 => NatMap.node none (insertAux v fuel .empty ((k + 1) / 4)) .empty .empty .empty
+    | 1 => NatMap.node none .empty (insertAux v fuel .empty ((k + 1) / 4)) .empty .empty
+    | 2 => NatMap.node none .empty .empty (insertAux v fuel .empty ((k + 1) / 4)) .empty
+    | _ => NatMap.node none .empty .empty .empty (insertAux v fuel .empty ((k + 1) / 4))) = _
+  cases (k + 1) % 4 with
+  | zero => rfl
+  | succ r1 => cases r1 with | zero => rfl | succ r2 => cases r2 <;> rfl
 
-private theorem insertAux_node_succ (v : α) (fuel : Nat) (h : Option α) (z o : NatMap α) (k : Nat) :
-    insertAux v (fuel + 1) (.node h z o) (k + 1) =
-      if (k + 1) % 2 = 0 then NatMap.node h (insertAux v fuel z ((k + 1) / 2)) o
-      else NatMap.node h z (insertAux v fuel o ((k + 1) / 2)) := by
-  change (match (k + 1) % 2 with
-    | 0 => NatMap.node h (insertAux v fuel z ((k + 1) / 2)) o
-    | _ => NatMap.node h z (insertAux v fuel o ((k + 1) / 2))) = _
-  exact if hm : (k + 1) % 2 = 0 then by
-    rw [hm]; simp only [↓reduceIte]
-  else by
-    rw [mod_two_eq_one hm]; simp only [Nat.one_ne_zero, ↓reduceIte]
+private theorem insertAux_node_succ (v : α) (fuel : Nat) (h : Option α) (c0 c1 c2 c3 : NatMap α) (k : Nat) :
+    let r := (k + 1) % 4
+    let q := setChild c0 c1 c2 c3 r (insertAux v fuel (childOf c0 c1 c2 c3 r) ((k + 1) / 4))
+    insertAux v (fuel + 1) (.node h c0 c1 c2 c3) (k + 1) = NatMap.node h q.1 q.2.1 q.2.2.1 q.2.2.2 := by
+  change (match (k + 1) % 4 with
+    | 0 => NatMap.node h (insertAux v fuel c0 ((k + 1) / 4)) c1 c2 c3
+    | 1 => NatMap.node h c0 (insertAux v fuel c1 ((k + 1) / 4)) c2 c3
+    | 2 => NatMap.node h c0 c1 (insertAux v fuel c2 ((k + 1) / 4)) c3
+    | _ => NatMap.node h c0 c1 c2 (insertAux v fuel c3 ((k + 1) / 4))) = _
+  cases (k + 1) % 4 with
+  | zero => rfl
+  | succ r1 => cases r1 with | zero => rfl | succ r2 => cases r2 <;> rfl
 
 theorem find?_insertAux (v : α) :
     ∀ (fuel : Nat) (t : NatMap α) (k k' : Nat), k ≤ fuel →
       (insertAux v fuel t k).find? k' = if k' = k then some v else t.find? k'
   | fuel, .empty, 0, k', _ => by
-    cases fuel <;> simp only [insertAux, find?_node_eq, find?_empty] <;>
-      exact if h0 : k' = 0 then by simp only [h0, ↓reduceIte] else by simp only [h0, ↓reduceIte, ite_self]
-  | fuel, .node h z o, 0, k', _ => by
+    cases fuel <;> simp only [insertAux, find?_node_eq, childOf_empty, find?_empty] <;>
+      exact if h0 : k' = 0 then by simp only [h0, ↓reduceIte] else by simp only [h0, ↓reduceIte]
+  | fuel, .node h c0 c1 c2 c3, 0, k', _ => by
     cases fuel <;> simp only [insertAux, find?_node_eq] <;>
       exact if h0 : k' = 0 then by simp only [h0, ↓reduceIte] else by simp only [h0, ↓reduceIte]
   | 0, t, k + 1, k', hk => absurd hk (Nat.not_succ_le_zero k)
   | fuel + 1, .empty, k + 1, k', hk => by
-    have hf := div_lt_of_succ_le hk
-    have IH := fun t k' => find?_insertAux v fuel t ((k + 1) / 2) k' hf
-    rw [insertAux_empty_succ]
-    exact if hmod : (k + 1) % 2 = 0 then by
-      simp only [hmod, ↓reduceIte, find?_node_eq, find?_empty, IH]
-      exact if hk0 : k' = 0 then by
-        subst hk0; simp only [↓reduceIte, Nat.zero_ne_add_one]
-      else by
-        simp only [hk0, ↓reduceIte]
-        exact if hm' : k' % 2 = 0 then by
-          simp only [hm', ↓reduceIte]
-          exact if hdiv : k' / 2 = (k + 1) / 2 then by
-            have heq := eq_of_div_mod hdiv (hm'.trans hmod.symm)
-            simp only [heq, ↓reduceIte]
-          else by
-            have hne := ne_of_div_ne hdiv
-            simp only [hdiv, hne, ↓reduceIte]
-        else by
-          have hne := ne_of_mod_ne (fun he => hm' (he.trans hmod))
-          simp only [hm', hne, ↓reduceIte]
+    have hf := div4_lt_of_succ_le hk
+    rw [insertAux_empty_succ, find?_node_eq]
+    exact if hk0 : k' = 0 then by
+      subst hk0; simp only [↓reduceIte, Nat.zero_ne_add_one, find?_empty]
     else by
-      simp only [hmod, ↓reduceIte, find?_node_eq, find?_empty, IH]
-      exact if hk0 : k' = 0 then by
-        subst hk0; simp only [↓reduceIte, Nat.zero_ne_add_one]
-      else by
-        simp only [hk0, ↓reduceIte]
-        exact if hm' : k' % 2 = 0 then by
-          have hne := ne_of_mod_ne (fun he => hmod (he.symm.trans hm'))
-          simp only [hm', hne, ↓reduceIte]
+      simp only [hk0, ↓reduceIte]
+      rw [childOf_setChild _ _ _ _ _ (Nat.mod_lt _ (by decide)) (Nat.mod_lt _ (by decide))]
+      exact if hm : k' % 4 = (k + 1) % 4 then by
+        simp only [hm, ↓reduceIte, find?_insertAux v fuel .empty ((k + 1) / 4) (k' / 4) hf, find?_empty]
+        exact if hd : k' / 4 = (k + 1) / 4 then by
+          have heq := eq_of_div4_mod4 hd hm
+          simp only [heq, ↓reduceIte]
         else by
-          simp only [hm', ↓reduceIte]
-          exact if hdiv : k' / 2 = (k + 1) / 2 then by
-            have heq := eq_of_div_mod hdiv ((mod_two_eq_one hm').trans (mod_two_eq_one hmod).symm)
-            simp only [heq, ↓reduceIte]
-          else by
-            have hne := ne_of_div_ne hdiv
-            simp only [hdiv, hne, ↓reduceIte]
-  | fuel + 1, .node h z o, k + 1, k', hk => by
-    have hf := div_lt_of_succ_le hk
-    have IH := fun t k' => find?_insertAux v fuel t ((k + 1) / 2) k' hf
-    rw [insertAux_node_succ]
-    exact if hmod : (k + 1) % 2 = 0 then by
-      simp only [hmod, ↓reduceIte, find?_node_eq, IH]
-      exact if hk0 : k' = 0 then by
-        subst hk0; simp only [↓reduceIte, Nat.zero_ne_add_one]
+          have hne := ne_of_div4_ne hd
+          simp only [hd, hne, ↓reduceIte]
       else by
-        simp only [hk0, ↓reduceIte]
-        exact if hm' : k' % 2 = 0 then by
-          simp only [hm', ↓reduceIte]
-          exact if hdiv : k' / 2 = (k + 1) / 2 then by
-            have heq := eq_of_div_mod hdiv (hm'.trans hmod.symm)
-            simp only [heq, ↓reduceIte]
-          else by
-            have hne := ne_of_div_ne hdiv
-            simp only [hdiv, hne, ↓reduceIte]
-        else by
-          have hne := ne_of_mod_ne (fun he => hm' (he.trans hmod))
-          simp only [hm', hne, ↓reduceIte]
+        have hne := ne_of_mod4_ne hm
+        simp only [hm, hne, ↓reduceIte, childOf_empty, find?_empty]
+  | fuel + 1, .node h c0 c1 c2 c3, k + 1, k', hk => by
+    have hf := div4_lt_of_succ_le hk
+    rw [insertAux_node_succ, find?_node_eq]
+    exact if hk0 : k' = 0 then by
+      subst hk0; simp only [↓reduceIte, Nat.zero_ne_add_one, find?_node_eq]
     else by
-      simp only [hmod, ↓reduceIte, find?_node_eq, IH]
-      exact if hk0 : k' = 0 then by
-        subst hk0; simp only [↓reduceIte, Nat.zero_ne_add_one]
-      else by
-        simp only [hk0, ↓reduceIte]
-        exact if hm' : k' % 2 = 0 then by
-          have hne := ne_of_mod_ne (fun he => hmod (he.symm.trans hm'))
-          simp only [hm', hne, ↓reduceIte]
+      simp only [hk0, ↓reduceIte]
+      rw [childOf_setChild _ _ _ _ _ (Nat.mod_lt _ (by decide)) (Nat.mod_lt _ (by decide))]
+      exact if hm : k' % 4 = (k + 1) % 4 then by
+        simp only [hm, ↓reduceIte, find?_insertAux v fuel _ ((k + 1) / 4) (k' / 4) hf, find?_node_eq, hk0]
+        exact if hd : k' / 4 = (k + 1) / 4 then by
+          have heq := eq_of_div4_mod4 hd hm
+          simp only [heq, ↓reduceIte]
         else by
-          simp only [hm', ↓reduceIte]
-          exact if hdiv : k' / 2 = (k + 1) / 2 then by
-            have heq := eq_of_div_mod hdiv ((mod_two_eq_one hm').trans (mod_two_eq_one hmod).symm)
-            simp only [heq, ↓reduceIte]
-          else by
-            have hne := ne_of_div_ne hdiv
-            simp only [hdiv, hne, ↓reduceIte]
+          have hne := ne_of_div4_ne hd
+          simp only [hd, hne, ↓reduceIte]
+      else by
+        have hne := ne_of_mod4_ne hm
+        simp only [hm, hne, ↓reduceIte, find?_node_eq, hk0]
 
 @[simp] theorem find?_insert (t : NatMap α) (k k' : Nat) (v : α) :
     (t.insert k v).find? k' = if k' = k then some v else t.find? k' :=
   find?_insertAux v k t k k' (Nat.le_refl k)
 
+private theorem insertNewAux_empty_succ (v : α) (fuel k : Nat) :
+    insertNewAux v (fuel + 1) .empty (k + 1) =
+      match insertNewAux v fuel .empty ((k + 1) / 4) with
+      | some c' =>
+        let q := setChild (.empty : NatMap α) .empty .empty .empty ((k + 1) % 4) c'
+        some (NatMap.node none q.1 q.2.1 q.2.2.1 q.2.2.2)
+      | none => none := by
+  change (match (k + 1) % 4 with
+    | 0 => match insertNewAux v fuel .empty ((k + 1) / 4) with
+      | some c' => some (NatMap.node none c' .empty .empty .empty) | none => none
+    | 1 => match insertNewAux v fuel .empty ((k + 1) / 4) with
+      | some c' => some (NatMap.node none .empty c' .empty .empty) | none => none
+    | 2 => match insertNewAux v fuel .empty ((k + 1) / 4) with
+      | some c' => some (NatMap.node none .empty .empty c' .empty) | none => none
+    | _ => match insertNewAux v fuel .empty ((k + 1) / 4) with
+      | some c' => some (NatMap.node none .empty .empty .empty c') | none => none) = _
+  cases (k + 1) % 4 with
+  | zero => rfl
+  | succ r1 => cases r1 with | zero => rfl | succ r2 => cases r2 <;> rfl
+
+private theorem insertNewAux_node_succ (v : α) (fuel : Nat) (h : Option α) (c0 c1 c2 c3 : NatMap α) (k : Nat) :
+    insertNewAux v (fuel + 1) (.node h c0 c1 c2 c3) (k + 1) =
+      match insertNewAux v fuel (childOf c0 c1 c2 c3 ((k + 1) % 4)) ((k + 1) / 4) with
+      | some c' =>
+        let q := setChild c0 c1 c2 c3 ((k + 1) % 4) c'
+        some (NatMap.node h q.1 q.2.1 q.2.2.1 q.2.2.2)
+      | none => none := by
+  have hstep : insertNewAux v (fuel + 1) (.node h c0 c1 c2 c3) (k + 1) =
+      match (k + 1) % 4 with
+      | 0 => match insertNewAux v fuel c0 ((k + 1) / 4) with
+        | some c' => some (NatMap.node h c' c1 c2 c3) | none => none
+      | 1 => match insertNewAux v fuel c1 ((k + 1) / 4) with
+        | some c' => some (NatMap.node h c0 c' c2 c3) | none => none
+      | 2 => match insertNewAux v fuel c2 ((k + 1) / 4) with
+        | some c' => some (NatMap.node h c0 c1 c' c3) | none => none
+      | _ => match insertNewAux v fuel c3 ((k + 1) / 4) with
+        | some c' => some (NatMap.node h c0 c1 c2 c') | none => none := by
+    cases h <;> rfl
+  rw [hstep]
+  cases (k + 1) % 4 with
+  | zero => rfl
+  | succ r1 => cases r1 with | zero => rfl | succ r2 => cases r2 <;> rfl
+
 theorem insertNewAux_spec (v : α) :
     ∀ (fuel : Nat) (t : NatMap α) (k : Nat), k ≤ fuel →
       insertNewAux v fuel t k = if (t.find? k).isNone then some (insertAux v fuel t k) else none
   | fuel, .empty, 0, _ => by cases fuel <;> rfl
-  | fuel, .node none z o, 0, _ => by cases fuel <;> rfl
-  | fuel, .node (some _) z o, 0, _ => by cases fuel <;> rfl
+  | fuel, .node none c0 c1 c2 c3, 0, _ => by cases fuel <;> rfl
+  | fuel, .node (some _) c0 c1 c2 c3, 0, _ => by cases fuel <;> rfl
   | 0, _, k + 1, hk => absurd hk (Nat.not_succ_le_zero k)
   | fuel + 1, .empty, k + 1, hk => by
-    have hf := div_lt_of_succ_le hk
-    have ih := insertNewAux_spec v fuel .empty ((k + 1) / 2) hf
+    have hf := div4_lt_of_succ_le hk
+    have ih := insertNewAux_spec v fuel .empty ((k + 1) / 4) hf
     simp only [find?_empty, Option.isNone_none, ↓reduceIte] at ih ⊢
-    change (match (k + 1) % 2 with
-      | 0 => match insertNewAux v fuel .empty ((k + 1) / 2) with
-        | some z' => some (NatMap.node none z' .empty)
-        | none => none
-      | _ => match insertNewAux v fuel .empty ((k + 1) / 2) with
-        | some o' => some (NatMap.node none .empty o')
-        | none => none) = _
-    rw [insertAux_empty_succ]
-    exact if hm : (k + 1) % 2 = 0 then by
-      rw [hm, ih]; simp only [↓reduceIte]
-    else by
-      rw [mod_two_eq_one hm, ih]; simp only [Nat.one_ne_zero, ↓reduceIte]
-  | fuel + 1, .node h z o, k + 1, hk => by
-    have hf := div_lt_of_succ_le hk
-    have hstep : insertNewAux v (fuel + 1) (.node h z o) (k + 1) =
-        match (k + 1) % 2 with
-        | 0 => match insertNewAux v fuel z ((k + 1) / 2) with
-          | some z' => some (NatMap.node h z' o)
-          | none => none
-        | _ => match insertNewAux v fuel o ((k + 1) / 2) with
-          | some o' => some (NatMap.node h z o')
-          | none => none := by
-      cases h <;> rfl
-    rw [hstep, find?_node_eq, insertAux_node_succ]
+    rw [insertNewAux_empty_succ, ih, insertAux_empty_succ]
+  | fuel + 1, .node h c0 c1 c2 c3, k + 1, hk => by
+    have hf := div4_lt_of_succ_le hk
+    rw [insertNewAux_node_succ, find?_node_eq, insertAux_node_succ]
     simp only [Nat.succ_ne_zero, ↓reduceIte]
-    exact if hm : (k + 1) % 2 = 0 then by
-      rw [hm]
-      have ih := insertNewAux_spec v fuel z ((k + 1) / 2) hf
-      rw [ih]
-      cases z.find? ((k + 1) / 2) <;> simp
-    else by
-      rw [mod_two_eq_one hm]
-      have ih := insertNewAux_spec v fuel o ((k + 1) / 2) hf
-      rw [ih]
-      cases o.find? ((k + 1) / 2) <;> simp
+    have ih := insertNewAux_spec v fuel (childOf c0 c1 c2 c3 ((k + 1) % 4)) ((k + 1) / 4) hf
+    rw [ih]
+    cases (childOf c0 c1 c2 c3 ((k + 1) % 4)).find? ((k + 1) / 4) <;> simp
 
 /-- `insertNew` succeeds with `some (t.insert k v)` iff `k` is absent from `t`. -/
 theorem insertNew_spec (t : NatMap α) (k : Nat) (v : α) :
@@ -282,8 +301,9 @@ theorem insertNew_spec (t : NatMap α) (k : Nat) (v : α) :
 def merge : NatMap α → NatMap α → NatMap α
   | .empty, b => b
   | a, .empty => a
-  | .node ha za oa, .node hb zb ob =>
-    .node (match ha with | some _ => ha | none => hb) (merge za zb) (merge oa ob)
+  | .node ha a0 a1 a2 a3, .node hb b0 b1 b2 b3 =>
+    .node (match ha with | some _ => ha | none => hb)
+      (merge a0 b0) (merge a1 b1) (merge a2 b2) (merge a3 b3)
 
 /-- Pairwise left-biased merge of adjacent maps in a list. -/
 def mergePairs : List (NatMap α) → List (NatMap α)
@@ -307,12 +327,12 @@ def mergeAll (ms : List (NatMap α)) : NatMap α := mergeAllAux 20 ms
 def mergeWith (f : α → α → α) : NatMap α → NatMap α → NatMap α
   | .empty, b => b
   | a, .empty => a
-  | .node ha za oa, .node hb zb ob =>
+  | .node ha a0 a1 a2 a3, .node hb b0 b1 b2 b3 =>
     let h := match ha, hb with
       | some va, some vb => some (f va vb)
       | some va, none => some va
       | none, hb => hb
-    .node h (mergeWith f za zb) (mergeWith f oa ob)
+    .node h (mergeWith f a0 b0) (mergeWith f a1 b1) (mergeWith f a2 b2) (mergeWith f a3 b3)
 
 /-- Pairwise merge of adjacent maps in a list, combining colliding entries with `f`. -/
 def mergePairsWith (f : α → α → α) : List (NatMap α) → List (NatMap α)
@@ -334,22 +354,25 @@ def mergeAllWith (f : α → α → α) (ms : List (NatMap α)) : NatMap α := m
 theorem find?_merge : ∀ (a b : NatMap α) (k : Nat),
     (a.merge b).find? k = (a.find? k).or (b.find? k)
   | .empty, _, _ => rfl
-  | .node h z o, .empty, k => by
-    change (NatMap.node h z o).find? k = ((NatMap.node h z o).find? k).or none
-    cases (NatMap.node h z o).find? k <;> rfl
-  | .node ha za oa, .node hb zb ob, k => by
+  | .node h c0 c1 c2 c3, .empty, k => by
+    change (NatMap.node h c0 c1 c2 c3).find? k = ((NatMap.node h c0 c1 c2 c3).find? k).or none
+    cases (NatMap.node h c0 c1 c2 c3).find? k <;> rfl
+  | .node ha a0 a1 a2 a3, .node hb b0 b1 b2 b3, k => by
     simp only [merge, find?_node_eq]
     exact if hk0 : k = 0 then by
       simp only [hk0, ↓reduceIte]
       cases ha <;> rfl
     else by
       simp only [hk0, ↓reduceIte]
-      exact if hmod : k % 2 = 0 then by
-        simp only [hmod, ↓reduceIte]
-        exact find?_merge za zb (k / 2)
-      else by
-        simp only [hmod, ↓reduceIte]
-        exact find?_merge oa ob (k / 2)
+      cases k % 4 with
+      | zero => exact find?_merge a0 b0 (k / 4)
+      | succ r1 =>
+        cases r1 with
+        | zero => exact find?_merge a1 b1 (k / 4)
+        | succ r2 =>
+          cases r2 with
+          | zero => exact find?_merge a2 b2 (k / 4)
+          | succ _ => exact find?_merge a3 b3 (k / 4)
 
 private theorem findSome?_mergePairs (ms : List (NatMap α)) (k : Nat) :
     (mergePairs ms).findSome? (·.find? k) = ms.findSome? (·.find? k) := by
@@ -395,25 +418,28 @@ theorem find?_mergeWith (f : α → α → α) : ∀ (a b : NatMap α) (k : Nat)
       | some va, none => some va
       | none, ob => ob
   | .empty, b, k => rfl
-  | .node h z o, .empty, k => by
-    change (NatMap.node h z o).find? k =
-      match (NatMap.node h z o).find? k, none with
+  | .node h c0 c1 c2 c3, .empty, k => by
+    change (NatMap.node h c0 c1 c2 c3).find? k =
+      match (NatMap.node h c0 c1 c2 c3).find? k, none with
       | some va, some vb => some (f va vb)
       | some va, none => some va
       | none, ob => ob
-    cases (NatMap.node h z o).find? k <;> rfl
-  | .node ha za oa, .node hb zb ob, k => by
+    cases (NatMap.node h c0 c1 c2 c3).find? k <;> rfl
+  | .node ha a0 a1 a2 a3, .node hb b0 b1 b2 b3, k => by
     simp only [mergeWith, find?_node_eq]
     exact if hk0 : k = 0 then by
       simp only [hk0, ↓reduceIte]
     else by
       simp only [hk0, ↓reduceIte]
-      exact if hmod : k % 2 = 0 then by
-        simp only [hmod, ↓reduceIte]
-        exact find?_mergeWith f za zb (k / 2)
-      else by
-        simp only [hmod, ↓reduceIte]
-        exact find?_mergeWith f oa ob (k / 2)
+      cases k % 4 with
+      | zero => exact find?_mergeWith f a0 b0 (k / 4)
+      | succ r1 =>
+        cases r1 with
+        | zero => exact find?_mergeWith f a1 b1 (k / 4)
+        | succ r2 =>
+          cases r2 with
+          | zero => exact find?_mergeWith f a2 b2 (k / 4)
+          | succ _ => exact find?_mergeWith f a3 b3 (k / 4)
 
 private theorem pred_mergeWith (f : α → α → α) (P : Option α → Bool)
     (hnone : P none = false)

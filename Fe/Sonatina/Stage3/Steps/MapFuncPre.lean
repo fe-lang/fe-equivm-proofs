@@ -635,7 +635,7 @@ theorem hPreWith_mapFunc {f : HFunc} {T : DomTree} {L : List (Nat × Operand)}
   have hv' : T₀.valid (mapFunc L f).skel = true := by
     rw [mapFunc_skel_valid]; exact valid_restrictReach hcfg hv
   suffices hssa' : ssa (mapFunc L f).skel T₀ = true by
-    simp [hPreWith, hcfg', hv', hssa']
+    simp [hPreWith_eq, hcfg', hv', hssa']
   rw [ssa_eq_old] at hssa ⊢
   simp only [Bool.and_eq_true] at hssa ⊢
   obtain ⟨⟨hdist, _⟩, hblks⟩ := hssa
@@ -794,7 +794,7 @@ theorem hPreWith_mapFunc_sameBlock {f : HFunc} {T : DomTree} {L : List (Nat × O
   have hssa : ssa f.skel T = true := hPreWith_ssa hP
   have hcfg' : (mapFunc L f).skel.cfgOk = true := by rw [mapFunc_skel_cfgOk]; exact hcfg
   have hv' : T.valid (mapFunc L f).skel = true := by rw [mapFunc_skel_valid]; exact hv
-  suffices hssa' : ssa (mapFunc L f).skel T = true by simp [hPreWith, hcfg', hv', hssa']
+  suffices hssa' : ssa (mapFunc L f).skel T = true by simp [hPreWith_eq, hcfg', hv', hssa']
   rw [ssa_eq_old] at hssa ⊢
   simp only [Bool.and_eq_true] at hssa ⊢
   obtain ⟨⟨hdist, heul⟩, hblks⟩ := hssa
