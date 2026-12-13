@@ -3405,7 +3405,6 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
             writeOut outDir s!"{cMod}.lean" <|
               "import Fe.Sonatina.Stage3.Steps.ObjLsCheck\n" ++
               s!"{imp "ModDecls"}\n{shImps}\n\n" ++
-              "set_option maxRecDepth 20000\n\n" ++
               s!"namespace {ns}\n\n" ++
               "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place\n\n" ++
               body ++ "\n" ++
@@ -3444,7 +3443,6 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"import {leafImp}\n" ++
         s!"{imp "ModDecls"}\n" ++
         s!"{shardImps}\n\n" ++
-        (if bName == "ObjLs" then "set_option maxRecDepth 20000\n\n" else "") ++
         s!"namespace {ns}\n\n" ++
         "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place\n\n" ++
         decls ++
