@@ -403,57 +403,131 @@ structure PrivOk (structs : List (String × List Ty)) (f : HFunc) (P : Steps.Nat
   esc : ∀ blk ∈ f.blocks, ∀ s ∈ blk.body, ∀ r ∈ escStmt structs f s, inPriv P r = false
   phi : ∀ blk ∈ f.blocks, ∀ φ ∈ blk.phis, ∀ p ∈ φ.incoming, ∀ r, rootOf structs f p.1 = some r → inPriv P r = false
 
-theorem lookup_unit {l : List Nat} {x : Nat} : (l.map (·, ())).lookup x = if x ∈ l then some () else none := by
-  induction l with
-  | nil => simp
-  | cons a l ih =>
-    by_cases h : x = a
-    · subst h
-      simp
-    · have h' : (x == a) = false := by simpa using h
-      simp [List.lookup, h', ih, h]
+private theorem find?_insert_unit {r k : Nat} {m : Steps.NatMap Unit} (hm : m.find? r = some ()) :
+    (m.insert k ()).find? r = some () := by
+  rw [Steps.NatMap.find?_insert]
+  split <;> simp [hm]
 
-theorem inPriv_ofList {l : List Nat} {x : Nat} : inPriv (.ofList (l.map (·, ()))) x = true ↔ x ∈ l := by
-  unfold inPriv
-  rw [Steps.NatMap.find?_ofList, lookup_unit]
-  split <;> simp_all
+private theorem foldl_unit_mem {α : Type} {step : Steps.NatMap Unit → α → Steps.NatMap Unit} {r : Nat}
+    (hmono : ∀ m a, m.find? r = some () → (step m a).find? r = some ()) :
+    ∀ (l : List α) (m : Steps.NatMap Unit), m.find? r = some () → (l.foldl step m).find? r = some ()
+  | [], _, hm => hm
+  | a :: l, m, hm => foldl_unit_mem hmono l (step m a) (hmono m a hm)
+
+private theorem foldl_unit_hit {α : Type} {step : Steps.NatMap Unit → α → Steps.NatMap Unit} {r : Nat}
+    (hmono : ∀ m a, m.find? r = some () → (step m a).find? r = some ())
+    {a : α} {l : List α} (ha : a ∈ l) (hit : ∀ m, (step m a).find? r = some ()) (m : Steps.NatMap Unit) :
+    (l.foldl step m).find? r = some () := by
+  induction l generalizing m with
+  | nil => cases ha
+  | cons x l ih =>
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp ha with rfl | hx
+    · exact foldl_unit_mem hmono l (step m a) (hit m)
+    · exact ih hx (step m x)
+
+private theorem foldl_unit_witness {α : Type} {step : Steps.NatMap Unit → α → Steps.NatMap Unit} {r : Nat} :
+    ∀ (l : List α) (m : Steps.NatMap Unit),
+      (l.foldl step m).find? r = some () → m.find? r ≠ some () →
+      ∃ a ∈ l, ∃ m', (step m' a).find? r = some () ∧ m'.find? r ≠ some ()
+  | [], m, h, hm => absurd h hm
+  | a :: l, m, h, hm => by
+    simp only [List.foldl_cons] at h
+    by_cases h1 : (step m a).find? r = some ()
+    · exact ⟨a, List.mem_cons_self, m, h1, hm⟩
+    · obtain ⟨b, hb, m', hm1, hm2⟩ := foldl_unit_witness l (step m a) h h1
+      exact ⟨b, List.mem_cons_of_mem a hb, m', hm1, hm2⟩
 
 theorem privRoots_ok {structs : List (String × List Ty)} {f : HFunc} (hP : hPre f = true) :
     PrivOk structs f (privRoots structs f) := by
+  let acc := access structs f
+  let rt := rootOf structs f
+  let esc : Steps.NatMap Unit := f.blocks.foldl (escBlock structs acc rt) .empty
+  have hescBodyMono : ∀ r (m : Steps.NatMap Unit) (s : HStmt), m.find? r = some () →
+      ((escWith structs acc rt s).foldl (fun m r' => m.insert r' ()) m).find? r = some () :=
+    fun r m s hm => foldl_unit_mem (fun _ _ => find?_insert_unit) (escWith structs acc rt s) m hm
+  have hescInMono : ∀ r (m : Steps.NatMap Unit) (p : Operand × Nat), m.find? r = some () →
+      (match rt p.1 with | some r' => m.insert r' () | none => m).find? r = some () := by
+    intro r m p hm; split <;> [exact find?_insert_unit hm; exact hm]
+  have hescPhiMono : ∀ r (m : Steps.NatMap Unit) (φ : Phi), m.find? r = some () →
+      (φ.incoming.foldl (fun m p => match rt p.1 with | some r' => m.insert r' () | none => m) m).find? r = some () :=
+    fun r m φ hm => foldl_unit_mem (hescInMono r) φ.incoming m hm
+  have hescTermMono : ∀ r (m : Steps.NatMap Unit) (o : Operand), m.find? r = some () →
+      (match rt o with | some r' => m.insert r' () | none => m).find? r = some () := by
+    intro r m o hm; split <;> [exact find?_insert_unit hm; exact hm]
+  have hescBlockMono : ∀ r (m : Steps.NatMap Unit) (b : HBlock),
+      m.find? r = some () → (escBlock structs acc rt m b).find? r = some () := by
+    intro r m b hm
+    unfold escBlock
+    exact foldl_unit_mem (hescTermMono r) b.term.ops _
+      (foldl_unit_mem (hescPhiMono r) b.phis _ (foldl_unit_mem (hescBodyMono r) b.body m hm))
   have key : ∀ r, inPriv (privRoots structs f) r = true →
-      r ∈ rootList f ∧ r ∉ escList structs (access structs f) (rootOf structs f) f := by
+      RootVar f r ∧ (esc.find? r).isNone = true := by
     intro r hr
     rw [privRoots_eq] at hr
-    unfold privWith at hr
-    obtain ⟨hl, hn⟩ := List.mem_filter.mp (inPriv_ofList.mp hr)
-    refine ⟨hl, fun hm => ?_⟩
-    have := inPriv_ofList.mpr hm
-    unfold inPriv at this
-    cases hfind : (Steps.NatMap.ofList ((escList structs (access structs f) (rootOf structs f) f).map (·, ()))).find? r <;>
-      simp_all
-  refine ⟨fun r hr => ?_, fun blk hblk s hs r hrs => ?_, fun blk hblk φ hφ p hp r hrp => ?_⟩
-  · obtain ⟨blk, hblk, hs⟩ := List.mem_flatMap.mp (key r hr).1
-    obtain ⟨s, hsm, hx⟩ := List.mem_filterMap.mp hs
-    split at hx
+    unfold privWith inPriv at hr
+    have hrSome : (f.blocks.foldl (fun P b => b.body.foldl (fun P s =>
+        match s.dsts with
+        | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+        | _ => P) P) (.empty : Steps.NatMap Unit)).find? r = some () := by
+      change ((f.blocks.foldl (fun P b => b.body.foldl (fun P s =>
+        match s.dsts with
+        | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+        | _ => P) P) (.empty : Steps.NatMap Unit)).find? r).isSome = true at hr
+      cases hr' : (f.blocks.foldl (fun P b => b.body.foldl (fun P s =>
+        match s.dsts with
+        | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+        | _ => P) P) (.empty : Steps.NatMap Unit)).find? r with
+      | none => rw [hr'] at hr; simp at hr
+      | some u => cases u; rfl
+    obtain ⟨blk, hblk, P₁, hP₁, hne₁⟩ :=
+      foldl_unit_witness f.blocks (.empty : Steps.NatMap Unit) hrSome (by simp)
+    obtain ⟨s, hsm, P₂, hP₂, hne₂⟩ :=
+      foldl_unit_witness blk.body P₁ hP₁ hne₁
+    split at hP₂
     · next x τ hd =>
-      split at hx
-      · next hroot =>
-        obtain rfl := Option.some.inj hx
+      split at hP₂
+      · next hcond =>
+        have hne : r = x := by
+          by_contra hne
+          rw [Steps.NatMap.find?_insert] at hP₂
+          simp [hne] at hP₂
+          exact hne₂ hP₂
+        subst hne
+        obtain ⟨hroot, hescNone⟩ := Bool.and_eq_true_iff.mp hcond
         obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hsm
-        exact ⟨s, defStmt_of_pos hP (hblock?_of_mem hP hblk) hk (by simp [hd]), hroot⟩
-      · cases hx
-    · cases hx
+        exact ⟨⟨s, defStmt_of_pos hP (hblock?_of_mem hP hblk) hk (by simp [hd]), hroot⟩, hescNone⟩
+      · exact absurd hP₂ hne₂
+    · exact absurd hP₂ hne₂
+  refine ⟨fun r hr => (key r hr).1, fun blk hblk s hs r hrs => ?_, fun blk hblk φ hφ p hp r hrp => ?_⟩
   · cases hr : inPriv (privRoots structs f) r with
     | false => rfl
     | true =>
-      exact absurd (List.mem_flatMap.mpr ⟨blk, hblk,
-        List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.mpr ⟨s, hs, hrs⟩))⟩) (key r hr).2
+      have hesc : esc.find? r = some () := by
+        refine foldl_unit_hit (hescBlockMono r) hblk (fun m => ?_) .empty
+        unfold escBlock
+        refine foldl_unit_mem (hescTermMono r) blk.term.ops _
+          (foldl_unit_mem (hescPhiMono r) blk.phis _ ?_)
+        refine foldl_unit_hit (hescBodyMono r) hs (fun m' => ?_) m
+        exact foldl_unit_hit (fun _ _ => find?_insert_unit) hrs
+          (fun m'' => by simp [Steps.NatMap.find?_insert]) m'
+      have hn := (key r hr).2
+      rw [hesc] at hn
+      simp at hn
   · cases hr : inPriv (privRoots structs f) r with
     | false => rfl
     | true =>
-      exact absurd (List.mem_flatMap.mpr ⟨blk, hblk,
-        List.mem_append_left _ (List.mem_append_right _
-          (List.mem_flatMap.mpr ⟨φ, hφ, List.mem_filterMap.mpr ⟨p, hp, hrp⟩⟩))⟩) (key r hr).2
+      have hesc : esc.find? r = some () := by
+        refine foldl_unit_hit (hescBlockMono r) hblk (fun m => ?_) .empty
+        unfold escBlock
+        refine foldl_unit_mem (hescTermMono r) blk.term.ops _ ?_
+        refine foldl_unit_hit (hescPhiMono r) hφ (fun m' => ?_) _
+        refine foldl_unit_hit (hescInMono r) hp (fun m'' => ?_) m'
+        rw [show rt p.1 = some r from hrp]
+        simp [Steps.NatMap.find?_insert]
+      have hn := (key r hr).2
+      rw [hesc] at hn
+      simp at hn
 
 /-! ### What a statement lets out -/
 

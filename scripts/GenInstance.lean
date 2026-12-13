@@ -2691,7 +2691,7 @@ partial def buildFuncsRelTree (preSlices postSlices : Array (List Nat × Nat))
   else if hi == lo + 1 then
     let (ps, baseOff) := preSlices[lo]!
     let (qs, _) := postSlices[lo]!
-    if ps == qs then "ModStep.FuncsRel.refl _"
+    if ps == qs then "(ModStep.FuncsRel.refl _)"
     else
       let rec go : List Nat → List Nat → Nat → String
         | [], [], _ => "ModStep.FuncsRel.nil"
@@ -2706,7 +2706,7 @@ partial def buildFuncsRelTree (preSlices postSlices : Array (List Nat × Nat))
   else
     let allEq := (List.range (hi - lo)).all fun off =>
       (preSlices[lo + off]!).1 == (postSlices[lo + off]!).1
-    if allEq then "ModStep.FuncsRel.refl _"
+    if allEq then "(ModStep.FuncsRel.refl _)"
     else
       let mid := (lo + hi) / 2
       let l := buildFuncsRelTree preSlices postSlices slotProofs lo mid

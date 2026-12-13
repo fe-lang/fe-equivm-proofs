@@ -174,48 +174,62 @@ private theorem cacheVar_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
     · next hxy => subst hxy; exact (Option.some.inj hy).symm
     · exact hM y vs hy
 
-/-- Build a `VarScope` cache for every variable occurring in `R`. -/
+private theorem insertVar_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    {M : Steps.NatMap VarScope} (hM : ∀ y vs, M.find? y = some vs → vs = computeVarScope D T y) (x : Nat) :
+    ∀ y vs, (M.insert x (computeVarScope D T x)).find? y = some vs → vs = computeVarScope D T y := by
+  intro y vs hy
+  rw [Steps.NatMap.find?_insert] at hy
+  split at hy
+  · next hxy => subst hxy; exact (Option.some.inj hy).symm
+  · exact hM y vs hy
+
+/-- Build a `VarScope` cache for every variable occurring in `R` (empty when `T.euler` is empty, avoiding
+    nested `find?` thunks in kernel reduction). -/
 def vsMapOfEntry (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Steps.NatMap VarScope :=
-  R.foldl (fun M (_, fs) =>
+  if T.euler.isEmpty then .empty
+  else R.foldl (fun M (_, fs) =>
     fs.foldl (fun M φ =>
-      let M := cacheVar D T M φ.root
+      let M := M.insert φ.root (computeVarScope D T φ.root)
       match φ.val with
-      | .var x => cacheVar D T M x
+      | .var x => M.insert x (computeVarScope D T x)
       | .imm .. => M) M) .empty
 
 private theorem vsMapOfEntry_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) :
     ∀ y vs, (vsMapOfEntry D T R).find? y = some vs → vs = computeVarScope D T y := by
-  have hfs : ∀ (fs : List Fact) (M : Steps.NatMap VarScope),
-      (∀ y vs, M.find? y = some vs → vs = computeVarScope D T y) →
-      ∀ y vs, (fs.foldl (fun M φ =>
-        let M := cacheVar D T M φ.root
-        match φ.val with | .var x => cacheVar D T M x | .imm .. => M) M).find? y = some vs →
-        vs = computeVarScope D T y := by
-    intro fs
-    induction fs with
-    | nil => intro M hM; exact hM
-    | cons φ rest ih =>
-      intro M hM
-      simp only [List.foldl_cons]
-      apply ih
-      have h1 := cacheVar_valid D T hM φ.root
-      cases hval : φ.val with
-      | var x => exact cacheVar_valid D T h1 x
-      | imm _ _ => exact h1
-  have hR : ∀ (E : Entry) (M : Steps.NatMap VarScope),
-      (∀ y vs, M.find? y = some vs → vs = computeVarScope D T y) →
-      ∀ y vs, (E.foldl (fun M (_, fs) =>
-        fs.foldl (fun M φ =>
-          let M := cacheVar D T M φ.root
-          match φ.val with | .var x => cacheVar D T M x | .imm .. => M) M) M).find? y = some vs →
-        vs = computeVarScope D T y := by
-    intro E
-    induction E with
-    | nil => intro M hM; exact hM
-    | cons p rest ih =>
-      intro M hM
-      exact ih _ (hfs p.2 M hM)
-  exact hR R .empty (fun _ _ h => by simp at h)
+  unfold vsMapOfEntry
+  split
+  · intro _ _ h; simp at h
+  · have hfs : ∀ (fs : List Fact) (M : Steps.NatMap VarScope),
+        (∀ y vs, M.find? y = some vs → vs = computeVarScope D T y) →
+        ∀ y vs, (fs.foldl (fun M φ =>
+          let M := M.insert φ.root (computeVarScope D T φ.root)
+          match φ.val with | .var x => M.insert x (computeVarScope D T x) | .imm .. => M) M).find? y = some vs →
+          vs = computeVarScope D T y := by
+      intro fs
+      induction fs with
+      | nil => intro M hM; exact hM
+      | cons φ rest ih =>
+        intro M hM
+        simp only [List.foldl_cons]
+        apply ih
+        have h1 := insertVar_valid D T hM φ.root
+        cases hval : φ.val with
+        | var x => exact insertVar_valid D T h1 x
+        | imm _ _ => exact h1
+    have hR : ∀ (E : Entry) (M : Steps.NatMap VarScope),
+        (∀ y vs, M.find? y = some vs → vs = computeVarScope D T y) →
+        ∀ y vs, (E.foldl (fun M (_, fs) =>
+          fs.foldl (fun M φ =>
+            let M := M.insert φ.root (computeVarScope D T φ.root)
+            match φ.val with | .var x => M.insert x (computeVarScope D T x) | .imm .. => M) M) M).find? y = some vs →
+          vs = computeVarScope D T y := by
+      intro E
+      induction E with
+      | nil => intro M hM; exact hM
+      | cons p rest ih =>
+        intro M hM
+        exact ih _ (hfs p.2 M hM)
+    exact hR R .empty (fun _ _ h => by simp at h)
 
 /-- Check `inScopeAt D T blk x` using precomputed `tbOpt`, `noPhis`, and `VarScope` cache `M`. -/
 def inScopeFast (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (M : Steps.NatMap VarScope)
@@ -258,7 +272,7 @@ where
         let valOk := match φ.val with
           | .var x => inScopeFast D T M blk tbOpt noPhis x
           | .imm .. => true
-        valOk && go tbOpt noPhis (some (φ.root, true)) rest
+        if !valOk then false else go tbOpt noPhis (some (φ.root, true)) rest
 
 private theorem allEntryOk_go_eq (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
     {M : Steps.NatMap VarScope} (hM : ∀ y vs, M.find? y = some vs → vs = computeVarScope D T y)
@@ -294,8 +308,8 @@ private theorem allEntryOk_go_eq (D : Steps.NatMap Steps.Def) (T : Steps.DomTree
     | false => simp [Fact.entryOk, hr]
     | true =>
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.all_cons, Fact.entryOk, hr, Bool.true_and]
-      rw [allEntryOk_go_eq D T hM blk (some (φ.root, true)) (fun r ok h => by
-        cases h; exact hr.symm) rest]
+      cases hval' : (match φ.val with | .var x => inScopeAt D T blk x | .imm .. => true) <;>
+        simp [allEntryOk_go_eq D T hM blk (some (φ.root, true)) (fun r ok h => by cases h; exact hr.symm) rest]
 
 private theorem allEntryOk_eq (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
     {M : Steps.NatMap VarScope} (hM : ∀ y vs, M.find? y = some vs → vs = computeVarScope D T y)

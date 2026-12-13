@@ -200,24 +200,30 @@ def escWith (structs : List (String × List Ty)) (acc : Operand → Ty → Optio
       | some _, [(y, _)] => if (rt (.var y)).isSome then [] else i.ops.filterMap rt
       | _, _ => i.ops.filterMap rt
 
-/-- The roots the statements, phis and terminators of `f` let out (a returned root is let out too: its block outlives the
-    function). -/
-def escList (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
-    (rt : Operand → Option Nat) (f : HFunc) : List Nat :=
-  f.blocks.flatMap fun b => b.body.flatMap (escWith structs acc rt) ++
-    b.phis.flatMap (fun φ => φ.incoming.filterMap (rt ·.1)) ++ b.term.ops.filterMap rt
+/-- Insert the roots a block's statements, phis and terminator let out into `m` (a returned root is let out too: its block
+    outlives the function). -/
+def escBlock (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (m : Steps.NatMap Unit) (b : HBlock) : Steps.NatMap Unit :=
+  let m := b.body.foldl (fun m s => (escWith structs acc rt s).foldl (fun m r => m.insert r ()) m) m
+  let m := b.phis.foldl (fun m φ => φ.incoming.foldl (fun m p =>
+    match rt p.1 with
+    | some r => m.insert r ()
+    | none => m) m) m
+  b.term.ops.foldl (fun m o =>
+    match rt o with
+    | some r => m.insert r ()
+    | none => m) m
 
-/-- The roots of `f`: the result of each root statement. -/
-def rootList (f : HFunc) : List Nat :=
-  f.blocks.flatMap fun b => b.body.filterMap fun s => match s.dsts with
-    | [(x, _)] => if isRoot s then some x else none
-    | _ => none
-
-/-- The private roots of `f`, with `acc` and `rt`: the roots none lets out. -/
+/-- The private roots of `f`, with `acc` and `rt`: the roots none lets out.  Folds directly into `Steps.NatMap Unit` with
+    `List.foldl` so kernel reduction stays shallow on large functions. -/
 def privWith (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
     (rt : Operand → Option Nat) (f : HFunc) : Steps.NatMap Unit :=
-  let esc : Steps.NatMap Unit := .ofList ((escList structs acc rt f).map (·, ()))
-  .ofList (((rootList f).filter fun x => (esc.find? x).isNone).map (·, ()))
+  let esc : Steps.NatMap Unit := f.blocks.foldl (escBlock structs acc rt) .empty
+  f.blocks.foldl (fun P b =>
+    b.body.foldl (fun P s =>
+      match s.dsts with
+      | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+      | _ => P) P) .empty
 
 /-- The roots a statement lets out. -/
 def escStmt (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) : List Nat :=
