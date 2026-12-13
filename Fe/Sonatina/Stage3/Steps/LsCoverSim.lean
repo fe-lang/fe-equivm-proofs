@@ -370,6 +370,40 @@ def winStep (c : H.Ctx) (env : HEnv) (st : H.State) : HInst → WRes
           H.Val.fitsIn c.structs (.agg vals) ty then .ok [.agg vals] .empty []
       else .stuck "agg.make of a type that is not an aggregate type of H, or of fields that do not fit it"
     | none => .stuck "an operand with no value"
+  | .extractConst agg k =>
+    match H.evalOp env agg with
+    | some (.agg fs) => match fs[k]? with
+      | some v => .ok [v] .empty []
+      | none => .stuck "an extract_value index out of bounds"
+    | some _ => .stuck "extract_value of a scalar"
+    | none => .stuck "an operand with no value"
+  | .objProj baseTy base idxs =>
+    match H.evalOp env base, idxs.mapM (H.evalOp env) with
+    | some b, some is =>
+      if b.isScalar && is.all H.Val.isScalar then
+        match H.gepOffset c.structs st.word (.ptr baseTy) (.int 256 0 :: is) with
+        | some off => match b with
+          | .ptr blk o => .ok [.ptr blk ((o + off) % 2 ^ 256)] .empty []
+          | .int _ n => .ok [.int 256 ((n + off) % 2 ^ 256)] .empty []
+          | .agg _ | .cref .. => .stuck "an aggregate operand of a scalar instruction"
+        | none => .stuck "an obj.proj H does not define"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | _, _ => .stuck "an operand with no value"
+  | .objStore ty obj val =>
+    match H.evalOp env obj with
+    | some x =>
+      if x.isScalar then match H.evalOp env val with
+        | some y =>
+          if Ty.hType c.structs sizeFuel ty && y.fitsIn c.structs ty then
+            match sizeOf c.structs sizeFuel ty with
+            | some n => match st.range x n with
+              | some r => .ok [] r y.cells
+              | none => .ub
+            | none => .stuck "a store of a type with no size"
+          else .stuck "a store of a type that is not a value, or of a value not of its type"
+        | none => .stuck "an operand with no value"
+      else .stuck "an aggregate operand of a scalar instruction"
+    | none => .stuck "an operand with no value"
   | _ => .stuck ""
 
 theorem stepInst_win {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × List Ty)} {f : HFunc} {W : List Win}
@@ -495,6 +529,47 @@ theorem stepInst_win {c : H.Ctx} {I : ExecutionEnv} {structs : List (String × L
         rfl
       · simp only [h1, h2, Bool.false_eq_true, ite_false]
         rfl
+  case extractConst agg k =>
+    simp only [H.stepInst, winStep]
+    cases H.evalOp env agg with
+    | none => rfl
+    | some v =>
+      cases v with
+      | agg fs => dsimp only; cases fs[k]? <;> rfl
+      | _ => rfl
+  case objProj baseTy base idxs =>
+    simp only [H.stepInst, winStep]
+    cases H.evalOp env base <;> cases idxs.mapM (H.evalOp env) <;> dsimp only
+    all_goals try rfl
+    rename_i b is
+    by_cases hs : (b.isScalar && is.all H.Val.isScalar) = true
+    · simp only [hs, ite_true]
+      cases H.gepOffset c.structs st.word (.ptr baseTy) (.int 256 0 :: is) <;> dsimp only
+      · rfl
+      · cases b <;> rfl
+    · simp only [hs]
+      rfl
+  case objStore ty obj val =>
+    simp only [H.stepInst, winStep]
+    cases H.evalOp env obj with
+    | none => rfl
+    | some x =>
+      dsimp only
+      by_cases hxs : x.isScalar = true
+      · simp only [hxs, ite_true]
+        cases H.evalOp env val with
+        | none => rfl
+        | some y =>
+          dsimp only
+          by_cases h1 : (Ty.hType c.structs sizeFuel ty && y.fitsIn c.structs ty) = true
+          · simp only [h1, ite_true]
+            cases sizeOf c.structs sizeFuel ty with
+            | none => rfl
+            | some n => dsimp only; cases st.range x n <;> rfl
+          · simp only [h1]
+            rfl
+      · simp only [hxs]
+        rfl
   all_goals simp [winInst] at hw
 
 theorem mapM_three {α β : Type} {g : α → Option β} {a b d : α} {x y z : β} (h : [a, b, d].mapM g = some [x, y, z]) :
@@ -594,7 +669,7 @@ theorem winStep_congr {P : Nat → Nat → Prop} {σs σo : H.State} (hA : Agree
           · rfl
       all_goals rfl
     all_goals simp only [winStep, hw, hr, hb, hc]
-  all_goals simp only [winStep, hwf]
+  all_goals simp only [winStep, hwf, hr]
 
 theorem range_ptr' {st : H.State} {b o n : Nat} {r : H.Range} (h : st.range (.ptr b o) n = some r) :
     (n = 0 ∧ r = .empty) ∨ (r = .at b o ∧ o + n < 2 ^ 256) := by
@@ -677,6 +752,32 @@ theorem winStep_mcopy {c : H.Ctx} {env : HEnv} {st : H.State} {args : List Opera
     · cases h
   · cases h
 
+theorem winStep_objStore_at {c : H.Ctx} {env : HEnv} {st : H.State} {p v : Operand} {ty : Ty} {b o' : Nat}
+    {vs : List H.Val} {r : H.Range} {cs : List H.MByte} (hty : Ty.value ty = true)
+    (hp : H.evalOp env p = some (.ptr b o')) (h : winStep c env st (.objStore ty p v) = .ok vs r cs) :
+    r = .at b o' ∧ cs.length = 32 := by
+  simp only [winStep, hp, H.Val.isScalar, ite_true] at h
+  cases hv : H.evalOp env v with
+  | none => simp [hv] at h
+  | some y =>
+    simp only [hv] at h
+    cases hf : (Ty.hType c.structs sizeFuel ty && y.fitsIn c.structs ty) with
+    | false => simp [hf] at h
+    | true =>
+      have hfit : y.fits ty = true := by
+        rw [← Val.fitsIn_eq_fits_of_value (structs := c.structs) hty]
+        exact (Bool.and_eq_true _ _ |>.mp hf).2
+      have h32 : sizeOf c.structs sizeFuel ty = some 32 := MemAvail.sizeOf_value hty
+      simp only [hf, ite_true, h32] at h
+      cases hr : st.range (.ptr b o') 32 with
+      | none => simp [hr] at h
+      | some r' =>
+        simp only [hr, WRes.ok.injEq] at h
+        obtain ⟨-, rfl, rfl⟩ := h
+        rcases range_ptr' hr with ⟨h0, -⟩ | ⟨hr', -⟩
+        · cases h0
+        · exact ⟨hr', cells_length y (Val.isScalar_of_fits hfit)⟩
+
 theorem winStep_mcopy_at {c : H.Ctx} {env : HEnv} {st : H.State} {p q : Operand} {bits m b o' : Nat}
     {vs : List H.Val} {r : H.Range} {cs : List H.MByte} (hp : H.evalOp env p = some (.ptr b o'))
     (h : winStep c env st (.base (.evm .mcopy [p, q, .imm bits m])) = .ok vs r cs) :
@@ -710,6 +811,16 @@ theorem written_at {c : H.Ctx} {b o d m : Nat} {T : Track} {env : HEnv} {st : H.
       obtain ⟨hr, hl⟩ := winStep_mstore_at hty (offOf_eval hT hd') hs
       exact ⟨hl, .inl hr⟩
     · cases hwr
+  · rename_i ty p v hi
+    rw [hi] at hs
+    split at hwr
+    · rename_i hty
+      obtain ⟨d', hd', hdm⟩ := Option.map_eq_some_iff.mp hwr
+      simp only [Prod.mk.injEq] at hdm
+      obtain ⟨rfl, rfl⟩ := hdm
+      obtain ⟨hr, hl⟩ := winStep_objStore_at hty (offOf_eval hT hd') hs
+      exact ⟨hl, .inl hr⟩
+    · cases hwr
   · rename_i p bits m' hi
     rw [hi] at hs
     obtain ⟨d', hd', hdm⟩ := Option.map_eq_some_iff.mp hwr
@@ -731,7 +842,7 @@ theorem castVal_keep {op : CastOp} {ty : Ty} (h : keepsPtr op ty = true) (st : H
 
 /-- The value of a statement whose offset `resOff` gives. -/
 theorem resOff_val {c : H.Ctx} {b o d : Nat} {T : Track} {env : HEnv} {st : H.State} {i : HInst} {vs : List H.Val}
-    {r : H.Range} {cs : List H.MByte} (hT : TrackInv b o T env) (h : resOff T i = some d)
+    {r : H.Range} {cs : List H.MByte} (hT : TrackInv b o T env) (h : resOff c.structs T i = some d)
     (hs : winStep c env st i = .ok vs r cs) : vs = [.ptr b ((o + d) % 2 ^ 256)] := by
   unfold resOff at h
   split at h
@@ -754,6 +865,23 @@ theorem resOff_val {c : H.Ctx} {b o d : Nat} {T : Track} {env : HEnv} {st : H.St
       simp [winStep, H.evalOp, hy, H.Val.isScalar, castVal_keep hk] at hs
       exact hs.1.symm
     · cases h
+  · rename_i baseTy y idxs
+    obtain ⟨d₀, hd₀, hmap⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨off, hoff, rfl⟩ := Option.map_eq_some_iff.mp hmap
+    have hy : env[y]? = some (.ptr b ((o + d₀) % 2 ^ 256)) := hT (y, d₀) (lookup_mem hd₀)
+    obtain ⟨vs_i, hmap_i, hall_i, hgoff⟩ := LsAvail.gepImm_offset env st hoff
+    simp only [List.mapM_cons, H.evalOp, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at hmap_i
+    cases hm : idxs.mapM (H.evalOp env) with
+    | none => simp [hm] at hmap_i
+    | some is =>
+      simp only [hm, Option.bind_some, Option.some.injEq] at hmap_i
+      subst hmap_i
+      have his_sc : is.all H.Val.isScalar = true := by
+        simp only [List.all_cons, Bool.and_eq_true] at hall_i
+        exact hall_i.2
+      simp only [winStep, H.evalOp, hy, hm, H.Val.isScalar, his_sc, Bool.and_self, ite_true, hgoff, WRes.ok.injEq] at hs
+      obtain ⟨rfl, -, -⟩ := hs
+      simp [Nat.add_assoc]
   · cases h
 
 theorem bindVals_one {structs : List (String × List Ty)} {env env₂ : HEnv} {x : Nat} {ty : Ty} {v : H.Val}
@@ -783,8 +911,8 @@ theorem track_keep {structs : List (String × List Ty)} {b o : Nat} {T : Track} 
 
 /-- The known values after a statement whose result is no known offset. -/
 theorem track_none {structs : List (String × List Ty)} {b o : Nat} {T : Track} {env env₂ : HEnv} {s : HStmt}
-    {vs : List H.Val} (hT : TrackInv b o T env) (hr : resOff T s.inst = none)
-    (hbind : H.bindVals structs env s.dsts vs = some env₂) : TrackInv b o (trackStep T s) env₂ := by
+    {vs : List H.Val} (hT : TrackInv b o T env) (hr : resOff structs T s.inst = none)
+    (hbind : H.bindVals structs env s.dsts vs = some env₂) : TrackInv b o (trackStep structs T s) env₂ := by
   unfold trackStep
   split
   · rename_i hd
@@ -795,7 +923,7 @@ theorem track_none {structs : List (String × List Ty)} {b o : Nat} {T : Track} 
 /-- The known values after a window's statement. -/
 theorem track_succ {c : H.Ctx} {b o : Nat} {T : Track} {env env₂ : HEnv} {s : HStmt} {st : H.State} {vs : List H.Val}
     {r : H.Range} {cs : List H.MByte} (hT : TrackInv b o T env) (hs : winStep c env st s.inst = .ok vs r cs)
-    (hbind : H.bindVals c.structs env s.dsts vs = some env₂) : TrackInv b o (trackStep T s) env₂ := by
+    (hbind : H.bindVals c.structs env s.dsts vs = some env₂) : TrackInv b o (trackStep c.structs T s) env₂ := by
   have hkeep := track_keep hT hbind
   unfold trackStep
   split
@@ -811,12 +939,12 @@ theorem track_succ {c : H.Ctx} {b o : Nat} {T : Track} {env env₂ : HEnv} {s : 
 
 /-- The windows after a statement that writes `n` cells at `r` in both runs (none for `.empty`), whose writes at known offsets
     are the ones `written` credits, and whose known values `trackStep` gives. -/
-theorem wins_after {W : List Win} {s : HStmt} {env env₂ : HEnv} {σs' σo' : H.State} {r : H.Range} {n : Nat}
+theorem wins_after {structs : List (String × List Ty)} {W : List Win} {s : HStmt} {env env₂ : HEnv} {σs' σo' : H.State} {r : H.Range} {n : Nat}
     (hA : Agree (fun x i => (∃ w ∈ W, WinP env w x i) ∧ ¬ WrAt r n x i) σs' σo')
     (hwr : ∀ w ∈ W, ∀ b o d m, TrackInv b o w.1 env → written w.1 s = some (d, m) →
       n = m ∧ (r = .at b ((o + d) % 2 ^ 256) ∨ (r = .empty ∧ m = 0)))
-    (htr : ∀ w ∈ W, ∀ b o, TrackInv b o w.1 env → TrackInv b o (trackStep w.1 s) env₂) :
-    WinsInv (winAfter W s) env₂ σs' σo' := by
+    (htr : ∀ w ∈ W, ∀ b o, TrackInv b o w.1 env → TrackInv b o (trackStep structs w.1 s) env₂) :
+    WinsInv (winAfter structs W s) env₂ σs' σo' := by
   refine hA.mono fun x i hp => ?_
   obtain ⟨⟨w, hw, b, o, ho, hT, hx, hoi, hi, hj⟩, hnw⟩ := hp
   have hj' : InPend (pendAfter w.1 w.2 s) (i - o) := by
@@ -831,7 +959,7 @@ theorem wins_after {W : List Win} {s : HStmt} {env env₂ : HEnv} {σs' σo' : H
         omega
       · omega
     · exact hj
-  refine ⟨(trackStep w.1 s, pendAfter w.1 w.2 s), List.mem_filterMap.mpr ⟨w, hw, ?_⟩, b, o, ho, htr w hw b o hT, hx,
+  refine ⟨(trackStep structs w.1 s, pendAfter w.1 w.2 s), List.mem_filterMap.mpr ⟨w, hw, ?_⟩, b, o, ho, htr w hw b o hT, hx,
     hoi, hi, hj'⟩
   rw [if_neg]
   intro hE
@@ -849,7 +977,7 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
     {R : SRes H.Val H.State H.Outcome} (h : HStep c I env σo s R) :
     (∃ x, R = .halt x ∧ HStep c I env σs s (.halt x)) ∨
     ∃ vs σo' σs', R = .ok vs σo' ∧ HStep c I env σs s (.ok vs σs') ∧
-      ∀ env₂, H.bindVals c.structs env s.dsts vs = some env₂ → WinsInv (winAfter W s) env₂ σs' σo' := by
+      ∀ env₂, H.bindVals c.structs env s.dsts vs = some env₂ → WinsInv (winAfter c.structs W s) env₂ σs' σo' := by
   have hA := hW
   -- an `evm_mcopy` reads a block of the source, another than the destination's, which every window knows: the same cells
   have hcp : ∀ args vs x y l rs, s.inst = .base (.evm .mcopy args) → args.mapM (H.evalOp env) = some vs → vs = [x, y, l] →
@@ -902,7 +1030,7 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
     have h' := HStep.alloca (c := c) (I := I) (env := env) (st := σs) hs hn ha hf
     rw [hA.size] at h'
     refine .inr ⟨_, _, _, rfl, h', fun env₂ hbind => ?_⟩
-    have hr : ∀ T : Track, resOff T s.inst = none := fun T => by rw [hs]; rfl
+    have hr : ∀ T : Track, resOff c.structs T s.inst = none := fun T => by rw [hs]; rfl
     exact wins_after (r := .empty) (n := 0) ((hA.alloc _ _ _ _).mono hnoWr)
       (fun w _ b o d m _ hwm => by simp [written, hs] at hwm) (fun w _ b o hT => track_none hT (hr _) hbind)
   | objAlloc hs => rw [hs] at hwin; simp [winInst] at hwin
@@ -912,7 +1040,7 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
       (by rw [hw]; exact hf)
     rw [hA.size, hw, hA.heap] at h'
     refine .inr ⟨_, _, _, rfl, h', fun env₂ hbind => ?_⟩
-    have hr : ∀ T : Track, resOff T s.inst = none := fun T => by rw [hs]; rfl
+    have hr : ∀ T : Track, resOff c.structs T s.inst = none := fun T => by rw [hs]; rfl
     exact wins_after (r := .empty) (n := 0) (((hA.alloc _ _ _ _).heapSet _).mono hnoWr)
       (fun w _ b o d m _ hwm => by simp [written, hs] at hwm) (fun w _ b o hT => track_none hT (hr _) hbind)
   | exhausted hs hv hsc hbud =>
@@ -920,65 +1048,111 @@ theorem wins_next {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {W : List Win} {s :
 
 /-! ## The removed statements -/
 
-theorem dropOf_spec {decls : List (Nat × Ty)} {s : HStmt} {a n : Nat} (h : dropOf decls s = some (a, n)) :
-    s.dsts = [] ∧ AdceH.scalarOp decls (.var a) = true ∧
+private theorem addrOp_of_scalarOp {decls : List (Nat × Ty)} {o : Operand} (h : AdceH.scalarOp decls o = true) :
+    (AdceH.opTy decls o).any (fun t => Ty.value t || Ty.isObjRef t) = true := by
+  simp only [AdceH.scalarOp, Option.any_eq_true] at h ⊢
+  obtain ⟨ty, hty, hv⟩ := h
+  exact ⟨ty, hty, by simp [hv]⟩
+
+theorem dropOf_spec {structs : List (String × List Ty)} {f : HFunc} {decls : List (Nat × Ty)} {s : HStmt} {base d n : Nat}
+    (h : dropOf structs f decls s = some (base, d, n)) :
+    s.dsts = [] ∧ ∃ a, (AdceH.opTy decls (.var a)).any (fun t => Ty.value t || Ty.isObjRef t) = true ∧
+      ((base = a ∧ d = 0) ∨ (MemAvail.norm structs f MemAvail.normFuel (.var a) = some (base, d) ∧ d + n < 2 ^ 256)) ∧
       ((∃ bits, s.inst = .base (.memzero (.var a) (.imm bits n))) ∨
-        n = 32 ∧ ∃ v ty, s.inst = .base (.mstore (.var a) v ty) ∧ AdceH.valOp decls v = true ∧ AdceH.opTy decls v = some ty) := by
+        n = 32 ∧ ∃ v ty, (s.inst = .base (.mstore (.var a) v ty) ∨ s.inst = .objStore ty (.var a) v) ∧
+          AdceH.valOp decls v = true ∧ AdceH.opTy decls v = some ty) := by
   unfold dropOf at h
   split at h
-  · rename_i a' bits n' hds hi
+  · rename_i a bits n' hds hi
     split at h
     · rename_i hsc
       simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact ⟨hds, hsc, .inl ⟨bits, hi⟩⟩
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact ⟨hds, a, addrOp_of_scalarOp hsc, .inl ⟨rfl, rfl⟩, .inl ⟨bits, hi⟩⟩
     · cases h
-  · rename_i a' v ty hds hi
+  · rename_i a v ty hds hi
     split at h
     · rename_i hc
       simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨rfl, rfl, rfl⟩ := h
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-      exact ⟨hds, hc.1.1, .inr ⟨rfl, v, ty, hi, hc.1.2, hc.2⟩⟩
+      exact ⟨hds, a, addrOp_of_scalarOp hc.1.1, .inl ⟨rfl, rfl⟩, .inr ⟨rfl, v, ty, .inl hi, hc.1.2, hc.2⟩⟩
+    · cases h
+  · rename_i ty a v hds hi
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      cases hn : MemAvail.norm structs f MemAvail.normFuel (.var a) with
+      | none =>
+        simp only [hn, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        exact ⟨hds, a, hc.1.1, .inl ⟨rfl, rfl⟩, .inr ⟨rfl, v, ty, .inr hi, hc.1.2, hc.2⟩⟩
+      | some rd =>
+        obtain ⟨r, d'⟩ := rd
+        simp only [hn] at h
+        split at h
+        · rename_i hlt
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          exact ⟨hds, a, hc.1.1, .inr ⟨hn, hlt⟩, .inr ⟨rfl, v, ty, .inr hi, hc.1.2, hc.2⟩⟩
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl, rfl⟩ := h
+          exact ⟨hds, a, hc.1.1, .inl ⟨rfl, rfl⟩, .inr ⟨rfl, v, ty, .inr hi, hc.1.2, hc.2⟩⟩
     · cases h
   · cases h
 
+private theorem hType_of_value {structs : List (String × List Ty)} {ty : Ty} (hv : Ty.value ty = true) :
+    Ty.hType structs sizeFuel ty = true := by
+  cases ty <;> simp_all [Ty.value, Ty.hType]
+
 /-- A removed statement, at a point where its operands are bound to values of their types, is run by the input: to `ub`, to the
-    same state (no bytes), or to a write of its `n` bytes at the pointer `a` holds. -/
-theorem drop_run {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : Nat} {env : HEnv} {σ : H.State}
-    (hd : dropOf f.decls s = some (a, n)) (hok : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) :
+    same state (no bytes), or to a write of its `n` bytes at the pointer `a` holds (and `(base, d)` relates `base` to `a`). -/
+theorem drop_run {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {base d n : Nat} {env : HEnv} {σ : H.State}
+    (hd : dropOf c.structs f f.decls s = some (base, d, n)) (hok : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) :
     HStep c I env σ s (.halt .ub) ∨ (n = 0 ∧ HStep c I env σ s (.ok [] σ)) ∨
-      ∃ b o cs, n ≠ 0 ∧ HStep c I env σ s (.ok [] (σ.write (.at b o) cs)) ∧ cs.length = n ∧ o + n < 2 ^ 256 ∧
-        env[a]? = some (.ptr b o) := by
-  obtain ⟨-, hsc, hk⟩ := dropOf_spec hd
+      ∃ a b o cs, n ≠ 0 ∧ HStep c I env σ s (.ok [] (σ.write (.at b o) cs)) ∧ cs.length = n ∧ o + n < 2 ^ 256 ∧
+        env[a]? = some (.ptr b o) ∧ Operand.var a ∈ s.inst.ops ∧
+        ((base = a ∧ d = 0) ∨ (MemAvail.norm c.structs f MemAvail.normFuel (.var a) = some (base, d) ∧ d + n < 2 ^ 256)) := by
+  obtain ⟨-, a, hsc, hrel, hk⟩ := dropOf_spec hd
   have ha : .var a ∈ s.inst.args := by
-    rcases hk with ⟨bits, hi⟩ | ⟨-, v, ty, hi, -⟩ <;> rw [hi] <;> simp [HInst.args, HInst.skel, Inst.args]
+    rcases hk with ⟨bits, hi⟩ | ⟨-, v, ty, hi | hi, -⟩ <;> rw [hi] <;> simp [HInst.args, HInst.skel, Inst.args]
+  have ha_ops : .var a ∈ s.inst.ops := by
+    rcases hk with ⟨bits, hi⟩ | ⟨-, v, ty, hi | hi, -⟩ <;> rw [hi] <;> simp [HInst.ops, Inst.args]
   obtain ⟨val, hval, hfit⟩ := hok (.var a) ha
   have hval' : env[a]? = some val := hval
-  obtain ⟨ty, hty, hv⟩ : ∃ ty, f.decls.lookup a = some ty ∧ Ty.value ty = true := by
-    simp only [AdceH.scalarOp, AdceH.opTy, Option.any_eq_true] at hsc
+  obtain ⟨ty, hty, hv⟩ : ∃ ty, f.decls.lookup a = some ty ∧ (Ty.value ty || Ty.isObjRef ty) = true := by
+    simp only [AdceH.opTy, Option.any_eq_true] at hsc
     exact hsc
-  have hsc' : val.isScalar = true := Val.isScalar_of_fits (by
-    rw [← Val.fitsIn_eq_fits_of_value (structs := c.structs) hv]
-    exact hfit a ty rfl (decl_of_lookup hty))
+  have hsc' : val.isScalar = true := by
+    have hfi := hfit a ty rfl (decl_of_lookup hty)
+    cases val <;> cases ty <;> simp_all [Ty.value, Ty.isObjRef, Val.fitsIn, Val.isScalar, Ty.fieldTys]
   -- the cells the statement writes, where its range resolves
   obtain ⟨cs, hcs, hrun⟩ : ∃ cs : List H.MByte, cs.length = n ∧ H.stepInst c I env σ s.inst =
       match σ.range val n with
       | some r => .ok [] (σ.write r cs)
       | none => .ub := by
-    rcases hk with ⟨bits, hi⟩ | ⟨rfl, v, ty', hi, hvv, hvt⟩
+    rcases hk with ⟨bits, hi⟩ | ⟨rfl, v, ty', hi | hi, hvv, hvt⟩
     · have e1 : H.evalOp env (.imm bits n) = some (.int bits n) := rfl
       have s2 : (H.Val.int bits n).isScalar = true := rfl
       have w1 : σ.word (.int bits n) = n := rfl
       refine ⟨_, zeros_length n, ?_⟩
       rw [hi]
-      cases hr : σ.range val n <;> simp [H.stepInst, hval, hsc', e1, s2, w1, hr] <;> rfl
+      cases hr : σ.range val n <;> (simp [H.stepInst, hval, hsc', e1, s2, w1, hr]; try rfl)
     · obtain ⟨y, t, hy, ht, htv, hf⟩ := AdceH.valOp_eval hvv (hok v (by rw [hi]; simp [HInst.args, HInst.skel, Inst.args]))
       rw [hvt] at ht
       cases ht
       refine ⟨y.cells, H.cells_length y (Val.isScalar_of_fits hf), ?_⟩
       rw [hi]
       cases hr : σ.range val 32 <;> simp [H.stepInst, hval, hsc', hy, htv, hf, hr]
+    · obtain ⟨y, t, hy, ht, htv, hf⟩ := AdceH.valOp_eval hvv (hok v (by rw [hi]; simp [HInst.args, HInst.skel, Inst.args]))
+      rw [hvt] at ht
+      cases ht
+      have hht : Ty.hType c.structs sizeFuel ty' = true := hType_of_value htv
+      have hfitIn : y.fitsIn c.structs ty' = true := by rw [Val.fitsIn_eq_fits_of_value (structs := c.structs) htv]; exact hf
+      have h32 : H.sizeOf c.structs sizeFuel ty' = some 32 := MemAvail.sizeOf_value htv
+      refine ⟨y.cells, H.cells_length y (Val.isScalar_of_fits hf), ?_⟩
+      rw [hi]
+      cases hr : σ.range val 32 <;> simp [H.stepInst, hval, hsc', hy, hht, hfitIn, h32, hr]
   cases hr : σ.range val n with
   | none => exact .inl (.ub (by rw [hrun, hr]))
   | some r =>
@@ -994,32 +1168,55 @@ theorem drop_run {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : N
           rcases range_ptr' hr with ⟨h0, -⟩ | h
           · exact absurd h0 hn
           · exact h
-        exact .inr (.inr ⟨b, o, cs, hn, hst, hcs, hlt, hval'⟩)
+        exact .inr (.inr ⟨a, b, o, cs, hn, hst, hcs, hlt, hval', ha_ops, hrel⟩)
       all_goals simp [State.range, hn] at hr
 
 /-- A removed statement in the input's run, from the windows `W`: `ub`, or a state where its window is open too. -/
-theorem wins_drop {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {s : HStmt} {a n : Nat} {W : List Win} {env : HEnv}
-    {σs σo : H.State} (hd : dropOf f.decls s = some (a, n)) (hok : ∀ o ∈ s.inst.args, OperandOk f c.structs env o)
-    (hW : WinsInv W env σs σo) :
-    HStep c I env σs s (.halt .ub) ∨ ∃ σs', HStep c I env σs s (.ok [] σs') ∧ WinsInv (openWin a n W) env σs' σo := by
-  rcases drop_run (I := I) (σ := σs) hd hok with hub | ⟨rfl, hst⟩ | ⟨b, o, cs, hn, hst, hcs, hlt, ha⟩
+theorem wins_drop {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} (hP : hPre f = true) {bb : HBlock} {b_id k : Nat} {s : HStmt}
+    (hbb : f.block? b_id = some bb) (hr : (f.dom.reach.find? b_id).isSome = true) (hs : bb.body[k]? = some s)
+    {base d n : Nat} {W : List Win} {env : HEnv} {σs σo : H.State}
+    (hd : dropOf c.structs f f.decls s = some (base, d, n)) (hK : PointFacts c f b_id k env σs)
+    (hok : ∀ o ∈ s.inst.args, OperandOk f c.structs env o) (hW : WinsInv W env σs σo) :
+    HStep c I env σs s (.halt .ub) ∨ ∃ σs', HStep c I env σs s (.ok [] σs') ∧ WinsInv (openWin base d n W) env σs' σo := by
+  rcases drop_run (I := I) (σ := σs) hd hok with hub | ⟨rfl, hst⟩ | ⟨a, b, o, cs, hn, hst, hcs, hlt, ha, ha_ops, hrel⟩
   · exact .inl hub
   · exact .inr ⟨σs, hst, by simpa [openWin] using hW⟩
   · refine .inr ⟨_, hst, ?_⟩
     simp only [openWin, hn, ite_false]
-    have hT : TrackInv b o [(a, 0)] env := by
-      intro p hp
-      simp only [List.mem_singleton] at hp
-      subst hp
-      simp only [Nat.add_zero, Nat.mod_eq_of_lt (show o < 2 ^ 256 by omega)]
-      exact ha
-    refine (hW.write_left b o cs).mono fun x i hp => ?_
-    rcases hp with ⟨w, hw, hp⟩ | ⟨hx, h1, h2⟩
-    · exact ⟨w, List.mem_cons_of_mem _ hw, hp⟩
-    · refine ⟨_, List.mem_cons_self .., b, o, by omega, hT, hx, h1, by omega,
-        ⟨(0, n), List.mem_singleton_self _, Nat.zero_le _, ?_⟩⟩
-      rw [hcs] at h2
-      omega
+    rcases hrel with ⟨rfl, rfl⟩ | ⟨hnorm, hdlt⟩
+    · have hT : TrackInv b o [(base, 0)] env := by
+        intro p hp
+        simp only [List.mem_singleton] at hp
+        subst hp
+        simp only [Nat.add_zero, Nat.mod_eq_of_lt (show o < 2 ^ 256 by omega)]
+        exact ha
+      refine (hW.write_left b o cs).mono fun x i hp => ?_
+      rcases hp with ⟨w, hw, hp⟩ | ⟨hx, h1, h2⟩
+      · exact ⟨w, List.mem_cons_of_mem _ hw, hp⟩
+      · refine ⟨_, List.mem_cons_self .., b, o, by omega, hT, hx, h1, by omega,
+          ⟨(0, 0 + n), List.mem_singleton_self _, Nat.zero_le _, ?_⟩⟩
+        rw [hcs] at h2
+        omega
+    · have hadom : DomAt f.skel f.dom b_id k a := ops_dom hP hbb hr hs (.var a) ha_ops a rfl
+      obtain ⟨blk', _, _, hrr, hae, _, _⟩ :=
+        LsAvail.norm_sound hP hbb hr hK.dp hK.pi hK.ri MemAvail.normFuel a base d hnorm hadom
+      rw [ha, Option.some.injEq, H.Val.ptr.injEq] at hae
+      obtain ⟨rfl, ho_eq⟩ := hae
+      have ho_d : o = d := by rw [ho_eq, Nat.mod_eq_of_lt (by omega)]
+      subst ho_d
+      have hT : TrackInv b 0 [(base, 0)] env := by
+        intro p hp
+        simp only [List.mem_singleton] at hp
+        subst hp
+        exact hrr
+      refine (hW.write_left b o cs).mono fun x i hp => ?_
+      rcases hp with ⟨w, hw, hp⟩ | ⟨hx, h1, h2⟩
+      · exact ⟨w, List.mem_cons_of_mem _ hw, hp⟩
+      · refine ⟨_, List.mem_cons_self .., b, 0, by omega, hT, hx, Nat.zero_le _, by omega,
+          ⟨(o, o + n), List.mem_singleton_self _, ?_, ?_⟩⟩
+        · omega
+        · rw [hcs] at h2
+          omega
 
 /-! ## What the input's run keeps -/
 
@@ -1187,7 +1384,7 @@ theorem body_cov {f : HFunc} (hP : hPre f = true) (hC : CallValid C) {b : Nat} {
         · subst hE
           have hσ : σs = σo := winsInv_nil.mp hW
           subst hσ
-          have hnil : winAfter [] s = [] := rfl
+          have hnil : winAfter c.structs [] s = [] := rfl
           rw [hnil] at hg
           cases h with
           | step hst hbv hrest =>
@@ -1230,10 +1427,10 @@ theorem body_cov {f : HFunc} (hP : hPre f = true) (hC : CallValid C) {b : Nat} {
           | callHalt hcs => exact (hnc hcs).elim
       · cases hg
     · split at hg
-      · rename_i a n hd
+      · rename_i a d n hd
         have hbv : H.bindVals c.structs env s.dsts [] = some env := by
           simp [(dropOf_spec hd).1, H.bindVals]
-        rcases wins_drop (I := I) hd (stmt_uses hP hbb hr hs hK.pi) hW with hub | ⟨σs', hst, hW'⟩
+        rcases wins_drop (I := I) hP hbb hr hs hd hK (stmt_uses hP hbb hr hs hK.pi) hW with hub | ⟨σs', hst, hW'⟩
         · exact .inl ⟨.ub, .inl rfl, .halt hub⟩
         · rcases body_cov hP hC hbb hr ss _ out hg hk' (facts_step hP hbb hr hs hK hst hbv) hW' h with
             ⟨x, hx, h'⟩ | ⟨x, rfl, h'⟩ | ⟨env', σo', σs'', rfl, h', hW''⟩

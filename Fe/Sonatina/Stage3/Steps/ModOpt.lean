@@ -6,6 +6,7 @@ import Fe.Sonatina.Stage3.Steps.BrCanonX
 import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.Hop
 import Fe.Sonatina.Stage3.Steps.ObjLs
+import Fe.Sonatina.Stage3.Steps.ObjSplit
 import Fe.Sonatina.Stage3.Steps.InlineSound
 import Fe.Sonatina.Stage3.Steps.Select
 import Fe.Sonatina.Stage3.Steps.Unoptimized
@@ -99,7 +100,9 @@ def table : List PassCheck :=
     .ofSubs "cfg_cleanup" [cleanupXAs "cfg_cleanup"],
     .ofSubs "aggregate_combine" [aggAliasAs "aggregate_combine"],
     .ofSubs "aggregate_scalarize"
-      [.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize") (adceAs "aggregate_scalarize")],
+      [.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize")
+        (.orElse "aggregate_scalarize" (adceAs "aggregate_scalarize")
+          (.ofUpdate "aggregate_scalarize" ObjLs.checkUpdate ObjLs.checkUpdate_sound (whyBoth ObjLs.whyFunc)))],
     .ofSubs "branch_canonicalize" [brCanonXAs "branch_canonicalize"],
     .ofSubs "load_store" [loadStoreAs "load_store"],
     .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],
@@ -113,7 +116,9 @@ def table : List PassCheck :=
     Hop.jumpThreadPass,
     Hop.loopRotatePass,
     .ofSubs "object_load_store" [.orElse "object_load_store" (adceAs "object_load_store")
-      (.ofUpdate "object_load_store" ObjLs.checkUpdate ObjLs.checkUpdate_sound (whyBoth ObjLs.whyFunc))],
+      (.orElse "object_load_store"
+        (.ofUpdate "object_load_store" ObjLs.checkUpdate ObjLs.checkUpdate_sound (whyBoth ObjLs.whyFunc))
+        (.ofUpdate "object_load_store" ObjSplit.checkUpdate ObjSplit.checkUpdate_sound (whyBoth ObjSplit.whyFunc)))],
     Inline.passCheck]
 
 /-- The pass changed nothing. -/

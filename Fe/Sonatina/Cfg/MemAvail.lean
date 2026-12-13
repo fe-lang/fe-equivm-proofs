@@ -304,10 +304,32 @@ def loadOf : HInst → Option (Operand × Ty)
   | .base (.mload a ty) | .objLoad ty a => some (a, ty)
   | _ => none
 
+/-- Every field argument of an `agg.make` matches a fact of `F` at the corresponding field offset and type. -/
+def aggFieldsMatch (structs : List (String × List Ty)) (F : List Fact) (r : Nat) :
+    Nat → List AggArg → List Ty → Bool
+  | _, [], [] => true
+  | o, .op v :: args, ft :: fts =>
+    match H.sizeOf structs H.sizeFuel ft with
+    | some sz => F.any (fun φ => φ.at r o ft && φ.val == v) && aggFieldsMatch structs F r (o + sz) args fts
+    | none => false
+  | _, _, _ => false
+
+/-- `x` is defined by a single-result `agg.make ty args` whose field operands all match facts of `F` at `(r, o)`. -/
+def aggMatch (structs : List (String × List Ty)) (f : HFunc) (F : List Fact) (r o : Nat) (ty : Ty) (x : Nat) : Bool :=
+  !Ty.value ty && match defStmt f x with
+  | some s => match s.dsts, s.inst with
+    | [(d, _)], .aggMake T args =>
+      d == x && T == ty && match ty.fieldTys structs with
+      | some fts => aggFieldsMatch structs F r o args fts
+      | none => false
+    | _, _ => false
+  | none => false
+
 /-- The value a load of the statement is forwardable to: the load's result and, if the planner proposes a value `x` for it
-    (`X`) that a fact holds the load's place as a field of (`Fact.field`), `x`; else the value of the fact at its place.  Only a
-    load at a type of H (`Ty.hType`): at another type an `obj.load` reads the cells as a value with enums (`loadV`), which no fact
-    describes, and an `mload` is stuck. -/
+    (`X`) that a fact holds the load's place as a field of (`Fact.field`), or an `agg.make` reconstructing the aggregate from
+    field facts (`aggMatch`), `x`; else the value of the fact at its place.  Only a load at a type of H (`Ty.hType`): at
+    another type an `obj.load` reads the cells as a value with enums (`loadV`), which no fact describes, and an `mload` is
+    stuck. -/
 def fwdAt (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (F : List Fact) (s : HStmt) :
     Option (Nat × Operand) :=
   match loadOf s.inst, s.dsts with
@@ -315,7 +337,8 @@ def fwdAt (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat
     match access structs f a ty with
     | some (r, o, n) =>
       if τ == ty && Ty.hType structs H.sizeFuel ty then
-        ((X.lookup y).bind fun x => if F.any (·.field structs f r o n ty x) then some (y, .var x) else none) <|>
+        ((X.lookup y).bind fun x =>
+          if F.any (·.field structs f r o n ty x) || aggMatch structs f F r o ty x then some (y, .var x) else none) <|>
           (F.find? (·.at r o ty)).map fun φ => (y, φ.val)
       else none
     | none => none
@@ -468,6 +491,21 @@ theorem Fact.fieldM_eq (structs : List (String × List Ty)) (f : HFunc) (φ : Fa
     φ.fieldM structs f.defMap r o n ty x = φ.field structs f r o n ty x := by
   simp only [Fact.fieldM, Fact.field, chainToM_eq]
 
+def aggMatchM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (F : List Fact)
+    (r o : Nat) (ty : Ty) (x : Nat) : Bool :=
+  !Ty.value ty && match (dm.find? x).map (·.2.2) with
+  | some s => match s.dsts, s.inst with
+    | [(d, _)], .aggMake T args =>
+      d == x && T == ty && match ty.fieldTys structs with
+      | some fts => aggFieldsMatch structs F r o args fts
+      | none => false
+    | _, _ => false
+  | none => false
+
+theorem aggMatchM_eq (structs : List (String × List Ty)) (f : HFunc) (F : List Fact) (r o : Nat) (ty : Ty) (x : Nat) :
+    aggMatchM structs f.defMap F r o ty x = aggMatch structs f F r o ty x := by
+  simp only [aggMatchM, aggMatch, defMap_defStmt_eq]
+
 def fwdAtM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (X : List (Nat × Nat))
     (F : List Fact) (s : HStmt) : Option (Nat × Operand) :=
   match loadOf s.inst, s.dsts with
@@ -475,7 +513,8 @@ def fwdAtM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat �
     match accessM structs dm a ty with
     | some (r, o, n) =>
       if τ == ty && Ty.hType structs H.sizeFuel ty then
-        ((X.lookup y).bind fun x => if F.any (·.fieldM structs dm r o n ty x) then some (y, .var x) else none) <|>
+        ((X.lookup y).bind fun x =>
+          if F.any (·.fieldM structs dm r o n ty x) || aggMatchM structs dm F r o ty x then some (y, .var x) else none) <|>
           (F.find? (·.at r o ty)).map fun φ => (y, φ.val)
       else none
     | none => none
@@ -483,7 +522,7 @@ def fwdAtM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat �
 
 theorem fwdAtM_eq (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (F : List Fact) (s : HStmt) :
     fwdAtM structs f.defMap X F s = fwdAt structs f X F s := by
-  simp only [fwdAtM, fwdAt, accessM_eq, Fact.fieldM_eq]
+  simp only [fwdAtM, fwdAt, accessM_eq, Fact.fieldM_eq, aggMatchM_eq]
 
 def scanBodyM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (P : Steps.NatMap Unit)
     (X : List (Nat × Nat)) (rm : Nat → Bool) : List Fact → List HStmt → List (Nat × Operand)

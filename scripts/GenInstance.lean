@@ -2211,6 +2211,9 @@ inductive PairArm where
   | objLs (kf1 kf2 kf3 kf4 : Nat) (kX : List (Nat × Nat)) (kR : Cfg.MemAvail.Entry)
       (kL kAliasL : List (Nat × Operand)) (kD : List Nat)
       (dom2? : Option Steps.DomTree) (dom4 : List Steps.DomTree)
+  | objSplit (kfs kf1 kf2 kf3 kfcov kf4 : Nat) (kX : List (Nat × Nat)) (kR : Cfg.MemAvail.Entry)
+      (kL kAliasL : List (Nat × Operand)) (kD : List Nat)
+      (dom2? : Option Steps.DomTree) (dom4 : List Steps.DomTree) (spEq aEq covEq : Bool)
   | rangeR (L : List (Nat × Operand)) (R RW : Cfg.RangeH.Hint) (dom? dom2? : Option Steps.DomTree)
   | rangeZ (L : List (Nat × Operand)) (RI RW RZ : Cfg.RangeH.Hint) (dom? dom2? : Option Steps.DomTree)
   | cae (midId : Nat) (vals flags : List (Nat × Operand)) (R RW RZ : Cfg.RangeH.Hint) (dom? : Option Steps.DomTree)
@@ -2233,7 +2236,7 @@ inductive PairArm where
 def PairArm.relKind : PairArm → RelKind
   | .adceNorm .. => .injLeSub
   | .brCanon => .injSub
-  | .objLs .. | .loadStore => .threeHop
+  | .objLs .. | .objSplit .. | .loadStore => .threeHop
   | .gvnW .. | .gvn | .licm => .funcSimVSyms
   | _ => .funcSimV
 
@@ -2249,6 +2252,7 @@ def PairArm.bucket : PairArm → String
   | .aggComb => "AggComb"
   | .gepFold => "GepFold"
   | .objLs .. => "ObjLs"
+  | .objSplit .. => "ObjSplit"
   | .rangeR .. => "RangeR"
   | .rangeZ .. => "RangeZ"
   | .cae .. => "Cae"
@@ -2270,7 +2274,7 @@ def PairArm.bucket : PairArm → String
 
 def PairArm.isLight : PairArm → Bool
   | .adceNorm .. | .merge | .trivPhi | .cleanupX .. | .brCanon | .brCanonX .. | .aggAlias ..
-  | .aggSplit | .aggComb | .gepFold | .objLs .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
+  | .aggSplit | .aggComb | .gepFold | .objLs .. | .objSplit .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
   | .sccpW .. | .branchPrunePure | .scalarCanon | .gvnW .. | .loadStore | .kbDemand | .kbAliasW .. => true
   | _ => false
 
@@ -2286,6 +2290,7 @@ def PairArm.leafImport : PairArm → String
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggCombCheck"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.SccpAliasCheck"
   | .objLs .. => "Fe.Sonatina.Stage3.Steps.ObjLsCheck"
+  | .objSplit .. => "Fe.Sonatina.Stage3.Steps.ObjSplitCheck"
   | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRangeCheck"
   | .cae .. => "Fe.Sonatina.Stage3.Steps.CaeCheck"
   | .hop .. => "Fe.Sonatina.Stage3.Steps.HopDecideCheck"
@@ -2316,6 +2321,7 @@ def PairArm.soundImport : PairArm → String
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggComb"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.GepFold"
   | .objLs .. => "Fe.Sonatina.Stage3.Steps.ObjLs"
+  | .objSplit .. => "Fe.Sonatina.Stage3.Steps.ObjSplit"
   | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRange"
   | .cae .. => "Fe.Sonatina.Stage3.Steps.Cae"
   | .hop .. => "Fe.Sonatina.Stage3.Steps.Hop"
@@ -2334,6 +2340,7 @@ def PairArm.extraFnIds : PairArm → List Nat
   | .cleanupX _ f2Id f3Id _ => [f2Id, f3Id]
   | .brCanonX f1Id f2Id _ => [f1Id, f2Id]
   | .objLs kf1 kf2 kf3 kf4 _ _ _ _ _ _ _ => [kf1, kf2, kf3, kf4]
+  | .objSplit kfs kf1 kf2 kf3 kfcov kf4 _ _ _ _ _ _ _ _ _ _ => [kfs, kf1, kf2, kf3, kfcov, kf4]
   | .cae midId _ _ _ _ _ _ => [midId]
   | _ => []
 
@@ -2419,6 +2426,42 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     let (id3, st) := st.intern f₃
     let (id4, st) := st.intern f₄
     return (.objLs id1 id2 id3 id4 P.X P.R L aliasL D dom2? dom4, st)
+  let tryObjSplit (st : FnStore) : Except String (PairArm × FnStore) := do
+    let f_s := ObjSplit.splitFunc structs f f'
+    let spEq := f_s == f
+    unless spEq || ObjSplit.splitOk structs f f_s do throw "ObjSplit splitOk"
+    let P := ObjLs.plan structs f_s f'
+    let L := ObjLs.fwdsOf structs f' P (Cfg.MemAvail.privRoots structs P.f₁)
+    let f₂ := LoadStore.stage2With L [] P.f₁
+    let aEq := f₂ == f_s
+    unless aEq || ObjLs.checkHopA structs globals f_s f' P.f₁ f₂ P.X P.R L do throw "ObjSplit checkHopA"
+    let f₃ := LoadStore.stage2With (ObjLs.foldsOf P f₂) [] f₂
+    let aliasL := AggAlias.aliases f₂ f₃
+    let dom2? : Option Steps.DomTree :=
+      if f₂.blocks.length >= 12 then
+        let T := stripEuler f₂.dom
+        if AggAlias.checkWitnessWithDom structs globals T f₂ f₃ aliasL then some T else none
+      else none
+    if dom2?.isNone then
+      unless AggAlias.checkWitness structs globals f₂ f₃ aliasL do throw "ObjSplit AggAlias checkWitness"
+    let f_cov := LsCover.dropCov structs f₃ f'
+    let covEq := f_cov == f₃
+    unless covEq || LsCover.covOk structs f₃ f_cov do throw "ObjSplit covOk"
+    let D := LsPlan.deadVals structs f_cov f'
+    let f₄ := LsPlan.dropStores D f_cov f'
+    unless LsDead.deadOk structs D f_cov f₄ do throw s!"ObjSplit deadOk on {f.name}"
+    let dom4 := collectAdceNormDoms f₄ f'
+    let dom4 := if !dom4.isEmpty && Cfg.AdceNorm.checkFuncWithDom structs globals dom4 f₄ f' then dom4 else []
+    if dom4.isEmpty then
+      unless Cfg.AdceNorm.checkFunc structs globals f₄ f' do
+        throw s!"ObjSplit AdceNorm on {f.name} (ObjSplit.checkFunc={ObjSplit.checkFunc structs globals f f'})"
+    let (ids, st) := st.intern f_s
+    let (id1, st) := st.intern P.f₁
+    let (id2, st) := st.intern f₂
+    let (id3, st) := st.intern f₃
+    let (idcov, st) := st.intern f_cov
+    let (id4, st) := st.intern f₄
+    return (.objSplit ids id1 id2 id3 idcov id4 P.X P.R L aliasL D dom2? dom4 spEq aEq covEq, st)
   let tryRange (st : FnStore) : Except String (PairArm × FnStore) := do
     let record := ((RangeRecord.recordsOf facts.runtime).lookup f.name).getD []
     let some L := BranchPrune.decideOf f f' | throw "Range decideOf=none"
@@ -2539,7 +2582,7 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
     else match tryAdceNorm with
       | some arm => return (arm, st)
-      | none => throw s!"aggregate_scalarize failed on {f.name}"
+      | none => tryObjLs st
   | "branch_canonicalize" =>
     if BrCanon.checkFunc f f' then return (.brCanon, st)
     else
@@ -2557,7 +2600,10 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
   | "object_load_store" =>
     match tryAdceNorm with
     | some arm => return (arm, st)
-    | none => tryObjLs st
+    | none =>
+      match tryObjLs st with
+      | .ok res => return res
+      | .error _ => tryObjSplit st
   | "range_branch_simplify" => tryRange st
   | "checked_arith_elim" => tryCae st
   | "jump_thread" | "loop_rotate" =>
@@ -3191,6 +3237,78 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"fun _ _ hc _ => LsDeadSim.deadOk_sound (hc.symm ▸ p_{id}_10), " ++
         s!"fun c I hc hg => {adceNormSound} p_{id}_11 c I hc hg⟩"
       (defs, pf)
+    | .objSplit kfs kf1 kf2 kf3 kfcov kf4 kX kR kL kAliasL kD dom2? dom4 spEq aEq covEq =>
+      let fs := s!"mfn_{kfs}"; let f1 := s!"mfn_{kf1}"; let f2 := s!"mfn_{kf2}"
+      let f3 := s!"mfn_{kf3}"; let fcov := s!"mfn_{kfcov}"; let f4 := s!"mfn_{kf4}"
+      let dom2Def := match dom2? with
+        | some T => s!"noncomputable def wDom2_{id} : Steps.DomTree :=
+  {fmtDomTreeCompact T}
+"
+        | none => ""
+      let dom4Def := if dom4.isEmpty then "" else
+        s!"noncomputable def wDom4_{id} : List Steps.DomTree :=
+  {fmtList fmtDomTreeCompact dom4}
+"
+      let pSpStmt := if spEq then "" else
+        s!"theorem p_{id}_Sp : ObjSplit.splitOk mStructs {p} {fs} = true := by decide +kernel
+"
+      let pAStmt := if aEq then "" else
+        s!"theorem p_{id}_A : ObjLs.checkHopA mStructs mGlobals {fs} {q} {f1} {f2} wX_{id} wR_{id} wL_{id} = true := by decide +kernel
+"
+      let (p7Stmt, aggSound) := match dom2? with
+        | some _ =>
+          (s!"theorem p_{id}_7 : AggAlias.checkWitnessWithDom mStructs mGlobals wDom2_{id} {f2} {f3} wAL_{id} = true := by decide +kernel
+",
+           "AggAlias.checkWitnessWithDom_sound")
+        | none =>
+          (s!"theorem p_{id}_7 : AggAlias.checkWitness mStructs mGlobals {f2} {f3} wAL_{id} = true := by decide +kernel
+",
+           "AggAlias.checkWitness_combined_sound")
+      let pCovStmt := if covEq then "" else
+        s!"theorem p_{id}_Cov : LsCover.covOk mStructs {f3} {fcov} = true := by decide +kernel
+"
+      let p11Stmt := if dom4.isEmpty then
+        s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFunc mStructs mGlobals {f4} {q} = true := by decide +kernel
+
+"
+      else
+        s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals wDom4_{id} {f4} {q} = true := by decide +kernel
+
+"
+      let adceNormSound := if dom4.isEmpty then "Cfg.AdceNorm.checkFunc_sound" else "Cfg.AdceNorm.checkFuncWithDom_sound"
+      let aDefs := if aEq then "" else
+        s!"noncomputable def wX_{id} : List (Nat × Nat) :=
+  {fmtList rep kX}
+" ++
+        s!"noncomputable def wR_{id} : Cfg.MemAvail.Entry :=
+  {fmtObjLsEntry kR}
+" ++
+        s!"noncomputable def wL_{id} : List (Nat × Operand) :=
+  {fmtList rep kL}
+"
+      let defs :=
+        aDefs ++
+        s!"noncomputable def wAL_{id} : List (Nat × Operand) :=
+  {fmtList rep kAliasL}
+" ++
+        s!"noncomputable def wD_{id} : List Nat :=
+  {fmtList rep kD}
+" ++
+        dom2Def ++ dom4Def ++ "
+" ++
+        pSpStmt ++ pAStmt ++ p7Stmt ++ pCovStmt ++
+        s!"theorem p_{id}_10 : LsDead.deadOk mStructs wD_{id} {fcov} {f4} = true := by decide +kernel
+" ++
+        p11Stmt
+      let spPf := if spEq then "(Or.inl rfl)" else s!"(Or.inr p_{id}_Sp)"
+      let aPf := if aEq then "(Or.inl rfl)" else s!"(Or.inr p_{id}_A)"
+      let covPf := if covEq then "(Or.inl rfl)" else s!"(Or.inr p_{id}_Cov)"
+      let pf :=
+        s!"⟨{fcov}, {f4}, rfl, rfl, " ++
+        s!"fun c I hc hg => (ObjSplit.witnessHopV {spPf} {aPf} c I hc hg ({aggSound} p_{id}_7 c I hc hg) {covPf}).toVO, " ++
+        s!"fun _ _ hc _ => LsDeadSim.deadOk_sound (hc.symm ▸ p_{id}_10), " ++
+        s!"fun c I hc hg => {adceNormSound} p_{id}_11 c I hc hg⟩"
+      (defs, pf)
     | .rangeR L R RW dom? dom2? =>
       let hdr :=
         s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n" ++
@@ -3343,7 +3461,7 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       match firstArm with
       | .merge => 1200
       | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 600
-      | .objLs .. => 90
+      | .objLs .. | .objSplit .. => 90
       | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 220
       | _ => if firstArm.isLight then 180 else 150
     let maxCnt :=

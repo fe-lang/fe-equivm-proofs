@@ -107,7 +107,8 @@ theorem fwdAt_spec {structs : List (String × List Ty)} {f : HFunc} {X : List (N
     ∃ a ty r off n, (s.inst = .base (.mload a ty) ∨ s.inst = .objLoad ty a) ∧ s.dsts = [(v, ty)] ∧
       access structs f a ty = some (r, off, n) ∧ Ty.hType structs H.sizeFuel ty = true ∧
       ((∃ φ, F.find? (·.at r off ty) = some φ ∧ φ.val = o) ∨
-        (∃ x φ, o = .var x ∧ φ ∈ F ∧ φ.field structs f r off n ty x = true)) := by
+        (∃ x φ, o = .var x ∧ φ ∈ F ∧ φ.field structs f r off n ty x = true) ∨
+        (∃ x, o = .var x ∧ aggMatch structs f F r off ty x = true)) := by
   cases hl : loadOf s.inst with
   | none => simp [fwdAt, hl] at h
   | some p =>
@@ -125,17 +126,19 @@ theorem fwdAt_spec {structs : List (String × List Ty)} {f : HFunc} {X : List (N
           simp only [Bool.and_eq_true, beq_iff_eq] at hc
           obtain ⟨rfl, hh⟩ := hc
           cases hx : (X.lookup y).bind fun x =>
-              if F.any (·.field structs f r off n τ x) then some (y, Operand.var x) else none with
+              if F.any (·.field structs f r off n τ x) || aggMatch structs f F r off τ x then some (y, Operand.var x) else none with
           | some p =>
             rw [hx] at h
             obtain rfl : p = (v, o) := Option.some.inj h
             obtain ⟨x, -, hx'⟩ := Option.bind_eq_some_iff.mp hx
             split at hx'
-            · rename_i hany
-              obtain ⟨φ, hφ, hfd⟩ := List.any_eq_true.mp hany
+            · rename_i hor
               simp only [Option.some.injEq, Prod.mk.injEq] at hx'
               obtain ⟨rfl, rfl⟩ := hx'
-              exact ⟨a, τ, r, off, n, loadOf_spec hl, rfl, hacc, hh, .inr ⟨x, φ, rfl, hφ, hfd⟩⟩
+              rcases Bool.or_eq_true_iff.mp hor with hany | hagg
+              · obtain ⟨φ, hφ, hfd⟩ := List.any_eq_true.mp hany
+                exact ⟨a, τ, r, off, n, loadOf_spec hl, rfl, hacc, hh, .inr (.inl ⟨x, φ, rfl, hφ, hfd⟩)⟩
+              · exact ⟨a, τ, r, off, n, loadOf_spec hl, rfl, hacc, hh, .inr (.inr ⟨x, rfl, hagg⟩)⟩
             · cases hx'
           | none =>
             rw [hx] at h
@@ -343,49 +346,92 @@ theorem reads_field {structs : List (String × List Ty)} {st : H.State} {blk off
 
 /-! ## The `extract_value` chains -/
 
-/-- `t = extract_value w k`: a statement of one result. -/
+/-- `t = extract_value w k` or `t = agg.make T args`: a statement of one result. -/
 def extractSupp (s : HStmt) : Bool :=
   match s.dsts, s.inst with
   | [_], .extractConst (.var _) _ => true
+  | [_], .aggMake _ _ => true
   | _, _ => false
 
 theorem extractSupp_inv {s : HStmt} (h : extractSupp s = true) :
-    ∃ t ty w k, s.dsts = [(t, ty)] ∧ s.inst = .extractConst (.var w) k := by
+    ∃ t ty, s.dsts = [(t, ty)] ∧
+      ((∃ w k, s.inst = .extractConst (.var w) k) ∨ (∃ T args, s.inst = .aggMake T args)) := by
   rcases s with ⟨ds, i⟩
   rcases ds with _ | ⟨⟨t, ty⟩, _ | ⟨d₂, ds⟩⟩
   · simp [extractSupp] at h
   · cases i with
     | extractConst a k =>
       cases a with
-      | var w => exact ⟨t, ty, w, k, rfl, rfl⟩
+      | var w => exact ⟨t, ty, rfl, .inl ⟨w, k, rfl⟩⟩
       | imm _ _ => simp [extractSupp] at h
+    | aggMake T args => exact ⟨t, ty, rfl, .inr ⟨T, args, rfl⟩⟩
     | _ => simp [extractSupp] at h
   · simp [extractSupp] at h
 
-/-- The `extract_value`s of a variable by an immediate index, with the field they give. -/
+private theorem mapM_evalAggArg_congr {c : H.Ctx} {e e' : HEnv} :
+    ∀ {args : List AggArg}, (∀ a ∈ args, ∀ o, a = .op o → ∀ x ∈ o.ids, e[x]? = e'[x]?) →
+      args.mapM (H.evalAggArg c e) = args.mapM (H.evalAggArg c e')
+  | [], _ => rfl
+  | a :: as, h => by
+    have ha : H.evalAggArg c e a = H.evalAggArg c e' a := by
+      cases a with
+      | zero _ => rfl
+      | op o =>
+        cases o with
+        | imm _ _ => rfl
+        | var x =>
+          simp only [H.evalAggArg, H.evalOp]
+          exact h (.op (.var x)) (List.mem_cons_self ..) (.var x) rfl x (by simp [Operand.ids])
+    simp only [List.mapM_cons, ha]
+    rw [mapM_evalAggArg_congr fun a' ha' => h a' (List.mem_cons_of_mem _ ha')]
+
+/-- The `extract_value`s and `agg.make`s of a function, with the value they compute. -/
 def extractSpec (c : H.Ctx) : DefSpec c where
   supp := extractSupp
   val s e _ := match s.inst with
     | .extractConst (.var w) k => (e[w]?).bind (fieldOf k)
+    | .aggMake _ args => (args.mapM (H.evalAggArg c e)).map H.Val.agg
     | _ => none
   Q _ := True
   single {s} h := by
-    obtain ⟨t, ty, w, k, hd, -⟩ := extractSupp_inv h
+    obtain ⟨t, ty, hd, -⟩ := extractSupp_inv h
     exact ⟨t, ty, hd⟩
   run {I e st st' s vals} h _ hs := by
-    obtain ⟨t, ty, w, k, -, hi⟩ := extractSupp_inv h
-    cases hs with
-    | ok hx =>
-      rw [hi] at hx
-      obtain ⟨fs, u, hw, hu, rfl⟩ := AggAlias.stepInst_extract_ok hx
-      exact ⟨u, by simp [hi, hw, fieldOf, hu], rfl⟩
-    | alloca hs' => rw [hi] at hs'; cases hs'
-    | objAlloc hs' => rw [hi] at hs'; cases hs'
-    | malloc hs' => rw [hi] at hs'; cases hs'
+    obtain ⟨t, ty, -, ⟨w, k, hi⟩ | ⟨T, args, hi⟩⟩ := extractSupp_inv h
+    · cases hs with
+      | ok hx =>
+        rw [hi] at hx
+        obtain ⟨fs, u, hw, hu, rfl⟩ := AggAlias.stepInst_extract_ok hx
+        exact ⟨u, by simp [hi, hw, fieldOf, hu], rfl⟩
+      | alloca hs' => rw [hi] at hs'; cases hs'
+      | objAlloc hs' => rw [hi] at hs'; cases hs'
+      | malloc hs' => rw [hi] at hs'; cases hs'
+    · cases hs with
+      | ok hx =>
+        rw [hi] at hx
+        simp only [H.stepInst] at hx
+        cases hm : args.mapM (H.evalAggArg c e) with
+        | none => simp [hm] at hx
+        | some vs =>
+          simp only [hm] at hx
+          split at hx
+          · simp only [H.IRes.ok.injEq] at hx
+            exact ⟨.agg vs, by simp [hi, hm], hx.1.symm⟩
+          · split at hx
+            · simp only [H.IRes.ok.injEq] at hx
+              exact ⟨.agg vs, by simp [hi, hm], hx.1.symm⟩
+            · cases hx
+      | alloca hs' => rw [hi] at hs'; cases hs'
+      | objAlloc hs' => rw [hi] at hs'; cases hs'
+      | malloc hs' => rw [hi] at hs'; cases hs'
   agree {s e e' _} h hn := by
-    obtain ⟨t, ty, w, k, -, hi⟩ := extractSupp_inv h
-    simp only [hi]
-    rw [hn (.var w) (by simp [hi, HInst.ops]) w (by simp [Operand.ids])]
+    obtain ⟨t, ty, -, ⟨w, k, hi⟩ | ⟨T, args, hi⟩⟩ := extractSupp_inv h
+    · simp only [hi]
+      rw [hn (.var w) (by simp [hi, HInst.ops]) w (by simp [Operand.ids])]
+    · simp only [hi]
+      congr 1
+      exact mapM_evalAggArg_congr fun a ha o hao x hx =>
+        hn o (by rw [hi]; simp [HInst.ops, List.mem_filterMap]; exact ⟨a, ha, by simp [hao, AggArg.operand?]⟩) x hx
   stab _ _ _ := rfl
 
 /-- Where a chain of `extract_value`s from `v` along a path is in scope, it holds the value at the path of `v`'s value. -/
@@ -461,41 +507,153 @@ theorem hid_fwd {c : H.Ctx} {I : ExecutionEnv} {f : HFunc} {X : List (Nat × Nat
     | alloca hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
     | objAlloc hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
     | malloc hs' => rcases hinst with h | h <;> rw [h] at hs' <;> cases hs'
-  obtain ⟨w, hw, hreads⟩ : ∃ w, H.evalOp e o = some w ∧ Reads c.structs st blk' off n ty w := by
-    rcases hcase with ⟨φ, hfind, hval⟩ | ⟨x, φ, rfl, hφm, hfield⟩
-    · have hat := List.find?_some hfind
-      simp only [Fact.at, Bool.and_eq_true, beq_iff_eq] at hat
-      obtain ⟨⟨hroot, hoff⟩, hty⟩ := hat
-      obtain ⟨hW, -, hH⟩ := hF φ (List.mem_of_find?_eq_some hfind)
+  rcases hcase with ⟨φ, hfind, hval⟩ | ⟨x, φ, rfl, hφm, hfield⟩ | ⟨x, rfl, hagg⟩
+  · have hat := List.find?_some hfind
+    simp only [Fact.at, Bool.and_eq_true, beq_iff_eq] at hat
+    obtain ⟨⟨hroot, hoff⟩, hty⟩ := hat
+    obtain ⟨hW, -, hH⟩ := hF φ (List.mem_of_find?_eq_some hfind)
+    obtain ⟨v', hv', hrd⟩ := hH blk' (by rw [hroot]; exact hrr)
+    have hlen : φ.len = n := Option.some.inj (hW.2.1.symm.trans (by rw [hty]; exact hsz))
+    rw [hoff, hty, hlen] at hrd
+    exact ⟨v', load_of_reads hinst hh hsz hn0 hx' hrd hi, by rw [← hval]; exact hv'⟩
+  · simp only [Fact.field, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hfield
+    obtain ⟨⟨⟨⟨hroot, hle⟩, hin⟩, hT⟩, hpath⟩ := hfield
+    cases hp : fieldPath c.structs fieldFuel φ.ty (off - φ.off) ty with
+    | none => simp [hp] at hpath
+    | some p =>
+      simp only [hp, Option.any_some] at hpath
+      obtain ⟨hW, -, hH⟩ := hF φ hφm
       obtain ⟨v', hv', hrd⟩ := hH blk' (by rw [hroot]; exact hrr)
-      have hlen : φ.len = n := Option.some.inj (hW.2.1.symm.trans (by rw [hty]; exact hsz))
-      rw [hoff, hty, hlen] at hrd
-      exact ⟨v', by rw [← hval]; exact hv', hrd⟩
-    · simp only [Fact.field, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hfield
-      obtain ⟨⟨⟨⟨hroot, hle⟩, hin⟩, hT⟩, hpath⟩ := hfield
-      cases hp : fieldPath c.structs fieldFuel φ.ty (off - φ.off) ty with
-      | none => simp [hp] at hpath
-      | some p =>
-        simp only [hp, Option.any_some] at hpath
-        obtain ⟨hW, -, hH⟩ := hF φ hφm
-        obtain ⟨v', hv', hrd⟩ := hH blk' (by rw [hroot]; exact hrr)
-        obtain ⟨w, hwp, hwr⟩ := reads_field hT hW.2.1 hh hsz hp (by omega) hrd
-        rw [show φ.off + (off - φ.off) = off by omega] at hwr
-        refine ⟨w, ?_, hwr⟩
-        have hc := chain_val hP hb hr hX φ.val p.reverse x hpath (fun _ => ho x rfl)
-        rw [List.reverse_reverse, hv'] at hc
+      obtain ⟨w, hwp, hwr⟩ := reads_field hT hW.2.1 hh hsz hp (by omega) hrd
+      rw [show φ.off + (off - φ.off) = off by omega] at hwr
+      have hc := chain_val hP hb hr hX φ.val p.reverse x hpath (fun _ => ho x rfl)
+      rw [List.reverse_reverse, hv'] at hc
+      have hw : H.evalOp e (.var x) = some w := by
         simp only [H.evalOp]
         rw [← hc]
         simpa using hwp
-  exact ⟨w, load_of_reads hinst hh hsz hn0 hx' hreads hi, hw⟩
+      exact ⟨w, load_of_reads hinst hh hsz hn0 hx' hwr hi, hw⟩
+  · -- Reconstructed aggregate load: `x = agg.make ty args`, each field matching a fact in `F`.
+    unfold aggMatch at hagg
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hagg
+    obtain ⟨hnv, hagg⟩ := hagg
+    cases hdx : defStmt f x with
+    | none => simp [hdx] at hagg
+    | some sx =>
+      simp only [hdx] at hagg
+      rcases hsd : sx.dsts with _ | ⟨⟨dx, tyx⟩, _ | ⟨_, _⟩⟩
+      · simp [hsd] at hagg
+      · cases hsx_i : sx.inst with
+        | aggMake T args =>
+          simp only [hsd, hsx_i, Bool.and_eq_true, beq_iff_eq] at hagg
+          obtain ⟨⟨rfl, rfl⟩, hagg⟩ := hagg
+          cases hfts : T.fieldTys c.structs with
+          | none => simp [hfts] at hagg
+          | some fts =>
+            simp only [hfts] at hagg
+            obtain ⟨ba, ka, blkx, hbx, hsx, hxm⟩ := defStmt_pos hP hdx
+            have hsupp : (extractSpec c).supp sx = true := by simp [extractSpec, extractSupp, hsd, hsx_i]
+            obtain ⟨-, u, hu, hval⟩ := hX ba ka blkx sx hbx hsx hsupp dx hxm (ho dx rfl)
+            simp only [extractSpec, hsx_i, Option.map_eq_some_iff] at hval
+            obtain ⟨vs, hmap, rfl⟩ := hval
+            obtain ⟨x', w, n₀, hx_l, -, rfl, hsz', -, hagg_l⟩ := stepInst_load_ok hinst hh hi
+            rw [hx'] at hx_l
+            obtain rfl := Option.some.inj hx_l
+            obtain rfl : n = n₀ := Option.some.inj (hsz.symm.trans hsz')
+            obtain ⟨blk₂, o₂, m', hrange, hload⟩ := hagg_l hnv hn0
+            obtain ⟨hrng, -⟩ := MemAvail.range_ptr hrange hn0
+            obtain ⟨hb₂, ho₂⟩ : blk₂ = blk' ∧ o₂ = off := by simpa using hrng
+            rw [hb₂, ho₂] at hload
+            -- Show `st.loadTy c.structs blk' H.sizeFuel off T = some (.agg vs, _)`
+            obtain ⟨fuel, hfuel⟩ : ∃ fuel, H.sizeFuel = fuel + 1 := ⟨H.sizeFuel - 1, by decide⟩
+            have hfts_ht : ∀ ft ∈ fts, Ty.hType c.structs fuel ft = true := hType_fieldTys (by rwa [← hfuel]) hfts
+            have hfield_load : ∀ (ft : Ty) (v : H.Val) (sz o' : Nat),
+                Ty.hType c.structs fuel ft = true → H.sizeOf c.structs H.sizeFuel ft = some sz →
+                Reads c.structs st blk' o' sz ft v → st.loadTy c.structs blk' fuel o' ft = some (v, sz) := by
+              intro ft v sz o' hht hfsz hrd
+              unfold Reads at hrd
+              by_cases hfv : Ty.value ft = true
+              · rw [ite_eq_left hfv] at hrd
+                have h32 := MemAvail.sizeOf_value hfv (structs := c.structs)
+                obtain rfl : sz = 32 := Option.some.inj (hfsz.symm.trans h32)
+                cases ft <;> simp_all [Ty.value, H.State.loadTy]
+              · rw [ite_eq_right hfv] at hrd
+                obtain ⟨sz', hsz'⟩ := Ty.hType_sizeOf c.structs fuel ft hht
+                have hsz_eq : sz' = sz := Option.some.inj ((sizeOf_mono c.structs fuel ft sz' H.sizeFuel (by omega) hsz').symm.trans hfsz)
+                subst hsz_eq
+                exact H.State.loadTy_of_cells c.structs st blk' fuel ft v sz' o' hht hsz' hrd.1 hrd.2
+            have hfold : ∀ (args' : List AggArg) (fts' : List Ty) (vs' done : List H.Val) (acc_n : Nat),
+                aggFieldsMatch c.structs F r (off + acc_n) args' fts' = true →
+                args'.mapM (H.evalAggArg c e) = some vs' →
+                (∀ ft ∈ fts', Ty.hType c.structs fuel ft = true) →
+                ∃ m_tot, fts'.foldlM (fun (acc : List H.Val × Nat) t => do
+                  let (v, m) ← st.loadTy c.structs blk' fuel (off + acc.2) t
+                  return (acc.1 ++ [v], acc.2 + m)) (done, acc_n) = some (done ++ vs', m_tot) := by
+              intro args'
+              induction args' with
+              | nil =>
+                intro fts' vs' done acc_n hm hmp _
+                cases fts' with
+                | nil =>
+                  simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hmp
+                  subst hmp
+                  exact ⟨acc_n, by simp⟩
+                | cons _ _ => simp [aggFieldsMatch] at hm
+              | cons a' as' ih =>
+                intro fts' vs' done acc_n hm hmp hht'
+                cases fts' with
+                | nil => cases a' <;> simp [aggFieldsMatch] at hm
+                | cons ft' fts'' =>
+                  cases a' with
+                  | zero _ => simp [aggFieldsMatch] at hm
+                  | op vo =>
+                    simp only [aggFieldsMatch] at hm
+                    cases hfsz : H.sizeOf c.structs H.sizeFuel ft' with
+                    | none => simp [hfsz] at hm
+                    | some sz =>
+                      simp only [hfsz, Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hm
+                      obtain ⟨⟨φ, hφm, hat, hvo⟩, hrest⟩ := hm
+                      simp only [Fact.at, Bool.and_eq_true, beq_iff_eq] at hat
+                      obtain ⟨⟨hroot, hoff⟩, hty⟩ := hat
+                      obtain ⟨hW, -, hH⟩ := hF φ hφm
+                      obtain ⟨v', hv', hrd⟩ := hH blk' (by rw [hroot]; exact hrr)
+                      have hlen : φ.len = sz := Option.some.inj (hW.2.1.symm.trans (by rw [hty]; exact hfsz))
+                      rw [hoff, hty, hlen] at hrd
+                      simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                        Option.pure_def, Option.some.injEq] at hmp
+                      obtain ⟨v1, hv1, vs'', hmp', hvseq⟩ := hmp
+                      subst hvseq
+                      simp only [H.evalAggArg, ← hvo, hv', Option.some.injEq] at hv1
+                      subst hv1
+                      have hlt := hfield_load ft' v' sz (off + acc_n) (hht' ft' (List.mem_cons_self ..)) hfsz hrd
+                      have ⟨m_tot, hih⟩ := ih fts'' vs'' (done ++ [v']) (acc_n + sz)
+                        (by rwa [← Nat.add_assoc]) hmp' (fun t ht => hht' t (List.mem_cons_of_mem _ ht))
+                      refine ⟨m_tot, ?_⟩
+                      simp only [List.foldlM_cons, Option.bind_eq_bind, hlt, Option.bind_some, Option.pure_def]
+                      simpa [List.append_assoc] using hih
+            obtain ⟨m_tot, hm_tot⟩ := hfold args fts vs [] 0 (by simpa using hagg) hmap hfts_ht
+            have hlt_agg : st.loadTy c.structs blk' H.sizeFuel off T = some (.agg vs, m_tot) := by
+              cases T with
+              | struct _ | array _ _ =>
+                rw [hfuel]
+                simp only [H.State.loadTy, hfts, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+                simp only [Option.bind_eq_bind, Option.pure_def, List.nil_append] at hm_tot
+                rw [hm_tot]
+                rfl
+              | int _ | ptr _ | objRef _ | unit | enum _ | constRef _ => simp [Ty.fieldTys] at hfts
+            have hw_eq : w = .agg vs := (Prod.mk.inj (Option.some.inj (hload.symm.trans hlt_agg))).1
+            exact ⟨.agg vs, by rw [hw_eq], by simp [H.evalOp, hu]⟩
+        | _ => simp [hsd, hsx_i] at hagg
+      · simp [hsd] at hagg
 
-/-- The scan's value for a load is in scope at the load when it is a variable no `extract_value` defines: a fact's value is
-    (`Fact.Scoped`), and a field's chain is the fact's value or an `extract_value`. -/
+/-- The scan's value for a load is in scope at the load when it is a variable no `extract_value` or `agg.make` defines:
+    a fact's value is (`Fact.Scoped`), and a field's chain is the fact's value or an `extract_value`. -/
 theorem fwd_dom {structs : List (String × List Ty)} {f : HFunc} {X : List (Nat × Nat)} {F : List Fact} {b k : Nat}
     {s : HStmt} {v y : Nat} (hfwd : fwdAt structs f X F s = some (v, .var y)) (hF : ∀ φ ∈ F, φ.Scoped f b k)
-    (hy : ∀ s' w j, defStmt f y = some s' → s'.inst ≠ .extractConst (.var w) j) : DomAt f.skel f.dom b k y := by
+    (hy : ∀ s', defStmt f y = some s' → (∀ w j, s'.inst ≠ .extractConst (.var w) j) ∧ (∀ T args, s'.inst ≠ .aggMake T args)) :
+    DomAt f.skel f.dom b k y := by
   obtain ⟨a, ty, r, off, n, -, -, -, -, hcase⟩ := fwdAt_spec hfwd
-  rcases hcase with ⟨φ, hfind, hval⟩ | ⟨x, φ, hx, hφm, hfield⟩
+  rcases hcase with ⟨φ, hfind, hval⟩ | ⟨x, φ, hx, hφm, hfield⟩ | ⟨x, hx, hagg⟩
   · exact (hF φ (List.mem_of_find?_eq_some hfind)).2 y hval
   · obtain rfl : x = y := by cases hx; rfl
     simp only [Fact.field, Bool.and_eq_true] at hfield
@@ -516,8 +674,22 @@ theorem fwd_dom {structs : List (String × List Ty)} {f : HFunc} {X : List (Nat 
           simp only [hdx] at hpath
           split at hpath
           · rename_i _ _ d w j' hd hi
-            exact absurd hi (hy s' w j' hdx)
+            exact absurd hi ((hy s' hdx).1 w j')
           · cases hpath
+  · obtain rfl : x = y := by cases hx; rfl
+    unfold aggMatch at hagg
+    simp only [Bool.and_eq_true] at hagg
+    have hagg' := hagg.2
+    cases hdx : defStmt f x with
+    | none => simp [hdx] at hagg'
+    | some s' =>
+      simp only [hdx] at hagg'
+      rcases hsd : s'.dsts with _ | ⟨⟨d, _⟩, _ | ⟨_, _⟩⟩
+      · simp [hsd] at hagg'
+      · cases hi : s'.inst with
+        | aggMake T args => exact absurd hi ((hy s' hdx).2 T args)
+        | _ => simp [hsd, hi] at hagg'
+      · simp [hsd] at hagg'
 
 /-! ## The client -/
 
@@ -553,9 +725,7 @@ def bodyClient (hP : hPre f = true) (hok : PrivOk c.structs f P) (hW : FwdWf c f
     obtain ⟨hfp, hdx, hF⟩ := hK
     refine ⟨hfp.call hP hok hb hr hs hV hsi hbv hadv hcf, ?_, fun blk' hb' => ?_⟩
     · exact DefFacts.defPoint_succ hP hb hr hs hdx hbv (fun hsupp => by
-        obtain ⟨t, ty, w, j, -, hi⟩ := extractSupp_inv hsupp
-        rw [hi] at hsi
-        cases hsi)
+        obtain ⟨t, ty, -, ⟨w, j, hi⟩ | ⟨T, args, hi⟩⟩ := extractSupp_inv hsupp <;> (rw [hi] at hsi; cases hsi))
     · obtain rfl : blk = blk' := Option.some.inj (hb.symm.trans hb')
       rw [factsAt_succ hs]
       exact tr_call hP hok hb hs hsi (hfp.pf hV) hfp.priv hadv (hF blk hb) hbv hcf
@@ -577,12 +747,13 @@ def bodyClient (hP : hPre f = true) (hok : PrivOk c.structs f P) (hW : FwdWf c f
           exact ⟨w, by simp [hvals], hw⟩
         · -- the scan's value is a forwarded load `y`, in scope at the load (no `extract_value` defines it), whose alias `o`
           -- holds its value
-          have hdy := fwd_dom hfwd (fun φ hφ => (hF _ hb φ hφ).2.1) fun s' w j' hds => by
+          have hdy := fwd_dom hfwd (fun φ hφ => (hF _ hb φ hφ).2.1) fun s' hds => by
             obtain ⟨by', ky, blky, sy, oy, hby, hsy, hfy, -⟩ := hW.2 y o hly
             obtain ⟨_, _, _, _, _, hiy, hdsy, -⟩ := fwdAt_spec hfy
             obtain ⟨bd, kd, blkd, hbd, hsd, hyd⟩ := defStmt_pos hP hds
             obtain ⟨-, -, -, rfl⟩ := same_stmt hP hbd hsd hyd hby hsy (by simp [hdsy])
-            rcases hiy with h | h <;> rw [h] <;> simp
+            exact ⟨fun _ _ => by rcases hiy with h | h <;> rw [h] <;> simp,
+                   fun _ _ => by rcases hiy with h | h <;> rw [h] <;> simp⟩
           obtain ⟨w, hvals, hw⟩ := hid_fwd hP hb hr hs hfwd (fun x hx => by cases hx; exact hdy) hpf hdx (hF _ hb) hst
           obtain ⟨w', hey, heo⟩ := hα y o hly hdy (LocatedDef.target hP hW.1 hly hb hr hdy)
           simp only [H.evalOp, hey, Option.some.injEq] at hw
