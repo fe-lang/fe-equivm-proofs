@@ -1107,6 +1107,173 @@ theorem castBack_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {va
   rw [FoldRules.wrap_of_lt hn]
   exact ⟨_, rfl, hX⟩
 
+/-- `H.binVal` for `.and` is commutative. -/
+theorem binVal_and_comm (st : H.State) (X Y : H.Val) :
+    H.binVal st .and X Y = H.binVal st .and Y X := by
+  cases X with
+  | int bx ax =>
+    cases Y with
+    | int by_ ay =>
+      by_cases h : bx = by_
+      · subst h; simp [H.binVal, BinOp.generic, BinOp.eval, H.Val.bits, Nat.and_comm]
+      · have h' : by_ ≠ bx := Ne.symm h
+        simp [H.binVal, BinOp.generic, H.Val.bits, h, h']
+    | ptr b o =>
+      by_cases h : bx = 256
+      · subst h; simp [H.binVal, H.ptrBin, BinOp.generic, BinOp.eval, H.Val.bits, Nat.and_comm]
+      · have h' : 256 ≠ bx := Ne.symm h
+        simp [H.binVal, BinOp.generic, H.Val.bits, h, h']
+    | agg _ => simp [H.binVal, BinOp.generic, H.Val.bits]
+    | cref _ _ _ => simp [H.binVal, BinOp.generic, H.Val.bits]
+  | ptr b o =>
+    cases Y with
+    | int by_ ay =>
+      by_cases h : 256 = by_
+      · subst h; simp [H.binVal, H.ptrBin, BinOp.generic, BinOp.eval, H.Val.bits, Nat.and_comm]
+      · have h' : by_ ≠ 256 := Ne.symm h
+        simp [H.binVal, BinOp.generic, H.Val.bits, h, h']
+    | ptr b' o' => simp [H.binVal, BinOp.generic, BinOp.eval, H.Val.bits, Nat.and_comm]
+    | agg _ => simp [H.binVal, BinOp.generic, H.Val.bits]
+    | cref _ _ _ => simp [H.binVal, BinOp.generic, H.Val.bits]
+  | agg _ => cases Y <;> simp [H.binVal, BinOp.generic, H.Val.bits]
+  | cref _ _ _ => cases Y <;> simp [H.binVal, BinOp.generic, H.Val.bits]
+
+/-- What `andMaskOf` reads: an outer `and` of `y` with `k₂`, `y` defined by an inner `and` with `k₁` at the same width `w`,
+    with `k₁ < 2 ^ w`, `k₂ < 2 ^ w`, and `k₁ &&& k₂ = k₁`. -/
+theorem andMaskOf_spec {m : HInst} {t : Operand} (h : andMaskOf (defInst f) m = some t) :
+    ∃ y w k₁ k₂ a,
+      (m = .base (.bin .and (.var y) (.imm w k₂)) ∨ m = .base (.bin .and (.imm w k₂) (.var y))) ∧
+      (defInst f y = some (.base (.bin .and a (.imm w k₁))) ∨ defInst f y = some (.base (.bin .and (.imm w k₁) a))) ∧
+      k₁ < 2 ^ w ∧ k₂ < 2 ^ w ∧ (k₁ &&& k₂) = k₁ ∧ t = .var y := by
+  have inner : ∀ {y w k₂},
+      (match defInst f y with
+        | some (.base (.bin .and _ (.imm w' k₁))) | some (.base (.bin .and (.imm w' k₁) _)) =>
+          if w' = w ∧ k₁ < 2 ^ w ∧ k₂ < 2 ^ w ∧ (k₁ &&& k₂) = k₁ then some (.var y) else none
+        | _ => none) = some t →
+      ∃ k₁ a,
+        (defInst f y = some (.base (.bin .and a (.imm w k₁))) ∨ defInst f y = some (.base (.bin .and (.imm w k₁) a))) ∧
+        k₁ < 2 ^ w ∧ k₂ < 2 ^ w ∧ (k₁ &&& k₂) = k₁ ∧ t = .var y := by
+    intro y w k₂ hm
+    cases hd : defInst f y with
+    | none => simp [hd] at hm
+    | some ins =>
+      rw [hd] at hm
+      cases ins with
+      | base bi =>
+        cases bi with
+        | bin op a b =>
+          cases op <;> try (simp at hm)
+          cases b with
+          | imm w' k₁ =>
+            simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hm
+            obtain ⟨⟨rfl, hk1, hk2, hmk⟩, rfl⟩ := hm
+            exact ⟨k₁, a, .inl rfl, hk1, hk2, hmk, rfl⟩
+          | var _ =>
+            cases a with
+            | imm w' k₁ =>
+              simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hm
+              obtain ⟨⟨rfl, hk1, hk2, hmk⟩, rfl⟩ := hm
+              exact ⟨k₁, _, .inr rfl, hk1, hk2, hmk, rfl⟩
+            | var _ => simp at hm
+        | _ => simp at hm
+      | _ => simp at hm
+  unfold andMaskOf at h
+  cases m with
+  | base bi =>
+    cases bi with
+    | bin op a b =>
+      cases op <;> try (simp at h)
+      cases a with
+      | var y =>
+        cases b with
+        | imm w k₂ =>
+          obtain ⟨k₁, a', hd, hk1, hk2, hmk, rfl⟩ := inner h
+          exact ⟨y, w, k₁, k₂, a', .inl rfl, hd, hk1, hk2, hmk, rfl⟩
+        | var _ => simp at h
+      | imm w k₂ =>
+        cases b with
+        | var y =>
+          obtain ⟨k₁, a', hd, hk1, hk2, hmk, rfl⟩ := inner h
+          exact ⟨y, w, k₁, k₂, a', .inr rfl, hd, hk1, hk2, hmk, rfl⟩
+        | imm _ _ => simp at h
+    | _ => simp at h
+  | _ => simp at h
+
+/-- Applying an `and` with `k₂` after an `and` with `k₁` when `k₁ &&& k₂ = k₁` returns the same value. -/
+theorem binVal_and_mask {st : H.State} {w k₁ k₂ : Nat} {A Y Z : H.Val}
+    (hk1 : k₁ < 2 ^ w) (hk2 : k₂ < 2 ^ w) (hm : (k₁ &&& k₂) = k₁)
+    (h1 : H.binVal st .and A (.int w k₁) = some Y)
+    (h2 : H.binVal st .and Y (.int w k₂) = some Z) : Z = Y := by
+  have hint : ∀ a : Nat,
+      BinOp.eval .and w (BinOp.eval .and w a k₁) k₂ = BinOp.eval .and w a k₁ := fun a => by
+    simp only [BinOp.eval, Nat.and_assoc, hm]
+  cases A with
+  | int bits a =>
+    simp only [H.binVal, BinOp.generic, H.Val.bits, Bool.false_or, bne_iff_ne, ne_eq,
+      Option.ite_none_left_eq_some, Option.some.injEq] at h1
+    obtain ⟨hbits, rfl⟩ := h1
+    have hw : bits = w := Classical.byContradiction hbits
+    subst hw
+    simp only [H.binVal, BinOp.generic, H.Val.bits, Bool.false_or, bne_self_eq_false, Bool.false_eq_true,
+      ↓reduceIte, Option.some.injEq] at h2
+    rw [← h2, hint]
+  | ptr b o =>
+    simp only [H.binVal, BinOp.generic, H.Val.bits, Bool.false_or, bne_iff_ne, ne_eq,
+      Option.ite_none_left_eq_some] at h1
+    obtain ⟨hbits, h1⟩ := h1
+    have hw : w = 256 := (Classical.byContradiction hbits).symm
+    subst hw
+    by_cases hmax : k₁ = 2 ^ 256 - 1
+    · have hmax2 : k₂ = 2 ^ 256 - 1 := by
+        have h' := hm
+        rw [hmax, Nat.and_comm, Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt hk2] at h'
+        exact h'
+      simp only [H.ptrBin, hmax, ↓reduceIte, Option.getD_some, Option.some.injEq] at h1
+      subst h1
+      simp only [H.binVal, BinOp.generic, H.Val.bits, Bool.false_or, bne_self_eq_false, Bool.false_eq_true,
+        ↓reduceIte, H.ptrBin, hmax2, Option.getD_some, Option.some.injEq] at h2
+      exact h2.symm
+    · simp only [H.ptrBin, hmax, ↓reduceIte, Option.getD_none, Option.some.injEq] at h1
+      subst h1
+      simp only [H.binVal, BinOp.generic, H.Val.bits, Bool.false_or, bne_self_eq_false, Bool.false_eq_true,
+        ↓reduceIte, Option.some.injEq] at h2
+      rw [← h2, hint]
+  | agg _ => simp [H.binVal, BinOp.generic] at h1
+  | cref _ _ _ => simp [H.binVal, BinOp.generic] at h1
+
+/-- Redundant bitmask: `and y k₂` (or `and k₂ y`) where `y = and _ k₁` (or `and k₁ _`) and `k₁ &&& k₂ = k₁` gives `y`'s value. -/
+theorem andMask_val {m : HInst} {t : Operand} {e : HEnv} {st st' : H.State} {vals : List H.Val}
+    (h : andMaskOf (defInst f) m = some t) (hm : H.stepInst c I e st m = .ok vals st') (hD : DefVals c f m e st) :
+    ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
+  obtain ⟨y, w, k₁, k₂, a, hm_eq, hdy_eq, hk1, hk2, hmask, rfl⟩ := andMaskOf_spec h
+  have houter : ∃ Y Z, H.evalOp e (.var y) = some Y ∧ H.binVal st .and Y (.int w k₂) = some Z ∧ vals = [Z] := by
+    rcases hm_eq with rfl | rfl
+    · obtain ⟨Y, K, Z, hY, -, hK, -, hZ, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hm
+      rw [evalOp_imm hK] at hZ
+      exact ⟨Y, Z, hY, hZ, rfl⟩
+    · obtain ⟨K, Y, Z, hK, -, hY, -, hZ, rfl, -⟩ := FoldRules.stepInst_bin_ok.mp hm
+      rw [evalOp_imm hK, binVal_and_comm] at hZ
+      exact ⟨Y, Z, hY, hZ, rfl⟩
+  obtain ⟨Y, Z, hY, hZ, rfl⟩ := houter
+  have hy_mem : Operand.var y ∈ m.ops := by
+    rcases hm_eq with rfl | rfl <;> simp [HInst.ops, Inst.args]
+  have hinner : ∃ A, H.binVal st .and A (.int w k₁) = some Y := by
+    rcases hdy_eq with hdy | hdy
+    · obtain ⟨Y', hY', hv⟩ := hD y _ hy_mem hdy rfl
+      obtain rfl : Y' = Y := Option.some.inj (hY'.symm.trans hY)
+      obtain ⟨A, K, Y₁, -, -, hK, -, hY₁, hvals, -⟩ := FoldRules.stepInst_bin_ok.mp (stepInst_of_pureVal (I := I) (by rfl) hv)
+      obtain rfl : Y' = Y₁ := List.singleton_inj.mp hvals
+      rw [evalOp_imm hK] at hY₁
+      exact ⟨A, hY₁⟩
+    · obtain ⟨Y', hY', hv⟩ := hD y _ hy_mem hdy rfl
+      obtain rfl : Y' = Y := Option.some.inj (hY'.symm.trans hY)
+      obtain ⟨K, A, Y₁, hK, -, -, -, hY₁, hvals, -⟩ := FoldRules.stepInst_bin_ok.mp (stepInst_of_pureVal (I := I) (by rfl) hv)
+      obtain rfl : Y' = Y₁ := List.singleton_inj.mp hvals
+      rw [evalOp_imm hK, binVal_and_comm] at hY₁
+      exact ⟨A, hY₁⟩
+  obtain ⟨A, hA⟩ := hinner
+  have hZY : Z = Y := binVal_and_mask hk1 hk2 hmask hA hZ
+  exact ⟨Z, rfl, hZY ▸ hY⟩
 
 /-- What is in scope at the entry of `b` and is no phi of `b` is in scope at the end of each reachable predecessor: a parameter, or
     defined in a strict ancestor of `b`, which dominates the predecessor. -/
@@ -1248,9 +1415,10 @@ theorem target_val (hP : hPre f = true) (hN : AliasGen.LocatedMix f L) (hΦ : �
     · obtain ⟨x, hx, hxe⟩ := subSelf_val h.symm hm hD hft; exact one hx hxe
     · obtain ⟨x, hx, hxe⟩ := shift_val h.symm hm hX hft; exact one hx hxe
   · simp only [moreTargets_of, List.mem_cons, List.not_mem_nil, or_false] at hmore
-    rcases hmore with h | h
+    rcases hmore with h | h | h
     · obtain ⟨x, hx, hxe⟩ := subZero_val h.symm hm hft; exact one hx hxe
     · obtain ⟨x, hx, hxe⟩ := castBack_val h.symm hm hD hft; exact one hx hxe
+    · obtain ⟨x, hx, hxe⟩ := andMask_val h.symm hm hD; exact one hx hxe
   · have hwm : pureVal c e st (i.mapOps (aliasOp L)) = some w := by rw [hval i hops]; exact hw
     cases t with
     | imm _ _ => simp at hvar

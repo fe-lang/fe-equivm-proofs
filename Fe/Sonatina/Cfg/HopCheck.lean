@@ -453,9 +453,12 @@ def Corr.meet (X : Ctx) (a b : Corr) : Corr :=
 /-- Linear-time accumulator for `mapEntries`, collecting `(base, a)` entries in increasing bit order. -/
 private def mapEntriesAux {α : Type} (bit base : Nat) (inZero : Bool) : NatMap α → List (Nat × α) → List (Nat × α)
   | .empty, acc => acc
-  | .node h z o, acc =>
-    let acc := mapEntriesAux (bit * 2) (base + bit) false o acc
-    let acc := mapEntriesAux (bit * 2) base true z acc
+  | .node h c0 c1 c2 c3, acc =>
+    let bit' := bit * 4
+    let acc := mapEntriesAux bit' (base + bit * 3) false c3 acc
+    let acc := mapEntriesAux bit' (base + bit * 2) false c2 acc
+    let acc := mapEntriesAux bit' (base + bit) false c1 acc
+    let acc := mapEntriesAux bit' base true c0 acc
     match h with
     | some a => if inZero && base == 0 then acc else (base, a) :: acc
     | none => acc
@@ -517,18 +520,21 @@ def round (X : Ctx) (kb : KB) (f' : HFunc) (preds : NatMap (List Nat)) (entry : 
       ((st.insert blk'.id ent, out.insert blk'.id es), changed || !decide (st.find? blk'.id = some ent))) (S, false)
 
 /-- Canonical `NatMap` constructor that collapses empty subtrees to `.empty`. -/
-private def mkNode {α : Type} : Option α → NatMap α → NatMap α → NatMap α
-  | none, .empty, .empty => .empty
-  | h, z, o => .node h z o
+private def mkNode {α : Type} : Option α → NatMap α → NatMap α → NatMap α → NatMap α → NatMap α
+  | none, .empty, .empty, .empty, .empty => .empty
+  | h, c0, c1, c2, c3 => .node h c0 c1 c2 c3
 
 /-- Erase key `k` from a `NatMap`, collapsing empty subtrees so equal maps are structurally equal. -/
 private def mEraseAux {α : Type} : Nat → NatMap α → Nat → NatMap α
   | _, .empty, _ => .empty
-  | _, .node _ z o, 0 => mkNode none z o
+  | _, .node _ c0 c1 c2 c3, 0 => mkNode none c0 c1 c2 c3
   | 0, t, _ + 1 => t
-  | fuel + 1, .node h z o, k@(_ + 1) =>
-    if k % 2 = 0 then mkNode h (mEraseAux fuel z (k / 2)) o
-    else mkNode h z (mEraseAux fuel o (k / 2))
+  | fuel + 1, .node h c0 c1 c2 c3, k@(_ + 1) =>
+    match Nat.mod k 4 with
+    | 0 => mkNode h (mEraseAux fuel c0 (Nat.div k 4)) c1 c2 c3
+    | 1 => mkNode h c0 (mEraseAux fuel c1 (Nat.div k 4)) c2 c3
+    | 2 => mkNode h c0 c1 (mEraseAux fuel c2 (Nat.div k 4)) c3
+    | _ => mkNode h c0 c1 c2 (mEraseAux fuel c3 (Nat.div k 4))
 
 /-- Erase key `k` from a `NatMap`. -/
 private def mErase {α : Type} (t : NatMap α) (k : Nat) : NatMap α := mEraseAux k t k
@@ -540,13 +546,14 @@ private abbrev MCorr := NatMap (List Operand)
 /-- Structural equality of canonical `MCorr` maps. -/
 private def mBeq : MCorr → MCorr → Bool
   | .empty, .empty => true
-  | .node ha za oa, .node hb zb ob => decide (ha = hb) && mBeq za zb && mBeq oa ob
+  | .node ha a0 a1 a2 a3, .node hb b0 b1 b2 b3 =>
+    decide (ha = hb) && mBeq a0 b0 && mBeq a1 b1 && mBeq a2 b2 && mBeq a3 b3
   | _, _ => false
 
 /-- Number of non-identity entries in `m`. -/
 private def mSize : MCorr → Nat
   | .empty => 0
-  | .node h z o => (if h.isSome then 1 else 0) + mSize z + mSize o
+  | .node h c0 c1 c2 c3 => (if h.isSome then 1 else 0) + mSize c0 + mSize c1 + mSize c2 + mSize c3
 
 /-- Set `k ↦ l` in `m`, maintaining the canonical non-identity invariant. -/
 private def mSet (X : Ctx) (m : MCorr) (k : Nat) (l : List Operand) : MCorr :=
@@ -557,25 +564,35 @@ private def mSet (X : Ctx) (m : MCorr) (k : Nat) (l : List Operand) : MCorr :=
 /-- Filter-map all entries of `m` with their decoded keys in a single O(|m|) pass. -/
 private def mFilterMap (f : Nat → List Operand → Option (List Operand)) (bit base : Nat) : MCorr → MCorr
   | .empty => .empty
-  | .node h z o =>
-    mkNode (h.bind (f base)) (mFilterMap f (bit * 2) base z) (mFilterMap f (bit * 2) (base + bit) o)
+  | .node h c0 c1 c2 c3 =>
+    let bit' := bit * 4
+    mkNode (h.bind (f base))
+      (mFilterMap f bit' base c0)
+      (mFilterMap f bit' (base + bit) c1)
+      (mFilterMap f bit' (base + bit * 2) c2)
+      (mFilterMap f bit' (base + bit * 3) c3)
 
 /-- Meet a single `MCorr` against the identity map (empty `MCorr`). -/
 private def mMeetEmpty (bit base : Nat) : MCorr → MCorr
   | .empty => .empty
-  | .node h z o =>
+  | .node h c0 c1 c2 c3 =>
     let h' := match h with
       | none => none
       | some [] => some []
       | some [.var v] => if v == base then none else some []
       | some l => if opIn (.var base) l then none else some []
-    mkNode h' (mMeetEmpty (bit * 2) base z) (mMeetEmpty (bit * 2) (base + bit) o)
+    let bit' := bit * 4
+    mkNode h'
+      (mMeetEmpty bit' base c0)
+      (mMeetEmpty bit' (base + bit) c1)
+      (mMeetEmpty bit' (base + bit * 2) c2)
+      (mMeetEmpty bit' (base + bit * 3) c3)
 
 /-- Direct O(|a| + |b|) intersection of two canonical `MCorr` maps. -/
 private def mMeetAux (bit base : Nat) : MCorr → MCorr → MCorr
   | .empty, b => mMeetEmpty bit base b
   | a, .empty => mMeetEmpty bit base a
-  | .node ha za oa, .node hb zb ob =>
+  | .node ha a0 a1 a2 a3, .node hb b0 b1 b2 b3 =>
     let h' := match ha, hb with
       | none, none => none
       | some [], _ | _, some [] => some []
@@ -588,7 +605,12 @@ private def mMeetAux (bit base : Nat) : MCorr → MCorr → MCorr
         if v == base then none else some []
       | some la, none => if opIn (.var base) la then none else some []
       | none, some lb => if opIn (.var base) lb then none else some []
-    mkNode h' (mMeetAux (bit * 2) base za zb) (mMeetAux (bit * 2) (base + bit) oa ob)
+    let bit' := bit * 4
+    mkNode h'
+      (mMeetAux bit' base a0 b0)
+      (mMeetAux bit' (base + bit) a1 b1)
+      (mMeetAux bit' (base + bit * 2) a2 b2)
+      (mMeetAux bit' (base + bit * 3) a3 b3)
 
 /-- Direct `MCorr` intersection without list round-tripping or canonicalization. -/
 private def mMeet (a b : MCorr) : MCorr := mMeetAux 1 0 a b

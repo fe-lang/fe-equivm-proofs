@@ -428,6 +428,49 @@ def fmtHandover (h : Select.Handover) : String :=
 def fmtObjLsEntry (e : Cfg.MemAvail.Entry) : String :=
   fmtList (fmtPair rep (fmtList rep)) e
 
+/-- Emit deduplicated local `Fact` and `List Fact` definitions for a `Cfg.MemAvail.Entry`
+    (large `ObjLs` hints repeat identical facts and fact lists across dozens of blocks),
+    returning `(helperDefs, entryExpr)`. -/
+def emitObjLsEntryDefs (pfx : String) (e : Cfg.MemAvail.Entry) : String × String := Id.run do
+  let mut factCnt : Std.HashMap String Nat := {}
+  for (_, fs) in e do
+    for φ in fs do
+      let s := rep φ
+      factCnt := factCnt.insert s (factCnt.getD s 0 + 1)
+  let mut factId : Std.HashMap String String := {}
+  let mut defs := ""
+  let mut nextF : Nat := 0
+  for (_, fs) in e do
+    for φ in fs do
+      let s := rep φ
+      if factCnt.getD s 0 ≥ 2 && !factId.contains s then
+        let nm := s!"{pfx}_f{nextF}"
+        nextF := nextF + 1
+        factId := factId.insert s nm
+        defs := defs ++ s!"private noncomputable def {nm} : Cfg.MemAvail.Fact := {s}\n"
+  let fmtF (φ : Cfg.MemAvail.Fact) : String :=
+    let s := rep φ
+    factId.getD s s
+  let mut listStrs : Array (Nat × String) := #[]
+  let mut listCnt : Std.HashMap String Nat := {}
+  for (b, fs) in e do
+    if fs.isEmpty then
+      listStrs := listStrs.push (b, "[]")
+    else
+      let ls := fmtList fmtF fs
+      listStrs := listStrs.push (b, ls)
+      listCnt := listCnt.insert ls (listCnt.getD ls 0 + 1)
+  let mut listId : Std.HashMap String String := {}
+  let mut nextL : Nat := 0
+  for (_, ls) in listStrs do
+    if ls != "[]" && listCnt.getD ls 0 ≥ 2 && !listId.contains ls then
+      let nm := s!"{pfx}_l{nextL}"
+      nextL := nextL + 1
+      listId := listId.insert ls nm
+      defs := defs ++ s!"private noncomputable def {nm} : List Cfg.MemAvail.Fact := {ls}\n"
+  let pairs := listStrs.toList.map fun (b, ls) => s!"({b}, {listId.getD ls ls})"
+  (defs, fmtList id pairs)
+
 /-- Format a `Module` using separate `private def`s for each function so no single definition is huge. -/
 def emitModuleDefs (pfx : String) (m : Module) : String × String := Id.run do
   let mut defs := ""
@@ -734,7 +777,8 @@ def fmtOptCompact (f : α → String) : Option α → String
 /-- Format a `Steps.NatMap` as a direct `.node`/`.empty` trie expression. -/
 def fmtNatMapCompact (f : α → String) : Steps.NatMap α → String
   | .empty => ".empty"
-  | .node v l r => s!"(.node {fmtOptCompact f v} {fmtNatMapCompact f l} {fmtNatMapCompact f r})"
+  | .node v c0 c1 c2 c3 =>
+    s!"(.node {fmtOptCompact f v} {fmtNatMapCompact f c0} {fmtNatMapCompact f c1} {fmtNatMapCompact f c2} {fmtNatMapCompact f c3})"
 
 /-- Format a stripped `Steps.DomTree` (no Euler tour) for fast kernel `hPreWith` validation. -/
 def fmtDomTreeCompact (T : Steps.DomTree) : String :=
@@ -2211,6 +2255,9 @@ inductive PairArm where
   | objLs (kf1 kf2 kf3 kf4 : Nat) (kX : List (Nat × Nat)) (kR : Cfg.MemAvail.Entry)
       (kL kAliasL : List (Nat × Operand)) (kD : List Nat)
       (dom2? : Option Steps.DomTree) (dom4 : List Steps.DomTree)
+  | objSplit (kfs kf1 kf2 kf3 kfcov kf4 : Nat) (kX : List (Nat × Nat)) (kR : Cfg.MemAvail.Entry)
+      (kL kAliasL : List (Nat × Operand)) (kD : List Nat)
+      (dom2? : Option Steps.DomTree) (dom4 : List Steps.DomTree) (spEq aEq covEq : Bool)
   | rangeR (L : List (Nat × Operand)) (R RW : Cfg.RangeH.Hint) (dom? dom2? : Option Steps.DomTree)
   | rangeZ (L : List (Nat × Operand)) (RI RW RZ : Cfg.RangeH.Hint) (dom? dom2? : Option Steps.DomTree)
   | cae (midId : Nat) (vals flags : List (Nat × Operand)) (R RW RZ : Cfg.RangeH.Hint) (dom? : Option Steps.DomTree)
@@ -2233,7 +2280,7 @@ inductive PairArm where
 def PairArm.relKind : PairArm → RelKind
   | .adceNorm .. => .injLeSub
   | .brCanon => .injSub
-  | .objLs .. | .loadStore => .threeHop
+  | .objLs .. | .objSplit .. | .loadStore => .threeHop
   | .gvnW .. | .gvn | .licm => .funcSimVSyms
   | _ => .funcSimV
 
@@ -2249,6 +2296,7 @@ def PairArm.bucket : PairArm → String
   | .aggComb => "AggComb"
   | .gepFold => "GepFold"
   | .objLs .. => "ObjLs"
+  | .objSplit .. => "ObjSplit"
   | .rangeR .. => "RangeR"
   | .rangeZ .. => "RangeZ"
   | .cae .. => "Cae"
@@ -2270,7 +2318,7 @@ def PairArm.bucket : PairArm → String
 
 def PairArm.isLight : PairArm → Bool
   | .adceNorm .. | .merge | .trivPhi | .cleanupX .. | .brCanon | .brCanonX .. | .aggAlias ..
-  | .aggSplit | .aggComb | .gepFold | .objLs .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
+  | .aggSplit | .aggComb | .gepFold | .objLs .. | .objSplit .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
   | .sccpW .. | .branchPrunePure | .scalarCanon | .gvnW .. | .loadStore | .kbDemand | .kbAliasW .. => true
   | _ => false
 
@@ -2286,6 +2334,7 @@ def PairArm.leafImport : PairArm → String
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggCombCheck"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.SccpAliasCheck"
   | .objLs .. => "Fe.Sonatina.Stage3.Steps.ObjLsCheck"
+  | .objSplit .. => "Fe.Sonatina.Stage3.Steps.ObjSplitCheck"
   | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRangeCheck"
   | .cae .. => "Fe.Sonatina.Stage3.Steps.CaeCheck"
   | .hop .. => "Fe.Sonatina.Stage3.Steps.HopDecideCheck"
@@ -2316,6 +2365,7 @@ def PairArm.soundImport : PairArm → String
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggComb"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.GepFold"
   | .objLs .. => "Fe.Sonatina.Stage3.Steps.ObjLs"
+  | .objSplit .. => "Fe.Sonatina.Stage3.Steps.ObjSplit"
   | .rangeR .. | .rangeZ .. => "Fe.Sonatina.Stage3.Steps.BranchPruneRange"
   | .cae .. => "Fe.Sonatina.Stage3.Steps.Cae"
   | .hop .. => "Fe.Sonatina.Stage3.Steps.Hop"
@@ -2334,7 +2384,18 @@ def PairArm.extraFnIds : PairArm → List Nat
   | .cleanupX _ f2Id f3Id _ => [f2Id, f3Id]
   | .brCanonX f1Id f2Id _ => [f1Id, f2Id]
   | .objLs kf1 kf2 kf3 kf4 _ _ _ _ _ _ _ => [kf1, kf2, kf3, kf4]
+  | .objSplit kfs kf1 kf2 kf3 kfcov kf4 _ _ _ _ _ _ _ _ _ _ => [kfs, kf1, kf2, kf3, kfcov, kf4]
   | .cae midId _ _ _ _ _ _ => [midId]
+  | _ => []
+
+/-- Collect all witness `DomTree`s carried by a `PairArm` for global Layer-0 deduplication. -/
+def PairArm.domTrees : PairArm → List Steps.DomTree
+  | .adceNorm doms => doms
+  | .cleanupX _ _ _ dom? | .brCanonX _ _ dom? | .aggAlias _ dom?
+  | .cae _ _ _ _ _ _ dom? | .hop _ dom? | .sccpW _ _ dom? => dom?.toList
+  | .objLs _ _ _ _ _ _ _ _ _ dom2? dom4
+  | .objSplit _ _ _ _ _ _ _ _ _ _ _ dom2? dom4 _ _ _ => dom2?.toList ++ dom4
+  | .rangeR _ _ _ dom? dom2? | .rangeZ _ _ _ _ dom? dom2? => dom?.toList ++ dom2?.toList
   | _ => []
 
 /-- Global deduplicated `HFunc` table shared across all `ModOpt` steps. -/
@@ -2419,6 +2480,42 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     let (id3, st) := st.intern f₃
     let (id4, st) := st.intern f₄
     return (.objLs id1 id2 id3 id4 P.X P.R L aliasL D dom2? dom4, st)
+  let tryObjSplit (st : FnStore) : Except String (PairArm × FnStore) := do
+    let f_s := ObjSplit.splitFunc structs f f'
+    let spEq := f_s == f
+    unless spEq || ObjSplit.splitOk structs f f_s do throw "ObjSplit splitOk"
+    let P := ObjLs.plan structs f_s f'
+    let L := ObjLs.fwdsOf structs f' P (Cfg.MemAvail.privRoots structs P.f₁)
+    let f₂ := LoadStore.stage2With L [] P.f₁
+    let aEq := f₂ == f_s
+    unless aEq || ObjLs.checkHopA structs globals f_s f' P.f₁ f₂ P.X P.R L do throw "ObjSplit checkHopA"
+    let f₃ := LoadStore.stage2With (ObjLs.foldsOf P f₂) [] f₂
+    let aliasL := AggAlias.aliases f₂ f₃
+    let dom2? : Option Steps.DomTree :=
+      if f₂.blocks.length >= 12 then
+        let T := stripEuler f₂.dom
+        if AggAlias.checkWitnessWithDom structs globals T f₂ f₃ aliasL then some T else none
+      else none
+    if dom2?.isNone then
+      unless AggAlias.checkWitness structs globals f₂ f₃ aliasL do throw "ObjSplit AggAlias checkWitness"
+    let f_cov := LsCover.dropCov structs f₃ f'
+    let covEq := f_cov == f₃
+    unless covEq || LsCover.covOk structs f₃ f_cov do throw "ObjSplit covOk"
+    let D := LsPlan.deadVals structs f_cov f'
+    let f₄ := LsPlan.dropStores D f_cov f'
+    unless LsDead.deadOk structs D f_cov f₄ do throw s!"ObjSplit deadOk on {f.name}"
+    let dom4 := collectAdceNormDoms f₄ f'
+    let dom4 := if !dom4.isEmpty && Cfg.AdceNorm.checkFuncWithDom structs globals dom4 f₄ f' then dom4 else []
+    if dom4.isEmpty then
+      unless Cfg.AdceNorm.checkFunc structs globals f₄ f' do
+        throw s!"ObjSplit AdceNorm on {f.name} (ObjSplit.checkFunc={ObjSplit.checkFunc structs globals f f'})"
+    let (ids, st) := st.intern f_s
+    let (id1, st) := st.intern P.f₁
+    let (id2, st) := st.intern f₂
+    let (id3, st) := st.intern f₃
+    let (idcov, st) := st.intern f_cov
+    let (id4, st) := st.intern f₄
+    return (.objSplit ids id1 id2 id3 idcov id4 P.X P.R L aliasL D dom2? dom4 spEq aEq covEq, st)
   let tryRange (st : FnStore) : Except String (PairArm × FnStore) := do
     let record := ((RangeRecord.recordsOf facts.runtime).lookup f.name).getD []
     let some L := BranchPrune.decideOf f f' | throw "Range decideOf=none"
@@ -2539,7 +2636,7 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
     else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
     else match tryAdceNorm with
       | some arm => return (arm, st)
-      | none => throw s!"aggregate_scalarize failed on {f.name}"
+      | none => tryObjLs st
   | "branch_canonicalize" =>
     if BrCanon.checkFunc f f' then return (.brCanon, st)
     else
@@ -2557,7 +2654,10 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
   | "object_load_store" =>
     match tryAdceNorm with
     | some arm => return (arm, st)
-    | none => tryObjLs st
+    | none =>
+      match tryObjLs st with
+      | .ok res => return res
+      | .error _ => tryObjSplit st
   | "range_branch_simplify" => tryRange st
   | "checked_arith_elim" => tryCae st
   | "jump_thread" | "loop_rotate" =>
@@ -2645,7 +2745,7 @@ partial def buildFuncsRelTree (preSlices postSlices : Array (List Nat × Nat))
   else if hi == lo + 1 then
     let (ps, baseOff) := preSlices[lo]!
     let (qs, _) := postSlices[lo]!
-    if ps == qs then "ModStep.FuncsRel.refl _"
+    if ps == qs then "(ModStep.FuncsRel.refl _)"
     else
       let rec go : List Nat → List Nat → Nat → String
         | [], [], _ => "ModStep.FuncsRel.nil"
@@ -2660,7 +2760,7 @@ partial def buildFuncsRelTree (preSlices postSlices : Array (List Nat × Nat))
   else
     let allEq := (List.range (hi - lo)).all fun off =>
       (preSlices[lo + off]!).1 == (postSlices[lo + off]!).1
-    if allEq then "ModStep.FuncsRel.refl _"
+    if allEq then "(ModStep.FuncsRel.refl _)"
     else
       let mid := (lo + hi) / 2
       let l := buildFuncsRelTree preSlices postSlices slotProofs lo mid
@@ -3025,7 +3125,7 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let transitions := transRev
   IO.println s!"pre-flight OK: {name} slice3g ({transitions.length} transitions, {pairItems.size} fn-steps, {st.arr.size} unique HFuncs, {inlCount} inline passes)"
 
-  -- 3. Emit Layer 0: ModDecls.lean + ModFns_0..S.lean + ModMeta.lean
+  -- 3. Emit Layer 0: ModDecls.lean + ModFns_0..S.lean + ModDoms_0..D.lean + ModMeta.lean
   writeOut outDir "ModDecls.lean" <|
     "import Fe.Sonatina.H.Syntax\n\n" ++
     s!"namespace {ns}\n\n" ++
@@ -3037,24 +3137,146 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     s!"end {ns}\n"
   manifestEntries := manifestEntries.push (fmtManifestEntry "ModDecls" "0" "light" [])
 
-  let fnShardSize := 75
+  -- Name-clustered ModFns sharding (LPT bin-packing by block count) so all pass versions of a
+  -- function share a single shard, maximizing intra-shard HBlock deduplication and cutting leaf
+  -- import fan-in.
+  let fnShardSize := 100
   let totalModBlks := st.arr.foldl (fun acc f => acc + f.blocks.length) 0
-  let numFnShards := Nat.max 1 (Nat.max ((st.arr.size + fnShardSize - 1) / fnShardSize) ((totalModBlks + 2499) / 2500))
-  let shardOf (fnIdx : Nat) : Nat := fnIdx % numFnShards
+  let numFnShards := Nat.max 1 (Nat.max ((st.arr.size + fnShardSize - 1) / fnShardSize) ((totalModBlks + 3499) / 3500))
+  let mut nameGroups : Array (Nat × Array Nat) := #[]
+  for (_, entries) in st.buckets.toList do
+    let idxs := (entries.map (·.2)).toArray.qsort (· < ·)
+    -- Split only extreme single-function groups (> 8000 raw blocks) in version order
+    let mut cur : Array Nat := #[]
+    let mut curB : Nat := 0
+    for idx in idxs do
+      let b := st.arr[idx]!.blocks.length
+      if !cur.isEmpty && curB + b > 8000 then
+        nameGroups := nameGroups.push (curB, cur)
+        cur := #[idx]
+        curB := b
+      else
+        cur := cur.push idx
+        curB := curB + b
+    if !cur.isEmpty then nameGroups := nameGroups.push (curB, cur)
+  let nameGroupsSorted := nameGroups.qsort fun a b => a.1 > b.1
+  let mut shardLoad : Array Nat := Array.replicate numFnShards 0
+  let mut shardFns : Array (Array Nat) := Array.replicate numFnShards #[]
+  let mut fnShard : Array Nat := Array.replicate st.arr.size 0
+  for (gBlks, gIdxs) in nameGroupsSorted do
+    let mut bestSh : Nat := 0
+    let mut bestLoad : Nat := shardLoad[0]!
+    for sh in [1:numFnShards] do
+      let ld := shardLoad[sh]!
+      if ld < bestLoad then
+        bestSh := sh
+        bestLoad := ld
+    shardLoad := shardLoad.set! bestSh (bestLoad + gBlks)
+    let mut arr := shardFns[bestSh]!
+    for idx in gIdxs do
+      arr := arr.push idx
+      fnShard := fnShard.set! idx bestSh
+    shardFns := shardFns.set! bestSh arr
+  let shardOf (fnIdx : Nat) : Nat := fnShard[fnIdx]!
   let mut modFnsNames : List String := []
   for sh in List.range numFnShards do
+    let idxs := (shardFns[sh]!).qsort (· < ·)
+    if idxs.isEmpty then continue
     let mName := s!"ModFns_{sh}"
     modFnsNames := modFnsNames ++ [mName]
     let mut body :=
       "import Fe.Sonatina.H.Syntax\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Fe.Sonatina Fe.Sonatina.H\n\n"
-    for k in List.range st.arr.size do
-      if shardOf k == sh then
-        body := body ++ s!"noncomputable def mfn_{k} : HFunc :=\n  {fmtHFunc st.arr[k]!}\n\n"
+    -- Intra-shard HBlock deduplication: share blocks appearing >= 2 times across pass versions.
+    let mut blkCnt : Std.HashMap String Nat := {}
+    for k in idxs do
+      for b in st.arr[k]!.blocks do
+        let s := fmtHBlock b
+        blkCnt := blkCnt.insert s (blkCnt.getD s 0 + 1)
+    let mut blkId : Std.HashMap String String := {}
+    let mut nextB : Nat := 0
+    for k in idxs do
+      for b in st.arr[k]!.blocks do
+        let s := fmtHBlock b
+        if blkCnt.getD s 0 ≥ 2 && !blkId.contains s then
+          let nm := s!"b_{sh}_{nextB}"
+          nextB := nextB + 1
+          blkId := blkId.insert s nm
+          body := body ++ s!"private noncomputable def {nm} : HBlock :=\n  {s}\n\n"
+    for k in idxs do
+      let f := st.arr[k]!
+      let fmtB (b : HBlock) : String :=
+        let s := fmtHBlock b
+        blkId.getD s s
+      let fExpr := s!"HFunc.mk {fmtStr f.name} {fmtList (fmtPair toString fmtTy) f.params} {fmtList fmtTy f.rets} {fmtList fmtB f.blocks}"
+      body := body ++ s!"noncomputable def mfn_{k} : HFunc :=\n  {fExpr}\n\n"
     body := body ++ s!"end {ns}\n"
     writeOut outDir s!"{mName}.lean" body
     manifestEntries := manifestEntries.push (fmtManifestEntry mName "0" "light" [])
+
+  -- Deduplicate all witness DomTrees into lightweight Layer-0 ModDoms_0..D modules so each unique
+  -- DomTree trie is elaborated once in parallel with ModFns instead of repeatedly in Layer-1 leaves.
+  let mut domMap : Std.HashMap String Nat := {}
+  let mut domArr : Array String := #[]
+  let internDom (dm : Std.HashMap String Nat) (da : Array String) (T : Steps.DomTree) :
+      Std.HashMap String Nat × Array String :=
+    let s := fmtDomTreeCompact T
+    if dm.contains s then (dm, da)
+    else (dm.insert s da.size, da.push s)
+  for it in pairItems do
+    for T in it.arm.domTrees do
+      let (dm', da') := internDom domMap domArr T
+      domMap := dm'; domArr := da'
+  for tr in transitions do
+    match tr with
+    | .inline _ _ _ _ _ _ chunkDoms =>
+      for domsC in chunkDoms do
+        for (_, T) in domsC do
+          let (dm', da') := internDom domMap domArr T
+          domMap := dm'; domArr := da'
+    | _ => pure ()
+  let totalDomBytes := domArr.foldl (fun acc s => acc + s.length) 0
+  let numDomShards := if domArr.isEmpty then 0 else Nat.max 1 ((totalDomBytes + 299999) / 300000)
+  let mut domShard : Array Nat := Array.replicate domArr.size 0
+  if numDomShards > 0 then
+    let mut domIdxBySize : Array (Nat × Nat) := #[]
+    for k in List.range domArr.size do
+      domIdxBySize := domIdxBySize.push (domArr[k]!.length, k)
+    let domSorted := domIdxBySize.qsort fun a b => a.1 > b.1
+    let mut dLoad : Array Nat := Array.replicate numDomShards 0
+    let mut dBuckets : Array (Array Nat) := Array.replicate numDomShards #[]
+    for (sz, k) in domSorted do
+      let mut bestSh : Nat := 0
+      let mut bestLd : Nat := dLoad[0]!
+      for sh in [1:numDomShards] do
+        let ld := dLoad[sh]!
+        if ld < bestLd then
+          bestSh := sh
+          bestLd := ld
+      dLoad := dLoad.set! bestSh (bestLd + sz)
+      dBuckets := dBuckets.set! bestSh ((dBuckets[bestSh]!).push k)
+      domShard := domShard.set! k bestSh
+    for sh in List.range numDomShards do
+      let ks := (dBuckets[sh]!).qsort (· < ·)
+      if ks.isEmpty then continue
+      let dName := s!"ModDoms_{sh}"
+      let mut dBody :=
+        "import Fe.Sonatina.Steps.Dom\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        "open Fe.Sonatina\n\n"
+      for k in ks do
+        dBody := dBody ++ s!"noncomputable def mdom_{k} : Steps.DomTree :=\n  {domArr[k]!}\n\n"
+      dBody := dBody ++ s!"end {ns}\n"
+      writeOut outDir s!"{dName}.lean" dBody
+      manifestEntries := manifestEntries.push (fmtManifestEntry dName "0" "light" [])
+  let domIdOf (T : Steps.DomTree) : Nat := domMap.getD (fmtDomTreeCompact T) 0
+  let domRef (T : Steps.DomTree) : String := s!"mdom_{domIdOf T}"
+  let emitDomShardsImp (Ts : List Steps.DomTree) : List String × String :=
+    let shs := (Ts.map fun T => domShard[domIdOf T]!).eraseDups
+    let names := shs.map fun s => s!"ModDoms_{s}"
+    let lines := if names.isEmpty then "" else "\n" ++ String.intercalate "\n" (names.map imp)
+    (names, lines)
 
   let mut metaBody :=
     "import Fe.Sonatina.Stage3.Steps.SelectCheck\n" ++
@@ -3099,8 +3321,7 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         (s!"theorem p_{id} : Cfg.AdceNorm.checkFunc mStructs mGlobals {p} {q} = true := by\n  decide +kernel\n\n",
          s!"fun c I hc hg => Cfg.AdceNorm.checkFunc_sound p_{id} c I hc hg")
       else
-        (s!"noncomputable def wDom_{id} : List Steps.DomTree :=\n  {fmtList fmtDomTreeCompact doms}\n\n" ++
-         s!"theorem p_{id} : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals wDom_{id} {p} {q} = true := by\n  decide +kernel\n\n",
+        (s!"theorem p_{id} : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals {fmtList domRef doms} {p} {q} = true := by\n  decide +kernel\n\n",
          s!"fun c I hc hg => Cfg.AdceNorm.checkFuncWithDom_sound p_{id} c I hc hg")
     | .merge =>
       (s!"theorem p_{id} : Cfg.checkMergeH {p} {q} = true := by\n  decide +kernel\n\n",
@@ -3112,9 +3333,8 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       let f2 := s!"mfn_{f2Id}"; let f3 := s!"mfn_{f3Id}"
       match dom? with
       | some T =>
-        (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n" ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n\n" ++
-         s!"theorem p_{id} : CleanupX.checkWitnessWithDom mStructs mGlobals wDom_{id} {p} {q} wL_{id} {f2} {f3} = true := by\n  decide +kernel\n\n",
+        (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+         s!"theorem p_{id} : CleanupX.checkWitnessWithDom mStructs mGlobals {domRef T} {p} {q} wL_{id} {f2} {f3} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg _ => FuncSim.ofEqSub (CleanupX.checkWitnessWithDom_sound p_{id} S I hs hg)")
       | none =>
         (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
@@ -3127,8 +3347,7 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       let f1 := s!"mfn_{f1Id}"; let f2 := s!"mfn_{f2Id}"
       match dom? with
       | some T =>
-        (s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n\n" ++
-         s!"theorem p_{id} : BrCanonX.checkWitnessWithDom mStructs mGlobals wDom_{id} {p} {q} {f1} {f2} = true := by\n  decide +kernel\n\n",
+        (s!"theorem p_{id} : BrCanonX.checkWitnessWithDom mStructs mGlobals {domRef T} {p} {q} {f1} {f2} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg _ => BrCanonX.checkWitnessWithDom_sound p_{id} S.ctx I hs hg")
       | none =>
         (s!"theorem p_{id} : BrCanonX.checkWitness mStructs mGlobals {p} {q} {f1} {f2} = true := by\n  decide +kernel\n\n",
@@ -3137,9 +3356,8 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       let w := s!"wL_{id}"
       match dom? with
       | some T =>
-        (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n" ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n\n" ++
-         s!"theorem p_{id} : AggAlias.checkWitnessWithDom mStructs mGlobals wDom_{id} {p} {q} {w} = true := by\n  decide +kernel\n\n",
+        (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+         s!"theorem p_{id} : AggAlias.checkWitnessWithDom mStructs mGlobals {domRef T} {p} {q} {w} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg _ => FuncSim.ofEqSub (AggAlias.checkWitnessWithDom_sound p_{id} S.ctx I hs hg)")
       | none =>
         (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
@@ -3156,16 +3374,12 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
        s!"fun S I hs _ _ => FuncSim.ofEqSub (GepFold.checkFunc_sound p_{id} S.ctx I hs)")
     | .objLs kf1 kf2 kf3 kf4 kX kR kL kAliasL kD dom2? dom4 =>
       let f1 := s!"mfn_{kf1}"; let f2 := s!"mfn_{kf2}"; let f3 := s!"mfn_{kf3}"; let f4 := s!"mfn_{kf4}"
-      let dom2Def := match dom2? with
-        | some T => s!"noncomputable def wDom2_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n"
-        | none => ""
-      let dom4Def := if dom4.isEmpty then "" else
-        s!"noncomputable def wDom4_{id} : List Steps.DomTree :=\n  {fmtList fmtDomTreeCompact dom4}\n"
+      let (wRHelpers, wRExpr) := emitObjLsEntryDefs s!"wR_{id}" kR
       let pAStmt :=
         s!"theorem p_{id}_A : ObjLs.checkHopA mStructs mGlobals {p} {q} {f1} {f2} wX_{id} wR_{id} wL_{id} = true := by decide +kernel\n"
       let (p7Stmt, aggSound) := match dom2? with
-        | some _ =>
-          (s!"theorem p_{id}_7 : AggAlias.checkWitnessWithDom mStructs mGlobals wDom2_{id} {f2} {f3} wAL_{id} = true := by decide +kernel\n",
+        | some T =>
+          (s!"theorem p_{id}_7 : AggAlias.checkWitnessWithDom mStructs mGlobals {domRef T} {f2} {f3} wAL_{id} = true := by decide +kernel\n",
            "AggAlias.checkWitnessWithDom_sound")
         | none =>
           (s!"theorem p_{id}_7 : AggAlias.checkWitness mStructs mGlobals {f2} {f3} wAL_{id} = true := by decide +kernel\n",
@@ -3173,15 +3387,15 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       let p11Stmt := if dom4.isEmpty then
         s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFunc mStructs mGlobals {f4} {q} = true := by decide +kernel\n\n"
       else
-        s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals wDom4_{id} {f4} {q} = true := by decide +kernel\n\n"
+        s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals {fmtList domRef dom4} {f4} {q} = true := by decide +kernel\n\n"
       let adceNormSound := if dom4.isEmpty then "Cfg.AdceNorm.checkFunc_sound" else "Cfg.AdceNorm.checkFuncWithDom_sound"
       let defs :=
         s!"noncomputable def wX_{id} : List (Nat × Nat) :=\n  {fmtList rep kX}\n" ++
-        s!"noncomputable def wR_{id} : Cfg.MemAvail.Entry :=\n  {fmtObjLsEntry kR}\n" ++
+        wRHelpers ++
+        s!"noncomputable def wR_{id} : Cfg.MemAvail.Entry :=\n  {wRExpr}\n" ++
         s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep kL}\n" ++
         s!"noncomputable def wAL_{id} : List (Nat × Operand) :=\n  {fmtList rep kAliasL}\n" ++
-        s!"noncomputable def wD_{id} : List Nat :=\n  {fmtList rep kD}\n" ++
-        dom2Def ++ dom4Def ++ "\n" ++
+        s!"noncomputable def wD_{id} : List Nat :=\n  {fmtList rep kD}\n\n" ++
         pAStmt ++ p7Stmt ++
         s!"theorem p_{id}_10 : LsDead.deadOk mStructs wD_{id} {f3} {f4} = true := by decide +kernel\n" ++
         p11Stmt
@@ -3191,30 +3405,69 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"fun _ _ hc _ => LsDeadSim.deadOk_sound (hc.symm ▸ p_{id}_10), " ++
         s!"fun c I hc hg => {adceNormSound} p_{id}_11 c I hc hg⟩"
       (defs, pf)
+    | .objSplit kfs kf1 kf2 kf3 kfcov kf4 kX kR kL kAliasL kD dom2? dom4 spEq aEq covEq =>
+      let fs := s!"mfn_{kfs}"; let f1 := s!"mfn_{kf1}"; let f2 := s!"mfn_{kf2}"
+      let f3 := s!"mfn_{kf3}"; let fcov := s!"mfn_{kfcov}"; let f4 := s!"mfn_{kf4}"
+      let pSpStmt := if spEq then "" else
+        s!"theorem p_{id}_Sp : ObjSplit.splitOk mStructs {p} {fs} = true := by decide +kernel\n"
+      let pAStmt := if aEq then "" else
+        s!"theorem p_{id}_A : ObjLs.checkHopA mStructs mGlobals {fs} {q} {f1} {f2} wX_{id} wR_{id} wL_{id} = true := by decide +kernel\n"
+      let (p7Stmt, aggSound) := match dom2? with
+        | some T =>
+          (s!"theorem p_{id}_7 : AggAlias.checkWitnessWithDom mStructs mGlobals {domRef T} {f2} {f3} wAL_{id} = true := by decide +kernel\n",
+           "AggAlias.checkWitnessWithDom_sound")
+        | none =>
+          (s!"theorem p_{id}_7 : AggAlias.checkWitness mStructs mGlobals {f2} {f3} wAL_{id} = true := by decide +kernel\n",
+           "AggAlias.checkWitness_combined_sound")
+      let pCovStmt := if covEq then "" else
+        s!"theorem p_{id}_Cov : LsCover.covOk mStructs {f3} {fcov} = true := by decide +kernel\n"
+      let p11Stmt := if dom4.isEmpty then
+        s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFunc mStructs mGlobals {f4} {q} = true := by decide +kernel\n\n"
+      else
+        s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals {fmtList domRef dom4} {f4} {q} = true := by decide +kernel\n\n"
+      let adceNormSound := if dom4.isEmpty then "Cfg.AdceNorm.checkFunc_sound" else "Cfg.AdceNorm.checkFuncWithDom_sound"
+      let aDefs := if aEq then "" else
+        let (wRHelpers, wRExpr) := emitObjLsEntryDefs s!"wR_{id}" kR
+        s!"noncomputable def wX_{id} : List (Nat × Nat) :=\n  {fmtList rep kX}\n" ++
+        wRHelpers ++
+        s!"noncomputable def wR_{id} : Cfg.MemAvail.Entry :=\n  {wRExpr}\n" ++
+        s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep kL}\n"
+      let defs :=
+        aDefs ++
+        s!"noncomputable def wAL_{id} : List (Nat × Operand) :=\n  {fmtList rep kAliasL}\n" ++
+        s!"noncomputable def wD_{id} : List Nat :=\n  {fmtList rep kD}\n\n" ++
+        pSpStmt ++ pAStmt ++ p7Stmt ++ pCovStmt ++
+        s!"theorem p_{id}_10 : LsDead.deadOk mStructs wD_{id} {fcov} {f4} = true := by decide +kernel\n" ++
+        p11Stmt
+      let spPf := if spEq then "(Or.inl rfl)" else s!"(Or.inr p_{id}_Sp)"
+      let aPf := if aEq then "(Or.inl rfl)" else s!"(Or.inr p_{id}_A)"
+      let covPf := if covEq then "(Or.inl rfl)" else s!"(Or.inr p_{id}_Cov)"
+      let pf :=
+        s!"⟨{fcov}, {f4}, rfl, rfl, " ++
+        s!"fun c I hc hg => (ObjSplit.witnessHopV {spPf} {aPf} c I hc hg ({aggSound} p_{id}_7 c I hc hg) {covPf}).toVO, " ++
+        s!"fun _ _ hc _ => LsDeadSim.deadOk_sound (hc.symm ▸ p_{id}_10), " ++
+        s!"fun c I hc hg => {adceNormSound} p_{id}_11 c I hc hg⟩"
+      (defs, pf)
     | .rangeR L R RW dom? dom2? =>
       let hdr :=
         s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n" ++
         s!"noncomputable def wR_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint R}\n" ++
-        s!"noncomputable def wRW_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RW}\n"
+        s!"noncomputable def wRW_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RW}\n\n"
       match dom?, dom2? with
       | some T, some T₂ =>
         (hdr ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n" ++
-         s!"noncomputable def wDom2_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T₂}\n\n" ++
-         s!"theorem p_{id} : BranchPrune.checkWitnessRWithDoms mStructs mGlobals wDom_{id} wDom2_{id} {p} {q} wL_{id} wR_{id} wRW_{id} = true := by\n  decide +kernel\n\n",
+         s!"theorem p_{id} : BranchPrune.checkWitnessRWithDoms mStructs mGlobals {domRef T} {domRef T₂} {p} {q} wL_{id} wR_{id} wRW_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessRWithDoms_sound p_{id} S.ctx I hs hg hcf")
       | some T, none =>
         (hdr ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n\n" ++
-         s!"theorem p_{id} : BranchPrune.checkWitnessRWithDom mStructs mGlobals wDom_{id} {p} {q} wL_{id} wR_{id} wRW_{id} = true := by\n  decide +kernel\n\n",
+         s!"theorem p_{id} : BranchPrune.checkWitnessRWithDom mStructs mGlobals {domRef T} {p} {q} wL_{id} wR_{id} wRW_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessRWithDom_sound p_{id} S.ctx I hs hg hcf")
       | none, some T₂ =>
         (hdr ++
-         s!"noncomputable def wDom2_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T₂}\n\n" ++
-         s!"theorem p_{id} : BranchPrune.checkWitnessRWithTailDom mStructs mGlobals wDom2_{id} {p} {q} wL_{id} wR_{id} wRW_{id} = true := by\n  decide +kernel\n\n",
+         s!"theorem p_{id} : BranchPrune.checkWitnessRWithTailDom mStructs mGlobals {domRef T₂} {p} {q} wL_{id} wR_{id} wRW_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessRWithTailDom_sound p_{id} S.ctx I hs hg hcf")
       | none, none =>
-        (hdr ++ "\n" ++
+        (hdr ++
          s!"theorem p_{id} : BranchPrune.checkWitnessR mStructs mGlobals {p} {q} wL_{id} wR_{id} wRW_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessR_sound p_{id} S.ctx I hs hg hcf")
     | .rangeZ L RI RW RZ dom? dom2? =>
@@ -3222,26 +3475,22 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n" ++
         s!"noncomputable def wRI_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RI}\n" ++
         s!"noncomputable def wRW_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RW}\n" ++
-        s!"noncomputable def wRZ_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RZ}\n"
+        s!"noncomputable def wRZ_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RZ}\n\n"
       match dom?, dom2? with
       | some T, some T₂ =>
         (hdr ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n" ++
-         s!"noncomputable def wDom2_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T₂}\n\n" ++
-         s!"theorem p_{id} : BranchPrune.checkWitnessZWithDoms mStructs mGlobals wDom_{id} wDom2_{id} {p} {q} wL_{id} wRI_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
+         s!"theorem p_{id} : BranchPrune.checkWitnessZWithDoms mStructs mGlobals {domRef T} {domRef T₂} {p} {q} wL_{id} wRI_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessZWithDoms_sound p_{id} S.ctx I hs hg hcf")
       | some T, none =>
         (hdr ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n\n" ++
-         s!"theorem p_{id} : BranchPrune.checkWitnessZWithDom mStructs mGlobals wDom_{id} {p} {q} wL_{id} wRI_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
+         s!"theorem p_{id} : BranchPrune.checkWitnessZWithDom mStructs mGlobals {domRef T} {p} {q} wL_{id} wRI_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessZWithDom_sound p_{id} S.ctx I hs hg hcf")
       | none, some T₂ =>
         (hdr ++
-         s!"noncomputable def wDom2_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T₂}\n\n" ++
-         s!"theorem p_{id} : BranchPrune.checkWitnessZWithTailDom mStructs mGlobals wDom2_{id} {p} {q} wL_{id} wRI_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
+         s!"theorem p_{id} : BranchPrune.checkWitnessZWithTailDom mStructs mGlobals {domRef T₂} {p} {q} wL_{id} wRI_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessZWithTailDom_sound p_{id} S.ctx I hs hg hcf")
       | none, none =>
-        (hdr ++ "\n" ++
+        (hdr ++
          s!"theorem p_{id} : BranchPrune.checkWitnessZ mStructs mGlobals {p} {q} wL_{id} wRI_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => BranchPrune.checkWitnessZ_sound p_{id} S.ctx I hs hg hcf")
     | .cae midId vals flags R RW RZ dom? =>
@@ -3251,23 +3500,21 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"noncomputable def wF_{id} : List (Nat × Operand) :=\n  {fmtList rep flags}\n" ++
         s!"noncomputable def wR_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint R}\n" ++
         s!"noncomputable def wRW_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RW}\n" ++
-        s!"noncomputable def wRZ_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RZ}\n"
+        s!"noncomputable def wRZ_{id} : Cfg.RangeH.Hint :=\n  {fmtRangeHint RZ}\n\n"
       match dom? with
       | some TD =>
         (hdr ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact TD}\n\n" ++
-         s!"theorem p_{id} : Cae.checkWitnessWithDom mStructs mGlobals wDom_{id} {p} {q} {mf} wV_{id} wF_{id} wR_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
+         s!"theorem p_{id} : Cae.checkWitnessWithDom mStructs mGlobals {domRef TD} {p} {q} {mf} wV_{id} wF_{id} wR_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => Cae.checkWitnessWithDom_sound p_{id} S.ctx I hs hg hcf")
       | none =>
-        (hdr ++ "\n" ++
+        (hdr ++
          s!"theorem p_{id} : Cae.checkWitness mStructs mGlobals {p} {q} {mf} wV_{id} wF_{id} wR_{id} wRW_{id} wRZ_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg hcf => Cae.checkWitness_sound p_{id} S.ctx I hs hg hcf")
     | .hop W dom? =>
       match dom? with
       | some T =>
-        (s!"noncomputable def wH_{id} : Cfg.Hop.Witness :=\n  {fmtHopWitness W}\n" ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n\n" ++
-         s!"theorem p_{id} : Hop.checkPairHopKbWithDom wDom_{id} {p} {q} wH_{id} = true := by\n  decide +kernel\n\n",
+        (s!"noncomputable def wH_{id} : Cfg.Hop.Witness :=\n  {fmtHopWitness W}\n\n" ++
+         s!"theorem p_{id} : Hop.checkPairHopKbWithDom {domRef T} {p} {q} wH_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I _ _ _ => FuncSim.ofEqSub (Hop.checkPairHopKbWithDom_sound p_{id} S.ctx I)")
       | none =>
         (s!"noncomputable def wH_{id} : Cfg.Hop.Witness :=\n  {fmtHopWitness W}\n\n" ++
@@ -3276,9 +3523,8 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     | .sccpW useIntCls L dom? =>
       match dom? with
       | some TD =>
-        (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n" ++
-         s!"noncomputable def wDom_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact TD}\n\n" ++
-         s!"theorem p_{id} : SccpAlias.checkWitnessWithDom mStructs mGlobals wDom_{id} {p} {q} {useIntCls} wL_{id} = true := by\n  decide +kernel\n\n",
+        (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+         s!"theorem p_{id} : SccpAlias.checkWitnessWithDom mStructs mGlobals {domRef TD} {p} {q} {useIntCls} wL_{id} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg _ => FuncSim.ofEqSub (SccpAlias.checkWitnessWithDom_sound p_{id} S.ctx I hs hg)")
       | none =>
         (s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
@@ -3332,46 +3578,49 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
        s!"theorem p_{id} : KbAlias.checkFunc false mStructs mGlobals wRec_{id} {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun S I hs hg hcf => KbAlias.checkFunc_sound p_{id} S.ctx I hs hg hcf (fun h => by cases h)")
 
-  -- Emit batched leaf files per bucket; large ObjLs items > 70 blocks split into 11 parallel conjunct leaves.
-  for (bName, items) in buckets.toList do
-    if hItems : 0 < items.size then
-    let firstArm := items[0].arm
+  -- Emit batched leaf files per bucket; large ObjLs items (> 80 blocks or > 400 wR facts)
+  -- split into 3 parallel conjunct leaves.  Sort items by ModFns shard so batched leaves minimize
+  -- ModFns import fan-in.
+  for (bName, itemsRaw) in buckets.toList do
+    if hItems : 0 < itemsRaw.size then
+    let items := itemsRaw.qsort fun a b =>
+      let sa := shardOf a.preId; let sb := shardOf b.preId
+      if sa != sb then sa < sb else a.id < b.id
+    let firstArm := itemsRaw[0].arm
     usedSoundImports := usedSoundImports.insert firstArm.soundImport ()
     let leafImp := firstArm.leafImport
     let tier := if firstArm.isLight then "light" else "heavy"
     let maxBlks :=
       match firstArm with
-      | .merge => 1200
-      | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 600
-      | .objLs .. => 90
-      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 220
-      | _ => if firstArm.isLight then 180 else 150
+      | .merge => 2000
+      | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 1000
+      | .objLs .. | .objSplit .. => 85
+      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 380
+      | _ => if firstArm.isLight then 320 else 220
     let maxCnt :=
       match firstArm with
-      | .merge => 120
-      | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 40
-      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 16
-      | _ => if firstArm.isLight then 12 else 8
+      | .merge => 200
+      | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 64
+      | .objLs .. | .objSplit .. => 12
+      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 28
+      | _ => if firstArm.isLight then 24 else 12
     let mut batches : Array (Array PairItem) := #[]
     let mut curBatch : Array PairItem := #[]
     let mut curBlks : Nat := 0
     for it in items do
       match it.arm with
       | .objLs kf1 kf2 kf3 kf4 kX kR kL kAliasL kD dom2? dom4 =>
-        if it.blks > 80 then
+        let rFactCnt := kR.foldl (fun a (_, fs) => a + fs.length) 0
+        if it.blks > 80 || rFactCnt > 400 then
           let id := it.id
           let p := s!"mfn_{it.preId}"; let q := s!"mfn_{it.postId}"
           let f1 := s!"mfn_{kf1}"; let f2 := s!"mfn_{kf2}"; let f3 := s!"mfn_{kf3}"; let f4 := s!"mfn_{kf4}"
-          let dom2Def := match dom2? with
-            | some T => s!"noncomputable def wDom2_{id} : Steps.DomTree :=\n  {fmtDomTreeCompact T}\n"
-            | none => ""
-          let dom4Def := if dom4.isEmpty then "" else
-            s!"noncomputable def wDom4_{id} : List Steps.DomTree :=\n  {fmtList fmtDomTreeCompact dom4}\n"
+          let (wRHelpers, wRExpr) := emitObjLsEntryDefs s!"wR_{id}" kR
           let pAStmt :=
             s!"theorem p_{id}_A : ObjLs.checkHopA mStructs mGlobals {p} {q} {f1} {f2} wX_{id} wR_{id} wL_{id} = true := by decide +kernel\n"
           let (p7Stmt, aggSound) := match dom2? with
-            | some _ =>
-              (s!"theorem p_{id}_7 : AggAlias.checkWitnessWithDom mStructs mGlobals wDom2_{id} {f2} {f3} wAL_{id} = true := by decide +kernel\n",
+            | some T =>
+              (s!"theorem p_{id}_7 : AggAlias.checkWitnessWithDom mStructs mGlobals {domRef T} {f2} {f3} wAL_{id} = true := by decide +kernel\n",
                "AggAlias.checkWitnessWithDom_sound")
             | none =>
               (s!"theorem p_{id}_7 : AggAlias.checkWitness mStructs mGlobals {f2} {f3} wAL_{id} = true := by decide +kernel\n",
@@ -3379,37 +3628,37 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
           let p11Stmt := if dom4.isEmpty then
             s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFunc mStructs mGlobals {f4} {q} = true := by decide +kernel\n"
           else
-            s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals wDom4_{id} {f4} {q} = true := by decide +kernel\n"
+            s!"theorem p_{id}_11 : Cfg.AdceNorm.checkFuncWithDom mStructs mGlobals {fmtList domRef dom4} {f4} {q} = true := by decide +kernel\n"
           let adceNormSound := if dom4.isEmpty then "Cfg.AdceNorm.checkFunc_sound" else "Cfg.AdceNorm.checkFuncWithDom_sound"
           let bodyA :=
             s!"noncomputable def wX_{id} : List (Nat × Nat) :=\n  {fmtList rep kX}\n" ++
-            s!"noncomputable def wR_{id} : Cfg.MemAvail.Entry :=\n  {fmtObjLsEntry kR}\n" ++
+            wRHelpers ++
+            s!"noncomputable def wR_{id} : Cfg.MemAvail.Entry :=\n  {wRExpr}\n" ++
             s!"noncomputable def wL_{id} : List (Nat × Operand) :=\n  {fmtList rep kL}\n\n" ++
             pAStmt
           let bodyB :=
             s!"noncomputable def wAL_{id} : List (Nat × Operand) :=\n  {fmtList rep kAliasL}\n" ++
-            dom2Def ++
             s!"noncomputable def wD_{id} : List Nat :=\n  {fmtList rep kD}\n\n" ++
             p7Stmt ++
             s!"theorem p_{id}_10 : LsDead.deadOk mStructs wD_{id} {f3} {f4} = true := by decide +kernel\n"
-          let bodyC :=
-            dom4Def ++ "\n" ++ p11Stmt
-          let chunks : List (String × List Nat × String) := [
-            ("A", [it.preId, kf1, kf2, it.postId], bodyA),
-            ("B", [kf2, kf3, kf4], bodyB),
-            ("C", [kf4, it.postId], bodyC)
+          let bodyC := p11Stmt
+          let chunks : List (String × List Nat × List Steps.DomTree × String) := [
+            ("A", [it.preId, kf1, kf2, it.postId], [], bodyA),
+            ("B", [kf2, kf3, kf4], dom2?.toList, bodyB),
+            ("C", [kf4, it.postId], dom4, bodyC)
           ]
-          for (sfx, fnIds, body) in chunks do
+          for (sfx, fnIds, domsUsed, body) in chunks do
             let cMod := s!"Mod_ObjLs_S{id}_{sfx}"
             let (shNames, shImps) := emitShardsImp fnIds
+            let (domNames, domImps) := emitDomShardsImp domsUsed
             writeOut outDir s!"{cMod}.lean" <|
               "import Fe.Sonatina.Stage3.Steps.ObjLsCheck\n" ++
-              s!"{imp "ModDecls"}\n{shImps}\n\n" ++
+              s!"{imp "ModDecls"}\n{shImps}{domImps}\n\n" ++
               s!"namespace {ns}\n\n" ++
               "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place\n\n" ++
               body ++ "\n" ++
               s!"end {ns}\n"
-            manifestEntries := manifestEntries.push (fmtManifestEntry cMod "1" "light" ("ModDecls" :: shNames))
+            manifestEntries := manifestEntries.push (fmtManifestEntry cMod "1" "light" ("ModDecls" :: shNames ++ domNames))
             modChainDeps := modChainDeps.push cMod
           let pf :=
             s!"⟨{f3}, {f4}, rfl, rfl, " ++
@@ -3431,24 +3680,27 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     for (batch, bIdx) in batches.toList.zipIdx do
       let modName := s!"Mod_{bName}_B{bIdx}"
       let mut allFnIds : List Nat := []
+      let mut allDoms : List Steps.DomTree := []
       let mut decls := ""
       for it in batch do
         allFnIds := allFnIds ++ [it.preId, it.postId] ++ it.arm.extraFnIds
+        allDoms := allDoms ++ it.arm.domTrees
         let (body, pf) := emitPairBody it
         decls := decls ++ body
         pairLeafMod := pairLeafMod.insert it.id modName
         pairProofExpr := pairProofExpr.insert it.id pf
       let (shardNames, shardImps) := emitShardsImp allFnIds
+      let (domNames, domImps) := emitDomShardsImp allDoms
       let leafCode :=
         s!"import {leafImp}\n" ++
         s!"{imp "ModDecls"}\n" ++
-        s!"{shardImps}\n\n" ++
+        s!"{shardImps}{domImps}\n\n" ++
         s!"namespace {ns}\n\n" ++
         "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Cfg Fe.Sonatina.Stage3.Place\n\n" ++
         decls ++
         s!"end {ns}\n"
       writeOut outDir s!"{modName}.lean" leafCode
-      let deps := "ModDecls" :: shardNames
+      let deps := "ModDecls" :: shardNames ++ domNames
       manifestEntries := manifestEntries.push (fmtManifestEntry modName "1" tier deps)
       modChainDeps := modChainDeps.push modName
 
@@ -3533,59 +3785,95 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       writeOut outDir s!"{defsName}.lean" defs
       manifestEntries := manifestEntries.push (fmtManifestEntry defsName "0" "light" ("ModMeta" :: shardNames))
 
-      let mut chunkModNames : List String := []
+      -- Batch consecutive inline chunks into multi-chunk leaf modules (Mod_{pfx}_G{g}) to
+      -- amortize Lean startup and ModFns import overhead while keeping per-chunk kernel theorems.
+      let mut inlGroups : Array (Array Nat) := #[]
+      let mut curGrp : Array Nat := #[]
+      let mut curGrpSites : Nat := 0
+      let mut curGrpBlks : Nat := 0
       for c in List.range numChunks do
         let lo := bounds[c]!
         let hi := bounds[c + 1]!
-        let cName := s!"Mod_{pfx}_C{c}"
-        chunkModNames := chunkModNames ++ [cName]
-        let cs := (sites.drop lo).take (hi - lo)
-        let domsC := chunkDoms[c]!
-        let domsDef :=
-          s!"noncomputable def doms_{c} : List (String × Steps.DomTree) :=\n  " ++
-          fmtList (fun p => s!"({fmtStr p.1}, {fmtDomTreeCompact p.2})") domsC ++ "\n"
-        let sitesDef :=
-          s!"noncomputable def chunkSites_{c} : List OptFacts.InlineSite :=\n  {fmtList fmtInlineSite cs}\n"
+        let cSites := hi - lo
+        let cBlks :=
+          if useMask then
+            let (mask, loIds, _) := chunkMasks[c]!
+            (keptIds mask loIds).foldl (fun a i => a + st.arr[i]!.blocks.length) 0
+          else cSites * 20
+        if !curGrp.isEmpty && (curGrp.size >= 3 || curGrpSites + cSites > 70 || curGrpBlks + cBlks > 1400) then
+          inlGroups := inlGroups.push curGrp
+          curGrp := #[c]
+          curGrpSites := cSites
+          curGrpBlks := cBlks
+        else
+          curGrp := curGrp.push c
+          curGrpSites := curGrpSites + cSites
+          curGrpBlks := curGrpBlks + cBlks
+      if !curGrp.isEmpty then inlGroups := inlGroups.push curGrp
+
+      let mut chunkModNames : List String := []
+      for (grp, gIdx) in inlGroups.toList.zipIdx do
+        let gName := s!"Mod_{pfx}_G{gIdx}"
+        chunkModNames := chunkModNames ++ [gName]
+        let mut grpBody := ""
+        let mut grpFnIds : List Nat := []
+        let mut grpDoms : List Steps.DomTree := []
+        for c in grp do
+          let lo := bounds[c]!
+          let hi := bounds[c + 1]!
+          let cs := (sites.drop lo).take (hi - lo)
+          let domsC := chunkDoms[c]!
+          for (_, T) in domsC do grpDoms := grpDoms ++ [T]
+          let domsDef :=
+            s!"noncomputable def doms_{c} : List (String × Steps.DomTree) :=\n  " ++
+            fmtList (fun p => s!"({fmtStr p.1}, {domRef p.2})") domsC ++ "\n"
+          let sitesDef :=
+            s!"noncomputable def chunkSites_{c} : List OptFacts.InlineSite :=\n  {fmtList fmtInlineSite cs}\n"
+          if useMask then
+            let (mask, loIds, hiIds) := chunkMasks[c]!
+            let okMLo := bOkMasks[c]!
+            let okMHi := bOkMasks[c + 1]!
+            grpFnIds := grpFnIds ++ keptIds mask loIds ++ keptIds mask hiIds
+            let subDefs :=
+              s!"noncomputable def sub_{c} : HModule := \{ structs := mStructs, funcs := {fmtMasked mask loIds}, fixedLimit := mLim, globals := mGlobals }\n" ++
+              s!"noncomputable def sub'_{c} : HModule := \{ structs := mStructs, funcs := {fmtMasked mask hiIds}, fixedLimit := mLim, globals := mGlobals }\n" ++
+              s!"noncomputable def subOk_{c} : List Bool := {fmtMaskedBool mask okMLo}\n" ++
+              s!"noncomputable def subOk'_{c} : List Bool := {fmtMaskedBool mask okMHi}\n"
+            let thmDecl :=
+              s!"theorem sub_chunk_{c} : Inline.replayMaskWithDoms doms_{c} sub_{c} subOk_{c} {lo} chunkSites_{c} = .ok (sub'_{c}, subOk'_{c}) :=\n" ++
+              "  Inline.replayMaskWithDoms_of_B rfl (by decide +kernel)\n\n"
+            grpBody := grpBody ++ sitesDef ++ domsDef ++ subDefs ++ "\n" ++ thmDecl
+          else
+            let okLo := (bOks[c]!).2
+            let okHi := (bOks[c + 1]!).2
+            let oksDef :=
+              s!"noncomputable def okIn_{c} : List String := {fmtList fmtStr okLo}\n" ++
+              s!"noncomputable def okOut_{c} : List String := {fmtList fmtStr okHi}\n"
+            let thmDecl :=
+              s!"theorem chunk_{c} : Inline.replayOkWithDoms doms_{c} M_{lo} okIn_{c} {lo} chunkSites_{c} = .ok (M_{hi}, okOut_{c}) :=\n" ++
+              "  Inline.replayOkWithDoms_of_B (by decide +kernel)\n\n"
+            grpBody := grpBody ++ sitesDef ++ oksDef ++ domsDef ++ "\n" ++ thmDecl
+        let (domNames, domImps) := emitDomShardsImp grpDoms
         if useMask then
-          let (mask, loIds, hiIds) := chunkMasks[c]!
-          let okMLo := bOkMasks[c]!
-          let okMHi := bOkMasks[c + 1]!
-          let chunkFnIds := keptIds mask loIds ++ keptIds mask hiIds
-          let (cShardNames, cShardImps) := emitShardsImp chunkFnIds
-          let subDefs :=
-            s!"noncomputable def sub_{c} : HModule := \{ structs := mStructs, funcs := {fmtMasked mask loIds}, fixedLimit := mLim, globals := mGlobals }\n" ++
-            s!"noncomputable def sub'_{c} : HModule := \{ structs := mStructs, funcs := {fmtMasked mask hiIds}, fixedLimit := mLim, globals := mGlobals }\n" ++
-            s!"noncomputable def subOk_{c} : List Bool := {fmtMaskedBool mask okMLo}\n" ++
-            s!"noncomputable def subOk'_{c} : List Bool := {fmtMaskedBool mask okMHi}\n"
-          let thmDecl :=
-            s!"theorem sub_chunk_{c} : Inline.replayMaskWithDoms doms_{c} sub_{c} subOk_{c} {lo} chunkSites_{c} = .ok (sub'_{c}, subOk'_{c}) :=\n" ++
-            "  Inline.replayMaskWithDoms_of_B rfl (by decide +kernel)\n\n"
-          writeOut outDir s!"{cName}.lean" <|
+          let (cShardNames, cShardImps) := emitShardsImp grpFnIds
+          writeOut outDir s!"{gName}.lean" <|
             "import Fe.Sonatina.Stage3.Steps.InlineCheck\n" ++
             s!"{imp "ModDecls"}\n" ++
-            s!"{cShardImps}\n\n" ++
+            s!"{cShardImps}{domImps}\n\n" ++
             s!"namespace {ns}.{pfx}\n\n" ++
             "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-            sitesDef ++ domsDef ++ subDefs ++ "\n" ++ thmDecl ++
+            grpBody ++
             s!"end {ns}.{pfx}\n"
-          manifestEntries := manifestEntries.push (fmtManifestEntry cName "1" "light" ("ModDecls" :: cShardNames))
+          manifestEntries := manifestEntries.push (fmtManifestEntry gName "1" "light" ("ModDecls" :: cShardNames ++ domNames))
         else
-          let okLo := (bOks[c]!).2
-          let okHi := (bOks[c + 1]!).2
-          let oksDef :=
-            s!"noncomputable def okIn_{c} : List String := {fmtList fmtStr okLo}\n" ++
-            s!"noncomputable def okOut_{c} : List String := {fmtList fmtStr okHi}\n"
-          let thmDecl :=
-            s!"theorem chunk_{c} : Inline.replayOkWithDoms doms_{c} M_{lo} okIn_{c} {lo} chunkSites_{c} = .ok (M_{hi}, okOut_{c}) :=\n" ++
-            "  Inline.replayOkWithDoms_of_B (by decide +kernel)\n\n"
-          writeOut outDir s!"{cName}.lean" <|
+          writeOut outDir s!"{gName}.lean" <|
             "import Fe.Sonatina.Stage3.Steps.InlineCheck\n" ++
-            s!"{imp defsName}\n\n" ++
+            s!"{imp defsName}{domImps}\n\n" ++
             s!"namespace {ns}.{pfx}\n\n" ++
             "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
-            sitesDef ++ oksDef ++ domsDef ++ "\n" ++ thmDecl ++
+            grpBody ++
             s!"end {ns}.{pfx}\n"
-          manifestEntries := manifestEntries.push (fmtManifestEntry cName "1" "light" [defsName])
+          manifestEntries := manifestEntries.push (fmtManifestEntry gName "1" "light" (defsName :: domNames))
 
       let chainName := s!"Mod_{pfx}_Chain"
       let mut chain :=

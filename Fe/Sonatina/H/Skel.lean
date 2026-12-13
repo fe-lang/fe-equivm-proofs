@@ -230,21 +230,43 @@ namespace Fe.Sonatina.Cfg
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Steps
 
+/-- `hPre` from a precomputed skeleton and dominator tree. -/
+def hPreWith (F : Func) (T : DomTree) : Bool :=
+  match blockIdSet .empty F.blocks with
+  | none => false
+  | some B => cfgOkWithB B F && T.validWithB B F && ssa F T
+
+theorem hPreWith_eq (F : Func) (T : DomTree) :
+    hPreWith F T = (F.cfgOk && T.valid F && ssa F T) := by
+  have hcfg := cfgOkWithB_eq F
+  unfold hPreWith
+  cases hB : blockIdSet .empty F.blocks with
+  | none =>
+    rw [hB] at hcfg
+    dsimp only at hcfg ⊢
+    rw [← hcfg]
+    rfl
+  | some B =>
+    rw [hB] at hcfg
+    dsimp only at hcfg ⊢
+    rw [hcfg, DomTree.validWithB_eq hB]
+
 /-- The check on a function of H: its skeleton's control flow is well formed, its dominator tree
     validates, and it is in strict SSA form over it. -/
 def hPre (f : H.HFunc) : Bool :=
-  let F := f.skel
-  let T := domTree F
-  F.cfgOk && T.valid F && ssa F T
+  hPreWith f.skel (domTree f.skel)
 
 theorem hPre_cfgOk {f : H.HFunc} (h : hPre f = true) : f.skel.cfgOk = true := by
-  simp only [hPre, Bool.and_eq_true] at h; exact h.1.1
+  unfold hPre at h; rw [hPreWith_eq] at h
+  simp only [Bool.and_eq_true] at h; exact h.1.1
 
 theorem hPre_valid {f : H.HFunc} (h : hPre f = true) : (domTree f.skel).valid f.skel = true := by
-  simp only [hPre, Bool.and_eq_true] at h; exact h.1.2
+  unfold hPre at h; rw [hPreWith_eq] at h
+  simp only [Bool.and_eq_true] at h; exact h.1.2
 
 theorem hPre_ssa {f : H.HFunc} (h : hPre f = true) : ssa f.skel (domTree f.skel) = true := by
-  simp only [hPre, Bool.and_eq_true] at h; exact h.2
+  unfold hPre at h; rw [hPreWith_eq] at h
+  simp only [Bool.and_eq_true] at h; exact h.2
 
 /-- Set membership via a `NatMap Unit` built from a list. -/
 def natSet (l : List Nat) : NatMap Unit := NatMap.ofList (l.map (·, ()))
@@ -376,18 +398,14 @@ theorem HFunc.defMap_mem {f : HFunc} {x ba ka : Nat} {s : HStmt} (h : f.defMap.f
     obtain ⟨d, hd, rfl⟩ := hany
     exact ⟨b, hbm, rfl, List.mem_zipIdx_iff_getElem?.mp hmem, List.mem_map_of_mem hd⟩
 
-/-- `hPre` from a precomputed skeleton and dominator tree. -/
-def hPreWith (F : Func) (T : DomTree) : Bool :=
-  F.cfgOk && T.valid F && ssa F T
-
 theorem hPreWith_cfgOk {F : Func} {T : DomTree} (h : hPreWith F T = true) : F.cfgOk = true := by
-  simp only [hPreWith, Bool.and_eq_true] at h; exact h.1.1
+  rw [hPreWith_eq] at h; simp only [Bool.and_eq_true] at h; exact h.1.1
 
 theorem hPreWith_valid {F : Func} {T : DomTree} (h : hPreWith F T = true) : T.valid F = true := by
-  simp only [hPreWith, Bool.and_eq_true] at h; exact h.1.2
+  rw [hPreWith_eq] at h; simp only [Bool.and_eq_true] at h; exact h.1.2
 
 theorem hPreWith_ssa {F : Func} {T : DomTree} (h : hPreWith F T = true) : ssa F T = true := by
-  simp only [hPreWith, Bool.and_eq_true] at h; exact h.2
+  rw [hPreWith_eq] at h; simp only [Bool.and_eq_true] at h; exact h.2
 
 /-- Dominance scope of a function: skeleton, definitions, and dominator tree, computed once. -/
 structure DomScope where

@@ -216,6 +216,12 @@ def freshOfBlock (fids : Steps.NatMap Unit) (b' : HBlock) : List Nat :=
     | [(d, _)], .extractConst _ _ => if inSet fids d then none else some d
     | _, _ => none
 
+/-- The output's fresh `agg.make`s of a block, in order. -/
+def freshAggOfBlock (fids : Steps.NatMap Unit) (b' : HBlock) : List Nat :=
+  b'.body.filterMap fun t => match t.dsts, t.inst with
+    | [(d, _)], .aggMake _ _ => if inSet fids d then none else some d
+    | _, _ => none
+
 /-- `plan` reusing a precomputed `DomScope` of `f`. -/
 def planWith (structs : List (String × List Ty)) (f f' : HFunc) (S : DomScope) : Plan :=
   let fidsL := f.ids
@@ -240,6 +246,7 @@ def planWith (structs : List (String × List Ty)) (f f' : HFunc) (S : DomScope) 
     if !hasDroppedLoad then acc
     else
       let cands := ((B'.find? b.id).map (freshOfBlock fids)).getD []
+      let aggCands := ((B'.find? b.id).map (freshAggOfBlock fids)).getD []
       (b.body.foldl (fun (st : List Fact × PSt) s =>
         let (F, q) := st
         let F' := trF F s
@@ -269,7 +276,29 @@ def planWith (structs : List (String × List Ty)) (f f' : HFunc) (S : DomScope) 
                     { q with n := q.n + stmts.length, X := (y, x) :: q.X, ch := (y, stmts) :: q.ch,
                              pl := stmts.flatMap (·.dsts.map (·.1)) ++ q.pl }
                   | none => q
-              | none => q
+              | none =>
+                if Ty.value ty then q else
+                  let fitsAgg (w : Nat) : Bool :=
+                    match D'.find? w with
+                    | some t => match t.dsts, t.inst with
+                      | [(d, _)], .aggMake T args =>
+                        d == w && T == ty && match ty.fieldTys structs with
+                        | some fts => aggFieldsMatch structs F r o args fts
+                        | none => false
+                      | _, _ => false
+                    | none => false
+                  let own := (match replOf U D D' B' f y with
+                    | some (.var w) => if fitsAgg w then some w else none
+                    | _ => none) <|>
+                    aggCands.find? (fun w => fitsAgg w && !inSet q.assigned w) <|>
+                    (aggCands.filter fun w => fitsAgg w && inSet q.assigned w).getLast?
+                  match own with
+                  | some w =>
+                    let cs := if inSet fids w || inSet q.placed w then [] else
+                      match D'.find? w with | some t => [t] | none => []
+                    { q with X := (y, w) :: q.X, ch := (y, cs) :: q.ch, assigned := q.assigned.insert w (),
+                             placed := cs.foldl (fun S t => t.dsts.foldl (fun S d => S.insert d.1 ()) S) q.placed }
+                  | none => q
             | none => q
           | _, _ => q
         (F', q')) ((RM.find? b.id).getD [], acc)).2) ⟨top, [], [], [], .empty, .empty⟩

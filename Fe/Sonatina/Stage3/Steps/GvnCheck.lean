@@ -173,12 +173,24 @@ def castBackOf (ty : Nat → Option Ty) (ins : Nat → Option HInst) : HInst →
     else none
   | _ => none
 
+/-- Redundant bitmask: `and y k₂` (or `and k₂ y`) where `y = and _ k₁` (or `and k₁ _`) at the same width `w` and
+    `(k₁ % 2 ^ w) &&& (k₂ % 2 ^ w) = k₁ % 2 ^ w` gives `y` (even when `y` holds a pointer, since then `k₁ % 2^256 = 2^256 - 1`
+    forces `k₂ % 2^256 = 2^256 - 1`, which preserves the pointer). -/
+def andMaskOf (ins : Nat → Option HInst) : HInst → Option Operand
+  | .base (.bin .and (.var y) (.imm w k₂)) | .base (.bin .and (.imm w k₂) (.var y)) =>
+    match ins y with
+    | some (.base (.bin .and _ (.imm w' k₁))) | some (.base (.bin .and (.imm w' k₁) _)) =>
+      if w' = w ∧ k₁ < 2 ^ w ∧ k₂ < 2 ^ w ∧ (k₁ &&& k₂) = k₁ then some (.var y) else none
+    | _ => none
+  | _ => none
+
 /-- The operands the rules G3 adds give the instruction `m` (its operands read through the aliases). -/
-def moreTargets (S : Scope) (m : HInst) : List (Option Operand) := [subZeroOf S.ty m, castBackOf S.ty S.inst m]
+def moreTargets (S : Scope) (m : HInst) : List (Option Operand) :=
+  [subZeroOf S.ty m, castBackOf S.ty S.inst m, andMaskOf S.inst m]
 
 /-- `moreTargets` of `f`, read with `tysOf` and `defInst`. -/
 theorem moreTargets_of (f : HFunc) (m : HInst) :
-    moreTargets (Scope.of f) m = [subZeroOf (tysOf f) m, castBackOf (tysOf f) (defInst f) m] := by
+    moreTargets (Scope.of f) m = [subZeroOf (tysOf f) m, castBackOf (tysOf f) (defInst f) m, andMaskOf (defInst f) m] := by
   simp only [moreTargets, Scope.ty_of, Scope.inst_of]
 
 /-- `r`, declared at `ty`, is defined alone by a `pureCls` statement whose instruction is `m`, or is `m` once its own operands are

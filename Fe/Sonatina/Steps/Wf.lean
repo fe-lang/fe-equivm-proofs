@@ -128,6 +128,94 @@ def _root_.Fe.Sonatina.Func.cfgOk (f : Func) : Bool :=
         let ps := (P.find? b.id).getD []
         distinct ins && ins.all ps.contains && ps.all ins.contains
 
+/-- Control-flow check reusing a precomputed unique block-id set `B`, skipping `predMap`
+    when no block has phis (`cfgOkWithB_eq`). -/
+def cfgOkWithB (B : NatMap Unit) (f : Func) : Bool :=
+  match f.blocks.head? with
+  | none => false
+  | some e =>
+    let hasPhis := f.blocks.any fun b => !b.phis.isEmpty
+    let P := if hasPhis then predMap f else .empty
+    e.phis.isEmpty && f.blocks.all fun b =>
+      b.term.succs.all (fun t => t != e.id && (B.find? t).isSome) &&
+      b.phis.all fun phi =>
+        let ins := phi.incoming.map (·.2)
+        let ps := (P.find? b.id).getD []
+        distinct ins && ins.all ps.contains && ps.all ins.contains
+
+private theorem blockIdSet_isSome_eq_distinctAux : ∀ (m : NatMap Unit) (bs : List Block),
+    (blockIdSet m bs).isSome = distinctAux m (bs.map (·.id))
+  | _, [] => rfl
+  | m, b :: rest => by
+    simp only [blockIdSet, List.map_cons, distinctAux]
+    cases m.insertNew b.id () with
+    | none => rfl
+    | some m' => exact blockIdSet_isSome_eq_distinctAux m' rest
+
+private theorem find?_isSome_eq_any (bs : List Block) (t : Nat) :
+    (bs.find? (·.id == t)).isSome = bs.any (·.id == t) := by
+  induction bs with
+  | nil => rfl
+  | cons b rest ih =>
+    simp only [List.find?_cons, List.any_cons]
+    cases (b.id == t) with
+    | true => rfl
+    | false => exact ih
+
+private theorem any_true_of_mem {α : Type} {p : α → Bool} :
+    ∀ {l : List α} {a : α}, a ∈ l → p a = true → l.any p = true
+  | [], _, h, _ => nomatch h
+  | x :: xs, a, h, hp => by
+    simp only [List.any_cons]
+    rcases List.mem_cons.mp h with rfl | hrest
+    · rw [hp]; rfl
+    · rw [any_true_of_mem hrest hp, Bool.or_true]
+
+private theorem wf_list_all_congr {α : Type} {l : List α} {p q : α → Bool}
+    (h : ∀ x ∈ l, p x = q x) : l.all p = l.all q := by
+  induction l with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [List.all_cons, h a List.mem_cons_self, ih fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+theorem cfgOkWithB_eq (f : Func) :
+    (match blockIdSet .empty f.blocks with
+      | some B => cfgOkWithB B f
+      | none => false) = f.cfgOk := by
+  have hdist := blockIdSet_isSome_eq_distinctAux .empty f.blocks
+  cases hB : blockIdSet .empty f.blocks with
+  | none =>
+    rw [hB] at hdist
+    have hd : distinct (f.blocks.map (·.id)) = false := hdist.symm
+    unfold Func.cfgOk
+    cases f.blocks.head? with
+    | none => rfl
+    | some e => simp only [hd, Bool.and_false, Bool.false_and]
+  | some B =>
+    rw [hB] at hdist
+    have hd : distinct (f.blocks.map (·.id)) = true := hdist.symm
+    obtain ⟨_, _, hfind⟩ := blockIdSet_spec .empty f.blocks B hB
+    have hBeq : ∀ t, (B.find? t).isSome = ((NatMap.ofListBy (·.id) f.blocks).find? t).isSome := by
+      intro t
+      rw [hfind t, NatMap.find?_empty, Option.isSome_none, Bool.false_or,
+        NatMap.find?_ofListBy, find?_isSome_eq_any]
+    unfold cfgOkWithB Func.cfgOk
+    cases f.blocks.head? with
+    | none => rfl
+    | some e =>
+      simp only [hd, Bool.and_true]
+      congr 1
+      refine wf_list_all_congr fun b hb => ?_
+      congr 1
+      · refine wf_list_all_congr fun t _ => ?_
+        rw [hBeq t]
+      · cases hphis : b.phis with
+        | nil => rfl
+        | cons φ rest =>
+          have hany : (f.blocks.any fun blk => !blk.phis.isEmpty) = true :=
+            any_true_of_mem hb (by simp only [hphis, List.isEmpty_cons, Bool.not_false])
+          simp only [hany, ↓reduceIte]
+
 /-- Every type of `f` is `i256`: parameters, results, phis, statement results. -/
 def _root_.Fe.Sonatina.Func.wordTyped (f : Func) : Bool :=
   f.params.all (·.2.word) && f.rets.all Ty.word && f.blocks.all fun b =>

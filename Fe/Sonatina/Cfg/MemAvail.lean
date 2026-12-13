@@ -200,24 +200,74 @@ def escWith (structs : List (String × List Ty)) (acc : Operand → Ty → Optio
       | some _, [(y, _)] => if (rt (.var y)).isSome then [] else i.ops.filterMap rt
       | _, _ => i.ops.filterMap rt
 
-/-- The roots the statements, phis and terminators of `f` let out (a returned root is let out too: its block outlives the
-    function). -/
-def escList (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
-    (rt : Operand → Option Nat) (f : HFunc) : List Nat :=
-  f.blocks.flatMap fun b => b.body.flatMap (escWith structs acc rt) ++
-    b.phis.flatMap (fun φ => φ.incoming.filterMap (rt ·.1)) ++ b.term.ops.filterMap rt
+/-- Insert the roots let out by up to `rem` leading statements into a map, returning the map
+    and the remaining suffix. -/
+def escStmtsChunk (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) : Nat → List HStmt → Steps.NatMap Unit × List HStmt
+  | _, [] => (.empty, [])
+  | 0, ss => (.empty, ss)
+  | rem + 1, s :: rest =>
+    let (m, tl) := escStmtsChunk structs acc rt rem rest
+    ((escWith structs acc rt s).foldl (fun m r => m.insert r ()) m, tl)
 
-/-- The roots of `f`: the result of each root statement. -/
-def rootList (f : HFunc) : List Nat :=
-  f.blocks.flatMap fun b => b.body.filterMap fun s => match s.dsts with
-    | [(x, _)] => if isRoot s then some x else none
-    | _ => none
+/-- Split a statement list into escaped-root maps of at most 256 statements each. -/
+def escStmtsChunks (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) : Nat → List HStmt → List (Steps.NatMap Unit)
+  | _, [] => []
+  | 0, ss => [ss.foldl (fun m s => (escWith structs acc rt s).foldl (fun m r => m.insert r ()) m) .empty]
+  | fuel + 1, ss =>
+    let (m, tl) := escStmtsChunk structs acc rt 256 ss
+    m :: escStmtsChunks structs acc rt fuel tl
 
-/-- The private roots of `f`, with `acc` and `rt`: the roots none lets out. -/
+/-- The roots a phi's incoming operands let out as a map. -/
+def escPhiMap (rt : Operand → Option Nat) (φ : Phi) : Steps.NatMap Unit :=
+  Steps.NatMap.ofList (φ.incoming.filterMap fun p => (rt p.1).map (·, ()))
+
+/-- The roots a block's terminator lets out as a map. -/
+def escTermMap (rt : Operand → Option Nat) (b : HBlock) : Steps.NatMap Unit :=
+  b.term.ops.foldl (fun m o => match rt o with | some r => m.insert r () | none => m) .empty
+
+/-- The roots a block's statements, phis and terminator let out as a map. -/
+def escBlockMap (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (b : HBlock) : Steps.NatMap Unit :=
+  Steps.NatMap.mergeAll
+    (escTermMap rt b :: (b.phis.map (escPhiMap rt) ++ escStmtsChunks structs acc rt 64 b.body))
+
+/-- Insert the roots a block's statements, phis and terminator let out into `m` (a returned root is let out too: its block
+    outlives the function). -/
+def escBlock (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (m : Steps.NatMap Unit) (b : HBlock) : Steps.NatMap Unit :=
+  m.merge (escBlockMap structs acc rt b)
+
+/-- Collect the private roots defined by up to `rem` leading statements into a map, returning
+    the map and the remaining suffix. -/
+def privStmtsChunk (esc : Steps.NatMap Unit) : Nat → List HStmt → Steps.NatMap Unit × List HStmt
+  | _, [] => (.empty, [])
+  | 0, ss => (.empty, ss)
+  | rem + 1, s :: rest =>
+    let (P, tl) := privStmtsChunk esc rem rest
+    let P := match s.dsts with
+      | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+      | _ => P
+    (P, tl)
+
+/-- Split a statement list into private-root maps of at most 256 statements each. -/
+def privStmtsChunks (esc : Steps.NatMap Unit) : Nat → List HStmt → List (Steps.NatMap Unit)
+  | _, [] => []
+  | 0, ss => [ss.foldl (fun P s =>
+      match s.dsts with
+      | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+      | _ => P) .empty]
+  | fuel + 1, ss =>
+    let (P, tl) := privStmtsChunk esc 256 ss
+    P :: privStmtsChunks esc fuel tl
+
+/-- The private roots of `f`, with `acc` and `rt`: the roots none lets out.  Folds directly into `Steps.NatMap Unit` with
+    `List.foldl` so kernel reduction stays shallow on large functions. -/
 def privWith (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
     (rt : Operand → Option Nat) (f : HFunc) : Steps.NatMap Unit :=
-  let esc : Steps.NatMap Unit := .ofList ((escList structs acc rt f).map (·, ()))
-  .ofList (((rootList f).filter fun x => (esc.find? x).isNone).map (·, ()))
+  let esc : Steps.NatMap Unit := Steps.NatMap.mergeAll (f.blocks.map (escBlockMap structs acc rt))
+  Steps.NatMap.mergeAll (f.blocks.map fun b => Steps.NatMap.mergeAll (privStmtsChunks esc 64 b.body))
 
 /-- The roots a statement lets out. -/
 def escStmt (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) : List Nat :=
@@ -304,10 +354,32 @@ def loadOf : HInst → Option (Operand × Ty)
   | .base (.mload a ty) | .objLoad ty a => some (a, ty)
   | _ => none
 
+/-- Every field argument of an `agg.make` matches a fact of `F` at the corresponding field offset and type. -/
+def aggFieldsMatch (structs : List (String × List Ty)) (F : List Fact) (r : Nat) :
+    Nat → List AggArg → List Ty → Bool
+  | _, [], [] => true
+  | o, .op v :: args, ft :: fts =>
+    match H.sizeOf structs H.sizeFuel ft with
+    | some sz => F.any (fun φ => φ.at r o ft && φ.val == v) && aggFieldsMatch structs F r (o + sz) args fts
+    | none => false
+  | _, _, _ => false
+
+/-- `x` is defined by a single-result `agg.make ty args` whose field operands all match facts of `F` at `(r, o)`. -/
+def aggMatch (structs : List (String × List Ty)) (f : HFunc) (F : List Fact) (r o : Nat) (ty : Ty) (x : Nat) : Bool :=
+  !Ty.value ty && match defStmt f x with
+  | some s => match s.dsts, s.inst with
+    | [(d, _)], .aggMake T args =>
+      d == x && T == ty && match ty.fieldTys structs with
+      | some fts => aggFieldsMatch structs F r o args fts
+      | none => false
+    | _, _ => false
+  | none => false
+
 /-- The value a load of the statement is forwardable to: the load's result and, if the planner proposes a value `x` for it
-    (`X`) that a fact holds the load's place as a field of (`Fact.field`), `x`; else the value of the fact at its place.  Only a
-    load at a type of H (`Ty.hType`): at another type an `obj.load` reads the cells as a value with enums (`loadV`), which no fact
-    describes, and an `mload` is stuck. -/
+    (`X`) that a fact holds the load's place as a field of (`Fact.field`), or an `agg.make` reconstructing the aggregate from
+    field facts (`aggMatch`), `x`; else the value of the fact at its place.  Only a load at a type of H (`Ty.hType`): at
+    another type an `obj.load` reads the cells as a value with enums (`loadV`), which no fact describes, and an `mload` is
+    stuck. -/
 def fwdAt (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (F : List Fact) (s : HStmt) :
     Option (Nat × Operand) :=
   match loadOf s.inst, s.dsts with
@@ -315,7 +387,8 @@ def fwdAt (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat
     match access structs f a ty with
     | some (r, o, n) =>
       if τ == ty && Ty.hType structs H.sizeFuel ty then
-        ((X.lookup y).bind fun x => if F.any (·.field structs f r o n ty x) then some (y, .var x) else none) <|>
+        ((X.lookup y).bind fun x =>
+          if F.any (·.field structs f r o n ty x) || aggMatch structs f F r o ty x then some (y, .var x) else none) <|>
           (F.find? (·.at r o ty)).map fun φ => (y, φ.val)
       else none
     | none => none
@@ -468,6 +541,21 @@ theorem Fact.fieldM_eq (structs : List (String × List Ty)) (f : HFunc) (φ : Fa
     φ.fieldM structs f.defMap r o n ty x = φ.field structs f r o n ty x := by
   simp only [Fact.fieldM, Fact.field, chainToM_eq]
 
+def aggMatchM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (F : List Fact)
+    (r o : Nat) (ty : Ty) (x : Nat) : Bool :=
+  !Ty.value ty && match (dm.find? x).map (·.2.2) with
+  | some s => match s.dsts, s.inst with
+    | [(d, _)], .aggMake T args =>
+      d == x && T == ty && match ty.fieldTys structs with
+      | some fts => aggFieldsMatch structs F r o args fts
+      | none => false
+    | _, _ => false
+  | none => false
+
+theorem aggMatchM_eq (structs : List (String × List Ty)) (f : HFunc) (F : List Fact) (r o : Nat) (ty : Ty) (x : Nat) :
+    aggMatchM structs f.defMap F r o ty x = aggMatch structs f F r o ty x := by
+  simp only [aggMatchM, aggMatch, defMap_defStmt_eq]
+
 def fwdAtM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (X : List (Nat × Nat))
     (F : List Fact) (s : HStmt) : Option (Nat × Operand) :=
   match loadOf s.inst, s.dsts with
@@ -475,7 +563,8 @@ def fwdAtM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat �
     match accessM structs dm a ty with
     | some (r, o, n) =>
       if τ == ty && Ty.hType structs H.sizeFuel ty then
-        ((X.lookup y).bind fun x => if F.any (·.fieldM structs dm r o n ty x) then some (y, .var x) else none) <|>
+        ((X.lookup y).bind fun x =>
+          if F.any (·.fieldM structs dm r o n ty x) || aggMatchM structs dm F r o ty x then some (y, .var x) else none) <|>
           (F.find? (·.at r o ty)).map fun φ => (y, φ.val)
       else none
     | none => none
@@ -483,7 +572,7 @@ def fwdAtM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat �
 
 theorem fwdAtM_eq (structs : List (String × List Ty)) (f : HFunc) (X : List (Nat × Nat)) (F : List Fact) (s : HStmt) :
     fwdAtM structs f.defMap X F s = fwdAt structs f X F s := by
-  simp only [fwdAtM, fwdAt, accessM_eq, Fact.fieldM_eq]
+  simp only [fwdAtM, fwdAt, accessM_eq, Fact.fieldM_eq, aggMatchM_eq]
 
 def scanBodyM (structs : List (String × List Ty)) (dm : Steps.NatMap (Nat × Nat × HStmt)) (P : Steps.NatMap Unit)
     (X : List (Nat × Nat)) (rm : Nat → Bool) : List Fact → List HStmt → List (Nat × Operand)

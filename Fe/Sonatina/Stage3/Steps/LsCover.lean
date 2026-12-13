@@ -85,23 +85,25 @@ def keepsPtr : CastOp → Ty → Bool
   | _, _ => false
 
 /-- The offset of the value an instruction computes from a known one: `add` of a known value and an `i256` immediate (the
-    offset plus the immediate), or a cast that keeps a pointer (the offset). -/
-def resOff (T : Track) : HInst → Option Nat
+    offset plus the immediate), a cast that keeps a pointer (the offset), or an `obj.proj` with immediate indices. -/
+def resOff (structs : List (String × List Ty)) (T : Track) : HInst → Option Nat
   | .base (.bin .add (.var y) (.imm 256 k)) | .base (.bin .add (.imm 256 k) (.var y)) => (T.lookup y).map (· + k)
   | .base (.cast op (.var y) ty) => if keepsPtr op ty then T.lookup y else none
+  | .objProj baseTy (.var y) idxs =>
+    (T.lookup y).bind fun dy => (MemAvail.gepImm structs (.ptr baseTy) (.imm 256 0 :: idxs)).map (dy + ·)
   | _ => none
 
 /-- The known values after a statement: its results are forgotten, then its one result is known if `resOff` gives its offset. -/
-def trackStep (T : Track) (s : HStmt) : Track :=
+def trackStep (structs : List (String × List Ty)) (T : Track) (s : HStmt) : Track :=
   let T' := T.filter fun p => !(s.dsts.any (·.1 == p.1))
-  match s.dsts, resOff T s.inst with
+  match s.dsts, resOff structs T s.inst with
   | [(x, _)], some d => (x, d) :: T'
   | _, _ => T'
 
 /-- The bytes a statement of a window rewrites at a known offset: the offset and the count. -/
 def written (T : Track) (s : HStmt) : Option (Nat × Nat) :=
   match s.inst with
-  | .base (.mstore p _ ty) => if Ty.value ty then (offOf T p).map (·, 32) else none
+  | .base (.mstore p _ ty) | .objStore ty p _ => if Ty.value ty then (offOf T p).map (·, 32) else none
   | .base (.memzero p (.imm _ m)) | .base (.evm .mcopy [p, _, .imm _ m]) => (offOf T p).map (·, m)
   | _ => none
 
@@ -117,7 +119,8 @@ def srcOk (structs : List (String × List Ty)) (f : HFunc) : Operand → Operand
     but, for an `evm_mcopy` to a value every window knows, the block of another root than its destination's. -/
 def winInst (structs : List (String × List Ty)) (f : HFunc) (W : List Win) : HInst → Bool
   | .base (.bin ..) | .base (.cmp ..) | .base (.isZero _) | .base (.cast ..) | .base (.mstore ..) | .base (.memzero ..)
-  | .base (.malloc _) | .base (.alloca _) | .gep .. | .aggMake .. => true
+  | .base (.malloc _) | .base (.alloca _) | .gep .. | .aggMake .. | .extractConst ..
+  | .objProj .. | .objStore .. => true
   | .base (.evm .mcopy [d, s, .imm _ _]) => W.all (fun w => (offOf w.1 d).isSome) && srcOk structs f d s
   | _ => false
 
@@ -128,23 +131,31 @@ def pendAfter (T : Track) (U : Pend) (s : HStmt) : Pend :=
   | none => U
 
 /-- The windows after the output's statement `s`: each without the bytes `s` rewrites, and closed once none is pending. -/
-def winAfter (W : List Win) (s : HStmt) : List Win :=
-  W.filterMap fun w => if (pendAfter w.1 w.2 s).isEmpty then none else some (trackStep w.1 s, pendAfter w.1 w.2 s)
+def winAfter (structs : List (String × List Ty)) (W : List Win) (s : HStmt) : List Win :=
+  W.filterMap fun w => if (pendAfter w.1 w.2 s).isEmpty then none else some (trackStep structs w.1 s, pendAfter w.1 w.2 s)
 
-/-- A statement the output may lack, `a` declared at a value type: `memzero (var a) (imm n)`, or `mstore (var a) v ty` of a
-    value `v` of the value type `ty` (`AdceH.valOp`: declared there, or an immediate that fits it), which writes 32 bytes; its
-    address and byte count. -/
-def dropOf (decls : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat) :=
+/-- A statement the output may lack, `a` declared at a value type: `memzero (var a) (imm n)`, or `mstore (var a) v ty` /
+    `obj.store ty (var a) v` of a value `v` of the value type `ty` (`AdceH.valOp`), which writes 32 bytes; its tracked base,
+    start offset from the base, and byte count.  For `obj.store`, normalizing `a` to a root `(r, d)` lets the window track the
+    root `r` at offset 0 with pending `[d, d + 32)`. -/
+def dropOf (structs : List (String × List Ty)) (f : HFunc) (decls : List (Nat × Ty)) (s : HStmt) : Option (Nat × Nat × Nat) :=
   match s.dsts, s.inst with
-  | [], .base (.memzero (.var a) (.imm _ n)) => if AdceH.scalarOp decls (.var a) then some (a, n) else none
+  | [], .base (.memzero (.var a) (.imm _ n)) => if AdceH.scalarOp decls (.var a) then some (a, 0, n) else none
   | [], .base (.mstore (.var a) v ty) =>
-    if AdceH.scalarOp decls (.var a) && AdceH.valOp decls v && decide (AdceH.opTy decls v = some ty) then some (a, 32)
+    if AdceH.scalarOp decls (.var a) && AdceH.valOp decls v && decide (AdceH.opTy decls v = some ty) then some (a, 0, 32)
+    else none
+  | [], .objStore ty (.var a) v =>
+    if (AdceH.opTy decls (.var a)).any (fun t => Ty.value t || Ty.isObjRef t) &&
+        AdceH.valOp decls v && decide (AdceH.opTy decls v = some ty) then
+      match MemAvail.norm structs f MemAvail.normFuel (.var a) with
+      | some (r, d) => if d + 32 < 2 ^ 256 then some (r, d, 32) else some (a, 0, 32)
+      | none => some (a, 0, 32)
     else none
   | _, _ => none
 
-/-- The window a removed statement of `n` bytes at `a` opens, if any. -/
-def openWin (a n : Nat) (W : List Win) : List Win :=
-  if n = 0 then W else ([(a, 0)], [(0, n)]) :: W
+/-- The window a removed statement of `n` bytes at `(a, d)` opens, if any. -/
+def openWin (a d n : Nat) (W : List Win) : List Win :=
+  if n = 0 then W else ([(a, 0)], [(d, d + n)]) :: W
 
 /-- The input's statements `inp` against the output's `out`, from the open windows `W`: an input statement that is the
     output's next is kept (while a window is open, `winInst` must allow it; `winAfter`); any other is removed if `dropOf` of the
@@ -155,9 +166,9 @@ def go (structs : List (String × List Ty)) (f : HFunc) (D : List (Nat × Ty)) :
   | W, [], out => if out.isEmpty then some W else none
   | W, s :: ss, out =>
     if out.head? = some s then
-      if W.isEmpty || winInst structs f W s.inst then go structs f D (winAfter W s) ss out.tail else none
-    else match dropOf D s with
-      | some (a, n) => go structs f D (openWin a n W) ss out
+      if W.isEmpty || winInst structs f W s.inst then go structs f D (winAfter structs W s) ss out.tail else none
+    else match dropOf structs f D s with
+      | some (a, d, n) => go structs f D (openWin a d n W) ss out
       | none => none
 
 /-- An exit that reads no memory: `evm_stop`, `evm_invalid`, `unreachable`, `evm_return` and `evm_revert` of the immediate
@@ -284,7 +295,7 @@ def winOver (structs : List (String × List Ty)) (f : HFunc) : Win → List HStm
   | w, [] => some (some w)
   | w, s :: ss =>
     if winInst structs f [w] s.inst then
-      if (pendAfter w.1 w.2 s).isEmpty then some none else winOver structs f (trackStep w.1 s, pendAfter w.1 w.2 s) ss
+      if (pendAfter w.1 w.2 s).isEmpty then some none else winOver structs f (trackStep structs w.1 s, pendAfter w.1 w.2 s) ss
     else none
 
 /-- The window `w`, open at the terminator `t`, closes on every path within `k` more blocks of the blocks `B`, or meets an exit
@@ -303,8 +314,8 @@ def reaches (structs : List (String × List Ty)) (f : HFunc) (B : Steps.NatMap H
     the blocks `B`. -/
 def droppable (structs : List (String × List Ty)) (f : HFunc) (D : List (Nat × Ty)) (B : Steps.NatMap HBlock) (s : HStmt)
     (ss : List HStmt) (t : HTerm) : Bool :=
-  match dropOf D s with
-  | some (a, n) => n == 0 || match winOver structs f ([(a, 0)], [(0, n)]) ss with
+  match dropOf structs f D s with
+  | some (a, d, n) => n == 0 || match winOver structs f ([(a, 0)], [(d, d + n)]) ss with
     | some none => true
     | some (some w) => reaches structs f B 8 w t
     | none => false
@@ -329,7 +340,7 @@ def dropWith (f f' : HFunc) (p : HTerm → HStmt → List HStmt → Bool) : HFun
     else the droppable ones.  The declarations are listed once. -/
 def dropCov (structs : List (String × List Ty)) (f f' : HFunc) : HFunc :=
   let D := f.decls
-  let g := dropWith f f' fun _ s _ => (dropOf D s).isSome
+  let g := dropWith f f' fun _ s _ => (dropOf structs f D s).isSome
   if (g.blocks.zip f.blocks).all (fun p => p.1.body.length == p.2.body.length) || blocksOk structs f g [] ||
     blocksOk structs f g (claims structs f g)
   then g
