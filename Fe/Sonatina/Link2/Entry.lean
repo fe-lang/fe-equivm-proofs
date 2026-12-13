@@ -705,7 +705,7 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
     {s : InterpState} {args : Array Value} {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val}
     (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
     (he : EntryFacts P b r params) (ha : args.size = r.arity ∧ vs.length = r.params.length ∧
-      ∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRel W s args effects p x) :
+      ∀ (j : Nat) p x, r.params[j]? = some p → vs[j]? = some x → InputRelB W s args effects p x) :
     (enter P host fid args effects : InterpM Env World Frame).run s =
       pure (b.inputs.toList.foldl (stepInput P b args)
         (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList)) := by
@@ -728,7 +728,7 @@ theorem enter_run {P : Program} {host : Fe.Host.Host Env World} {fid : FuncId} {
         have : j < vs.length := by rw [ha.2.1, he.plen]; exact hj
         exact ⟨_, List.getElem?_eq_getElem this⟩
       have hin := ha.2.2 j _ x hrj hx
-      simp only [InputRel] at hin
+      simp only [InputRelB] at hin
       obtain ⟨ref, href, -⟩ := hin
       refine .inl ⟨bd, ref, hkind, ?_, href⟩
       revert hsrc
@@ -996,6 +996,114 @@ theorem foldl_cell_other : ∀ (L : List Input) (q : Frame × InterpState) {c : 
       hne index sp sc k (List.mem_cons_of_mem _ hm) (stepInput_roots q y hr)).trans
       (hkeep c hc fun index sp sc k he => hne index sp sc k (List.mem_cons.mpr (.inl he.symm)))
 
+
+/-- Helper: `matRun` on a non-reference value at a `.capability .view target` type pushes the value at `s.cells.size`. -/
+private theorem matRun_view_nonRef {P : Program} {ty target : TypeId} {a : Value} {s : InterpState}
+    (hk : (P.types[ty]?).map (·.kind) = some (.capability .view target))
+    (hnr : ∀ r, a ≠ .ref r) :
+    matRun P ty a s = (.ref (.cell s.cells.size []),
+      { s with cells := s.cells.push (some a), tys := s.tys.push target }) := by
+  unfold matRun
+  rw [hk]
+  cases a with
+  | ref r => exact absurd rfl (hnr r)
+  | _ => rfl
+
+/-- Like `foldl_env`, additionally witnessing that when `matRun` materializes a non-reference value for a `view`
+    parameter into a fresh cell `id ≥ q.2.cells.size`, that cell still holds `some a` after all remaining inputs
+    (provided every `.root k` input writes a cell strictly below `q.2.cells.size`). -/
+theorem foldl_env_mat : ∀ (L : List Input) (q : Frame × InterpState) {v : ValueId} {x : Value},
+    (L.foldl (stepInput P b args) q).1.env[v]? = some (some x) →
+    (∀ index sp sc k, (⟨.param index sp sc, .root k⟩ : Input) ∈ L →
+      ∀ c, q.1.roots[k]? = some (some (.cell c [])) → c < q.2.cells.size) →
+    (∃ (index : Nat) (sp : AddressSpace) (sc : Bool) (s' : InterpState), (⟨.param index sp sc, .value v⟩ : Input) ∈ L ∧
+      q.2.cells.size ≤ s'.cells.size ∧
+      x = (matRun P ((b.values[v]?.map (·.ty)).getD 0) (args[index]?.getD default) s').1 ∧
+      (∀ target, (P.types[(b.values[v]?.map (·.ty)).getD 0]?).map (·.kind) = some (.capability .view target) →
+        (∀ r, args[index]?.getD default ≠ .ref r) →
+        (L.foldl (stepInput P b args) q).2.cells[s'.cells.size]? = some (some (args[index]?.getD default)))) ∨
+      q.1.env[v]? = some (some x)
+  | [], _, _, _, h, _ => .inr h
+  | y :: L, q, v, x, h, hrootsLt => by
+    have hszStep := (stepInput_cells (P := P) (b := b) (args := args) q y).1
+    have hrootsLt' : ∀ index sp sc k, (⟨.param index sp sc, .root k⟩ : Input) ∈ L →
+        ∀ c, (stepInput P b args q y).1.roots[k]? = some (some (.cell c [])) → c < (stepInput P b args q y).2.cells.size := by
+      intro index sp sc k hm c hc
+      have hc0 := stepInput_roots (P := P) (b := b) (args := args) q y hc
+      exact Nat.lt_of_lt_of_le (hrootsLt index sp sc k (List.mem_cons_of_mem _ hm) c hc0) hszStep
+    rcases foldl_env_mat L _ h hrootsLt' with ⟨index, sp, sc, s', hm, hsz', hx, hcell⟩ | h'
+    · exact .inl ⟨index, sp, sc, s', List.mem_cons_of_mem _ hm, Nat.le_trans hszStep hsz', hx, hcell⟩
+    · unfold stepInput at h'
+      split at h'
+      · next index sp sc u hin htg =>
+        simp only at h'
+        by_cases hvu : v = u
+        · subst hvu
+          obtain ⟨inp, tgt⟩ := y
+          simp only at hin htg
+          subst hin htg
+          have hlt : v < q.1.env.size := by
+            rcases Nat.lt_or_ge v q.1.env.size with hl | hl
+            · exact hl
+            · simp [Frame.setVal, hl] at h'
+          rw [setVal_env_self hlt] at h'
+          cases h'
+          refine .inl ⟨index, sp, sc, q.2, List.mem_cons_self, Nat.le_refl _, rfl, ?_⟩
+          intro target hk hnr
+          let q' := stepInput P b args q ⟨.param index sp sc, .value v⟩
+          have hmat := matRun_view_nonRef (s := q.2) hk hnr
+          have hq'2 : q'.2 = InterpState.mk (q.2.cells.push (some (args[index]?.getD default)))
+              (q.2.tys.push target) := by
+            simp [q', stepInput, hmat]
+          have hltId : q.2.cells.size < q'.2.cells.size := by rw [hq'2]; simp
+          have hkeep := foldl_cell_other (P := P) (b := b) (args := args) L q' hltId (fun i' sp' sc' k' hm' hr' => by
+            have hltC := hrootsLt i' sp' sc' k' (List.mem_cons_of_mem _ hm') q.2.cells.size
+              (stepInput_roots (P := P) (b := b) (args := args) q _ hr')
+            omega)
+          simp only [List.foldl_cons]
+          rw [hkeep, hq'2]
+          simp
+        · rw [setVal_env_ne hvu] at h'
+          exact .inr h'
+      · split at h' <;> exact .inr h'
+      · exact .inr h'
+
+/-- Helper: `classOf P ty = some (.snap c)` implies `ty` has kind `.capability .view target`. -/
+private theorem fieldClass_ne_snap {P : Program} {n : Nat} {t : TypeId} {c : Class} :
+    fieldClass P n t ≠ some (.snap c) := by
+  cases n with
+  | zero => simp [fieldClass]
+  | succ n =>
+    unfold fieldClass
+    cases P.types[t]? with
+    | none => simp
+    | some ti =>
+      cases ti.kind <;> simp
+      all_goals try (split <;> simp)
+
+private theorem classOf_snap_view {P : Program} {ty : TypeId} {c : Class} (h : classOf P ty = some (.snap c)) :
+    ∃ target, (P.types[ty]?).map (·.kind) = some (.capability .view target) := by
+  unfold classOf at h
+  dsimp only at h
+  by_cases hz : zeroSized P P.types.size ty = true
+  · simp [hz] at h
+  · simp only [hz, Bool.false_eq_true, ↓reduceIte] at h
+    cases hti : P.types[ty]? with
+    | none => simp [hti] at h
+    | some info =>
+      rw [hti] at h
+      dsimp only at h
+      cases hk : info.kind with
+      | capability ck tgt =>
+        cases ck with
+        | view => exact ⟨tgt, by simp [hk]⟩
+        | «mut» | «ref» =>
+          rw [hk] at h
+          by_cases hz2 : zeroSized P P.types.size tgt = true <;> simp [hz2] at h
+      | _ =>
+        rw [hk] at h
+        exact absurd h fieldClass_ne_snap
+
 /-- The cell of the root an input writes holds the argument after the inputs, no other input writing a root at it. -/
 theorem foldl_cell_input : ∀ (L : List Input) (q : Frame × InterpState) {index : Nat} {sp : AddressSpace} {sc : Bool}
     {k c : Nat} {info : RootInfo}, (⟨.param index sp sc, .root k⟩ : Input) ∈ L → (L.map (targetKey ·.target)).Nodup →
@@ -1038,13 +1146,13 @@ end Inputs
     operation, a fresh cell per local slot and parameter's place, each parameter's place holding its argument, and a
     frame at the body's entry, its first statement, that `Inv` relates to the environment the U function's parameters
     bind to `vs`, under `entryAbs`, the frame's own cells those from the call's on; `StRel` kept. -/
-theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fid : FuncId} {func : Func}
+theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fid : FuncId} {func : Func}
     {owner : Owner} {proj dimpl : Bool} {res : TypeId} {b : Body} {r : FnRec}
     {params : List (Nat × Fe.Sonatina.Ty)} {W : W} {s : InterpState} {w : World} {args : Array Value}
     {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val} {structs : List (String × List Fe.Sonatina.Ty)}
     {env : HEnv} {hs : Fe.Sonatina.H.State}
     (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
-    (hok : entryOk P b r params = true) (ha : ArgsRel W s r args effects vs)
+    (hok : entryOk P b r params = true) (ha : ArgsRelB W s r args effects vs)
     (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) (hsp : W.spent = 0) :
     ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ W G ∧
       fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs P b r params) ∧
@@ -1126,13 +1234,15 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
   rw [hfold] at hfields
   simp only at hfields
   obtain ⟨hb, hbl, hst, hw, hpe, hbr, hss, hsz⟩ := hfields
-  -- each argument U holds, related
+  -- each argument U holds, related (or owned non-ref value for `.snap c`)
   have harg : ∀ {index : Nat} {v : ValueId} {c : Class}, argHeld r params index v c = true →
-      ∀ a, args[index]? = some a → ValRel W s c a ((r.val v).bind (evalOp env)) := by
+      ∀ a, args[index]? = some a →
+      ValRel W s c a ((r.val v).bind (evalOp env)) ∨
+        (∃ c0, c = .snap c0 ∧ (∀ ref, a ≠ .ref ref) ∧ ValRel W s c0 a ((r.val v).bind (evalOp env))) := by
     intro index v c hh a ha'
     simp only [argHeld, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, List.mem_range] at hh
     rcases hh with ⟨rfl, hvi⟩ | ⟨j, hj, hjj⟩
-    · rw [valIs_eq hvi]; trivial
+    · exact .inl (by rw [valIs_eq hvi]; trivial)
     · split at hjj
       · next k ty hpj =>
         simp only [Bool.and_eq_true, beq_iff_eq] at hjj
@@ -1140,13 +1250,19 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
           ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, he.plen]; exact hj)⟩
         have hin := ha.2.2.1 j _ x hrj hx
-        simp only [InputRel] at hin
-        obtain ⟨a', ha'', hrel⟩ := hin
+        simp only [InputRelB] at hin
+        obtain ⟨a', ha'', hrel'⟩ := hin
         rw [ha'] at ha''
         cases ha''
         rw [valIs_eq hvi]
         simp only [Option.bind_some, evalOp, bindVals_get hp he.nodup hpj hx]
-        exact hrel
+        cases hc' : c with
+        | snap c0 =>
+          rw [hc'] at hrel'
+          rcases hrel' with h1 | ⟨hnr, h2⟩
+          · exact .inl h1
+          · exact .inr ⟨c0, rfl, hnr, h2⟩
+        | _ => rw [hc'] at hrel'; exact .inl hrel'
       · cases hjj
   -- each root the plan holds in a U parameter: a provider's, located where the parameter holds it
   have hroot : ∀ (k : Nat) (info : RootInfo) (p : Nat), b.roots[k]? = some info → r.root k = some (.param p) →
@@ -1164,7 +1280,7 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
         ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, he.plen]; exact hj)⟩
       have hin := ha.2.2.1 j _ x hrj hx
-      simp only [InputRel] at hin
+      simp only [InputRelB] at hin
       obtain ⟨ref, href, hrel⟩ := hin
       obtain ⟨⟨p'', ty⟩, hpj'⟩ : ∃ q, params[j]? = some q :=
         ⟨_, List.getElem?_eq_getElem hj⟩
@@ -1194,7 +1310,18 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       subst v c
       obtain ⟨y, hy⟩ := foldl_env_input (P := P) (b := b) (args := args) _
         (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) hm (by simp [frame0, hvlt])
-      rcases foldl_env _ _ hy with ⟨index', sp', sc', s', hm', hx⟩ | h0
+      have hrootsLt0 : ∀ i' sp' sc' k', (⟨.param i' sp' sc', .root k'⟩ : Input) ∈ b.inputs.toList →
+          ∀ c', (frame0 fid b effects s.cells.size).roots[k']? = some (some (.cell c' [])) →
+          c' < (pushRoots P effects s b.roots.toList).cells.size := by
+        intro i' sp' sc' k' hm' c' hc'
+        obtain ⟨info', hk', hsr'⟩ := hinRoot i' sp' sc' k' hm'
+        rw [hslot0 k' info' hk' hsr'] at hc'
+        simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hc'
+        subst hc'
+        have hltA := allocsBefore_lt effects _ _ (by simpa using hk' : b.roots.toList[k']? = some info')
+          (slotRoot_allocRoot hsr')
+        rw [pushRoots_size]; omega
+      rcases foldl_env_mat _ _ hy hrootsLt0 with ⟨index', sp', sc', s', hm', hszS', hx, hmatCell⟩ | h0
       · have hi := nodup_map_inj he.targets hm' hm rfl
         simp only [Input.mk.injEq, InputKind.param.injEq, and_true] at hi
         obtain ⟨hii, -, -⟩ := hi
@@ -1205,33 +1332,56 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
           ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hilt)⟩
         rw [hinfo, ha'] at hx
         simp only [Option.map_some, Option.getD_some] at hx
-        have hrel := harg hh a ha'
-        by_cases hce : inputClass r index = .erased
-        · -- erased: U holds nothing
-          rw [hce] at hrel ⊢
-          revert hrel
-          cases (r.val v').bind (evalOp env) <;> intro hrel
-          · trivial
-          · cases a <;> simp [ValRel] at hrel
-        · -- of the value's class, or a capability value as a `stateRef`: `materialize` keeps the argument
+        rcases harg hh a ha' with hrelA | ⟨c0, hsnapEq, hnr, hval0⟩
+        · by_cases hce : inputClass r index = .erased
+          · rw [hce] at hrelA ⊢
+            revert hrelA
+            cases (r.val v').bind (evalOp env) <;> intro hrelA
+            · trivial
+            · cases a <;> simp [ValRel] at hrelA
+          · rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨hcapCls, _⟩
+            · have hcls : classOf P info.ty = some (inputClass r index) := by
+                simp only [valClass, hinfo, Option.bind_some] at hcl
+                rw [hcl, hor.resolve_right hce]
+              rw [hx, matRun_keep s' fun hcap => ref_of_capTy hcls hcap hce hrelA]
+              exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrelA
+            · have href : ∃ ref, a = .ref ref := by
+                rcases hcapCls with ⟨sp', hsr⟩ | ⟨oc, hoc⟩
+                · rw [hsr] at hrelA
+                  cases a with
+                  | ref ref => exact ⟨ref, rfl⟩
+                  | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrelA
+                · rw [hoc] at hrelA
+                  cases a with
+                  | ref ref => exact ⟨ref, rfl⟩
+                  | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrelA
+              rw [hx, matRun_keep s' (fun _ => href)]
+              exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrelA
+        · -- Owned non-ref value materialized into a fresh cell for a `.snap c0` (`view`) parameter!
+          have hce : inputClass r index ≠ .erased := by rw [hsnapEq]; simp
           rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨hcapCls, _⟩
-          · have hcls : classOf P info.ty = some (inputClass r index) := by
+          · have hcls : classOf P info.ty = some (.snap c0) := by
               simp only [valClass, hinfo, Option.bind_some] at hcl
-              rw [hcl, hor.resolve_right hce]
-            rw [hx, matRun_keep s' fun hcap => ref_of_capTy hcls hcap hce hrel]
-            exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrel
-          · have href : ∃ ref, a = .ref ref := by
-              rcases hcapCls with ⟨sp', hsr⟩ | ⟨oc, hoc⟩
-              · rw [hsr] at hrel
-                cases a with
-                | ref ref => exact ⟨ref, rfl⟩
-                | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrel
-              · rw [hoc] at hrel
-                cases a with
-                | ref ref => exact ⟨ref, rfl⟩
-                | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrel
-            rw [hx, matRun_keep s' (fun _ => href)]
-            exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrel
+              rw [hcl, hor.resolve_right hce, hsnapEq]
+            obtain ⟨target, hview⟩ := classOf_snap_view hcls
+            have hmat := matRun_view_nonRef (s := s') hview hnr
+            rw [hmat] at hx
+            simp only at hx
+            rw [hx, hsnapEq]
+            have hcellEq' : s₀.cells[s'.cells.size]? = some (some a) := by
+              have hc := hmatCell target (by simpa [hinfo] using hview) (by simpa [ha'] using hnr)
+              rw [hfold, ha', Option.getD_some] at hc
+              exact hc
+            have hnoObj : ¬ ∃ e ∈ W.objs, e.cell = s'.cells.size := by
+              rintro ⟨e, he', hce'⟩
+              obtain ⟨_, hxc, -⟩ := hrel.objs.cell e he'
+              obtain ⟨hltE, -⟩ := Array.getElem?_eq_some_iff.mp hxc
+              have hpr := (pushRoots_keep P effects s b.roots.toList).1
+              simp only at hszS'
+              omega
+            exact ⟨.inr hnoObj, a, a, hcellEq', rfl, ValRel.mono W.le_refl (hkeep₀.weakenG W) c0 hval0⟩
+          · exfalso
+            rcases hcapCls with ⟨_, h1⟩ | ⟨_, h1⟩ <;> rw [hsnapEq] at h1 <;> cases h1
       · simp [frame0, Array.getElem?_replicate] at h0
     · simp at htg
   · -- each value held in a parameter
@@ -1299,8 +1449,12 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         obtain ⟨x, hx⟩ : ∃ x, vs[j]? = some x :=
           ⟨_, List.getElem?_eq_getElem (by rw [ha.2.1, he.plen]; exact hj)⟩
         have hir := ha.2.2.1 j _ x hrj hx
-        simp only [InputRel] at hir
+        simp only [InputRelB] at hir
         obtain ⟨a, ha', hra⟩ := hir
+        have hra : ValRel W s c' a (some x) := by
+          cases hc' : c' with
+          | snap _ => simp [hc', Class.cellFree] at hcf
+          | _ => rw [hc'] at hra; exact hra
         refine ⟨hcf, a, ?_, ?_⟩
         · rw [hcell index sp false k info hm hk hsr, ha', Option.getD_some]
         · simp only [evalOp, bindVals_get hp he.nodup hpj hx]
@@ -1349,5 +1503,19 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         subst hj
         obtain ⟨j', ty, hpj, -⟩ := carrier?_spec hcar
         exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hpj, rfl⟩
+
+/-- **`enter_sound`**: A7's soundness (`enter` makes a frame `Inv` relates to the parameters' environment). -/
+theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fid : FuncId} {func : Func}
+    {owner : Owner} {proj dimpl : Bool} {res : TypeId} {b : Body} {r : FnRec}
+    {params : List (Nat × Fe.Sonatina.Ty)} {W : W} {s : InterpState} {w : World} {args : Array Value}
+    {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val} {structs : List (String × List Fe.Sonatina.Ty)}
+    {env : HEnv} {hs : Fe.Sonatina.H.State}
+    (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
+    (hok : entryOk P b r params = true) (ha : ArgsRel W s r args effects vs)
+    (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) (hsp : W.spent = 0) :
+    ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ W G ∧
+      fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs P b r params) ∧
+      StRel G s₀ w₀ hs :=
+  enter_soundB hf hk hok ha.toB hp hrel hsp
 
 end Fe.Link2

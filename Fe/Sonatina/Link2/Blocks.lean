@@ -344,6 +344,57 @@ theorem stepTo_storeBacksNil {fr : Frame} {blk : Block} {items : List Item} {res
   simp only [Sem.step, hb, expectSome_some, pure_bind, stepWork]
   rfl
 
+/-- Like `stepTo_returnWord`, for `QuietB` caller frames (allowing non-unwinding work items such as `.located`). -/
+theorem stepTo_returnWordB {fr : Frame} {blk : Block} {id v : Nat} {sp : String} {g : FuncId} {f : Func}
+    {pty t result : TypeId} {tyArgs : Array TypeId} {x : Operand} {n : Int} {rest : List Frame} {s : InterpState}
+    {w : World} (h : AtStmt fr blk ⟨id, .define v (.call sp g #[x] #[])⟩) (hg : P.funcs[g]? = some f)
+    (hk : f.kind = .intrinsic (.builtin .ReturnWord) #[pty] result tyArgs) (ht : wordTy? P pty = some t)
+    (hx : fr.env[x.value]? = some (some (.int n))) (hc : frameCopies fr = #[]) (hq : QuietB rest) :
+    StepTo P host I ⟨fr :: rest⟩ s w
+      ⟨{ fr with work := [.storeBacks [], .unwind (.inr (natBytes (n % (wordMod : Int)).toNat 32)) none] } :: rest⟩
+      s w := by
+  obtain ⟨hsc, hsp⟩ := wordTy?_spec (n := n) ht
+  have hs := Fold.scalarArgsP_eq (ρ := Env) (σ := World) host false hsp
+  have hpeel := peelScalar_scalar (ρ := Env) (σ := World) P (P.types.size + 1) t (.int n) hsc
+  unfold StepTo
+  rw [step_atStmt P host h]
+  simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, hk, mapM_value_one hx, hs,
+    Array.getElem?_singleton, ↓reduceIte, toWord, hpeel, heldCopies_empty fr hc]
+  split
+  · next hany =>
+    exfalso
+    obtain ⟨c, hc', hw⟩ := List.any_eq_true.mp hany
+    rcases List.mem_cons.mp hc' with rfl | hc'
+    · rw [h.work] at hw; simp at hw
+    · obtain ⟨it, hit, hunw⟩ := List.any_eq_true.mp hw
+      have hall := List.all_eq_true.mp (hq c hc').1 it hit
+      cases it <;> simp at hunw hall
+  · rfl
+
+/-- Like `steps_unwind`, for `QuietB` caller frames. -/
+theorem steps_unwindB {data : ByteArray} {s : InterpState} {w : World} :
+    ∀ {rest : List Frame} {fr : Frame}, QuietB rest → (fr.body.blocks[fr.block]?).isSome = true →
+      ∃ m, Steps P host I ⟨{ fr with work := [.unwind (.inr data) none] } :: rest⟩ s w m s w ∧
+        StepExits P host I m s w (.stop data w)
+  | [], fr, _, hb => by
+    obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.mp hb
+    refine ⟨_, .refl _ _ _, ?_⟩
+    unfold StepExits
+    simp only [Sem.step, hblk, expectSome_some, pure_bind, stepWork, halt]
+    simp [go_liftHost, Fe.M.exec_stop]
+  | c :: rest, fr, hq, hb => by
+    obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.mp hb
+    obtain ⟨-, hcc, hcb⟩ := hq c List.mem_cons_self
+    obtain ⟨cblk, hcblk⟩ := Option.isSome_iff_exists.mp hcb
+    obtain ⟨m, hst, hx⟩ := steps_unwindB (rest := rest) (fr := { c with pending := none })
+      (fun c' hc' => hq c' (List.mem_cons_of_mem _ hc')) hcb
+    refine ⟨m, .step ?_ (.step (stepTo_storeBacksNil P host I
+      (fr := { c with work := [.storeBacks [], .unwind (.inr data) none], pending := none })
+      (items := [.unwind (.inr data) none]) hcblk) hst), hx⟩
+    unfold StepTo
+    simp only [Sem.step, hblk, expectSome_some, pure_bind, stepWork, heldCopies_empty c hcc]
+    rfl
+
 /-- The unwind of a successful halt with `data` through quiet caller frames (`Quiet`): steps to the outermost frame's,
     which stops with `data`. -/
 theorem steps_unwind {data : ByteArray} {s : InterpState} {w : World} :
@@ -1034,6 +1085,69 @@ theorem haltOk_sound {P : Program} {host : Fe.Host.Host Env World} {I : Executio
     exact .panic _
   · cases hh
 
+/-- Like `stopOk_sound`, for `QuietB` caller frames. -/
+theorem stopOk_soundB {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
+    {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {bs : BlockSh} {env : HEnv} {hs : Fe.Sonatina.H.State}
+    {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World} (hh : stopOk P r bs = true)
+    (ht : stepTerm I env hs bs.bU.term = .halt o) (hinv : Inv G s base P b r fr env bs.exit)
+    (hbl : b.blocks[fr.block]? = some bs.blkN) (hseg : bs.segs.map (·.1) = carried bs.blkN bs.bU.term)
+    (hst : fr.stmt = bs.segs.length) (hq : QuietB rest) (hrel : StRel G s w hs) :
+    ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
+  have hlen : fr.stmt = (carried bs.blkN bs.bU.term).length := by
+    rw [hst, ← List.length_map (f := (·.1)), hseg]
+  have hblock : fr.body.blocks[fr.block]? = some bs.blkN := hinv.body ▸ hbl
+  have hflags : NoFlags fr.body := hinv.body ▸ hinv.flags
+  unfold stopOk at hh
+  split at hh
+  · next op g args hN hU hL =>
+    simp only [Bool.and_eq_true] at hh
+    obtain ⟨hbi, hc⟩ := hh
+    obtain ⟨id, v, sp, hb⟩ := lastCall?_spec hL
+    obtain ⟨f, ps, result, tyArgs, hf, hk, hps⟩ := builtinIs_spec hbi
+    split at hps
+    · next pty hpl =>
+      have hps' : ps = #[pty] := Array.toList_inj.mp (by simpa using hpl)
+      subst hps'
+      obtain ⟨wt, hwt⟩ := Option.isSome_iff_exists.mp hps
+      split at hc
+      · next x hal =>
+        have has : args = #[x] := Array.toList_inj.mp (by simpa using hal)
+        subst has
+        simp only [Bool.and_eq_true] at hc
+        obtain ⟨hcls, hval⟩ := hc
+        split at hcls
+        · next sg hcl =>
+          obtain ⟨y, hy, hr⟩ := hinv.vals _ _ hcl
+          rw [valIs_eq hval, Option.bind_some] at hr
+          obtain ⟨n, rfl, hev⟩ := valRel_word256 hr
+          have hat : AtStmt fr bs.blkN ⟨id, .define v (.call sp g #[x] #[])⟩ := by
+            refine ⟨hflags, hblock, ?_, hinv.work⟩
+            rw [hlen]
+            unfold carried
+            rw [hN, hU]
+            simpa [Array.back?_eq_getElem?] using hb
+          obtain ⟨m, hsteps, hx⟩ := steps_unwindB P host I (data := natBytes (n % (wordMod : Int)).toNat 32) (s := s)
+            (w := w) (fr := fr) hq (by rw [hblock]; rfl)
+          rw [hU] at ht
+          simp only [stepTerm, hev, Fe.Sonatina.H.Val.isScalar, ↓reduceIte, TRes.halt.injEq] at ht
+          have hd : natBytes (n % (wordMod : Int)).toNat 32 =
+              Fe.Sonatina.H.wordBytes (hs.word (.int 256 ((Sem.IntTy.mk 256 sg).pattern n))) :=
+            Fe.EVM.natBytes_eq _ (Sem.IntTy.pattern_lt ⟨256, sg⟩ n)
+          have hex : ExitRel (.stop (Fe.Sonatina.H.wordBytes (hs.word (.int 256 ((Sem.IntTy.mk 256 sg).pattern n))))
+              hs.world) (.stop (natBytes (n % (wordMod : Int)).toNat 32) w) := by
+            rw [hd]
+            exact .stop hrel.1
+          exact ⟨_, ⟨m, s, w, .step (stepTo_returnWordB P host I hat hf hk hwt hy hinv.noCopies hq)
+            (.step (stepTo_storeBacksNil P host I
+              (fr := { fr with work := [.storeBacks [], .unwind (.inr (natBytes (n % (wordMod : Int)).toNat 32)) none] })
+              (items := [.unwind (.inr (natBytes (n % (wordMod : Int)).toNat 32)) none]) hblock) hsteps), hx⟩, _, ht.symm,
+            hex⟩
+        · cases hcls
+      · cases hc
+    · cases hps
+  · cases hh
+
+
 /-- **`stopOk_sound`**: a block `stopOk` accepts, its frame past the statements U's instructions carry, `Inv` holding
     under its exit, over quiet caller frames, `StRel` relating the world to H's state: N's steps (the `ReturnWord`
     call, the store-backs, the unwind) exit with the stop U's halt matches. -/
@@ -1485,6 +1599,38 @@ theorem term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List BlockSh} {
   split at htok
   · exact htok
   all_goals first | cases htok | simp_all
+
+/-- Like `term_halt`, for `QuietB` caller frames. -/
+theorem term_haltB {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {I : ExecutionEnv} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {blks : List BlockSh} {bs : BlockSh}
+    {env env₂ : HEnv} {hs hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World}
+    (htok : blkTermOk P S.module r blks bs = true) (hbody : ExecBody S I env bs.bU.body hs (.cont env₂ hs₂))
+    (ht : stepTerm I env₂ hs₂ bs.bU.term = .halt o) (hinv : Inv G s base P b r fr env₂ bs.exit)
+    (hbl : b.blocks[fr.block]? = some bs.blkN) (hseg : bs.segs.map (·.1) = carried bs.blkN bs.bU.term)
+    (hst : fr.stmt = bs.segs.length) (hq : QuietB rest) (hrel : StRel G s w hs₂) :
+    ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
+  unfold blkTermOk at htok
+  split at htok
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    split at ht <;> cases ht
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    cases ht
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    repeat' (split at ht)
+    all_goals cases ht
+  · exact (endsNoRet_sound htok hbody).elim
+  · rcases Bool.or_eq_true_iff.mp htok with hh | hh
+    · obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh ht hinv hbl hseg hst
+      exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
+    · exact stopOk_soundB hh ht hinv hbl hseg hst hq hrel
+
+
 
 /-- A block whose U terminator halts after its instructions went on: one `haltOk` or `stopOk` accepts (a block U ends
     by calling a function with no `ret` never goes on), its frame past the statements U's instructions carry, over
@@ -2440,6 +2586,41 @@ theorem chain_term_halt {P : Program} {host : Fe.Host.Host Env World} {S : HSect
       exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
     · have hh' : stopOk P r bs' = true := hh
       exact stopOk_sound hh' ht hinv hbl hseg hst' hq hrel
+
+theorem chain_term_haltB {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {I : ExecutionEnv} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {blks : List ChainSh} {cs : ChainSh}
+    {env env₂ : HEnv} {hs hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World}
+    (htok : chainTermOk P S.module r blks cs = true) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
+    (ht : stepTerm I env₂ hs₂ cs.exitBU.term = .halt o) (hinv : Inv G s base P b r fr env₂ cs.exit)
+    (hbl : b.blocks[fr.block]? = some cs.blkN)
+    (hst : fr.stmt = (carried cs.blkN cs.exitBU.term).length) (hq : QuietB rest) (hrel : StRel G s w hs₂) :
+    ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
+  unfold chainTermOk at htok
+  split at htok
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    split at ht <;> cases ht
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    cases ht
+  · next hU =>
+    rw [hU] at ht
+    simp only [stepTerm] at ht
+    repeat' (split at ht)
+    all_goals cases ht
+  · exact (endsNoRet_sound htok hbody).elim
+  · let bs' : BlockSh := { cs.exitBlockSh with segs := (carried cs.blkN cs.exitBU.term).map (·, []) }
+    have hseg : bs'.segs.map (·.1) = carried cs.blkN cs.exitBU.term := by
+      simp [bs', Function.comp_def]
+    have hst' : fr.stmt = bs'.segs.length := by simpa [bs'] using hst
+    rcases Bool.or_eq_true_iff.mp htok with hh | hh
+    · have hh' : haltOk P r bs' = true := hh
+      obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh' ht hinv hbl hseg hst'
+      exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
+    · have hh' : stopOk P r bs' = true := hh
+      exact stopOk_soundB hh' ht hinv hbl hseg hst' hq hrel
 
 /-- Runtime invariant passed from `u_j` into `u_{j+1}[0]` for `divRem` (`div .wrapping` / `rem`). -/
 structure HeadDiv where
