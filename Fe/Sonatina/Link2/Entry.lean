@@ -75,7 +75,7 @@ def inputOk (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonat
       let ic := inputClass r index
       argHeld r params index v ic &&
       match ic with
-      | .stateRef _ => (b.values[v]?).any (fun info => capTy P info.ty)
+      | .stateRef _ | .obj _ => (b.values[v]?).any (fun info => capTy P info.ty)
       | .erased => (valClass P b v).isSome
       | _ => valClass P b v == some ic
   | .param index _ sc, .root k =>
@@ -320,12 +320,12 @@ theorem pushRootStep_keep (P : Program) (effects : Array (Nat × Ref)) (s : Inte
     CellsKeep s.cells.size s (pushRootStep P effects s info) := by
   unfold pushRootStep
   split
-  · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
-  · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
+  · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h _ => by simp at h, fun id hid x hx => ⟨x, by simp [Array.getElem?_push, Nat.ne_of_lt hid, hx]⟩⟩
+  · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h _ => by simp at h, fun id hid x hx => ⟨x, by simp [Array.getElem?_push, Nat.ne_of_lt hid, hx]⟩⟩
   · split
     · split
       · exact CellsKeep.refl _ s
-      · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
+      · refine ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h _ => by simp at h, fun id hid x hx => ⟨x, by simp [Array.getElem?_push, Nat.ne_of_lt hid, hx]⟩⟩
     · exact CellsKeep.refl _ s
   · exact CellsKeep.refl _ s
 
@@ -471,7 +471,7 @@ theorem matRun_cells (P : Program) (ty : TypeId) (x : Value) (s : InterpState) :
   unfold matRun
   split
   · exact CellsKeep.refl _ s
-  · exact ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h => nomatch h⟩
+  · exact ⟨by simp, fun id hid _ => by simp [Array.getElem?_push, Nat.ne_of_lt hid], fun _ h _ => by simp at h, fun id hid x hx => ⟨x, by simp [Array.getElem?_push, Nat.ne_of_lt hid, hx]⟩⟩
   · exact CellsKeep.refl _ s
 
 /-- A `foldlM` in `InterpM` each of whose steps, while `Q` holds, is a function of the value and the cells. -/
@@ -580,7 +580,8 @@ theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat �
     (∃ index sp v info tinfo, input = ⟨.param index sp false, .value v⟩ ∧ v < b.values.size ∧ index < r.arity ∧
       b.values[v]? = some info ∧ P.types[info.ty]? = some tinfo ∧ argHeld r params index v (inputClass r index) = true ∧
       ((∃ c, valClass P b v = some c ∧ (c = inputClass r index ∨ inputClass r index = .erased)) ∨
-        (∃ sp', inputClass r index = .stateRef sp' ∧ capTy P info.ty = true))) ∨
+        (((∃ sp', inputClass r index = .stateRef sp') ∨ (∃ c', inputClass r index = .obj c')) ∧
+          capTy P info.ty = true))) ∨
     (∃ index sp k info p c, input = ⟨.param index sp false, .root k⟩ ∧ index < r.arity ∧ ssaSlot b r k = true ∧
       b.roots[k]? = some info ∧ plainTy P info.ty = true ∧ carrier? r params index = some (p, c) ∧
       c.cellFree = true) := by
@@ -604,7 +605,12 @@ theorem inputOk_cases {P : Program} {b : Body} {r : FnRec} {params : List (Nat �
         rw [hic] at hc
         simp only [Option.any_eq_true, hinfo, Option.some.injEq, exists_eq_left'] at hc
         obtain ⟨tinfo, _, _, hti, _⟩ := capTy_some hc
-        exact .inl ⟨index, sp, v, info, tinfo, rfl, hv, hi, hinfo, hti, hheld, .inr ⟨sp', hic, hc⟩⟩
+        exact .inl ⟨index, sp, v, info, tinfo, rfl, hv, hi, hinfo, hti, hheld, .inr ⟨.inl ⟨sp', hic⟩, hc⟩⟩
+      | obj c' =>
+        rw [hic] at hc
+        simp only [Option.any_eq_true, hinfo, Option.some.injEq, exists_eq_left'] at hc
+        obtain ⟨tinfo, _, _, hti, _⟩ := capTy_some hc
+        exact .inl ⟨index, sp, v, info, tinfo, rfl, hv, hi, hinfo, hti, hheld, .inr ⟨.inr ⟨c', hic⟩, hc⟩⟩
       | erased =>
         rw [hic] at hc
         obtain ⟨c, hvc⟩ := Option.isSome_iff_exists.mp hc
@@ -1077,18 +1083,21 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     exact h
   have hkeep₀ : CellsKeep s.cells.size s s₀ := by
     have hpk := pushRoots_keep P effects s b.roots.toList
-    refine ⟨Nat.le_trans hpk.1 hsize, fun id hid _ => ?_, fun _ h => nomatch h⟩
-    have hne : ∀ index sp sc k, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
-        (frame0 fid b effects s.cells.size).roots[k]? ≠ some (some (.cell id [])) := by
-      intro index sp sc k hm hr
-      obtain ⟨info, hk, hsr⟩ := hinRoot index sp sc k hm
-      rw [hslot0 k info hk hsr] at hr
-      simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hr
-      omega
-    have h := foldl_cell_other (P := P) (b := b) (args := args) b.inputs.toList
-      (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (Nat.lt_of_lt_of_le hid hpk.1) hne
-    rw [hfold] at h
-    exact h.trans (hpk.2.1 id hid (.inr fun ⟨_, hm, _⟩ => nomatch hm))
+    have hcellEq : ∀ id, id < s.cells.size → s₀.cells[id]? = s.cells[id]? := by
+      intro id hid
+      have hne : ∀ index sp sc k, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
+          (frame0 fid b effects s.cells.size).roots[k]? ≠ some (some (.cell id [])) := by
+        intro index sp sc k hm hr
+        obtain ⟨info, hk, hsr⟩ := hinRoot index sp sc k hm
+        rw [hslot0 k info hk hsr] at hr
+        simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hr
+        omega
+      have h := foldl_cell_other (P := P) (b := b) (args := args) b.inputs.toList
+        (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) (Nat.lt_of_lt_of_le hid hpk.1) hne
+      rw [hfold] at h
+      exact h.trans (hpk.2.1 id hid (.inr fun ⟨_, hm, _⟩ => nomatch hm))
+    exact ⟨Nat.le_trans hpk.1 hsize, fun id hid _ => hcellEq id hid, fun _ h _ => by simp at h,
+      fun id hid x hx => ⟨x, by rw [hcellEq id hid, hx]⟩⟩
   -- the cell of a root an input writes holds its argument
   have hcell : ∀ index sp sc k info, (⟨.param index sp sc, .root k⟩ : Input) ∈ b.inputs.toList →
       b.roots[k]? = some info → slotRoot info = true →
@@ -1205,17 +1214,22 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
           · trivial
           · cases a <;> simp [ValRel] at hrel
         · -- of the value's class, or a capability value as a `stateRef`: `materialize` keeps the argument
-          rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨sp', hsr, _⟩
+          rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨hcapCls, _⟩
           · have hcls : classOf P info.ty = some (inputClass r index) := by
               simp only [valClass, hinfo, Option.bind_some] at hcl
               rw [hcl, hor.resolve_right hce]
             rw [hx, matRun_keep s' fun hcap => ref_of_capTy hcls hcap hce hrel]
             exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrel
-          · rw [hsr] at hrel ⊢
-            have href : ∃ ref, a = .ref ref := by
-              cases a with
-              | ref ref => exact ⟨ref, rfl⟩
-              | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrel
+          · have href : ∃ ref, a = .ref ref := by
+              rcases hcapCls with ⟨sp', hsr⟩ | ⟨oc, hoc⟩
+              · rw [hsr] at hrel
+                cases a with
+                | ref ref => exact ⟨ref, rfl⟩
+                | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrel
+              · rw [hoc] at hrel
+                cases a with
+                | ref ref => exact ⟨ref, rfl⟩
+                | _ => cases (r.val v').bind (evalOp env) <;> simp [ValRel] at hrel
             rw [hx, matRun_keep s' (fun _ => href)]
             exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrel
       · simp [frame0, Array.getElem?_replicate] at h0

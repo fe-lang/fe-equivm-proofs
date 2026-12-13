@@ -4167,8 +4167,8 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     | .ok rs => pure rs
     | .error e => throw (IO.userError s!"Fe.Link2.Read.recordsOf failed on {link2Path}: {e}")
   let plan : Fe.Link2.Plan := { fns := recs, uncovered := [] }
-  unless Fe.Link2.check P U0 plan == true do
-    throw (IO.userError s!"e2e pre-flight failed: Fe.Link2.check returned false on {name}")
+  unless Fe.Link2.checkFull P U0 plan == true do
+    throw (IO.userError s!"e2e pre-flight failed: Fe.Link2.checkFull returned false on {name}")
   let some embedName := Fe.Link2.initEmbed? U0.module U0.initEntry
     | throw (IO.userError s!"e2e pre-flight failed: initEmbed? returned none on {name}")
 
@@ -4181,6 +4181,11 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     throw (IO.userError s!"e2e pre-flight failed: s.runtimeAt ({repr s3f.s.runtimeAt}) != some ({off}, {size})")
   let initLen := (s3f.before.init.symbols.lookup ".").map Prod.snd |>.getD s3f.initBin.size
   let runtimeLen := (s3f.before.runtime.symbols.lookup ".").map Prod.snd |>.getD s3f.runtimeBin.size
+  if P.contract.init.decode.isSome then
+    unless s3f.before.init.symbols.lookup "." == some (0, initLen) do
+      throw (IO.userError s!"e2e pre-flight failed: before.init.symbols missing '.' = some (0, {initLen})")
+  unless initLen < 2 ^ 256 do
+    throw (IO.userError s!"e2e pre-flight failed: initLen >= 2^256")
   unless s3f.runtimeBin.size < 2 ^ 256 do
     throw (IO.userError s!"e2e pre-flight failed: runtimeBin.size >= 2^256")
 
@@ -4304,12 +4309,16 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     "import Fe.Sonatina.Link2.Check\nimport Fe.Sonatina.Stage3.Place.DeployCheck\n" ++
     s!"{imp "Bin"}\n{imp "Slice1Data"}\n{imp "PipeBefore"}\n{imp unoptMod}\n{imp "Link2Prog"}\n{imp "Link2Plan"}\n\n" ++
     s!"namespace {ns}\n\n" ++
-    s!"theorem link2_check_ok : Fe.Link2.check P {irUExpr} link2Plan = true := by\n" ++
+    s!"theorem link2_check_ok : Fe.Link2.checkFull P {irUExpr} link2Plan = true := by\n" ++
     "  decide +kernel\n\n" ++
     s!"theorem link2_embed : Fe.Link2.initEmbed? {irUExpr}.module {irUExpr}.initEntry = some {fmtStr embedName} := by\n" ++
     "  decide +kernel\n\n" ++
     s!"theorem link2_si_runtime : before.init.symbols.lookup {fmtStr embedName} = some ({off}, {size}) := by\n" ++
     "  decide +kernel\n\n" ++
+    s!"theorem link2_si_own : P.contract.init.decode.isSome → before.init.symbols.lookup \".\" = some (0, {initLen}) := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_init_size : {initLen} < 2 ^ 256 := by\n" ++
+    "  decide\n\n" ++
     s!"theorem link2_runtime_at : s.runtimeAt = some ({off}, {size}) := by\n" ++
     "  decide +kernel\n\n" ++
     s!"theorem link2_immutables : (Fe.Link2.feModel P {initLen} {runtimeLen}).immutables = 0 := by\n" ++
@@ -4338,17 +4347,21 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     s!"    {symExprI}.lookup {fmtStr embedName} = some ({off}, {size}) := by\n" ++
     "  rw [(pipe_before_symbols front head early mem pre before).1]\n" ++
     "  exact link2_si_runtime\n\n" ++
+    "private theorem si_own :\n" ++
+    s!"    P.contract.init.decode.isSome → {symExprI}.lookup \".\" = some (0, {initLen}) := by\n" ++
+    "  rw [(pipe_before_symbols front head early mem pre before).1]\n" ++
+    "  exact link2_si_own\n\n" ++
     "theorem deploy_hrefines_fe :\n" ++
     "    Fe.Link2.HRefinesDeployFe\n" ++
     s!"      ({objUnopt})\n" ++
     s!"      (Fe.Link2.feModel P {initLen} {runtimeLen}) initBin runtimeBin\n" ++
     "      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=\n" ++
-    s!"  Fe.Link2.check_deploy_sound link2_check_ok link2_embed si_runtime code_read {initLen} {runtimeLen} [] _ _\n\n" ++
+    s!"  Fe.Link2.checkFull_deploy_sound link2_check_ok link2_embed si_runtime code_read {initLen} {runtimeLen} si_own link2_init_size [] _ _ (fun _ h => Nat.lt_trans h.2 (by decide))\n\n" ++
     "theorem runtime_hrefines_fe :\n" ++
     "    Fe.Link2.HRefinesFe\n" ++
     s!"      ({objUnopt})\n" ++
     s!"      (Fe.Link2.feModel P {initLen} {runtimeLen}) CalldataFits :=\n" ++
-    s!"  Fe.Link2.check_runtime_sound_all (fns := records) link2_check_ok _ _ {initLen} {runtimeLen} []\n\n" ++
+    s!"  Fe.Link2.checkFull_runtime_sound_all (fns := records) link2_check_ok _ _ {initLen} {runtimeLen} []\n\n" ++
     "theorem deploy_refines_fe :\n" ++
     s!"    RefinesDeployFutOn .P1 initBin runtimeBin (Fe.Link2.feModel P {initLen} {runtimeLen})\n" ++
     "      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=\n" ++

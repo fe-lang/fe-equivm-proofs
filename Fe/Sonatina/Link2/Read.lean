@@ -85,12 +85,14 @@ def tagged (what : String) (j : Json) : R (String × Json) := do
 /-- A class as the record writes it: one `Class` has, or the kind of a compiler class it has none for. -/
 inductive RecClass where
   | known (c : Class)
+  | objRef
   | kind (k : String)
   deriving Repr, Inhabited
 
 /-- The record's class, for a refusal. -/
 def RecClass.name : RecClass → String
   | .known c => reprStr c
+  | .objRef => "objectRef"
   | .kind k => k
 
 /-- A view of a reference class as the record writes it: `"whole"`, `{"variant": n}` or `{"lane": {"offset", "width",
@@ -139,11 +141,18 @@ def cls (j : Json) : R RecClass := do
     unless space == "code" || (lane && ["storage", "transient"].contains space) do
       throw s!"not a provider reference class: {j.compress}"
     return .kind "providerRef"
-  | (k, r) =>
-    unless k == "constRef" || k == "objectRef" do throw s!"not a class: {j.compress}"
-    exactKeys s!"a {k} class" ["view"] r
+  | ("objectRef", r) =>
+    exactKeys "an objectRef class" ["view"] r
+    let v ← r.getObjVal? "view"
+    if v == .str "whole" then return .objRef
+    else
+      discard <| viewIsLane v
+      return .kind "objectRef"
+  | ("constRef", r) =>
+    exactKeys "a constRef class" ["view"] r
     discard <| viewIsLane (← r.getObjVal? "view")
-    return .kind k
+    return .kind "constRef"
+  | _ => throw s!"not a class: {j.compress}"
 
 /-- The compiler's class of kind `k` is that of the class `c`: a view passed by value is what it reaches (the compiler
     strips views); an aggregate is `aggregate`, a fixed string `scalar`, a reference to a zero-sized place
@@ -196,6 +205,14 @@ def resolve (P : Program) (ty : TypeId) : RecClass → R Class
     match classOf P ty with
     | some (.snap t) => pure (if t == c then .snap t else c)
     | _ => pure c
+  | .objRef =>
+    match (P.types[ty]?).map (·.kind) with
+    | some (TyKind.capability _ t) =>
+      if zeroSized P P.types.size t then pure .zeroRef
+      else match classOf P t with
+      | some c => pure (.obj c)
+      | none => throw s!"class objectRef: {noClassWhy P P.types.size t}"
+    | _ => throw s!"class objectRef: T5: a reference into memory ({tyName P ty})"
   | .kind k =>
     match classOf P ty with
     | some c =>
@@ -207,6 +224,7 @@ def resolve (P : Program) (ty : TypeId) : RecClass → R Class
 /-- A class that needs no N type: as written. -/
 def known (what : String) : RecClass → R Class
   | .known c => pure c
+  | .objRef => throw s!"class objectRef: no N type ({what})"
   | .kind k => throw s!"class {k}: no N type ({what})"
 
 /-- The N type of the body's argument `i`, as its input defines it. -/
@@ -227,6 +245,19 @@ def argClass (P : Program) (b : Body) (i : Nat) (rc : RecClass) : R Class :=
     zero-sized provider (a root of it), or an effect taken by value as its type's. -/
 def effectClass (P : Program) (b : Body) (p : Nat) : RecClass → R Class
   | .known c => pure c
+  | .objRef =>
+    let root? := b.roots.toList.find? fun info => match info.kind with
+      | .provider bd => bd.provider == p
+      | _ => false
+    match root? with
+    | some info => throw s!"class objectRef: T5: a provider in memory ({tyName P info.ty})"
+    | none =>
+      let byValue := b.inputs.toList.findSome? fun input => match input.input, input.target with
+        | .effect q, .value v => if q = p then (b.values[v]?).map (·.ty) else none
+        | _, _ => none
+      match byValue with
+      | some ty => resolve P ty .objRef
+      | none => throw s!"class objectRef: no N type (provider {p}, which the body does not take)"
   | .kind k =>
     let root? := b.roots.toList.find? fun info => match info.kind with
       | .provider bd => bd.provider == p
