@@ -1593,7 +1593,7 @@ private theorem hintOkTW_nil_of_phis_nodup {T : Transfer} {f : HFunc} {reach : S
   unfold hintOkTW
   refine List.all_eq_true.mpr fun blk hbm => ?_
   have hnd := List.all_eq_true.mp h blk hbm
-  simp [Steps.NatMap.ofList, Steps.NatMap.find?, Facts.impliesIv, hnd]
+  simp [Steps.NatMap.find?_ofList, Facts.impliesIv, hnd]
 
 /-- Soundness of `KbAlias.checkWitnessWithDom` (`FuncSimV`). -/
 theorem checkWitnessWithDom_sound {code : Bool} {structs : List (String × List Ty)} {globals : List HGlobal}

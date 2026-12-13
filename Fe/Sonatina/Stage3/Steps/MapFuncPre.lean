@@ -213,16 +213,14 @@ private theorem cfgOk_ids {f : Func} (hcfg : f.cfgOk = true) : (f.blocks.map (·
     simp only [Bool.and_eq_true] at hcfg
     exact distinct_nodup hcfg.1.2
 
-private theorem mem_of_ofListBy_isSome {α : Type} (key : α → Nat) :
-    ∀ {l : List α} {k : Nat}, ((NatMap.ofListBy key l).find? k).isSome = true → ∃ a ∈ l, key a = k
-  | [], _, h => by simp [NatMap.ofListBy] at h
-  | a :: l, k, h => by
-    simp only [NatMap.ofListBy, List.foldr_cons, NatMap.find?_insert] at h
-    by_cases heq : k = key a
-    · exact ⟨a, List.mem_cons_self .., heq.symm⟩
-    · simp only [heq, ↓reduceIte] at h
-      obtain ⟨b, hb, hkb⟩ := mem_of_ofListBy_isSome key h
-      exact ⟨b, List.mem_cons_of_mem _ hb, hkb⟩
+private theorem mem_of_ofListBy_isSome {α : Type} (key : α → Nat)
+    {l : List α} {k : Nat} (h : ((NatMap.ofListBy key l).find? k).isSome = true) :
+    ∃ a ∈ l, key a = k := by
+  rw [NatMap.find?_ofListBy] at h
+  cases hf : l.find? (key · == k) with
+  | none => rw [hf] at h; cases h
+  | some a =>
+    exact ⟨a, List.mem_of_find?_eq_some hf, eq_of_beq (List.find?_some (p := fun x => key x == k) hf)⟩
 
 private theorem cfgOk_succ_mem {f : Func} (hcfg : f.cfgOk = true) {blk : Block}
     (hb : blk ∈ f.blocks) {s : Nat} (hs : s ∈ blk.term.succs) :
@@ -512,14 +510,8 @@ private theorem mapFunc_skel_predMap (L : List (Nat × Operand)) (f : HFunc) :
 private theorem mapFunc_skel_ofListBy_isSome (L : List (Nat × Operand)) (f : HFunc) (t : Nat) :
     ((NatMap.ofListBy (·.id) (mapFunc L f).skel.blocks).find? t).isSome =
       ((NatMap.ofListBy (·.id) f.skel.blocks).find? t).isSome := by
-  simp only [NatMap.ofListBy, HFunc.skel, mapFunc, List.map_map]
-  induction f.blocks with
-  | nil => rfl
-  | cons b bs ih =>
-    simp only [List.map_cons, Function.comp_apply, mapBlock, List.foldr_cons, NatMap.find?_insert]
-    by_cases h : t = b.id
-    · simp [h]
-    · simp [h, ih]
+  simp only [NatMap.find?_ofListBy, HFunc.skel, mapFunc, List.map_map, List.find?_map, Option.isSome_map]
+  rfl
 
 private theorem mapFunc_skel_cfgOk (L : List (Nat × Operand)) (f : HFunc) :
     (mapFunc L f).skel.cfgOk = f.skel.cfgOk := by

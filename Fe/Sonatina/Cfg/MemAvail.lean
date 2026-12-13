@@ -200,30 +200,74 @@ def escWith (structs : List (String × List Ty)) (acc : Operand → Ty → Optio
       | some _, [(y, _)] => if (rt (.var y)).isSome then [] else i.ops.filterMap rt
       | _, _ => i.ops.filterMap rt
 
+/-- Insert the roots let out by up to `rem` leading statements into a map, returning the map
+    and the remaining suffix. -/
+def escStmtsChunk (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) : Nat → List HStmt → Steps.NatMap Unit × List HStmt
+  | _, [] => (.empty, [])
+  | 0, ss => (.empty, ss)
+  | rem + 1, s :: rest =>
+    let (m, tl) := escStmtsChunk structs acc rt rem rest
+    ((escWith structs acc rt s).foldl (fun m r => m.insert r ()) m, tl)
+
+/-- Split a statement list into escaped-root maps of at most 256 statements each. -/
+def escStmtsChunks (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) : Nat → List HStmt → List (Steps.NatMap Unit)
+  | _, [] => []
+  | 0, ss => [ss.foldl (fun m s => (escWith structs acc rt s).foldl (fun m r => m.insert r ()) m) .empty]
+  | fuel + 1, ss =>
+    let (m, tl) := escStmtsChunk structs acc rt 256 ss
+    m :: escStmtsChunks structs acc rt fuel tl
+
+/-- The roots a phi's incoming operands let out as a map. -/
+def escPhiMap (rt : Operand → Option Nat) (φ : Phi) : Steps.NatMap Unit :=
+  Steps.NatMap.ofList (φ.incoming.filterMap fun p => (rt p.1).map (·, ()))
+
+/-- The roots a block's terminator lets out as a map. -/
+def escTermMap (rt : Operand → Option Nat) (b : HBlock) : Steps.NatMap Unit :=
+  b.term.ops.foldl (fun m o => match rt o with | some r => m.insert r () | none => m) .empty
+
+/-- The roots a block's statements, phis and terminator let out as a map. -/
+def escBlockMap (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
+    (rt : Operand → Option Nat) (b : HBlock) : Steps.NatMap Unit :=
+  Steps.NatMap.mergeAll
+    (escTermMap rt b :: (b.phis.map (escPhiMap rt) ++ escStmtsChunks structs acc rt 64 b.body))
+
 /-- Insert the roots a block's statements, phis and terminator let out into `m` (a returned root is let out too: its block
     outlives the function). -/
 def escBlock (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
     (rt : Operand → Option Nat) (m : Steps.NatMap Unit) (b : HBlock) : Steps.NatMap Unit :=
-  let m := b.body.foldl (fun m s => (escWith structs acc rt s).foldl (fun m r => m.insert r ()) m) m
-  let m := b.phis.foldl (fun m φ => φ.incoming.foldl (fun m p =>
-    match rt p.1 with
-    | some r => m.insert r ()
-    | none => m) m) m
-  b.term.ops.foldl (fun m o =>
-    match rt o with
-    | some r => m.insert r ()
-    | none => m) m
+  m.merge (escBlockMap structs acc rt b)
+
+/-- Collect the private roots defined by up to `rem` leading statements into a map, returning
+    the map and the remaining suffix. -/
+def privStmtsChunk (esc : Steps.NatMap Unit) : Nat → List HStmt → Steps.NatMap Unit × List HStmt
+  | _, [] => (.empty, [])
+  | 0, ss => (.empty, ss)
+  | rem + 1, s :: rest =>
+    let (P, tl) := privStmtsChunk esc rem rest
+    let P := match s.dsts with
+      | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+      | _ => P
+    (P, tl)
+
+/-- Split a statement list into private-root maps of at most 256 statements each. -/
+def privStmtsChunks (esc : Steps.NatMap Unit) : Nat → List HStmt → List (Steps.NatMap Unit)
+  | _, [] => []
+  | 0, ss => [ss.foldl (fun P s =>
+      match s.dsts with
+      | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
+      | _ => P) .empty]
+  | fuel + 1, ss =>
+    let (P, tl) := privStmtsChunk esc 256 ss
+    P :: privStmtsChunks esc fuel tl
 
 /-- The private roots of `f`, with `acc` and `rt`: the roots none lets out.  Folds directly into `Steps.NatMap Unit` with
     `List.foldl` so kernel reduction stays shallow on large functions. -/
 def privWith (structs : List (String × List Ty)) (acc : Operand → Ty → Option (Nat × Nat × Nat))
     (rt : Operand → Option Nat) (f : HFunc) : Steps.NatMap Unit :=
-  let esc : Steps.NatMap Unit := f.blocks.foldl (escBlock structs acc rt) .empty
-  f.blocks.foldl (fun P b =>
-    b.body.foldl (fun P s =>
-      match s.dsts with
-      | [(x, _)] => if isRoot s && (esc.find? x).isNone then P.insert x () else P
-      | _ => P) P) .empty
+  let esc : Steps.NatMap Unit := Steps.NatMap.mergeAll (f.blocks.map (escBlockMap structs acc rt))
+  Steps.NatMap.mergeAll (f.blocks.map fun b => Steps.NatMap.mergeAll (privStmtsChunks esc 64 b.body))
 
 /-- The roots a statement lets out. -/
 def escStmt (structs : List (String × List Ty)) (f : HFunc) (s : HStmt) : List Nat :=

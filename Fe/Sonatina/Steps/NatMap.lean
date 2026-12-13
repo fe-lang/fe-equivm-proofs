@@ -278,14 +278,227 @@ theorem insertNew_spec (t : NatMap α) (k : Nat) (v : α) :
     t.insertNew k v = if (t.find? k).isNone then some (t.insert k v) else none :=
   insertNewAux_spec v k t k (Nat.le_refl k)
 
-/-- The map of a list of entries: a key's entry is its first in the list. -/
-def ofList (l : List (Nat × α)) : NatMap α := l.foldr (fun e m => m.insert e.1 e.2) .empty
+/-- Left-biased merge of two maps: entries of `a` take precedence over entries of `b`. -/
+def merge : NatMap α → NatMap α → NatMap α
+  | .empty, b => b
+  | a, .empty => a
+  | .node ha za oa, .node hb zb ob =>
+    .node (match ha with | some _ => ha | none => hb) (merge za zb) (merge oa ob)
 
-theorem find?_ofList (l : List (Nat × α)) (k : Nat) : (ofList l).find? k = l.lookup k := by
+/-- Pairwise left-biased merge of adjacent maps in a list. -/
+def mergePairs : List (NatMap α) → List (NatMap α)
+  | [] => []
+  | [m] => [m]
+  | a :: b :: rest => a.merge b :: mergePairs rest
+
+/-- Balanced-tree merge of a list of maps with bounded pass fuel; falls back to a linear fold
+    if fuel is exhausted. -/
+def mergeAllAux : Nat → List (NatMap α) → NatMap α
+  | _, [] => .empty
+  | _, [m] => m
+  | 0, a :: b :: rest => (a :: b :: rest).foldr merge .empty
+  | fuel + 1, a :: b :: rest => mergeAllAux fuel (mergePairs (a :: b :: rest))
+
+/-- Left-biased merge of a list of maps in a balanced binary tree (`O(log N)` WHNF reduction
+    depth in the kernel). -/
+def mergeAll (ms : List (NatMap α)) : NatMap α := mergeAllAux 20 ms
+
+/-- Merge two maps, combining colliding entries with `f`. -/
+def mergeWith (f : α → α → α) : NatMap α → NatMap α → NatMap α
+  | .empty, b => b
+  | a, .empty => a
+  | .node ha za oa, .node hb zb ob =>
+    let h := match ha, hb with
+      | some va, some vb => some (f va vb)
+      | some va, none => some va
+      | none, hb => hb
+    .node h (mergeWith f za zb) (mergeWith f oa ob)
+
+/-- Pairwise merge of adjacent maps in a list, combining colliding entries with `f`. -/
+def mergePairsWith (f : α → α → α) : List (NatMap α) → List (NatMap α)
+  | [] => []
+  | [m] => [m]
+  | a :: b :: rest => mergeWith f a b :: mergePairsWith f rest
+
+/-- Balanced-tree merge of a list of maps with collision combiner `f` and bounded pass fuel. -/
+def mergeAllWithAux (f : α → α → α) : Nat → List (NatMap α) → NatMap α
+  | _, [] => .empty
+  | _, [m] => m
+  | 0, a :: b :: rest => (a :: b :: rest).foldr (mergeWith f) .empty
+  | fuel + 1, a :: b :: rest => mergeAllWithAux f fuel (mergePairsWith f (a :: b :: rest))
+
+/-- Balanced-tree merge of a list of maps, combining colliding entries with `f` (`O(log N)`
+    WHNF reduction depth in the kernel). -/
+def mergeAllWith (f : α → α → α) (ms : List (NatMap α)) : NatMap α := mergeAllWithAux f 20 ms
+
+theorem find?_merge : ∀ (a b : NatMap α) (k : Nat),
+    (a.merge b).find? k = (a.find? k).or (b.find? k)
+  | .empty, _, _ => rfl
+  | .node h z o, .empty, k => by
+    change (NatMap.node h z o).find? k = ((NatMap.node h z o).find? k).or none
+    cases (NatMap.node h z o).find? k <;> rfl
+  | .node ha za oa, .node hb zb ob, k => by
+    simp only [merge, find?_node_eq]
+    exact if hk0 : k = 0 then by
+      simp only [hk0, ↓reduceIte]
+      cases ha <;> rfl
+    else by
+      simp only [hk0, ↓reduceIte]
+      exact if hmod : k % 2 = 0 then by
+        simp only [hmod, ↓reduceIte]
+        exact find?_merge za zb (k / 2)
+      else by
+        simp only [hmod, ↓reduceIte]
+        exact find?_merge oa ob (k / 2)
+
+private theorem findSome?_mergePairs (ms : List (NatMap α)) (k : Nat) :
+    (mergePairs ms).findSome? (·.find? k) = ms.findSome? (·.find? k) := by
+  match ms with
+  | [] => rfl
+  | [m] => rfl
+  | a :: b :: rest =>
+    simp only [mergePairs, List.findSome?_cons, find?_merge]
+    cases ha : a.find? k with
+    | some v => rfl
+    | none =>
+      cases hb : b.find? k with
+      | some v => rfl
+      | none => exact findSome?_mergePairs rest k
+
+private theorem find?_foldr_merge (ms : List (NatMap α)) (k : Nat) :
+    (ms.foldr merge .empty).find? k = ms.findSome? (·.find? k) := by
+  induction ms with
+  | nil => rfl
+  | cons m rest ih =>
+    simp only [List.foldr_cons, List.findSome?_cons, find?_merge, ih]
+    cases m.find? k <;> rfl
+
+private theorem find?_mergeAllAux : ∀ (fuel : Nat) (ms : List (NatMap α)) (k : Nat),
+    (mergeAllAux fuel ms).find? k = ms.findSome? (·.find? k)
+  | fuel, [], _ => by cases fuel <;> rfl
+  | fuel, [m], k => by
+    cases fuel <;> (simp only [mergeAllAux, List.findSome?_cons, List.findSome?_nil]; cases m.find? k <;> rfl)
+  | 0, a :: b :: rest, k => find?_foldr_merge (a :: b :: rest) k
+  | fuel + 1, a :: b :: rest, k => by
+    simp only [mergeAllAux]
+    rw [find?_mergeAllAux fuel (mergePairs (a :: b :: rest)) k]
+    exact findSome?_mergePairs (a :: b :: rest) k
+
+theorem find?_mergeAll (ms : List (NatMap α)) (k : Nat) :
+    (mergeAll ms).find? k = ms.findSome? (·.find? k) :=
+  find?_mergeAllAux 20 ms k
+
+theorem find?_mergeWith (f : α → α → α) : ∀ (a b : NatMap α) (k : Nat),
+    (mergeWith f a b).find? k =
+      match a.find? k, b.find? k with
+      | some va, some vb => some (f va vb)
+      | some va, none => some va
+      | none, ob => ob
+  | .empty, b, k => rfl
+  | .node h z o, .empty, k => by
+    change (NatMap.node h z o).find? k =
+      match (NatMap.node h z o).find? k, none with
+      | some va, some vb => some (f va vb)
+      | some va, none => some va
+      | none, ob => ob
+    cases (NatMap.node h z o).find? k <;> rfl
+  | .node ha za oa, .node hb zb ob, k => by
+    simp only [mergeWith, find?_node_eq]
+    exact if hk0 : k = 0 then by
+      simp only [hk0, ↓reduceIte]
+    else by
+      simp only [hk0, ↓reduceIte]
+      exact if hmod : k % 2 = 0 then by
+        simp only [hmod, ↓reduceIte]
+        exact find?_mergeWith f za zb (k / 2)
+      else by
+        simp only [hmod, ↓reduceIte]
+        exact find?_mergeWith f oa ob (k / 2)
+
+private theorem pred_mergeWith (f : α → α → α) (P : Option α → Bool)
+    (hnone : P none = false)
+    (hcomb : ∀ a b, P (some (f a b)) = (P (some a) || P (some b)))
+    (a b : NatMap α) (k : Nat) :
+    P ((mergeWith f a b).find? k) = (P (a.find? k) || P (b.find? k)) := by
+  rw [find?_mergeWith]
+  cases ha : a.find? k with
+  | none => rw [hnone, Bool.false_or]
+  | some va =>
+    cases hb : b.find? k with
+    | none => rw [hnone, Bool.or_false]
+    | some vb => exact hcomb va vb
+
+private theorem any_mergePairsWith (f : α → α → α) (P : Option α → Bool)
+    (hnone : P none = false)
+    (hcomb : ∀ a b, P (some (f a b)) = (P (some a) || P (some b)))
+    (ms : List (NatMap α)) (k : Nat) :
+    (mergePairsWith f ms).any (fun m => P (m.find? k)) = ms.any (fun m => P (m.find? k)) := by
+  match ms with
+  | [] => rfl
+  | [m] => rfl
+  | a :: b :: rest =>
+    simp only [mergePairsWith, List.any_cons, pred_mergeWith f P hnone hcomb,
+      any_mergePairsWith f P hnone hcomb rest k, Bool.or_assoc]
+
+private theorem pred_foldr_mergeWith (f : α → α → α) (P : Option α → Bool)
+    (hnone : P none = false)
+    (hcomb : ∀ a b, P (some (f a b)) = (P (some a) || P (some b)))
+    (ms : List (NatMap α)) (k : Nat) :
+    P ((ms.foldr (mergeWith f) .empty).find? k) = ms.any (fun m => P (m.find? k)) := by
+  induction ms with
+  | nil => exact hnone
+  | cons m rest ih =>
+    simp only [List.foldr_cons, List.any_cons, pred_mergeWith f P hnone hcomb, ih]
+
+private theorem any_find?_mergeAllWithAux (f : α → α → α) (P : Option α → Bool)
+    (hnone : P none = false)
+    (hcomb : ∀ a b, P (some (f a b)) = (P (some a) || P (some b))) :
+    ∀ (fuel : Nat) (ms : List (NatMap α)) (k : Nat),
+      P ((mergeAllWithAux f fuel ms).find? k) = ms.any (fun m => P (m.find? k))
+  | fuel, [], _ => by cases fuel <;> exact hnone
+  | fuel, [m], k => by cases fuel <;> simp only [mergeAllWithAux, List.any_cons, List.any_nil, Bool.or_false]
+  | 0, a :: b :: rest, k => pred_foldr_mergeWith f P hnone hcomb (a :: b :: rest) k
+  | fuel + 1, a :: b :: rest, k => by
+    simp only [mergeAllWithAux]
+    rw [any_find?_mergeAllWithAux f P hnone hcomb fuel (mergePairsWith f (a :: b :: rest)) k]
+    exact any_mergePairsWith f P hnone hcomb (a :: b :: rest) k
+
+theorem any_find?_mergeAllWith (f : α → α → α) (P : Option α → Bool)
+    (hnone : P none = false)
+    (hcomb : ∀ a b, P (some (f a b)) = (P (some a) || P (some b)))
+    (ms : List (NatMap α)) (k : Nat) :
+    P ((mergeAllWith f ms).find? k) = ms.any (fun m => P (m.find? k)) :=
+  any_find?_mergeAllWithAux f P hnone hcomb 20 ms k
+
+/-- Insert up to `rem` leading entries of `l` into a map (first occurrence wins), returning
+    the map and the remaining suffix. -/
+def ofListChunk : Nat → List (Nat × α) → NatMap α × List (Nat × α)
+  | _, [] => (.empty, [])
+  | 0, l => (.empty, l)
+  | rem + 1, e :: rest =>
+    let (m, tl) := ofListChunk rem rest
+    (m.insert e.1 e.2, tl)
+
+/-- Split `l` into maps of at most 512 entries each; after `fuel` chunks, folds the tail into
+    one final map. -/
+def ofListChunks : Nat → List (Nat × α) → List (NatMap α)
+  | _, [] => []
+  | 0, l => [l.foldr (fun e m => m.insert e.1 e.2) .empty]
+  | fuel + 1, l =>
+    let (m, tl) := ofListChunk 512 l
+    m :: ofListChunks fuel tl
+
+/-- The map of a list of entries: a key's entry is its first in the list. -/
+def ofList (l : List (Nat × α)) : NatMap α := mergeAll (ofListChunks 1024 l)
+
+@[simp] theorem ofList_nil : ofList ([] : List (Nat × α)) = .empty := rfl
+
+private theorem find?_foldr_ofList (l : List (Nat × α)) (k : Nat) :
+    (l.foldr (fun e (m : NatMap α) => m.insert e.1 e.2) .empty).find? k = l.lookup k := by
   induction l with
   | nil => rfl
   | cons e l ih =>
-    simp only [ofList, List.foldr_cons] at ih ⊢
+    simp only [List.foldr_cons]
     rw [find?_insert, ih]
     cases h : (k == e.1) with
     | true =>
@@ -295,16 +508,72 @@ theorem find?_ofList (l : List (Nat × α)) (k : Nat) : (ofList l).find? k = l.l
       have hne : k ≠ e.1 := fun he => by subst he; exact Bool.false_ne_true (h.symm.trans (Nat.beq_refl _))
       simp only [List.lookup, h, hne, ↓reduceIte]
 
+private theorem find?_ofListChunk : ∀ (rem : Nat) (l : List (Nat × α)) (k : Nat),
+    ((ofListChunk rem l).1.find? k).or ((ofListChunk rem l).2.lookup k) = l.lookup k
+  | rem, [], _ => by cases rem <;> rfl
+  | 0, e :: rest, _ => rfl
+  | rem + 1, e :: rest, k => by
+    simp only [ofListChunk]
+    rw [find?_insert]
+    cases h : (k == e.1) with
+    | true =>
+      have heq : k = e.1 := Nat.eq_of_beq_eq_true h
+      simp only [List.lookup, h, ite_eq_left heq]
+      rfl
+    | false =>
+      have hne : k ≠ e.1 := fun he => by subst he; exact Bool.false_ne_true (h.symm.trans (Nat.beq_refl _))
+      simp only [List.lookup, h, hne, ↓reduceIte]
+      exact find?_ofListChunk rem rest k
+
+private theorem findSome?_ofListChunks : ∀ (fuel : Nat) (l : List (Nat × α)) (k : Nat),
+    (ofListChunks fuel l).findSome? (·.find? k) = l.lookup k
+  | fuel, [], _ => by cases fuel <;> rfl
+  | 0, e :: rest, k => by
+    simp only [ofListChunks, List.findSome?_cons, List.findSome?_nil]
+    rw [find?_foldr_ofList]
+    cases (e :: rest).lookup k <;> rfl
+  | fuel + 1, e :: rest, k => by
+    simp only [ofListChunks, List.findSome?_cons]
+    rw [findSome?_ofListChunks fuel (ofListChunk 512 (e :: rest)).2 k]
+    have h := find?_ofListChunk 512 (e :: rest) k
+    cases hm : (ofListChunk 512 (e :: rest)).1.find? k with
+    | some v => rw [hm] at h; exact h
+    | none => rw [hm] at h; exact h
+
+theorem find?_ofList (l : List (Nat × α)) (k : Nat) : (ofList l).find? k = l.lookup k := by
+  rw [ofList, find?_mergeAll]
+  exact findSome?_ofListChunks 1024 l k
+
+/-- Insert up to `rem` leading elements of `l` into a map keyed by `key` (first occurrence
+    wins), returning the map and the remaining suffix. -/
+def ofListByChunk (key : α → Nat) : Nat → List α → NatMap α × List α
+  | _, [] => (.empty, [])
+  | 0, l => (.empty, l)
+  | rem + 1, a :: rest =>
+    let (m, tl) := ofListByChunk key rem rest
+    (m.insert (key a) a, tl)
+
+/-- Split `l` into maps of at most 512 elements each keyed by `key`; after `fuel` chunks, folds
+    the tail into one final map. -/
+def ofListByChunks (key : α → Nat) : Nat → List α → List (NatMap α)
+  | _, [] => []
+  | 0, l => [l.foldr (fun a m => m.insert (key a) a) .empty]
+  | fuel + 1, l =>
+    let (m, tl) := ofListByChunk key 512 l
+    m :: ofListByChunks key fuel tl
+
 /-- The map of a list keyed by a function of its elements: an element is the first of its
     key. -/
-def ofListBy (key : α → Nat) (l : List α) : NatMap α := l.foldr (fun a m => m.insert (key a) a) .empty
+def ofListBy (key : α → Nat) (l : List α) : NatMap α := mergeAll (ofListByChunks key 1024 l)
 
-theorem find?_ofListBy (key : α → Nat) (l : List α) (k : Nat) :
-    (ofListBy key l).find? k = l.find? (key · == k) := by
+@[simp] theorem ofListBy_nil (key : α → Nat) : ofListBy key ([] : List α) = .empty := rfl
+
+private theorem find?_foldr_ofListBy (key : α → Nat) (l : List α) (k : Nat) :
+    (l.foldr (fun a (m : NatMap α) => m.insert (key a) a) .empty).find? k = l.find? (key · == k) := by
   induction l with
   | nil => rfl
   | cons a l ih =>
-    simp only [ofListBy, List.foldr_cons] at ih ⊢
+    simp only [List.foldr_cons]
     rw [find?_insert, ih]
     cases h : (key a == k) with
     | true =>
@@ -313,6 +582,44 @@ theorem find?_ofListBy (key : α → Nat) (l : List α) (k : Nat) :
     | false =>
       have hne : k ≠ key a := fun he => by subst he; exact Bool.false_ne_true (h.symm.trans (Nat.beq_refl _))
       simp only [List.find?, h, hne, ↓reduceIte]
+
+private theorem find?_ofListByChunk (key : α → Nat) : ∀ (rem : Nat) (l : List α) (k : Nat),
+    ((ofListByChunk key rem l).1.find? k).or ((ofListByChunk key rem l).2.find? (key · == k)) =
+      l.find? (key · == k)
+  | rem, [], _ => by cases rem <;> rfl
+  | 0, a :: rest, _ => rfl
+  | rem + 1, a :: rest, k => by
+    simp only [ofListByChunk]
+    rw [find?_insert]
+    cases h : (key a == k) with
+    | true =>
+      have heq : k = key a := (Nat.eq_of_beq_eq_true h).symm
+      simp only [List.find?, h, ite_eq_left heq]
+      rfl
+    | false =>
+      have hne : k ≠ key a := fun he => by subst he; exact Bool.false_ne_true (h.symm.trans (Nat.beq_refl _))
+      simp only [List.find?, h, hne, ↓reduceIte]
+      exact find?_ofListByChunk key rem rest k
+
+private theorem findSome?_ofListByChunks (key : α → Nat) : ∀ (fuel : Nat) (l : List α) (k : Nat),
+    (ofListByChunks key fuel l).findSome? (·.find? k) = l.find? (key · == k)
+  | fuel, [], _ => by cases fuel <;> rfl
+  | 0, a :: rest, k => by
+    simp only [ofListByChunks, List.findSome?_cons, List.findSome?_nil]
+    rw [find?_foldr_ofListBy]
+    cases (a :: rest).find? (key · == k) <;> rfl
+  | fuel + 1, a :: rest, k => by
+    simp only [ofListByChunks, List.findSome?_cons]
+    rw [findSome?_ofListByChunks key fuel (ofListByChunk key 512 (a :: rest)).2 k]
+    have h := find?_ofListByChunk key 512 (a :: rest) k
+    cases hm : (ofListByChunk key 512 (a :: rest)).1.find? k with
+    | some v => rw [hm] at h; exact h
+    | none => rw [hm] at h; exact h
+
+theorem find?_ofListBy (key : α → Nat) (l : List α) (k : Nat) :
+    (ofListBy key l).find? k = l.find? (key · == k) := by
+  rw [ofListBy, find?_mergeAll]
+  exact findSome?_ofListByChunks key 1024 l k
 
 end NatMap
 

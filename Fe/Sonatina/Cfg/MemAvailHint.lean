@@ -183,23 +183,62 @@ private theorem insertVar_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
   · next hxy => subst hxy; exact (Option.some.inj hy).symm
   · exact hM y vs hy
 
+/-- Insert `computeVarScope D T` for up to `rem` leading facts into a map, returning the map
+    and the remaining suffix. -/
+def vsMapFactsChunk (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) :
+    Nat → List Fact → Steps.NatMap VarScope × List Fact
+  | _, [] => (.empty, [])
+  | 0, fs => (.empty, fs)
+  | rem + 1, φ :: rest =>
+    let (m, tl) := vsMapFactsChunk D T rem rest
+    let m := match φ.val with
+      | .var x => m.insert x (computeVarScope D T x)
+      | .imm .. => m
+    (m.insert φ.root (computeVarScope D T φ.root), tl)
+
+/-- Split a fact list into `VarScope` maps of at most 256 facts each. -/
+def vsMapFactsChunks (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) :
+    Nat → List Fact → List (Steps.NatMap VarScope)
+  | _, [] => []
+  | 0, fs => [fs.foldl (fun M φ =>
+      let M := M.insert φ.root (computeVarScope D T φ.root)
+      match φ.val with
+      | .var x => M.insert x (computeVarScope D T x)
+      | .imm .. => M) .empty]
+  | fuel + 1, fs =>
+    let (m, tl) := vsMapFactsChunk D T 256 fs
+    m :: vsMapFactsChunks D T fuel tl
+
 /-- Build a `VarScope` cache for every variable occurring in `R` (empty when `T.euler` is empty, avoiding
     nested `find?` thunks in kernel reduction). -/
 def vsMapOfEntry (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) : Steps.NatMap VarScope :=
   if T.euler.isEmpty then .empty
-  else R.foldl (fun M (_, fs) =>
-    fs.foldl (fun M φ =>
-      let M := M.insert φ.root (computeVarScope D T φ.root)
-      match φ.val with
-      | .var x => M.insert x (computeVarScope D T x)
-      | .imm .. => M) M) .empty
+  else Steps.NatMap.mergeAll (R.map fun (_, fs) => Steps.NatMap.mergeAll (vsMapFactsChunks D T 64 fs))
 
-private theorem vsMapOfEntry_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) :
-    ∀ y vs, (vsMapOfEntry D T R).find? y = some vs → vs = computeVarScope D T y := by
-  unfold vsMapOfEntry
-  split
-  · intro _ _ h; simp at h
-  · have hfs : ∀ (fs : List Fact) (M : Steps.NatMap VarScope),
+private theorem vsMapFactsChunk_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) :
+    ∀ (rem : Nat) (fs : List Fact) (y : Nat) (vs : VarScope),
+      (vsMapFactsChunk D T rem fs).1.find? y = some vs → vs = computeVarScope D T y
+  | rem, [], _, _, h => by cases rem <;> simp [vsMapFactsChunk] at h
+  | 0, _ :: _, _, _, h => by simp [vsMapFactsChunk] at h
+  | rem + 1, φ :: rest, y, vs, h => by
+    simp only [vsMapFactsChunk] at h
+    have ih := vsMapFactsChunk_valid D T rem rest
+    have hval : ∀ y vs, ((match φ.val with
+        | .var x => (vsMapFactsChunk D T rem rest).1.insert x (computeVarScope D T x)
+        | .imm .. => (vsMapFactsChunk D T rem rest).1).find? y = some vs) → vs = computeVarScope D T y := by
+      cases φ.val with
+      | var x => exact insertVar_valid D T ih x
+      | imm _ _ => exact ih
+    exact insertVar_valid D T hval φ.root y vs h
+
+private theorem vsMapFactsChunks_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) :
+    ∀ (fuel : Nat) (fs : List Fact),
+      ∀ m ∈ vsMapFactsChunks D T fuel fs, ∀ y vs, m.find? y = some vs → vs = computeVarScope D T y
+  | fuel, [], m, hm => by cases fuel <;> cases hm
+  | 0, φ :: rest, m, hm => by
+    simp only [vsMapFactsChunks, List.mem_singleton] at hm
+    subst hm
+    have hfs : ∀ (fs : List Fact) (M : Steps.NatMap VarScope),
         (∀ y vs, M.find? y = some vs → vs = computeVarScope D T y) →
         ∀ y vs, (fs.foldl (fun M φ =>
           let M := M.insert φ.root (computeVarScope D T φ.root)
@@ -208,28 +247,39 @@ private theorem vsMapOfEntry_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTr
       intro fs
       induction fs with
       | nil => intro M hM; exact hM
-      | cons φ rest ih =>
+      | cons φ' rest' ih =>
         intro M hM
         simp only [List.foldl_cons]
         apply ih
-        have h1 := insertVar_valid D T hM φ.root
-        cases hval : φ.val with
+        have h1 := insertVar_valid D T hM φ'.root
+        cases hval : φ'.val with
         | var x => exact insertVar_valid D T h1 x
         | imm _ _ => exact h1
-    have hR : ∀ (E : Entry) (M : Steps.NatMap VarScope),
-        (∀ y vs, M.find? y = some vs → vs = computeVarScope D T y) →
-        ∀ y vs, (E.foldl (fun M (_, fs) =>
-          fs.foldl (fun M φ =>
-            let M := M.insert φ.root (computeVarScope D T φ.root)
-            match φ.val with | .var x => M.insert x (computeVarScope D T x) | .imm .. => M) M) M).find? y = some vs →
-          vs = computeVarScope D T y := by
-      intro E
-      induction E with
-      | nil => intro M hM; exact hM
-      | cons p rest ih =>
-        intro M hM
-        exact ih _ (hfs p.2 M hM)
-    exact hR R .empty (fun _ _ h => by simp at h)
+    exact hfs (φ :: rest) .empty (fun _ _ h => by simp at h)
+  | fuel + 1, φ :: rest, m, hm => by
+    simp only [vsMapFactsChunks, List.mem_cons] at hm
+    rcases hm with rfl | hm'
+    · exact vsMapFactsChunk_valid D T 256 (φ :: rest)
+    · exact vsMapFactsChunks_valid D T fuel (vsMapFactsChunk D T 256 (φ :: rest)).2 m hm'
+
+private theorem mergeAll_varScope_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
+    {ms : List (Steps.NatMap VarScope)}
+    (hms : ∀ m ∈ ms, ∀ y vs, m.find? y = some vs → vs = computeVarScope D T y) :
+    ∀ y vs, (Steps.NatMap.mergeAll ms).find? y = some vs → vs = computeVarScope D T y := by
+  intro y vs hy
+  rw [Steps.NatMap.find?_mergeAll] at hy
+  obtain ⟨m, hm, hmy⟩ := List.exists_of_findSome?_eq_some hy
+  exact hms m hm y vs hmy
+
+private theorem vsMapOfEntry_valid (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (R : Entry) :
+    ∀ y vs, (vsMapOfEntry D T R).find? y = some vs → vs = computeVarScope D T y := by
+  unfold vsMapOfEntry
+  split
+  · intro _ _ h; simp at h
+  · refine mergeAll_varScope_valid D T ?_
+    intro m hm
+    obtain ⟨⟨_, fs⟩, _, rfl⟩ := List.mem_map.mp hm
+    exact mergeAll_varScope_valid D T (vsMapFactsChunks_valid D T 64 fs)
 
 /-- Check `inScopeAt D T blk x` using precomputed `tbOpt`, `noPhis`, and `VarScope` cache `M`. -/
 def inScopeFast (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (M : Steps.NatMap VarScope)
@@ -317,33 +367,82 @@ private theorem allEntryOk_eq (D : Steps.NatMap Steps.Def) (T : Steps.DomTree)
     allEntryOk D T M blk fs = fs.all (Fact.entryOk D T blk) :=
   allEntryOk_go_eq D T hM blk none (fun _ _ h => by cases h) fs
 
+/-- Bucket up to `rem` leading facts by byte offset `φ.off`, returning the map and the
+    remaining suffix. -/
+def factsBucketChunk : Nat → List Fact → Steps.NatMap (List Fact) × List Fact
+  | _, [] => (.empty, [])
+  | 0, fs => (.empty, fs)
+  | rem + 1, φ :: rest =>
+    let (m, tl) := factsBucketChunk rem rest
+    (m.insert φ.off (φ :: (m.find? φ.off).getD []), tl)
+
+/-- Split a fact list into offset-bucketed maps of at most 256 facts each. -/
+def factsBucketChunks : Nat → List Fact → List (Steps.NatMap (List Fact))
+  | _, [] => []
+  | 0, fs => [fs.foldl (fun m φ => m.insert φ.off (φ :: (m.find? φ.off).getD [])) .empty]
+  | fuel + 1, fs =>
+    let (m, tl) := factsBucketChunk 256 fs
+    m :: factsBucketChunks fuel tl
+
 /-- Bucket facts by byte offset `φ.off` into a `NatMap (List Fact)` for O(1) membership queries. -/
 def factsBucket (ex : List Fact) : Steps.NatMap (List Fact) :=
-  ex.foldl (fun m φ => m.insert φ.off (φ :: (m.find? φ.off).getD [])) .empty
+  Steps.NatMap.mergeAllWith (· ++ ·) (factsBucketChunks 64 ex)
+
+private theorem factsBucket_foldl_contains (ex : List Fact) (m : Steps.NatMap (List Fact)) (φ : Fact) :
+    (((ex.foldl (fun m ψ => m.insert ψ.off (ψ :: (m.find? ψ.off).getD [])) m).find? φ.off).getD []).contains φ =
+      (((m.find? φ.off).getD []).contains φ || ex.contains φ) := by
+  induction ex generalizing m with
+  | nil => simp
+  | cons ψ rest ih =>
+    simp only [List.foldl_cons, ih, Steps.NatMap.find?_insert, List.contains_cons]
+    by_cases hoff : φ.off = ψ.off
+    · simp only [hoff, ↓reduceIte, Option.getD_some, List.contains_cons]
+      cases (φ == ψ) <;> simp
+    · have hne : (φ == ψ) = false := by
+        cases h : (φ == ψ) with
+        | false => rfl
+        | true =>
+          have heq : φ = ψ := eq_of_beq h
+          exact absurd (congrArg Fact.off heq) hoff
+      simp only [hoff, ↓reduceIte, hne, Bool.false_or]
+
+private theorem factsBucketChunk_contains : ∀ (rem : Nat) (fs : List Fact) (φ : Fact),
+    ((((factsBucketChunk rem fs).1.find? φ.off).getD []).contains φ || (factsBucketChunk rem fs).2.contains φ) =
+      fs.contains φ
+  | rem, [], _ => by cases rem <;> rfl
+  | 0, _ :: _, _ => by simp [factsBucketChunk]
+  | rem + 1, ψ :: rest, φ => by
+    simp only [factsBucketChunk, Steps.NatMap.find?_insert, List.contains_cons]
+    have ih := factsBucketChunk_contains rem rest φ
+    by_cases hoff : φ.off = ψ.off
+    · simp only [hoff, ↓reduceIte, Option.getD_some, List.contains_cons]
+      rw [← hoff, Bool.or_assoc, ih]
+    · have hne : (φ == ψ) = false := by
+        cases h : (φ == ψ) with
+        | false => rfl
+        | true =>
+          have heq : φ = ψ := eq_of_beq h
+          exact absurd (congrArg Fact.off heq) hoff
+      simp only [hoff, ↓reduceIte, hne, Bool.false_or, ih]
+
+private theorem factsBucketChunks_contains : ∀ (fuel : Nat) (fs : List Fact) (φ : Fact),
+    (factsBucketChunks fuel fs).any (fun m => ((m.find? φ.off).getD []).contains φ) = fs.contains φ
+  | fuel, [], _ => by cases fuel <;> rfl
+  | 0, ψ :: rest, φ => by
+    simp only [factsBucketChunks, List.any_cons, List.any_nil, Bool.or_false,
+      factsBucket_foldl_contains, Steps.NatMap.find?_empty, Option.getD_none, List.contains_nil,
+      Bool.false_or]
+  | fuel + 1, ψ :: rest, φ => by
+    simp only [factsBucketChunks, List.any_cons]
+    rw [factsBucketChunks_contains fuel (factsBucketChunk 256 (ψ :: rest)).2 φ]
+    exact factsBucketChunk_contains 256 (ψ :: rest) φ
 
 private theorem factsBucket_contains (ex : List Fact) (φ : Fact) :
     (((factsBucket ex).find? φ.off).getD []).contains φ = ex.contains φ := by
-  have hgo : ∀ (l : List Fact) (m : Steps.NatMap (List Fact)),
-      (((l.foldl (fun m ψ => m.insert ψ.off (ψ :: (m.find? ψ.off).getD [])) m).find? φ.off).getD []).contains φ =
-        (((m.find? φ.off).getD []).contains φ || l.contains φ) := by
-    intro l
-    induction l with
-    | nil => intro m; simp
-    | cons ψ rest ih =>
-      intro m
-      simp only [List.foldl_cons, ih, Steps.NatMap.find?_insert, List.contains_cons]
-      by_cases hoff : φ.off = ψ.off
-      · simp only [hoff, ↓reduceIte, Option.getD_some, List.contains_cons]
-        cases (φ == ψ) <;> simp
-      · have hne : (φ == ψ) = false := by
-          cases h : (φ == ψ) with
-          | false => rfl
-          | true =>
-            have heq : φ = ψ := eq_of_beq h
-            exact absurd (congrArg Fact.off heq) hoff
-        simp only [hoff, ↓reduceIte, hne, Bool.false_or]
-  have h0 := hgo ex .empty
-  simpa [factsBucket] using h0
+  unfold factsBucket
+  rw [Steps.NatMap.any_find?_mergeAllWith (· ++ ·) (fun o => (o.getD []).contains φ) rfl
+    (fun a b => List.contains_append)]
+  exact factsBucketChunks_contains 64 ex φ
 
 /-- Fast `fs.all ex.contains`: O(n) exact-equality fast path, linear scan for `ex.length ≤ 64`,
     offset-bucketed `NatMap` otherwise. -/
