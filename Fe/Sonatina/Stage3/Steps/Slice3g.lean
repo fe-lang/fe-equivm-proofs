@@ -404,4 +404,141 @@ theorem globalsRead_of_module_eq {U M : Select.Handover} {si sr : List (String �
   rw [hs, hg]
   exact ⟨hR, hI⟩
 
+/-- `Early.Head.withDecls` keeps the section's symbol table. -/
+private theorem withDecls_symbols (S : HSection) (d : Option Early.Head.Decls) :
+    (Early.Head.withDecls S d).symbols = S.symbols := by
+  cases d <;> rfl
+
+private theorem dChanged_before_symbols (c : Early.Head.DChanged) (h : H.Object) :
+    (c.before h).init.symbols = h.init.symbols ∧ (c.before h).runtime.symbols = h.runtime.symbols :=
+  ⟨withDecls_symbols _ _, withDecls_symbols _ _⟩
+
+private theorem slot_apply_symbols {α : Type} (b : α → H.Object → H.Object)
+    (hb : ∀ a h, (b a h).init.symbols = h.init.symbols ∧ (b a h).runtime.symbols = h.runtime.symbols)
+    (s : Early.Head.Slot α) (h : H.Object) :
+    (s.apply b h).init.symbols = h.init.symbols ∧ (s.apply b h).runtime.symbols = h.runtime.symbols := by
+  cases s with
+  | step a => exact hb a h
+  | unread _ => exact ⟨rfl, rfl⟩
+
+private theorem subsBefore_symbols : ∀ (ss : List Group.Sub) (h : H.Object),
+    (Group.subsBefore ss h).init.symbols = h.init.symbols ∧
+      (Group.subsBefore ss h).runtime.symbols = h.runtime.symbols
+  | [], _ => ⟨rfl, rfl⟩
+  | _ :: ss, h => subsBefore_symbols ss h
+
+private theorem group_changed_before_symbols (c : Group.Changed) (h : H.Object) :
+    (c.before h).init.symbols = h.init.symbols ∧ (c.before h).runtime.symbols = h.runtime.symbols :=
+  subsBefore_symbols c.steps (c.dropped.before h)
+
+private theorem group_before_symbols : ∀ (cs : List Group.Step) (h : H.Object),
+    (Group.before cs h).init.symbols = h.init.symbols ∧
+      (Group.before cs h).runtime.symbols = h.runtime.symbols
+  | [], _ => ⟨rfl, rfl⟩
+  | c :: cs, h =>
+    have hs := slot_apply_symbols Group.Changed.before group_changed_before_symbols c (Group.before cs h)
+    have ih := group_before_symbols cs h
+    ⟨hs.1.trans ih.1, hs.2.trans ih.2⟩
+
+private theorem roundsBefore_symbols : ∀ (cs : List Pre.Changed) (h : H.Object),
+    (Early.roundsBefore cs h).init.symbols = h.init.symbols ∧
+      (Early.roundsBefore cs h).runtime.symbols = h.runtime.symbols
+  | [], _ => ⟨rfl, rfl⟩
+  | _ :: cs, h => roundsBefore_symbols cs h
+
+private theorem pre_before_symbols (r : Pre.Rec) (h : H.Object) :
+    (r.before h).init.symbols = h.init.symbols ∧ (r.before h).runtime.symbols = h.runtime.symbols :=
+  ⟨rfl, rfl⟩
+
+private theorem mem_before_symbols (m : Mem.Rec) (h : H.Object) :
+    (m.before h).init.symbols = h.init.symbols ∧ (m.before h).runtime.symbols = h.runtime.symbols :=
+  group_before_symbols m.rawMemoryCleanup h
+
+private theorem early_before_symbols (e : Early.Rec) (h : H.Object) :
+    (e.before h).init.symbols = h.init.symbols ∧ (e.before h).runtime.symbols = h.runtime.symbols :=
+  have h1 := roundsBefore_symbols e.evmLegalizeAdce
+    (e.evmLegalizeCfgCleanup.before (e.postEvmLegalizeCfgCleanup.before
+      (Group.before e.aggregateCleanup (e.postValidatePrune.before h))))
+  have h2 := group_before_symbols e.aggregateCleanup (e.postValidatePrune.before h)
+  ⟨h1.1.trans h2.1, h1.2.trans h2.2⟩
+
+private theorem head_before_symbols (d : Early.Head.Rec) (h : H.Object) :
+    (d.before h).init.symbols = h.init.symbols ∧ (d.before h).runtime.symbols = h.runtime.symbols :=
+  have h1 := slot_apply_symbols Pre.Changed.before (fun _ _ => ⟨rfl, rfl⟩) d.expandAbi
+    (d.pruneFuncs.apply Prune.Dropped.before (d.evmLegalize.apply Early.Head.DChanged.before h))
+  have h2 := slot_apply_symbols Prune.Dropped.before (fun _ _ => ⟨rfl, rfl⟩) d.pruneFuncs
+    (d.evmLegalize.apply Early.Head.DChanged.before h)
+  have h3 := slot_apply_symbols Early.Head.DChanged.before dChanged_before_symbols d.evmLegalize h
+  ⟨(h1.1.trans h2.1).trans h3.1, (h1.2.trans h2.2).trans h3.2⟩
+
+private theorem front_before_symbols (f : Early.Front.Rec) (h : H.Object) :
+    (f.before h).init.symbols = h.init.symbols ∧ (f.before h).runtime.symbols = h.runtime.symbols :=
+  have h1 := group_before_symbols f.constref
+    (f.constData.apply Early.Head.DChanged.before (f.objectCombine.apply Pre.Changed.before
+      (f.objOutParam.apply Pre.Changed.before (f.objByvalAbi.apply Pre.Changed.before
+        (f.objAbiElide.apply Pre.Changed.before (f.objLoadStore.apply Pre.Changed.before
+          (f.objLower.apply Early.Head.DChanged.before h)))))))
+  have h2 := slot_apply_symbols Early.Head.DChanged.before dChanged_before_symbols f.constData
+    (f.objectCombine.apply Pre.Changed.before (f.objOutParam.apply Pre.Changed.before
+      (f.objByvalAbi.apply Pre.Changed.before (f.objAbiElide.apply Pre.Changed.before
+        (f.objLoadStore.apply Pre.Changed.before (f.objLower.apply Early.Head.DChanged.before h))))))
+  have h3 := slot_apply_symbols Pre.Changed.before (fun _ _ => ⟨rfl, rfl⟩) f.objectCombine
+    (f.objOutParam.apply Pre.Changed.before (f.objByvalAbi.apply Pre.Changed.before
+      (f.objAbiElide.apply Pre.Changed.before (f.objLoadStore.apply Pre.Changed.before
+        (f.objLower.apply Early.Head.DChanged.before h)))))
+  have h4 := slot_apply_symbols Pre.Changed.before (fun _ _ => ⟨rfl, rfl⟩) f.objOutParam
+    (f.objByvalAbi.apply Pre.Changed.before (f.objAbiElide.apply Pre.Changed.before
+      (f.objLoadStore.apply Pre.Changed.before (f.objLower.apply Early.Head.DChanged.before h))))
+  have h5 := slot_apply_symbols Pre.Changed.before (fun _ _ => ⟨rfl, rfl⟩) f.objByvalAbi
+    (f.objAbiElide.apply Pre.Changed.before (f.objLoadStore.apply Pre.Changed.before
+      (f.objLower.apply Early.Head.DChanged.before h)))
+  have h6 := slot_apply_symbols Pre.Changed.before (fun _ _ => ⟨rfl, rfl⟩) f.objAbiElide
+    (f.objLoadStore.apply Pre.Changed.before (f.objLower.apply Early.Head.DChanged.before h))
+  have h7 := slot_apply_symbols Pre.Changed.before (fun _ _ => ⟨rfl, rfl⟩) f.objLoadStore
+    (f.objLower.apply Early.Head.DChanged.before h)
+  have h8 := slot_apply_symbols Early.Head.DChanged.before dChanged_before_symbols f.objLower h
+  ⟨(((((((h1.1.trans h2.1).trans h3.1).trans h4.1).trans h5.1).trans h6.1).trans h7.1).trans h8.1),
+   (((((((h1.2.trans h2.2).trans h3.2).trans h4.2).trans h5.2).trans h6.2).trans h7.2).trans h8.2)⟩
+
+/-- The section pipeline preserves both sections' symbol tables: every pass only updates functions and declarations. -/
+theorem pipe_before_symbols (f : Early.Front.Rec) (d : Early.Head.Rec) (e : Early.Rec)
+    (m : Mem.Rec) (r : Pre.Rec) (h : H.Object) :
+    (f.before (d.before (e.before (m.before (r.before h))))).init.symbols = h.init.symbols ∧
+    (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols = h.runtime.symbols :=
+  have h1 := front_before_symbols f (d.before (e.before (m.before (r.before h))))
+  have h2 := head_before_symbols d (e.before (m.before (r.before h)))
+  have h3 := early_before_symbols e (m.before (r.before h))
+  have h4 := mem_before_symbols m (r.before h)
+  have h5 := pre_before_symbols r h
+  ⟨(((h1.1.trans h2.1).trans h3.1).trans h4.1).trans h5.1,
+   (((h1.2.trans h2.2).trans h3.2).trans h4.2).trans h5.2⟩
+
+/-- Witness-passing `slice3g_sound`, using `slice3f_sound_with` and `ModOpt.check_sound`. -/
+theorem slice3g_sound_with {plan : String → SpillPlan} {s : Sidecar} {h h' : H.Object}
+    {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec} {d : Early.Head.Rec} {f : Early.Front.Rec}
+    {rr ri : Record} {U M : Select.Handover} {mo : ModOpt.Rec}
+    (hv : s.validate = true) (hc : Fe.Sonatina.Check.checkWith plan s = true)
+    (hp : s.placeCheckWith plan h' rr ri = true) (he : S13.check h h' = true)
+    (hpre : Pre.check r h = true) (hmem : Mem.check m (r.before h) = true)
+    (hearly : Early.check e (m.before (r.before h)) = true)
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
+    (hsel : Select.check M.module M.initEntry M.runtimeEntry
+      (f.before (d.before (e.before (m.before (r.before h))))) = true)
+    (hmo : ModOpt.check U M mo
+      (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+      (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols = true) :
+    RefinesOnH .P1 (s.code "runtime")
+        (Object.ofModule U.module U.initEntry U.runtimeEntry
+          (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+          (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols) CalldataFits ∧
+      RefinesDeployH .P1 (s.code "init")
+        (Object.ofModule U.module U.initEntry U.runtimeEntry
+          (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+          (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
+        (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
+  obtain ⟨hR, hD⟩ := slice3f_sound_with hv hc hp he hpre hmem hearly hhead hfront hsel
+  have hq := ModOpt.check_sound (s.code "runtime") (s.code "init") hmo
+  exact ⟨hR.of_frame hq, hD.of_frame hq⟩
+
 end Fe.Sonatina.Stage3.Place
