@@ -646,14 +646,16 @@ def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : 
   exactKeys "a plan" planKeys p
   let symbol ← p.getObjValAs? String "symbol"
   let some f := U.func? symbol | throw s!"no U function {symbol}"
-  let isMappingSlot : Bool :=
+  let isSpecialBody : Bool :=
     match (p.getObjVal? "origin").toOption.bind fun o =>
       (o.getObjVal? "body").toOption.bind fun b =>
         (b.getObjValAs? String "key").toOption with
-    | some k => k.startsWith "std::evm::layout::mapping_slot<"
+    | some k =>
+      k.startsWith "std::evm::layout::mapping_slot<" ||
+      (k.splitOn " as std::evm::event::Event>::emit<").length == 2
     | none => false
   let gaps ← gapsWhy f p
-  unless gaps.isEmpty || isMappingSlot do throw s!"gaps: {", ".intercalate gaps}"
+  unless gaps.isEmpty || isSpecialBody do throw s!"gaps: {", ".intercalate gaps}"
   discard <| listAt p "elided"
   discard <| listAt p "coercions"
   let (o, body?) ← origin P keyOf (← p.getObjVal? "origin")

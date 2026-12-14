@@ -92,7 +92,7 @@ private theorem valRel_cellsSome {G : W} {s s' : InterpState}
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G s' c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs →
       FieldsRel G s' cs xs hs)
-    ?word ?erased ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h hr
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h hr
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -926,7 +926,7 @@ private theorem enterMappingSlot_ok {P : Program} {host : Fe.Host.Host Fe.EVM.En
                 · refine ⟨.inr fun ⟨e, he, heq⟩ => by have := hobjsLt e he; simp [cKey, s0Base] at heq; omega,
                     v1, v1, by simp [s0', cKey], rfl, ValRel.cellsKeepAll hkeep' hOwn⟩
               | _ => simp [htk1] at hcap1
-        | word _ _ | erased | stateRef _ | agg _ | str | zeroRef | laneRef _ _ _ _ _ | statePtr _ | obj _ | memWord =>
+        | word _ _ | erased | erasedCap | stateRef _ | agg _ | str | zeroRef | laneRef _ _ _ _ _ | statePtr _ | obj _ | memWord =>
           simp only [isSnapCls, Bool.false_eq_true, ↓reduceIte, Bool.not_eq_true'] at hcap1
           dsimp only at hvr1
           refine ⟨s0Base, v1, by simp [s0Base], hs0Bc, hkeepB, fun h => Bool.noConfusion h,

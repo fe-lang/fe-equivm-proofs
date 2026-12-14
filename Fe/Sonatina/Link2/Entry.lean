@@ -130,6 +130,19 @@ def inputVals (r : FnRec) (b : Body) : List (ValueId × Class) :=
     | .param index _ _, .value v => some (v, inputClass r index)
     | _, _ => none
 
+/-- Like `inputVals`, additionally assigning `.erasedCap` to erased capability parameters when `allowCap = true`. -/
+def inputValsB (allowCap : Bool) (P : Program) (r : FnRec) (b : Body) : List (ValueId × Class) :=
+  b.inputs.toList.filterMap fun input => match input.input, input.target with
+    | .param index _ _, .value v =>
+      let c := inputClass r index
+      let isCap : Bool :=
+        match b.values[v]?.bind (fun info => P.types[info.ty]?) with
+        | some ti => match ti.kind with | .capability .. => true | _ => false
+        | none => false
+      let c' := if allowCap && c == .erased && isCap then .erasedCap else c
+      some (v, c')
+    | _, _ => none
+
 /-- The slot state the root inputs give: each parameter's place holds what the U parameter that carries its argument
     holds, of that parameter's class. -/
 def inputSlots (r : FnRec) (b : Body) (params : List (Nat × Fe.Sonatina.Ty)) : SlotAbs :=
@@ -141,6 +154,15 @@ def inputSlots (r : FnRec) (b : Body) (params : List (Nat × Fe.Sonatina.Ty)) : 
     `params` bound, the parameters' places U promotes holding their arguments (`inputSlots`). -/
 def entryAbs (_P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
   { dN := inputVals r b, dU := params.map (·.1), slots := inputSlots r b params }
+
+/-- Budgeted entry state: identical to `entryAbs` when `allowCap = false`, and promotes erased capability parameters
+    to `.erasedCap` when `allowCap = true`. -/
+def entryAbsB (allowCap : Bool) (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
+  { dN := inputValsB allowCap P r b, dU := params.map (·.1), slots := inputSlots r b params }
+
+theorem entryAbsB_false (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) :
+    entryAbsB false P b r params = entryAbs P b r params := by
+  simp [entryAbsB, entryAbs, inputValsB, inputVals]
 
 /-! ## The frame `enter` makes -/
 
@@ -1146,16 +1168,19 @@ end Inputs
     operation, a fresh cell per local slot and parameter's place, each parameter's place holding its argument, and a
     frame at the body's entry, its first statement, that `Inv` relates to the environment the U function's parameters
     bind to `vs`, under `entryAbs`, the frame's own cells those from the call's on; `StRel` kept. -/
-theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fid : FuncId} {func : Func}
+theorem enter_soundB {allowCap : Bool} {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv}
+    {fid : FuncId} {func : Func}
     {owner : Owner} {proj dimpl : Bool} {res : TypeId} {b : Body} {r : FnRec}
     {params : List (Nat × Fe.Sonatina.Ty)} {W : W} {s : InterpState} {w : World} {args : Array Value}
     {effects : Array (Nat × Ref)} {vs : List Fe.Sonatina.H.Val} {structs : List (String × List Fe.Sonatina.Ty)}
     {env : HEnv} {hs : Fe.Sonatina.H.State}
     (hf : P.funcs[fid]? = some func) (hk : func.kind = .body owner proj dimpl res b)
     (hok : entryOk P b r params = true) (ha : ArgsRelB W s r args effects vs)
-    (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) (hsp : W.spent = 0) :
+    (hec : allowCap = true → r.func? = some fid → ErasedCapsRel P r args)
+    (hp : bindVals structs {} params vs = some env) (hrel : StRel W s w hs) (hsp : W.spent = 0)
+    (hfid : allowCap = true → r.func? = some fid) :
     ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ W G ∧
-      fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs P b r params) ∧
+      fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbsB allowCap P b r params) ∧
       StRel G s₀ w₀ hs := by
   have he := entryFacts hok
   -- the frame and the cells after the inputs
@@ -1297,11 +1322,11 @@ theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : Executio
     · next param p' hkind _ => exact .inr (by simp [slotRoot, hkind])
     · cases hro
   refine ⟨hbl, hst, ⟨hw, hpe, hbr, hss, ?_, ?_, ?_, ?_, hb, he.flags, by rw [hsz]; simp [frame0],
-    by rw [pushRoots_size] at hsize; omega, (fun _ _ _ h => nomatch h), by simp [entryAbs, hsp]⟩, hrel.keepCells hkeep₀⟩
+    by rw [pushRoots_size] at hsize; omega, (fun _ _ _ h => nomatch h), by simp [entryAbsB, hsp]⟩, hrel.keepCells hkeep₀⟩
   · -- the inputs' values: defined and related, of their arguments' classes
     intro v c hv
     have hv := Abs.mem_of_cls hv
-    simp only [entryAbs, inputVals, List.mem_filterMap] at hv
+    simp only [entryAbsB, inputValsB, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
     rcases inputOk_cases (he.inputs _ hm) with ⟨index, sp, v', info, tinfo, rfl, hvlt, hilt, hinfo, hti, hh, hcls_or⟩ |
       ⟨index, sp, k, -, -, -, rfl, -⟩
@@ -1335,11 +1360,39 @@ theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : Executio
         rcases harg hh a ha' with hrelA | ⟨c0, hsnapEq, hnr, hval0⟩
         · by_cases hce : inputClass r index = .erased
           · rw [hce] at hrelA ⊢
-            revert hrelA
-            cases (r.val v').bind (evalOp env) <;> intro hrelA
-            · trivial
-            · cases a <;> simp [ValRel] at hrelA
-          · rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨hcapCls, _⟩
+            have hvn : (r.val v').bind (evalOp env) = none := by
+              cases hrv : (r.val v').bind (evalOp env) with
+              | none => rfl
+              | some _ => rw [hrv] at hrelA; cases a <;> simp [ValRel] at hrelA
+            rw [hvn]
+            simp only [hinfo, Option.bind_some, hti]
+            cases hallow : allowCap with
+            | false => simp [ValRel]
+            | true =>
+              cases hck : tinfo.kind with
+              | capability ck tgt =>
+                simp only [beq_self_eq_true, Bool.and_self, ↓reduceIte]
+                have hecp : isErasedCapParam P b r index = true := by
+                  unfold isErasedCapParam
+                  have hceEq : (((r.params.find? (·.input == .param index)).map (·.cls)).getD .erased == .erased) = true := by
+                    unfold inputClass at hce; rw [hce]; rfl
+                  simp only [hceEq, Bool.true_and, Array.any_eq_true]
+                  obtain ⟨j, hj, hji⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hm)
+                  exact ⟨j, hj, by simp [hji, hinfo, hti, hck]⟩
+                have hrf := hfid hallow
+                have hecpP : isErasedCapParamP P r index = true := by
+                  simp [isErasedCapParamP, hrf, hf, hk, hecp]
+                have hplain : PlainErasedArg a := hec hallow hrf index a hecpP ha'
+                rw [hx]
+                unfold matRun
+                simp only [hti, Option.map_some, hck]
+                cases a with
+                | ref ref => exact hplain ref rfl
+                | _ => rfl
+              | _ => simp [ValRel]
+          · have hneB : (inputClass r index == .erased) = false := beq_false_of_ne hce
+            simp only [hneB, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+            rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨hcapCls, _⟩
             · have hcls : classOf P info.ty = some (inputClass r index) := by
                 simp only [valClass, hinfo, Option.bind_some] at hcl
                 rw [hcl, hor.resolve_right hce]
@@ -1359,6 +1412,8 @@ theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : Executio
               exact ValRel.mono W.le_refl (hkeep₀.weakenG W) _ hrelA
         · -- Owned non-ref value materialized into a fresh cell for a `.snap c0` (`view`) parameter!
           have hce : inputClass r index ≠ .erased := by rw [hsnapEq]; simp
+          have hneB : (inputClass r index == .erased) = false := beq_false_of_ne hce
+          simp only [hneB, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
           rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨hcapCls, _⟩
           · have hcls : classOf P info.ty = some (.snap c0) := by
               simp only [valClass, hinfo, Option.bind_some] at hcl
@@ -1387,7 +1442,7 @@ theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : Executio
   · -- each value held in a parameter
     intro v c hv k hk
     have hv := Abs.mem_of_cls hv
-    simp only [entryAbs, inputVals, List.mem_filterMap] at hv
+    simp only [entryAbsB, inputValsB, List.mem_filterMap] at hv
     obtain ⟨input, hm, htg⟩ := hv
     rcases inputOk_cases (he.inputs _ hm) with ⟨index, sp, v', _, _, rfl, -, -, -, -, hh, -⟩ |
       ⟨index, sp, k', -, -, -, rfl, -⟩
@@ -1436,7 +1491,7 @@ theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : Executio
         fun o c ho => ?_⟩
       -- the input that writes the root, and the U parameter that carries its argument
       have hm := mem_of_lookup ho
-      simp only [entryAbs, inputSlots, List.mem_filterMap] at hm
+      simp only [entryAbsB, inputSlots, List.mem_filterMap] at hm
       obtain ⟨input, hm, hin⟩ := hm
       rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, _, rfl, -⟩ |
         ⟨index, sp, k', -, p, c', rfl, -, -, -, -, hcar, hcf⟩
@@ -1484,7 +1539,7 @@ theorem enter_soundB {P : Program} {host : Fe.Host.Host Env World} {I : Executio
         exact ⟨_, h, rfl⟩
   · -- the U values the roots read: the parameters, those that carry the parameters' places' arguments
     intro j hj
-    simp only [entryAbs, rootVars, List.mem_append, List.mem_filterMap] at hj
+    simp only [entryAbsB, rootVars, List.mem_append, List.mem_filterMap] at hj
     rcases hj with ⟨⟨k, src⟩, hm, hsrc⟩ | ⟨⟨k, o, c⟩, hm, hj⟩
     · cases src with
       | param p =>
@@ -1516,6 +1571,8 @@ theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
     ∃ fr G s₀ w₀, EnterOk P host I fid args effects s w fr s₀ w₀ ∧ W ≤ G ∧ CellsKeep s.cells.size s s₀ W G ∧
       fr.block = b.entry ∧ fr.stmt = 0 ∧ Inv G s₀ s.cells.size P b r fr env (entryAbs P b r params) ∧
       StRel G s₀ w₀ hs :=
-  enter_soundB hf hk hok ha.toB hp hrel hsp
+  by
+    rw [← entryAbsB_false]
+    exact enter_soundB (allowCap := false) hf hk hok ha.toB (fun h => by cases h) hp hrel hsp (fun h => by cases h)
 
 end Fe.Link2

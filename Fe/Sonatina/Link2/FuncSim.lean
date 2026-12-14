@@ -5,6 +5,8 @@ import Fe.Sonatina.Link2.Blocks
 import Fe.Sonatina.Link2.Obj
 import Fe.Sonatina.Link2.MapEntry
 import Fe.Sonatina.Link2.MappingSlotBody
+import Fe.Sonatina.Link2.EventsBody
+import Fe.Sonatina.Link2.EventsLog
 
 /-!
 # `funcSim`: one U function simulates one normalized body (`s4/link2/POC-PLAN.md` §3.1, tips T2c, T4c7)
@@ -93,7 +95,7 @@ def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r :
       match opOk P b r a st seg with
       | some a' => some a'
       | none =>
-        match callOkB B (budgetOf B r.symbol) P fns b r a st seg with
+        match callOkB B (budgetOf B r.symbol) P fns b r a st seg (!B.isEmpty) with
         | some a' => some a'
         | none =>
           match slotOk P b r a st seg with
@@ -309,7 +311,8 @@ def readStages (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P
       fun (stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit) =>
         (stg :: stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit)
 
-/-- Read an N block `n` from state `base` as a chain of U blocks (`r.blocks.lookup n`). -/
+/-- Read an N block `n` from state `base` as a chain of U blocks (`r.blocks.lookup n`), or as a message-bearing
+    `fail (.assert (some msg))` revert block (`assertMsgBlockOk`). -/
 def mkChain (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
     (body : Body) (r : FnRec) (n : BlockId) (base : Abs) : Option ChainSh :=
   match r.blocks.lookup n with
@@ -323,8 +326,15 @@ def mkChain (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : 
         (readStages B structs P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest).bind
           fun (stages, exitU', exitBU', tailOffset, tailBase, tailSegs, exit) =>
           if exitU' == exitU then
-            some ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit⟩
+            some ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit, none⟩
           else none
+      else if !B.isEmpty ∧ rest = [] ∧ blkN.statements.isEmpty ∧ blockPhisOk body r n u0 blkN entryBU base = true then
+        match blkN.terminator with
+        | .fail (.assert (some msg)) =>
+          (assertMsgBlockOk msg entryBU).map fun allocLen =>
+            ⟨n, u0, u0, blkN, entryBU, entryBU, base, [], 0, base, [],
+              { base with spent := base.spent + Fe.Sonatina.H.align32 allocLen }, some allocLen⟩
+        | _ => none
       else none
     | none => none
   | _ => none
@@ -361,8 +371,14 @@ structure ChainFacts (B : Budgets) (structs : List (String × List Fe.Sonatina.T
   exitBU : f.block? cs.exitU = some cs.exitBU
   blkN : body.blocks[cs.n]? = some cs.blkN
   phisOk : blockPhisOk body r cs.n cs.u cs.blkN cs.entryBU cs.base = true
-  linked : ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
-    cs.stages cs.u cs.entryBU 0 cs.base (carried cs.blkN cs.exitBU.term)
+  assertOrLinked :
+    (∃ allocLen msg, cs.assertMsgAlloc? = some allocLen ∧ cs.stages = [] ∧ cs.u = cs.exitU ∧ cs.entryBU = cs.exitBU ∧
+      cs.blkN.statements = #[] ∧ cs.blkN.terminator = .fail (.assert (some msg)) ∧
+      assertMsgBlockOk msg cs.entryBU = some allocLen ∧
+      cs.exit = { cs.base with spent := cs.base.spent + Fe.Sonatina.H.align32 allocLen }) ∨
+    (cs.assertMsgAlloc? = none ∧
+      ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
+        cs.stages cs.u cs.entryBU 0 cs.base (carried cs.blkN cs.exitBU.term))
 
 theorem readStage_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
     {fns : List FnRec} {b : Body} {r : FnRec} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement}
@@ -563,9 +579,24 @@ theorem mkChain_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.
           obtain ⟨heBU, hlink⟩ := readStages_facts hentryBU hrs
           rw [heBU] at hexitBU
           cases hexitBU
-          exact ⟨hentryBU, heBU, hblkN, hc.1, hlink⟩
+          exact ⟨hentryBU, heBU, hblkN, hc.1, .inr ⟨rfl, hlink⟩⟩
         · cases h
-      · cases h
+      · split at h
+        · next hc2 =>
+          obtain ⟨_, hrest, hemp, hphis⟩ := hc2
+          cases hterm : blkN.terminator with
+          | fail reason =>
+            cases reason with
+            | assert msg? =>
+              cases msg? with
+              | none => simp [hterm] at h
+              | some msg =>
+                simp only [hterm, Option.map_eq_some_iff] at h
+                obtain ⟨allocLen, hokA, rfl⟩ := h
+                exact ⟨hentryBU, hentryBU, hblkN, hphis,
+                  .inl ⟨allocLen, msg, rfl, rfl, rfl, rfl, Array.isEmpty_iff.mp hemp, hterm, hokA, rfl⟩⟩
+          | _ => simp [hterm] at h
+        · cases h
     · cases h
   · cases h
 
@@ -817,8 +848,8 @@ def liveUBlocks (f : HFunc) (r : FnRec) (chains : List ChainSh) : List HBlock :=
 
 /-- The checker's state at the start of the body's entry block: `entryAbs`, the dead objects' results bound too, so
     that no template binds them again. -/
-def proAbs (P : Program) (b : Body) (r : FnRec) (f : HFunc) (zs : List Nat) : Abs :=
-  { entryAbs P b r f.params with dU := zs ++ (entryAbs P b r f.params).dU }
+def proAbs (P : Program) (b : Body) (r : FnRec) (f : HFunc) (zs : List Nat) (allowCap : Bool := false) : Abs :=
+  { entryAbsB allowCap P b r f.params with dU := zs ++ (entryAbsB allowCap P b r f.params).dU }
 
 /-- What `deadObjsIn` accepts of a nonempty prologue, as propositions. -/
 theorem deadObjsIn_cons {f : HFunc} {blks : List HBlock} {i : HStmt} {is : List HStmt} {zs : List Nat}
@@ -948,14 +979,14 @@ def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : F
   f.blocks.head?.bind fun pro =>
   (deadObjsIn f [] pro.body).bind fun zs =>
   (jump? pro.term).bind fun u0 =>
-  (chainsOf B U.structs P f fns body r (proAbs P body r f zs)).bind fun chains =>
+  (chainsOf B U.structs P f fns body r (proAbs P body r f zs (!B.isEmpty))).bind fun chains =>
   (chains.find? (·.n == body.entry)).bind fun b0 =>
   if entryOk P body r f.params = true ∧ pro.phis = [] ∧ r.prologue = [] ∧
       helpersOk f r.helpers = true ∧ r.edges = [] ∧
       r.sides.all (fun s => (chains.flatMap (·.usedSides)).contains s) = true ∧
       deadObjsIn f (liveUBlocks f r chains) pro.body = some zs ∧
       b0.u = u0 ∧ b0.entryBU.phis.isEmpty = true ∧ b0.blkN.params.isEmpty = true ∧
-      Abs.le r (headAbsChain b0) (proAbs P body r f zs) = true ∧
+      Abs.le r (headAbsChain b0) (proAbs P body r f zs (!B.isEmpty)) = true ∧
       chains.all (chainTermOk P U r chains) = true ∧
       chains.all (fun cs => decide (cs.exit.spent ≤ budgetOf B r.symbol)) = true then
     some ⟨f, fid, body, pro, zs, chains⟩
@@ -968,7 +999,7 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
 /-- Budgeted per-function checker: accepts a regular body (`shapeOfB`) or a checked `mapping_slot` helper
     (`mappingSlotOk`). -/
 def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
-  (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r
+  (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r
 
 /-- Budgeted checker over a set of records: each accepted under `B`. -/
 def checkFnsB (B : Budgets) (P : Program) (U : HModule) (fs : List FnRec) : Bool :=
@@ -1013,17 +1044,36 @@ theorem mem_recsReach {U : HModule} {fns : List FnRec} {r : FnRec} :
 theorem mem_closure (U : HModule) (fns : List FnRec) (r : FnRec) : r ∈ closure U fns r :=
   mem_recsReach List.mem_cons_self
 
-/-- Untrusted static allocation-budget inference over a set of function records: seeds `mapping_slot` with `64` bytes,
-    then sums callee budgets per U call site (capped at `Fe.Sonatina.H.heapBudget`) to a fixpoint.  Soundness never trusts this. -/
+/-- Maximum aligned heap allocation across any `fail (.assert (some msg))` revert blocks in `r`. -/
+def assertMsgMaxBudget (P : Program) (U : HModule) (r : FnRec) : Nat :=
+  match U.func? r.symbol, r.func?.bind (P.funcs[·]?) |>.bind (·.body?) with
+  | some f, some body =>
+    r.blocks.foldl (fun acc (n, us) =>
+      match us, body.blocks[n]? with
+      | [u], some blkN =>
+        match blkN.terminator, f.block? u with
+        | .fail (.assert (some msg)), some bU =>
+          match assertMsgBlockOk msg bU with
+          | some allocLen => max acc (Fe.Sonatina.H.align32 allocLen)
+          | none => acc
+        | _, _ => acc
+      | _, _ => acc) 0
+  | _, _ => 0
+
 def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
   let msSyms : List String := (fns.filter fun r => mappingSlotOk P U [(r.symbol, 64)] r).map (·.symbol)
-  let init : Budgets := fns.map fun r => (r.symbol, if msSyms.contains r.symbol then 64 else 0)
+  let evSyms : List String := (fns.filter fun r => eventEmitRecOk P U [(r.symbol, 32)] r).map (·.symbol)
+  let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r)
+  let assertOf (sym : String) : Nat := (assertMap.lookup sym).getD 0
+  let init : Budgets := fns.map fun r =>
+    (r.symbol, if msSyms.contains r.symbol then 64 else if evSyms.contains r.symbol then 32 else assertOf r.symbol)
   let callMap : List (String × List String) := fns.map fun r => (r.symbol, callsOf U r.symbol)
   let step (B : Budgets) : Budgets :=
     callMap.map fun (sym, cs) =>
       if msSyms.contains sym then (sym, 64)
+      else if evSyms.contains sym then (sym, 32)
       else
-        let sum := cs.foldl (fun acc g => min Fe.Sonatina.H.heapBudget (acc + budgetOf B g)) 0
+        let sum := cs.foldl (fun acc g => min Fe.Sonatina.H.heapBudget (acc + budgetOf B g)) (assertOf sym)
         (sym, max (budgetOf B sym) sum)
   (List.range (fns.length + 1)).foldl (fun B _ => step B) init
 
@@ -1039,7 +1089,7 @@ structure ShapeFacts (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec
   helpers : helpersOk sh.f r.helpers = true
   b0 : ∃ b0 ∈ sh.chains, b0.n = sh.body.entry ∧ sh.pro.term = .base (.jump b0.u) ∧
     b0.entryBU.phis = [] ∧ b0.blkN.params = #[] ∧
-    Abs.le r (headAbsChain b0) (proAbs P sh.body r sh.f sh.zs) = true
+    Abs.le r (headAbsChain b0) (proAbs P sh.body r sh.f sh.zs (!B.isEmpty)) = true
   chains : ∀ cs ∈ sh.chains, ChainFacts B U.structs P sh.f fns sh.body r cs
   terms : ∀ cs ∈ sh.chains, chainTermOk P U r sh.chains cs = true
   spentLe : ∀ cs ∈ sh.chains, cs.exit.spent ≤ budgetOf B r.symbol
@@ -1065,7 +1115,10 @@ theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRe
     ∃ f func owner proj dimpl res body,
       r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
   unfold checkFnB at h
-  rcases Bool.or_eq_true _ _ |>.mp h with hsh | hms
+  rcases Bool.or_eq_true _ _ |>.mp h with hshms | hev
+  swap
+  · exact eventEmitRecOk_body hev
+  rcases Bool.or_eq_true _ _ |>.mp hshms with hsh | hms
   · obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp hsh
     have F := shapeFacts hsh
     obtain ⟨func, hfunc, hbody⟩ := F.body
@@ -1213,7 +1266,7 @@ theorem stmt0_sound {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty
     split at hnw
     · next a₂ ht => cases hnw; exact tmpl0_sound ht hinv hat hrel
     · rw [opOk_nil] at hnw
-      have hcn : callOkB B (budgetOf B r.symbol) P fns b r a st [] = none := rfl
+      have hcn : callOkB B (budgetOf B r.symbol) P fns b r a st [] (!B.isEmpty) = none := rfl
       rw [hcn] at hnw
       dsimp only at hnw
       split at hnw
@@ -1243,7 +1296,7 @@ theorem stmt1_sound {B : Budgets} {regionLen : Nat} {creations : List (String ×
 /-- A non-walk statement one U instruction carries, a call: C1's (`callOkB`). -/
 theorem stmt1_call {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {i : HStmt} {g : String}
     {ops : List Fe.Sonatina.Operand} (hok : stmtNonWalkOk B P fns b r a st [i] structs = some a')
-    (hsi : i.inst = .base (.call g ops)) : callOkB B (budgetOf B r.symbol) P fns b r a st [i] = some a' := by
+    (hsi : i.inst = .base (.call g ops)) : callOkB B (budgetOf B r.symbol) P fns b r a st [i] (!B.isEmpty) = some a' := by
   simp only [stmtNonWalkOk] at hok
   split at hok
   · next a₁ ht => exact absurd hsi (tmpl1_noCall ht g ops)
@@ -1268,7 +1321,7 @@ theorem stmt2_cases {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty
     · simp [loadOk]
     · simp [storeOk]
     · simp [envOk]
-  have hcall : callOkB B (budgetOf B r.symbol) P fns b r a st [i1, i2] = none := by simp [callOkB]
+  have hcall : callOkB B (budgetOf B r.symbol) P fns b r a st [i1, i2] (!B.isEmpty) = none := by simp [callOkB]
   simp only [stmtNonWalkOk] at hok
   rw [htmpl] at hok
   dsimp only at hok
@@ -2064,13 +2117,32 @@ theorem ChainLinked.block? {B : Budgets} {structs : List (String × List Fe.Sona
   | [], _, _, _, _, _, h => h.1 ▸ h.2.1 ▸ h.2.2.2.2.1
   | _ :: _, _, _, _, _, _, h => h.1 ▸ h.2.1 ▸ h.2.2.2.2.1
 
+theorem ChainFacts.linked_of_none {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {cs : ChainSh}
+    (F : ChainFacts B structs P f fns body r cs) (hnoA : cs.assertMsgAlloc? = none) :
+    ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
+      cs.stages cs.u cs.entryBU 0 cs.base (carried cs.blkN cs.exitBU.term) := by
+  rcases F.assertOrLinked with ⟨_, _, hA, -⟩ | ⟨-, hl⟩
+  · rw [hnoA] at hA; cases hA
+  · exact hl
+
+theorem ChainFacts.noAssert_of_mem {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
+    {fns : List FnRec} {body : Body} {r : FnRec} {cs : ChainSh} {stg : SplitStage}
+    (F : ChainFacts B structs P f fns body r cs) (h : stg ∈ cs.stages) :
+    cs.assertMsgAlloc? = none := by
+  rcases F.assertOrLinked with ⟨_, _, _, hnil, -⟩ | ⟨hnoA, -⟩
+  · rw [hnil] at h; cases h
+  · exact hnoA
+
 theorem ChainFacts.stmtList_eq {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
     {fns : List FnRec} {body : Body} {r : FnRec} {cs : ChainSh}
-    (F : ChainFacts B structs P f fns body r cs) : cs.stmtList = carried cs.blkN cs.exitBU.term :=
-  (ChainLinked.sts_eq F.linked).symm
+    (F : ChainFacts B structs P f fns body r cs) (hnoA : cs.assertMsgAlloc? = none) :
+    cs.stmtList = carried cs.blkN cs.exitBU.term :=
+  (ChainLinked.sts_eq (F.linked_of_none hnoA)).symm
 
 theorem ChainFacts.sts_drop {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
     {fns : List FnRec} {body : Body} {r : FnRec} {cs : ChainSh} (F : ChainFacts B structs P f fns body r cs)
+    (hnoA : cs.assertMsgAlloc? = none)
     {pre suf : List SplitStage} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement}
     (hpp : pre ++ suf = cs.stages)
     (hl : ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit suf u bU
@@ -2079,7 +2151,7 @@ theorem ChainFacts.sts_drop {B : Budgets} {structs : List (String × List Fe.Son
   intro j st hj
   have hc : carried cs.blkN cs.exitBU.term =
       (pre.flatMap fun s => s.preSegs.map (·.1) ++ [s.splitStmt]) ++ sts := by
-    rw [← F.stmtList_eq]
+    rw [← F.stmtList_eq hnoA]
     unfold ChainSh.stmtList
     rw [← hpp, List.flatMap_append, List.append_assoc, ChainLinked.sts_eq hl]
   have hlen : (pre.flatMap fun s => s.preSegs.map (·.1) ++ [s.splitStmt]).length = stageStmtCount pre :=
@@ -2092,6 +2164,7 @@ theorem ChainFacts.sts_drop {B : Budgets} {structs : List (String × List Fe.Son
 def ChainCont (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
     (b : Body) (r : FnRec) (G : W) (s : InterpState) (base : Nat) (fr : Frame) (env : HEnv) (id : Nat) (cs : ChainSh) :
     Prop :=
+  cs.assertMsgAlloc? = none ∧
   ∃ pre, ∃ suf, ∃ hd : Option HeadDiv, ∃ u bU pos a sts,
     pre ++ suf = cs.stages ∧
     ChainLinked B structs P f fns b r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
@@ -2126,7 +2199,7 @@ def BlocksMotive (B : Budgets) (P : Program) (S : HSection) (fns : List FnRec) (
     shapeOfB B P S.module fns r = some sh → f = sh.f →
     (budgetOf B r.symbol > 0 → G.req0 + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
     ((id = sh.pro.id ∧ fr.block = sh.body.entry ∧ fr.stmt = 0 ∧
-        Inv G s base P sh.body r fr env (entryAbs P sh.body r sh.f.params)) ∨
+        Inv G s base P sh.body r fr env (entryAbsB (!B.isEmpty) P sh.body r sh.f.params)) ∨
       (∃ cs ∈ sh.chains, id = cs.u ∧ fr.block = cs.n ∧ fr.stmt = 0 ∧
         ∀ env₁, Fe.Sonatina.H.enter S.module.structs env prev cs.entryBU = some env₁ →
           Inv G s base P sh.body r fr env₁ (headAbsChain cs)) ∨
@@ -2149,7 +2222,7 @@ def FuncMotive (B : Budgets) (P : Program) (S : HSection) (fns : List FnRec) (re
     (rest : List Frame),
     checkFnB B P S.module fns r = true → r.func? = some fid → g = r.symbol →
     (budgetOf B r.symbol > 0 → G.req0 + G.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
-    ArgsRelB G s r args effects vs → StRel G s w hs →
+    ArgsRelB G s r args effects vs → (!B.isEmpty = true → ErasedCapsRel P r args) → StRel G s w hs →
     (∀ vals hs', o = .ret vals hs' → ∃ G' v s' w', G ≤ G' ∧ G'.spent ≤ G.spent + budgetOf B r.symbol ∧
         CellsKeep s.cells.size s s' G G' ∧
         ReturnsTo P (specHost regionLen creations) I fid args effects rest s w v s' w' ∧
@@ -2226,32 +2299,37 @@ theorem block?_head {f : HFunc} {e : HBlock} (h : f.blocks.head? = some e) : f.b
 
 /-- A callee's return, by the induction's hypothesis for its run: what `call_soundB` & `HeadStateWalk.stepCall` need. -/
 theorem calleeRetB {B : Budgets} {S : HSection} {g : String} {vs vals : List Fe.Sonatina.H.Val}
-    {hs hs' : Fe.Sonatina.H.State} {G : W} {s : InterpState} {w : World} (hall : checkFnsB B P S.module fns = true)
+    {hs hs' : Fe.Sonatina.H.State} {G : W} {s : InterpState} {w : World} {allowCap : Bool}
+    (hallow : !B.isEmpty = true → allowCap = true)
+    (hall : checkFnsB B P S.module fns = true)
     (ih : FuncMotive B P S fns regionLen creations I g vs hs (.ret vals hs')) (hrel : StRel G s w hs)
     (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
-    CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs' := by
+    CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs' allowCap := by
   intro r' hrec
   have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
   have hsym := recOf_symbol hrec
   obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
-  refine ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs => ?_⟩
-  have h := (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs hrel).1 vals hs' rfl
+  refine ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec => ?_⟩
+  have h := (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
+    (fun hne => hec (hallow hne)) hrel).1 vals hs' rfl
   rw [hsym] at h
   exact h
 
 /-- A callee's halt, by the induction's hypothesis for its run (`CalleeHaltB`). -/
 theorem calleeHaltB {B : Budgets} {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val}
-    {hs : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {G : W} {s : InterpState} {w : World}
+    {hs : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {G : W} {s : InterpState} {w : World} {allowCap : Bool}
+    (hallow : !B.isEmpty = true → allowCap = true)
     (hall : checkFnsB B P S.module fns = true)
     (ih : FuncMotive B P S fns regionLen creations I g vs hs (.halt o)) (hrel : StRel G s w hs)
     (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
-    CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o := by
+    CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o allowCap := by
   intro r' hrec
   have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
   have hsym := recOf_symbol hrec
   obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
-  exact ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hq =>
-    (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs hrel).2 o rfl hq⟩
+  exact ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec hq =>
+    (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
+      (fun hne => hec (hallow hne)) hrel).2 o rfl hq⟩
 
 /-- **`funcSim`, by mutual induction on H's derivations**: a run of a function `checkFn` accepts, a run of its blocks
     from its prologue or its one block, and a run of that block's statements from a statement boundary, each give the
@@ -2585,7 +2663,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have hlt := hbd hposR
           omega
         have hcr : CalleeRetB sw.B P (specHost regionLen creations) I fns callee vs G₁ s₁ w₁ vals hs' := by
-          rw [hBW]; exact calleeRetB hall ihc hrel₁ hbdC
+          rw [hBW]; exact calleeRetB (fun _ => rfl) hall ihc hrel₁ hbdC
         rw [← hmyW, ← hBW]
         exact HeadStateWalk.stepCall hremW hsi ha hcall hbv hcr hvalW)
       (fun {a₁ a₂ st G₁ s₁ w₁ fr₁} h1 hinv₁ hat hrel₁ hreq₁ => by
@@ -2596,7 +2674,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have hposR : budgetOf B r.symbol > 0 := by omega
           have hlt := hbd hposR
           omega
-        exact call_soundB hc hinv₁ hat hsi ha (calleeRetB hall ihc hrel₁ hbdC) hbv)
+        exact call_soundB hc hinv₁ hat hsi ha (calleeRetB id hall ihc hrel₁ hbdC) hbv)
       (fun h1 _ _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg _ _ _ _ heqi _ _ _ _ _ _ _ _ => by
         rw [heqi] at hsi
@@ -2623,7 +2701,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have hposR : budgetOf B r.symbol > 0 := by omega
           have hlt := hbd hposR
           omega
-        exact HeadStateWalk.stepCallHalt hremW hsi ha hcall (calleeHaltB hall ihc hrel₁ hbdC) (hq _ rfl) hvalW)
+        exact HeadStateWalk.stepCallHalt hremW hsi ha hcall (calleeHaltB (fun _ => rfl) hall ihc hrel₁ hbdC) (hq _ rfl) hvalW)
       (fun {a₁ a₂ st G₁ s₁ w₁ fr₁} h1 hinv₁ hat hrel₁ hreq₁ => by
         have hc := stmt1_call h1 hsi
         have hle := (callOkB_spec hc hsi).1
@@ -2632,7 +2710,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have hposR : budgetOf B r.symbol > 0 := by omega
           have hlt := hbd hposR
           omega
-        exact callHalt_soundB hc hinv₁ hat hsi ha (calleeHaltB hall ihc hrel₁ hbdC) (hq _ rfl))
+        exact callHalt_soundB hc hinv₁ hat hsi ha (calleeHaltB id hall ihc hrel₁ hbdC) (hq _ rfl))
       (fun h1 _ _ => by rcases stmt2_i1_pure h1 with ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, heqi⟩ | ⟨_, _, _, _, _, heqi⟩ <;> (rw [heqi] at hsi; simp at hsi))
       (fun stg _ _ _ heqi _ _ _ _ _ _ _ => by
         rw [heqi] at hsi
@@ -2668,9 +2746,22 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
       rw [CF.entryBU] at hb
       cases hb
       have hInv1 := hinv env₁ he
-      cases hstgs : cs.stages with
+      rcases CF.assertOrLinked with ⟨allocLen, msg, hA, _, _, _, _, _, hokA, hexit⟩ | ⟨hnoA, hlinkAll⟩
+      · have hbudA : hs.heapReq + Fe.Sonatina.H.align32 allocLen < Fe.Sonatina.H.heapBudget := by
+          have hposA := assertMsgBlockOk_pos hokA
+          have hspLe := F.spentLe cs hcs
+          rw [hexit] at hspLe
+          dsimp only at hspLe
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          have hreq := hrel.req
+          have hspG : G.spent ≤ cs.base.spent := hInv1.spent
+          omega
+        have hres := (assertMsgBlock_sound hokA hbudA).2 env₂ hs₂ (.goto dest) hbody ht
+        cases hres
+      · cases hstgs : cs.stages with
       | nil =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨hu_eq, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
         rw [hbU_eq] at ht
         obtain ⟨hmap, hflat⟩ := segsOf_spec hts
@@ -2679,14 +2770,14 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
           (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨h1, h2, h3⟩ := stepTerm_goto ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
-          have hst_len := CF.stmtList_eq
+          have hst_len := CF.stmtList_eq hnoA
           rw [carried_eq h1 h2 h3] at hst_len
           have hlen_stmt := congrArg List.length hst_len
           simp only [ChainSh.stmtList, Array.length_toList] at hlen_stmt
@@ -2696,7 +2787,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
         obtain ⟨ct, hct, fr'', hdu, hblk'', hst'', hstep, hinvT⟩ :=
           chain_term_goto (host := specHost regionLen creations) (rest := rest) (w := w')
-            (F.terms cs hcs) (fun ct hct => ⟨(F.chains ct hct).blkN, (F.chains ct hct).phisOk⟩) hat hinv' ht
+            (F.terms cs hcs) hnoA (fun ct hct => ⟨(F.chains ct hct).blkN, (F.chains ct hct).phisOk⟩) hat hinv' ht
         subst hdu
         obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
           (.inr (.inl ⟨ct, hct, rfl, hblk'', hst'', fun env₁ h => hinvT S.module.structs env₁ (by rw [← hu_eq]; exact h)⟩)) hrel'
@@ -2707,7 +2798,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         · obtain ⟨e, ⟨m, s'', w'', hst''', hx⟩, hm⟩ := hhalt out heq hq
           exact ⟨e, ⟨m, s'', w'', hsteps.trans (.step hstep hst'''), hx⟩, hm⟩
       | cons stg suf' =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨hu_eq, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           hbUNext, hphis', hnh, hmid, hlink'⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
@@ -2715,7 +2806,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (stg.preSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -2723,7 +2814,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           rintro stg' h_eq; cases h_eq
           refine ⟨hspOk, rfl, ?_⟩
           rw [hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
@@ -2745,7 +2836,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
             obtain ⟨rfl, fr₂, hsteps₂, hb₂, hn₂, hinv₂⟩ := hm
             have hnh' : stg.nextPos = 0 := by simpa [SplitStage.nextHeadInst?, hkS] using hnh
             obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr₂ rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
-              (.inr (.inr (.inl ⟨cs, hcs, [stg], suf', none, stg.nextU, bUNext, stg.nextPos,
+              (.inr (.inr (.inl ⟨cs, hcs, hnoA, [stg], suf', none, stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hstgs.symm, hlink', rfl, hb₂.trans (hb'.trans hblk), hphis',
                 by rw [hn₂, hst₁, segsStepCount, hst0]; simp [stageStmtCount], hnh', hinv₂⟩))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
@@ -2760,7 +2851,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
             simp only [hnh_inst] at hnh
             obtain ⟨hb0, hnp1⟩ := hnh
             obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
-              (.inr (.inr (.inl ⟨cs, hcs, [stg], suf', some hd', stg.nextU, bUNext, stg.nextPos,
+              (.inr (.inr (.inl ⟨cs, hcs, hnoA, [stg], suf', some hd', stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hstgs.symm, hlink', rfl, hb'.trans hblk, hphis',
                 by rw [hst₁, segsStepCount, hst0]; simp [stageStmtCount],
                 hnp1, hu_eq, hpo_eq, hpe_eq ▸ hinv', hval', hst_eq ▸ hat₁, hb0⟩))) hrel'
@@ -2787,7 +2878,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
             · obtain ⟨e, ⟨m, s'', w'', hst''', hx'⟩, hm⟩ := hhalt out heq hq
               exact ⟨e, ⟨m, s'', w'', hsteps.trans hst''', hx'⟩, hm⟩
     · -- ChainCont (case 3): identical to ChainEntry except bU.phis = []
-      obtain ⟨pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
+      obtain ⟨hnoA, pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
       have CF := F.chains cs hcs
       rw [hlink.block?] at hb; cases hb
       rw [enter_noPhis hphis] at he; cases he
@@ -2808,14 +2899,14 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA hpp hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
           (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨h1, h2, h3⟩ := stepTerm_goto ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
-          have hst_len := CF.stmtList_eq
+          have hst_len := CF.stmtList_eq hnoA
           rw [carried_eq h1 h2 h3] at hst_len
           have hlen_stmt := congrArg List.length hst_len
           simp only [ChainSh.stmtList, Array.length_toList] at hlen_stmt
@@ -2828,7 +2919,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
         obtain ⟨ct, hct, fr'', hdu, hblk'', hst'', hstep, hinvT⟩ :=
           chain_term_goto (host := specHost regionLen creations) (rest := rest) (w := w')
-            (F.terms cs hcs) (fun ct hct => ⟨(F.chains ct hct).blkN, (F.chains ct hct).phisOk⟩) hat hinv' ht
+            (F.terms cs hcs) hnoA (fun ct hct => ⟨(F.chains ct hct).blkN, (F.chains ct hct).phisOk⟩) hat hinv' ht
         subst hdu
         obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr'' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
           (.inr (.inl ⟨ct, hct, rfl, hblk'', hst'', hinvT S.module.structs⟩)) hrel'
@@ -2853,7 +2944,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          apply CF.sts_drop hpp hlink0 j st
+          apply CF.sts_drop hnoA hpp hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -2863,7 +2954,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : fr.stmt + segsStepCount stg.preSegs (BodyHead.ofDiv hd) = stageStmtCount pre + stg.preSegs.length := by
             cases hd <;> simp [segsStepCount] at hst0 ⊢ <;> omega
           rw [this]
-          apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
@@ -2887,7 +2978,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
             obtain ⟨rfl, fr₂, hsteps₂, hb₂, hn₂, hinv₂⟩ := hm
             have hnh' : stg.nextPos = 0 := by simpa [SplitStage.nextHeadInst?, hkS] using hnh
             obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr₂ rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
-              (.inr (.inr (.inl ⟨cs, hcs, pre ++ [stg], suf', none, stg.nextU, bUNext, stg.nextPos,
+              (.inr (.inr (.inl ⟨cs, hcs, hnoA, pre ++ [stg], suf', none, stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hpp, hlink', rfl, hb₂.trans (hb'.trans hblk), hphis',
                 by rw [hn₂, hst₁', stageStmtCount_snoc]; simp [Nat.add_assoc], hnh', hinv₂⟩))) hrel'
             refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
@@ -2902,7 +2993,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
             simp only [hnh_inst] at hnh
             obtain ⟨hb0, hnp1⟩ := hnh
             obtain ⟨hret, hhalt⟩ := ihr r sh base G' s' w' fr' rest hsh rfl (fun hpos => hG.2.2.2.2.1 ▸ hbd hpos)
-              (.inr (.inr (.inl ⟨cs, hcs, pre ++ [stg], suf', some hd', stg.nextU, bUNext, stg.nextPos,
+              (.inr (.inr (.inl ⟨cs, hcs, hnoA, pre ++ [stg], suf', some hd', stg.nextU, bUNext, stg.nextPos,
                 stg.postExit, remSts, by simpa using hpp, hlink', rfl, hb'.trans hblk, hphis',
                 by rw [hst₁', stageStmtCount_snoc]; simp [Nat.add_assoc],
                 hnp1, hu_eq, hpo_eq, hpe_eq ▸ hinv', hval', hst_eq ▸ hat₁, hb0⟩))) hrel'
@@ -2941,7 +3032,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
       · obtain ⟨_, _, _, _, _, _, _, _, remSts', bUNext', hsts', hbUNext', hphis', _, _, hlink'⟩ := hlink
         rw [hbUNext] at hbUNext'; cases hbUNext'
         obtain ⟨hret, hhalt⟩ := ihr r sh base G s w fr' rest hsh rfl hbd
-          (.inr (.inr (.inl ⟨cs, hcs, pre ++ [stg], suf, none, stg.nextU, bUNext, stg.nextPos, stg.postExit,
+          (.inr (.inr (.inl ⟨cs, hcs, (F.chains cs hcs).noAssert_of_mem (stg := stg) (by rw [← hpp]; simp), pre ++ [stg], suf, none, stg.nextU, bUNext, stg.nextPos, stg.postExit,
             remSts', by simpa using hpp, hlink', hnu, hb'.trans hblk, hphis,
             by simp [hn', hfr_stmt, stageStmtCount_snoc, Nat.add_assoc], hnp0, hpo_eq ▸ hinv'⟩))) hrel₂
         refine ⟨fun vals hs'' heq => ?_, fun out heq hq => ?_⟩
@@ -2967,9 +3058,22 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
     · have CF := F.chains cs hcs
       rw [CF.entryBU] at hb; cases hb
       have hInv1 := hinv env₁ he
-      cases hstgs : cs.stages with
+      rcases CF.assertOrLinked with ⟨allocLen, msg, hA, _, _, _, _, _, hokA, hexit⟩ | ⟨hnoA, hlinkAll⟩
+      · have hbudA : hs.heapReq + Fe.Sonatina.H.align32 allocLen < Fe.Sonatina.H.heapBudget := by
+          have hposA := assertMsgBlockOk_pos hokA
+          have hspLe := F.spentLe cs hcs
+          rw [hexit] at hspLe
+          dsimp only at hspLe
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          have hreq := hrel.req
+          have hspG : G.spent ≤ cs.base.spent := hInv1.spent
+          omega
+        have hres := (assertMsgBlock_sound hokA hbudA).2 env₂ hs₂ (.ret vals) hbody ht
+        cases hres
+      · cases hstgs : cs.stages with
       | nil =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
         rw [hbU_eq] at ht
         obtain ⟨hmap, hflat⟩ := segsOf_spec hts
@@ -2978,14 +3082,14 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
           (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨ops, hU⟩ := stepTerm_ret ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
-          have hst_len := CF.stmtList_eq
+          have hst_len := CF.stmtList_eq hnoA
           rw [carried_eq (by rw [hU]; intro _ _ h; cases h) (by rw [hU]; intro _ _ h; cases h)
             (by rw [hU]; intro _ h; cases h)] at hst_len
           have hlen_stmt := congrArg List.length hst_len
@@ -2994,11 +3098,11 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           rw [hst₁, hst0]; simpa [segsStepCount, stageStmtCount] using hlen_stmt
         have hat : AtTerm fr' cs.blkN := ⟨hinv'.body ▸ hinv'.flags, hinv'.body ▸ hb'.symm ▸ hblk ▸ CF.blkN,
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
-        obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) ht) hinv'
+        obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) hnoA ht) hinv'
           (by rw [hb', hblk]; exact CF.blkN) hat.stmt ht
         exact ⟨v, G', s', w', fr', hG, Nat.le_trans hinv'.spent (F.spentLe cs hcs), hk, hsteps, hret, hv, hrel'⟩
       | cons stg suf' =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
@@ -3006,7 +3110,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (stg.preSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -3014,14 +3118,14 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           rintro stg' h_eq; cases h_eq
           refine ⟨hspOk, rfl, ?_⟩
           rw [hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
           (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hspTgt⟩ := hpost
         exact absurd (by rw [hbU_eq]; exact ht) ((hspTgt stg rfl).2.2.1 vals)
-    · obtain ⟨pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
+    · obtain ⟨hnoA, pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
       have CF := F.chains cs hcs
       rw [hlink.block?] at hb; cases hb
       rw [enter_noPhis hphis] at he; cases he
@@ -3042,14 +3146,14 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA hpp hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
           (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         obtain ⟨ops, hU⟩ := stepTerm_ret ht
         have heq_len : fr'.stmt = cs.blkN.statements.size := by
-          have hst_len := CF.stmtList_eq
+          have hst_len := CF.stmtList_eq hnoA
           rw [carried_eq (by rw [hU]; intro _ _ h; cases h) (by rw [hU]; intro _ _ h; cases h)
             (by rw [hU]; intro _ h; cases h)] at hst_len
           have hlen_stmt := congrArg List.length hst_len
@@ -3061,7 +3165,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           simpa [stageStmtCount] using hlen_stmt
         have hat : AtTerm fr' cs.blkN := ⟨hinv'.body ▸ hinv'.flags, hinv'.body ▸ hb'.symm ▸ hblk ▸ CF.blkN,
           Array.getElem?_eq_none (Nat.le_of_eq heq_len.symm), hinv'.work⟩
-        obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) ht) hinv'
+        obtain ⟨v, hret, hv⟩ := term_sound (chain_term_ret (F.terms cs hcs) hnoA ht) hinv'
           (by rw [hb', hblk]; exact CF.blkN) hat.stmt ht
         exact ⟨v, G', s', w', fr', hG, Nat.le_trans hinv'.spent (F.spentLe cs hcs), hk, hsteps, hret, hv, hrel'⟩
       | cons stg suf' =>
@@ -3079,7 +3183,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          apply CF.sts_drop hpp hlink0 j st
+          apply CF.sts_drop hnoA hpp hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -3089,7 +3193,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : fr.stmt + segsStepCount stg.preSegs (BodyHead.ofDiv hd) = stageStmtCount pre + stg.preSegs.length := by
             cases hd <;> simp [segsStepCount] at hst0 ⊢ <;> omega
           rw [this]
-          apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
@@ -3117,9 +3221,27 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
     · have CF := F.chains cs hcs
       rw [CF.entryBU] at hb; cases hb
       have hInv1 := hinv env₁ he
-      cases hstgs : cs.stages with
+      rcases CF.assertOrLinked with ⟨allocLen, msg, hA, _, _, _, hstmts, hterm, hokA, hexit⟩ | ⟨hnoA, hlinkAll⟩
+      · have hbudA : hs.heapReq + Fe.Sonatina.H.align32 allocLen < Fe.Sonatina.H.heapBudget := by
+          have hposA := assertMsgBlockOk_pos hokA
+          have hspLe := F.spentLe cs hcs
+          rw [hexit] at hspLe
+          dsimp only at hspLe
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          have hreq := hrel.req
+          have hspG : G.spent ≤ cs.base.spent := hInv1.spent
+          omega
+        have hres := (assertMsgBlock_sound hokA hbudA).2 env₂ hs₂ (.halt o) hbody ht
+        cases hres
+        have hat : AtTerm fr cs.blkN := ⟨hInv1.body ▸ hInv1.flags, hInv1.body ▸ hblk ▸ CF.blkN,
+          by simp [hst0, hstmts], hInv1.work⟩
+        refine ⟨.revert (Fe.Sem.assertData msg), ⟨⟨fr :: rest⟩, s, w, Steps.refl _ _ _,
+          stepExits_assertMsg P (specHost regionLen creations) I hat hterm⟩,
+          ⟨.revert (Fe.Sem.assertData msg), rfl, .revert _⟩⟩
+      · cases hstgs : cs.stages with
       | nil =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
         rw [hbU_eq] at hbody ht
         obtain ⟨hmap, hflat⟩ := segsOf_spec hts
@@ -3128,22 +3250,22 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
           (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         have hlen_eq : fr'.stmt = (carried cs.blkN cs.exitBU.term).length := by
-          have hlen_stmt := congrArg List.length CF.stmtList_eq
+          have hlen_stmt := congrArg List.length (CF.stmtList_eq hnoA)
           simp only [ChainSh.stmtList] at hlen_stmt
           rw [← stageStmtCount_eq_stmtList_len, hstgs] at hlen_stmt
           rw [hst₁, hst0]; simpa [segsStepCount, stageStmtCount] using hlen_stmt
         obtain ⟨e, ⟨m, s'', w'', hst'', hx⟩, hm⟩ := chain_term_haltB (host := specHost regionLen creations)
-          (rest := rest) (w := w') (F.terms cs hcs) hbody ht hinv' (by rw [hb', hblk]; exact CF.blkN)
+          (rest := rest) (w := w') (F.terms cs hcs) hnoA hbody ht hinv' (by rw [hb', hblk]; exact CF.blkN)
           hlen_eq hq hrel'
         exact ⟨e, ⟨m, s'', w'', hsteps.trans hst'', hx⟩, hm⟩
       | cons stg suf' =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
@@ -3151,7 +3273,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (stg.preSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -3159,14 +3281,14 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           rintro stg' h_eq; cases h_eq
           refine ⟨hspOk, rfl, ?_⟩
           rw [hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
           (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel hbd (fun _ h => by cases h)
         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hspTgt⟩ := hpost
         exact absurd (by rw [hbU_eq]; exact ht) ((hspTgt stg rfl).2.2.2 o)
-    · obtain ⟨pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
+    · obtain ⟨hnoA, pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
       have CF := F.chains cs hcs
       rw [hlink.block?] at hb; cases hb
       rw [enter_noPhis hphis] at he; cases he
@@ -3187,13 +3309,13 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA hpp hlink0 j st (by rw [← hmap]; exact hj)
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
           (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ h => by cases h)
         obtain ⟨G', s', w', fr', hG, hk, hsteps, hb', hst₁, hinv', hrel'⟩ := hpost.toSim
         have hlen_eq : fr'.stmt = (carried cs.blkN cs.exitBU.term).length := by
-          have hlen_stmt := congrArg List.length CF.stmtList_eq
+          have hlen_stmt := congrArg List.length (CF.stmtList_eq hnoA)
           simp only [ChainSh.stmtList] at hlen_stmt
           rw [← stageStmtCount_eq_stmtList_len, ← hpp, List.append_nil] at hlen_stmt
           have hst_sum : fr.stmt + segsStepCount cs.tailSegs (BodyHead.ofDiv hd) = stageStmtCount pre + cs.tailSegs.length := by
@@ -3201,7 +3323,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           rw [hst₁, hst_sum]
           exact hlen_stmt
         obtain ⟨e, ⟨m, s'', w'', hst'', hx⟩, hm⟩ := chain_term_haltB (host := specHost regionLen creations)
-          (rest := rest) (w := w') (F.terms cs hcs) hbody ht hinv' (by rw [hb', hblk]; exact CF.blkN)
+          (rest := rest) (w := w') (F.terms cs hcs) hnoA hbody ht hinv' (by rw [hb', hblk]; exact CF.blkN)
           hlen_eq hq hrel'
         exact ⟨e, ⟨m, s'', w'', hsteps.trans hst'', hx⟩, hm⟩
       | cons stg suf' =>
@@ -3219,7 +3341,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          apply CF.sts_drop hpp hlink0 j st
+          apply CF.sts_drop hnoA hpp hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -3229,7 +3351,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : fr.stmt + segsStepCount stg.preSegs (BodyHead.ofDiv hd) = stageStmtCount pre + stg.preSegs.length := by
             cases hd <;> simp [segsStepCount] at hst0 ⊢ <;> omega
           rw [this]
-          apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         have hpost := ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
@@ -3262,9 +3384,21 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
     · have CF := F.chains cs hcs
       rw [CF.entryBU] at hb; cases hb
       have hInv1 := hinv env₁ he
-      cases hstgs : cs.stages with
+      rcases CF.assertOrLinked with ⟨allocLen, msg, hA, _, _, _, _, _, hokA, hexit⟩ | ⟨hnoA, hlinkAll⟩
+      · have hbudA : hs.heapReq + Fe.Sonatina.H.align32 allocLen < Fe.Sonatina.H.heapBudget := by
+          have hposA := assertMsgBlockOk_pos hokA
+          have hspLe := F.spentLe cs hcs
+          rw [hexit] at hspLe
+          dsimp only at hspLe
+          have hposR : budgetOf B r.symbol > 0 := by omega
+          have hlt := hbd hposR
+          have hreq := hrel.req
+          have hspG : G.spent ≤ cs.base.spent := hInv1.spent
+          omega
+        exact False.elim ((assertMsgBlock_sound hokA hbudA).1 o hbody)
+      · cases hstgs : cs.stages with
       | nil =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hto, hb_eq, -, hts, htok⟩ := hlink
         obtain ⟨hmap, hflat⟩ := segsOf_spec hts
         have hflat' : cs.entryBU.body = cs.tailSegs.flatMap (·.2) := by
@@ -3272,12 +3406,12 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (cs.tailSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          exact CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st (by rw [← hmap]; exact hj)
         exact (ihb.2 sh.body r cs.blkN .nil cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by simpa [tailInsts] using hflat') htok hal (fun _ h => by cases h)
           (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [← hb_eq]; exact hInv1) hrel hbd (fun _ _ => hq)).toSim
       | cons stg suf' =>
-        have hlink := CF.linked; rw [hstgs] at hlink; have hlink0 := hlink
+        have hlink := hlinkAll; rw [hstgs] at hlink; have hlink0 := hlink
         obtain ⟨-, hbU_eq, hpos_eq, hb_eq, -, hpreOk, hdrop, hspOk, remSts, bUNext, hsts_eq,
           _, _, _, _, _⟩ := hlink
         have hbU_body : stg.bU.body = stg.preSegs.flatMap (·.2) ++ stg.tailInsts := by
@@ -3285,7 +3419,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
         have hal : ∀ j st, (stg.preSegs.map (·.1))[j]? = some st →
             cs.blkN.statements[segsAtStmt0 fr .nil + j]? = some st := fun j st hj => by
           rw [segsAtStmt0, hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 j st
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -3293,12 +3427,12 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           rintro stg' h_eq; cases h_eq
           refine ⟨hspOk, rfl, ?_⟩
           rw [hst0]
-          apply CF.sts_drop (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA (pre := []) (by simpa using hstgs.symm) hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         exact ihb.2 sh.body r cs.blkN .nil stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by rw [hbU_eq] at hbU_body; simpa [tailInsts] using hbU_body) hpreOk hal htail
           (fun _ h => by cases h) (by rw [hblk]; exact CF.blkN) (by rw [hb_eq]; exact hInv1) hrel hbd (fun _ _ => hq)
-    · obtain ⟨pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
+    · obtain ⟨hnoA, pre, suf, hd, u, bU, pos, a, sts, hpp, hlink, rfl, hblk, hphis, hst0, hhd⟩ := hcc
       have CF := F.chains cs hcs
       rw [hlink.block?] at hb; cases hb
       rw [enter_noPhis hphis] at he; cases he
@@ -3319,7 +3453,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          exact CF.sts_drop hpp hlink0 j st (by rw [← hmap]; exact hj)
+          exact CF.sts_drop hnoA hpp hlink0 j st (by rw [← hmap]; exact hj)
         exact (ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none cs.tailBase cs.exit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) htok hal (fun _ h => by cases h)
           (fun _ h => by cases hd <;> cases h) (by rw [hblk]; exact CF.blkN) hbi hrel hbd (fun _ _ => hq)).toSim
@@ -3338,7 +3472,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : segsAtStmt0 fr (BodyHead.ofDiv hd) = stageStmtCount pre := by
             cases hd <;> simp [segsAtStmt0] at hst0 ⊢ <;> exact hst0
           rw [this]
-          apply CF.sts_drop hpp hlink0 j st
+          apply CF.sts_drop hnoA hpp hlink0 j st
           rw [hsts_eq, List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]
           exact hj
         have htail : ∀ stg', some stg = some stg' → SplitStageOk P sh.body r stg' ∧ stg'.preExit = stg.preExit ∧
@@ -3348,7 +3482,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           have : fr.stmt + segsStepCount stg.preSegs (BodyHead.ofDiv hd) = stageStmtCount pre + stg.preSegs.length := by
             cases hd <;> simp [segsStepCount] at hst0 ⊢ <;> omega
           rw [this]
-          apply CF.sts_drop hpp hlink0 stg.preSegs.length stg.splitStmt
+          apply CF.sts_drop hnoA hpp hlink0 stg.preSegs.length stg.splitStmt
           simp [hsts_eq]
         exact ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base stg.preExit base G s w fr rest
           (by cases hd <;> simpa [tailInsts] using hbody_eq) hpreOk hal htail
@@ -3362,9 +3496,30 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
       rw [enter_noPhis hphis] at he; cases he
       rw [hbody_nil] at hbody; cases hbody
   case mk =>
-    intro name vs hs f e env o hf he hp hr ihr r fid G s w args effects rest hchk hfid hg hbd ha hrel
+    intro name vs hs f e env o hf he hp hr ihr r fid G s w args effects rest hchk hfid hg hbd ha hec hrel
     unfold checkFnB at hchk
-    rcases Bool.or_eq_true _ _ |>.mp hchk with hsh_some | hms
+    rcases Bool.or_eq_true _ _ |>.mp hchk with hshms | hev
+    swap
+    · have horig : ∃ nparams unw, r.origin = .body fid nparams unw := by
+        cases ho : r.origin with
+        | body fid' nparams unw =>
+          simp [FnRec.func?, ho] at hfid; subst hfid; exact ⟨nparams, unw, rfl⟩
+        | synthetic _ => simp [FnRec.func?, ho] at hfid
+      obtain ⟨nparams, unw, horig⟩ := horig
+      have hbud32 : 32 ≤ budgetOf B r.symbol := by
+        unfold eventEmitRecOk at hev
+        rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hev
+        exact of_decide_eq_true hev.1.1.1
+      have hBne : !B.isEmpty = true := by
+        cases hB : B with
+        | nil => simp [hB, budgetOf] at hbud32
+        | cons _ _ => rfl
+      have hrun : ExecFunc S I r.symbol vs hs o := by
+        subst hg; exact ExecFunc.mk hf he hp hr
+      have ⟨hret, hhalt⟩ := eventEmit_sound (regionLen := regionLen) (creations := creations) (I := I) (rest := rest)
+        hev horig (hbd (by omega)) ha (hec hBne) hrel hrun
+      exact ⟨hret, fun out heq _ => hhalt out heq⟩
+    rcases Bool.or_eq_true _ _ |>.mp hshms with hsh_some | hms
     · obtain ⟨sh, hsh⟩ := Option.isSome_iff_exists.mp hsh_some
       have F := shapeFacts hsh
       have hfidEq : fid = sh.fid := by
@@ -3378,8 +3533,8 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
       obtain ⟨func, hfunc, hbody⟩ := F.body
       obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
       obtain ⟨fr₀, G₀, s₀, w₀, hent, hG₀, hk₀, hblk, hst0, hinv, hrel₀⟩ :=
-        enter_soundB (host := specHost regionLen creations) (I := I) hfunc hk F.entry (ha.forCall hs.heapReq) hp
-          hrel.forCall rfl
+        enter_soundB (allowCap := !B.isEmpty) (host := specHost regionLen creations) (I := I) hfunc hk F.entry
+          (ha.forCall hs.heapReq) (fun hne _ => hec hne) hp hrel.forCall rfl (fun _ => F.fid)
       have hbd₀ : budgetOf B r.symbol > 0 → G₀.req0 + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget := fun hpos => by
         have hreq0 : G₀.req0 = hs.heapReq := hG₀.2.2.2.2.1
         have hreqHs : hs.heapReq ≤ G.req0 + G.spent := hrel.req
@@ -3424,7 +3579,7 @@ def FuncSimB (B : Budgets) (P : Program) (U : HModule) (r : FnRec) : Prop :=
     (st : Fe.Sonatina.H.State) (out : FOut), ExecFunc S I r.symbol vs st out →
   ∀ (W : W) (s : InterpState) (w : World) (args : Array Value) (effects : Array (Nat × Ref)) (rest : List Frame),
     (budgetOf B r.symbol > 0 → W.req0 + W.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
-    ArgsRelB W s r args effects vs → StRel W s w st →
+    ArgsRelB W s r args effects vs → (!B.isEmpty = true → ErasedCapsRel P r args) → StRel W s w st →
     (∀ vals st', out = .ret vals st' → ∃ W' v s' w', W ≤ W' ∧ W'.spent ≤ W.spent + budgetOf B r.symbol ∧
         CellsKeep s.cells.size s s' W W' ∧
         ReturnsTo P (specHost regionLen creations) I f args effects rest s w v s' w' ∧
@@ -3439,21 +3594,21 @@ theorem funcSimB {B : Budgets} {P : Program} {S : HSection} {fns : List FnRec} {
     {st : Fe.Sonatina.H.State} {out : FOut} (h : ExecFunc S I r.symbol vs st out) {G : W} {s : InterpState}
     {w : World} {args : Array Value} {effects : Array (Nat × Ref)} {rest : List Frame}
     (hbd : budgetOf B r.symbol > 0 → G.req0 + G.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget)
-    (ha : ArgsRelB G s r args effects vs) (hs : StRel G s w st) :
+    (ha : ArgsRelB G s r args effects vs) (hec : !B.isEmpty = true → ErasedCapsRel P r args) (hs : StRel G s w st) :
     (∀ vals st', out = .ret vals st' → ∃ G' v s' w', G ≤ G' ∧ G'.spent ≤ G.spent + budgetOf B r.symbol ∧
         CellsKeep s.cells.size s s' G G' ∧
         ReturnsTo P (specHost regionLen creations) I f args effects rest s w v s' w' ∧
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' st') ∧
     (∀ o, out = .halt o → QuietB rest → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
         OutMatches o e) :=
-  funcSim_all (regionLen := regionLen) (creations := creations) hall h r f G s w args effects rest hc hf rfl hbd ha hs
+  funcSim_all (regionLen := regionLen) (creations := creations) hall h r f G s w args effects rest hc hf rfl hbd ha hec hs
 
 /-- Budgeted checker soundness (`checkFn_soundB`). -/
 theorem checkFn_soundB {B : Budgets} {P : Program} {U : HModule} {fs : List FnRec} {r : FnRec}
     (hc : checkFnsB B P U fs = true) (hr : r ∈ fs) : FuncSimB B P U r := by
-  intro S hS f hf regionLen creations I vs st out h W s w args effects rest hbd ha hs
+  intro S hS f hf regionLen creations I vs st out h W s w args effects rest hbd ha hec hs
   subst hS
-  exact funcSimB hc (List.all_eq_true.mp hc r hr) hf h hbd ha hs
+  exact funcSimB hc (List.all_eq_true.mp hc r hr) hf h hbd ha hec hs
 
 /-- One U function simulates one normalized body (§3.1): every run of the function `r.symbol` of any section whose
     module is `U`, on U values related to a spec call's arguments, from related states, is matched by fe-spec's call of
@@ -3491,12 +3646,12 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     intro r' hr'
     have h' := List.all_eq_true.mp hall r' hr'
     simp [checkFnB, checkFn, shapeOf] at h' ⊢
-    exact .inl h'
+    exact .inl (.inl h')
   have hcB : checkFnB [] P S.module fns r = true := by
     simp [checkFnB, checkFn, shapeOf] at hc ⊢
-    exact .inl hc
+    exact .inl (.inl hc)
   have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
-    (fun hpos => by simp [budgetOf] at hpos) ha.toB hs
+    (fun hpos => by simp [budgetOf] at hpos) ha.toB (fun h => by simp at h) hs
   exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq;
       ⟨G', v, s', w', hG, hk, hret, hv, hrel⟩,
     fun o heq hq => hres.2 o heq hq.toB⟩

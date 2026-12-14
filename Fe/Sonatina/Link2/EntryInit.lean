@@ -598,7 +598,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
               subst ht ho
               rw [← hsym] at hc
               obtain ⟨W', v, s', w', -, -, -, hret, -, hrel'⟩ :=
-                (hsim _ _ _ hc {} s w #[] _ [] hbd (hargsRel hvs).toB hrel).1 _ _ rfl
+                (hsim _ _ _ hc {} s w #[] _ [] hbd (hargsRel hvs).toB (fun _ _ _ _ h => by simp at h) hrel).1 _ _ rfl
               refine ⟨fun vals'' st'' h => ?_, fun out h => (by cases h)⟩
               cases h
               exact ⟨s', w', by rw [exec_bind_ok (callFunc_returnsTo hret)]; rfl, hrel'.world⟩
@@ -610,7 +610,7 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
               cases hr''
             · cases ho'
               rw [← hsym] at hc
-              obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s w #[] _ [] hbd (hargsRel hvs).toB hrel).2 _ rfl quietB_nil
+              obtain ⟨e', hex, hm⟩ := (hsim _ _ _ hc {} s w #[] _ [] hbd (hargsRel hvs).toB (fun _ _ _ _ h => by simp at h) hrel).2 _ rfl quietB_nil
               refine ⟨fun vals st' h => (by cases h), fun out h => ?_⟩
               cases h
               exact ⟨e', exec_bind_exit (callFunc_exitsWith hex), hm⟩

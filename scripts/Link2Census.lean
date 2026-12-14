@@ -461,11 +461,21 @@ def mkChainWhy (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (f
   let some exitBU := f.block? exitU | throw "blocks: no U block"
   let some blkN := body.blocks[n]? | throw "blocks: no N block"
   if let some why := blockPhisWhy body r n u0 blkN entryBU base then throw why
-  if !(r.terms.lookup n).all List.isEmpty then throw "terminator instructions"
+  if !(r.terms.lookup n).all List.isEmpty then
+    if !B.isEmpty && rest.isEmpty && blkN.statements.isEmpty then
+      match blkN.terminator with
+      | .fail (.assert (some msg)) =>
+        match assertMsgBlockOk msg entryBU with
+        | some allocLen =>
+          return ⟨n, u0, u0, blkN, entryBU, entryBU, base, [], 0, base, [],
+            { base with spent := base.spent + Fe.Sonatina.H.align32 allocLen }, some allocLen⟩
+        | none => throw "assertMsg: block mismatch"
+      | _ => throw "terminator instructions"
+    else throw "terminator instructions"
   let (stages, exitU', exitBU', tailOffset, tailBase, tailSegs, exit) ←
     readStagesWhy B structs folds P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest
   if exitU' != exitU then throw "blocks: exit block mismatch"
-  pure ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit⟩
+  pure ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit, none⟩
 
 /-- `refineStep`'s refusal, with `stmtOkT folds`. -/
 def refineStepWhy (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (folds : Bool) (P : Program) (f : HFunc)
@@ -590,7 +600,7 @@ def chainTermWhy (P : Program) (_U : HModule) (r : FnRec) (blks : List ChainSh) 
 
 /-- `checkFnB`'s first refusal, `none` when it accepts; with `stmtOkT B folds`. -/
 def whyFnTB (B : Budgets) (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String :=
-  if folds && mappingSlotOk P U B r then none else do
+  if folds && (mappingSlotOk P U B r || eventEmitRecOk P U B r) then none else do
   let some f := U.func? r.symbol | return "no U function"
   let some fid := r.func? | return "synthetic"
   let some func := P.funcs[fid]? | return "no function"
@@ -603,7 +613,7 @@ def whyFnTB (B : Budgets) (folds : Bool) (P : Program) (U : HModule) (fns : List
   if r.prologue ≠ [] then return "prologue: slot objects"
   if let some why := helpersWhy f r.helpers then return why
   if r.edges ≠ [] then return "edge blocks"
-  let a0 := proAbs P body r f zs
+  let a0 := proAbs P body r f zs (!B.isEmpty)
   let chains ← match chainsWhy B U.structs folds P f fns body r a0 with
     | .ok chains => pure chains
     | .error e => return e

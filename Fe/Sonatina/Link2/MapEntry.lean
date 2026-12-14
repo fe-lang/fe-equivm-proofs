@@ -1695,8 +1695,31 @@ theorem HeadStateWalk.stepCall {S : HSection} {P : Program} {fns : List FnRec} {
               · exact .inr ⟨ValRel.nonRef hnr hkRel, hkRel⟩
             | succ j3 => simp at hpj
       let frPark : Frame := { fr with work := [.located entry sp1 restSteps then_], pending := some ⟨.item, #[]⟩ }
+      have hecLoc : true = true → ErasedCapsRel P r' #[.ref (.host sp1 curSlot none), .int curSlot, kVal] := by
+        intro _ idx av hidx hav
+        have hclsEr : (((r'.params.find? (·.input == .param idx)).map (·.cls)).getD .erased == .erased) = true := by
+          unfold isErasedCapParamP at hidx
+          rw [hrfid, Option.bind_some, hfunc] at hidx
+          simp only [hfk, isErasedCapParam, Bool.and_eq_true] at hidx
+          exact hidx.1
+        rw [hps] at hclsEr
+        cases idx with
+        | zero => simp at hclsEr
+        | succ i1 =>
+          cases i1 with
+          | zero => simp at hclsEr
+          | succ i2 =>
+            cases i2 with
+            | zero =>
+              have hclsEr' : keyParamCls = .erased := by
+                have h2 : (keyParamCls == .erased) = true := hclsEr
+                exact beq_iff_eq.mp h2
+              rcases hkeyOk with rfl | ⟨rfl, _⟩
+              · rw [hclsEr'] at hkRel; cases kVal <;> simp [ValRel] at hkRel
+              · cases hclsEr'
+            | succ _ => simp at hav
       obtain ⟨G', locVal, s', w', hG, hspNew, hkKeep, ⟨fr₀, s₀, w₀, frR, hent, hstepsLoc, hatr⟩, hlocRel, hrel'⟩ :=
-        hrun #[.ref (.host sp1 curSlot none), .int curSlot, kVal] #[] (frPark :: rest) hargsB
+        hrun #[.ref (.host sp1 curSlot none), .int curSlot, kVal] #[] (frPark :: rest) hargsB hecLoc
       rw [hret] at hlocRel
       rw [hdsts] at hbv
       obtain ⟨hv1, rfl⟩ : ∃ hv1, vals = [hv1] := by
@@ -1919,7 +1942,30 @@ theorem HeadStateWalk.stepCallHalt {S : HSection} {P : Program} {fns : List FnRe
             cases fr
             simp_all [frPark, frameCopies, workCopies, sessionsCopies]
         · exact hq c hc''
-      obtain ⟨e, hex, hm⟩ := hrun #[.ref (.host sp1 curSlot none), .int curSlot, kVal] #[] (frPark :: rest) hargsB hqPark
+      have hecLoc : true = true → ErasedCapsRel P r' #[.ref (.host sp1 curSlot none), .int curSlot, kVal] := by
+        intro _ idx av hidx hav
+        have hclsEr : (((r'.params.find? (·.input == .param idx)).map (·.cls)).getD .erased == .erased) = true := by
+          unfold isErasedCapParamP at hidx
+          rw [hrfid, Option.bind_some, hfunc] at hidx
+          simp only [hfk, isErasedCapParam, Bool.and_eq_true] at hidx
+          exact hidx.1
+        rw [hps] at hclsEr
+        cases idx with
+        | zero => simp at hclsEr
+        | succ i1 =>
+          cases i1 with
+          | zero => simp at hclsEr
+          | succ i2 =>
+            cases i2 with
+            | zero =>
+              have hclsEr' : keyParamCls = .erased := by
+                have h2 : (keyParamCls == .erased) = true := hclsEr
+                exact beq_iff_eq.mp h2
+              rcases hkeyOk with rfl | ⟨rfl, _⟩
+              · rw [hclsEr'] at hkRel; cases kVal <;> simp [ValRel] at hkRel
+              · cases hclsEr'
+            | succ _ => simp at hav
+      obtain ⟨e, hex, hm⟩ := hrun #[.ref (.host sp1 curSlot none), .int curSlot, kVal] #[] (frPark :: rest) hargsB hecLoc hqPark
       have hstepWalk : StepTo P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
           ⟨{ fr with work := [.call entry.locate #[.ref (.host sp1 curSlot none), .int curSlot, kVal],
             .located entry sp1 restSteps then_] } :: rest⟩ s w := by

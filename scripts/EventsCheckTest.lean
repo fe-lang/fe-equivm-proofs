@@ -75,7 +75,7 @@ def testContract (label : String) (dir : System.FilePath) (name : String)
   let helperChecks : List (String × (Program → HModule → String → FuncId → Bool)) := [
     ("zero_bytes", zeroBytesOk),
     ("impl_MemBuffer__new", memBufferNewOk),
-    ("new_uninit", newUninitOk),
+    ("new_uninit", Events.newUninitOk),
     ("ptr_offset", ptrOffsetOk),
     ("lib__abi__store_word", abiStoreWordOk),
     ("from_raw_parts", abiFrameFromRawPartsOk),

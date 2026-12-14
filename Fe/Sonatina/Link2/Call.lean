@@ -941,24 +941,42 @@ theorem callHalt_sound {regionLen : Nat} {creations : List (String × ByteArray)
 
 /-! ## Budgeted calls (`Budgets`, `CalleeRetB`, `CalleeHaltB`, T5d) -/
 
-/-- Like `callOk`, additionally charging `budgetOf B g` to `a.spent` and verifying `a.spent + budgetOf B g ≤ myBudget`. -/
+/-- Whether every erased capability argument of `r'` passed at a call site has a class guaranteeing `PlainErasedArg`. -/
+def erasedCapsCallOk (P : Program) (a : Abs) (r' : FnRec) (args : Array Operand) : Bool :=
+  (List.range args.size).all fun i =>
+    if isErasedCapParamP P r' i then
+      match args[i]?.bind (fun o => a.cls o.value) with
+      | some c => c.isPlainErased
+      | none => false
+    else true
+
+/-- Like `callOk`, additionally charging `budgetOf B g` to `a.spent`, verifying `a.spent + budgetOf B g ≤ myBudget`,
+    and (when `allowCap = true`) verifying `erasedCapsCallOk`. -/
 def callOkB (B : Budgets) (myBudget : Nat) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs)
-    (st : Statement) (seg : List HStmt) : Option Abs :=
+    (st : Statement) (seg : List HStmt) (allowCap : Bool := true) : Option Abs :=
   match seg with
   | [⟨_, .base (.call g _)⟩] =>
     let bg := budgetOf B g
+    let capOk : Bool :=
+      if allowCap then
+        match st.kind, recOf fns g with
+        | .define _ (.call _ _ args _), some r' => erasedCapsCallOk P a r' args
+        | _, _ => false
+      else true
     if a.spent + bg ≤ myBudget then
-      (callOk P fns b r a st seg).map fun a' => { a' with spent := a.spent + bg }
+      if capOk then
+        (callOk P fns b r a st seg).map fun a' => { a' with spent := a.spent + bg }
+      else none
     else none
   | _ => none
 
-/-- Like `CalleeRet`, permitting `ArgsRelB` and bounding the callee's heap spend by `budgetOf B g`. -/
+/-- Like `CalleeRet`, permitting `ArgsRelB`, `ErasedCapsRel` (when `allowCap = true`), and bounding the callee's heap spend by `budgetOf B g`. -/
 def CalleeRetB (B : Budgets) (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (fns : List FnRec)
     (g : String) (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World)
-    (vals : List Fe.Sonatina.H.Val) (hs' : Fe.Sonatina.H.State) : Prop :=
+    (vals : List Fe.Sonatina.H.Val) (hs' : Fe.Sonatina.H.State) (allowCap : Bool := true) : Prop :=
   ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
     func.kind = .body owner proj dimpl res body ∧
-    ∀ argv effects rest, ArgsRelB G s r' argv effects vs →
+    ∀ argv effects rest, ArgsRelB G s r' argv effects vs → (allowCap = true → ErasedCapsRel P r' argv) →
       ∃ G' x s' w', G ≤ G' ∧ G'.spent ≤ G.spent + budgetOf B g ∧ CellsKeep s.cells.size s s' G G' ∧
         ReturnsTo P host I f argv effects rest s w x s' w' ∧ ValRel G' s' r'.ret x vals.head? ∧ StRel G' s' w' hs'
 
@@ -985,30 +1003,42 @@ theorem quietB_park {rest : List Frame} {v : ValueId} (hinv : Inv G s base P b r
     simp_all [frameCopies, workCopies, sessionsCopies]
   · exact hq c hc
 
-/-- Like `CalleeHalt`, permitting `ArgsRelB` and `QuietB` caller frames. -/
+/-- Like `CalleeHalt`, permitting `ArgsRelB`, `ErasedCapsRel` (when `allowCap = true`), and `QuietB` caller frames. -/
 def CalleeHaltB (P : Program) (host : Fe.Host.Host Env World) (I : ExecutionEnv) (fns : List FnRec) (g : String)
-    (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World) (o : Fe.Sonatina.H.Outcome) : Prop :=
+    (vs : List Fe.Sonatina.H.Val) (G : W) (s : InterpState) (w : World) (o : Fe.Sonatina.H.Outcome)
+    (allowCap : Bool := true) : Prop :=
   ∀ r', recOf fns g = some r' → ∃ f func owner proj dimpl res body, r'.func? = some f ∧ P.funcs[f]? = some func ∧
     func.kind = .body owner proj dimpl res body ∧
-    ∀ argv effects rest, ArgsRelB G s r' argv effects vs → QuietB rest → ∃ e,
-      ExitsWith P host I f argv effects rest s w e ∧ OutMatches o e
+    ∀ argv effects rest, ArgsRelB G s r' argv effects vs → (allowCap = true → ErasedCapsRel P r' argv) →
+      QuietB rest → ∃ e, ExitsWith P host I f argv effects rest s w e ∧ OutMatches o e
 
-theorem callOkB_spec {B : Budgets} {myBudget : Nat} {a a' : Abs} {i : HStmt} {g : String} {ops : List Fe.Sonatina.Operand}
-    (hok : callOkB B myBudget P fns b r a st [i] = some a') (hsi : i.inst = .base (.call g ops)) :
+theorem callOkB_spec {B : Budgets} {myBudget : Nat} {allowCap : Bool} {a a' : Abs} {i : HStmt} {g : String}
+    {ops : List Fe.Sonatina.Operand}
+    (hok : callOkB B myBudget P fns b r a st [i] allowCap = some a') (hsi : i.inst = .base (.call g ops)) :
     a.spent + budgetOf B g ≤ myBudget ∧
+    (allowCap = true → ∀ v sp f args effs r', st.kind = .define v (.call sp f args effs) → recOf fns g = some r' →
+      erasedCapsCallOk P a r' args = true) ∧
     ∃ a0, callOk P fns b r a st [i] = some a0 ∧ a' = { a0 with spent := a.spent + budgetOf B g } := by
   obtain ⟨dsts, inst⟩ := i
   simp only at hsi; subst hsi
-  simp only [callOkB] at hok
-  split at hok
-  · next hle =>
-    simp only [Option.map_eq_some_iff] at hok
-    obtain ⟨a0, h0, rfl⟩ := hok
-    exact ⟨hle, a0, h0, rfl⟩
-  · cases hok
+  unfold callOkB at hok
+  dsimp only at hok
+  by_cases hle : a.spent + budgetOf B g ≤ myBudget
+  · simp only [hle, ↓reduceIte] at hok
+    cases hcap : (if allowCap = true then match st.kind, recOf fns g with
+        | .define _ (.call _ _ args _), some r' => erasedCapsCallOk P a r' args | _, _ => false else true) with
+    | false => simp [hcap] at hok
+    | true =>
+      simp only [hcap, ↓reduceIte, Option.map_eq_some_iff] at hok
+      obtain ⟨a0, h0, rfl⟩ := hok
+      refine ⟨hle, ?_, a0, h0, rfl⟩
+      intro hall v sp f args effs r' hkind hrec
+      simp only [hall, ↓reduceIte, hkind, hrec] at hcap
+      exact hcap
+  · simp [hle] at hok
 
-theorem callOkB_inst {B : Budgets} {myBudget : Nat} {a a' : Abs} {i : HStmt}
-    (hok : callOkB B myBudget P fns b r a st [i] = some a') :
+theorem callOkB_inst {B : Budgets} {myBudget : Nat} {allowCap : Bool} {a a' : Abs} {i : HStmt}
+    (hok : callOkB B myBudget P fns b r a st [i] allowCap = some a') :
     ∃ g ops, i.inst = .base (.call g ops) := by
   obtain ⟨dsts, inst⟩ := i
   unfold callOkB at hok
@@ -1019,15 +1049,54 @@ theorem callOkB_inst {B : Budgets} {myBudget : Nat} {a a' : Abs} {i : HStmt}
     | _ => simp at hok
   | _ => simp at hok
 
-theorem call_soundB {B : Budgets} {myBudget : Nat} {regionLen : Nat} {creations : List (String × ByteArray)}
+private theorem callOk_args_erasedCaps {I : ExecutionEnv} {w : World} {r' : FnRec} {args : Array Operand} {effs : Array EffectArg}
+    (hinv : Inv G s base P b r fr env a) (hsz : args.size = r'.arity) (hlen : ops.length = r'.params.length)
+    (hall : ∀ o ∈ args, (a.cls o.value).isSome) (heffs : ∀ e ∈ effs, (effectArgSrc P b r a e).isSome)
+    (hps : ∀ p o, (p, o) ∈ r'.params.zip ops → callParamOk P b r a args effs p o = true)
+    (ha : ops.mapM (evalOp env) = some vs) :
+    ∃ argv refs, (args.mapM (fun o => fr.value o.value) : InterpM Env World (Array Value)) = pure argv ∧
+      List.Forall₂ (EffTarget P fr) effs.toList refs ∧
+      ArgsRel G s r' argv ((effs.toList.zip refs |>.map fun (ea, rf) => (ea.bindingIdx, rf)).toArray) vs ∧
+      (erasedCapsCallOk P a r' args = true → ErasedCapsRel P r' argv) := by
+  obtain ⟨argv, hargv, hasz, hget⟩ := array_mapM_isSome (f := fun o : Operand => Fold.valP fr o.value) (xs := args)
+    (fun o ho => by
+      obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp (hall o ho)
+      obtain ⟨y, hy, -⟩ := hinv.vals _ _ hc
+      simp [Fold.valP, hy])
+  obtain ⟨argv', refs, hargv', hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
+  have hpureEq : (pure argv : InterpM Env World (Array Value)) = pure argv' :=
+    (Fold.array_mapM_some (fun o y h => Fold.value_eq (Fold.valP_some h)) hargv).symm.trans hargv'
+  have hargEq : argv = argv' := by
+    have hrun := congrArg (fun m => (m.run s).run I w) hpureEq
+    simp only [pure, StateT.pure, ExceptT.pure, ExceptT.mk, ReaderT.pure, StateT.run, ExceptT.run] at hrun
+    cases hrun; rfl
+  subst hargEq
+  refine ⟨argv, refs, hargv', hrefs, hargs, fun hcap k av hk hav => ?_⟩
+  have hlt : k < args.size := hasz ▸ (Array.getElem?_eq_some_iff.mp hav).1
+  have hmem := List.all_eq_true.mp hcap k (List.mem_range.mpr hlt)
+  simp only [hk, ↓reduceIte, Array.getElem?_eq_getElem hlt, Option.bind_some] at hmem
+  cases hcls : a.cls args[k].value with
+  | none => simp [hcls] at hmem
+  | some c =>
+    rw [hcls] at hmem
+    obtain ⟨y, hy, hrel⟩ := hinv.vals _ _ hcls
+    have hyEq : argv[k]? = some y := by
+      rw [hget k, Array.getElem?_eq_getElem hlt]
+      simp [Fold.valP, hy]
+    rw [hav] at hyEq
+    cases hyEq
+    exact ValRel.plainErasedArg hmem hrel
+
+theorem call_soundB {B : Budgets} {myBudget : Nat} {allowCap : Bool} {regionLen : Nat}
+    {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {S : HSection} {rest : List Frame} {vals : List Fe.Sonatina.H.Val}
     {hs' : Fe.Sonatina.H.State} {env' : HEnv}
-    (hok : callOkB B myBudget P fns b r a st [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hok : callOkB B myBudget P fns b r a st [i] allowCap = some a') (hinv : Inv G s base P b r fr env a)
     (hat : AtStmt fr blk st) (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
-    (hc : CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs')
+    (hc : CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs' allowCap)
     (hb : bindVals S.module.structs env i.dsts vals = some env') :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.cont env' hs') := by
-  obtain ⟨_, a0, hok0, rfl⟩ := callOkB_spec hok hsi
+  obtain ⟨_, hcapOk, a0, hok0, rfl⟩ := callOkB_spec hok hsi
   obtain ⟨i', g', ops', r', v, sp, f, args, effs, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, heffs, hps,
       hv, -, hres⟩ := callOk_cases hok0
   cases hseg
@@ -1039,9 +1108,11 @@ theorem call_soundB {B : Budgets} {myBudget : Nat} {regionLen : Nat} {creations 
   obtain ⟨id, kind⟩ := st
   simp only at hkind
   subst hkind
-  obtain ⟨argv, refs, hargv, hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
+  obtain ⟨argv, refs, hargv, hrefs, hargs, hec0⟩ := callOk_args_erasedCaps (I := I) (w := w) hinv hsz hlen hall heffs hps ha
+  have hec : allowCap = true → ErasedCapsRel P r' argv := fun hallow =>
+    hec0 (hcapOk hallow v sp f args effs r' rfl hrec)
   obtain ⟨G', x, s', w', hG, hsp, hk, ⟨fr₀, s₀, w₀, frR, hent, hsteps, hatr⟩, hx, hrel'⟩ :=
-    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs.toB
+    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs.toB hec
   have hv' : v < fr.env.size := hinv.envSize ▸ hv
   have hsp' : G'.spent ≤ a.spent + budgetOf B g := Nat.le_trans hsp (Nat.add_le_add_right hinv.spent _)
   refine ⟨G', s', w', (fr.setVal v x).succ, hG, hk.mono hinv.baseLe,
@@ -1084,13 +1155,14 @@ theorem call_soundB {B : Budgets} {myBudget : Nat} {regionLen : Nat} {creations 
     rw [hvy]
     simpa [evalOp] using hx
 
-theorem callHalt_soundB {B : Budgets} {myBudget : Nat} {regionLen : Nat} {creations : List (String × ByteArray)}
+theorem callHalt_soundB {B : Budgets} {myBudget : Nat} {allowCap : Bool} {regionLen : Nat}
+    {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {rest : List Frame} {o : Fe.Sonatina.H.Outcome}
-    (hok : callOkB B myBudget P fns b r a st [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hok : callOkB B myBudget P fns b r a st [i] allowCap = some a') (hinv : Inv G s base P b r fr env a)
     (hat : AtStmt fr blk st) (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
-    (hc : CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o) (hq : QuietB rest) :
+    (hc : CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o allowCap) (hq : QuietB rest) :
     Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.halt o) := by
-  obtain ⟨_, a0, hok0, rfl⟩ := callOkB_spec hok hsi
+  obtain ⟨_, hcapOk, a0, hok0, rfl⟩ := callOkB_spec hok hsi
   obtain ⟨i', g', ops', r', v, sp, f, args, effs, hseg, hinst, hrec, hkind, hfun, hsz, hlen, hall, heffs, hps,
       -, -, -⟩ := callOk_cases hok0
   cases hseg
@@ -1102,9 +1174,11 @@ theorem callHalt_soundB {B : Budgets} {myBudget : Nat} {regionLen : Nat} {creati
   obtain ⟨id, kind⟩ := st
   simp only at hkind
   subst hkind
-  obtain ⟨argv, refs, hargv, hrefs, hargs⟩ := callOk_args hinv hsz hlen hall heffs hps ha
+  obtain ⟨argv, refs, hargv, hrefs, hargs, hec0⟩ := callOk_args_erasedCaps (I := I) (w := w) hinv hsz hlen hall heffs hps ha
+  have hec : allowCap = true → ErasedCapsRel P r' argv := fun hallow =>
+    hec0 (hcapOk hallow v sp f args effs r' rfl hrec)
   obtain ⟨e, hex, hm⟩ :=
-    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs.toB (quietB_park hinv hat hq)
+    hrun argv _ ({ fr with work := [], pending := some ⟨.define v, #[]⟩ } :: rest) hargs.toB hec (quietB_park hinv hat hq)
   refine ⟨e, ?_, hm⟩
   rcases hex with he | ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩
   · exact ⟨_, s, w, (steps_toInvoke hat hfunc hfk hargv hrefs), stepExits_invoke hat.block he⟩

@@ -105,7 +105,7 @@ mutual
 def Class.byteSize : Class → Option Nat
   | .word _ _ | .stateRef _ | .str | .statePtr _ | .laneRef .. | .obj _ | .zeroRef | .memWord => some 32
   | .agg cs => Fields.byteSize cs
-  | .erased | .snap _ => none
+  | .erased | .erasedCap | .snap _ => none
 
 def Fields.byteSize : Fields → Option Nat
   | .nil => some 0
@@ -223,6 +223,20 @@ def plainRef : Ref → Bool
   | .host _ _ (some l) => !l.partial
   | _ => true
 
+theorem plainRef_wholeRef_pinRef {P : Program} {ty : TypeId} {r : Ref} (h : plainRef r = true) :
+    entryLane? r = false ∧
+    packedLane? (pinRef P ty r) = false ∧
+    plainRef (wholeRef (pinRef P ty r)) = true := by
+  cases r with
+  | cell _ _ => simp [entryLane?, pinRef, packedLane?, wholeRef, plainRef]
+  | host sp a l =>
+    cases l with
+    | none => simp [entryLane?, pinRef, packedLane?, wholeRef, plainRef]
+    | some l =>
+      simp only [plainRef, Bool.not_eq_true'] at h
+      cases hpin : pinnedSpace P ty sp <;> simp [entryLane?, pinRef, hpin, packedLane?, wholeRef, plainRef, h]
+  | entryLane _ _ _ _ _ _ _ => simp [plainRef] at h
+
 mutual
 
 /-- A spec value `x` against what U holds for it, under class `c` (`h` is `none` when U holds nothing), in the cells
@@ -232,13 +246,14 @@ def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.
     b = bits ∧ x = (IntTy.mk bits signed).pattern n ∧ bits ≠ 1 ∧ (IntTy.mk bits signed).fits n = true
   | .word bits _, .bool c, some (.int b x) => bits = 1 ∧ b = 1 ∧ x = if c then 1 else 0
   | .erased, _, none => True
+  | .erasedCap, .ref r, none => plainRef r = true
   | .stateRef sp, .ref (.host sp' a lane), some (.int b a') => sp' = sp ∧ lane = none ∧ b = 256 ∧ a' = a
   | .agg cs, .agg xs, some (.agg hs) => FieldsRel W s cs xs.toList hs
   | .snap c, .ref (.cell id path), h =>
     (id ∈ W.frozen ∨ ¬ ∃ e ∈ W.objs, e.cell = id) ∧
     ∃ x v, s.cells[id]? = some (some x) ∧ x.get path = .ok v ∧ ValRel W s c v h
   | .str, .word w, some (.int b x) => b = 256 ∧ x = w
-  | .zeroRef, .ref r, some (.ptr _ _) => entryLane? r = false
+  | .zeroRef, .ref r, some (.ptr _ _) => plainRef r = true
   | .laneRef sp off wd sh pt, .ref (.host sp' a (some l)), some (.int b a') =>
     sp' = sp ∧ l.offset = off ∧ l.width = wd ∧ l.shared = sh ∧ l.partial = pt ∧ b = 256 ∧ a' = a
   | .statePtr sp, .ptr a, some (.int b a') => sp ≠ .memory ∧ b = 256 ∧ a' = a ∧ a < 2 ^ 256
@@ -284,7 +299,7 @@ theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
       ValRel G s c x h → ValRel G s' c x h)
     (motive_2 := fun cs => Fields.cellFree cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
       FieldsRel G s cs xs hs → FieldsRel G s' cs xs hs)
-    ?word ?erased ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c
   case agg =>
     intro cs ih hc x h hr
     simp only [Class.cellFree] at hc
@@ -337,7 +352,7 @@ theorem ValRel.worldFields {G G' : W} {s : InterpState}
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G' s c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs' : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs' →
       FieldsRel G' s cs xs hs')
-    ?word ?erased ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -469,7 +484,7 @@ theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsK
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G' s' c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs →
       FieldsRel G' s' cs xs hs)
-    ?word ?erased ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -1338,5 +1353,80 @@ theorem ArgsRelB.forCall {G : W} {s : InterpState} {r : FnRec} {args : Array Val
   | effect q =>
     obtain ⟨ref, href, hv⟩ := hi
     exact ⟨ref, href, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ hv⟩
+
+/-- A value suitable as an erased capability argument: if it is a reference, it is a `plainRef`. -/
+def PlainErasedArg (a : Value) : Prop :=
+  ∀ ref, a = .ref ref → plainRef ref = true
+
+/-- Whether class `c` guarantees `PlainErasedArg` for any value related under `c`. -/
+def Class.isPlainErased : Class → Bool
+  | .erasedCap | .zeroRef | .word _ _ | .stateRef _ | .agg _ | .snap _ | .str | .statePtr _ | .obj _ | .memWord => true
+  | .erased | .laneRef .. => false
+
+theorem ValRel.plainErasedArg {W : W} {s : InterpState} {c : Class} {x : Value} {h : Option Fe.Sonatina.H.Val}
+    (hc : c.isPlainErased = true) (hr : ValRel W s c x h) : PlainErasedArg x := by
+  intro ref hx
+  subst hx
+  cases c with
+  | erasedCap =>
+    cases h with
+    | none => exact hr
+    | some _ => simp [ValRel] at hr
+  | zeroRef =>
+    cases h with
+    | none => simp [ValRel] at hr
+    | some hv => cases hv <;> simp [ValRel] at hr; exact hr
+  | stateRef sp =>
+    cases h with
+    | none => simp [ValRel] at hr
+    | some hv =>
+      cases ref <;> cases hv <;> simp [ValRel] at hr
+      obtain ⟨_, rfl, _, _⟩ := hr
+      rfl
+  | snap c' =>
+    cases ref with
+    | cell _ _ => rfl
+    | _ => cases h <;> simp [ValRel] at hr
+  | obj c' =>
+    cases ref with
+    | cell _ _ => rfl
+    | _ => cases h with | none => simp [ValRel] at hr | some hv => cases hv <;> simp [ValRel] at hr
+  | word _ _ | agg _ | str | statePtr _ | memWord =>
+    cases h with
+    | none => simp [ValRel] at hr
+    | some hv => cases hv <;> simp [ValRel] at hr
+  | erased | laneRef _ _ _ _ _ => simp [Class.isPlainErased] at hc
+
+theorem ValRel.erasedCap_inv {G : W} {s : InterpState} {x : Value} {h : Option Fe.Sonatina.H.Val}
+    (hr : ValRel G s .erasedCap x h) : ∃ ref, x = .ref ref ∧ h = none ∧ plainRef ref = true := by
+  cases x <;> cases h <;> simp [ValRel] at hr
+  exact ⟨_, rfl, rfl, hr⟩
+
+/-- Whether parameter index `i` of `r` is an erased capability parameter (omitted from `r.params` and targeting
+    a value of `.capability` type in `b`). -/
+def isErasedCapParam (P : Program) (b : Body) (r : FnRec) (i : Nat) : Bool :=
+  (((r.params.find? (·.input == .param i)).map (·.cls)).getD .erased == .erased) &&
+  b.inputs.any fun inp =>
+    match inp.input, inp.target with
+    | .param idx _ _, .value v =>
+      idx == i &&
+      match b.values[v]?.bind (fun info => P.types[info.ty]?) with
+      | some ti => match ti.kind with | .capability .. => true | _ => false
+      | none => false
+    | _, _ => false
+
+/-- Program-level lookup of `isErasedCapParam` through `r.func?`. -/
+def isErasedCapParamP (P : Program) (r : FnRec) (i : Nat) : Bool :=
+  match r.func?.bind (P.funcs[·]?) with
+  | some func =>
+    match func.kind with
+    | .body _ _ _ _ b => isErasedCapParam P b r i
+    | _ => false
+  | none => false
+
+/-- Extra argument invariant for budgeted calls (`allowCap = true`): every erased capability parameter receives a
+    `PlainErasedArg` (either a `plainRef` or a non-reference value that `materialize` wraps in a fresh plain cell). -/
+def ErasedCapsRel (P : Program) (r : FnRec) (args : Array Value) : Prop :=
+  ∀ i a, isErasedCapParamP P r i = true → args[i]? = some a → PlainErasedArg a
 
 end Fe.Link2

@@ -127,24 +127,28 @@ def capRef0Ok (isMut : Bool) (P : Program) (b : Body) (r : FnRec) (a : Abs) (v :
     | some T =>
       if place.path.isEmpty ∧ v < b.values.size then
         match a.cls c with
+        | some .erasedCap =>
+          if valIs r v none = true then
+            some { a with dN := (v, .erasedCap) :: a.dN }
+          else none
         | some .zeroRef =>
           if isMut then none
           else if valIs r v none = true then
-            some { a with dN := (v, .erased) :: a.dN }
+            some { a with dN := (v, .erasedCap) :: a.dN }
           else
             match r.val c with
             | some o => if valIs r v (some o) = true then some { a with dN := (v, .zeroRef) :: a.dN } else none
             | none => none
         | some (.snap C) =>
           if valIs r v none = true then
-            some { a with dN := (v, .erased) :: a.dN }
+            some { a with dN := (v, .erasedCap) :: a.dN }
           else
             match r.val c with
             | some o => if valIs r v (some o) = true then some { a with dN := (v, .snap C) :: a.dN } else none
             | none => none
         | some (.stateRef sp) =>
           if valIs r v none = true then
-            some { a with dN := (v, .erased) :: a.dN }
+            some { a with dN := (v, .erasedCap) :: a.dN }
           else
             match r.val c with
             | some o =>
@@ -406,7 +410,7 @@ def provBorrowOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (p
           match bd.source with
           | .rootProvider =>
             if place.path.isEmpty && v < b.values.size && valIs r v none = true then
-              some { a with dN := (v, .erased) :: a.dN }
+              some { a with dN := (v, .erasedCap) :: a.dN }
             else none
           | _ => none
         | _ => none
@@ -546,7 +550,8 @@ theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a'
     ∃ c pty T vc, place = ⟨.capabilityTarget c, #[], pty⟩ ∧ viewTarget? P b c = some T ∧
       v < b.values.size ∧ a' = { a with dN := (v, vc) :: a.dN } ∧
       (((a.cls c = some .zeroRef ∧ isMut = false) ∨ (∃ C, a.cls c = some (.snap C)) ∨
-          (∃ sp, a.cls c = some (.stateRef sp))) ∧ r.val v = none ∧ vc = .erased ∨
+          (∃ sp, a.cls c = some (.stateRef sp))) ∧ r.val v = none ∧ vc = .erasedCap ∨
+        (a.cls c = some .erasedCap ∧ r.val v = none ∧ vc = .erasedCap) ∨
         (∃ o, a.cls c = some .zeroRef ∧ isMut = false ∧ r.val c = some o ∧ r.val v = some o ∧
           vc = .zeroRef) ∨
         (∃ C o, a.cls c = some (.snap C) ∧ r.val c = some o ∧ r.val v = some o ∧ vc = .snap C) ∨
@@ -570,6 +575,13 @@ theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a'
         | none => simp [hcls] at h
         | some cls =>
           cases cls with
+          | erasedCap =>
+            simp only [hcls] at h
+            split at h
+            · next hvn =>
+              cases h
+              exact ⟨c, pty, T, .erasedCap, rfl, hT, hv, rfl, .inr (.inl ⟨hcls, valIs_eq hvn, rfl⟩)⟩
+            · cases h
           | zeroRef =>
             simp only [hcls] at h
             split at h
@@ -579,7 +591,7 @@ theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a'
               split at h
               · next hvn =>
                 cases h
-                exact ⟨c, pty, T, .erased, rfl, hT, hv, rfl, .inl ⟨.inl ⟨hcls, hmf⟩, valIs_eq hvn, rfl⟩⟩
+                exact ⟨c, pty, T, .erasedCap, rfl, hT, hv, rfl, .inl ⟨.inl ⟨hcls, hmf⟩, valIs_eq hvn, rfl⟩⟩
               · cases hval : r.val c with
                 | none => simp [hval] at h
                 | some o =>
@@ -588,14 +600,14 @@ theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a'
                   · next hvv =>
                     cases h
                     exact ⟨c, pty, T, .zeroRef, rfl, hT, hv, rfl,
-                      .inr (.inl ⟨o, hcls, hmf, hval, valIs_eq hvv, rfl⟩)⟩
+                      .inr (.inr (.inl ⟨o, hcls, hmf, hval, valIs_eq hvv, rfl⟩))⟩
                   · cases h
           | snap C =>
             simp only [hcls] at h
             split at h
             · next hvn =>
               cases h
-              exact ⟨c, pty, T, .erased, rfl, hT, hv, rfl, .inl ⟨.inr (.inl ⟨C, hcls⟩), valIs_eq hvn, rfl⟩⟩
+              exact ⟨c, pty, T, .erasedCap, rfl, hT, hv, rfl, .inl ⟨.inr (.inl ⟨C, hcls⟩), valIs_eq hvn, rfl⟩⟩
             · cases hval : r.val c with
               | none => simp [hval] at h
               | some o =>
@@ -604,14 +616,14 @@ theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a'
                 · next hvv =>
                   cases h
                   exact ⟨c, pty, T, .snap C, rfl, hT, hv, rfl,
-                    .inr (.inr (.inl ⟨C, o, hcls, hval, valIs_eq hvv, rfl⟩))⟩
+                    .inr (.inr (.inr (.inl ⟨C, o, hcls, hval, valIs_eq hvv, rfl⟩)))⟩
                 · cases h
           | stateRef sp =>
             simp only [hcls] at h
             split at h
             · next hvn =>
               cases h
-              exact ⟨c, pty, T, .erased, rfl, hT, hv, rfl, .inl ⟨.inr (.inr ⟨sp, hcls⟩), valIs_eq hvn, rfl⟩⟩
+              exact ⟨c, pty, T, .erasedCap, rfl, hT, hv, rfl, .inl ⟨.inr (.inr ⟨sp, hcls⟩), valIs_eq hvn, rfl⟩⟩
             · cases hval : r.val c with
               | none => simp [hval] at h
               | some o =>
@@ -621,7 +633,7 @@ theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a'
                   simp only [beq_iff_eq] at hcond'
                   cases h
                   exact ⟨c, pty, T, .stateRef sp, rfl, hT, hv, rfl,
-                    .inr (.inr (.inr ⟨sp, o, hcls, hval, hcond'.1, valIs_eq hcond'.2, rfl⟩))⟩
+                    .inr (.inr (.inr (.inr ⟨sp, o, hcls, hval, hcond'.1, valIs_eq hcond'.2, rfl⟩)))⟩
                 · cases h
           | _ => simp [hcls] at h
       · cases h
@@ -1085,7 +1097,7 @@ theorem provBorrow0Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v 
       v < b.values.size ∧ r.val v = some (.var vp) ∧ a' = { a with dN := (v, .stateRef sp') :: a.dN }) ∨
     (∃ k pty info bd, place = ⟨.root k, #[], pty⟩ ∧ r.root k = some .erased ∧ b.roots[k]? = some info ∧
       info.kind = .provider bd ∧ bd.source = .rootProvider ∧ v < b.values.size ∧ r.val v = none ∧
-      a' = { a with dN := (v, .erased) :: a.dN }) ∨
+      a' = { a with dN := (v, .erasedCap) :: a.dN }) ∨
     capRef0Ok (kind == .mut) P b r a v place = some a' := by
   unfold provBorrowOk at h
   cases hbase : place.base with
@@ -1393,7 +1405,7 @@ theorem ValRel.snap_inv {G : W} {s : InterpState} {C : Class} {x : Value} {h : O
 /-- A value related as an unread reference: a reference at no entry lane, held as an object reference. -/
 theorem ValRel.zeroRef_inv {G : W} {s : InterpState} {x : Value} {h : Option Fe.Sonatina.H.Val}
     (hr : ValRel G s .zeroRef x h) :
-    ∃ r blk off, x = .ref r ∧ entryLane? r = false ∧ h = some (.ptr blk off) := by
+    ∃ r blk off, x = .ref r ∧ plainRef r = true ∧ h = some (.ptr blk off) := by
   cases h with
   | none => cases x with
     | ref r => cases r <;> exact False.elim hr
@@ -1499,36 +1511,48 @@ theorem capRef0_sound {isMut : Bool} {P : Program} {host : Fe.Host.Host Env Worl
   obtain ⟨c, pty, T, vc, rfl, hT, hv, rfl, hcase⟩ := capRef0Ok_some hok
   obtain ⟨cinfo, tinfo, kind, hci, hti, hk⟩ := viewTarget?_some hT
   have hv' : v < fr.env.size := hinv.envSize ▸ hv
-  rcases hcase with ⟨hcls, hvn, rfl⟩ | ⟨o, hcls, hmf, hvc, hvv, rfl⟩ | ⟨C, o, hcls, hvc, hvv, rfl⟩ |
-      ⟨sp, o, hcls, hvc, hpin, hvv, rfl⟩
-  · have href : ∃ ref : Ref, fr.env[c]? = some (some (.ref ref)) ∧ entryLane? ref = false ∧
-        (isMut = true → packedLane? (pinRef P T ref) = false) := by
-      rcases hcls with ⟨hcls, hmf⟩ | ⟨C, hcls⟩ | ⟨sp, hcls⟩
+  rcases hcase with ⟨hcls, hvn, rfl⟩ | ⟨hcls, hvn, rfl⟩ | ⟨o, hcls, hmf, hvc, hvv, rfl⟩ |
+      ⟨C, o, hcls, hvc, hvv, rfl⟩ | ⟨sp, o, hcls, hvc, hpin, hvv, rfl⟩
+  · have href : ∃ ref : Ref, fr.env[c]? = some (some (.ref ref)) ∧ plainRef ref = true := by
+      rcases hcls with ⟨hcls, _⟩ | ⟨C, hcls⟩ | ⟨sp, hcls⟩
       · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c .zeroRef hcls
-        obtain ⟨ref, _, _, rfl, hlane, _⟩ := ValRel.zeroRef_inv hrc
-        exact ⟨ref, hxc, hlane, fun hm => by simp [hm] at hmf⟩
+        obtain ⟨ref, _, _, rfl, hpl, _⟩ := ValRel.zeroRef_inv hrc
+        exact ⟨ref, hxc, hpl⟩
       · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c (.snap C) hcls
         obtain ⟨cid, p, _, _, rfl, -⟩ := ValRel.snap_inv hrc
-        exact ⟨.cell cid p, hxc, rfl, fun _ => rfl⟩
+        exact ⟨.cell cid p, hxc, rfl⟩
       · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c (.stateRef sp) hcls
         obtain ⟨addr, rfl, -⟩ := ValRel.stateRef_inv hrc
-        exact ⟨.host sp addr none, hxc, rfl, fun _ => by simp [pinRef, packedLane?]⟩
-    obtain ⟨ref, hxc, hlane, hpack⟩ := href
+        exact ⟨.host sp addr none, hxc, rfl⟩
+    obtain ⟨ref, hxc, hpl⟩ := href
+    obtain ⟨hlane, hpack, hpl'⟩ := plainRef_wholeRef_pinRef (P := P) (ty := T) hpl
     refine ⟨G, s, w, (fr.setVal v (.ref (wholeRef (pinRef P T ref)))).succ, W.le_refl G, CellsKeep.refl _ s G,
-      hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane) hpack hv',
-      rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv (by rw [hvn]; trivial) ?_, hrel⟩
+      hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane)
+        (fun _ => hpack) hv',
+      rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv (by rw [hvn]; exact hpl') ?_, hrel⟩
+    intro j hj
+    rw [hvn] at hj
+    cases hj
+  · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c .erasedCap hcls
+    obtain ⟨ref, rfl, _, hpl⟩ := ValRel.erasedCap_inv hrc
+    obtain ⟨hlane, hpack, hpl'⟩ := plainRef_wholeRef_pinRef (P := P) (ty := T) hpl
+    refine ⟨G, s, w, (fr.setVal v (.ref (wholeRef (pinRef P T ref)))).succ, W.le_refl G, CellsKeep.refl _ s G,
+      hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane)
+        (fun _ => hpack) hv',
+      rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv (by rw [hvn]; exact hpl') ?_, hrel⟩
     intro j hj
     rw [hvn] at hj
     cases hj
   · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c .zeroRef hcls
     rw [hvc, Option.bind_some] at hrc
-    obtain ⟨ref, blk', off, rfl, hlane, hev⟩ := ValRel.zeroRef_inv hrc
+    obtain ⟨ref, blk', off, rfl, hpl, hev⟩ := ValRel.zeroRef_inv hrc
+    obtain ⟨hlane, hpack, hpl'⟩ := plainRef_wholeRef_pinRef (P := P) (ty := T) hpl
     refine ⟨G, s, w, (fr.setVal v (.ref (wholeRef (pinRef P T ref)))).succ, W.le_refl G, CellsKeep.refl _ s G,
       hsteps rfl hxc (hinv.body ▸ hci) hti hk (fun _ _ _ _ _ _ _ he => by subst he; simp [entryLane?] at hlane)
-        (fun hm => by simp [hm] at hmf) hv',
+        (fun _ => hpack) hv',
       rfl, rfl, Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv ?_ ?_, hrel⟩
     · rw [hvv, Option.bind_some, hev]
-      exact entryLane?_wholeRef_pinRef hlane
+      exact hpl'
     · intro j hj
       rw [hvv] at hj
       exact hinv.rho c .zeroRef hcls j (hvc.trans hj)
@@ -2049,9 +2073,10 @@ private theorem provAccess0_sound {P : Program} {host : Fe.Host.Host Env World} 
         Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv hval hrho, hrel⟩
   · obtain ⟨ref, hfr, hpl⟩ := hinv.roots.rootProvs k info bd hbk hkind hsrc
     have hv' : v < fr.env.size := hinv.envSize ▸ hv
+    have ⟨_, _, hpl'⟩ := plainRef_wholeRef_pinRef (P := P) (ty := info.ty) hpl
     refine ⟨G, s, w, (fr.setVal v (.ref (wholeRef (pinRef P info.ty ref)))).succ, W.le_refl G,
       CellsKeep.refl _ s G, hsteps_plainRoot0 rfl (hinv.body ▸ hbk) hfr hpl hv', rfl, rfl,
-      Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv (by rw [hvn]; trivial) ?_, hrel⟩
+      Inv.setVal hinv (fun _ _ => rfl) (fun _ h => h) hv (by rw [hvn]; exact hpl') ?_, hrel⟩
     intro j hj
     rw [hvn] at hj
     cases hj

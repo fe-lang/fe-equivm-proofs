@@ -2299,6 +2299,7 @@ structure ChainSh where
   tailBase : Abs
   tailSegs : List (Statement × List HStmt)
   exit : Abs
+  assertMsgAlloc? : Option Nat := none
 
 def ChainSh.entryBlockSh (cs : ChainSh) : BlockSh :=
   ⟨cs.n, cs.u, cs.blkN, cs.entryBU, cs.base, [], cs.exit⟩
@@ -2320,6 +2321,7 @@ def chainEdgeOk (r : FnRec) (blks : List ChainSh) (cs : ChainSh) (t : Successor)
   edgeOkFrom r cs.exitU cs.exit (blks.map (·.entryBlockSh)) t d
 
 def chainTermOk (P : Program) (U : HModule) (r : FnRec) (blks : List ChainSh) (cs : ChainSh) : Bool :=
+  if cs.assertMsgAlloc?.isSome then true else
   match cs.blkN.terminator, cs.exitBU.term with
   | .return _, .base (.ret _) => termOk r cs.exit.dN cs.blkN.terminator cs.exitBU.term
   | .goto t, .base (.jump d) => chainEdgeOk r blks cs t d
@@ -2452,7 +2454,7 @@ def splitCheckIndexOk (P : Program) (r : FnRec) (bU : HBlock) (uNext : Nat)
 theorem chain_term_goto {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
     {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {U : HModule} {blks : List ChainSh}
     {cs : ChainSh} {hs : Fe.Sonatina.H.State} {dest : Nat} {rest : List Frame} {w : World}
-    (htok : chainTermOk P U r blks cs = true)
+    (htok : chainTermOk P U r blks cs = true) (hnoA : cs.assertMsgAlloc? = none)
     (hblks : ∀ ct ∈ blks, b.blocks[ct.n]? = some ct.blkN ∧
       blockPhisOk b r ct.n ct.u ct.blkN ct.entryBU ct.base = true)
     (hat : AtTerm fr cs.blkN) (hinv : Inv G s base P b r fr env cs.exit)
@@ -2467,7 +2469,7 @@ theorem chain_term_goto {P : Program} {host : Fe.Host.Host Env World} {I : Execu
     intro bt hbt
     obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
     exact hblks ct hct
-  unfold chainTermOk at htok
+  unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
   split at htok
   · next hU =>
     rw [hU] at ht
@@ -2528,7 +2530,7 @@ theorem chain_term_goto {P : Program} {host : Fe.Host.Host Env World} {I : Execu
 
 theorem chain_term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List ChainSh} {cs : ChainSh}
     {I : ExecutionEnv} {env : HEnv} {hs : Fe.Sonatina.H.State} {vals : List Fe.Sonatina.H.Val}
-    (htok : chainTermOk P U r blks cs = true) (ht : stepTerm I env hs cs.exitBU.term = .ret vals) :
+    (htok : chainTermOk P U r blks cs = true) (hnoA : cs.assertMsgAlloc? = none) (ht : stepTerm I env hs cs.exitBU.term = .ret vals) :
     termOk r cs.exit.dN cs.blkN.terminator cs.exitBU.term = true := by
   obtain ⟨ops, hU⟩ := stepTerm_ret ht
   have hh : haltOk P r cs.exitBlockSh = false := by
@@ -2543,7 +2545,7 @@ theorem chain_term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List Chai
       dsimp only [ChainSh.exitBlockSh] at h
       rw [hU] at h
       cases h
-  unfold chainTermOk at htok
+  unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
   dsimp only [ChainSh.exitBlockSh] at hh hs htok ⊢
   rw [hU] at htok ⊢
   cases hN : cs.blkN.terminator <;> simp only [hN] at htok ⊢
@@ -2555,12 +2557,12 @@ theorem chain_term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List Chai
 theorem chain_term_halt {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {I : ExecutionEnv} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {blks : List ChainSh} {cs : ChainSh}
     {env env₂ : HEnv} {hs hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World}
-    (htok : chainTermOk P S.module r blks cs = true) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
+    (htok : chainTermOk P S.module r blks cs = true) (hnoA : cs.assertMsgAlloc? = none) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
     (ht : stepTerm I env₂ hs₂ cs.exitBU.term = .halt o) (hinv : Inv G s base P b r fr env₂ cs.exit)
     (hbl : b.blocks[fr.block]? = some cs.blkN)
     (hst : fr.stmt = (carried cs.blkN cs.exitBU.term).length) (hq : Quiet rest) (hrel : StRel G s w hs₂) :
     ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
-  unfold chainTermOk at htok
+  unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
   split at htok
   · next hU =>
     rw [hU] at ht
@@ -2590,12 +2592,12 @@ theorem chain_term_halt {P : Program} {host : Fe.Host.Host Env World} {S : HSect
 theorem chain_term_haltB {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {I : ExecutionEnv} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {blks : List ChainSh} {cs : ChainSh}
     {env env₂ : HEnv} {hs hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World}
-    (htok : chainTermOk P S.module r blks cs = true) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
+    (htok : chainTermOk P S.module r blks cs = true) (hnoA : cs.assertMsgAlloc? = none) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
     (ht : stepTerm I env₂ hs₂ cs.exitBU.term = .halt o) (hinv : Inv G s base P b r fr env₂ cs.exit)
     (hbl : b.blocks[fr.block]? = some cs.blkN)
     (hst : fr.stmt = (carried cs.blkN cs.exitBU.term).length) (hq : QuietB rest) (hrel : StRel G s w hs₂) :
     ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
-  unfold chainTermOk at htok
+  unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
   split at htok
   · next hU =>
     rw [hU] at ht

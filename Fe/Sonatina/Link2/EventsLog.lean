@@ -101,7 +101,7 @@ private theorem readWithPadding_get!_of_fit (m : ByteArray) (addr len i : Nat)
   rw [ba_append_get!_left _ _ (by omega)]
   exact ba_extract_get! m addr (addr + len) i hfit (by omega)
 
-private theorem ba_toList_eq_data_toList (bs : ByteArray) : bs.toList = bs.data.toList := by
+theorem ba_toList_eq_data_toList (bs : ByteArray) : bs.toList = bs.data.toList := by
   have hrec : ∀ n k (acc : List UInt8), bs.size - k = n →
       ByteArray.toList.loop bs k acc = acc.reverse ++ bs.data.toList.drop k := by
     intro n
@@ -917,6 +917,44 @@ private theorem assertMsgWords_exec {S : HSection} {I : ExecutionEnv} {ptrVar b 
     current state has heap budget `st.heapReq + align32 allocLen < heapBudget`, then executing
     `bU` in H (`ExecBody` + `stepTerm`) cannot exhaust, cannot UB, and must halt with
     `.ends (.error (.revert (Fe.Sem.assertData msg)))` — matching `Fe.Sem`'s `fail (.assert (some msg))`. -/
+theorem assertMsgBlockOk_pos {msg : String} {bU : HBlock} {allocLen : Nat}
+    (hok : assertMsgBlockOk msg bU = some allocLen) : 0 < Fe.Sonatina.H.align32 allocLen := by
+  unfold assertMsgBlockOk at hok
+  split at hok
+  · cases hok
+  · split at hok
+    · next vPtr allocLen' vInt vPtr' rest vInt' dataLen _ _ =>
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hok
+      split at hok
+      · next hc1 =>
+        obtain ⟨⟨hvPtrEq, hvIntEq⟩, _⟩ := hc1
+        subst hvPtrEq; subst hvIntEq
+        cases hws : assertMsgWords vInt' 0 rest with
+        | none => simp [hws] at hok
+        | some ws =>
+          simp only [hws] at hok
+          split at hok
+          · next hc2 =>
+            obtain ⟨hle, hwsLe, hdataEq⟩ := hc2
+            simp only [Option.some.injEq] at hok
+            subst hok
+            have hdata : 0 < (Fe.Sem.assertData msg).size := by
+              simp only [Fe.Sem.assertData, ByteArray.size_append]
+              have h4 : (ByteArray.mk #[0x08, 0xc3, 0x79, 0xa0]).size = 4 := rfl
+              omega
+            have hlen : dataLen = (Fe.Sem.assertData msg).size := by
+              have hEq := congrArg ByteArray.size hdataEq
+              simp only [ByteArray.size_extract, Nat.sub_zero] at hEq
+              rw [wordsBytes_size] at hEq
+              have hmin : min dataLen (32 * ws.length) = dataLen := Nat.min_eq_left hle
+              omega
+            have hal : allocLen' ≤ Fe.Sonatina.H.align32 allocLen' := by
+              unfold Fe.Sonatina.H.align32; omega
+            omega
+          · cases hok
+      · cases hok
+    · cases hok
+
 theorem assertMsgBlock_sound {S : HSection} {I : ExecutionEnv} {msg : String} {bU : HBlock}
     {allocLen : Nat} {env : HEnv} {st : Fe.Sonatina.H.State}
     (hok : assertMsgBlockOk msg bU = some allocLen)

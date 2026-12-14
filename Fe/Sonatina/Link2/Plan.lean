@@ -29,6 +29,8 @@ inductive Class where
   | word (bits : Nat) (signed : Bool)
   /-- Nothing: unit, a zero-sized type. -/
   | erased
+  /-- M4: an erased capability reference (`plainRef`: no entry lane and no partial lane), carried nowhere in U. -/
+  | erasedCap
   /-- A whole-slot place in contract state space `space`, carried as its slot word (an `i256`). -/
   | stateRef (space : AddressSpace)
   /-- A struct or tuple by value, carried as an aggregate (`@layout_k`): per field of the N type, in order, how the

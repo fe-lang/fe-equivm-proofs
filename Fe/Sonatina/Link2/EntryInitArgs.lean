@@ -98,6 +98,7 @@ def initCallOk (P : Program) (M : HModule) (fns : List FnRec) (ex : List (Nat ×
     let B := computeBudgets P M fs
     decide (r.func? = some P.contract.init.func) && r.arity == arity &&
       initArgsOk P ex r.params os && r.ret == .erased &&
+      (List.range arity).all (fun i => !isErasedCapParamP P r i) &&
       decide (used + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) && checkFnsB B P M fs
   | none => false
 
@@ -1021,7 +1022,7 @@ private theorem initTail_body_sim {P : Program} {fns : List FnRec} {S : HSection
       | some rInit =>
         rw [hr] at hcall
         simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcall
-        obtain ⟨⟨⟨⟨⟨hfunc, harity⟩, hargsOk⟩, hret⟩, hbud⟩, hcf⟩ := hcall
+        obtain ⟨⟨⟨⟨⟨⟨hfunc, harity⟩, hargsOk⟩, hret⟩, hnoEC⟩, hbud⟩, hcf⟩ := hcall
         have hcheck := List.all_eq_true.mp hcf rInit (mem_closure S.module fns rInit)
         have hbd : budgetOf (computeBudgets P S.module (closure S.module fns rInit)) rInit.symbol > 0 →
             G.req0 + G.spent + budgetOf (computeBudgets P S.module (closure S.module fns rInit)) rInit.symbol <
@@ -1039,7 +1040,11 @@ private theorem initTail_body_sim {P : Program} {fns : List FnRec} {S : HSection
               forall₂_getElem? hfrArgs, hEffOk⟩
           rw [← hsym] at hcallRun
           obtain ⟨G', v', s', w', _, _, _, hretTo, _, hrel'⟩ :=
-            (funcSimB hcf hcheck hfunc hcallRun hbd hargsRel.toB hrelE).1 _ _ rfl
+            (funcSimB hcf hcheck hfunc hcallRun hbd hargsRel.toB (fun _ i a hi ha => by
+            have hlt : i < (if P.contract.init.decode.isSome then P.contract.init.argFields.size else 0) := by
+              have hsz := (Array.getElem?_eq_some_iff.mp ha).1; rw [hargsRel.1, harity] at hsz; exact hsz
+            have hm := List.all_eq_true.mp hnoEC i (List.mem_range.mpr hlt)
+            simp [hi] at hm) hrelE).1 _ _ rfl
           refine ⟨rfl, fun env'' hs'' h => ?_, fun _ h => (nomatch h)⟩
           cases h
           have hcallExec := callFunc_returnsTo hretTo
@@ -1056,7 +1061,11 @@ private theorem initTail_body_sim {P : Program} {fns : List FnRec} {S : HSection
             ⟨hargsLen.trans harity.symm, hfrArgs.length_eq.symm,
               forall₂_getElem? hfrArgs, hEffOk⟩
           rw [← hsym] at hcallRun
-          obtain ⟨e', hexit, hm⟩ := (funcSimB hcf hcheck hfunc hcallRun hbd hargsRel.toB hrelE).2 _ rfl quietB_nil
+          obtain ⟨e', hexit, hm⟩ := (funcSimB hcf hcheck hfunc hcallRun hbd hargsRel.toB (fun _ i a hi ha => by
+            have hlt : i < (if P.contract.init.decode.isSome then P.contract.init.argFields.size else 0) := by
+              have hsz := (Array.getElem?_eq_some_iff.mp ha).1; rw [hargsRel.1, harity] at hsz; exact hsz
+            have hm := List.all_eq_true.mp hnoEC i (List.mem_range.mpr hlt)
+            simp [hi] at hm) hrelE).2 _ rfl quietB_nil
           refine ⟨rfl, fun _ _ h => (nomatch h), fun out'' h => ?_⟩
           cases h
           have hcallExec := callFunc_exitsWith hexit
@@ -1895,7 +1904,7 @@ theorem initAbiFull_sim {P : Program} {fns : List FnRec} {abi : String} {user : 
                 G1.req0 + G1.spent + budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol <
                   Fe.Sonatina.H.heapBudget := fun _ => by simpa [G1] using hDecBud
             obtain ⟨G2, vDec, s2, w2, hG2, hsp2, _, hretDecTo, hvrDec, hrel3⟩ :=
-              (funcSimB (regionLen := initLen) (creations := creations) hDecCf hDecCheck hDecFunc hcDecRun hDecBd hDecArgsRel.toB hrel2).1 vals st3 rfl
+              (funcSimB (regionLen := initLen) (creations := creations) hDecCf hDecCheck hDecFunc hcDecRun hDecBd hDecArgsRel.toB (fun _ i a _ ha ref href => by cases i with | zero => simp at ha; subst ha; cases href; rfl | succ i1 => cases i1 with | zero => simp at ha; subst ha; cases href | succ i2 => cases i2 with | zero => simp at ha; subst ha; cases href | succ _ => simp at ha) hrel2).1 vals st3 rfl
             rw [hretDec] at hvrDec
             have hvals1 : ∃ vH, vals = [vH] ∧ env5 = (env4.insert v15 (.ptr blk 0)).insert vMsg vH := by
               unfold bindVals at hbvMsg
@@ -1953,7 +1962,7 @@ theorem initAbiFull_sim {P : Program} {fns : List FnRec} {abi : String} {user : 
                 G1.req0 + G1.spent + budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol <
                   Fe.Sonatina.H.heapBudget := fun _ => by simpa [G1] using hDecBud
             obtain ⟨e', hexit, hm⟩ :=
-              (funcSimB (regionLen := initLen) (creations := creations) hDecCf hDecCheck hDecFunc hcDecHalt hDecBd hDecArgsRel.toB hrel2).2 _ rfl quietB_nil
+              (funcSimB (regionLen := initLen) (creations := creations) hDecCf hDecCheck hDecFunc hcDecHalt hDecBd hDecArgsRel.toB (fun _ i a _ ha ref href => by cases i with | zero => simp at ha; subst ha; cases href; rfl | succ i1 => cases i1 with | zero => simp at ha; subst ha; cases href | succ i2 => cases i2 with | zero => simp at ha; subst ha; cases href | succ _ => simp at ha) hrel2).2 _ rfl quietB_nil
             have htermEq : termDec = .base (.ret []) := by
               unfold initTailOk at hTail
               split at hTail <;> try cases hTail

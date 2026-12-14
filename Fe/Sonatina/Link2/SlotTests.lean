@@ -400,7 +400,7 @@ def capViewStmt (v c : ValueId) (path : Path := #[]) (pty : TypeId := 0) (id : N
 
 -- accepted (C9): `zeroRef` carrier (`Evm`), erased view (`r.val 1 = none`)
 #guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (stmtAt draBody 0) =
-  some ⟨[(1, .erased), (0, .zeroRef)], [0], {}, [], 0⟩
+  some ⟨[(1, .erasedCap), (0, .zeroRef)], [0], {}, [], 0⟩
 
 -- accepted (C9): `zeroRef` carrier, non-erased view held in the carrier's operand
 #guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (stmtAt draBody 0)
@@ -430,10 +430,10 @@ def capViewStmt (v c : ValueId) (path : Path := #[]) (pty : TypeId := 0) (id : N
 
 -- accepted (C9): `snap` and `stateRef` carriers with erased view (`r.val v = none`)
 example : slot viewed (capViewStmt 7 6) (r := { draRec with values := draRec.values.filter (·.1 != 7) }) =
-    some ⟨[(7, .erased), (6, .snap callData)], [1], stored, [], 0⟩ := by decide +kernel
+    some ⟨[(7, .erasedCap), (6, .snap callData)], [1], stored, [], 0⟩ := by decide +kernel
 example : slotOk stoProg stoBody { stoRec with values := [(0, .value 3)] }
     ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ (capViewStmt 1 0) [] =
-    some ⟨[(1, .erased), (0, .stateRef .storage)], [3, 4], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(1, .erasedCap), (0, .stateRef .storage)], [3, 4], {}, [], 0⟩ := by decide +kernel
 
 -- refused (C9): wrong U value (different operand or immediate)
 #guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (stmtAt draBody 0)
@@ -638,7 +638,7 @@ example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}
 
 -- accepted (`provBorrowOk` capability & transient borrows)
 example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .ref) [] =
-    some ⟨[(1, .erased), (0, .zeroRef)], [0], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(1, .erasedCap), (0, .zeroRef)], [0], {}, [], 0⟩ := by decide +kernel
 example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .ref) []
     (r := { draRec with values := (1, .value 0) :: draRec.values }) =
     some ⟨[(1, .zeroRef), (0, .zeroRef)], [0], {}, [], 0⟩ := by decide +kernel
@@ -692,11 +692,13 @@ def viewRootStmt (v k : ValueId) (path : Path := #[]) : Statement :=
   ⟨v, .define v (.makeView ⟨.root k, path, 4⟩ .read)⟩
 
 example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (viewRootStmt 0 0) [] =
-    some ⟨[(0, .erased)], [], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
 example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (borrowStmt 0 0 #[] .ref) [] =
-    some ⟨[(0, .erased)], [], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
 example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (borrowStmt 0 0 #[] .mut) [] =
-    some ⟨[(0, .erased)], [], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
+example : slot ⟨[(0, .erasedCap)], [], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .mut) [] =
+    some ⟨[(1, .erasedCap), (0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
 
 -- refused (`rootProvider`): non-empty path, non-erased value, param root, non-`rootProvider` root, out-of-bounds, 1 inst
 example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (viewRootStmt 0 0 #[.field 0]) [] = none := by
