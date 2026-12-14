@@ -126,6 +126,10 @@ structure Inv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Body) (r
   written : ∀ k off len, (k, off, len) ∈ a.written →
     k ∈ a.dU ∧ ∀ blk o, env[k]? = some (.ptr blk o) → (blk, o + off, o + off + len) ∈ G.written
   spent : G.spent ≤ a.spent
+  extIn : ∀ v ∈ a.slots.extSnaps, (a.cls v).isSome
+  extSnaps : ∀ v ∈ a.slots.extSnaps, a.dN.countP (·.1 == v) = 1 → ∀ c, a.cls v = some (.snap c) →
+    ∃ cid path, fr.env[v]? = some (some (.ref (.cell cid path))) ∧
+      (∀ k, ssaSlot b r k = true → ∀ id, fr.roots[k]? = some (some (.cell id [])) → cid ≠ id)
 
 /-- An environment that agrees with `env` on `dU` evaluates the operands `dU` holds alike. -/
 theorem bind_evalOp_agree {r : FnRec} {v : ValueId} {dU : List Nat} {env env' : HEnv}
@@ -149,7 +153,7 @@ theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
   have hv' : v < fr.env.size := h.envSize ▸ hv
   refine ⟨rfl, h.pending, h.borrows, h.sessions, ?_, ?_, ((h.roots.setVal h.body).succ).agree
     (fun j hj => hag j (h.varsIn j hj)), fun j hj => hsub _ (h.varsIn j hj), h.body, h.flags, by simp [h.envSize],
-    h.baseLe, fun k off len hw => ?_, h.spent⟩
+    h.baseLe, fun k off len hw => ?_, h.spent, ?_, ?_⟩
   · intro u cu hu
     simp only [succ_env]
     by_cases huv : u = v
@@ -169,12 +173,36 @@ theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
       exact hsub _ (h.rho u cu hu k hk)
   · obtain ⟨hk, hwr⟩ := h.written k off len hw
     exact ⟨hsub k hk, fun blk o he => hwr blk o (by rwa [← hag k hk])⟩
+  · intro u hu
+    by_cases huv : u = v
+    · subst huv; simp [Abs.cls]
+    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent)]
+      exact h.extIn u hu
+  · intro u hu hcnt cu hcu
+    by_cases huv : u = v
+    · subst huv
+      have ⟨cu0, hcu0⟩ := Option.isSome_iff_exists.mp (h.extIn u hu)
+      have hpos : 0 < a.dN.countP (·.1 == u) :=
+        List.countP_pos_iff.mpr ⟨(u, cu0), Abs.mem_of_cls hcu0, by simp⟩
+      simp only [List.countP_cons, beq_self_eq_true, ↓reduceIte] at hcnt
+      omega
+    · have hb : (v == u) = false := beq_false_of_ne (Ne.symm huv)
+      simp only [List.countP_cons, hb, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at hcnt
+      rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent)] at hcu
+      obtain ⟨cid, path, hfr, hne⟩ := h.extSnaps u hu hcnt cu hcu
+      refine ⟨cid, path, by simp only [succ_env, setVal_env_ne huv]; exact hfr, fun k hk id hid => ?_⟩
+      obtain ⟨id0, hfr0, -⟩ := h.roots.slots k hk
+      have hsame := (h.roots.roots_setVal (v := v) (y := x) h.body).2 k hk _ hfr0
+      simp only [succ_roots] at hid
+      rw [hsame] at hid
+      simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hid
+      exact hne k hk id (hid ▸ hfr0)
 
 /-- `Inv` at the next statement, nothing defined. -/
 theorem Inv.succ {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a : Abs} (h : Inv G s base P b r fr env a) : Inv G s base P b r fr.succ env a :=
   ⟨rfl, h.pending, h.borrows, h.sessions, h.vals, h.rho, h.roots.succ, h.varsIn, h.body, h.flags, h.envSize,
-    h.baseLe, h.written, h.spent⟩
+    h.baseLe, h.written, h.spent, h.extIn, h.extSnaps⟩
 
 /-- The frame of `Inv` at a statement of its block. -/
 theorem Inv.atStmt {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
@@ -193,7 +221,7 @@ theorem Inv.mono {G G' : W} {s s' : InterpState} {base : Nat} {P : Program} {b :
     fun k off len hw =>
       let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨hk', fun blk o he => hW.2.2.1 _ (hwr blk o he)⟩,
-    hsp⟩
+    hsp, h.extIn, h.extSnaps⟩
 
 /-- The frame of `Inv` is one of the evaluator's. -/
 theorem Inv.frOk {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}

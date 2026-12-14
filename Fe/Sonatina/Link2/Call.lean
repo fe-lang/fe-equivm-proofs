@@ -1124,7 +1124,7 @@ theorem call_soundB {B : Budgets} {myBudget : Nat} {allowCap : Bool} {regionLen 
       hinv.rho, hinv.roots.mono hG hk, hinv.varsIn, hinv.body, hinv.flags, hinv.envSize,
       Nat.le_trans hinv.baseLe hk.1,
       fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨hk', fun blk o he => hG.2.2.1 _ (hwr blk o he)⟩,
-      hsp'⟩
+      hsp', hinv.extIn, hinv.extSnaps⟩
   rcases hres with ⟨hd, hvn, rfl⟩ | ⟨y, t, hd, hy, hvy, rfl⟩
   · rw [hd] at hb
     have hvals : vals = [] := by

@@ -1650,7 +1650,7 @@ theorem cmp2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : 
       fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
       hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
       fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨List.mem_cons_of_mem _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-      hinv.spent⟩⟩
+      hinv.spent, hinv.extIn, hinv.extSnaps⟩⟩
 
 theorem cmp2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
     {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {v : ValueId} {c : CompOp} {x y : Operand}

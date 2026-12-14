@@ -652,7 +652,9 @@ def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : 
         (b.getObjValAs? String "key").toOption with
     | some k =>
       k.startsWith "std::evm::layout::mapping_slot<" ||
-      (k.splitOn " as std::evm::event::Event>::emit<").length == 2
+      (k.splitOn " as std::evm::event::Event>::emit<").length == 2 ||
+      k.startsWith "std::evm::effects::Call::send_value<" ||
+      k.startsWith "std::evm::effects::revert_error<"
     | none => false
   let gaps ← gapsWhy f p
   unless gaps.isEmpty || isSpecialBody do throw s!"gaps: {", ".intercalate gaps}"

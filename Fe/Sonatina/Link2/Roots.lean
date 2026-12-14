@@ -39,6 +39,8 @@ open Fe.Sonatina.H (HEnv evalOp)
     holds its value there and the class it is related in (C8); the first entry of a root is its own. -/
 structure SlotAbs where
   slots : List (RootId × Fe.Sonatina.Operand × Class) := []
+  /-- Entry `.snap` values whose cell is guaranteed disjoint from every promoted local slot cell of this frame. -/
+  extSnaps : List ValueId := []
   deriving Repr, DecidableEq, Inhabited
 
 /-- The U values the roots' relation reads: the U parameters the plan holds roots in, the promoted slots' operands. -/

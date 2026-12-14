@@ -52,7 +52,7 @@ def draParams : List (Nat × Fe.Sonatina.Ty) := ((irU.module.func? draRec.symbol
 def callData : Class := .agg (.cons (.word 256 false) .nil)
 
 /-- The slot state after the store: root 0 holds `v1`, a `CallData`. -/
-def stored : SlotAbs := ⟨[(0, .var 1, callData)]⟩
+def stored : SlotAbs := { slots := [(0, .var 1, callData)] }
 
 /-- A slot statement of `draBody`, from the state `a`, carried by the U instructions `is`. -/
 def slot (a : Abs) (st : Statement) (is : List HStmt := []) (r : FnRec := draRec) (b : Body := draBody) :
@@ -93,8 +93,8 @@ def anInst : HStmt := ⟨[(1, .struct "layout_1")], .base (.call "input" [])⟩
 #guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (loadRoot 2) = some ⟨[(2, callData), (3, callData)], [1], stored, [], 0⟩
 
 -- the class read is the slot state's, whatever the value's type: a view of a slot of words is a snapshot of a word
-#guard slot ⟨[(3, callData)], [1], ⟨[(0, .var 1, .word 256 false)]⟩, [], 0⟩ (viewRoot 6) =
-  some ⟨[(6, .snap (.word 256 false)), (3, callData)], [1], ⟨[(0, .var 1, .word 256 false)]⟩, [], 0⟩
+#guard slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0⟩ (viewRoot 6) =
+  some ⟨[(6, .snap (.word 256 false)), (3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0⟩
 
 -- a store drops the views the state had (6 and 11), and replaces the slot's entry
 #guard slot ⟨[(11, .snap callData), (6, .snap callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 3) =
@@ -145,7 +145,7 @@ def anInst : HStmt := ⟨[(1, .struct "layout_1")], .base (.call "input" [])⟩
 #guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (viewRoot 6) (r := { draRec with roots := [(0, .obj 0)] }) = none
 
 -- a value U holds elsewhere than the slot
-#guard slot ⟨[(3, callData)], [1], ⟨[(0, .var 3, callData)]⟩, [], 0⟩ (viewRoot 6) = none
+#guard slot ⟨[(3, callData)], [1], { slots := [(0, .var 3, callData)] }, [], 0⟩ (viewRoot 6) = none
 
 -- a value not of the body
 #guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (viewRoot 100) = none
@@ -182,11 +182,11 @@ def erasedRec : FnRec := { draRec with params := [], values := draRec.values.fil
 #guard entryOk P placeOnly placeRec draParams
 
 -- the place holds what `v0` holds, of its class
-#guard (entryAbs P placeBody placeRec draParams).slots == ⟨[(1, .var 0, .zeroRef)]⟩
+#guard (entryAbs P placeBody placeRec draParams).slots == { slots := [(1, .var 0, .zeroRef)] }
 
 -- a store to the place, like one to a local slot
 #guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ ⟨3, .store ⟨.root 1, #[], 15⟩ ⟨3, .move⟩⟩ (r := placeRec)
-  (b := placeBody) = some ⟨[(3, callData)], [1], ⟨[(1, .var 1, callData)]⟩, [], 0⟩
+  (b := placeBody) = some ⟨[(3, callData)], [1], { slots := [(1, .var 1, callData)] }, [], 0⟩
 
 -- an argument the plan erases, its value held nowhere
 #guard entryOk P draBody erasedRec []
@@ -216,7 +216,7 @@ def erasedRec : FnRec := { draRec with params := [], values := draRec.values.fil
 /-! ## Block bases -/
 
 /-- An exit state with two slots: root 0 after the store, and a root 2 holding a byte. -/
-def exitSlots : SlotAbs := ⟨[(0, .var 1, callData), (2, .imm 8 1, .word 8 false)]⟩
+def exitSlots : SlotAbs := { slots := [(0, .var 1, callData), (2, .imm 8 1, .word 8 false)] }
 
 -- accepted: no slot, the same entries, fewer
 #guard SlotAbs.le {} exitSlots
@@ -224,13 +224,13 @@ def exitSlots : SlotAbs := ⟨[(0, .var 1, callData), (2, .imm 8 1, .word 8 fals
 #guard SlotAbs.le stored exitSlots
 
 -- refused: a slot of another U operand, of another class, a root the exit state does not name
-#guard !SlotAbs.le ⟨[(0, .var 2, callData)]⟩ exitSlots
-#guard !SlotAbs.le ⟨[(0, .var 1, .word 256 false)]⟩ exitSlots
-#guard !SlotAbs.le ⟨[(1, .var 1, callData)]⟩ exitSlots
+#guard !SlotAbs.le { slots := [(0, .var 2, callData)] } exitSlots
+#guard !SlotAbs.le { slots := [(0, .var 1, .word 256 false)] } exitSlots
+#guard !SlotAbs.le { slots := [(1, .var 1, callData)] } exitSlots
 #guard !SlotAbs.le exitSlots stored
 
 -- the meet: the entries both have alike
-#guard (SlotAbs.meet exitSlots ⟨[(0, .var 1, callData), (2, .imm 8 2, .word 8 false)]⟩).slots == stored.slots
+#guard (SlotAbs.meet exitSlots { slots := [(0, .var 1, callData), (2, .imm 8 2, .word 8 false)] }).slots == stored.slots
 #guard (SlotAbs.meet exitSlots exitSlots).slots == exitSlots.slots
 
 /-! ## C6: loads through a view -/
@@ -469,13 +469,13 @@ example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [ext
 
 -- refused (C8 field load): slot not stored, or holds non-aggregate class
 example : slot ⟨[(3, callData)], [1], {}, [], 0⟩ (rootLoadStmt 7 0) [extract] (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], ⟨[(0, .var 1, .word 256 false)]⟩, [], 0⟩ (rootLoadStmt 7 0) [extract]
+example : slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0⟩ (rootLoadStmt 7 0) [extract]
     (r := draRec7) = none := by decide +kernel
 
 -- refused (C8 field load): field index past class's fields, or past root type's fields
 example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0 #[.field 1]) [extract (k := 1)]
     (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], ⟨[(0, .var 1, .agg (.cons (.word 256 false) (.cons (.word 8 false) .nil)))]⟩, [], 0⟩
+example : slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .agg (.cons (.word 256 false) (.cons (.word 8 false) .nil)))] }, [], 0⟩
     (rootLoadStmt 7 0 #[.field 1]) [extract (k := 1)] (r := draRec7) = none := by decide +kernel
 
 -- refused (C8 field load): non-SSA slot root (`temporary`), wrong U operand, wrong index, U dst in `dU`

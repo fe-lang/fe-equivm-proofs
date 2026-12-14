@@ -2037,7 +2037,7 @@ theorem obj2_step1 {S : HSection} {I : ExecutionEnv} {i1 i2 : HStmt} {hs hs' : F
         hinv.roots.agree (fun j hj => insert_ne (fun h => hpU (h ▸ hinv.varsIn j hj))),
         fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
         hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
-        fun j jo jl hw => ?_, hinv.spent⟩
+        fun j jo jl hw => ?_, hinv.spent, hinv.extIn, hinv.extSnaps⟩
       · obtain ⟨y, hy, hry⟩ := hinv.vals u cu hu
         exact ⟨y, hy, by rwa [bind_evalOp_agree (hinv.rho u cu hu) (fun j hj => insert_ne (fun h => by cases h; exact hpU hj))]⟩
       · obtain ⟨hj, hwr⟩ := hinv.written j jo jl hw

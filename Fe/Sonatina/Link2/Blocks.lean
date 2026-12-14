@@ -57,21 +57,33 @@ def Abs.le (r : FnRec) (a a' : Abs) : Bool :=
       | _ => true) &&
     (rootVars r a.slots).all a.dU.contains && SlotAbs.le a.slots a'.slots &&
     a.written.all (fun w => a.dU.contains w.1 && a'.written.contains w) &&
-    decide (a'.spent ≤ a.spent)
+    decide (a'.spent ≤ a.spent) &&
+    a.slots.extSnaps.all (fun v => (a.cls v).isSome && a'.slots.extSnaps.contains v &&
+      (!(a.dN.countP (·.1 == v) == 1) || a'.dN.countP (·.1 == v) == 1))
 
 /-- `Inv` under a state gives `Inv` under a weaker one. -/
 theorem Inv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a a' : Abs} (h : Inv G s base P b r fr env a') (hle : Abs.le r a a' = true) :
     Inv G s base P b r fr env a := by
-  simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, List.contains_iff_mem, decide_eq_true_eq] at hle
-  obtain ⟨⟨⟨⟨⟨hcls, hrho⟩, hvars⟩, hsl⟩, hwr⟩, hsp⟩ := hle
+  simp only [Abs.le, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, beq_iff_eq,
+    List.contains_iff_mem, decide_eq_true_eq] at hle
+  obtain ⟨⟨⟨⟨⟨⟨hcls, hrho⟩, hvars⟩, hsl⟩, hwr⟩, hsp⟩, hext⟩ := hle
   refine ⟨h.work, h.pending, h.borrows, h.sessions, fun v c hc => ?_, fun v c hc k hk => ?_, h.roots.weaken hsl,
-    hvars, h.body, h.flags, h.envSize, h.baseLe, fun k off len hw => ?_, Nat.le_trans h.spent hsp⟩
+    hvars, h.body, h.flags, h.envSize, h.baseLe, fun k off len hw => ?_, Nat.le_trans h.spent hsp, ?_, ?_⟩
   · exact h.vals v c ((hcls _ (Abs.mem_of_cls hc)).trans hc)
   · have := hrho _ (Abs.mem_of_cls hc)
     simpa [hk] using this
   · obtain ⟨hk, hm⟩ := hwr _ hw
     exact ⟨hk, (h.written k off len hm).2⟩
+  · intro v hv
+    exact (hext v hv).1.1
+  · intro v hv hcnt c hc
+    obtain ⟨⟨_, hv'⟩, hcntOr⟩ := hext v hv
+    have hcnt' : a'.dN.countP (·.1 == v) = 1 := by
+      rcases hcntOr with hne | heq
+      · simp [hcnt] at hne
+      · exact heq
+    exact h.extSnaps v hv' hcnt' c ((hcls _ (Abs.mem_of_cls hc)).trans hc)
 
 /-! ## Jumps -/
 
@@ -86,7 +98,7 @@ def _root_.Fe.Sem.Frame.jumpTo (fr : Frame) (j : BlockId) : Frame := { fr with b
 theorem Inv.jumpTo {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a : Abs} (h : Inv G s base P b r fr env a) (j : BlockId) : Inv G s base P b r (fr.jumpTo j) env a :=
   ⟨rfl, h.pending, h.borrows, h.sessions, h.vals, h.rho, h.roots.jump, h.varsIn, h.body, h.flags, h.envSize,
-    h.baseLe, h.written, h.spent⟩
+    h.baseLe, h.written, h.spent, h.extIn, h.extSnaps⟩
 
 /-- A frame past its block's statements, with no work: its step runs the block's terminator. -/
 structure AtTerm (fr : Frame) (blk : Block) : Prop where
@@ -119,6 +131,18 @@ private theorem foldl_setVal_inv {G : W} {s : InterpState} {base : Nat} {P : Pro
     simp only [List.foldl_cons]
     obtain ⟨h1, h2, h3, h4, h5, h6⟩ := foldl_setVal_inv l (fr.setVal p v) hb (hr.setVal hb)
     exact ⟨h1, h2, h3, h4, by simpa [setVal_env_size] using h5, h6⟩
+
+private theorem foldl_setVal_roots_ssa {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
+    {env : HEnv} {slots : SlotAbs} {k : RootId} (hk : ssaSlot b r k = true) :
+    ∀ (l : List (ValueId × Value)) (fr : Frame),
+      fr.body = b → RootsInv G s base P b r fr slots env →
+      (l.foldl (fun fr (p, v) => fr.setVal p v) fr).roots[k]? = fr.roots[k]?
+  | [], _, _, _ => rfl
+  | (p, v) :: l, fr, hb, hr => by
+    simp only [List.foldl_cons]
+    have h1 := foldl_setVal_roots_ssa hk l (fr.setVal p v) hb (hr.setVal hb)
+    obtain ⟨id, hfr, -⟩ := hr.slots k hk
+    rw [h1, (hr.roots_setVal (v := p) (y := v) hb).2 k hk _ hfr, hfr]
 
 private theorem foldl_setVal_env_ne {u : ValueId} :
     ∀ (l : List (ValueId × Value)) (fr : Frame), u ∉ l.map (·.1) →
@@ -500,7 +524,9 @@ def preAbs (r : FnRec) (bs : BlockSh) : Abs :=
   let sroots := phiSlotRoots r bs.bU
   { dN := bs.base.dN.filter fun p => !ps.contains p.1
     dU := bs.base.dU.filter fun k => !dsts.contains k
-    slots := ⟨bs.base.slots.slots.filter fun e => !sroots.contains e.1⟩
+    slots := {
+      slots := bs.base.slots.slots.filter fun e => !sroots.contains e.1
+      extSnaps := bs.base.slots.extSnaps.filter fun v => !ps.contains v }
     written := bs.base.written
     spent := bs.base.spent }
 
@@ -534,7 +560,8 @@ def blockPhisOk (b : Body) (r : FnRec) (n : BlockId) (u : Nat) (blkN : Block) (b
     | _ => false) &&
   (blkN.params.toList.zipIdx).all (fun (v, param) =>
     (bU.phis.zipIdx).any (fun (_, idx) => r.phis.lookup (u, idx) == some (.blockParam n param)) ||
-      ((r.val v).isNone && base.cls v == some .erased))
+      ((r.val v).isNone && base.cls v == some .erased)) &&
+  base.slots.extSnaps.all (fun v => !blkN.params.any (· == v))
 
 /-- The edge from the block `bs` along `t` to the U block `d`: a block `bt` of `blks` reads `t`'s target, carried by
     `d`, `preAbs r bt` is weaker than `bs.exit`, `t.args` matches `bt.blkN.params` in count and classes, and every U
@@ -1245,7 +1272,7 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
   unfold blockPhisOk at hpbok
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true, Array.all_eq_true,
     List.contains_iff_mem] at hpbok
-  obtain ⟨⟨⟨⟨⟨⟨⟨hidU, hndP⟩, hbounds⟩, hndD⟩, _hndS⟩, hvarsIn⟩, hphiOk⟩, hparamOk⟩ := hpbok
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hidU, hndP⟩, hbounds⟩, hndD⟩, _hndS⟩, hvarsIn⟩, hphiOk⟩, hparamOk⟩, hExtNotP⟩ := hpbok
   -- Evaluate t.args in fr.env
   have hargDef : ∀ o ∈ t.args, ∃ x, fr.env[o.value]? = some (some x) := by
     intro o ho
@@ -1282,8 +1309,9 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
     obtain ⟨henvAgree, henvGet⟩ := enter_spec he hndD
     -- Facts from Abs.le r (preAbs r bt) srcExit
     have hle' := hle
-    simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, List.contains_iff_mem, decide_eq_true_eq] at hle'
-    obtain ⟨⟨⟨⟨⟨hleCls, hleRho⟩, hleVars⟩, hleSlots⟩, hleWr⟩, hleSp⟩ := hle'
+    simp only [Abs.le, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, beq_iff_eq,
+      List.contains_iff_mem, decide_eq_true_eq] at hle'
+    obtain ⟨⟨⟨⟨⟨⟨hleCls, hleRho⟩, hleVars⟩, hleSlots⟩, hleWr⟩, hleSp⟩, hleExt⟩ := hle'
     have hzipLen : bt.blkN.params.toList.length = vsArr.toList.length := by simp [hsz, hvsSz]
     have hzipNodup : ((bt.blkN.params.toList.zip vsArr.toList).map (·.1)).Nodup := by
       rw [List.map_fst_zip (by omega)]; exact hndP
@@ -1297,7 +1325,7 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
       foldl_setVal_inv (bt.blkN.params.toList.zip vsArr.toList) fr hinv.body hinv.roots
     refine ⟨rfl, hfrPend ▸ hinv.pending, hfrBorr ▸ hinv.borrows, hfrSess ▸ hinv.sessions, ?_, ?_, ?_, hvarsIn,
       hfrBody, hinv.flags, by simpa [Frame.jumpArgs, hfrEnvSz] using hinv.envSize, hinv.baseLe, ?_,
-      Nat.le_trans hinv.spent hleSp⟩
+      Nat.le_trans hinv.spent hleSp, ?_, ?_⟩
     · -- Inv.vals
       intro v c hvc
       by_cases hvMem : v ∈ bt.blkN.params.toList
@@ -1492,6 +1520,70 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
       have hkFilt := List.mem_filter.mp hkPre
       have hkNotDst : k ∉ phiDsts bt.bU := by simpa using hkFilt.2
       exact ⟨hkFilt.1, fun blk o he => (hinv.written k off len hm).2 blk o (by rwa [← henvAgree k hkNotDst])⟩
+    · -- Inv.extIn
+      intro v hv
+      have hnotP : v ∉ bt.blkN.params.toList := by
+        have hp := hExtNotP v hv
+        simp only [Bool.not_eq_true', Array.any_eq_false, beq_iff_eq] at hp
+        intro hm
+        obtain ⟨i, hi, heq⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hm)
+        exact absurd heq (hp i hi)
+      have hvPre : v ∈ (preAbs r bt).slots.extSnaps :=
+        List.mem_filter.mpr ⟨hv, by simpa [List.contains_iff_mem] using hnotP⟩
+      have hpreSome := (hleExt v hvPre).1.1
+      obtain ⟨c0, hc0⟩ := Option.isSome_iff_exists.mp hpreSome
+      have hbtC0 : bt.base.cls v = some c0 := by
+        unfold preAbs Abs.cls at hc0
+        rw [lookup_filter_key (fun u => !bt.blkN.params.toList.contains u) v] at hc0
+        exact by simpa [Abs.cls, List.contains_iff_mem, hnotP] using hc0
+      change (bt.base.cls v).isSome
+      simp [hbtC0]
+    · -- Inv.extSnaps
+      intro v hv hcnt c hvc
+      change bt.base.dN.countP (·.1 == v) = 1 at hcnt
+      change bt.base.cls v = some (.snap c) at hvc
+      have hnotP : v ∉ bt.blkN.params.toList := by
+        have hp := hExtNotP v hv
+        simp only [Bool.not_eq_true', Array.any_eq_false, beq_iff_eq] at hp
+        intro hm
+        obtain ⟨i, hi, heq⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hm)
+        exact absurd heq (hp i hi)
+      have hvPre : v ∈ (preAbs r bt).slots.extSnaps :=
+        List.mem_filter.mpr ⟨hv, by simpa [List.contains_iff_mem] using hnotP⟩
+      have hpreC : (preAbs r bt).cls v = some (.snap c) := by
+        unfold preAbs Abs.cls
+        rw [lookup_filter_key (fun u => !bt.blkN.params.toList.contains u) v]
+        simpa [Abs.cls, List.contains_iff_mem, hnotP] using hvc
+      have hpreCnt : (preAbs r bt).dN.countP (·.1 == v) = 1 := by
+        unfold preAbs
+        have hfk : ∀ (q : ValueId → Bool) (l : List (ValueId × Class)),
+            (l.filter fun e => q e.1).countP (·.1 == v) =
+              if q v then l.countP (·.1 == v) else 0 := by
+          intro q l; induction l with
+          | nil => simp
+          | cons e l ih =>
+            rcases e with ⟨k, ck⟩
+            by_cases he : k = v
+            · subst he; by_cases hq : q k <;> simp [hq, ih]
+            · have hb : (k == v) = false := beq_false_of_ne he
+              by_cases hq : q k <;> simp [hq, hb, ih]
+        rw [hfk (fun u => !bt.blkN.params.toList.contains u) bt.base.dN]
+        simpa [List.contains_iff_mem, hnotP] using hcnt
+      obtain ⟨⟨_, hvSrc⟩, hcntOr⟩ := hleExt v hvPre
+      have hsrcCnt : srcExit.dN.countP (·.1 == v) = 1 := by
+        rcases hcntOr with hne | heq
+        · simp [hpreCnt] at hne
+        · exact heq
+      have hsrcC : srcExit.cls v = some (.snap c) := (hleCls _ (Abs.mem_of_cls hpreC)).trans hpreC
+      obtain ⟨cid, path, hfrV, hne⟩ := hinv.extSnaps v hvSrc hsrcCnt c hsrcC
+      refine ⟨cid, path, ?_, fun k hk id hid => ?_⟩
+      · have hnotMap : v ∉ (bt.blkN.params.toList.zip vsArr.toList).map (·.1) := by
+          rw [List.map_fst_zip (by omega)]; exact hnotP
+        simpa [Frame.jumpArgs] using (foldl_setVal_env_ne _ fr hnotMap).trans hfrV
+      · have hsame := foldl_setVal_roots_ssa hk (bt.blkN.params.toList.zip vsArr.toList) fr hinv.body hinv.roots
+        simp only [Frame.jumpArgs] at hid
+        rw [hsame] at hid
+        exact hne k hk id hid
 
 
 private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
@@ -3050,7 +3142,7 @@ private theorem invAgree {G : W} {s : InterpState} {base : Nat} {P : Program} {b
     h.body, h.flags, h.envSize, h.baseLe,
     fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-    h.spent⟩
+    h.spent, h.extIn, h.extSnaps⟩
 
 private theorem inv_extend_dU {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
     {fr : Frame} {env env' : HEnv} {a : Abs} {extra : List Nat}
@@ -3065,7 +3157,7 @@ private theorem inv_extend_dU {G : W} {s : InterpState} {base : Nat} {P : Progra
     h.body, h.flags, h.envSize, h.baseLe,
     fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨List.mem_append_right extra hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-    h.spent⟩
+    h.spent, h.extIn, h.extSnaps⟩
 
 theorem stepTo_checkIndex {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame} {blk : Block}
     {id : Nat} {index : Index} {array : TypeId} {tinfo : TypeInfo} {elem : TypeId} {len n : Nat}

@@ -7,6 +7,8 @@ import Fe.Sonatina.Link2.MapEntry
 import Fe.Sonatina.Link2.MappingSlotBody
 import Fe.Sonatina.Link2.EventsBody
 import Fe.Sonatina.Link2.EventsLog
+import Fe.Sonatina.Link2.SendValue
+import Fe.Sonatina.Link2.RevertError
 
 /-!
 # `funcSim`: one U function simulates one normalized body (`s4/link2/POC-PLAN.md` §3.1, tips T2c, T4c7)
@@ -624,9 +626,12 @@ def nextOf (f : HFunc) (body : Body) (r : FnRec) (n : BlockId) : List BlockId :=
 /-- The meet of two checker states: the values both define with the same class, the U values both bind, and the
     slots both keep alike. -/
 def Abs.meet (a a' : Abs) : Abs :=
-  { dN := a.dN.filter fun p => a.cls p.1 == some p.2 && a'.cls p.1 == some p.2
+  let dN' := a.dN.filter fun p => a.cls p.1 == some p.2 && a'.cls p.1 == some p.2
+  let sl := SlotAbs.meet a.slots a'.slots
+  { dN := dN'
     dU := a.dU.filter a'.dU.contains
-    slots := SlotAbs.meet a.slots a'.slots
+    slots := { sl with extSnaps := sl.extSnaps.filter fun v =>
+      (dN'.lookup v).isSome && (a.dN.countP (·.1 == v) == 1) && (a'.dN.countP (·.1 == v) == 1) }
     written := a.written.filter a'.written.contains
     spent := max a.spent a'.spent }
 
@@ -684,7 +689,11 @@ def phiBaseOf (P : Program) (f : HFunc) (body : Body) (r : FnRec) (blks : List C
             | some c => (root, .var phi.dst, c) :: acc.filter (·.1 != root)
             | none => acc
           | _ => acc) slots0
-        { dN := dN1, dU := dU1, slots := ⟨slots1⟩, written := pre.written.filter fun w => !dsts.contains w.1, spent := pre.spent }
+        { dN := dN1
+          dU := dU1
+          slots := { slots := slots1, extSnaps := pre.slots.extSnaps.filter fun v => !ps.contains v && (dN1.lookup v).isSome }
+          written := pre.written.filter fun w => !dsts.contains w.1
+          spent := pre.spent }
     | none => pre
   | _, _ => pre
 
@@ -953,7 +962,7 @@ theorem Inv.bindDead {G : W} {s : InterpState} {base : Nat} {P : Program} {b : B
     fun j hj => List.mem_append_right _ (h.varsIn j hj), h.body, h.flags, h.envSize, h.baseLe,
     fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨List.mem_append_right _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-    h.spent⟩
+    h.spent, h.extIn, h.extSnaps⟩
 
 /-! ## The function -/
 
@@ -999,7 +1008,8 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
 /-- Budgeted per-function checker: accepts a regular body (`shapeOfB`) or a checked `mapping_slot` helper
     (`mappingSlotOk`). -/
 def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
-  (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r
+  (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r ||
+    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r
 
 /-- Budgeted checker over a set of records: each accepted under `B`. -/
 def checkFnsB (B : Budgets) (P : Program) (U : HModule) (fs : List FnRec) : Bool :=
@@ -1063,15 +1073,17 @@ def assertMsgMaxBudget (P : Program) (U : HModule) (r : FnRec) : Nat :=
 def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
   let msSyms : List String := (fns.filter fun r => mappingSlotOk P U [(r.symbol, 64)] r).map (·.symbol)
   let evSyms : List String := (fns.filter fun r => eventEmitRecOk P U [(r.symbol, 32)] r).map (·.symbol)
+  let svSyms : List String := (fns.filter fun r => SendValue.sendValueOk P U [(r.symbol, 32)] r).map (·.symbol)
+  let reSyms : List String := (fns.filter fun r => RevertError.revertErrorOk P U [(r.symbol, 64)] r).map (·.symbol)
   let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r)
   let assertOf (sym : String) : Nat := (assertMap.lookup sym).getD 0
   let init : Budgets := fns.map fun r =>
-    (r.symbol, if msSyms.contains r.symbol then 64 else if evSyms.contains r.symbol then 32 else assertOf r.symbol)
+    (r.symbol, if msSyms.contains r.symbol || reSyms.contains r.symbol then 64 else if evSyms.contains r.symbol || svSyms.contains r.symbol then 32 else assertOf r.symbol)
   let callMap : List (String × List String) := fns.map fun r => (r.symbol, callsOf U r.symbol)
   let step (B : Budgets) : Budgets :=
     callMap.map fun (sym, cs) =>
-      if msSyms.contains sym then (sym, 64)
-      else if evSyms.contains sym then (sym, 32)
+      if msSyms.contains sym || reSyms.contains sym then (sym, 64)
+      else if evSyms.contains sym || svSyms.contains sym then (sym, 32)
       else
         let sum := cs.foldl (fun acc g => min Fe.Sonatina.H.heapBudget (acc + budgetOf B g)) (assertOf sym)
         (sym, max (budgetOf B sym) sum)
@@ -1115,7 +1127,13 @@ theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRe
     ∃ f func owner proj dimpl res body,
       r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
   unfold checkFnB at h
-  rcases Bool.or_eq_true _ _ |>.mp h with hshms | hev
+  rcases Bool.or_eq_true _ _ |>.mp h with hprev | hre
+  swap
+  · exact RevertError.revertErrorOk_body hre
+  rcases Bool.or_eq_true _ _ |>.mp hprev with hshmsev | hsv
+  swap
+  · exact SendValue.sendValueOk_body hsv
+  rcases Bool.or_eq_true _ _ |>.mp hshmsev with hshms | hev
   swap
   · exact eventEmitRecOk_body hev
   rcases Bool.or_eq_true _ _ |>.mp hshms with hsh | hms
@@ -3498,7 +3516,71 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
   case mk =>
     intro name vs hs f e env o hf he hp hr ihr r fid G s w args effects rest hchk hfid hg hbd ha hec hrel
     unfold checkFnB at hchk
-    rcases Bool.or_eq_true _ _ |>.mp hchk with hshms | hev
+    rcases Bool.or_eq_true _ _ |>.mp hchk with hprev | hre
+    swap
+    · have horig : ∃ nparams unw, r.origin = .body fid nparams unw := by
+        cases ho : r.origin with
+        | body fid' nparams unw =>
+          simp [FnRec.func?, ho] at hfid; subst hfid; exact ⟨nparams, unw, rfl⟩
+        | synthetic _ => simp [FnRec.func?, ho] at hfid
+      obtain ⟨nparams, unw, horig⟩ := horig
+      have hbudPos : 0 < budgetOf B r.symbol := by
+        unfold RevertError.revertErrorOk at hre
+        rw [horig] at hre
+        cases unw with
+        | true => simp at hre
+        | false =>
+          dsimp only at hre
+          split at hre; swap; · cases hre
+          rename_i arity _ _ harityEq _ _
+          cases hps : r.params with
+          | nil =>
+            rw [hps] at harityEq; dsimp only at harityEq
+            split at harityEq; swap; · cases harityEq
+            omega
+          | cons p0 ps =>
+            rw [hps] at harityEq
+            rcases p0 with ⟨inp0, cls0⟩
+            cases inp0 <;> try (simp at harityEq)
+            rename_i idx; cases idx <;> try (simp at harityEq)
+            cases cls0 <;> try (simp at harityEq)
+            rename_i fcs; cases fcs <;> try (simp at harityEq)
+            rename_i fc fcs'; cases fcs' <;> try (simp at harityEq)
+            cases ps <;> try (simp at harityEq)
+            by_cases h64 : 64 ≤ budgetOf B r.symbol
+            · omega
+            · simp [h64] at harityEq
+      have hrun : ExecFunc S I r.symbol vs hs o := by
+        subst hg; exact ExecFunc.mk hf he hp hr
+      have ⟨hret, hhalt⟩ := RevertError.revertError_sound (regionLen := regionLen) (creations := creations) (I := I) (rest := rest)
+        hre horig (hbd hbudPos) ha hrel hrun
+      exact ⟨hret, fun out heq _ => hhalt out heq⟩
+    rcases Bool.or_eq_true _ _ |>.mp hprev with hshmsev | hsv
+    swap
+    · have horig : ∃ nparams unw, r.origin = .body fid nparams unw := by
+        cases ho : r.origin with
+        | body fid' nparams unw =>
+          simp [FnRec.func?, ho] at hfid; subst hfid; exact ⟨nparams, unw, rfl⟩
+        | synthetic _ => simp [FnRec.func?, ho] at hfid
+      obtain ⟨nparams, unw, horig⟩ := horig
+      have hbud32 : 32 ≤ budgetOf B r.symbol := by
+        unfold SendValue.sendValueOk at hsv
+        rw [horig] at hsv
+        cases unw with
+        | true => simp at hsv
+        | false =>
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hsv
+          exact hsv.1.1.1.1
+      have hBne : !B.isEmpty = true := by
+        cases hB : B with
+        | nil => simp [hB, budgetOf] at hbud32
+        | cons _ _ => rfl
+      have hrun : ExecFunc S I r.symbol vs hs o := by
+        subst hg; exact ExecFunc.mk hf he hp hr
+      have ⟨hret, hhalt⟩ := SendValue.sendValue_sound (regionLen := regionLen) (creations := creations) (I := I) (rest := rest)
+        hsv horig (hbd (by omega)) ha (hec hBne) hrel hrun
+      exact ⟨hret, fun out heq _ => hhalt out heq⟩
+    rcases Bool.or_eq_true _ _ |>.mp hshmsev with hshms | hev
     swap
     · have horig : ∃ nparams unw, r.origin = .body fid nparams unw := by
         cases ho : r.origin with
@@ -3646,10 +3728,10 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     intro r' hr'
     have h' := List.all_eq_true.mp hall r' hr'
     simp [checkFnB, checkFn, shapeOf] at h' ⊢
-    exact .inl (.inl h')
+    exact .inl (.inl (.inl (.inl h')))
   have hcB : checkFnB [] P S.module fns r = true := by
     simp [checkFnB, checkFn, shapeOf] at hc ⊢
-    exact .inl (.inl hc)
+    exact .inl (.inl (.inl (.inl hc)))
   have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
     (fun hpos => by simp [budgetOf] at hpos) ha.toB (fun h => by simp at h) hs
   exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq;
