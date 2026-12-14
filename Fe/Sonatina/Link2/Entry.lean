@@ -143,22 +143,31 @@ def inputValsB (allowCap : Bool) (P : Program) (r : FnRec) (b : Body) : List (Va
       some (v, c')
     | _, _ => none
 
+/-- Entry `.snap` value parameters (uniquely bound in `dN`): each points either to a caller-owned cell `< base` or
+    to a fresh cell materialized after `pushRoots`, hence disjoint from every promoted local slot cell of this frame. -/
+def inputExtSnaps (dN : List (ValueId × Class)) : List ValueId :=
+  dN.filterMap fun (v, c) => match c with
+    | .snap _ => if dN.countP (·.1 == v) == 1 then some v else none
+    | _ => none
+
 /-- The slot state the root inputs give: each parameter's place holds what the U parameter that carries its argument
     holds, of that parameter's class. -/
 def inputSlots (r : FnRec) (b : Body) (params : List (Nat × Fe.Sonatina.Ty)) : SlotAbs :=
-  ⟨b.inputs.toList.filterMap fun input => match input.input, input.target with
-    | .param index _ _, .root k => (carrier? r params index).map fun q => (k, .var q.1, q.2)
-    | _, _ => none⟩
+  { slots := b.inputs.toList.filterMap fun input => match input.input, input.target with
+      | .param index _ _, .root k => (carrier? r params index).map fun q => (k, .var q.1, q.2)
+      | _, _ => none }
 
 /-- The checker's state at the body's entry: the inputs' values defined, of their arguments' classes, the U parameters
     `params` bound, the parameters' places U promotes holding their arguments (`inputSlots`). -/
 def entryAbs (_P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
-  { dN := inputVals r b, dU := params.map (·.1), slots := inputSlots r b params }
+  let dN := inputVals r b
+  { dN, dU := params.map (·.1), slots := { inputSlots r b params with extSnaps := inputExtSnaps dN } }
 
 /-- Budgeted entry state: identical to `entryAbs` when `allowCap = false`, and promotes erased capability parameters
     to `.erasedCap` when `allowCap = true`. -/
 def entryAbsB (allowCap : Bool) (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) : Abs :=
-  { dN := inputValsB allowCap P r b, dU := params.map (·.1), slots := inputSlots r b params }
+  let dN := inputValsB allowCap P r b
+  { dN, dU := params.map (·.1), slots := { inputSlots r b params with extSnaps := inputExtSnaps dN } }
 
 theorem entryAbsB_false (P : Program) (b : Body) (r : FnRec) (params : List (Nat × Fe.Sonatina.Ty)) :
     entryAbsB false P b r params = entryAbs P b r params := by
@@ -1322,7 +1331,7 @@ theorem enter_soundB {allowCap : Bool} {P : Program} {host : Fe.Host.Host Env Wo
     · next param p' hkind _ => exact .inr (by simp [slotRoot, hkind])
     · cases hro
   refine ⟨hbl, hst, ⟨hw, hpe, hbr, hss, ?_, ?_, ?_, ?_, hb, he.flags, by rw [hsz]; simp [frame0],
-    by rw [pushRoots_size] at hsize; omega, (fun _ _ _ h => nomatch h), by simp [entryAbsB, hsp]⟩, hrel.keepCells hkeep₀⟩
+    by rw [pushRoots_size] at hsize; omega, (fun _ _ _ h => nomatch h), by simp [entryAbsB, hsp], ?_, ?_⟩, hrel.keepCells hkeep₀⟩
   · -- the inputs' values: defined and related, of their arguments' classes
     intro v c hv
     have hv := Abs.mem_of_cls hv
@@ -1558,6 +1567,98 @@ theorem enter_soundB {allowCap : Bool} {P : Program} {host : Fe.Host.Host Env Wo
         subst hj
         obtain ⟨j', ty, hpj, -⟩ := carrier?_spec hcar
         exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hpj, rfl⟩
+  · -- extIn: every entry in inputExtSnaps is in inputValsB
+    intro v hv
+    simp only [entryAbsB, inputExtSnaps, List.mem_filterMap] at hv
+    obtain ⟨⟨v', c'⟩, hmem, hsome⟩ := hv
+    cases c' with
+    | snap c0 =>
+      dsimp only at hsome
+      by_cases h1 : (inputValsB allowCap P r b).countP (·.1 == v') == 1
+      · simp only [h1, ↓reduceIte, Option.some.injEq] at hsome
+        subst hsome
+        exact List.lookup_isSome_iff.mpr ⟨(v', c0.snap), hmem, by simp⟩
+      · simp [h1] at hsome
+    | _ => cases hsome
+  · -- extSnaps: each entry `.snap` value points to a caller cell `< base` or a materialized cell `≥ after pushRoots`
+    intro v _ _ c hv
+    have hvMem := Abs.mem_of_cls hv
+    simp only [entryAbsB, inputValsB, List.mem_filterMap] at hvMem
+    obtain ⟨input, hm, htg⟩ := hvMem
+    rcases inputOk_cases (he.inputs _ hm) with ⟨index, sp, v', info, tinfo, rfl, hvlt, hilt, hinfo, hti, hh, hcls_or⟩ |
+      ⟨index, sp, k, -, -, -, rfl, -⟩
+    · simp only [Option.some.injEq, Prod.mk.injEq] at htg
+      obtain ⟨hvv, hcc⟩ := htg
+      subst v
+      have hsnapCls : inputClass r index = .snap c := by
+        by_cases hce : inputClass r index = .erased
+        · simp only [hce, beq_self_eq_true, Bool.and_true] at hcc
+          cases hcond : (allowCap && match (b.values[v']?.bind fun info => P.types[info.ty]?) with
+            | some ti => match ti.kind with | .capability .. => true | _ => false
+            | none => false) <;> simp [hcond] at hcc
+        · have hneB : (inputClass r index == .erased) = false := beq_false_of_ne hce
+          simp only [hneB, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hcc
+          exact hcc
+      obtain ⟨y, hy⟩ := foldl_env_input (P := P) (b := b) (args := args) _
+        (frame0 fid b effects s.cells.size, pushRoots P effects s b.roots.toList) hm (by simp [frame0, hvlt])
+      have hrootsLt0 : ∀ i' sp' sc' k', (⟨.param i' sp' sc', .root k'⟩ : Input) ∈ b.inputs.toList →
+          ∀ c', (frame0 fid b effects s.cells.size).roots[k']? = some (some (.cell c' [])) →
+          c' < (pushRoots P effects s b.roots.toList).cells.size := by
+        intro i' sp' sc' k' hm' c' hc'
+        obtain ⟨info', hk', hsr'⟩ := hinRoot i' sp' sc' k' hm'
+        rw [hslot0 k' info' hk' hsr'] at hc'
+        simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hc'
+        subst hc'
+        have hltA := allocsBefore_lt effects _ _ (by simpa using hk' : b.roots.toList[k']? = some info')
+          (slotRoot_allocRoot hsr')
+        rw [pushRoots_size]; omega
+      rcases foldl_env_mat _ _ hy hrootsLt0 with ⟨index', sp', sc', s', hm', hszS', hx, _⟩ | h0
+      · have hi := nodup_map_inj he.targets hm' hm rfl
+        simp only [Input.mk.injEq, InputKind.param.injEq, and_true] at hi
+        obtain ⟨hii, -, -⟩ := hi
+        subst index'
+        rw [hfold] at hy
+        obtain ⟨a, ha'⟩ : ∃ a, args[index]? = some a :=
+          ⟨_, Array.getElem?_eq_getElem (by rw [ha.1]; exact hilt)⟩
+        rw [hinfo, ha'] at hx
+        simp only [Option.map_some, Option.getD_some] at hx
+        rcases harg hh a ha' with hrelA | ⟨c0, hsnapEq, hnr, _⟩
+        · rw [hsnapCls] at hrelA
+          cases a with
+          | ref ref =>
+            cases ref with
+            | cell cid path =>
+              obtain ⟨-, x0, v0, hx0, -, -⟩ := hrelA
+              have hcidLt : cid < s.cells.size := (Array.getElem?_eq_some_iff.mp hx0).1
+              rw [matRun_keep s' (fun _ => ⟨_, rfl⟩)] at hx
+              simp only at hx
+              refine ⟨cid, path, by rw [← hx]; exact hy, fun k hsl id hid => ?_⟩
+              obtain ⟨-, infoK, hkK, hsrK⟩ := ssaSlot_kind hsl
+              rw [hslot k infoK hkK hsrK] at hid
+              simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hid
+              omega
+            | _ => simp [ValRel] at hrelA
+          | _ => simp [ValRel] at hrelA
+        · rcases hcls_or with ⟨c', hcl, hor⟩ | ⟨hcapCls, _⟩
+          · have hce : inputClass r index ≠ .erased := by rw [hsnapEq]; simp
+            have hcls : classOf P info.ty = some (.snap c0) := by
+              simp only [valClass, hinfo, Option.bind_some] at hcl
+              rw [hcl, hor.resolve_right hce, hsnapEq]
+            obtain ⟨target, hview⟩ := classOf_snap_view hcls
+            rw [matRun_view_nonRef (s := s') hview hnr] at hx
+            simp only at hx
+            refine ⟨s'.cells.size, [], by rw [← hx]; exact hy, fun k hsl id hid => ?_⟩
+            obtain ⟨-, infoK, hkK, hsrK⟩ := ssaSlot_kind hsl
+            rw [hslot k infoK hkK hsrK] at hid
+            simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hid
+            have hltA := allocsBefore_lt effects _ _ (by simpa using hkK : b.roots.toList[k]? = some infoK)
+              (slotRoot_allocRoot hsrK)
+            rw [pushRoots_size] at hszS'
+            omega
+          · exfalso
+            rcases hcapCls with ⟨_, h1⟩ | ⟨_, h1⟩ <;> rw [hsnapEq] at h1 <;> cases h1
+      · simp [frame0, Array.getElem?_replicate] at h0
+    · simp at htg
 
 /-- **`enter_sound`**: A7's soundness (`enter` makes a frame `Inv` relates to the parameters' environment). -/
 theorem enter_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fid : FuncId} {func : Func}

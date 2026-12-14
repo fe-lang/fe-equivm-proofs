@@ -64,17 +64,29 @@ def slotSafe : Class → Bool
   | .obj _ => true
   | c => c.cellFree
 
+/-- Whether a value `u` of class `c` reads no promoted local slot cell of this frame: either `slotSafe c`, or
+    `c = .snap c0` with `slotSafe c0` and `u` an external snap (not redefined) whose cell is disjoint from every
+    promoted slot of this frame. -/
+def slotSafeVal (dN : List (ValueId × Class)) (extSnaps : List ValueId) (u : ValueId) : Class → Bool
+  | .snap c => extSnaps.contains u && (dN.countP (·.1 == u) == 1) && slotSafe c
+  | c => slotSafe c
+
 /-- The entries of `dN` of the values whose class, their latest entry's, reads no promoted local slot cell: by value,
     so that no entry a later one shadows comes back. -/
-def slotSafeVals (dN : List (ValueId × Class)) : List (ValueId × Class) :=
-  dN.filter fun e => (dN.lookup e.1).all slotSafe
+def slotSafeVals (dN : List (ValueId × Class)) (extSnaps : List ValueId := []) : List (ValueId × Class) :=
+  dN.filter fun e => (dN.lookup e.1).all (slotSafeVal dN extSnaps e.1)
 
 /-- C8 `store place ← op`, `place` the whole of a promoted slot `k`, no U instruction (see the header). -/
 def slotStoreOk (b : Body) (r : FnRec) (a : Abs) (place : IR.Place) (op : Operand) : Option Abs :=
   match place.base, r.val op.value, a.cls op.value with
   | .root k, some o, some c =>
     if place.path.isEmpty ∧ ssaSlot b r k = true ∧ c.cellFree = true then
-      some { a with dN := slotSafeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ }
+      let dN' := slotSafeVals a.dN a.slots.extSnaps
+      some { a with
+        dN := dN'
+        slots := {
+          slots := (k, o, c) :: a.slots.slots.filter (·.1 != k)
+          extSnaps := a.slots.extSnaps.filter fun v => (dN'.lookup v).isSome } }
     else none
   | _, _, _ => none
 
@@ -473,7 +485,11 @@ theorem slotStoreOk_some {b : Body} {r : FnRec} {a a' : Abs} {place : IR.Place} 
     (h : slotStoreOk b r a place op = some a') :
     ∃ k pty o c, place = ⟨.root k, #[], pty⟩ ∧ ssaSlot b r k = true ∧ a.cls op.value = some c ∧
       r.val op.value = some o ∧ c.cellFree = true ∧
-      a' = { a with dN := slotSafeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ } := by
+      a' = { a with
+        dN := slotSafeVals a.dN a.slots.extSnaps
+        slots := {
+          slots := (k, o, c) :: a.slots.slots.filter (·.1 != k)
+          extSnaps := a.slots.extSnaps.filter fun v => ((slotSafeVals a.dN a.slots.extSnaps).lookup v).isSome } } := by
   obtain ⟨base, path, pty⟩ := place
   unfold slotStoreOk at h
   split at h
@@ -1262,7 +1278,11 @@ theorem slot0_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Stat
     (hok : slotOk P b r a st [] = some a') :
     (∃ k pty op o c, st.kind = .store ⟨.root k, #[], pty⟩ op ∧ ssaSlot b r k = true ∧ a.cls op.value = some c ∧
       r.val op.value = some o ∧ c.cellFree = true ∧
-      a' = { a with dN := slotSafeVals a.dN, slots := ⟨(k, o, c) :: a.slots.slots.filter (·.1 != k)⟩ }) ∨
+      a' = { a with
+        dN := slotSafeVals a.dN a.slots.extSnaps
+        slots := {
+          slots := (k, o, c) :: a.slots.slots.filter (·.1 != k)
+          extSnaps := a.slots.extSnaps.filter fun v => ((slotSafeVals a.dN a.slots.extSnaps).lookup v).isSome } }) ∨
     (∃ v k pty mode o c, st.kind = .define v (.load ⟨.root k, #[], pty⟩ mode) ∧ ssaSlot b r k = true ∧
       a.slots.slots.lookup k = some (o, c) ∧ v < b.values.size ∧ r.val v = some o ∧
       a' = { a with dN := (v, c) :: a.dN }) ∨
@@ -1329,11 +1349,24 @@ theorem lookup_filter_key {β : Type} (q : Nat → Bool) (u : Nat) :
     · have hb : (u == j) = false := by simpa using hj
       by_cases hq : q j <;> simp [hq, List.lookup_cons, hb, ih]
 
+private theorem countP_filter_key (q : ValueId → Bool) (u : ValueId) :
+    ∀ l : List (ValueId × Class),
+      (l.filter fun e => q e.1).countP (·.1 == u) = if q u then l.countP (·.1 == u) else 0
+  | [] => by simp
+  | (j, c) :: l => by
+    have ih := countP_filter_key q u l
+    by_cases hj : j = u
+    · subst hj
+      by_cases hq : q j <;> simp [hq, ih]
+    · have hb : (j == u) = false := beq_false_of_ne hj
+      by_cases hq : q j <;> simp [hq, hb, ih]
+
 /-- A value `slotSafeVals` keeps: of the class it had, one that reads no promoted local slot cell. -/
-theorem slotSafeVals_lookup {dN : List (ValueId × Class)} {u : ValueId} {c : Class}
-    (h : (slotSafeVals dN).lookup u = some c) : dN.lookup u = some c ∧ slotSafe c = true := by
+theorem slotSafeVals_lookup {dN : List (ValueId × Class)} {extSnaps : List ValueId} {u : ValueId} {c : Class}
+    (h : (slotSafeVals dN extSnaps).lookup u = some c) :
+    dN.lookup u = some c ∧ slotSafeVal dN extSnaps u c = true := by
   unfold slotSafeVals at h
-  rw [lookup_filter_key (fun u => (dN.lookup u).all slotSafe)] at h
+  rw [lookup_filter_key (fun u => (dN.lookup u).all (slotSafeVal dN extSnaps u))] at h
   split at h
   · next hq =>
     rw [h] at hq
@@ -1362,8 +1395,8 @@ private theorem valRel_setCell_slotSafe {G : W} {s : InterpState} {id : Nat} {y 
   | _ => exact ValRel.cells _ (by simpa [slotSafe] using hc) hr
 
 /-- A U value the roots read after a store to slot `k` of operand `o`: one they read before, or `o`'s. -/
-theorem rootVars_store {r : FnRec} {x : SlotAbs} {k j : Nat} {o : Fe.Sonatina.Operand} {c : Class}
-    (h : j ∈ rootVars r ⟨(k, o, c) :: x.slots.filter (·.1 != k)⟩) : j ∈ rootVars r x ∨ o = .var j := by
+theorem rootVars_store {r : FnRec} {x : SlotAbs} {k j : Nat} {o : Fe.Sonatina.Operand} {c : Class} {es : List ValueId}
+    (h : j ∈ rootVars r { slots := (k, o, c) :: x.slots.filter (·.1 != k), extSnaps := es }) : j ∈ rootVars r x ∨ o = .var j := by
   unfold rootVars at h ⊢
   have rest : ∀ j', j' ∈ (x.slots.filter (·.1 != k)).filterMap (fun (y : RootId × Fe.Sonatina.Operand × Class) =>
       match y.2.1 with
@@ -2255,13 +2288,26 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
        fun j hj x hx => ⟨x, (setCell_ne (by omega)).trans hx⟩⟩
     refine ⟨G, s.setCell id y, w, fr.succ, W.le_refl G, hkeep, hst, rfl, rfl, ⟨rfl, _hinv.pending, _hinv.borrows,
       _hinv.sessions, ?_, ?_, ?_, ?_, _hinv.body, _hinv.flags, _hinv.envSize, by rw [setCell_size]; exact _hinv.baseLe,
-      _hinv.written, _hinv.spent⟩,
+      _hinv.written, _hinv.spent, ?_, ?_⟩,
       _hrel.cellsAgree fun e he => setCell_ne (hno e he)⟩
     · -- the values that read no promoted local slot cell
       intro u cu hu
       obtain ⟨hu, hcu⟩ := slotSafeVals_lookup hu
       obtain ⟨z, hz, hrz⟩ := _hinv.vals u cu hu
-      exact ⟨z, hz, valRel_setCell_slotSafe hno hcu hrz⟩
+      cases cu with
+      | snap c0 =>
+        simp only [slotSafeVal, Bool.and_eq_true, List.contains_iff_mem, beq_iff_eq] at hcu
+        obtain ⟨⟨huExt, hcnt⟩, hc0⟩ := hcu
+        obtain ⟨cid, path, hfrU, hne⟩ := _hinv.extSnaps u huExt hcnt c0 hu
+        have hcidNe : cid ≠ id := hne k hsl id hfr
+        rw [hz] at hfrU
+        simp only [Option.some.injEq] at hfrU
+        subst hfrU
+        obtain ⟨hdisj, x0, v0, hx0, hget, hrv0⟩ := hrz
+        exact ⟨.ref (.cell cid path), hz,
+          ⟨hdisj, x0, v0, by rw [setCell_ne hcidNe]; exact hx0, hget, valRel_setCell_slotSafe hno hc0 hrv0⟩⟩
+      | _ =>
+        exact ⟨z, hz, valRel_setCell_slotSafe hno (by simpa [slotSafeVal] using hcu) hrz⟩
     · intro u cu hu j hj
       exact _hinv.rho u cu (slotSafeVals_lookup hu).1 j hj
     · -- the roots: the slot's cell holds the value stored
@@ -2288,6 +2334,18 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       rcases rootVars_store hj with hj | hj
       · exact _hinv.varsIn j hj
       · exact _hinv.rho op.value c hc j (ho.trans (congrArg some hj))
+    · intro u hu
+      exact (List.mem_filter.mp hu).2
+    · intro u hu hcnt cu hcu
+      have huExt : u ∈ a.slots.extSnaps := (List.mem_filter.mp hu).1
+      obtain ⟨huOrig, hcuSafe⟩ := slotSafeVals_lookup hcu
+      have hq : (a.dN.lookup u).all (slotSafeVal a.dN a.slots.extSnaps u) = true := by
+        simp [huOrig, hcuSafe]
+      have hcntOrig : a.dN.countP (·.1 == u) = 1 := by
+        unfold slotSafeVals at hcnt
+        rw [countP_filter_key (fun v => (a.dN.lookup v).all (slotSafeVal a.dN a.slots.extSnaps v)) u a.dN] at hcnt
+        simpa [hq] using hcnt
+      exact _hinv.extSnaps u huExt hcntOrig cu huOrig
   · -- load: the slot's value
     simp only at hst
     subst hst
@@ -2630,7 +2688,7 @@ theorem slot2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s :
       fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
       hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
       fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨List.mem_cons_of_mem _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-      hinv.spent⟩⟩
+      hinv.spent, hinv.extIn, hinv.extSnaps⟩⟩
   obtain ⟨sid, skind⟩ := st
   cases skind with
   | store place op =>
@@ -2731,9 +2789,10 @@ theorem SlotAbs.le_lookup {x x' : SlotAbs} (h : x.le x' = true) {k : RootId} {e 
 /-- A finder, untrusted: the slot entries of `x` that `y` has alike, a candidate for the base of a block that `x` and
     `y` both jump to.  Nothing rests on it: every edge is checked by `SlotAbs.le`. -/
 def SlotAbs.meet (x y : SlotAbs) : SlotAbs :=
-  ⟨x.slots.filter fun (k, o, c) => match y.slots.lookup k with
-    | some (o', c') => opEq o' o && decide (c' = c)
-    | none => false⟩
+  { slots := x.slots.filter fun (k, o, c) => match y.slots.lookup k with
+      | some (o', c') => opEq o' o && decide (c' = c)
+      | none => false
+    extSnaps := x.extSnaps.filter y.extSnaps.contains }
 
 /-- `RootsInv` under a slot state that knows less. -/
 theorem RootsInv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
