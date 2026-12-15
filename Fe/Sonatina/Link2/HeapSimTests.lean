@@ -184,6 +184,20 @@ theorem reject_offset :
     ok (st 6 3 [0, 5]) [⟨[(16, i256)], .base (.bin .sub (.var 10) w32)⟩] = false := by
   decide +kernel
 
+/-! ## Aliases -/
+
+/-- Value 10 is value 0's alias: both are U's `10`. -/
+private def ali (e : Expr) : Bool :=
+  (aliasOk P b { r with values := (10, .value 10) :: r.values } a ⟨0, .define 10 e⟩).isSome
+
+theorem accept_alias : ali (.forward ⟨0, default⟩) = true ∧ ali (.pointerCast ⟨0, default⟩ 1) = true := by
+  decide +kernel
+
+/-- A value U holds elsewhere, a value that is no memory address, a cast to a number. -/
+theorem reject_alias : (aliasOk P b r a ⟨0, .define 2 (.forward ⟨0, default⟩)⟩).isSome = false ∧
+    ali (.forward ⟨1, default⟩) = false ∧ ali (.pointerCast ⟨0, default⟩ 0) = false := by
+  decide +kernel
+
 /-! ## Halts -/
 
 private def haltOk (s : Statement) (t : HTerm) (F : AbsU := F) : Bool := heapHaltOk P r a F s t

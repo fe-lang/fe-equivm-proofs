@@ -192,7 +192,7 @@ def main (args : List String) : IO Unit := do
                       | some ub => ", ".intercalate (((ub.body.drop x).take (z - x)).map instName)
                       | none => "no block"
                     | _ => "no one range"
-                  ptrs := ptrs.alter s!"{ctor e}: {shape}" (fun n => some (n.getD 0 + 1))
+                  ptrs := ptrs.alter s!"{ctor e}: {shape}{if (aliasOk P b r a sm).isSome then " (aliasOk)" else ""}" (fun n => some (n.getD 0 + 1))
               let .define v (.call _ h xs effs) := sm.kind | continue
               let some fn := P.funcs[h]? | continue
               let .intrinsic (.builtin bn) ps rty _ := fn.kind | continue

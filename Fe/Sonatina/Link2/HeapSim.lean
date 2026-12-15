@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.HeapOps
+import Fe.Sonatina.Link2.Obj
 
 /-!
 # Statements that call a memory builtin, checked and sound
@@ -164,6 +165,16 @@ def heapOk (P : Program) (b : Body) (r : FnRec) (structs : List (String × List 
         else none
       | _ => none
     | none => none
+  | _ => none
+
+/-- A memory address under another name, by no instruction: a value forwarded, or cast from pointer to pointer. -/
+def aliasOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) : Option Abs :=
+  let same := fun (v u : ValueId) =>
+    if v < b.values.size ∧ a.cls u = some .memWord ∧ valEq r v u = true then some { a with dN := (v, .memWord) :: a.dN }
+    else none
+  match st with
+  | ⟨_, .define v (.forward u)⟩ => same v u.value
+  | ⟨_, .define v (.pointerCast u dst)⟩ => if isPtrTy P dst then same v u.value else none
   | _ => none
 
 /-! ## Soundness -/
@@ -489,6 +500,54 @@ theorem heapOk_sound {budget : Nat} {st : Statement} {seg : List HStmt}
   split at hok
   · exact malloc_sound hok hsz hpar hv hfn hk hinv hf hat hrel hbd hrun
   · exact heap1_sound hok hsz hpar hv hfn hk hinv hf hat hrel hrun.one
+  · cases hok
+
+theorem aliasOk_sound {host : Fe.Host.Host Env World} {st : Statement} (hok : aliasOk P b r a st = some a')
+    (hinv : Inv G s base P b r fr env a) (hf : HFacts β F G env hs) (hat : AtStmt fr blk st) (hrel : StRel G s w hs) :
+    SimH P host I base b r rest G s w fr a' 1 β F (.cont env hs) := by
+  have key : ∀ {v u : Nat} {x : Value}, v < b.values.size ∧ a.cls u = some .memWord ∧ valEq r v u = true →
+      ValRel G s .memWord x ((r.val u).bind (evalOp env)) →
+      Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v x).succ :: rest⟩ s w →
+      SimH P host I base b r rest G s w fr { a with dN := (v, .memWord) :: a.dN } 1 β F (.cont env hs) := by
+    intro v u x ⟨hv, hc, he⟩ hx hst
+    refine ⟨G, s, w, _, β, W.le_refl G, .refl base s G, hst, rfl, rfl, ?_, hrel, List.prefix_refl β, hf⟩
+    exact hinv.setVal (fun _ _ => rfl) (fun _ h => h) hv (by rw [valEq_eq he]; exact hx)
+      (fun k hk => hinv.rho u _ hc k (valEq_eq he ▸ hk))
+  unfold aliasOk at hok
+  split at hok
+  · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hok
+    obtain ⟨hc, rfl⟩ := hok
+    obtain ⟨x, hx, hr⟩ := hinv.vals _ _ hc.2.1
+    exact key hc hr (.single (stepTo_forward P host I hat hx (by rw [hinv.envSize]; exact hc.1)))
+  · next _ v u dst =>
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq] at hok
+    obtain ⟨hp, hc, rfl⟩ := hok
+    obtain ⟨x, hx, hr⟩ := hinv.vals _ _ hc.2.1
+    obtain ⟨ti, hti, e, sp, hk⟩ : ∃ ti, P.types[dst]? = some ti ∧ ∃ e sp, ti.kind = .ptr e sp := by
+      unfold isPtrTy at hp
+      split at hp
+      · next ti hti =>
+        split at hp
+        · next e sp hk => exact ⟨ti, hti, e, sp, hk⟩
+        · cases hp
+      · cases hp
+    have hv : v < fr.env.size := by rw [hinv.envSize]; exact hc.1
+    cases hh : (r.val u.value).bind (evalOp env) with
+    | none => rw [hh] at hr; cases x <;> simp only [ValRel] at hr
+    | some h =>
+      rw [hh] at hr
+      obtain ⟨n, hn, -⟩ := memWord_rel hrel hr
+      cases x <;> cases h <;> simp only [ValRel] at hr
+      · next blk o =>
+        obtain ⟨e, he, hb, ho, rfl⟩ := hr
+        have h1 := (hrel.heap.inMem e he).2
+        have h2 := hrel.heap.memLt
+        unfold UInt256.size at h2
+        have hst := steps_ptrCast P host I (rest := rest) (s := s) (w := w) (y := .ptr (e.addr + o)) hat hx hti
+          (by rw [hk]; simp only [Value.ptr.injEq]; unfold wordMod; omega) hv
+        exact key hc (by rw [hh]; exact ⟨e, he, hb, ho, rfl⟩) hst
+      · have hst := steps_ptrCast P host I (rest := rest) (s := s) (w := w) hat hx hti (by rw [hk]) hv
+        exact key hc (by rw [hh]; exact hr) hst
   · cases hok
 
 end Sound
