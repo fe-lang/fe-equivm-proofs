@@ -117,6 +117,7 @@ import Fe.Sonatina.Stage3.Steps.Cae
 import Fe.Sonatina.Link2.Statement
 import Fe.Sonatina.Link2.Check
 import Fe.Sonatina.Link2.FeConstant
+import Fe.Sonatina.Link2.O1v.FeConstant.RefinesFe
 import Fe.Sonatina.Link2.S1FeScalarStore
 import Fe.Sonatina.Link2.S1FeConstant
 import Fe.Sonatina.Link2.CallTests
@@ -319,7 +320,17 @@ edge's base (`Fe.Link2.Inv.weaken`), a function with no `ret` (`Fe.Link2.noRet_s
 (`Fe.Link2.haltOk_sound`), with their kernel instances `Fe.Link2.Holder.dynamicPayloadSize_sim`,
 `indexOutOfBounds_sim` and `decodeError_sim`; `ReturnWord`'s stop under quiet caller frames, `Fe.Link2.stopOk_sound`;
 C10's casts and dead prologue objects, by their kernel instances `Fe.Link2.Holder.u64FromWord_sim` and
-`u64FromWordDead_sim`.  Run:
+`u64FromWordDead_sim`; the whole compile's checker with constructor arguments, `Fe.Link2.checkFull_deploy_sound`,
+`checkFull_runtime_sound` and `checkFull_runtime_sound_all`, and `check_runtime_sound_all` (no arm left out), with the
+entry glue they rest on, `initOk_deploy`, `initOkFull_deploy` and `runtimeOk_sound`; the per-function checker under heap
+budgets, `Fe.Link2.checkFn_soundB` (`funcSimB`), with its calls (`call_soundB`, `callHalt_soundB`), entry
+(`enter_soundB`) and stop (`stopOk_soundB`); the heap's primitives, `Fe.Link2.StRel.allocHeap`, `writeUnrelated`,
+`mstoreWord`, `readHeapBytes`, and those of calls, `evmCall0`, `returnDataSize`, `revertRange`; the checked bodies of the
+library: `Fe.Link2.mappingSlot_sound`, `eventEmit_sound` and `assertMsgBlock_sound`, `SendValue.rawCall_sound` and
+`SendValue.sendValue_sound`, `RevertError.revertError_sound`; the state places' loads and stores,
+`Fe.Link2.stateLoad_sound` and `stateStore_sound`, with the path walk's steps (`HeadStateWalk`); and the generated instance
+of FeConstant at `-O1 --verified`, against fe-spec on deployments and on every call (`Fe.Link2.O1v.FeConstant`), with the
+theorems it composes (`slice3g_sound_of_refines_full` and its two companions).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -341,6 +352,7 @@ open Lean
     "slice3b_globalsRead", "slice3c_sound", "slice3c_deploy_code", "slice3c_globalsRead", "slice3d_sound", "slice3d_deploy_code",
     "slice3d_globalsRead", "slice3e_sound", "slice3e_deploy_code", "slice3e_globalsRead", "slice3f_sound", "slice3f_deploy_code", "slice3f_deployed", "slice3f_globalsRead",
     "slice3g_sound", "slice3g_runtime_exact", "slice3g_deploy_code", "slice3g_deployed", "slice3g_globalsRead",
+    "slice3g_sound_of_refines_full", "slice3g_deploy_code_of_refines_full", "slice3g_deployed_of_refines_full",
     "secRefinesH_of_funcSim", "fundInjSub", "secRefinesH_refl_inj", "fundInjW", "injW_call", "hstep_relW_frame", "secRefinesH_refl_injW",
     "of_funcs_conv", "fund2", "fund_of_fund2", "funcSimConv_refl", "secRefinesH_of_conv", "secRefinesH_of_funcSim_conv",
     "callLe_iff", "funcSimAt_iff", "injW_call_conv", "injW_call_of_conv", "fundEqH", "fundInjW2",
@@ -377,6 +389,21 @@ open Lean
           ``Fe.Link2.Holder.dynamicPayloadSize_sim, ``Fe.Link2.Holder.indexOutOfBounds_sim,
           ``Fe.Link2.Holder.decodeError_sim, ``Fe.Link2.stopOk_sound, ``Fe.Link2.Holder.u64FromWord_sim,
           ``Fe.Link2.Holder.u64FromWordDead_sim,
+          ``Fe.Link2.checkFull_deploy_sound, ``Fe.Link2.checkFull_runtime_sound, ``Fe.Link2.checkFull_runtime_sound_all,
+          ``Fe.Link2.check_runtime_sound_all,
+          ``Fe.Link2.initOk_deploy, ``Fe.Link2.initOkFull_deploy, ``Fe.Link2.runtimeOk_sound,
+          ``Fe.Link2.checkFn_soundB, ``Fe.Link2.call_soundB, ``Fe.Link2.callHalt_soundB,
+          ``Fe.Link2.enter_soundB, ``Fe.Link2.stopOk_soundB,
+          ``Fe.Link2.StRel.allocHeap, ``Fe.Link2.StRel.writeUnrelated, ``Fe.Link2.StRel.mstoreWord,
+          ``Fe.Link2.StRel.readHeapBytes, ``Fe.Link2.StRel.evmCall0, ``Fe.Link2.StRel.returnDataSize,
+          ``Fe.Link2.StRel.revertRange,
+          ``Fe.Link2.mappingSlot_sound, ``Fe.Link2.eventEmit_sound, ``Fe.Link2.assertMsgBlock_sound,
+          ``Fe.Link2.SendValue.rawCall_sound, ``Fe.Link2.SendValue.sendValue_sound,
+          ``Fe.Link2.RevertError.revertError_sound,
+          ``Fe.Link2.stateLoad_sound, ``Fe.Link2.stateStore_sound,
+          ``Fe.Link2.HeadStateWalk.stepInst, ``Fe.Link2.HeadStateWalk.stepCall, ``Fe.Link2.HeadStateWalk.stepCallHalt,
+          ``Fe.Link2.O1v.FeConstant.deploy_hrefines_fe, ``Fe.Link2.O1v.FeConstant.runtime_hrefines_fe,
+          ``Fe.Link2.O1v.FeConstant.deploy_refines_fe, ``Fe.Link2.O1v.FeConstant.runtime_refines_fe,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
