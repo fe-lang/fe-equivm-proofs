@@ -86,11 +86,12 @@ def callsFor (U : HModule) (heap : List String) (r : FnRec) : List String :=
 def heapSyms (fns : List FnRec) : List String := (fns.filter (·.isHeap)).map (·.symbol)
 
 /-- The records of `fns` reachable from the U functions `todo` through U's calls, after those of `acc`, layer by layer,
-    in at most the given number of layers. -/
+    each once, in at most the given number of layers. -/
 def recsReach (U : HModule) (fns : List FnRec) : Nat → List String → List FnRec → List FnRec
   | 0, _, acc => acc
   | n + 1, todo, acc =>
-    let new := (todo.filterMap fun g => fns.find? (·.symbol == g)).filter fun r => !acc.any (·.symbol == r.symbol)
+    let new := (todo.eraseDups.filterMap fun g => fns.find? (·.symbol == g)).filter fun r =>
+      !acc.any (·.symbol == r.symbol)
     if new.isEmpty then acc else recsReach U fns n (new.flatMap (callsFor U (heapSyms fns))) (acc ++ new)
 
 /-- The records the checker reads with `r`: `r`, then the records of `fns` its calls reach. -/
