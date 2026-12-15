@@ -308,7 +308,7 @@ private theorem word_val {m : Nat} (h : m < 2 ^ 256) :
   · simp only [IntTy.fits, IntTy.min, IntTy.max, Bool.false_eq_true, ite_false, decide_eq_true_eq]
     omega
 
-private theorem int_scalar (n : Nat) : (Fe.Sonatina.H.Val.int 256 n).isScalar = true := rfl
+theorem int_scalar (n : Nat) : (Fe.Sonatina.H.Val.int 256 n).isScalar = true := rfl
 
 private theorem word_int (n : Nat) : hs.word (.int 256 n) = n := rfl
 
@@ -459,7 +459,7 @@ theorem mcopy_rel {d p x : Fe.Sonatina.Operand} {addr q n k : Nat} {h h' : Fe.So
 
 /-! ### Reads -/
 
-private theorem readsV_reads {p x : Fe.Sonatina.Operand} {n : Nat} (hf : HFacts β F G env hs)
+theorem readsV_reads {p x : Fe.Sonatina.Operand} {n : Nat} (hf : HFacts β F G env hs)
     (hx : evalOp env x = some (.int 256 n)) (h : F.readsV (F.op p) (F.op x) = true) : F.reads (F.op p) n = true := by
   unfold AbsU.readsV at h
   split at h

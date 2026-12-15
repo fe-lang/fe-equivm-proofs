@@ -5,7 +5,7 @@ import Fe.Sonatina.Link2.Read
 /-!
 # The kernel's time for the heap tier's variants
 
-`FILE=<C>.sidecar.json FN=<symbol>|* lake env lean scripts/HeapKernel.lean`: finds the variants (`computeU`) that the
+`FILE=<C>.sidecar.json FN=<symbol>|* lake lean scripts/HeapKernel.lean`: finds the variants (`computeU`) that the
 heap families' functions of the program need (`FN=*`), or one function, then has the kernel decide `specOk` of each
 against the list, over the module cut to the functions the variants name, and prints the times.
 -/

@@ -5,7 +5,7 @@ import Lean.Data.Json
 /-!
 # The heap tier's facts on a corpus
 
-`lake env lean --run scripts/HeapCensus.lean ROOT…` (or compiled): for each `<C>.sidecar.json` with its `<C>.link2.json`
+`lake lean scripts/HeapCensus.lean -- --run scripts/HeapCensus.lean ROOT…`: for each `<C>.sidecar.json` with its `<C>.link2.json`
 under each `ROOT`, the functions of the families that reach raw memory, found by the key of the body they lower
 (`origin.body.key`), each walked by `computeU` with nothing known of its arguments.  It counts, per family, the functions
 whose heap accesses the facts prove, the heap they take, and why the others fail; per program the variants found, and
