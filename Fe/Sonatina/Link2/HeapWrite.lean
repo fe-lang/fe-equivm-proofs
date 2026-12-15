@@ -16,7 +16,7 @@ private theorem bytes_get!_eq (a : ByteArray) {i : Nat} (hi : i < a.size) : a.ge
   change a.data[i]! = a.data[i]
   exact getElem!_pos a.data i hi
 
-private theorem pairwise_symm_of_ne {α : Type} {R : α → α → Prop}
+theorem pairwise_of_ne {α : Type} {R : α → α → Prop}
     (hsym : ∀ a b, R a b → R b a) :
     ∀ {l : List α}, l.Pairwise R → ∀ a ∈ l, ∀ b ∈ l, a ≠ b → R a b
   | [], _, _, ha, _, _, _ => nomatch ha
@@ -26,7 +26,7 @@ private theorem pairwise_symm_of_ne {α : Type} {R : α → α → Prop}
     · exact absurd rfl hne
     · exact hp.1 b hb'
     · exact hsym _ _ (hp.1 a ha')
-    · exact pairwise_symm_of_ne hsym hp.2 a ha' b hb' hne
+    · exact pairwise_of_ne hsym hp.2 a ha' b hb' hne
 
 private theorem list_foldlM_congr_h {α β : Type} {f g : β → α → Option β} :
     ∀ {l : List α} {acc : β}, (∀ acc x, x ∈ l → f acc x = g acc x) → l.foldlM f acc = l.foldlM g acc
@@ -259,7 +259,7 @@ theorem StRel.writeHeap {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.
                 simp only [Option.some.injEq] at hbyte0
                 simp [Array.getD, hltO, hbyte0]
             · have hneE : e' ≠ e := fun h => hbe (h ▸ hb)
-              have hdisj := pairwise_symm_of_ne (fun _ _ h => h.symm) hrel.heap.disj e' he' e he hneE
+              have hdisj := pairwise_of_ne (fun _ _ h => h.symm) hrel.heap.disj e' he' e he hneE
               have houtA : ¬ (e.addr + o ≤ e'.addr + o' ∧ e'.addr + o' < e.addr + o + bs.size) := by
                 rcases hdisj with h1 | h2 <;> omega
               simp only [hgetW, houtA, ↓reduceIte]

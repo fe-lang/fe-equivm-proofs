@@ -80,10 +80,13 @@ def BlkHolds (β : List Nat) (G : W) (hs : H.State) (b : Nat) : ABlk → Prop
   | .heap n wr => (∃ e ∈ G.heap, e.block = b ∧ e.len = n) ∧ ∀ r ∈ wr, ∀ o, r.1 ≤ o → o < r.2 → Written G b o
   | .obj n ls => ObjBlock hs b n ∧ ∀ l ∈ ls, LeafHolds β hs b l.1 l.2
 
-/-- The facts `F` hold of the environment `env` and the state `hs`, the abstract blocks being `β`'s. -/
+/-- The facts `F` hold of the environment `env` and the state `hs`, the abstract blocks being `β`'s.  An object has one
+    name; a heap block may have several (`inj`), for what is said of it only grows: a block a call returns may be one
+    the caller knows already. -/
 structure HFacts (β : List Nat) (F : AbsU) (G : W) (env : HEnv) (hs : H.State) : Prop where
   len : β.length = F.blks.length
-  inj : β.Nodup
+  inj : ∀ (i j b n : Nat) (ls : List (Nat × AVal)), F.blks[i]? = some (.obj n ls) → β[i]? = some b → β[j]? = some b →
+    i = j
   lt : ∀ b ∈ β, b < hs.blocks.size
   vals : ∀ (k : Nat) (v : AVal), F.vals.lookup k = some v → ∃ h, env[k]? = some h ∧ AHolds β v h
   blks : ∀ (i : Nat) (B : ABlk), F.blks[i]? = some B → ∃ b, β[i]? = some b ∧ BlkHolds β G hs b B
@@ -1250,7 +1253,7 @@ theorem resFacts_holds {β : List Nat} {F : AbsU} {G : W} {env : HEnv} {hs hs' :
 /-! ## Writes -/
 
 /-- The cells of a window a write does not touch. -/
-private theorem cellsAt_write_disjoint (st : H.State) {b o₀ : Nat} (hb : b < st.blocks.size) (cs : List MByte)
+theorem cellsAt_write_disjoint (st : H.State) {b o₀ : Nat} (hb : b < st.blocks.size) (cs : List MByte)
     (hsz : o₀ + cs.length ≤ st.blocks[b].bytes.size) {o len : Nat} (hd : o + len ≤ o₀ ∨ o₀ + cs.length ≤ o) :
     (st.write (.at b o₀) cs).cellsAt b o len = st.cellsAt b o len := by
   rw [cellsAt_eq (by rw [write_blocks_size]; exact hb), cellsAt_eq hb]
@@ -1262,7 +1265,7 @@ private theorem cellsAt_write_disjoint (st : H.State) {b o₀ : Nat} (hb : b < s
   · rfl
 
 /-- The cells of a window inside what a write wrote. -/
-private theorem cellsAt_write_in (st : H.State) {b o₀ : Nat} (hb : b < st.blocks.size) (cs : List MByte)
+theorem cellsAt_write_in (st : H.State) {b o₀ : Nat} (hb : b < st.blocks.size) (cs : List MByte)
     (hsz : o₀ + cs.length ≤ st.blocks[b].bytes.size) {o len : Nat} (h1 : o₀ ≤ o) (h2 : o + len ≤ o₀ + cs.length) :
     (st.write (.at b o₀) cs).cellsAt b o len = (cs.drop (o - o₀)).take len := by
   rw [cellsAt_eq (by rw [write_blocks_size]; exact hb)]
@@ -1278,12 +1281,23 @@ private theorem cellsAt_write_in (st : H.State) {b o₀ : Nat} (hb : b < st.bloc
     congr 1
     omega
 
-/-- The facts after the facts of one block change, the other blocks being kept. -/
+/-- The facts after the facts of one block change, the other blocks being kept; an object's are an object's. -/
 theorem HFacts.setBlk {β : List Nat} {F : AbsU} {G G' : W} {env : HEnv} {hs hs' : H.State} (hf : HFacts β F G env hs)
     (hG : G ≤ G') {a b : Nat} {B : ABlk} (hβ : β[a]? = some b) (hsz : hs'.blocks.size = hs.blocks.size)
-    (hkeep : ∀ b', b' ≠ b → hs'.blocks[b']? = hs.blocks[b']?) (hB : BlkHolds β G' hs' b B) :
+    (hkeep : ∀ b', b' ≠ b → hs'.blocks[b']? = hs.blocks[b']?) (hB : BlkHolds β G' hs' b B)
+    (ho : ∀ n ls, B = .obj n ls → ∃ n' ls', F.blks[a]? = some (.obj n' ls')) :
     HFacts β { F with blks := F.blks.set a B } G' env hs' := by
-  refine ⟨by simp [hf.len], hf.inj, fun b' hb' => by rw [hsz]; exact hf.lt b' hb', hf.vals, fun i B' hi => ?_⟩
+  refine ⟨by simp [hf.len], fun i j c n ls hi => ?_, fun b' hb' => by rw [hsz]; exact hf.lt b' hb', hf.vals,
+    fun i B' hi => ?_⟩
+  · simp only [List.getElem?_set] at hi
+    split at hi
+    · next hai =>
+      subst hai
+      split at hi
+      · obtain ⟨n', ls', h⟩ := ho n ls (Option.some.inj hi)
+        exact hf.inj _ j c n' ls' h
+      · cases hi
+    · exact hf.inj i j c n ls hi
   simp only [List.getElem?_set] at hi
   split at hi
   · next hai =>
@@ -1294,9 +1308,10 @@ theorem HFacts.setBlk {β : List Nat} {F : AbsU} {G G' : W} {env : HEnv} {hs hs'
     · cases hi
   · next hai =>
     obtain ⟨b', hb', h⟩ := hf.blks i B' hi
-    refine ⟨b', hb', h.mono hG (hkeep b' fun he => hai ?_)⟩
-    subst he
-    exact (List.Nodup.getElem?_inj (List.getElem?_eq_some_iff.mp hβ).1 hf.inj).mp (hβ.trans hb'.symm)
+    refine ⟨b', hb', ?_⟩
+    cases B' with
+    | heap n wr => exact ⟨h.1.imp fun e he => ⟨hG.2.1 e he.1, he.2⟩, fun r hr o h1 h2 => (h.2 r hr o h1 h2).mono hG⟩
+    | obj n ls => exact h.mono hG (hkeep b' fun he => hai (hf.inj i a b n ls hi (he ▸ hb') hβ).symm)
 
 private theorem res_objStore {β : List Nat} {F : AbsU} {G : W} {env : HEnv} {hs hs' : H.State} {c : H.Ctx}
     {I : ExecutionEnv} {ty : Ty} {o v : Operand} {vals : List H.Val} {a off n e : Nat} {ls l : List (Nat × AVal)}
@@ -1334,6 +1349,7 @@ private theorem res_objStore {β : List Nat} {F : AbsU} {G : W} {env : HEnv} {hs
               cases hrg
               have hnil : y.cells = [] := List.eq_nil_of_length_eq_zero (by omega)
               refine hf.setBlk (W.le_refl G) hβ rfl (fun _ _ => rfl) ⟨⟨blk, hblk, hk, hs1, hs2, hlt⟩, fun p hp => ?_⟩
+                (fun _ _ _ => ⟨_, _, hB⟩)
               rcases List.mem_append.mp hp with hp | hp
               · obtain ⟨h1, h2, -⟩ := hwl p hp
                 rw [hnil] at h2
@@ -1350,6 +1366,7 @@ private theorem res_objStore {β : List Nat} {F : AbsU} {G : W} {env : HEnv} {hs
                 have hbe : hs.blocks[b] = blk := (Array.getElem?_eq_some_iff.mp hblk).2
                 have hsz : off + y.cells.length ≤ hs.blocks[b].bytes.size := by rw [hbe, hs2, hlen, ← hs1]; exact hin.1
                 refine hf.setBlk (W.le_refl G) hβ (write_blocks_size ..) (fun b' hne => ?_) ⟨?_, fun p hp => ?_⟩
+                  (fun _ _ _ => ⟨_, _, hB⟩)
                 · rw [write_blocks_get?]
                   simp only [hne, ite_false]
                   simp
@@ -1413,11 +1430,25 @@ theorem HFacts.push {β : List Nat} {F : AbsU} {G G' : W} {env : HEnv} {hs hs' :
     (hB : BlkHolds (β ++ [hs.blocks.size]) G' hs' hs.blocks.size B) :
     HFacts (β ++ [hs.blocks.size]) { F with blks := F.blks ++ [B] } G' env hs' := by
   refine ⟨by simp [hf.len], ?_, fun b hb => ?_, fun k v hk => ?_, fun i B' hi => ?_⟩
-  · rw [List.nodup_append]
-    refine ⟨hf.inj, by simp, fun x hx y hy => ?_⟩
-    simp only [List.mem_singleton] at hy
-    subst hy
-    exact Nat.ne_of_lt (hf.lt x hx)
+  · intro i j b n ls hi h1 h2
+    have hin : ∀ {k : Nat}, k < β.length → (β ++ [hs.blocks.size])[k]? = some b → β[k]? = some b := fun hk h => by
+      rwa [List.getElem?_append_left hk] at h
+    have hout : ∀ {k : Nat}, β.length ≤ k → (β ++ [hs.blocks.size])[k]? = some b → k = β.length ∧ b = hs.blocks.size :=
+      fun hk h => by
+        rw [List.getElem?_append_right hk] at h
+        cases hd : _ - β.length with
+        | zero => rw [hd] at h; simp only [List.getElem?_cons_zero, Option.some.injEq] at h; exact ⟨by omega, h.symm⟩
+        | succ m => rw [hd] at h; simp at h
+    rcases Nat.lt_or_ge i β.length with hil | hil <;> rcases Nat.lt_or_ge j β.length with hjl | hjl
+    · rw [List.getElem?_append_left (by rw [← hf.len]; exact hil)] at hi
+      exact hf.inj i j b n ls hi (hin hil h1) (hin hjl h2)
+    · have := hf.lt b (List.mem_of_getElem? (hin hil h1))
+      have := (hout hjl h2).2
+      omega
+    · have := hf.lt b (List.mem_of_getElem? (hin hjl h2))
+      have := (hout hil h1).2
+      omega
+    · exact (hout hil h1).1.trans (hout hjl h2).1.symm
   · rw [hsz]
     rcases List.mem_append.mp hb with hb | hb
     · exact Nat.lt_succ_of_lt (hf.lt b hb)
@@ -1518,7 +1549,7 @@ theorem HFacts.heapWrite {β : List Nat} {F : AbsU} {G G' : W} {env : HEnv} {hs 
     HFacts β { F with blks := F.blks.set a (.heap n (addRange lo hi wr)) } G' env (hs.write (.at b o) cs) := by
   obtain ⟨⟨e, he, h1, h2⟩, hr⟩ := hf.op hB hβ
   refine hf.setBlk hG hβ (write_blocks_size ..) (fun b' hne => ?_)
-    ⟨⟨e, hG.2.1 e he, h1, h2⟩, addRange_sound (fun r hm o h1 h2 => (hr r hm o h1 h2).mono hG) hw⟩
+    ⟨⟨e, hG.2.1 e he, h1, h2⟩, addRange_sound (fun r hm o h1 h2 => (hr r hm o h1 h2).mono hG) hw⟩ nofun
   rw [write_blocks_get?]
   simp only [hne, ite_false]
   simp
