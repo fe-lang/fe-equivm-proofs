@@ -1,4 +1,4 @@
-import Fe.Sonatina.Link2.HeapCall
+import Fe.Sonatina.Link2.HeapWindow
 import Fe.Sonatina.Link2.HeapHalt
 import Fe.Sonatina.Link2.FuncCheck
 
@@ -21,10 +21,6 @@ open Fe.Sonatina.H (HStmt HInst HTerm HEnv HFunc HBlock HModule HSection BOut FO
 
 /-! ## A statement -/
 
-def noCall (i : HStmt) : Bool := match i.inst with
-  | .base (.call ..) => false
-  | _ => true
-
 /-- The facts after instructions that write no heap. -/
 def factsSteps (structs : List (String × List Fe.Sonatina.Ty)) : AbsU → List HStmt → Option AbsU
   | F, [] => some F
@@ -43,6 +39,17 @@ structure HCtx where
   /-- The objects the prologue made for no root, by name. -/
   dead : List Nat := []
 
+/-- The drop of a buffer, carried by no instruction. -/
+def dropOk (C : HCtx) (a : Abs) (F : AbsU) : Statement → List HStmt → Option (Abs × AbsU)
+  | ⟨id, .drop t⟩, [] => if dropBufOk C.P C.b C.r a F id t then some (a, F) else none
+  | _, _ => none
+
+/-- A slice lent to a call, from a U block that has come to its jump. -/
+def lentOk (C : HCtx) (a : Abs) (F : AbsU) (bN : Block) (k : Nat) :
+    HTerm → List HStmt → Option (Abs × AbsU × Nat × HBlock × List HStmt)
+  | .base (.jump d), [] => windowOk C.P C.U.structs C.f C.fns C.specs C.budget C.dead C.b C.r a F bN k d
+  | _, _ => none
+
 /-- A statement and the instructions that carry it, none a call. -/
 def segOk (C : HCtx) (a : Abs) (F : AbsU) (τ : List (Nat × Class)) (st : Statement) (seg : List HStmt) :
     Option (Abs × AbsU) :=
@@ -55,7 +62,7 @@ def segOk (C : HCtx) (a : Abs) (F : AbsU) (τ : List (Nat × Class)) (st : State
         | [], some a' => some (a', F)
         | _, _ => match stmtNonWalkOk [] C.P C.fns C.b C.r a st seg C.U.structs, factsSteps C.U.structs F seg with
           | some a', some F' => some (a', F')
-          | _, _ => none
+          | _, _ => dropOk C a F st seg
   else none
 
 /-! ## Edges -/
@@ -165,7 +172,9 @@ def walk (C : HCtx) (sp : HSpec) :
               | none => false
           | seg => match segOk C a F τ st seg with
             | some (a', F') => walk C sp fuel n bN (k + 1) u tm (is.drop len) a' F' τ
-            | none => false
+            | none => match lentOk C a F bN k tm is with
+              | some (a', F', d', bU, is') => walk C sp fuel n bN (k + 4) d' bU.term is' a' F' []
+              | none => false
       | none =>
         is.isEmpty && k == (carried bN tm).length &&
         let bs := endSh n bN u tm a

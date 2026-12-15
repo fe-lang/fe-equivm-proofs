@@ -360,14 +360,15 @@ theorem StRel.allocHeap {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.
         simp only [List.map_cons, List.sum_cons]
         omega }
 
-/-- Writing to a block `b` that is neither in `G.objs`, `G.heap`, nor `G.written` (such as a temporary
-    `MemSlice` object block) preserves `StRel G s w`. -/
-theorem StRel.writeUnrelated {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State}
+/-- Writing to a block `b` that is in neither `G.objs` nor `G.heap` preserves `StRel G s w`, if what `G.written` says of
+    `b` is written after. -/
+theorem StRel.writeApart {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State}
     {b o : Nat} {cs : List MByte}
     (hrel : StRel G s w st)
     (hobj : ∀ e ∈ G.objs, e.block ≠ b)
     (hheap : ∀ e ∈ G.heap, e.block ≠ b)
-    (hwr : ∀ b' lo hi, (b', lo, hi) ∈ G.written → b' ≠ b) :
+    (hwr : ∀ lo hi, (b, lo, hi) ∈ G.written → IsObj (st.write (.at b o) cs) b →
+      ((st.write (.at b o) cs).cellsAt b lo (hi - lo)).all Fe.Sonatina.H.MByte.written) :
     StRel G s w (st.write (.at b o) cs) := by
   have hb_ne : ∀ b', b' ≠ b → (st.write (.at b o) cs).blocks[b']? = st.blocks[b']? := fun b' hne => by
     rw [Fe.Sonatina.H.write_blocks_get?]; cases st.blocks[b']? <;> simp [hne]
@@ -465,11 +466,24 @@ theorem StRel.writeUnrelated {G : W} {s : InterpState} {w : World} {st : Fe.Sona
           memLt := hrel.heap.memLt }
       writtenLt := fun b' lo hi hmem => by rw [hsz]; exact hrel.writtenLt b' lo hi hmem
       objWritten := fun b' lo hi hmem ⟨blk, hblk, hkind⟩ => by
-        have hne := hwr b' lo hi hmem
+        by_cases hne : b' = b
+        · subst hne
+          exact hwr lo hi hmem ⟨blk, hblk, hkind⟩
         rw [hcells_ne b' hne]
         exact hrel.objWritten b' lo hi hmem ⟨blk, (hb_ne b' hne).symm.trans hblk, hkind⟩
       req := hrel.req
       sum := hrel.sum }
+
+/-- Writing to a block `b` that is neither in `G.objs`, `G.heap`, nor `G.written` (such as a temporary
+    `MemSlice` object block) preserves `StRel G s w`. -/
+theorem StRel.writeUnrelated {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State}
+    {b o : Nat} {cs : List MByte}
+    (hrel : StRel G s w st)
+    (hobj : ∀ e ∈ G.objs, e.block ≠ b)
+    (hheap : ∀ e ∈ G.heap, e.block ≠ b)
+    (hwr : ∀ b' lo hi, (b', lo, hi) ∈ G.written → b' ≠ b) :
+    StRel G s w (st.write (.at b o) cs) :=
+  hrel.writeApart hobj hheap fun lo hi hm => absurd rfl (hwr b lo hi hm)
 
 /-- Storing a 256-bit word `val` at `(.ptr b o)` in a heap block `e ∈ G.heap` (`e.block = b`, `o + 32 ≤ e.len`)
     against `World.mstoreBytes (e.addr + o) (natBytes val 32)`:

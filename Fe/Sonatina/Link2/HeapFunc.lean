@@ -18,16 +18,6 @@ open Fe.Sonatina.H (HStmt HInst HTerm HEnv HFunc HBlock HModule HSection BOut FO
 
 /-! ## Facts of a ghost world's heap -/
 
-/-- The facts speak of the ghost world's heap and what is written of it only. -/
-theorem HFacts.world {β : List Nat} {F : AbsU} {G G' : W} {env : HEnv} {hs : Fe.Sonatina.H.State}
-    (hf : HFacts β F G env hs) (hh : G'.heap = G.heap) (hw : G'.written = G.written) : HFacts β F G' env hs :=
-  ⟨hf.len, hf.inj, hf.lt, hf.vals, fun i B hi => by
-    obtain ⟨b, hb, h⟩ := hf.blks i B hi
-    refine ⟨b, hb, ?_⟩
-    cases B with
-    | heap n wr => exact ⟨hh ▸ h.1, fun r hr o h1 h2 => by simpa only [Written, hw] using h.2 r hr o h1 h2⟩
-    | obj n ls => exact h⟩
-
 theorem Typed.objs {β : List Nat} {G G' : W} {τ : List (Nat × Class)} (h : Typed β G τ) (ho : G'.objs = G.objs) :
     Typed β G' τ := fun a c hm => ho ▸ h a c hm
 
@@ -169,7 +159,7 @@ theorem specWalkOk_sound (hspecs : ∀ sp ∈ specs, SpecHolds P S fns regionLen
       have h2 : G₀.req0 = hs.heapReq := hG₀.2.2.2.2.1
       have h3 := hrel.req
       dsimp only
-      omega) hfz₀ hat₁.pre hfacts.len _ hwalk hbN hblk hst0
+      omega) hfz₀ hat₁.pre hfacts.len hat₁.dead _ hwalk hbN hblk hst0
     ⟨.refl _ _ _, hat₁.le, hat₁.keep, List.prefix_refl _, hat₁.inv, hat₁.facts, hat₁.typed, hat₁.rel⟩ hrun
   cases o with
   | halt out =>

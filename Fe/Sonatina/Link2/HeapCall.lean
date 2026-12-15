@@ -31,6 +31,16 @@ def AbsU.gives (F : AbsU) (γ : List Nat) (cs vs : List AVal) (Bs : List ABlk) :
       | some C => C.gives γ B
       | none => false
 
+/-- The facts speak of the ghost world's heap and what is written of it only. -/
+theorem HFacts.world {β : List Nat} {F : AbsU} {G G' : W} {env : HEnv} {hs : Fe.Sonatina.H.State}
+    (hf : HFacts β F G env hs) (hh : G'.heap = G.heap) (hw : G'.written = G.written) : HFacts β F G' env hs :=
+  ⟨hf.len, hf.inj, hf.lt, hf.vals, fun i B hi => by
+    obtain ⟨b, hb, h⟩ := hf.blks i B hi
+    refine ⟨b, hb, ?_⟩
+    cases B with
+    | heap n wr => exact ⟨hh ▸ h.1, fun r hr o h1 h2 => by simpa only [Written, hw] using h.2 r hr o h1 h2⟩
+    | obj n ls => exact h⟩
+
 theorem HFacts.sub {β : List Nat} {F : AbsU} {G : W} {env : HEnv} {hs : Fe.Sonatina.H.State}
     (hf : HFacts β F G env hs) {γ : List Nat} {cs vs : List AVal} {Bs : List ABlk} (hg : F.gives γ cs vs Bs = true)
     {xs : List Fe.Sonatina.H.Val} (hx : AHoldsAll β cs xs) :

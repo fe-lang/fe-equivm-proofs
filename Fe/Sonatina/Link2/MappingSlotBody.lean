@@ -366,7 +366,7 @@ private theorem steps_makeView_root0 {P : Program} {host : Fe.Host.Host Fe.EVM.E
   exact .step hs1 (.step hs2 (.step hs3 (.refl _ _ _)))
 
 /-- `makeView ⟨.capabilityTarget car, #[], ty⟩ _` on a capability value `.ref (.cell c [])` defines `v := .ref (.cell c [])`. -/
-private theorem steps_makeView_capTarget {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
+theorem steps_makeView_capTarget {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid : Nat} {v car : ValueId}
     {ty innerTy : TypeId} {ck : Fe.IR.CapabilityKind} {cinfo : Fe.IR.TypeInfo}
     {acc : Fe.IR.ViewAccess} {c : Nat} {vi : Fe.IR.ValueInfo}
@@ -446,7 +446,7 @@ private theorem steps_drop_val_empty {P : Program} {host : Fe.Host.Host Fe.EVM.E
 
 /-- `drop (.place ⟨.root 0, #[], ty⟩)` with a single empty-flag empty-path drop part invoking
     `gDrop` on the cell's value `val` (where `gDrop` returns `unitValue` leaving `(s, w)` unchanged). -/
-private theorem steps_drop_root0_call {P : Program} {regionLen : Nat}
+theorem steps_drop_root0_call {P : Program} {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv}
     {fr : Frame} {blk : Block} {sid : Nat} {ty : TypeId} {ti : Fe.IR.TypeInfo}
     {d : Fe.IR.Drops} {dr : Fe.IR.StatementDrops} {pt : Fe.IR.DropPart}
@@ -589,7 +589,7 @@ private theorem steps_drop_root0_call {P : Program} {regionLen : Nat}
   exact .step hs1 (.step hs2 (.step hs3 (.step hs4 (.step hs5 (.step hs6 (Steps.trans hstepsD (.step hs7 (.step hs8 (.step hs9 (.refl _ _ _))))))))))
 
 /-- Projection call that yields a capability reference and pushes a suspended session frame. -/
-private theorem steps_call_proj_yield {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
+theorem steps_call_proj_yield {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid : Nat} {vRes : ValueId} {site : String}
     {callee : FuncId} {args : Array Fe.IR.Operand} {argv : Array Value}
     {fr0 caller' : Frame} {rest : List Frame} {s s0 s1 : InterpState} {w : World}
@@ -627,7 +627,7 @@ private theorem steps_call_proj_yield {P : Program} {host : Fe.Host.Host Fe.EVM.
   exact .step hs1 (.step hs2 hsteps)
 
 /-- Ending a projection session (`end acc`) when `fr.sessions = #[(acc, suspended, #[])]`. -/
-private theorem steps_end_session {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
+theorem steps_end_session {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
     {I : ExecutionEnv} {fr suspended : Frame} {blk : Block} {sid : Nat} {acc : ValueId}
     {rest : List Frame} {s : InterpState} {w : World}
     (hat : AtStmt fr blk ⟨sid, .«end» acc⟩)

@@ -15,139 +15,6 @@ open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
 open Fe.Sonatina.H (HStmt HInst HTerm HEnv HFunc HBlock HModule HSection BOut FOut stepTerm bindVals evalOp ExecBody
   ExecBlocks ExecFunc)
 
-/-! ## The run from inside a block -/
-
-/-- The run of the instructions `is` and the terminator `tm` left of block `u`, and of what follows. -/
-inductive RestRun (S : HSection) (I : ExecutionEnv) (f : HFunc) (u : Nat) (tm : HTerm) (env : HEnv)
-    (is : List HStmt) (hs : Fe.Sonatina.H.State) : FOut → Prop
-  | goto {env₂ : HEnv} {hs₂ : Fe.Sonatina.H.State} {dest : Nat} {o : FOut}
-      (hbody : ExecBody S I env is hs (.cont env₂ hs₂)) (ht : stepTerm I env₂ hs₂ tm = .goto dest)
-      (hr : ExecBlocks S I f env₂ (some u) dest hs₂ o) : RestRun S I f u tm env is hs o
-  | ret {env₂ : HEnv} {hs₂ : Fe.Sonatina.H.State} {vals : List Fe.Sonatina.H.Val}
-      (hbody : ExecBody S I env is hs (.cont env₂ hs₂)) (ht : stepTerm I env₂ hs₂ tm = .ret vals) :
-      RestRun S I f u tm env is hs (.ret vals hs₂)
-  | halt {env₂ : HEnv} {hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome}
-      (hbody : ExecBody S I env is hs (.cont env₂ hs₂)) (ht : stepTerm I env₂ hs₂ tm = .halt o) :
-      RestRun S I f u tm env is hs (.halt o)
-  | bodyHalt {o : Fe.Sonatina.H.Outcome} (hbody : ExecBody S I env is hs (.halt o)) :
-      RestRun S I f u tm env is hs (.halt o)
-
-section Run
-
-variable {S : HSection} {I : ExecutionEnv} {f : HFunc} {u : Nat} {tm : HTerm} {env : HEnv} {is : List HStmt}
-  {hs : Fe.Sonatina.H.State} {o : FOut}
-
-/-- A run of blocks, from inside its first. -/
-theorem RestRun.of_blocks {prev : Option Nat} {id : Nat} (h : ExecBlocks S I f env prev id hs o) :
-    ∃ b env₁, f.block? id = some b ∧ Fe.Sonatina.H.enter S.module.structs env prev b = some env₁ ∧
-      RestRun S I f id b.term env₁ b.body hs o := by
-  cases h with
-  | goto hb he hbody ht hr => exact ⟨_, _, hb, he, .goto hbody ht hr⟩
-  | ret hb he hbody ht => exact ⟨_, _, hb, he, .ret hbody ht⟩
-  | halt hb he hbody ht => exact ⟨_, _, hb, he, .halt hbody ht⟩
-  | bodyHalt hb he hbody => exact ⟨_, _, hb, he, .bodyHalt hbody⟩
-
-/-- At the terminator. -/
-theorem RestRun.nil (h : RestRun S I f u tm env [] hs o) :
-    (∃ dest, stepTerm I env hs tm = .goto dest ∧ ExecBlocks S I f env (some u) dest hs o) ∨
-      (∃ vals, stepTerm I env hs tm = .ret vals ∧ o = .ret vals hs) ∨
-      ∃ out, stepTerm I env hs tm = .halt out ∧ o = .halt out := by
-  cases h with
-  | goto hbody ht hr => cases hbody; exact .inl ⟨_, ht, hr⟩
-  | ret hbody ht => cases hbody; exact .inr (.inl ⟨_, ht, rfl⟩)
-  | halt hbody ht => cases hbody; exact .inr (.inr ⟨_, ht, rfl⟩)
-  | bodyHalt hbody => cases hbody
-
-/-- Instructions with no call taken off a run. -/
-theorem RestRun.seg {seg : List HStmt} (hc : seg.all noCall = true) (h : RestRun S I f u tm env (seg ++ is) hs o) :
-    (∃ env₁ hs₁, SegRun S I env seg hs (.cont env₁ hs₁) ∧ RestRun S I f u tm env₁ is hs₁ o) ∨
-      ∃ out, o = .halt out ∧ SegRun S I env seg hs (.halt out) := by
-  have hc' : ∀ i ∈ seg, ∀ g ops, i.inst ≠ .base (.call g ops) := fun i hi g ops he => by
-    have := List.all_eq_true.mp hc i hi
-    simp [noCall, he] at this
-  cases h with
-  | goto hbody ht hr =>
-    rcases SegRun.of_execBody hc' hbody with ⟨env₁, hs₁, h1, h2⟩ | ⟨out, h1, -⟩
-    · exact .inl ⟨env₁, hs₁, h1, .goto h2 ht hr⟩
-    · cases h1
-  | ret hbody ht =>
-    rcases SegRun.of_execBody hc' hbody with ⟨env₁, hs₁, h1, h2⟩ | ⟨out, h1, -⟩
-    · exact .inl ⟨env₁, hs₁, h1, .ret h2 ht⟩
-    · cases h1
-  | halt hbody ht =>
-    rcases SegRun.of_execBody hc' hbody with ⟨env₁, hs₁, h1, h2⟩ | ⟨out, h1, -⟩
-    · exact .inl ⟨env₁, hs₁, h1, .halt h2 ht⟩
-    · cases h1
-  | bodyHalt hbody =>
-    rcases SegRun.of_execBody hc' hbody with ⟨env₁, hs₁, h1, h2⟩ | ⟨out, h1, h2⟩
-    · exact .inl ⟨env₁, hs₁, h1, .bodyHalt h2⟩
-    · cases h1
-      exact .inr ⟨_, rfl, h2⟩
-
-/-- A call taken off a body's run. -/
-theorem execBody_call {i : HStmt} {g : String} {ops : List Fe.Sonatina.Operand} {o : BOut}
-    (hi : i.inst = .base (.call g ops)) (h : ExecBody S I env (i :: is) hs o) :
-    ∃ vs, ops.mapM (evalOp env) = some vs ∧
-      ((∃ vals hs₁ env₁, ExecFunc S I g vs hs (.ret vals hs₁) ∧
-          bindVals S.module.structs env i.dsts vals = some env₁ ∧ ExecBody S I env₁ is hs₁ o) ∨
-        ∃ out, o = .halt out ∧ ExecFunc S I g vs hs (.halt out)) := by
-  cases h with
-  | step hi' hb hr => rw [hi] at hi'; simp [Fe.Sonatina.H.stepInst] at hi'
-  | exit hi' => rw [hi] at hi'; simp [Fe.Sonatina.H.stepInst] at hi'
-  | ub hi' => rw [hi] at hi'; simp [Fe.Sonatina.H.stepInst] at hi'
-  | alloca h1 => rw [hi] at h1; cases h1
-  | objAlloc h1 => rw [hi] at h1; cases h1
-  | malloc h1 => rw [hi] at h1; cases h1
-  | exhausted h1 => rw [hi] at h1; cases h1
-  | call h1 h2 h3 h4 hr =>
-    rw [hi] at h1
-    cases h1
-    exact ⟨_, h2, .inl ⟨_, _, _, h3, h4, hr⟩⟩
-  | callHalt h1 h2 h3 =>
-    rw [hi] at h1
-    cases h1
-    exact ⟨_, h2, .inr ⟨_, rfl, h3⟩⟩
-
-/-- A call taken off a run. -/
-theorem RestRun.call {i : HStmt} (hc : noCall i = false) (h : RestRun S I f u tm env (i :: is) hs o) :
-    ∃ g ops vs, i.inst = .base (.call g ops) ∧ ops.mapM (evalOp env) = some vs ∧
-      ((∃ vals hs₁ env₁, ExecFunc S I g vs hs (.ret vals hs₁) ∧
-          bindVals S.module.structs env i.dsts vals = some env₁ ∧ RestRun S I f u tm env₁ is hs₁ o) ∨
-        ∃ out, o = .halt out ∧ ExecFunc S I g vs hs (.halt out)) := by
-  obtain ⟨g, ops, hi⟩ : ∃ g ops, i.inst = .base (.call g ops) := by
-    unfold noCall at hc
-    split at hc
-    · next g ops h => exact ⟨g, ops, h⟩
-    · cases hc
-  cases h with
-  | goto hbody ht hr =>
-    obtain ⟨vs, h1, ⟨vals, hs₁, env₁, h2, h3, h4⟩ | ⟨out, h2, -⟩⟩ := execBody_call hi hbody
-    · exact ⟨g, ops, vs, hi, h1, .inl ⟨vals, hs₁, env₁, h2, h3, .goto h4 ht hr⟩⟩
-    · cases h2
-  | ret hbody ht =>
-    obtain ⟨vs, h1, ⟨vals, hs₁, env₁, h2, h3, h4⟩ | ⟨out, h2, -⟩⟩ := execBody_call hi hbody
-    · exact ⟨g, ops, vs, hi, h1, .inl ⟨vals, hs₁, env₁, h2, h3, .ret h4 ht⟩⟩
-    · cases h2
-  | halt hbody ht =>
-    obtain ⟨vs, h1, ⟨vals, hs₁, env₁, h2, h3, h4⟩ | ⟨out, h2, -⟩⟩ := execBody_call hi hbody
-    · exact ⟨g, ops, vs, hi, h1, .inl ⟨vals, hs₁, env₁, h2, h3, .halt h4 ht⟩⟩
-    · cases h2
-  | bodyHalt hbody =>
-    obtain ⟨vs, h1, ⟨vals, hs₁, env₁, h2, h3, h4⟩ | ⟨out, h2, h3⟩⟩ := execBody_call hi hbody
-    · exact ⟨g, ops, vs, hi, h1, .inl ⟨vals, hs₁, env₁, h2, h3, .bodyHalt h4⟩⟩
-    · cases h2
-      exact ⟨g, ops, vs, hi, h1, .inr ⟨_, rfl, h3⟩⟩
-
-theorem enter_noPhi {structs : List (String × List Fe.Sonatina.Ty)} {prev : Option Nat} {b : HBlock} {env₁ : HEnv}
-    (hp : b.phis.isEmpty = true) (h : Fe.Sonatina.H.enter structs env prev b = some env₁) : env₁ = env := by
-  rw [List.isEmpty_iff] at hp
-  simp only [Fe.Sonatina.H.enter, hp, List.mapM_nil, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
-    List.map_nil, bindVals, List.length_nil, BEq.rfl, List.zip_nil_left, List.all_nil, Bool.and_self, if_true,
-    List.foldl_nil, Option.some.injEq] at h
-  exact h.symm
-
-end Run
-
 /-! ## The phis of a block -/
 
 /-- The facts after the phis of a block entered from `u`. -/
@@ -267,6 +134,17 @@ theorem stmtFacts_sound (ha : stmtNonWalkOk [] C.P C.fns C.b C.r a st seg S.modu
       · exact (HeadObj2.step hi hv hat hrel hr.one).heap hf₁ hr.one hF₂
   | _ :: _ :: _ :: _, ha, _, _ => simp [stmtNonWalkOk] at ha
 
+theorem dropOk_sound (hok : dropOk C a F st seg = some (a', F')) (hinv : Inv G s base C.P C.b C.r fr env a)
+    (hf : HFacts β F G env hs) (hat : AtStmt fr blk st) (hrel : StRel G s w hs) (hrun : SegRun S I env seg hs o) :
+    SimH C.P (specHost regionLen creations) I base C.b C.r rest G s w fr a' 1 β F' o := by
+  unfold dropOk at hok
+  split at hok
+  · simp only [Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hok
+    obtain ⟨hd, rfl, rfl⟩ := hok
+    cases hrun
+    exact dropBuf_sound hd hinv hf hat hrel
+  · cases hok
+
 /-- `SimH` of a statement `segOk` accepts. -/
 theorem segOk_sound (hU : C.U = S.module) (hok : segOk C a F τ st seg = some (a', F'))
     (hinv : Inv G s base C.P C.b C.r fr env a) (hf : HFacts β F G env hs) (hτ : Typed β G τ)
@@ -284,13 +162,13 @@ theorem segOk_sound (hU : C.U = S.module) (hok : segOk C a F τ st seg = some (a
   have key : ∀ {x : Option (Abs × AbsU)}, (x = match stmtNonWalkOk [] C.P C.fns C.b C.r a st seg S.module.structs,
         factsSteps S.module.structs F seg with
       | some a', some F' => some (a', F')
-      | _, _ => none) → x = some (a', F') →
+      | _, _ => dropOk C a F st seg) → x = some (a', F') →
       SimH C.P (specHost regionLen creations) I base C.b C.r rest G s w fr a' 1 β F' o := by
     intro x hx he
     subst hx
     split at he
     · next a₁ F₁ ha hF => cases he; exact stmtFacts_sound ha hF hinv hf hat hrel hrun
-    · cases he
+    · exact dropOk_sound he hinv hf hat hrel hrun
   cases seg with
   | nil =>
     cases ha : aliasOk C.P C.b C.r a st with
@@ -481,16 +359,17 @@ theorem targetOf_some {t : Successor} {d : Nat} {bt : BlockSh} (h : targetOf C a
     facts. -/
 theorem walk_sound (hU : C.U = S.module) (hspecs : ∀ sp ∈ C.specs, SpecHolds C.P S C.fns regionLen creations I sp)
     (hhelp : helpersOk C.f C.r.helpers = true) (hbd : 0 < C.budget → G₀.req0 + C.budget < Fe.Sonatina.H.heapBudget)
-    (hfz : ∀ id ∈ G₀.frozen, id < base) (hβ : β₀ <+: β₁) (hl : β₀.length = sp.pre.length) :
+    (hfz : ∀ id ∈ G₀.frozen, id < base) (hβ : β₀ <+: β₁) (hl : β₀.length = sp.pre.length)
+    (hdead : DeadAt β₁ G₀ C.dead) :
     ∀ (fuel : Nat) {n : BlockId} {bN : Block} {k u : Nat}
       {tm : HTerm} {is : List HStmt} {a : Abs} {F : AbsU} {β : List Nat} {G : W} {s : InterpState} {w : World}
-      {fr : Frame} {env : HEnv} {hs : Fe.Sonatina.H.State} {o : FOut},
+      {fr : Frame} {env : HEnv} {hs : Fe.Sonatina.H.State} {o : FOut} {τ : List (Nat × Class)},
       walk C sp fuel n bN k u tm is a F τ = true → C.b.blocks[n]? = some bN → fr.block = n → fr.stmt = k →
       WalkAt C specH I rest c₀ s₀ w₀ G₀ base β₁ a F τ β G s w fr env hs → RestRun S I C.f u tm env is hs o →
       WalkPost C sp specH I rest c₀ s₀ w₀ G₀ base β₀ o
-  | 0, n, bN, k, u, tm, is, a, F, β, G, s, w, fr, env, hs, o, hok, _, _, _, _, _ => by simp [walk] at hok
-  | fuel + 1, n, bN, k, u, tm, is, a, F, β, G, s, w, fr, env, hs, o, hok, hbN, hn, hk, hw, hrun => by
-    have ih := @walk_sound hU hspecs hhelp hbd hfz hβ hl fuel
+  | 0, n, bN, k, u, tm, is, a, F, β, G, s, w, fr, env, hs, o, τ, hok, _, _, _, _, _ => by simp [walk] at hok
+  | fuel + 1, n, bN, k, u, tm, is, a, F, β, G, s, w, fr, env, hs, o, τ, hok, hbN, hn, hk, hw, hrun => by
+    have ih := @walk_sound hU hspecs hhelp hbd hfz hβ hl hdead fuel
     subst hn hk
     rw [walk.eq_def] at hok
     dsimp only at hok
@@ -639,7 +518,20 @@ theorem walk_sound (hU : C.U = S.module) (hspecs : ∀ sp ∈ C.specs, SpecHolds
         split at hok
         · next a' F' hso =>
           exact hseg (x := (a', F')) (List.take_append_drop len is).symm hso hok
-        · cases hok
+        · split at hok
+          swap; · cases hok
+          next a' F' d' bU is' hwin =>
+          unfold lentOk at hwin
+          split at hwin
+          swap; · cases hwin
+          next d =>
+          rw [hU] at hwin
+          rcases window_sound (rest := rest) hwin hspecs hw.inv hw.facts hw.rel hbN rfl hfz' hbd' hdead hw.pre hw.le
+            hw.keep hrun with ⟨G', s', w', fr', β', env', hs', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ | ⟨out, rfl, h1⟩
+          · exact ih (h2 ▸ h3 ▸ hok) (h2 ▸ hbN) rfl rfl
+              ⟨hw.steps.trans h1, h4, h5, hw.pre.trans h8, h6, h9, fun _ _ hm => (List.not_mem_nil hm).elim, h7⟩ h10
+          · intro hq
+            exact hw.exit (sp := sp) (β₀ := β₀) (h1 hq) hq
     · -- the terminator
       next hst =>
       simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hok

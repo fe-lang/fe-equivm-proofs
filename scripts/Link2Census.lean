@@ -600,8 +600,8 @@ def chainTermWhy (P : Program) (_U : HModule) (r : FnRec) (blks : List ChainSh) 
   | .unreachable, .base .unreachable => "terminator: unreachable, U call may return"
   | _, _ => stopWhy P r cs.exitBlockSh
 
-/-- `checkFnB`'s first refusal, `none` when it accepts; with `stmtOkT B folds`. -/
-def whyFnTB (B : Budgets) (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String :=
+/-- `checkFnB`'s first refusal but for the heap tier's check, `none` when it accepts; with `stmtOkT B folds`. -/
+def whyFnTB₀ (B : Budgets) (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String :=
   if folds && (mappingSlotOk P U B r || eventEmitRecOk P U B r || SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r) then none else do
   let some f := U.func? r.symbol | return "no U function"
   let some fid := r.func? | return "synthetic"
@@ -629,6 +629,10 @@ def whyFnTB (B : Budgets) (folds : Bool) (P : Program) (U : HModule) (fns : List
   if let some cs := chains.find? (!chainTermOk P U r chains ·) then return chainTermWhy P U r chains cs
   if !chains.all (fun cs => decide (cs.exit.spent ≤ budgetOf B r.symbol)) then return "budget exceeded"
   none
+
+/-- `checkFnB`'s first refusal, `none` when it accepts; with `stmtOkT B folds`. -/
+def whyFnTB (B : Budgets) (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String :=
+  (whyFnTB₀ B folds P U fns r).filter fun _ => !(folds && heapFuncOk P U B fns r)
 
 /-- `shapeOf`'s first refusal at zero budget, `none` when it accepts; with `stmtOkT [] folds`. -/
 def whyFnT (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String :=

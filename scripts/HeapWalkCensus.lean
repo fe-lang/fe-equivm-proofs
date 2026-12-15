@@ -77,7 +77,9 @@ partial def walkWhy (C : HCtx) (sp : HSpec) (n : BlockId) (bN : Fe.IR.Block) (k 
               fail s!"call: {more} {show_}"
         | seg => match segOk C a F τ st seg with
           | some (a', F') => walkWhy C sp n bN (k + 1) u tm (is.drop len) a' F' τ
-          | none => fail show_
+          | none => match lentOk C a F bN k tm is with
+            | some (a', F', d', bU, is') => walkWhy C sp n bN (k + 4) d' bU.term is' a' F' []
+            | none => fail show_
     | none =>
       unless is.isEmpty && k == (carried bN tm).length do fail s!"instructions left {reprStr is}"
       let bs := endSh n bN u tm a

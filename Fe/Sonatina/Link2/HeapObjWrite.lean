@@ -248,7 +248,7 @@ theorem StRel.objWrite {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H
 
 /-! ## Flat objects -/
 
-private theorem cellsAll_length {st : Fe.Sonatina.H.State} : ∀ {ys : List Fe.Sonatina.H.Val},
+theorem cellsAll_length {st : Fe.Sonatina.H.State} : ∀ {ys : List Fe.Sonatina.H.Val},
     (∀ y ∈ ys, WordVal st y) → (Fe.Sonatina.H.Val.cellsAll ys).length = 32 * ys.length
   | [], _ => rfl
   | y :: ys, h => by
@@ -256,7 +256,7 @@ private theorem cellsAll_length {st : Fe.Sonatina.H.State} : ∀ {ys : List Fe.S
     rw [cellsAll_length fun z hz => h z (List.mem_cons_of_mem _ hz)]
     omega
 
-private theorem cellsAll_slice {st : Fe.Sonatina.H.State} : ∀ {ys : List Fe.Sonatina.H.Val} {k : Nat}
+theorem cellsAll_slice {st : Fe.Sonatina.H.State} : ∀ {ys : List Fe.Sonatina.H.Val} {k : Nat}
     {y : Fe.Sonatina.H.Val}, (∀ y ∈ ys, WordVal st y) → ys[k]? = some y →
       ((Fe.Sonatina.H.Val.cellsAll ys).drop (32 * k)).take 32 = y.cells
   | [], _, _, _, h => by simp at h
@@ -273,7 +273,7 @@ private theorem cellsAll_slice {st : Fe.Sonatina.H.State} : ∀ {ys : List Fe.So
       show 32 * (k + 1) - z.cells.length = 32 * k by omega]
     exact cellsAll_slice (fun z hz => hw z (List.mem_cons_of_mem _ hz)) (by simpa using h)
 
-private theorem mem_cellsAll {ys : List Fe.Sonatina.H.Val} {c : MByte} (h : c ∈ Fe.Sonatina.H.Val.cellsAll ys) :
+theorem mem_cellsAll {ys : List Fe.Sonatina.H.Val} {c : MByte} (h : c ∈ Fe.Sonatina.H.Val.cellsAll ys) :
     ∃ y ∈ ys, c ∈ y.cells := by
   induction ys with
   | nil => simp [Fe.Sonatina.H.Val.cellsAll] at h
