@@ -325,7 +325,7 @@ theorem ValRel.wordVal {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H
       unfold UInt256.size at h2
       exact ⟨(Array.getElem?_eq_some_iff.mp hmb).1, by omega⟩
     cases x <;> cases h <;> simp only [ValRel] at hr
-    · obtain ⟨e, he, h1, h2, -⟩ := hr; exact key ⟨e, he, h1, h2⟩
-    · obtain ⟨e, he, h1, h2, -⟩ := hr; exact key ⟨e, he, h1, h2⟩
+    obtain ⟨e, he, h1, h2, -⟩ := hr
+    exact key ⟨e, he, h1, h2⟩
 
 end Fe.Link2

@@ -260,8 +260,6 @@ def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.
   | .obj c, .ref (.cell id path), some (.ptr blk o) =>
     id ∉ W.frozen ∧ (∃ x, s.cells[id]? = some (some x)) ∧
     ∃ e ∈ W.objs, e.cell = id ∧ e.block = blk ∧ partAt W.structs e.cls e.ty path = some (c, o)
-  | .memWord, .int n, some (.ptr blk o) =>
-    ∃ e ∈ W.heap, e.block = blk ∧ o ≤ e.len ∧ n = (e.addr + o : Nat)
   | .memWord, .ptr n, some (.ptr blk o) =>
     ∃ e ∈ W.heap, e.block = blk ∧ o ≤ e.len ∧ n = e.addr + o
   | _, _, _ => False
@@ -400,11 +398,6 @@ theorem ValRel.worldFields {G G' : W} {s : InterpState}
       | ref r => cases r <;> exact hr
       | _ => exact hr
     | some v => cases x with
-      | int n => cases v with
-        | ptr blk o =>
-          obtain ⟨e, he, rest⟩ := hr
-          exact ⟨e, by rwa [hh], rest⟩
-        | _ => exact hr
       | ptr n => cases v with
         | ptr blk o =>
           obtain ⟨e, he, rest⟩ := hr
@@ -541,11 +534,6 @@ theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsK
       | ref r => cases r <;> exact hr
       | _ => exact hr
     | some v => cases x with
-      | int n => cases v with
-        | ptr blk o =>
-          obtain ⟨e, he, rest⟩ := hr
-          exact ⟨e, hW.2.1 e he, rest⟩
-        | _ => exact hr
       | ptr n => cases v with
         | ptr blk o =>
           obtain ⟨e, he, rest⟩ := hr

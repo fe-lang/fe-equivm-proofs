@@ -55,20 +55,25 @@ theorem word_rel {G : W} {s : InterpState} {sg : Bool} {x : Value} {h : Fe.Sonat
     omega
   · omega
 
+theorem memWord_ptr {G : W} {s : InterpState} {x : Value} {h : Option Fe.Sonatina.H.Val}
+    (hr : ValRel G s .memWord x h) : ∃ n v, x = .ptr n ∧ h = some v ∧ WordRel G n v := by
+  cases h with
+  | none => cases x with
+    | ref r => cases r <;> simp [ValRel] at hr
+    | _ => simp [ValRel] at hr
+  | some v => cases x with
+    | ref r => cases r <;> cases v <;> simp [ValRel] at hr
+    | ptr n => cases v with
+      | ptr b o => exact ⟨n, _, rfl, rfl, hr⟩
+      | _ => simp [ValRel] at hr
+    | _ => cases v <;> simp [ValRel] at hr
+
 theorem memWord_rel {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State} {x : Value}
-    {h : Fe.Sonatina.H.Val} (hrel : StRel G s w st) (hr : ValRel G s .memWord x (some h)) :
+    {h : Fe.Sonatina.H.Val} (_ : StRel G s w st) (hr : ValRel G s .memWord x (some h)) :
     ∃ n, wordVal? x = some n ∧ WordRel G n h := by
-  cases x <;> cases h <;> simp only [ValRel] at hr
-  · obtain ⟨e, he, hb, ho, rfl⟩ := hr
-    refine ⟨e.addr + _, ?_, e, he, hb, ho, rfl⟩
-    have h1 := (hrel.heap.inMem e he).2
-    have h2 := hrel.heap.memLt
-    unfold UInt256.size at h2
-    simp only [wordVal?, Option.some.injEq]
-    unfold wordMod
-    omega
-  · obtain ⟨e, he, hb, ho, rfl⟩ := hr
-    exact ⟨_, rfl, e, he, hb, ho, rfl⟩
+  obtain ⟨n, v, rfl, hv, hw⟩ := memWord_ptr hr
+  cases hv
+  exact ⟨n, rfl, hw⟩
 
 theorem opsOk_rel {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a : Abs} {w : World} {st : Fe.Sonatina.H.State} (hinv : Inv G s base P b r fr env a)
@@ -324,25 +329,34 @@ private theorem writeV_size {p x : Fe.Sonatina.Operand} {n k : Nat} {bs : ByteAr
   rw [hsz, ← hf.word hx hm]
   exact h1
 
-theorem mstore_rel {p x : Fe.Sonatina.Operand} {addr n k : Nat} {h : Fe.Sonatina.H.Val}
-    (hinst : i.inst = .base (.mstore p x (.int 256))) (hargs : WordArgs P ps args [addr, n])
+/-- `mstore` against any step that puts the word's bytes. -/
+theorem mstore_put {R : Except (Exit World) (Value × World) → Prop} {p x : Fe.Sonatina.Operand} {addr n k : Nat} {h : Fe.Sonatina.H.Val}
+    (hinst : i.inst = .base (.mstore p x (.int 256))) (hR : R (.ok (unitValue, memPut w addr (natBytes n 32))))
     (hf : HFacts β F G env hs) (hrel : StRel G s w hs) (hp : evalOp env p = some h) (hw : WordRel G addr h)
     (hx : evalOp env x = some (.int 256 n)) (hn : n < 2 ^ 256) (hF : stepU S.module.structs F i = some (F', k))
     (hrun : InstRun S I env hs i o) :
-    InstRel (BuiltinRuns P regionLen creations .Mstore ps res tyArgs args I s w) β F' G s .erased i.dsts env o := by
+    InstRel R β F' G s .erased i.dsts env o := by
   have hsz := natBytes_size n 32
   have hF' : F.write (F.op p) (natBytes n 32).size = some F' := by
     rw [hsz]
     simp only [stepU, hinst, Option.ite_none_right_eq_some, Option.map_eq_some_iff, Prod.mk.injEq] at hF
     obtain ⟨-, F'', h1, rfl, -⟩ := hF
     exact h1
-  refine write_rel rfl hf hrel hp hw hF' (exec_mstore hargs) (fun r hr => ?_) hrun
+  refine write_rel rfl hf hrel hp hw hF' hR (fun r hr => ?_) hrun
   rw [hsz] at hr
   have hcells : (Fe.Sonatina.H.Val.int 256 n).cells = (natBytes n 32).toList.map MByte.byte := by
     simp [Fe.Sonatina.H.Val.cells, wordBytes_eq_natBytes hn]
   have hty : Fe.Sonatina.H.Ty.value (.int 256) = true := by decide
   simp only [hinst, stepInst, hp, hx, hw.scalar, hr, hty, Fe.Sonatina.H.Val.fits, hn, beq_self_eq_true, decide_true,
     Bool.and_self, ite_true, Fe.Sonatina.H.State.writeBytes, hcells]
+
+theorem mstore_rel {p x : Fe.Sonatina.Operand} {addr n k : Nat} {h : Fe.Sonatina.H.Val}
+    (hinst : i.inst = .base (.mstore p x (.int 256))) (hargs : WordArgs P ps args [addr, n])
+    (hf : HFacts β F G env hs) (hrel : StRel G s w hs) (hp : evalOp env p = some h) (hw : WordRel G addr h)
+    (hx : evalOp env x = some (.int 256 n)) (hn : n < 2 ^ 256) (hF : stepU S.module.structs F i = some (F', k))
+    (hrun : InstRun S I env hs i o) :
+    InstRel (BuiltinRuns P regionLen creations .Mstore ps res tyArgs args I s w) β F' G s .erased i.dsts env o :=
+  mstore_put hinst (exec_mstore hargs) hf hrel hp hw hx hn hF hrun
 
 theorem zeroMem_rel {p x : Fe.Sonatina.Operand} {addr n k : Nat} {h : Fe.Sonatina.H.Val}
     (hinst : i.inst = .base (.memzero p x)) (hargs : WordArgs P ps args [addr, n])

@@ -48,11 +48,6 @@ theorem ValRel.free {G G' : W} {s s' : InterpState} (hh : ∀ e ∈ G.heap, e �
       | ref r => cases r <;> exact hr
       | _ => exact hr
     | some v => cases x with
-      | int n => cases v with
-        | ptr blk o =>
-          obtain ⟨e, he, rest⟩ := hr
-          exact ⟨e, hh e he, rest⟩
-        | _ => exact hr
       | ptr n => cases v with
         | ptr blk o =>
           obtain ⟨e, he, rest⟩ := hr

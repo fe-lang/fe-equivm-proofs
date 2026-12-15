@@ -533,22 +533,9 @@ theorem aliasOk_sound {host : Fe.Host.Host Env World} {st : Statement} (hok : al
         · cases hp
       · cases hp
     have hv : v < fr.env.size := by rw [hinv.envSize]; exact hc.1
-    cases hh : (r.val u.value).bind (evalOp env) with
-    | none => rw [hh] at hr; cases x <;> simp only [ValRel] at hr
-    | some h =>
-      rw [hh] at hr
-      obtain ⟨n, hn, -⟩ := memWord_rel hrel hr
-      cases x <;> cases h <;> simp only [ValRel] at hr
-      · next blk o =>
-        obtain ⟨e, he, hb, ho, rfl⟩ := hr
-        have h1 := (hrel.heap.inMem e he).2
-        have h2 := hrel.heap.memLt
-        unfold UInt256.size at h2
-        have hst := steps_ptrCast P host I (rest := rest) (s := s) (w := w) (y := .ptr (e.addr + o)) hat hx hti
-          (by rw [hk]; simp only [Value.ptr.injEq]; unfold wordMod; omega) hv
-        exact key hc (by rw [hh]; exact ⟨e, he, hb, ho, rfl⟩) hst
-      · have hst := steps_ptrCast P host I (rest := rest) (s := s) (w := w) hat hx hti (by rw [hk]) hv
-        exact key hc (by rw [hh]; exact hr) hst
+    obtain ⟨n, h, rfl, -, -⟩ := memWord_ptr hr
+    have hst := steps_ptrCast P host I (rest := rest) (s := s) (w := w) hat hx hti (by rw [hk]) hv
+    exact key hc hr hst
   · cases hok
 
 end Sound
