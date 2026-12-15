@@ -98,7 +98,9 @@ def findAt (code : ByteArray) : List Nat → Except String (Limits × List Node 
   | cs :: rest =>
     let r : Except String (Limits × List Node × Nat) := match find code (2 ^ 64) cs with
       | .ok (lim, nodes, g) => if g ≤ maxGas then .ok (lim, nodes, g) else .error s!"gas {g}"
-      | .error _ => .error ((row code (2 ^ 64) cs).replace "\t" " ")
+      | .error (.at pc op r) => .error s!"{reason r}, at offset {pc}, opcode {op}"
+      | .error .loop => .error "loop"
+      | .error .tooMany => .error "tooMany"
     match r, rest with
     | .ok c, _ => .ok c
     | .error e, [] => .error e
