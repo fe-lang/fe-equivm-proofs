@@ -35,8 +35,9 @@ def PartAt (prog : Program) (p : Placed) (key : Key) (q : Placed) : Prop :=
     match key with
     | .field i => ∃ tys, fieldTys info = some tys ∧ tys[i]? = some q.ty ∧
         match newtype? info with
-        | some _ => q.slot = p.slot ∧ (q.lane = p.lane ∨
-            ∃ l, q.lane = some l ∧ l.shared = false ∧ ∀ l', p.lane = some l' → l'.partial = false)
+        | some (width, _) => q.slot = p.slot ∧ (q.lane = p.lane ∨
+            ∃ l, q.lane = some l ∧ l.shared = false ∧ (∀ l', p.lane = some l' → l'.partial = false) ∧
+              l.offset = 0 ∧ l.width = width)
         | none => ∃ places pl, info.storage.bind (·.fields) = some places ∧ places[i]? = some pl ∧
             q.slot = (p.slot + pl.slot) % wordMod ∧ q.lane = placementLane pl
     | .variant v i => ∃ variants variant, info.kind = .enum variants ∧ variants[v]? = some variant ∧
@@ -100,7 +101,7 @@ theorem PartAt.within (wf : stateTypesOk prog = true) {p q : Placed} {key : Key}
         exact hi.symm
       rw [hq, pinnedSpace_none h₅] at hspace
       refine ⟨⟨hsp, hslot ▸ ok.slot, hq ▸ h₃, ?_⟩, ?_⟩
-      · rcases hlane with h | ⟨l, h, hs, -⟩
+      · rcases hlane with h | ⟨l, h, hs, -, -⟩
         · rw [h, hq]
           intro l hl hs
           refine newtype_fits hty hnt ok.lane l ?_ hs
@@ -116,7 +117,7 @@ theorem PartAt.within (wf : stateTypesOk prog = true) {p q : Placed} {key : Key}
             rcases newtype_kind hnt with ⟨fs, hk⟩ | ⟨fs, hk⟩ | ⟨fs, hk⟩ <;> simp [hty, hk, hnt]
           rw [hc']
           exact claims_le (Nat.sub_le _ _) hc
-        · rcases hlane with h | ⟨l, h, hs, hp⟩
+        · rcases hlane with h | ⟨l, h, hs, hp, -⟩
           · rwa [h] at hk
           · refine Placed.lane_unshared (fun l' hl' => ?_) k
             cases hs' : l'.shared with

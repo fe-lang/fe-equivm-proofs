@@ -145,11 +145,11 @@ theorem refStep_part {fr : Frame} {p : Placed} {step : Step} {out : Ref × TypeI
           simp only [hnt]
           refine ⟨trivial, ?_⟩
           cases lane with
-          | none => exact .inr ⟨_, rfl, rfl, fun l hl => by cases hl⟩
+          | none => exact .inr ⟨_, rfl, rfl, fun l hl => (by cases hl), rfl, rfl⟩
           | some l =>
             cases hp : l.partial with
             | true => left; simp [hp]
-            | false => exact .inr ⟨_, by simp only [hp]; rfl, rfl, fun l' hl => by cases hl; exact hp⟩
+            | false => exact .inr ⟨_, by simp only [hp]; rfl, rfl, fun l' hl => (by cases hl; exact hp), rfl, rfl⟩
         | none =>
           simp only [hnt] at h''
           obtain ⟨places, _, _, h₄, h₅⟩ := h''.bind_inv
@@ -305,7 +305,7 @@ theorem placedField_ok {f : ContractField} (hsp : StateSpace f.space) (h : field
   rw [ite_eq_left (isState_iff.2 hsp)] at h
   unfold stateFieldOk at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨-, h₁⟩, -⟩, h₂⟩, h₃⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, h₁⟩, -⟩, -⟩, h₂⟩, h₃⟩ := h
   refine ⟨⟨pinnedSpace_state hsp, Nat.lt_of_le_of_lt (Nat.le_add_right _ _) h₂, h₁, ?_⟩, ⟨_, hsp, rfl⟩, h₂⟩
   intro l hl hs
   have hl : fieldLane f = some l := hl

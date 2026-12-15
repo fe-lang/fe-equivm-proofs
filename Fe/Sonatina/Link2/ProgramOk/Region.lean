@@ -7,10 +7,9 @@ import Fe.Sonatina.Link2.ProgramOk.Frame
 type spans, in the state spaces it uses, and its lane's bytes if it shares its slot.  For a program
 whose `stateTypesOk` holds:
 
-* `touch_claim`: a load or a store of the value touches nothing outside its region;
-* `stepPlaced_claim`: the region of a part lies within the region of the whole;
-* `stepPlaced_apart`, `apart_claim`: the regions of two different parts of one value (fields of a
-  product or of one variant, elements of an array), and of two values that are `apart`, share no byte.
+* `touch_claim`: a load or a store of the value touches nothing outside its region.
+
+`ProgramOk/Place.lean` shows that the regions of two different parts of one value share no byte.
 -/
 
 set_option linter.unusedSimpArgs false

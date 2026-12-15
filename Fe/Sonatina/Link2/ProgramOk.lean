@@ -1,4 +1,4 @@
-import Fe.Sonatina.Link2.ProgramOk.Resolve
+import Fe.Sonatina.Link2.ProgramOk.RoundTrip
 
 /-!
 # What `programOk` guarantees
@@ -16,6 +16,7 @@ behaves as one (`StorageLaws`):
 * `part_write_keeps_part`: so do two different parts of one value, wherever it lies: two fields of a struct, tuple,
   closure or enum variant, two elements of an array, and whatever is nested within them;
 * `payload_write_keeps_tag`: a value written in a variant's fields leaves the enum's tag;
+* `field_reads_back`, `entry_reads_back`: a value stored reads back, the whole of a field or any part of it;
 * `lane_holds`: the lane of a packed part lies within its slot and has the bytes its type needs.
 
 (Fields of two *different* variants of an enum do share slots: a value is of one variant at a time.)
@@ -163,24 +164,8 @@ theorem payload_write_keeps_tag (ok : programOk prog = true) (laws : StorageLaws
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hout
   obtain ⟨o, rfl, rfl, oko, -, ho⟩ := Reach.within lay.types (hq.within lay.types okp).1
     ⟨_, okp.space, hq.choose_spec.2.1⟩ within
-  have hne : ∀ sp n k, Claim prog o sp n k → n ≠ p.slot := by
-    intro sp m k h e
-    obtain ⟨info, hty, -, variants, variant, hk, hv, hi, -, hslot⟩ := hq
-    obtain ⟨-, ⟨d, hd, hm⟩, -⟩ := ho _ _ _ h
-    obtain ⟨info', layout, hty', hl⟩ := hasStorage_iff.1 okp.storage
-    obtain rfl : info = info' := by rw [hty] at hty'; exact Option.some.inj hty'
-    have hok := stateTypeOk_of lay.types hty hl
-    unfold stateTypeOk at hok
-    simp only [hk, Bool.and_eq_true, decide_eq_true_eq] at hok
-    have hvo := List.all_eq_true.1 hok.2.2 _ (List.mem_of_getElem? (i := w) (by simpa using hv))
-    rw [Bool.and_eq_true, decide_eq_true_eq] at hvo
-    have b := variantSlot_lt (prog := prog) (tys := variant.fields.toList) (i := i) (by simpa using hi) hd
-    have hle : layout.slots ≤ wordMod := hok.1
-    rw [hm, hslot, add_mod_add] at e
-    have := offset_inj (base := p.slot) (y := 0) (by omega) wordMod_pos
-      (e.trans (Nat.mod_eq_of_lt okp.slot).symm)
-    unfold variantSlot at this
-    omega
+  have hne : ∀ sp n k, Claim prog o sp n k → n ≠ p.slot := fun sp n k h =>
+    payload_ne_tag lay.types okp hq (ho _ _ _ h)
   have es : storeRef prog host (.host o.space o.slot o.lane) o.ty v =
       storeState prog host (prog.types.size + 1) o.space o.slot o.lane o.ty v := by
     rcases oko.space with h | h <;> rw [h] <;> rfl
@@ -227,6 +212,51 @@ theorem root_write_keeps_root (ok : programOk prog = true) (laws : StorageLaws h
   obtain ⟨-, ⟨d, hd, e₁⟩, -⟩ := hp _ _ _ h
   obtain ⟨-, ⟨e, he, e₂⟩, -⟩ := hq _ _ _ h'
   exact slots d e hd he (e₁.symm.trans e₂)
+
+/-- A value stored at `r` reads back: if a store there of a value of its type succeeds, a load there gives the value. -/
+def ReadsBack (prog : Program) (host : Host ρ σ) (valid : ρ → σ → Prop) (r : Ref) (ty : TypeId) : Prop :=
+  ∀ (ctx : ρ) (s s₁ : σ) (st st₁ : InterpState) (tys : Array TypeId) (v : Value),
+    valid ctx s → hasType prog tys (prog.types.size + 1) ty v = true →
+    Runs (storeRef prog host r ty v) st ctx s () st₁ s₁ → Runs (loadRef prog host r ty) st₁ ctx s₁ v st₁ s₁
+
+theorem ReadBack.reads (wf : stateTypesOk prog = true) (laws : StorageLaws host valid) {p : Placed}
+    (h : ReadBack prog p) : ReadsBack prog host valid (.host p.space p.slot p.lane) p.ty := by
+  obtain ⟨ok, hin, cap, hcap⟩ := h
+  intro ctx s s₁ st st₁ tys v hval hv hstore
+  have el : loadRef prog host (.host p.space p.slot p.lane) p.ty =
+      loadState prog host (prog.types.size + 1) p.space p.slot p.lane p.ty := by
+    rcases ok.space with h | h <;> rw [h] <;> rfl
+  have es : storeRef prog host (.host p.space p.slot p.lane) p.ty v =
+      storeState prog host (prog.types.size + 1) p.space p.slot p.lane p.ty v := by
+    rcases ok.space with h | h <;> rw [h] <;> rfl
+  rw [es] at hstore
+  rw [el]
+  obtain ⟨rfl, -, h⟩ := round_trip wf laws _ p ok hin hcap hv hval hstore
+  exact h
+
+/-- **A value stored in a contract field reads back**, and so does one stored in a part of a field, however deep.  So
+    the parts of a value do not overlap, lanes lose nothing, and a store of a whole value leaves all of it. -/
+theorem field_reads_back (ok : programOk prog = true) (laws : StorageLaws host valid) {fr : Frame} {i : Nat}
+    {f : ContractField} (hf : prog.contract.fields[i]? = some f) (sf : StateSpace f.space)
+    {ctx : ρ} {st st₁ : InterpState} {s s₁ : σ} {r₀ r : Ref} {ty : TypeId}
+    (fieldAt : Runs (fieldRef prog host i) st ctx s r₀ st₁ s₁)
+    (within : Reach ρ σ prog fr (pinRef prog f.ty r₀) f.ty r ty) : ReadsBack prog host valid r ty := by
+  obtain ⟨lay, -⟩ := programOk_inv ok
+  rw [fieldRef_state hf sf fieldAt] at within
+  obtain ⟨q, rfl, rfl, hq⟩ := Reach.readBack lay.types (placedField_readBack sf (lay.fields _ _ hf)) within
+  exact hq.reads lay.types laws
+
+/-- As `field_reads_back`, for a value at any slot, as an entry of a mapping or a dynamic array is, whose type has no
+    access or closure in it (`storable`; the check says so of every contract field's type). -/
+theorem entry_reads_back (ok : programOk prog = true) (laws : StorageLaws host valid) {fr : Frame}
+    {space : AddressSpace} {slot cap : Nat} {ty₀ ty : TypeId} {r : Ref} (state : StateSpace space)
+    (lt : slot < 2 ^ 256) (storage : hasStorage prog ty₀ = true) (plain : storable prog cap ty₀ = true)
+    (within : Reach ρ σ prog fr (pinRef prog ty₀ (.host space slot none)) ty₀ r ty) :
+    ReadsBack prog host valid r ty := by
+  obtain ⟨lay, -⟩ := programOk_inv ok
+  obtain ⟨q, rfl, rfl, hq⟩ := Reach.readBack (p := ⟨pinnedSpace prog ty₀ space, slot, none, ty₀⟩) lay.types
+    ⟨⟨pinnedSpace_state state, lt, storage, fun l hl => (by cases hl)⟩, fun l hl => (by cases hl), cap, plain⟩ within
+  exact hq.reads lay.types laws
 
 /-- A lane of a part of a recorded layout lies within its slot; it holds every value of an integer type (or a `bool`)
     of that part, or the bytes a newtype says it takes. -/

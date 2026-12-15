@@ -141,14 +141,15 @@ def laneRuns (prog : Program) : List Nat → Option Nat → List (TypeId × Plac
     else laneRuns prog (current.toList ++ closed) none rest
 
 /-- The layout of contract state that the table records for one type: its parts lie within its slots,
-    take no common byte, and their lanes are `laneOk`. -/
+    take no common byte, and their lanes are `laneOk`.  (A closure may
+    lack placements: one in contract state is not read.) -/
 def stateTypeOk (prog : Program) (ty : TypeId) (info : TypeInfo) (layout : StorageLayout) : Bool :=
   decide (layout.slots ≤ 2 ^ 256) &&
   match info.kind with
   | .int bits _ => decide (1 ≤ layout.slots) && decide (0 < bits) && decide (bits ≤ 256)
   | .bool | .ptr .. | .string _ => decide (1 ≤ layout.slots)
   | .array elem len => hasStorage prog elem && decide (len * slotsOf prog elem ≤ layout.slots)
-  | .enum variants => decide (1 ≤ layout.slots) && decide (variants.size ≤ 2 ^ enumTagBits variants.size) &&
+  | .enum variants => decide (1 ≤ layout.slots) && decide (variants.size ≤ min (2 ^ 256) (2 ^ enumTagBits variants.size)) &&
       variants.toList.all fun variant => variant.fields.toList.all (hasStorage prog) &&
         decide (1 + (variant.fields.toList.map (slotsOf prog)).sum ≤ layout.slots)
   | .tuple _ | .closure _ | .struct _ =>
@@ -167,7 +168,7 @@ def stateTypeOk (prog : Program) (ty : TypeId) (info : TypeInfo) (layout : Stora
         allApart prog (placedParts prog .storage parts.toList places.toList) &&
         allApart prog (placedParts prog .transient parts.toList places.toList) &&
         laneRuns prog [] none (parts.toList.zip places.toList)
-      | _, _ => true
+      | _, _ => (info.kind matches .closure _)
   | _ => true
 
 /-- The layout of contract state of every type that has one. -/
@@ -193,10 +194,33 @@ def placedField (prog : Program) (field : ContractField) : Placed where
 
 def isState (space : AddressSpace) : Bool := space == .storage || space == .transient
 
-/-- A field of contract state: its slots are those its type spans and end below `2 ^ 256`, and its
+/-- A type whose values contract state can hold: it has no access or closure in it. -/
+def storable (prog : Program) : Nat → TypeId → Bool
+  | fuel, ty =>
+    match kind? prog ty with
+    | some (.int ..) | some .bool | some (.ptr ..) | some (.string _) | some .item => true
+    | some (.array elem _) =>
+      match fuel with
+      | 0 => false
+      | fuel + 1 => storable prog fuel elem
+    | some (.tuple fields) =>
+      match fuel with
+      | 0 => false
+      | fuel + 1 => fields.toList.all (storable prog fuel)
+    | some (.struct fields) =>
+      match fuel with
+      | 0 => false
+      | fuel + 1 => fields.toList.all fun field => storable prog fuel field.ty
+    | some (.enum variants) =>
+      match fuel with
+      | 0 => false
+      | fuel + 1 => variants.toList.all fun variant => variant.fields.toList.all (storable prog fuel)
+    | _ => false
+
+/-- A field of contract state: its type is `storable`, its slots are those its type spans and end below `2 ^ 256`, and its
     lane is `laneOk`. -/
 def stateFieldOk (prog : Program) (field : ContractField) : Bool :=
-  decide (0 ≤ field.slot.val) && hasStorage prog field.ty &&
+  decide (0 ≤ field.slot.val) && hasStorage prog field.ty && storable prog (typeFuel prog) field.ty &&
     field.slotCount == slotsOf prog field.ty &&
     decide (field.slot.val.toNat + slotsOf prog field.ty < 2 ^ 256) &&
     field.lane.all fun l => laneOk prog field.ty ⟨l.offset, l.width, l.shared, l.partial⟩
