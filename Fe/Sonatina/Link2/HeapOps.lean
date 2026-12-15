@@ -565,7 +565,7 @@ theorem ptrOffset_rel {p x : Fe.Sonatina.Operand} {addr n k : Nat} {h : Fe.Sonat
     have hlt := hrel.heap.memLt
     unfold UInt256.size at hlt
     obtain ⟨env', rfl, hbv⟩ := hrun.of_ok (vals := [.ptr e'.block (off + n)]) (hs' := hs) (by
-      simp only [hinst, stepInst, hp, hx, int_scalar, Fe.Sonatina.H.Val.isScalar, ite_true,
+      simp only [hinst, stepInst, hp, hx, Fe.Sonatina.H.Val.isScalar, ite_true,
         ptrOffset_binVal hs e'.block off n (by omega)])
     obtain ⟨z, ty, hd, rfl⟩ := bindVals_single hbv
     refine ⟨_, _, G, exec_ptrOffset hargs hres, W.le_refl G, rfl, rfl, hrel, factsStep_sound hf hrun (W.le_refl G) hF,
