@@ -348,8 +348,10 @@ selectors guarantees (`Fe.Link2.ProgramOk`), and that FeConstant's program passe
 refinements without the excuse for running out of gas or of stack, `EndsFrom.refines` and `refinesDeploy`), with their
 instances for FeConstant and FeERC20; one statement for a deployment and the later calls of the code it returns
 (`Fe.EVM.RefinesDeployed`), with the init section of a contract with one immutable word (`Fe.Link2.initOkImm_deploy`) and the
-instances FeConstant and FeCodeScalar; and the general checker of heap statements, not used by `checkFn` yet
-(`Fe.Link2.heapOk_sound` and its companions).  Run:
+instances FeConstant and FeCodeScalar; the general checker of heap statements (`Fe.Link2.heapOk_sound` and its
+companions); and the heap tier of the function checker that uses it: a function walked with each of its variants
+(`Fe.Link2.heapFunc_sound`, from `specWalkOk_sound`, `specsWalkOk_sound` and `walk_sound`), with a slice lent to a call
+(`window_sound`) and a buffer's drop (`dropBuf_sound`).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -434,6 +436,8 @@ open Lean
           ``Fe.Link2.O1v.FeConstant.deployed_refines_fe, ``Fe.Link2.O1v.FeConstant.created_refines_fe,
           ``Fe.Link2.O1v.FeCodeScalar.deployed_refines_fe, ``Fe.Link2.O1v.FeCodeScalar.created_refines_fe,
           ``Fe.Link2.factsStep_sound, ``Fe.Link2.heapOk_sound, ``Fe.Link2.aliasOk_sound, ``Fe.Link2.heapHaltOk_sound,
+          ``Fe.Link2.heapFunc_sound, ``Fe.Link2.specWalkOk_sound, ``Fe.Link2.specsWalkOk_sound,
+          ``Fe.Link2.walk_sound, ``Fe.Link2.window_sound, ``Fe.Link2.dropBuf_sound,
           ``Fe.Link2.ProgramOk.field_write_keeps_field, ``Fe.Link2.ProgramOk.part_write_keeps_part, ``Fe.Link2.ProgramOk.payload_write_keeps_tag,
           ``Fe.Link2.ProgramOk.field_reads_back, ``Fe.Link2.ProgramOk.entry_reads_back, ``Fe.Link2.ProgramOk.lane_holds,
           ``Fe.Link2.ProgramOk.collection_ne_fields, ``Fe.Link2.ProgramOk.collection_ne_parts, ``Fe.Link2.ProgramOk.root_write_keeps_root,
