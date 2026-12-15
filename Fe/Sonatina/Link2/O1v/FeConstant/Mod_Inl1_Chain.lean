@@ -1,10 +1,7 @@
 import Fe.Sonatina.Stage3.Steps.InlineCheck
 import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_Defs
-import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_C0
-import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_C1
-import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_C2
-import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_C3
-import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_C4
+import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_G0
+import Fe.Sonatina.Link2.O1v.FeConstant.Mod_Inl1_G1
 
 namespace Fe.Link2.O1v.FeConstant.Inl1
 
