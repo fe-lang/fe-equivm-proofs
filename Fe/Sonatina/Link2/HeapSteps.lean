@@ -155,37 +155,44 @@ local macro "builtin_eq " h:ident " [" ls:Lean.Parser.Tactic.simpLemma,* "]" : t
 /-! ### Writes -/
 
 theorem exec_mstore {p x : Nat} (h : WordArgs P ps args [p, x]) :
-    BuiltinRuns P regionLen creations .Mstore ps res tyArgs args I s w (.ok (unitValue, memPut w p (natBytes x 32))) := by
+    BuiltinRuns P regionLen creations .Mstore ps res tyArgs args I s w
+      (.ok (unitValue, memPut w p (natBytes x 32))) := by
   builtin_eq h [h.word (i := 0) (n := p) rfl, h.word (i := 1) (n := x) rfl]
   rfl
 
 theorem exec_mstore8 {p x : Nat} (h : WordArgs P ps args [p, x]) :
-    BuiltinRuns P regionLen creations .Mstore8 ps res tyArgs args I s w (.ok (unitValue, memPut w p (natBytes x 1))) := by
+    BuiltinRuns P regionLen creations .Mstore8 ps res tyArgs args I s w
+      (.ok (unitValue, memPut w p (natBytes x 1))) := by
   builtin_eq h [h.word (i := 0) (n := p) rfl, h.word (i := 1) (n := x) rfl]
   rfl
 
 theorem exec_zeroMem {p n : Nat} (h : WordArgs P ps args [p, n]) :
-    BuiltinRuns P regionLen creations .ZeroMem ps res tyArgs args I s w (.ok (unitValue, memPut w p (⟨Array.replicate n 0⟩ : ByteArray))) := by
+    BuiltinRuns P regionLen creations .ZeroMem ps res tyArgs args I s w
+      (.ok (unitValue, memPut w p (⟨Array.replicate n 0⟩ : ByteArray))) := by
   builtin_eq h [h.word (i := 0) (n := p) rfl, h.word (i := 1) (n := n) rfl]
   rfl
 
 theorem exec_mcopy {d p n : Nat} (h : WordArgs P ps args [d, p, n]) :
-    BuiltinRuns P regionLen creations .Mcopy ps res tyArgs args I s w (.ok (unitValue, memPut w d (w.memory.readWithPadding p n))) := by
+    BuiltinRuns P regionLen creations .Mcopy ps res tyArgs args I s w
+      (.ok (unitValue, memPut w d (w.memory.readWithPadding p n))) := by
   builtin_eq h [h.word (i := 0) (n := d) rfl, h.word (i := 1) (n := p) rfl, h.word (i := 2) (n := n) rfl]
   rfl
 
 theorem exec_callDataCopy {d p n : Nat} (h : WordArgs P ps args [d, p, n]) :
-    BuiltinRuns P regionLen creations .CallDataCopy ps res tyArgs args I s w (.ok (unitValue, memPut w d (I.calldata.readWithPadding p n))) := by
+    BuiltinRuns P regionLen creations .CallDataCopy ps res tyArgs args I s w
+      (.ok (unitValue, memPut w d (I.calldata.readWithPadding p n))) := by
   builtin_eq h [h.word (i := 0) (n := d) rfl, h.word (i := 1) (n := p) rfl, h.word (i := 2) (n := n) rfl]
   rfl
 
 theorem exec_codeCopy {d p n : Nat} (h : WordArgs P ps args [d, p, n]) :
-    BuiltinRuns P regionLen creations .CodeCopy ps res tyArgs args I s w (.ok (unitValue, memPut w d (I.code.readWithPadding p n))) := by
+    BuiltinRuns P regionLen creations .CodeCopy ps res tyArgs args I s w
+      (.ok (unitValue, memPut w d (I.code.readWithPadding p n))) := by
   builtin_eq h [h.word (i := 0) (n := d) rfl, h.word (i := 1) (n := p) rfl, h.word (i := 2) (n := n) rfl]
   rfl
 
 theorem exec_returnDataCopy {d p n : Nat} (h : WordArgs P ps args [d, p, n]) (hn : p + n ≤ w.returnData.size) :
-    BuiltinRuns P regionLen creations .ReturnDataCopy ps res tyArgs args I s w (.ok (unitValue, memPut w d (w.returnData.extract p (p + n)))) := by
+    BuiltinRuns P regionLen creations .ReturnDataCopy ps res tyArgs args I s w
+      (.ok (unitValue, memPut w d (w.returnData.extract p (p + n)))) := by
   builtin_eq h [h.word (i := 0) (n := d) rfl, h.word (i := 1) (n := p) rfl, h.word (i := 2) (n := n) rfl]
   rw [exec_lift (a := w.returnData.extract p (p + n)) (w' := w)]
   · rfl

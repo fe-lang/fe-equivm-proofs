@@ -8,9 +8,10 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 `lake lean scripts/HeapStmtCensus.lean -- --run scripts/HeapStmtCensus.lean [-v] ROOT…`: for each `<C>.link2.json` under
 each `ROOT`, with its sidecar and spec IR beside it, the calls of memory builtins in the N bodies of the families that
 reach raw memory, each asked of `heapOk` with the facts every variant's walk has before the instructions that carry it.
-A record is read as far as the rules need it, though `Read.planOf` refuse it (the reasons are counted); the N side is a guess in the rule's favour: every value is defined, at its type's class, a pointer's being `memWord`.
-So the count bounds from above what the rules cover, and names the shapes they do not.  The other statements that define or
-read a pointer are counted by shape.
+A record is read as far as the rules need it, though `Read.planOf` refuse it (the reasons are counted); the N side is a
+guess in the rule's favour: every value is defined, at its type's class, a pointer's being `memWord`.  So the count
+bounds from above what the rules cover, and names the shapes they do not.  The other statements that define or read a
+pointer are counted by shape.
 -/
 
 open Fe.IR Fe.Sonatina Fe.Sonatina.H Fe.Link2 Lean
@@ -78,6 +79,8 @@ def bodyOf (P : Program) (r : FnRec) : Option Body := do
 
 abbrev Tally := Std.HashMap String Nat
 
+def Tally.bump (t : Tally) (k : String) : Tally := t.alter k fun n => some (n.getD 0 + 1)
+
 def Tally.lines (t : Tally) : List (String × Nat) := (t.toArray.qsort fun a b => a.2 > b.2).toList
 
 partial def records (dir : System.FilePath) : IO (Array System.FilePath) := do
@@ -94,8 +97,9 @@ def laxRec (P : Program) (keyOf : String → Option FuncId) (resolve : Json → 
   let some fid := keyOf key | throw "no function"
   let some (FuncKind.body _ _ _ _ b0) := (P.funcs[fid]?).map (·.kind) | throw "no body"
   let r : FnRec :=
-    { symbol := ← p.getObjValAs? String "symbol", origin := .body fid [] false, params := [], ret := .erased, prologue := []
-      blocks := [], helpers := [], roots := [], phis := [], paramStores := [], edges := [], sides := [], terms := []
+    { symbol := ← p.getObjValAs? String "symbol", origin := .body fid [] false, params := [], ret := .erased
+      prologue := [], blocks := [], helpers := [], roots := [], phis := [], paramStores := [], edges := []
+      sides := [], terms := []
       values := ← (← Read.listAt p "values").mapM fun x => do
         return (← Read.natAt x "n", ← Read.valSrc (← x.getObjVal? "u"))
       stmts := ← (← Read.listAt p "stmts").mapM fun x => do
@@ -157,15 +161,15 @@ def main (args : List String) : IO Unit := do
         let some (.ok r) := recs[sym]? | continue
         let some fam := (r.func?.bind (keyOf[·]?)).bind family? | continue
         let (res, st) := computeU M sym (f.params.map fun _ => .top) []
-        let .ok _ := res | do bodies := bodies.alter s!"{fam}: no variant" (fun n => some (n.getD 0 + 1)); continue
-        bodies := bodies.alter s!"{fam}: walked" (fun n => some (n.getD 0 + 1))
+        let .ok _ := res | do bodies := bodies.bump s!"{fam}: no variant"; continue
+        bodies := bodies.bump s!"{fam}: walked"
         for g in (st.specs.map (·.symbol)).eraseDups do
           let some gf := M.func? g | continue
-          if let some e := unread[g]? then bodies := bodies.alter s!"{fam}: reader refuses: {e}" (fun n => some (n.getD 0 + 1))
+          if let some e := unread[g]? then bodies := bodies.bump s!"{fam}: reader refuses: {e}"
           let r ← match recs[g]? with
             | some (.ok r) => pure r
-            | some (.error e) => bodies := bodies.alter s!"{fam}: no record: {e.take 60}" (fun n => some (n.getD 0 + 1)); continue
-            | none => bodies := bodies.alter s!"{fam}: no plan" (fun n => some (n.getD 0 + 1)); continue
+            | some (.error e) => bodies := bodies.bump s!"{fam}: no record: {e.take 60}"; continue
+            | none => bodies := bodies.bump s!"{fam}: no plan"; continue
           let some b := bodyOf P r | continue
           let some entry := gf.blocks.head? | continue
           let mut facts : Std.HashMap (Nat × Nat) (List AbsU) := {}
@@ -192,7 +196,7 @@ def main (args : List String) : IO Unit := do
                       | some ub => ", ".intercalate (((ub.body.drop x).take (z - x)).map instName)
                       | none => "no block"
                     | _ => "no one range"
-                  ptrs := ptrs.alter s!"{ctor e}: {shape}{if (aliasOk P b r a sm).isSome then " (aliasOk)" else ""}" (fun n => some (n.getD 0 + 1))
+                  ptrs := ptrs.bump s!"{ctor e}: {shape}{if (aliasOk P b r a sm).isSome then " (aliasOk)" else ""}"
               let .define v (.call _ h xs effs) := sm.kind | continue
               let some fn := P.funcs[h]? | continue
               let .intrinsic (.builtin bn) ps rty _ := fn.kind | continue
@@ -208,19 +212,20 @@ def main (args : List String) : IO Unit := do
                       if x == ub.body.length && Fs.all (fun F => heapHaltOk P r a F sm ub.term) then none
                       else if Fs.all fun F => (heapOk P b r M.structs (heapBudget - 1) a F sm seg).isSome then none
                       else match Fs.find? fun F => (heapOk P b r M.structs (heapBudget - 1) a F sm seg).isNone with
-                        | some F => some ((if effs.isEmpty then "" else "effects; ") ++ why P r a M.structs F v bn ps rty xs seg)
+                        | some F => some <| (if effs.isEmpty then "" else "effects; ") ++
+                            why P r a M.structs F v bn ps rty xs seg
                         | none => none
                   | none => some "no block"
                 | some rs => some s!"{rs.length} ranges"
                 | none => some "no range"
               if verdict == some "not reached" then
-                bodies := bodies.alter s!"{fam}: statement not reached" (fun n => some (n.getD 0 + 1))
+                bodies := bodies.bump s!"{fam}: statement not reached"
                 continue
-              all := all.alter line (fun n => some (n.getD 0 + 1))
+              all := all.bump line
               match verdict with
-              | none => ok := ok.alter line (fun n => some (n.getD 0 + 1))
+              | none => ok := ok.bump line
               | some w =>
-                bad := bad.alter s!"{line}\t{w}" (fun n => some (n.getD 0 + 1))
+                bad := bad.bump s!"{line}\t{w}"
                 if verbose then IO.println s!"{p}\t{g}\t{sm.id}\t{line}\t{w}"
   for (k, n) in bodies.lines do IO.println s!"# {k} {n}"
   IO.println s!"# programs not read {errors}"

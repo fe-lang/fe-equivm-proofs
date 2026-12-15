@@ -4,8 +4,8 @@ import Fe.Sonatina.Link2.Obj
 /-!
 # Statements that call a memory builtin, checked and sound
 
-`heapOk` checks a statement `define v = call g(args)` of a memory builtin against the U instructions that carry it, on the
-checker's state and the facts, and gives both after it.  `heapOk_sound` is `SimH`: `Sim`, and the facts hold after.
+`heapOk` checks a statement `define v = call g(args)` of a memory builtin against the U instructions that carry it, on
+the checker's state and the facts, and gives both after it.  `heapOk_sound` is `SimH`: `Sim`, and the facts hold after.
 
 A statement of any other kind keeps its own rule: `Sim.heap` adds the facts to what that gives, by `factsStep_sound`.
 -/
@@ -312,7 +312,8 @@ theorem Inv.binds {env' : HEnv} {x : Value} {c : Class} {dsts : List (Nat × Fe.
         Inv G s base P b r (fr.setVal v x).succ env' { a with dN := (v, c) :: a.dN, dU := z :: a.dU } := by
   rcases hb with ⟨rfl, rfl, rfl⟩ | ⟨z, ty, hz, rfl, rfl, hx⟩
   · refine ⟨fun _ hn => ?_, fun _ _ h => by cases h⟩
-    exact h.setVal (fun _ _ => rfl) (fun _ hk => hk) hv (by rw [hn]; simp [ValRel]) (fun k hk => by rw [hn] at hk; cases hk)
+    exact h.setVal (fun _ _ => rfl) (fun _ hk => hk) hv (by rw [hn]; simp [ValRel])
+      (fun k hk => by rw [hn] at hk; cases hk)
   · refine ⟨fun h => by (cases h), fun z' ty' hd hzU hn => ?_⟩
     simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hd
     obtain ⟨rfl, rfl⟩ := hd

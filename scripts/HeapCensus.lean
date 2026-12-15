@@ -5,11 +5,11 @@ import Lean.Data.Json
 /-!
 # The heap tier's facts on a corpus
 
-`lake lean scripts/HeapCensus.lean -- --run scripts/HeapCensus.lean ROOT…`: for each `<C>.sidecar.json` with its `<C>.link2.json`
-under each `ROOT`, the functions of the families that reach raw memory, found by the key of the body they lower
-(`origin.body.key`), each walked by `computeU` with nothing known of its arguments.  It counts, per family, the functions
-whose heap accesses the facts prove, the heap they take, and why the others fail; per program the variants found, and
-that `specOk` accepts each of them.  It reads U alone.
+`lake lean scripts/HeapCensus.lean -- --run scripts/HeapCensus.lean ROOT…`: for each `<C>.sidecar.json` with its
+`<C>.link2.json` under each `ROOT`, the functions of the families that reach raw memory, found by the key of the body
+they lower (`origin.body.key`), each walked by `computeU` with nothing known of its arguments.  It counts, per family,
+the functions whose heap accesses the facts prove, the heap they take, and why the others fail; per program the variants
+found, and that `specOk` accepts each of them.  It reads U alone.
 -/
 
 open Fe.Sonatina Fe.Sonatina.H Fe.Link2 Lean
@@ -72,11 +72,13 @@ def main (args : List String) : IO Unit := do
         st := { st' with stack := [], steps := 0 }
         let t := (fams.lookup fam).getD {}
         let t := match r with
-          | .ok s => { t with ok := t.ok + 1, budgets := t.budgets.add (if s.post.isSome then toString s.budget else "halts") }
+          | .ok s => { t with
+              ok := t.ok + 1, budgets := t.budgets.add (if s.post.isSome then toString s.budget else "halts") }
           | .error e => { t with fails := t.fails.add ((e.take 160).toString) }
         fams := (fam, t) :: fams.filter (·.1 != fam)
         if verbose then
-          IO.println s!"{fam}\t{stem}\t{sym}\t{match r with | .ok s => s!"ok {s.budget}" | .error e => (e.take 160).toString}"
+          let verdict := match r with | .ok s => s!"ok {s.budget}" | .error e => (e.take 160).toString
+          IO.println s!"{fam}\t{stem}\t{sym}\t{verdict}"
       for s in st.specs do
         unless specOk M st.specs s do
           bad := bad + 1
@@ -87,4 +89,5 @@ def main (args : List String) : IO Unit := do
     for (w, n) in (t.fails.toArray.qsort (·.2 > ·.2)).toList.take 14 do IO.println s!"    {n} {w.replace "\n" " "}"
   let vs := vars.qsort fun a b => a.1 > b.1
   IO.println s!"variants (count, functions, program): {(vs.toList.take 6)}"
-  IO.println s!"total variants {vs.foldl (· + ·.1) 0}, functions {vs.foldl (· + ·.2.1) 0}, programs {vs.size}; unread {unread}; specOk refuses {bad}"
+  IO.println <| s!"total variants {vs.foldl (· + ·.1) 0}, functions {vs.foldl (· + ·.2.1) 0}, programs {vs.size}; " ++
+    s!"unread {unread}; specOk refuses {bad}"

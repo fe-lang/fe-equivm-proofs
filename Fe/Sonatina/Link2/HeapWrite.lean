@@ -4,7 +4,8 @@ import Fe.Sonatina.Link2.HeapFacts
 /-!
 # Raw memory against H's heap blocks: a write of any length
 
-`StRel.writeHeap` is `StRel.mstoreWord` (`Link2/Heap.lean`) for any bytes.  `HFacts.access` reads off the facts what the-/
+`StRel.writeHeap` is `StRel.mstoreWord` (`Link2/Heap.lean`) for any bytes.
+-/
 
 namespace Fe.Link2
 
@@ -135,7 +136,8 @@ theorem StRel.writeHeap {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.
     unfold Fe.Sonatina.H.State.write; cases st.blocks[b]? <;> rfl
   refine ⟨hrange, hmem_fit, haddr_lt, hle, ?_, fun j hj => ⟨o, o + bs.size, List.mem_cons_self, by omega, by omega⟩⟩
   refine
-    { world := by unfold WorldRel; rw [hwrld]; exact ⟨hrel.world.1, hrel.world.2.1, hrel.world.2.2.1, hrel.world.2.2.2.1, hrel.world.2.2.2.2⟩
+    { world := by unfold WorldRel; rw [hwrld]; exact ⟨hrel.world.1, hrel.world.2.1, hrel.world.2.2.1,
+        hrel.world.2.2.2.1, hrel.world.2.2.2.2⟩
       objs :=
         { inj := hrel.objs.inj
           cellFree := hrel.objs.cellFree
@@ -242,7 +244,8 @@ theorem StRel.writeHeap {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.
                 have hltO : o' < blk.bytes.size := by omega
                 have hltO' : o' < blk'.bytes.size := by omega
                 have hgetD : blk'.bytes.getD o' (.byte 0) = blk.bytes.getD o' (.byte 0) := by
-                  simp only [Fe.Sonatina.H.State.cell, hblk', hblk, Option.map_some, Option.getD_some, true_and] at hcell
+                  simp only [Fe.Sonatina.H.State.cell, hblk', hblk, Option.map_some, Option.getD_some,
+                    true_and] at hcell
                   rw [hcell]
                   by_cases hle : o ≤ o'
                   · simp only [hle, ↓reduceIte]

@@ -119,7 +119,8 @@ section Facts
 variable {β : List Nat} {F F' : AbsU} {G : W} {env : HEnv} {s : InterpState} {w : World} {hs : Fe.Sonatina.H.State}
 
 theorem HFacts.range {p : Fe.Sonatina.Operand} {h : Fe.Sonatina.H.Val} {addr n a len o : Nat} {wr : List (Nat × Nat)}
-    (hf : HFacts β F G env hs) (hrel : StRel G s w hs) (hp : Fe.Sonatina.H.evalOp env p = some h) (hw : WordRel G addr h)
+    (hf : HFacts β F G env hs) (hrel : StRel G s w hs) (hp : Fe.Sonatina.H.evalOp env p = some h)
+    (hw : WordRel G addr h)
     (hr : F.range (F.op p) n = some (a, len, wr, o)) :
     ∃ b, h = .ptr b o ∧ β[a]? = some b ∧ F.blks[a]? = some (.heap len wr) ∧ Access G h addr n ∧
       ∀ r ∈ wr, ∀ i, r.1 ≤ i → i < r.2 → Written G b i := by
@@ -148,7 +149,8 @@ theorem HFacts.range {p : Fe.Sonatina.Operand} {h : Fe.Sonatina.H.Val} {addr n a
   · cases hr
 
 theorem HFacts.reads {p : Fe.Sonatina.Operand} {h : Fe.Sonatina.H.Val} {addr n : Nat} (hf : HFacts β F G env hs)
-    (hrel : StRel G s w hs) (hp : Fe.Sonatina.H.evalOp env p = some h) (hw : WordRel G addr h) (hr : F.reads (F.op p) n = true) :
+    (hrel : StRel G s w hs) (hp : Fe.Sonatina.H.evalOp env p = some h) (hw : WordRel G addr h)
+    (hr : F.reads (F.op p) n = true) :
     Access G h addr n ∧ ∀ b o, h = .ptr b o → ∀ j < n, Written G b (o + j) := by
   simp only [AbsU.reads, Bool.or_eq_true, beq_iff_eq] at hr
   rcases hr with rfl | hr
@@ -163,7 +165,8 @@ theorem HFacts.reads {p : Fe.Sonatina.Operand} {h : Fe.Sonatina.H.Val} {addr n :
 
 /-- A write the facts prove, in both states. -/
 theorem HFacts.write {p : Fe.Sonatina.Operand} {h : Fe.Sonatina.H.Val} {addr : Nat} {bs : ByteArray}
-    (hf : HFacts β F G env hs) (hrel : StRel G s w hs) (hp : Fe.Sonatina.H.evalOp env p = some h) (hw : WordRel G addr h)
+    (hf : HFacts β F G env hs) (hrel : StRel G s w hs) (hp : Fe.Sonatina.H.evalOp env p = some h)
+    (hw : WordRel G addr h)
     (hr : F.write (F.op p) bs.size = some F') :
     ∃ r G', hs.range h bs.size = some r ∧ G ≤ G' ∧ G'.objs = G.objs ∧ G'.spent = G.spent ∧
       StRel G' s (memPut w addr bs) (hs.writeBytes r bs) ∧ HFacts β F' G' env (hs.writeBytes r bs) := by
@@ -607,7 +610,8 @@ theorem log_rel {p x : Fe.Sonatina.Operand} {ts : List Fe.Sonatina.Operand} {add
       evmH I hs (.log ts.length) (h :: .int 256 n :: tw.map (.int 256)) := by
     simp [hinst, stepInst, hp, hx, htm, hw.scalar, int_scalar]
   have hlog : evmH I hs (.log ts.length) (h :: .int 256 n :: tw.map (.int 256)) =
-      if I.perm then .ok [] { hs with world := pushLog hs.world (mkLog I tw (w.memory.readWithPadding addr n)) } else .exit .static := by
+      if I.perm then .ok [] { hs with world := pushLog hs.world (mkLog I tw (w.memory.readWithPadding addr n)) }
+      else .exit .static := by
     unfold evmH
     have hari : (Fe.Sonatina.EvmOp.log tw.length).arity = some (tw.length + 1 + 1, 0) := by
       simp [Fe.Sonatina.EvmOp.arity, ← htl, h4]
