@@ -4,14 +4,18 @@
   check.py static RUN REPO BASE MERGE [--all-stages]   checks on the diff BASE..MERGE; writes RUN/static.json and prints
                                                         shell assignments `nreasons=N` and `stages='…'`
   check.py machine RUN BEFORE_DIR AFTER_DIR             byte-for-byte comparison of two machine-stage runs; writes RUN/machine.json
-  check.py healthy KIND DIR                             exit 0 if a passtable or machine run in DIR is complete and healthy
+  check.py elab RUN BEFORE_DIR AFTER_DIR                the audited statements of two built trees (stage elab); writes RUN/elab.json
+  check.py healthy [--names FILE] KIND DIR              exit 0 if the run of stage KIND in DIR is complete and healthy (elab: and has
+                                                        every name of FILE)
   check.py report [--dry] [--landings FILE] RUN         the verdict from RUN's facts; unless --dry writes RUN/REPORT.md and
                                                         RUN/verdict.json (and appends a line to FILE); prints the verdict
 
-A run directory holds the facts: meta.tsv (key TAB value; the last of a key wins), static.json, table.json, machine.json."""
+A run directory holds the facts: meta.tsv (key TAB value; the last of a key wins), static.json,
+table.json, machine.json, elab.json, census.json, and e2e-after/e2e.json."""
 import argparse
 import difflib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -20,11 +24,13 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import landlib  # noqa: E402
 import stmts  # noqa: E402
 
 AUDIT = 'scripts/expected/audit.txt'
 AUDIT_LEAN = 'scripts/Audit.lean'
-STAGES = ('passtable', 'machine')
+STAGES = ('elab', 'passtable', 'machine', 'link2census', 'e2e')
+MARKER = {'elab': 'EDONE', 'passtable': 'ALLDONE', 'machine': 'MDONE', 'link2census': 'LDONE', 'e2e': 'EDONE'}
 FORBIDDEN = re.compile(r'sorry|native_decide|maxHeartbeats|maxRecDepth|implemented_by|unsafe |@\[extern')
 AXIOM = re.compile(r'^\s*(?:(?:private|protected|noncomputable)\s+)*axiom\b')
 CREDIT = re.compile(r'co-authored|claude|codex|generated with|anthropic', re.I)
@@ -112,6 +118,19 @@ def lines_of(text):
     return [line for line in text.split('\n') if line]
 
 
+def import_closure(repo, rev, roots):
+    """The Lean files of the repository at rev that match `roots` or that such a file imports, directly or not."""
+    files = {f: sha for f, sha in stmts.sources(repo, rev, scripts=True).items()}
+    text = stmts.blobs(repo, set(files.values()))
+    todo, seen = [f for f in files if roots.search(f)], set()
+    while todo:
+        f = todo.pop()
+        if f in files and f not in seen:
+            seen.add(f)
+            todo += [m.replace('.', '/') + '.lean' for m in landlib.header_imports(text[files[f]])]
+    return seen
+
+
 def static(args):
     repo, base, merge = args.repo, args.base, args.merge
     reasons = []
@@ -122,13 +141,6 @@ def static(args):
     changed = [f for f in git(repo, 'diff', '--name-only', '--no-renames', base, merge).split('\n') if f]
     s = {'base': base, 'merge': merge, 'changed_files': changed,
          'diffstat': git(repo, 'diff', '--stat=120', '--no-renames', base, merge).rstrip('\n')}
-
-    stages = {}
-    for st in STAGES:
-        pat = re.compile(env('LAND_STAGE_' + st.upper()))
-        hits = [f for f in changed if pat.search(f)]
-        stages[st] = {'selected': bool(hits) or args.all_stages, 'forced': args.all_stages, 'paths': hits[:SHOW], 'npaths': len(hits)}
-    s['stages'] = stages
 
     hold = re.compile(env('LAND_HOLD_PATHS'))
     s['hold_files'] = [f for f in changed if hold.search(f)]
@@ -177,6 +189,26 @@ def static(args):
     for h in s['stmts']['hold']:
         reason('statement', f'audited statement {h}')
 
+    stages = {}
+    for st in STAGES:
+        hits, why = [], None
+        if st == 'elab':
+            hits, why = s['stmts']['undecided'], 'audited names without a declaration in the sources'
+        else:
+            pat = re.compile(env('LAND_STAGE_' + st.upper()))
+            roots = os.environ.get('LAND_ROOTS_' + st.upper())
+            deps = set()
+            if roots and any(f.endswith('.lean') for f in changed):
+                deps = import_closure(repo, base, re.compile(roots)) | import_closure(repo, merge, re.compile(roots))
+            hits = [f for f in changed if pat.search(f) or f in deps]
+        stages[st] = {'selected': bool(hits) or args.all_stages, 'forced': args.all_stages, 'paths': hits[:SHOW], 'npaths': len(hits), 'what': why or 'matching paths'}
+    s['stages'] = stages
+    # The names the stage elab reads: every audited one, `!` before those to compare with the definitions generated with them.
+    audited = stmts.audit_names(repo, base) | stmts.audit_names(repo, merge)
+    nowhere = {x['name'] for x in s['stmts']['not_found']}
+    with open(os.path.join(args.run, 'elab-names'), 'w') as f:
+        f.writelines(('!' if n in nowhere else '') + n + '\n' for n in sorted(audited))
+
     s['reasons'] = reasons
     write_json(os.path.join(args.run, 'static.json'), s)
     print(f'nreasons={len(reasons)}')
@@ -185,19 +217,86 @@ def static(args):
 
 # ---------------------------------------------------------------- stage health and comparison
 
+def part_fault(d, name):
+    """Why the part `name` of the stage output d did not run well, or None."""
+    base = os.path.join(d, name)
+    rc = open(base + '.rc').read().strip() if os.path.exists(base + '.rc') else 'no exit status'
+    if rc != 'rc=0':
+        return rc
+    if os.path.getsize(base + '.err') != 0:
+        return f'stderr {os.path.getsize(base + ".err")} bytes'
+    return None
+
+
+def parts_of(d, prefix=''):
+    try:
+        return sorted(f[:-4] for f in os.listdir(d) if f.startswith(prefix) and f.endswith('.out'))
+    except OSError:
+        return []
+
+
 def healthy(args):
     d = args.dir
-    marker = {'passtable': 'ALLDONE', 'machine': 'MDONE'}[args.kind]
-    if not os.path.exists(os.path.join(d, marker)):
+    if not os.path.exists(os.path.join(d, MARKER[args.kind])):
         return 1
-    outs = sorted(f for f in os.listdir(d) if f.endswith('.out'))
-    if not outs:
+    if args.kind == 'e2e':
+        r = read_json(os.path.join(d, 'e2e.json')) or {}
+        with open(env('LAND_E2E_LIST'), 'rb') as f:
+            return 0 if r.get('ok') and r.get('list_sha256') == hashlib.sha256(f.read()).hexdigest() else 1
+    outs = parts_of(d)
+    if not outs or any(part_fault(d, p) for p in outs):
         return 1
-    for f in outs:
-        base = os.path.join(d, f[:-4])
-        if not os.path.exists(base + '.rc') or open(base + '.rc').read().strip() != 'rc=0' or os.path.getsize(base + '.err') != 0:
+    if args.kind == 'elab':
+        have = set(lines_of(open(os.path.join(d, 'NAMES')).read()))
+        want = set(lines_of(open(args.names).read())) if args.names else set()
+        # A name read with its generated definitions serves where the plain one is wanted.
+        if any(n not in have and '!' + n not in have for n in want):
+            return 1
+        if len(read_elab(d)) != len({n.lstrip('!') for n in have}):
             return 1
     return 0
+
+
+def read_elab(d):
+    """{name: {kind, module, type, generated, n, text}} of a run of the stage elab (elab_stmts.lean); {kind: missing} for a missing one."""
+    res = {}
+    for line in open(os.path.join(d, 'elab.out'), encoding='utf-8'):
+        p = line.rstrip('\n').split('\t')
+        res[p[0]] = {'kind': 'missing'} if p[1] == 'missing' else dict(zip(('kind', 'module', 'type', 'generated', 'n', 'text'), p[1:]))
+    return res
+
+
+def elab(args):
+    """Compare by elaborated statement the audited names whose declaration the sources do not show, and note where an
+    audited statement elaborates differently although its text is the same."""
+    s = read_json(os.path.join(args.run, 'static.json'))
+    a, b = read_elab(args.before), read_elab(args.after)
+    missing = {'kind': 'missing'}
+    out = {'before': args.before, 'after': args.after, 'compared': [], 'hold': [], 'drift': []}
+    for x in s['stmts']['not_found']:
+        n = x['name']
+        ea, eb = a.get(n, missing), b.get(n, missing)
+        if eb['kind'] == 'missing':
+            st = 'missing' + ('' if ea['kind'] != 'missing' else ' at the base too')
+        elif not x['audited_at_a']:
+            st = 'added'
+        elif ea['kind'] == 'missing':
+            st = 'missing at the base'
+        elif ea['kind'] != eb['kind']:
+            st = f"changed: a {ea['kind']} before, a {eb['kind']} now"
+        elif ea['type'] != eb['type']:
+            st = 'changed'
+        elif ea['generated'] != eb['generated']:
+            st = f"changed: the same statement, but the definitions generated with it differ ({ea['n']} before, {eb['n']} now)"
+        else:
+            st = 'unchanged'
+        out['compared'].append({'name': n, 'status': st, 'before': ea, 'after': eb})
+        if st not in ('unchanged', 'added'):
+            out['hold'].append(f'{n} {st} (elaborated; no declaration in the sources)')
+    # Every name audited at either side is in the environment there, and the texts compared above say the same thing.
+    done = {x['name'] for x in s['stmts']['not_found']} | {x['name'] for k in ('changed', 'added', 'removed') for x in s['stmts'][k]}
+    out['drift'] = sorted(n for n in a.keys() & b.keys() - done if a[n].get('type') != b[n].get('type'))
+    write_json(os.path.join(args.run, 'elab.json'), out)
 
 
 def machine(args):
@@ -216,7 +315,7 @@ def machine(args):
         diff = [d for d in difflib.unified_diff(la, lb, 'before', 'after', lineterm='', n=0) if not d.startswith(('---', '+++', '@@'))]
         out['files'].append({'file': f, 'status': 'differs', 'changed_lines': len(diff), 'sample': [d[:300] for d in diff[:12]]})
     for side, d in (('before', args.before), ('after', args.after)):
-        out[side + '_healthy'] = healthy(argparse.Namespace(kind='machine', dir=d)) == 0
+        out[side + '_healthy'] = healthy(argparse.Namespace(kind='machine', dir=d, names=None)) == 0
     out['identical'] = all(f['status'] == 'identical' for f in out['files']) and bool(out['files'])
     write_json(os.path.join(args.run, 'machine.json'), out)
 
@@ -236,6 +335,9 @@ def verdict_of(run):
     stages = [st for st in STAGES if s.get('stages', {}).get(st, {}).get('selected')]
     ran = m.get('build') == 'ran'
     if m.get('build') == 'skipped':
+        undecided = s.get('stmts', {}).get('undecided')
+        if undecided:
+            notes.append(f"audited statements not compared, since only a built environment has them: {len(undecided)} ({', '.join(undecided[:3])})")
         if m.get('static_only') == 'yes':
             notes.append('static checks only: nothing was built, audited or run on the corpus')
             if not reasons:
@@ -250,10 +352,13 @@ def verdict_of(run):
         elif m.get('audit_rc') != '0':
             reasons.append(f"scripts/check_audit.sh failed (rc {m.get('audit_rc')}; see audit.log)")
         else:
-            if 'passtable' in stages:
-                reasons += table_reasons(run)
-            if 'machine' in stages:
-                reasons += machine_reasons(run)
+            for st, why in (('elab', elab_reasons), ('passtable', table_reasons), ('machine', machine_reasons), ('link2census', census_reasons), ('e2e', e2e_reasons)):
+                if st in stages:
+                    reasons += why(run)
+            drift = (read_json(os.path.join(run, 'elab.json')) or {}).get('drift')
+            if drift:
+                notes.append(f"{len(drift)} audited statements have the same text and elaborate to another term (a changed `variable`, `open`, notation "
+                             f"or helper): {', '.join(drift[:5])}{', …' if len(drift) > 5 else ''}")
     else:
         return 'ERROR', ['the run did not finish'], notes
     if m.get('push_result') == 'stale':
@@ -311,6 +416,61 @@ def machine_reasons(run):
     return r
 
 
+def elab_reasons(run):
+    t = read_json(os.path.join(run, 'elab.json'))
+    if not t:
+        return ['audited statements that only the built environment has were not compared: the stage elab did not complete (see land.log)']
+    return [f'audited statement {h}' for h in t['hold']]
+
+
+def census_reasons(run):
+    after = os.path.join(run, 'link2census-after')
+    t = read_json(os.path.join(run, 'census.json'))
+    if not t:
+        return ['link-2 census comparison missing: the stage did not complete (see land.log)']
+    r = []
+    for side in ('before', 'after'):
+        d = os.path.join(run, 'link2census-' + side)
+        if not os.path.exists(os.path.join(d, MARKER['link2census'])):
+            r.append(f'link-2 census {side}: did not finish')
+        r += [f'link-2 census {side} {p}: {why}' for p in parts_of(d, 'census-') if (why := part_fault(d, p))]
+        want = len(lines_of(open(os.path.join(d, 'ROOTS')).read()))
+        if t['contracts_' + side] + len(t['errors_' + side]) != want:
+            r.append(f"link-2 census {side}: {t['contracts_' + side]} contracts and {len(t['errors_' + side])} not read, of {want} records")
+    if not t['same_roots']:
+        r.append('link-2 census: the records read before and after differ')
+    for k, what in (('plan', 'plans accepted before and refused now'), ('covered', 'plans covered before and not now'), ('arm', 'arms accepted before and refused now'),
+                    ('init', 'inits accepted before and refused now'), ('check', 'whole checks true before and false now')):
+        lost = t['kinds'][k]['lost']
+        if lost:
+            r.append(f"link 2, {what}: {len(lost)} ({'; '.join(lost[:3])})")
+    for k, what in (('mismatches', "verdicts the census's own mirror disagrees with"), ('errors', 'contracts not read')):
+        new = sorted(set(t[k + '_after']) - set(t[k + '_before']))
+        if new:
+            r.append(f"link-2 census, new {what}: {len(new)} ({'; '.join(new[:3])})")
+    tests = parts_of(after, 'test-')
+    r += [f'link-2 checker test {p[len("test-"):]} failed: {why}' for p in tests if (why := part_fault(after, p))]
+    gone = sorted(set(parts_of(os.path.join(run, 'link2census-before'), 'test-')) - set(tests))
+    r += [f'link-2 checker test {p[len("test-"):]} is gone' for p in gone]
+    return r
+
+
+def e2e_reasons(run):
+    t = read_json(os.path.join(run, 'e2e-after', 'e2e.json'))
+    if not t:
+        return ['end-to-end instances: no record, the stage did not complete (see land.log)']
+    m = meta_of(run)
+    r = [f'end-to-end instances: {e}' for e in t['errors']]
+    if t['proofs']['tree'] != m.get('tree'):
+        r.append(f"end-to-end instances: the record is of tree {t['proofs']['tree'][:12]}, not the merge's")
+    for c in t['contracts']:
+        if not c['ok']:
+            r.append(f"end-to-end instance {c['contract']}: {'; '.join(c['errors'])[:400]}")
+    if not r and not t['ok']:
+        r.append('end-to-end instances: the record is not ok')
+    return r
+
+
 def lst(items, fmt=str, n=SHOW):
     out = [f'- {fmt(i)}' for i in items[:n]]
     if len(items) > n:
@@ -328,6 +488,9 @@ def report(args):
     s = read_json(os.path.join(run, 'static.json')) or {}
     t = read_json(os.path.join(run, 'table.json'))
     mc = read_json(os.path.join(run, 'machine.json'))
+    el = read_json(os.path.join(run, 'elab.json'))
+    ce = read_json(os.path.join(run, 'census.json'))
+    ee = read_json(os.path.join(run, 'e2e-after', 'e2e.json'))
     L = [f"# Landing {m.get('name', os.path.basename(run))}: {verdict}", '']
     L += [f"- base: `{m.get('base', '?')}` (tree `{m.get('base_tree', '?')[:12]}`)",
           *[f"- tip `{x['name']}`: `{x['sha']}`" for x in m['tips']],
@@ -341,7 +504,7 @@ def report(args):
         L += ['## Diff `base..merge`', '```', *s['diffstat'].split('\n')[-60:], '```', '']
         L += ['## Stage selection']
         for st, v in s['stages'].items():
-            L.append(f"- {st}: {'selected' if v['selected'] else 'not selected'}" + (f", {v['npaths']} matching paths, e.g. {', '.join(v['paths'][:4])}" if v['npaths'] else ''))
+            L.append(f"- {st}: {'selected' if v['selected'] else 'not selected'}" + (f", {v['npaths']} {v['what']}, e.g. {', '.join(v['paths'][:4])}" if v['npaths'] else ''))
         L += ['', '## Static checks',
               f"- protected files touched: {', '.join(s['hold_files']) or 'none'}",
               f"- {AUDIT_LEAN}: {s['audit_lean']}",
@@ -362,6 +525,13 @@ def report(args):
     if m.get('build') == 'ran':
         L += ['## Build and audit', f"- base build: rc {m.get('base_build_rc', 'not needed')}" + (' (baseline computed in this run)' if m.get('base_ran') == 'yes' else ''),
               f"- build: rc {m.get('build_rc')}", f"- audit (scripts/check_audit.sh): rc {m.get('audit_rc', 'not run')}", '']
+    if el:
+        L += ['## Statements compared by elaborated type (no declaration in the sources)', f"- before `{el['before']}`, after `{el['after']}`"]
+        for x in el['compared']:
+            L.append(f"- `{x['name']}`: {x['status']}")
+            if x['status'].startswith('changed'):
+                L += [f"  - old `{x['before'].get('type')}` `{x['before'].get('text', '')}`", f"  - new `{x['after'].get('type')}` `{x['after'].get('text', '')}`"]
+        L += [f"- same text, another elaborated term (information): {len(el['drift'])}", *[f'  - {n}' for n in el['drift'][:SHOW]], '']
     if t:
         L += ['## PassTable', f"- before: `{t['before']['dir']}` ({t['before']['head']}); {m.get('passtable_before', '')}",
               f"- after: `{t['after']['dir']}` ({t['after']['head']}); {m.get('passtable_after', '')}",
@@ -381,10 +551,34 @@ def report(args):
             if f['status'] != 'identical':
                 L += [f"  - {f['file']}: {f['status']}", *[f'    {x}' for x in f.get('sample', [])]]
         L.append('')
+    if ce:
+        L += ['## Link-2 census', f"- before `{ce['before']}`, after `{ce['after']}`; {m.get('link2census_before', '')} / {m.get('link2census_after', '')}",
+              f"- contracts {ce['contracts_before']} -> {ce['contracts_after']}; not read {len(ce['errors_before'])} -> {len(ce['errors_after'])}; mismatches {len(ce['mismatches_before'])} -> {len(ce['mismatches_after'])}"]
+        names = {'plan': 'plans accepted', 'covered': 'plans covered', 'arm': 'arms accepted', 'init': 'inits accepted', 'check': 'whole checks true'}
+        L += [f"- {names[k]}: {v['before']} -> {v['after']} of {v['of']} ({len(v['gained'])} gained, {len(v['lost'])} lost)" for k, v in ce['kinds'].items()]
+        for p in parts_of(os.path.join(run, 'link2census-after'), 'test-'):
+            L.append(f"- checker test {p[len('test-'):]}: {part_fault(os.path.join(run, 'link2census-after'), p) or 'passed'}")
+        for k, v in ce['kinds'].items():
+            if v['lost']:
+                L += [f'### {names[k]}: lost', *lst(v['lost'], n=200)]
+        for k in ('arm', 'init', 'check', 'plan'):
+            if ce['kinds'][k]['gained']:
+                L += [f'### {names[k]}: gained', *lst(ce['kinds'][k]['gained'])]
+        L.append('')
+    if ee:
+        pc = ee['proofs']
+        L += ['## End-to-end instances', f"- record `{os.path.join(run, 'e2e-after', 'e2e.json')}`; {m.get('e2e_after', '')}",
+              f"- proofs `{pc['commit'][:12]}` (tree `{pc['tree'][:12]}`), Fe `{ee['compilers']['fe'][:12]}`, Sonatina `{ee['compilers']['sonatina'][:12]}`, {ee['flags']}; "
+              f"{ee['seconds']} s, peak process {ee['peak_process_mb']} MB, peak scope {ee['peak_scope_mb']} MB"]
+        for c in ee['contracts']:
+            ax = sorted({a for x in c['theorems'].values() for a in x.get('axioms', [])})
+            L.append(f"- {c['contract']}: {'holds' if c['ok'] else 'FAILS: ' + '; '.join(c['errors'])[:800]}; {c.get('init_bytes', '?')} B init, {c.get('runtime_bytes', '?')} B runtime, "
+                     f"{c.get('modules', 0)} modules, {c['seconds']} s, axioms: {', '.join(ax) or '-'}")
+        L.append('')
     times = [(k[len('time_'):], v) for k, v in m.items() if k.startswith('time_')]
     if times:
         L += ['## Timings (seconds)', *[f'- {k}: {v}' for k, v in times], '']
-    L += ['## Files', f'- directory `{run}`; logs: land.log, build.log, audit.log; facts: meta.tsv, static.json, table.json, machine.json']
+    L += ['## Files', f'- directory `{run}`; logs: land.log, build.log, audit.log; facts: meta.tsv, static.json, elab.json, table.json, machine.json, census.json, e2e-after/e2e.json']
     with open(os.path.join(run, 'REPORT.md'), 'w') as f:
         f.write('\n'.join(L) + '\n')
     v = {'name': m.get('name'), 'verdict': verdict, 'reasons': reasons, 'notes': notes, 'base': m.get('base'), 'base_tree': m.get('base_tree'),
@@ -392,6 +586,8 @@ def report(args):
          'merge_pushed': m.get('merge_pushed', 'no'), 'push_requested': m.get('push_requested') == 'yes', 'pushed': m.get('pushed') == 'yes',
          'stages': [st for st, x in s.get('stages', {}).items() if x['selected']],
          'accepted_before': t['accepted_before'] if t else None, 'accepted_after': t['accepted_after'] if t else None,
+         'link2': {k: [v['before'], v['after']] for k, v in ce['kinds'].items()} if ce else None,
+         'e2e': {c['contract']: c['ok'] for c in ee['contracts']} if ee else None,
          'report': os.path.join(run, 'REPORT.md')}
     write_json(os.path.join(run, 'verdict.json'), v)
     if args.landings:
@@ -415,8 +611,11 @@ def main():
     p = sub.add_parser('machine')
     p.add_argument('run'), p.add_argument('before'), p.add_argument('after')
     p.set_defaults(fn=machine)
+    p = sub.add_parser('elab')
+    p.add_argument('run'), p.add_argument('before'), p.add_argument('after')
+    p.set_defaults(fn=elab)
     p = sub.add_parser('healthy')
-    p.add_argument('kind', choices=STAGES), p.add_argument('dir')
+    p.add_argument('kind', choices=STAGES), p.add_argument('dir'), p.add_argument('--names')
     p.set_defaults(fn=healthy)
     p = sub.add_parser('report')
     p.add_argument('run')

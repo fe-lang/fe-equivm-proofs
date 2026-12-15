@@ -5,7 +5,8 @@ import Fe.Sonatina.Link2.Read
 # Unit test for Link 2 M4 structural checkers on real `FeERC20` and `WETH9` artifacts
 
 Run with:
-`lake lean scripts/EventsCheckTest.lean -- --run scripts/EventsCheckTest.lean`
+`lake lean scripts/EventsCheckTest.lean -- --run scripts/EventsCheckTest.lean CORPUS` (or the corpus in `FE_LINK2_CORPUS`);
+the landing stage `link2census` runs it.
 -/
 
 open Lean Fe.IR Fe.Link2 Fe.Link2.Events Fe.Sonatina.H
@@ -111,9 +112,19 @@ def testContract (label : String) (dir : System.FilePath) (name : String)
       allOk := (← checkOne s!"assertMsgBlockOk {fnSym}.block{blkId} (missing block)" false) && allOk
   pure allOk
 
-def main : IO UInt32 := do
+/-- The corpus: the first argument, or else the environment variable `FE_LINK2_CORPUS`: a directory with `top265-O0/` and
+    `e2e-O1v/` (the landing tools' `LAND_CORPUS`). -/
+def corpusRoot (args : List String) : IO System.FilePath := do
+  let some root := args.head? <|> (← IO.getEnv "FE_LINK2_CORPUS")
+    | throw <| IO.userError "no corpus: give its directory as the argument or in FE_LINK2_CORPUS"
+  for d in ["top265-O0", "e2e-O1v"] do
+    unless ← (System.FilePath.mk root / d).isDir do throw <| IO.userError s!"no directory {d} in the corpus {root}"
+  return root
+
+def main (args : List String) : IO UInt32 := do
+  let root ← corpusRoot args
   let ok1 ← testContract "FeERC20 (-O1 --verified)"
-    "/home/sean/code/fe-correctness-scratch/provable-pipeline/s4/v25/e2e-o1v-targets/FeERC20"
+    (root / "e2e-O1v" / "FeERC20")
     "FeERC20"
     [("impl_trait_Transfer__emit__gcd5c", 3), ("impl_trait_Approval__emit__gcd5c", 3)]
     ["emit__g870b", "emit__g217c"]
@@ -122,7 +133,7 @@ def main : IO UInt32 := do
      ("__FeERC20_recv_0_2", 3, "ERC20: insufficient allowance"),
      ("__FeERC20_recv_0_2", 6, "ERC20: insufficient balance")]
   let ok2 ← testContract "WETH9 (corpus-v25)"
-    "/home/sean/code/fe-correctness-scratch/provable-pipeline/corpus-v25/top265-O0/WETH9"
+    (root / "top265-O0" / "WETH9")
     "WETH9"
     [("impl_trait_Deposit__emit__gcd5c", 2),
      ("impl_trait_Withdrawal__emit__gcd5c", 2),

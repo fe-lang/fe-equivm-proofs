@@ -1,4 +1,4 @@
-# Settings of the landing tools.  Sourced by land.sh, queue.sh, runpt.sh and runmachine.sh; every
+# Settings of the landing tools.  Sourced by land.sh, queue.sh and the run*.sh; every
 # LAND_* value can be overridden from the environment.
 
 export PATH="$HOME/.elan/bin:$PATH"
@@ -57,18 +57,37 @@ feproofs-O1v:$LAND_CORPUS/feproofs/O1v feproofs-Osv:$LAND_CORPUS/feproofs/Osv to
 # minus the 6 Precompiles/Modexp sidecars hitting zero.[@layout_4; 64] in H/Parse.lean (see notes).
 : "${LAND_EXPECT_SIDECARS:=604}"
 
-# The stages, selected by the paths a landing's diff touches: an extended regular expression per stage,
-# matched against each changed path.  `--all-stages` selects every stage.  To add a stage: name it here, give
-# it a regular expression, write its runner (like runmachine.sh), and add it to the STAGES of land.sh and
-# check.py.
-#   passtable  scripts/PassTable.lean over the corpus (runpt.sh), compared with the base's table
-#   machine    scripts/MachineSteps.lean and scripts/PlaceCheckCount.lean (runmachine.sh), compared byte for byte
+# The link-2 census: the roots of the lowering records (`*.link2.json`) that scripts/Link2Census.lean reads, shared out to
+# LAND_LINK2_PARTS runs; each run elaborates the script and loads its modules (4 GB, most of it mapped files the runs share).
+: "${LAND_LINK2_ROOTS:=$LAND_CORPUS/top265-O0 $LAND_CORPUS/feproofs/O0 $LAND_CORPUS/e2e-O1v}"
+: "${LAND_LINK2_PARTS:=6}"
+# The end-to-end instances: the list (contracts, compilers, the sha256 of every input), the directory its paths are below, and
+# the seconds one generator run or one module may take.
+if [ -z "${LAND_E2E_LIST:-}" ]; then LAND_E2E_LIST=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/e2e.json; fi
+: "${LAND_E2E_ROOT:=$LAND_CORPUS/e2e-O1v}"
+: "${LAND_E2E_TIMEOUT:=1200}"
+
+# The stages, selected by the paths a landing's diff touches: an extended regular expression per stage
+# (LAND_STAGE_<NAME>), matched against each changed path, and, where there is one, an expression for scripts
+# (LAND_ROOTS_<NAME>): a change to any module they import, directly or not, at the base or the merge, selects the stage too.  `--all-stages` selects
+# every stage.  To add a stage, see README.md.
+#   elab        the statements the sources do not show (elab_stmts.lean), compared with the base's; selected by check.py when
+#               an audited name has no declaration in the sources, so it has no expression here
+#   passtable   scripts/PassTable.lean over the corpus (runpt.sh), compared with the base's table
+#   machine     scripts/MachineSteps.lean and scripts/PlaceCheckCount.lean (runmachine.sh), compared byte for byte
+#   link2census scripts/Link2Census.lean over the lowering records, compared with the base's verdicts, and the checker tests
+#   e2e         the end-to-end instances on the merge (rune2e.sh); what a generated instance may import is all of Fe/
 : "${LAND_STAGE_PASSTABLE:=^(Fe/Sonatina/Stage3/Steps|Fe/Sonatina/Cfg|Fe/Sonatina/H)(/|\\.lean\$)|^scripts/PassTable\\.lean\$}"
 : "${LAND_STAGE_MACHINE:=^(Fe/Sonatina/Steps|Fe/Sonatina/Stage3/Place)(/|\\.lean\$)|^Fe/Sonatina/(SpillLink|SpillExec|Sidecar)\\.lean\$|^scripts/(MachineSteps|PlaceCheckCount)\\.lean\$}"
+: "${LAND_STAGE_LINK2CENSUS:=^Fe/Sonatina/Link2/|^scripts/(Link2Census|[A-Za-z0-9]*CheckTest)\\.lean\$}"
+: "${LAND_ROOTS_LINK2CENSUS:=^scripts/(Link2Census|[A-Za-z0-9]*CheckTest)\\.lean\$}"
+: "${LAND_STAGE_E2E:=^Fe/|^scripts/GenInstance\\.lean\$}"
 
 # A landing touching any of these paths is HOLD.  (`scripts/Audit.lean`: only a change outside its name lists.)
 : "${LAND_HOLD_PATHS:=(^|/)(lean-toolchain|lake-manifest\\.json|lakefile[^/]*)\$|^scripts/check_audit\\.sh\$|^scripts/land/}"
 
 export LAND_WORKTREE LAND_LOCK LAND_STATE LAND_REMOTE LAND_CHAIN LAND_BRANCH_PREFIX LAND_CORPUS LAND_SPLITS LAND_STREAMS \
   LAND_BUILD_THREADS LAND_BUILD_NICE LAND_BUILD_MEM \
-  LAND_TMP LAND_PT_PARTS LAND_MACHINE_ROOTS LAND_MACHINE_KINDS LAND_EXPECT_SIDECARS LAND_STAGE_PASSTABLE LAND_STAGE_MACHINE LAND_HOLD_PATHS
+  LAND_TMP LAND_PT_PARTS LAND_MACHINE_ROOTS LAND_MACHINE_KINDS LAND_EXPECT_SIDECARS LAND_STAGE_PASSTABLE LAND_STAGE_MACHINE LAND_HOLD_PATHS \
+  LAND_LINK2_ROOTS LAND_LINK2_PARTS LAND_STAGE_LINK2CENSUS LAND_ROOTS_LINK2CENSUS \
+  LAND_E2E_LIST LAND_E2E_ROOT LAND_E2E_TIMEOUT LAND_STAGE_E2E
