@@ -680,11 +680,11 @@ theorem initEffects_exec {P : Program} {effects : Array EntryEffect}
       CellsKeep s.cells.size s s' ∧
       EffectsOk effs ∧
       ∀ q e, effects.find? (·.provider == q) = some e →
-        ∃ rf, (effs.find? (·.1 == q)).map (·.2) = some rf ∧ EffectRefRel P e rf :=
-  entryEffects_exec (List.all_eq_true.mp he) s w
+        ∃ rf, (effs.find? (·.1 == q)).map (·.2) = some rf ∧ EffectRefRel I P e rf :=
+  entryEffects_exec (fun e h => by simp [recvEffectOk, List.all_eq_true.mp he e h]) s w
 
 /-- `initArgsOk` gives `ArgsRel` for calling `P.contract.init.func` given extracted args and `initEffects_exec`. -/
-private theorem initArgsOk_rel {P : Program} {W : W} {s : InterpState} {env : HEnv}
+private theorem initArgsOk_rel {I : ExecutionEnv} {P : Program} {W : W} {s : InterpState} {env : HEnv}
     {ex : List (Nat × Nat × Class)} {fields : Array Value} {args : Array Value} {effs : Array (Nat × Ref)}
     {ps : List ParamRec} {os : List Fe.Sonatina.Operand} {vs : List Fe.Sonatina.H.Val}
     (hok : initArgsOk P ex ps os = true)
@@ -694,7 +694,7 @@ private theorem initArgsOk_rel {P : Program} {W : W} {s : InterpState} {env : HE
     (hargs : P.contract.init.decode.isSome →
       ∀ (j fIdx : Nat), P.contract.init.argFields[j]? = some fIdx → args[j]? = fields[fIdx]?)
     (heff : ∀ q e, P.contract.init.effects.find? (·.provider == q) = some e →
-      ∃ rf, (effs.find? (·.1 == q)).map (·.2) = some rf ∧ EffectRefRel P e rf) :
+      ∃ rf, (effs.find? (·.1 == q)).map (·.2) = some rf ∧ EffectRefRel I P e rf) :
     List.Forall₂ (InputRel W s args effs) ps vs := by
   induction ps generalizing os vs with
   | nil =>
@@ -762,7 +762,7 @@ private theorem initArgsOk_rel {P : Program} {W : W} {s : InterpState} {env : HE
             cases hsrc : e.source with
             | contractField idx =>
               rw [hsrc] at hfs hrel
-              rw [hrel.2 sp a hfs]
+              rw [hrel.2.1 sp a hfs]
               exact ⟨rfl, rfl, rfl, rfl⟩
             | rootProvider => simp [hsrc] at hfs
             | usesParam _ => simp [hsrc] at hfs

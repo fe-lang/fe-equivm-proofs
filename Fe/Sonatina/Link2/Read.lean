@@ -15,8 +15,9 @@ natural number (an immediate's word a decimal string), every tag is one of the w
 
 - Classes (tip T4b): the record writes the compiler's runtime class of each U parameter, of each argument of the body
   and of the result; the classes it has no `Class` for it marks `{"unsupported": kind}`, with a `class` gap, or, in
-  version 3, as a pointer `scalar`, a `providerRef` of code or of a storage lane, a `constRef` or an `objectRef`, which
-  the reader parses strictly and keeps as the kind (`RecClass.kind`), so that each is refused as before.  The
+  version 3, as a pointer `scalar`, a `providerRef` of a part of code or of a storage lane, a `constRef` or an
+  `objectRef`, which the reader parses strictly and keeps as the kind (`RecClass.kind`), so that each is refused as
+  before; a `providerRef` of a whole immutable field is the class `.stateRef .code`.  The
   reader takes each such class from the N type (`classOf`, as the checker does), and keeps it when the compiler's class
   is that class's (`agrees`: a view passed by value is what it reaches; `aggregate` an aggregate, `scalar` a fixed
   string, `providerRef` a reference to a zero-sized place); else the plan is not read, with the reason (a class that
@@ -110,9 +111,11 @@ def viewIsLane (j : Json) : R Bool := do
   | _ => throw s!"not a view: {j.compress}"
 
 /-- A class as the record writes it: `{"word": {"bits", "signed"}}`, `"erased"`, `{"stateRef": space}`,
-    `{"unsupported": kind}`, or one of the four shapes of version 3 the proof has no `Class` for, each read as its kind:
-    `{"scalar": {"role": "pointer", "space": "memory", "word": {"bits", "signed"}}}`, `{"providerRef": {"space",
-    "view"}}` (of `code`, or of a `storage` or `transient` lane), `{"constRef": {"view"}}` and `{"objectRef": {"view"}}`. -/
+    `{"unsupported": kind}`, a whole immutable field `{"providerRef": {"space": "code", "view": "whole"}}`, which is the
+    reference into code `.stateRef .code`, or one of the four shapes of version 3 the proof has no `Class` for, each read
+    as its kind: `{"scalar": {"role": "pointer", "space": "memory", "word": {"bits", "signed"}}}`, `{"providerRef":
+    {"space", "view"}}` (of a part of `code`, or of a `storage` or `transient` lane), `{"constRef": {"view"}}` and
+    `{"objectRef": {"view"}}`. -/
 def cls (j : Json) : R RecClass := do
   if j == .str "erased" then return .known .erased
   match ← tagged "a class" j with
@@ -137,7 +140,9 @@ def cls (j : Json) : R RecClass := do
   | ("providerRef", p) =>
     exactKeys "a provider reference class" ["space", "view"] p
     let space ← p.getObjValAs? String "space"
-    let lane ← viewIsLane (← p.getObjVal? "view")
+    let view ← p.getObjVal? "view"
+    if space == "code" && view == .str "whole" then return .known (.stateRef .code)
+    let lane ← viewIsLane view
     unless space == "code" || (lane && ["storage", "transient"].contains space) do
       throw s!"not a provider reference class: {j.compress}"
     return .kind "providerRef"

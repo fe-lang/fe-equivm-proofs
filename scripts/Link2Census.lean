@@ -677,6 +677,10 @@ def armEffectWhy (P : Program) (e : EntryEffect) : Option String :=
   | .rootProvider => if (emptyVal? P (P.types.size + 1) e.ty).isSome then none else some "effect: root provider holds data"
   | .usesParam _ => some "effect: uses param"
 
+/-- `recvEffectOk`'s refusal: `armEffectWhy`, but for an immutable field. -/
+def recvEffectWhy (P : Program) (e : EntryEffect) : Option String :=
+  if recvEffectOk P e then none else armEffectWhy P e
+
 /-- `recvTailOk`'s first refusal. -/
 def recvTailWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
     (vRoot? : Option Nat) (vRes? : Option (Nat × Class)) (stmts : List HStmt) (term : HTerm)
@@ -695,18 +699,19 @@ def recvTailWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
   | some _, _, _ => some "recv shape: return_value"
   | none, _, _ => some "recv shape: evm_return"
 
-/-- `recvArmAndTailOk`'s first refusal. -/
+/-- `recvCodeArmTailOk`'s first refusal. -/
 def recvArmAndTailWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
     (vRoot? : Option Nat) (ex : List (Nat × Nat × Class)) (stmts : List HStmt) (term : HTerm)
     (used : Nat := 0) : Option String :=
-  match stmts with
+  let q := takeCodeAddrs (vRoot?.toList ++ ex.map (·.2.1)) stmts
+  match q.2 with
   | ⟨resArm, .base (.call gArm opsArm)⟩ :: rest =>
     match recOf fns gArm with
     | none => some "arm callee: no record"
     | some rArm =>
       if rArm.func? != some arm.func then some "arm callee: another body"
       else if rArm.arity != (if arm.decode.isSome then arm.argFields.size else 0) then some "arm callee: arity"
-      else if !armArgsOk P arm vRoot? ex rArm.params opsArm then some "arm callee: arguments"
+      else if !armArgsOk P arm vRoot? ex q.1 rArm.params opsArm then some "arm callee: arguments"
       else match closureWhy P M fns rArm "arm" used with
         | some w => some w
         | none =>
@@ -758,7 +763,7 @@ def recvWhy (P : Program) (M : HModule) (fns : List FnRec) (i : Nat) (w : String
   match P.contract.runtime.arms[i]? with
   | some arm =>
     if !rootEmpty P then some "root provider holds data"
-    else match arm.effects.toList.findSome? (armEffectWhy P) with
+    else match arm.effects.toList.findSome? (recvEffectWhy P) with
       | some why => some why
       | none =>
         if !synthOk fns w (.recvAbi i) then some "ABI function: no record"

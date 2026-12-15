@@ -14,12 +14,15 @@ The compiler synthesizes the runtime section's root function (`build_dispatch_ro
   (`defaultOk`); each case's key is the selector of the first non-fallback arm that has it, and its block calls that
   arm's ABI function (`casesOk`), every non-fallback arm's selector a case's.  A block that calls an ABI function is
   `call w; unreachable`.
-- B5 / S6, an ABI function (`recvOk`), for an arm whose effects are contract fields `effectSlot?` places or root
-  providers whose types hold no data, of a program whose root provider holds no data: after `entryStart?`, an optional
+- B5 / S6, an ABI function (`recvOk`), for an arm whose effects are contract fields `effectSlot?` places, immutable
+  fields (`codeField?`) or root providers whose types hold no data, of a program whose root provider holds no data: after `entryStart?`, an optional
   `v_root = obj.alloc _`, optional `decode` call (with `extract_value` projections when `rDec.ret = .agg cs`, or
-  `aggRetOk` when `rDec.ret = .erased`), the call of the arm's body on decoded arguments and effect arguments, and
+  `aggRetOk` when `rDec.ret = .erased`), the addresses of the immutable fields (`takeCodeAddrs`), the call of the arm's body on decoded arguments and effect arguments, and
   either `evm_return 0 0` (`arm.returnValue = none`) or `call return_value ...; unreachable` with `noRet` on
   `return_value` (`arm.returnValue = some`).
+- An immutable field's address is `s = evm_code_size; x = add s n`, `n` the two's complement of the field's distance from
+  the end of the code; fe-spec's `fieldRef` computes the same address (`fieldRef_code`).  The arm's body gets it as a
+  reference into code, `.stateRef .code`, and reads it with `evm_code_load` (`codeRoot1Ok`, `Link2/Obj.lean`).
 - The arms the plan leaves out (`Plan.uncovered`, decision D-B) are not checked: the runtime claim excludes the calls
   that pick them (`Plan.Covers`).
 -/
@@ -64,6 +67,34 @@ def armEffectOk (P : Program) (e : EntryEffect) : Bool :=
   | .contractField index => (fieldSlot? P index).isSome
   | .rootProvider => (emptyVal? P (P.types.size + 1) e.ty).isSome
   | .usesParam _ => false
+
+/-- How far before the end of the code `fieldRef` places the immutable field `index`, in bytes. -/
+def codeField? (P : Program) (index : Nat) : Option Nat :=
+  (P.contract.fields[index]?).bind fun field =>
+    if field.space = .code ∧ (P.contract.codeSlotCount - field.slot.val.toNat) * 32 ≤ wordMod then
+      some ((P.contract.codeSlotCount - field.slot.val.toNat) * 32)
+    else none
+
+/-- The byte offset in the code of what lies `off` bytes before its end, as `fieldRef` computes it. -/
+def codeAddr (I : ExecutionEnv) (off : Nat) : Nat :=
+  ((UInt256.ofNat I.code.size).toNat + wordMod - off) % wordMod
+
+/-- An arm effect accepted at runtime entry: what `armEffectOk` accepts, or an immutable field (`codeField?`). -/
+def recvEffectOk (P : Program) (e : EntryEffect) : Bool :=
+  armEffectOk P e || match e.source with
+    | .contractField index => (codeField? P index).isSome
+    | _ => false
+
+/-- The leading pairs `s = evm_code_size; x = add s n` of an arm's ABI code, the addresses of immutable fields: the
+    variable `x` and the immediate `n` of each, and what follows.  No pair sets a variable in `avoid` or the `x` of
+    another. -/
+def takeCodeAddrs (avoid : List Nat) : List HStmt → List (Nat × Nat) × List HStmt
+  | ⟨[(s, ts)], .base (.evm .codeSize [])⟩ :: ⟨[(x, tx)], .base (.bin .add (.var s') (.imm 256 n))⟩ :: rest =>
+    if s' = s ∧ s ∉ avoid ∧ x ∉ avoid then
+      ((x, n) :: (takeCodeAddrs (x :: avoid) rest).1, (takeCodeAddrs (x :: avoid) rest).2)
+    else ([], ⟨[(s, ts)], .base (.evm .codeSize [])⟩ ::
+      ⟨[(x, tx)], .base (.bin .add (.var s') (.imm 256 n))⟩ :: rest)
+  | stmts => ([], stmts)
 
 /-- An expression producing an aggregate value directly, via `forward`, or via a pure-body call. -/
 def aggExpr (recCall : FuncId → Bool) (recVar : ValueId → Bool) : Expr → Bool
@@ -132,9 +163,10 @@ def takeExtracts (vRoot? : Option Nat) (vMsg : Nat) (cs : Fields) (seen : List N
   | rest => some ([], rest)
 
 /-- One U argument `o` of the arm call against `rArm.params`: decoded field `arm.argFields[j]` from `ex`, or an
-    effect of `arm.effects` (slot immediate for a contract field, `vRoot` for a `rootProvider`). -/
+    effect of `arm.effects` (slot immediate for a contract field, the address `cv` computes for an immutable field,
+    `vRoot` for a `rootProvider`). -/
 def armArgOk (P : Program) (arm : ArmPlan) (vRoot? : Option Nat) (ex : List (Nat × Nat × Class))
-    (p : ParamRec) (o : Fe.Sonatina.Operand) : Bool :=
+    (cv : List (Nat × Nat)) (p : ParamRec) (o : Fe.Sonatina.Operand) : Bool :=
   match p.input with
   | .param j =>
     arm.decode.isSome &&
@@ -151,16 +183,21 @@ def armArgOk (P : Program) (arm : ArmPlan) (vRoot? : Option Nat) (ex : List (Nat
       | .contractField index =>
         match fieldSlot? P index with
         | some (sp, a) => decide (p.cls = .stateRef sp) && o == .imm 256 a
-        | none => false
+        | none =>
+          match codeField? P index with
+          | some off => decide (p.cls = .stateRef .code) && match o with
+            | .var x => cv.any fun q => q.1 == x && q.2 + off == wordMod
+            | _ => false
+          | none => false
       | .rootProvider =>
         decide (p.cls = .zeroRef) && (match vRoot? with | some v => o == .var v | none => false)
       | .usesParam _ => false
     | none => false
 
-def armArgsOk (P : Program) (arm : ArmPlan) (vRoot? : Option Nat) (ex : List (Nat × Nat × Class)) :
-    List ParamRec → List Fe.Sonatina.Operand → Bool
+def armArgsOk (P : Program) (arm : ArmPlan) (vRoot? : Option Nat) (ex : List (Nat × Nat × Class))
+    (cv : List (Nat × Nat)) : List ParamRec → List Fe.Sonatina.Operand → Bool
   | [], [] => true
-  | p :: ps, o :: os => armArgOk P arm vRoot? ex p o && armArgsOk P arm vRoot? ex ps os
+  | p :: ps, o :: os => armArgOk P arm vRoot? ex cv p o && armArgsOk P arm vRoot? ex cv ps os
   | _, _ => false
 
 /-- One U argument `o` of `return_value` against `rRet.params`: `vRoot` at `.zeroRef` for `.param 0`, `vRes` at
@@ -197,9 +234,11 @@ def recvTailOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
     | none => false
   | _, _, _ => false
 
-/-- The arm call and tail of an arm's ABI block after optional `decode` and `extract_value`s. -/
+/-- The arm call and tail of an arm's ABI block after optional `decode` and `extract_value`s and the addresses `cv` of
+    immutable fields. -/
 def recvArmAndTailOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
-    (vRoot? : Option Nat) (ex : List (Nat × Nat × Class)) (stmts : List HStmt) (term : HTerm) (used : Nat := 0) : Bool :=
+    (vRoot? : Option Nat) (ex : List (Nat × Nat × Class)) (cv : List (Nat × Nat)) (stmts : List HStmt) (term : HTerm)
+    (used : Nat := 0) : Bool :=
   match stmts, term with
   | ⟨resArm, .base (.call gArm opsArm)⟩ :: rest, term =>
     match recOf fns gArm with
@@ -209,7 +248,7 @@ def recvArmAndTailOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPl
       let used' := used + budgetOf B rArm.symbol
       decide (rArm.func? = some arm.func) &&
         rArm.arity == (if arm.decode.isSome then arm.argFields.size else 0) &&
-        armArgsOk P arm vRoot? ex rArm.params opsArm &&
+        armArgsOk P arm vRoot? ex cv rArm.params opsArm &&
         (List.range (if arm.decode.isSome then arm.argFields.size else 0)).all (fun i => !isErasedCapParamP P rArm i) &&
         decide (used' < Fe.Sonatina.H.heapBudget) &&
         checkFnsB B P M fs &&
@@ -222,12 +261,19 @@ def recvArmAndTailOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPl
     | none => false
   | _, _ => false
 
+/-- The addresses of immutable fields (`takeCodeAddrs`), the arm call and the tail of an arm's ABI block after optional
+    `decode` and `extract_value`s. -/
+def recvCodeArmTailOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan) (vRoot? : Option Nat)
+    (ex : List (Nat × Nat × Class)) (stmts : List HStmt) (term : HTerm) (used : Nat := 0) : Bool :=
+  let q := takeCodeAddrs (vRoot?.toList ++ ex.map (·.2.1)) stmts
+  recvArmAndTailOk P M fns arm vRoot? ex q.1 q.2 term used
+
 /-- The body of an arm's ABI block after optional `obj.alloc`: optional `decode` call + `extract_value`s, arm
     call, and tail (`evm_return 0 0` or `return_value` + `unreachable`). -/
 def recvDecodeAndRestOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
     (vRoot? : Option Nat) (stmts : List HStmt) (term : HTerm) : Bool :=
   match arm.decode with
-  | none => recvArmAndTailOk P M fns arm vRoot? [] stmts term 0
+  | none => recvCodeArmTailOk P M fns arm vRoot? [] stmts term 0
   | some dec =>
     match stmts with
     | ⟨resDec, .base (.call gDec opsDec)⟩ :: rest =>
@@ -243,18 +289,18 @@ def recvDecodeAndRestOk (P : Program) (M : HModule) (fns : List FnRec) (arm : Ar
           match rDec.ret, resDec with
           | .erased, [] =>
             arm.argFields.isEmpty && aggRetOk P (P.funcs.size + 1) dec &&
-              recvArmAndTailOk P M fns arm vRoot? [] rest term used
+              recvCodeArmTailOk P M fns arm vRoot? [] rest term used
           | .agg cs, [(vMsg, _)] =>
             vRoot?.all (· != vMsg) &&
               arm.argFields.toList.all (fun field => (cs.get? field).isSome) &&
               match takeExtracts vRoot? vMsg cs [] rest with
-              | some (ex, rest') => recvArmAndTailOk P M fns arm vRoot? ex rest' term used
+              | some (ex, rest') => recvCodeArmTailOk P M fns arm vRoot? ex rest' term used
               | none => false
           | _, _ => false
       | none => false
     | _ => false
 
-/-- B5 / S6: the ABI function `w` of arm `i`, every effect a contract field `effectSlot?` places or a
+/-- B5 / S6: the ABI function `w` of arm `i`, every effect a contract field `effectSlot?` places, an immutable field or a
     `rootProvider` whose type holds no data, the root provider holding no data: after `entryStart?`, a block with no
     phi with optional `obj.alloc`, optional `decode` call + `extract_value`s, the call of the arm's body, and
     `evm_return 0 0` or `call return_value ...; unreachable`; the plan table records `w` as arm `i`'s. -/
@@ -262,7 +308,7 @@ def recvOk (P : Program) (M : HModule) (fns : List FnRec) (i : Nat) (w : String)
   match P.contract.runtime.arms[i]? with
   | some arm =>
     rootEmpty P &&
-      arm.effects.toList.all (armEffectOk P) &&
+      arm.effects.toList.all (recvEffectOk P) &&
       synthOk fns w (.recvAbi i) &&
       match M.func? w with
       | some f =>
@@ -529,34 +575,58 @@ theorem rootObject_exec {P : Program} (h : rootEmpty P = true) {I : ExecutionEnv
   obtain ⟨id, s', hx, -⟩ := rootObject_exec_cell h s w
   exact ⟨.ref (.cell id []), s', hx⟩
 
-/-- How an accepted entry effect relates to its `Ref`. -/
-def EffectRefRel (P : Program) (e : EntryEffect) (ref : Ref) : Prop :=
+/-- How an accepted entry effect relates to its `Ref` in a run under `I`. -/
+def EffectRefRel (I : ExecutionEnv) (P : Program) (e : EntryEffect) (ref : Ref) : Prop :=
   plainRef ref = true ∧
   match e.source with
-  | .contractField idx => ∀ sp a, fieldSlot? P idx = some (sp, a) → ref = .host sp a none
+  | .contractField idx => (∀ sp a, fieldSlot? P idx = some (sp, a) → ref = .host sp a none) ∧
+    ∀ off, codeField? P idx = some off → ref = .host .code (codeAddr I off) none
   | .rootProvider => ∃ id, ref = .cell id []
   | .usesParam _ => False
 
-theorem entryEffect_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {e : EntryEffect}
-    (he : armEffectOk P e = true) {I : ExecutionEnv} (s : InterpState) (w : World) :
+/-- `fieldRef` of an immutable field: the place `off` bytes before the end of the code. -/
+theorem fieldRef_code {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {index off : Nat}
+    (h : codeField? P index = some off) (I : ExecutionEnv) (s : InterpState) (w : World) :
+    (((fieldRef P (specHost regionLen creations) index : InterpM Fe.EVM.Env World Ref).run s).run).exec I w =
+      some (.ok (.ok (.host .code (codeAddr I off) none, s), w)) := by
+  unfold codeField? at h
+  obtain ⟨field, hf, h⟩ := Option.bind_eq_some_iff.mp h
+  split at h
+  · next hc =>
+    cases h
+    unfold fieldRef
+    simp only [hf, expectSome_some, pure_bind, hc.1]
+    simp [go_liftHost, specHost_codeSize, Fe.EVM.codesize, Fe.M.exec_read, Fe.M.exec_map, codeAddr]
+    rfl
+  · cases h
+
+theorem entryEffect_exec {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)} {e : EntryEffect}
+    (he : recvEffectOk P e = true) {I : ExecutionEnv} (s : InterpState) (w : World) :
     ∃ ref s', (((match e.source with
-        | .contractField field => do pure (e.provider, ← fieldRef P host field)
+        | .contractField field => do pure (e.provider, ← fieldRef P (specHost regionLen creations) field)
         | .rootProvider => do
           pure (e.provider, .cell (← newCell e.ty (some (← emptyValue P (P.types.size + 1) e.ty))) [])
         | .usesParam _ => malformed s!"entry effect of provider {e.provider}" :
           InterpM Fe.EVM.Env World (Nat × Ref)).run s).run).exec I w =
         some (.ok (.ok ((e.provider, ref), s'), w)) ∧
-      CellsKeep s.cells.size s s' ∧ EffectRefRel P e ref := by
+      CellsKeep s.cells.size s s' ∧ EffectRefRel I P e ref := by
   cases hs : e.source with
   | contractField index =>
-    unfold armEffectOk at he
-    rw [hs] at he
-    obtain ⟨⟨sp, a⟩, hfs⟩ := Option.isSome_iff_exists.mp he
-    unfold fieldSlot? at hfs
-    cases hf : P.contract.fields[index]? with
-    | none => simp [hf] at hfs
-    | some field =>
-      simp only [hf, Option.bind_some] at hfs
+    cases hfs : fieldSlot? P index with
+    | none =>
+      have hc : (codeField? P index).isSome = true := by simpa [recvEffectOk, armEffectOk, hs, hfs] using he
+      obtain ⟨off, hoff⟩ := Option.isSome_iff_exists.mp hc
+      refine ⟨.host .code (codeAddr I off) none, s, ?_, CellsKeep.refl _ _, ?_⟩
+      · rw [exec_bind_ok (fieldRef_code hoff I s w)]
+        rfl
+      · unfold EffectRefRel
+        rw [hs]
+        dsimp only
+        exact ⟨rfl, fun _ _ h => (by rw [hfs] at h; cases h), fun off' h => (by rw [hoff] at h; cases h; rfl)⟩
+    | some spa =>
+      obtain ⟨sp, a⟩ := spa
+      unfold fieldSlot? at hfs
+      obtain ⟨field, hf, hfs⟩ := Option.bind_eq_some_iff.mp hfs
       split at hfs
       · next hc =>
         cases hfs
@@ -564,15 +634,18 @@ theorem entryEffect_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {e
         · simp [fieldRef_eq hf hc.1 hc.2]
         · unfold EffectRefRel
           rw [hs]
-          refine ⟨by simp [plainRef], ?_⟩
-          intro sp' a' hfs'
-          simp only [fieldSlot?, hf, Option.bind_some, hc.1, hc.2] at hfs'
-          rcases hfs' with ⟨rfl, rfl⟩
-          rfl
+          refine ⟨rfl, fun sp' a' h => ?_, fun off h => ?_⟩
+          · simp only [fieldSlot?, hf, Option.bind_some, hc.1, hc.2] at h
+            rcases h with ⟨rfl, rfl⟩
+            rfl
+          · exfalso
+            simp only [codeField?, hf, Option.bind_some] at h
+            split at h
+            · next hc' => rcases hc.1 with h1 | h1 <;> rw [hc'.1] at h1 <;> cases h1
+            · cases h
       · cases hfs
   | rootProvider =>
-    unfold armEffectOk at he
-    rw [hs] at he
+    simp only [recvEffectOk, armEffectOk, hs, Bool.or_false] at he
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp he
     refine ⟨.cell s.cells.size [], { s with cells := s.cells.push (some v), tys := s.tys.push e.ty }, ?_, ?_, ?_⟩
     · simp [emptyValue_eq _ _ _ hv, newCell]
@@ -582,14 +655,12 @@ theorem entryEffect_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {e
       rw [hs]
       exact ⟨rfl, ⟨s.cells.size, rfl⟩⟩
   | usesParam _ =>
-    unfold armEffectOk at he
-    rw [hs] at he
-    cases he
+    simp [recvEffectOk, armEffectOk, hs] at he
 
-theorem entryEffects_list_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {I : ExecutionEnv} :
-    ∀ {es : List EntryEffect}, (∀ e ∈ es, armEffectOk P e = true) → ∀ (s : InterpState) (w : World),
+theorem entryEffects_list_exec {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)}
+    {I : ExecutionEnv} : ∀ {es : List EntryEffect}, (∀ e ∈ es, recvEffectOk P e = true) → ∀ (s : InterpState) (w : World),
       ∃ refs s', (((es.mapM fun e => match e.source with
-          | .contractField field => do pure (e.provider, ← fieldRef P host field)
+          | .contractField field => do pure (e.provider, ← fieldRef P (specHost regionLen creations) field)
           | .rootProvider => do
             pure (e.provider, .cell (← newCell e.ty (some (← emptyValue P (P.types.size + 1) e.ty))) [])
           | .usesParam _ => malformed s!"entry effect of provider {e.provider}" :
@@ -598,10 +669,10 @@ theorem entryEffects_list_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env Wor
         CellsKeep s.cells.size s s' ∧
         (∀ p ∈ refs, plainRef p.2 = true) ∧
         (∀ q e, es.find? (·.provider == q) = some e →
-          ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel P e ref)
+          ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel I P e ref)
   | [], _, s, w => ⟨[], s, rfl, CellsKeep.refl _ _, (fun _ h => by cases h), (fun _ _ h => by rw [List.find?_nil] at h; cases h)⟩
   | e :: es, he, s, w => by
-    obtain ⟨ref, s₁, h1, hk1, hrel1⟩ := entryEffect_exec (host := host) (he e List.mem_cons_self) s w
+    obtain ⟨ref, s₁, h1, hk1, hrel1⟩ := entryEffect_exec (regionLen := regionLen) (creations := creations) (he e List.mem_cons_self) s w
     obtain ⟨refs, s₂, h2, hk2, hpl, hfind⟩ :=
       entryEffects_list_exec (fun x hx => he x (List.mem_cons_of_mem _ hx)) s₁ w
     refine ⟨(e.provider, ref) :: refs, s₂, ?_, hk1.trans (hk2.mono hk1.1) rfl, ?_, ?_⟩
@@ -623,13 +694,13 @@ theorem entryEffects_list_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env Wor
         simp only [hq] at hfe ⊢
         exact hfind q e' hfe
 
-theorem entryEffects_exec {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {effects : Array EntryEffect}
-    (he : ∀ e ∈ effects.toList, armEffectOk P e = true) {I : ExecutionEnv} (s : InterpState) (w : World) :
-    ∃ refs s', (((entryEffects P host effects).run s).run).exec I w = some (.ok (.ok (refs, s'), w)) ∧
+theorem entryEffects_exec {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)}
+    {effects : Array EntryEffect} (he : ∀ e ∈ effects.toList, recvEffectOk P e = true) {I : ExecutionEnv} (s : InterpState) (w : World) :
+    ∃ refs s', (((entryEffects P (specHost regionLen creations) effects).run s).run).exec I w = some (.ok (.ok (refs, s'), w)) ∧
       CellsKeep s.cells.size s s' ∧ EffectsOk refs ∧
       ∀ q e, effects.find? (·.provider == q) = some e →
-        ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel P e ref := by
-  obtain ⟨refs, s', h1, hk, hpl, hfind⟩ := entryEffects_list_exec (host := host) (I := I) he s w
+        ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel I P e ref := by
+  obtain ⟨refs, s', h1, hk, hpl, hfind⟩ := entryEffects_list_exec (regionLen := regionLen) (creations := creations) (I := I) he s w
   refine ⟨refs.toArray, s', ?_, hk, ?_, ?_⟩
   · unfold entryEffects
     rw [Array.mapM_eq_mapM_toList, go_map, Fe.M.exec_bind]
@@ -3316,16 +3387,17 @@ private theorem decodeArgsOk_rel {W : W} {s : InterpState} {vRoot? : Option Nat}
   | _ :: _, [], _, hok, _ => by simp [decodeArgsOk] at hok
 
 private theorem armArgsOk_rel {P : Program} {arm : ArmPlan} {W : W} {s : InterpState}
-    {vRoot? : Option Nat} {ex : List (Nat × Nat × Class)} {b off : Nat}
+    {vRoot? : Option Nat} {ex : List (Nat × Nat × Class)} {cv : List (Nat × Nat)} {b off : Nat}
     {args : Array Value} {refs : Array (Nat × Ref)} {env : HEnv}
     (hvr : ∀ vr, vRoot? = some vr → env[vr]? = some (.ptr b off))
     (hex : ∀ (j fieldIdx : Nat), arm.decode.isSome = true → arm.argFields[j]? = some fieldIdx →
       ∀ v c, ex.find? (·.1 == fieldIdx) = some (fieldIdx, v, c) →
         ∃ (a : Value) (h : H.Val), args[j]? = some a ∧ env[v]? = some h ∧ ValRel W s c a (some h))
+    (hcv : ∀ q ∈ cv, env[q.1]? = some (.int 256 (((UInt256.ofNat I.code.size).toNat + q.2) % wordMod)))
     (heff : ∀ q e, arm.effects.find? (·.provider == q) = some e →
-      ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel P e ref) :
+      ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel I P e ref) :
     ∀ {ps : List ParamRec} {os : List Fe.Sonatina.Operand} {vs : List H.Val},
-      armArgsOk P arm vRoot? ex ps os = true → os.mapM (evalOp env) = some vs →
+      armArgsOk P arm vRoot? ex cv ps os = true → os.mapM (evalOp env) = some vs →
       vs.length = ps.length ∧
       ∀ (j : Nat) p x, ps[j]? = some p → vs[j]? = some x → InputRel W s args refs p x
   | [], [], vs, _, hos => by
@@ -3366,7 +3438,26 @@ private theorem armArgsOk_rel {P : Program} {arm : ArmPlan} {W : W} {s : InterpS
           cases hs : e.source <;> simp only [hs] at h1
           case contractField index =>
             cases hfs : fieldSlot? P index with
-            | none => rw [hfs] at h1; simp at h1
+            | none =>
+              rw [hfs] at h1; dsimp only at h1
+              cases hco : codeField? P index with
+              | none => rw [hco] at h1; cases h1
+              | some offC =>
+                rw [hco] at h1; dsimp only at h1
+                simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+                obtain ⟨hcls, ho⟩ := h1
+                cases o with
+                | imm => cases ho
+                | var x =>
+                  simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at ho
+                  obtain ⟨q', hq', rfl, hn⟩ := ho
+                  have href' : ref = .host .code (codeAddr I offC) none := by
+                    unfold EffectRefRel at hrel; rw [hs] at hrel; exact hrel.2.2 offC hco
+                  have haddr : codeAddr I offC = ((UInt256.ofNat I.code.size).toNat + q'.2) % wordMod := by
+                    unfold codeAddr; congr 1; omega
+                  simp only [InputRel, hin]
+                  exact ⟨.int 256 (codeAddr I offC), by rw [haddr]; exact hcv q' hq',
+                    ⟨ref, href, by subst href'; rw [hcls]; exact ⟨rfl, rfl, rfl, rfl⟩⟩⟩
             | some spa =>
               rcases spa with ⟨sp, a⟩
               rw [hfs] at h1; dsimp only at h1
@@ -3381,7 +3472,7 @@ private theorem armArgsOk_rel {P : Program} {arm : ArmPlan} {W : W} {s : InterpS
                   rcases hwn with ⟨rfl, rfl⟩; rfl
               subst ho'
               have href' : ref = .host sp a none := by
-                unfold EffectRefRel at hrel; rw [hs] at hrel; exact hrel.2 sp a hfs
+                unfold EffectRefRel at hrel; rw [hs] at hrel; exact hrel.2.1 sp a hfs
               simp only [InputRel, hin]
               exact ⟨.int 256 a, rfl, ⟨ref, href, by subst href'; rw [hcls]; exact ⟨rfl, rfl, rfl, rfl⟩⟩⟩
           case rootProvider =>
@@ -3406,7 +3497,7 @@ private theorem armArgsOk_rel {P : Program} {arm : ArmPlan} {W : W} {s : InterpS
       rw [hm] at hos
       simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at hos
       subst hos
-      obtain ⟨hl, hr⟩ := armArgsOk_rel hvr hex heff hrest hm
+      obtain ⟨hl, hr⟩ := armArgsOk_rel hvr hex hcv heff hrest hm
       refine ⟨by simp [hl], fun j p' x' hp' hx' => ?_⟩
       cases j with
       | zero =>
@@ -3562,18 +3653,19 @@ private theorem recvTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
       | _ => simp at hok
 
 private theorem armAndTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
-    {vRoot? : Option Nat} {ex : List (Nat × Nat × Class)} {stmts : List HStmt} {term : HTerm}
+    {vRoot? : Option Nat} {ex : List (Nat × Nat × Class)} {cv : List (Nat × Nat)} {stmts : List HStmt} {term : HTerm}
     {W : W} {s : InterpState} {wW : World} {st : H.State} {env : HEnv} {b off id : Nat}
     {args : Array Value} {refs : Array (Nat × Ref)} {bo : BOut} {out : H.Outcome}
     {regionLen : Nat} {creations : List (String × ByteArray)} {used : Nat}
-    (hok : recvArmAndTailOk P S.module fns arm vRoot? ex stmts term used = true)
+    (hok : recvArmAndTailOk P S.module fns arm vRoot? ex cv stmts term used = true)
     (hused : W.req0 + W.spent ≤ used)
     (hvr : ∀ vr, vRoot? = some vr → env[vr]? = some (.ptr b off))
     (hex : ∀ (j fieldIdx : Nat), arm.decode.isSome = true → arm.argFields[j]? = some fieldIdx →
       ∀ v c, ex.find? (·.1 == fieldIdx) = some (fieldIdx, v, c) →
         ∃ (a : Value) (h : H.Val), args[j]? = some a ∧ env[v]? = some h ∧ ValRel W s c a (some h))
+    (hcv : ∀ q ∈ cv, env[q.1]? = some (.int 256 (((UInt256.ofNat I.code.size).toNat + q.2) % wordMod)))
     (heff : ∀ q e, arm.effects.find? (·.provider == q) = some e →
-      ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel P e ref)
+      ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel I P e ref)
     (heffsOk : EffectsOk refs)
     (hsz : args.size = (if arm.decode.isSome then arm.argFields.size else 0))
     (hrel : StRel W s wW st)
@@ -3609,7 +3701,7 @@ private theorem armAndTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
                 W.req0 + W.spent + budgetOf (computeBudgets P S.module (closure S.module fns rArm)) rArm.symbol <
                   Fe.Sonatina.H.heapBudget := fun _ => by omega
             rcases body_call hb with ⟨vs, vals', st', env'', hvs, hc, hbv, hr⟩ | ⟨vs, out', hvs, hc, ho'⟩
-            · obtain ⟨hl, hin⟩ := armArgsOk_rel (W := W) (s := s) hvr hex heff hargs hvs
+            · obtain ⟨hl, hin⟩ := armArgsOk_rel (W := W) (s := s) hvr hex hcv heff hargs hvs
               have hargsRel : ArgsRel W s rArm args refs vs := ⟨hsz.trans har.symm, hl, hin, heffsOk⟩
               rw [← hsym] at hc
               obtain ⟨W', result, s', w', hW, hsp', hkeep, hret, hvrel, hrel'⟩ :=
@@ -3664,7 +3756,7 @@ private theorem armAndTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
                 · cases hcont
                 · cases hh; rfl
               subst hout
-              obtain ⟨hl, hin⟩ := armArgsOk_rel (W := W) (s := s) hvr hex heff hargs hvs
+              obtain ⟨hl, hin⟩ := armArgsOk_rel (W := W) (s := s) hvr hex hcv heff hargs hvs
               have hargsRel : ArgsRel W s rArm args refs vs := ⟨hsz.trans har.symm, hl, hin, heffsOk⟩
               rw [← hsym] at hc
               obtain ⟨e, hex', hm⟩ := (hsim _ _ _ hc W s wW args refs [] hbd hargsRel.toB (fun _ i a hi ha => by
@@ -3676,12 +3768,96 @@ private theorem armAndTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
         | _ => simp [recvArmAndTailOk] at hok
       | _ => simp [recvArmAndTailOk] at hok
 
+/-- The addresses of immutable fields: each `x` holds the length of the code plus its immediate, the variables in `avoid`
+    keep their values, and the rest runs on in the same state. -/
+private theorem codeAddrs_body {term : BOut} :
+    ∀ {stmts : List HStmt} {avoid : List Nat} {env : HEnv} {st : H.State}, ExecBody S I env stmts st term →
+      ∃ env', ExecBody S I env' (takeCodeAddrs avoid stmts).2 st term ∧ (∀ u ∈ avoid, env'[u]? = env[u]?) ∧
+        ∀ q ∈ (takeCodeAddrs avoid stmts).1,
+          env'[q.1]? = some (.int 256 (((UInt256.ofNat I.code.size).toNat + q.2) % wordMod))
+  | stmts, avoid, env, st, hb => by
+    unfold takeCodeAddrs
+    split
+    · next s ts x tx s' n rest =>
+      split
+      · next hc =>
+        obtain ⟨rfl, hs, hx⟩ := hc
+        have hstep1 : stepInst S.ctx I env st (.base (.evm .codeSize [])) =
+            .ok [.int 256 (UInt256.ofNat I.code.size).toNat] st := by
+          simp [stepInst, Fe.Sonatina.H.evmH, Fe.Sonatina.EvmOp.arity, Fe.Sonatina.EvmOp.memFree,
+            Fe.Sonatina.H.liftFe, Fe.Sonatina.EvmOp.run, Fe.EVM.codesize, Fe.Sonatina.word,
+            Fe.Sonatina.H.ofSonatina]
+        rcases body_cons rfl hb with ⟨vals, st1, env1, hi, hbv, hr1⟩ | ⟨e, hi, -⟩ | ⟨hi, -⟩
+        · rw [hstep1] at hi
+          cases hi
+          obtain rfl := bindVals_one hbv
+          have hstep2 : stepInst S.ctx I (env.insert s' (.int 256 (UInt256.ofNat I.code.size).toNat)) st
+              (.base (.bin .add (.var s') (.imm 256 n))) =
+              .ok [.int 256 (((UInt256.ofNat I.code.size).toNat + n) % wordMod)] st := by
+            rw [stepInst_bin (bits := 256) (p := (UInt256.ofNat I.code.size).toNat) (q := n) rfl
+              (by simp [evalOp]) (by simp [evalOp])]
+            congr 2
+          rcases body_cons rfl hr1 with ⟨vals, st1, env1, hi, hbv, hr2⟩ | ⟨e, hi, -⟩ | ⟨hi, -⟩
+          · rw [hstep2] at hi
+            cases hi
+            obtain rfl := bindVals_one hbv
+            obtain ⟨env', hb', hkeep, hcv⟩ := codeAddrs_body (avoid := x :: avoid) hr2
+            refine ⟨env', hb', fun u hu => ?_, fun q hq => ?_⟩
+            · rw [hkeep u (List.mem_cons_of_mem _ hu), insert_ne (fun he => hx (by rw [he]; exact hu)),
+                insert_ne (fun he => hs (by rw [he]; exact hu))]
+            · rcases List.mem_cons.mp hq with rfl | hq
+              · rw [hkeep _ List.mem_cons_self]
+                exact Std.TreeMap.getElem?_insert_self
+              · exact hcv q hq
+          · rw [hstep2] at hi; cases hi
+          · rw [hstep2] at hi; cases hi
+        · rw [hstep1] at hi; cases hi
+        · rw [hstep1] at hi; cases hi
+      · exact ⟨env, hb, fun _ _ => rfl, fun _ h => by cases h⟩
+    · exact ⟨env, hb, fun _ _ => rfl, fun _ h => by cases h⟩
+termination_by stmts => stmts.length
+
+private theorem codeArmTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
+    {vRoot? : Option Nat} {ex : List (Nat × Nat × Class)} {stmts : List HStmt} {term : HTerm}
+    {W : W} {s : InterpState} {wW : World} {st : H.State} {env : HEnv} {b off id : Nat}
+    {args : Array Value} {refs : Array (Nat × Ref)} {bo : BOut} {out : H.Outcome}
+    {regionLen : Nat} {creations : List (String × ByteArray)} {used : Nat}
+    (hok : recvCodeArmTailOk P S.module fns arm vRoot? ex stmts term used = true)
+    (hused : W.req0 + W.spent ≤ used)
+    (hvr : ∀ vr, vRoot? = some vr → env[vr]? = some (.ptr b off))
+    (hex : ∀ (j fieldIdx : Nat), arm.decode.isSome = true → arm.argFields[j]? = some fieldIdx →
+      ∀ v c, ex.find? (·.1 == fieldIdx) = some (fieldIdx, v, c) →
+        ∃ (a : Value) (h : H.Val), args[j]? = some a ∧ env[v]? = some h ∧ ValRel W s c a (some h))
+    (heff : ∀ q e, arm.effects.find? (·.provider == q) = some e →
+      ∃ ref, (refs.find? (·.1 == q)).map (·.2) = some ref ∧ EffectRefRel I P e ref)
+    (heffsOk : EffectsOk refs)
+    (hsz : args.size = (if arm.decode.isSome then arm.argFields.size else 0))
+    (hrel : StRel W s wW st)
+    (hb : ExecBody S I env stmts st bo)
+    (hfin : (∃ env' st', bo = .cont env' st' ∧ stepTerm I env' st' term = .halt out) ∨ bo = .halt out) :
+    ∃ e, ((do
+        let result ← callFunc P (specHost regionLen creations) arm.func args refs
+        match arm.returnValue with
+        | some returnValue => do
+          let _ ← callFunc P (specHost regionLen creations) returnValue #[.ref (.cell id []), result]
+          malformed s!"{arm.name}: `return_value` returned"
+        | none => liftHost (Fe.M.stop ByteArray.empty) : InterpM Fe.EVM.Env World Empty).run s).run.exec I wW =
+        some (.error e) ∧ OutMatches out e := by
+  obtain ⟨env₁, hb₁, hkeep, hcv⟩ := codeAddrs_body (avoid := vRoot?.toList ++ ex.map (·.2.1)) hb
+  refine armAndTail_sim (b := b) (off := off) (cv := (takeCodeAddrs (vRoot?.toList ++ ex.map (·.2.1)) stmts).1) hok hused
+    (fun vr h => ?_) (fun j fieldIdx hd hj v c hf => ?_) hcv heff heffsOk hsz hrel hb₁ hfin
+  · rw [hkeep vr (by simp [h])]
+    exact hvr vr h
+  · obtain ⟨a, h, ha, hv, hr⟩ := hex j fieldIdx hd hj v c hf
+    exact ⟨a, h, ha, by
+      rw [hkeep v (List.mem_append_right _ (List.mem_map.mpr ⟨_, List.mem_of_find?_eq_some hf, rfl⟩))]; exact hv, hr⟩
+
 private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
     {vRoot? : Option Nat} {stmts : List HStmt} {term : HTerm}
     {s : InterpState} {wW : World} {st : H.State} {env : HEnv} {b off id : Nat}
     {bo : BOut} {out : H.Outcome} {regionLen : Nat} {creations : List (String × ByteArray)}
     (hok : recvDecodeAndRestOk P S.module fns arm vRoot? stmts term = true)
-    (heffAll : ∀ e ∈ arm.effects.toList, armEffectOk P e = true)
+    (heffAll : ∀ e ∈ arm.effects.toList, recvEffectOk P e = true)
     (hvr : ∀ vr, vRoot? = some vr → env[vr]? = some (.ptr b off))
     (hrel : StRel {} s wW st)
     (hb : ExecBody S I env stmts st bo)
@@ -3704,8 +3880,8 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
   cases hdec : arm.decode with
   | none =>
     simp only [recvDecodeAndRestOk, hdec] at hok
-    obtain ⟨refs, s₁, heffs, hkeep₁, heffOk, heffRel⟩ := entryEffects_exec (host := specHost regionLen creations) heffAll (I := I) s wW
-    obtain ⟨e, hx, hm⟩ := armAndTail_sim (W := {}) (s := s₁) (id := id) (args := #[]) (refs := refs)
+    obtain ⟨refs, s₁, heffs, hkeep₁, heffOk, heffRel⟩ := entryEffects_exec (regionLen := regionLen) (creations := creations) heffAll (I := I) s wW
+    obtain ⟨e, hx, hm⟩ := codeArmTail_sim (W := {}) (s := s₁) (id := id) (args := #[]) (refs := refs)
       hok (by simp) hvr (fun _ _ h => by simp [hdec] at h) heffRel heffOk (by simp [hdec]) (hrel.keepCells hkeep₁) hb hfin
     exact ⟨e, by simp only [pure_bind, exec_bind_ok heffs]; exact hx, hm⟩
   | some dec =>
@@ -3754,8 +3930,8 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
                       some (.ok (.ok (#[], s₁), w₁)) := by
                     simp [hempty']
                   obtain ⟨refs, s₂, heffs, hkeep₂, heffOk, heffRel⟩ :=
-                    entryEffects_exec (host := specHost regionLen creations) heffAll (I := I) s₁ w₁
-                  obtain ⟨e, hx, hm⟩ := armAndTail_sim (W := W₁) (s := s₂) (id := id) (args := #[]) (refs := refs)
+                    entryEffects_exec (regionLen := regionLen) (creations := creations) heffAll (I := I) s₁ w₁
+                  obtain ⟨e, hx, hm⟩ := codeArmTail_sim (W := W₁) (s := s₂) (id := id) (args := #[]) (refs := refs)
                     harmOk hused₁ hvr (fun _ _ _ h => by rw [hempty'] at h; cases h) heffRel heffOk (by rw [hdec, hempty']; simp) (hrel₁.keepCells hkeep₂) hr hfin
                   exact ⟨e, by rw [exec_bind_ok (callFunc_returnsTo hret), exec_bind_ok hmap, exec_bind_ok heffs]; exact hx, hm⟩
               | agg cs =>
@@ -3819,7 +3995,7 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
                         rfl
                       obtain ⟨args, hmapExec, hargsSz, hargsIdx⟩ := hmap
                       obtain ⟨refs, s₂, heffs, hkeep₂, heffOk, heffRel⟩ :=
-                        entryEffects_exec (host := specHost regionLen creations) heffAll (I := I) s₁ w₁
+                        entryEffects_exec (regionLen := regionLen) (creations := creations) heffAll (I := I) s₁ w₁
                       have hexArm : ∀ (j fieldIdx : Nat), arm.decode.isSome = true → arm.argFields[j]? = some fieldIdx →
                           ∀ v c, ex.find? (·.1 == fieldIdx) = some (fieldIdx, v, c) →
                             ∃ (a : Value) (h : H.Val), args[j]? = some a ∧ env'[v]? = some h ∧ ValRel W₁ s₂ c a (some h) := by
@@ -3829,7 +4005,7 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
                         have hfx' : fields[fieldIdx]? = some x := by simpa using hfx
                         rw [hfa] at hfx'; cases hfx'
                         exact ⟨a, h, ha, hv, ValRel.mono (W.le_refl W₁) (hkeep₂.weakenG W₁) _ hrel⟩
-                      obtain ⟨e, hx, hm⟩ := armAndTail_sim (W := W₁) (s := s₂) (id := id) (args := args) (refs := refs)
+                      obtain ⟨e, hx, hm⟩ := codeArmTail_sim (W := W₁) (s := s₂) (id := id) (args := args) (refs := refs)
                         htk hused₁ hvr' hexArm heffRel heffOk (by simp [hdec, hargsSz]) (hrel₁.keepCells hkeep₂) hr' hfin
                       exact ⟨e, by rw [exec_bind_ok (callFunc_returnsTo hret), exec_bind_ok hmapExec, exec_bind_ok heffs]; exact hx, hm⟩
               | _ => rw [hretC] at hrest; rcases resDec with _ | ⟨_, _ | _⟩ <;> simp at hrest
@@ -3860,10 +4036,13 @@ private theorem recvDecode_term_shape {P : Program} {M : HModule} {fns : List Fn
     · exact .inl rfl
     · exact .inr rfl
     · cases ht
-  have harm : ∀ {vR? ex rs used}, recvArmAndTailOk P M fns arm vR? ex rs term used = true →
+  have harm : ∀ {vR? ex rs used}, recvCodeArmTailOk P M fns arm vR? ex rs term used = true →
       term = .base (.evmReturn (.imm 256 0) (.imm 256 0)) ∨ term = .base .unreachable := by
     intro vR? ex rs used ha
+    unfold recvCodeArmTailOk at ha
+    generalize takeCodeAddrs _ _ = q at ha
     unfold recvArmAndTailOk at ha
+    dsimp only at ha
     split at ha
     · split at ha
       · simp only [Bool.and_eq_true] at ha
@@ -3907,7 +4086,7 @@ theorem recv_sim {P : Program} {fns : List FnRec} {i : Nat} {w : String} (hok : 
   rw [harm] at hok
   simp only [Bool.and_eq_true, List.all_eq_true, Array.mem_toList_iff] at hok
   obtain ⟨⟨⟨hroot, heff⟩, -⟩, hok⟩ := hok
-  have heff' : ∀ e ∈ arm.effects.toList, armEffectOk P e = true := fun e he => heff e (by simpa using he)
+  have heff' : ∀ e ∈ arm.effects.toList, recvEffectOk P e = true := fun e he => heff e (by simpa using he)
   rw [armEntry_eq]
   cases hf : S.module.func? w with
   | none => simp [hf] at hok

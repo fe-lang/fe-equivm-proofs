@@ -81,7 +81,7 @@ theorem reject_returnValue : checkFns P irU.module [records.return_value] = fals
 /-! ## Record version 3: the reference classes
 
 The writer's four new class shapes read, strictly, as the kind a plan had before (`{"unsupported": kind}`), so each plan
-is refused for the reason it was.  The record's version is 3 only. -/
+is refused for the reason it was; but a reference to a whole immutable field reads as `.stateRef .code`.  The record's version is 3 only. -/
 
 open Lean in
 /-- The kind the reader gives the class of JSON text `s`, or none if it refuses it. -/
@@ -90,10 +90,17 @@ def kindOf (s : String) : Option String :=
   | .ok (.kind k) => some k
   | _ => none
 
+open Lean in
+/-- The JSON text `s` reads as the class of a reference into code, a whole immutable field. -/
+def isCodeRef (s : String) : Bool :=
+  match Json.parse s >>= Read.cls with
+  | .ok (.known c) => decide (c = .stateRef .code)
+  | _ => false
+
 private def laneJson : String := "{\"lane\": {\"offset\": 1, \"width\": 2, \"shared\": true}}"
 
 #guard kindOf "{\"scalar\": {\"role\": \"pointer\", \"space\": \"memory\", \"word\": {\"bits\": 256, \"signed\": false}}}" == some "scalar"
-#guard kindOf "{\"providerRef\": {\"space\": \"code\", \"view\": \"whole\"}}" == some "providerRef"
+#guard isCodeRef "{\"providerRef\": {\"space\": \"code\", \"view\": \"whole\"}}"
 #guard kindOf "{\"providerRef\": {\"space\": \"code\", \"view\": {\"variant\": 1}}}" == some "providerRef"
 #guard kindOf s!"\{\"providerRef\": \{\"space\": \"storage\", \"view\": {laneJson}}}" == some "providerRef"
 #guard kindOf s!"\{\"providerRef\": \{\"space\": \"transient\", \"view\": {laneJson}}}" == some "providerRef"
