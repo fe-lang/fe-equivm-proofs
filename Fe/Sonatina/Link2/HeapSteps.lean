@@ -250,6 +250,10 @@ theorem exec_revert {p n : Nat} (h : WordArgs P ps args [p, n]) :
   builtin_eq h [h.word (i := 0) (n := p) rfl, h.word (i := 1) (n := n) rfl]
   rfl
 
+/-- The log of the topics `ts` and the data `bs` under the call `I`. -/
+def mkLog (I : ExecutionEnv) (ts : List Nat) (bs : ByteArray) : LogEntry :=
+  ⟨I.codeOwner, (ts.map UInt256.ofNat).toArray, bs⟩
+
 /-- `w` with one log more. -/
 def pushLog (w : World) (l : LogEntry) : World := { w with logs := w.logs.push l }
 
@@ -265,8 +269,7 @@ def logOf : Nat → Option Fe.IR.Builtin
 theorem exec_log {p n : Nat} {ts : List Nat} {bn : Fe.IR.Builtin} (h : WordArgs P ps args (p :: n :: ts))
     (hb : logOf ts.length = some bn) :
     BuiltinRuns P regionLen creations bn ps res tyArgs args I s w
-      (if I.perm then .ok (unitValue, pushLog w
-        ⟨I.codeOwner, (ts.map UInt256.ofNat).toArray, w.memory.readWithPadding p n⟩)
+      (if I.perm then .ok (unitValue, pushLog w (mkLog I ts (w.memory.readWithPadding p n)))
        else .error .static) := by
   have hsz : args.size = ts.length + 2 := h.length
   have hts : ((List.range (args.size - 2)).toArray.mapM (fun i => do
@@ -287,11 +290,11 @@ theorem exec_log {p n : Nat} {ts : List Nat} {bn : Fe.IR.Builtin} (h : WordArgs 
     rw [Array.mapM_eq_mapM_toList, this ts _ fun i n hi => h.word (by simpa using hi)]
     rfl
   have hlog : ((specHost regionLen creations).log ts.toArray (w.memory.readWithPadding p n)).exec I w =
-      if I.perm then some (.ok ((), pushLog w
-        ⟨I.codeOwner, (ts.map UInt256.ofNat).toArray, w.memory.readWithPadding p n⟩)) else some (.error .static) := by
+      if I.perm then some (.ok ((), pushLog w (mkLog I ts (w.memory.readWithPadding p n))))
+      else some (.error .static) := by
     change (emit (ts.toArray.map UInt256.ofNat) _).exec I w = _
     rw [exec_emit]
-    split <;> simp_all [pushLog]
+    split <;> simp_all [pushLog, mkLog]
   have hbn : bn = .Log0 ∨ bn = .Log1 ∨ bn = .Log2 ∨ bn = .Log3 ∨ bn = .Log4 := by
     unfold logOf at hb; split at hb <;> simp_all
   have hgo : (((intrinsic P (specHost regionLen creations) (.builtin bn) ps res tyArgs args).run s).run.exec I w) =

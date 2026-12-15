@@ -353,4 +353,37 @@ theorem StRel.readRange {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.
     simp [Fe.Sonatina.H.State.readBytes, Fe.Sonatina.H.State.cells]
   · exact hrel.readHeapBytes he rfl hfit fun j hj => hw _ _ rfl j hj
 
+/-- The cells of `n` written bytes at `p` are the spec's bytes there, plain ones. -/
+theorem StRel.readCells {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State} {p : Fe.Sonatina.H.Val}
+    {addr n : Nat} (hrel : StRel G s w st) (hacc : Access G p addr n)
+    (hw : ∀ b o, p = .ptr b o → ∀ j < n, Written G b (o + j)) {r : Fe.Sonatina.H.Range}
+    (hr : st.range p n = some r) : st.cells r n = (w.memory.readWithPadding addr n).toList.map .byte := by
+  have hsz := Fe.Sonatina.H.readWithPadding_size w.memory addr n
+  by_cases h0 : n = 0
+  · subst h0
+    simp only [Fe.Sonatina.H.State.range, ite_true, Option.some.injEq] at hr
+    subst hr
+    have : (w.memory.readWithPadding addr 0).toList = [] :=
+      List.eq_nil_of_length_eq_zero (by rw [Fe.Sonatina.H.toList_length, hsz])
+    simp [Fe.Sonatina.H.State.cells, this]
+  rcases hacc with h | ⟨e, he, o, rfl, rfl, hfit⟩
+  · exact absurd h h0
+  · obtain ⟨blk, hblk, -, -, hbytes⟩ := hrel.heap.block e he
+    have hm := (hrel.heap.inMem e he).2
+    simp only [Fe.Sonatina.H.State.range, h0, ite_false, hblk, Option.ite_none_right_eq_some, Option.some.injEq] at hr
+    obtain ⟨-, rfl⟩ := hr
+    simp only [Fe.Sonatina.H.State.cells, Fe.Sonatina.H.State.cellsAt, hblk]
+    apply List.ext_getElem
+    · simp [Fe.Sonatina.H.toList_length, hsz]
+    · intro j h1 h2
+      have hj : j < n := by simpa using h1
+      obtain ⟨blk', hblk', hb⟩ := hrel.heap.bytes e he (o + j) (by omega) (hw _ _ rfl j hj)
+      rw [hblk] at hblk'
+      cases hblk'
+      have hlt := (Array.getElem?_eq_some_iff.mp hb).1
+      simp only [List.getElem_map, List.getElem_range]
+      rw [byteArray_toList_getElem _ _ _ (by omega), readWithPadding_get!_of_le _ _ _ _ (by omega) hj, Nat.add_assoc]
+      rw [Array.getD_eq_getD_getElem?, hb]
+      rfl
+
 end Fe.Link2
