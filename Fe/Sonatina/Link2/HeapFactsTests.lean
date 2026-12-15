@@ -66,7 +66,8 @@ theorem accept_extract : isV (.ptr 0 32) (out (.extractConst (.var 4) 0)) = true
 theorem reject_extract_unknown : isV .top (out (.extractConst (.var 8) 0)) = true := by decide +kernel
 
 theorem accept_proj :
-    isV (.ptr 1 32) (out (.objProj (.struct "pair") (.var 3) [.imm 256 0, .imm 256 1]) (.objRef (.int 256))) = true := by
+    isV (.ptr 1 32) (out (.objProj (.struct "pair") (.var 3) [.imm 256 0, .imm 256 1]) (.objRef (.int 256))) =
+      true := by
   decide +kernel
 
 theorem accept_load_field : isV (.int 256 64) (out (.objLoad (.int 256) (.var 6))) = true := by decide +kernel

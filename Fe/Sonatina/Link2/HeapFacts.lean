@@ -5,14 +5,14 @@ import Fe.Sonatina.H.RunFacts
 /-!
 # Facts about U values and U blocks
 
-What the general heap tier knows of a U run besides the relation: the words, pointers and aggregates some U values are
-known to be (`AVal`), and, per abstract block (`ABlk`), a heap block's length and written ranges, or what the words of an
-object hold.  They decide the side conditions of a heap access: its size, that it lies in its block, that the bytes it
-reads are initialised.
+What the general heap tier knows of a U run besides the relation: the words, pointers and aggregates some U values
+are known to be (`AVal`), and, per abstract block (`ABlk`), a heap block's length and written ranges, or what the
+words of an object hold.  They decide the side conditions of a heap access: its size, that it lies in its block, that
+the bytes it reads are initialised.
 
-The facts speak of U alone.  `β` sends the abstract blocks, numbered from 0, to the blocks of H's state, so no fact names
-an address word.  Two things tie them to the ghost world: a heap block is an entry of `G.heap`, and its written ranges
-are `Written`.  Both only grow (`LE W`), so a heap block's facts survive every step and every call.
+The facts speak of U alone.  `β` sends the abstract blocks, numbered from 0, to the blocks of H's state, so no fact
+names an address word.  Two things tie them to the ghost world: a heap block is an entry of `G.heap`, and its written
+ranges are `Written`.  Both only grow (`LE W`), so a heap block's facts survive every step and every call.
 
 `factsStep` runs an instruction on the facts, and `factsStep_sound` says they hold after it, whatever rule related the
 instruction to the spec.  It answers `none` for an allocation, a call and a raw memory write: `HFacts.malloc`,
@@ -717,7 +717,8 @@ theorem writeObj_holds {β : List Nat} {structs : List (String × List Ty)} :
     | int _ | ptr _ | objRef _ =>
       simp only [writeObj, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨hlen, hl⟩ := scalar_leaf (o := o) (by first | exact .inl ⟨_, rfl, width_le (by simpa only [Ty.hType] using hh)⟩ | simp) hf ha
+      obtain ⟨hlen, hl⟩ := scalar_leaf (o := o)
+        (by first | exact .inl ⟨_, rfl, width_le (by simpa only [Ty.hType] using hh)⟩ | simp) hf ha
       exact ⟨by rw [hlen], by simpa using hl⟩
     | _ => simp [writeObj] at h
   | succ fuel ih =>
@@ -726,7 +727,8 @@ theorem writeObj_holds {β : List Nat} {structs : List (String × List Ty)} :
     | int _ | ptr _ | objRef _ =>
       simp only [writeObj, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨hlen, hl⟩ := scalar_leaf (o := o) (by first | exact .inl ⟨_, rfl, width_le (by simpa only [Ty.hType] using hh)⟩ | simp) hf ha
+      obtain ⟨hlen, hl⟩ := scalar_leaf (o := o)
+        (by first | exact .inl ⟨_, rfl, width_le (by simpa only [Ty.hType] using hh)⟩ | simp) hf ha
       exact ⟨by rw [hlen], by simpa using hl⟩
     | unit | constRef _ | enum _ => simp [writeObj, Ty.fieldTys] at h
     | struct name =>
@@ -1301,7 +1303,8 @@ private theorem res_objStore {β : List Nat} {F : AbsU} {G : W} {env : HEnv} {hs
     (hf : HFacts β F G env hs) (hop : F.op o = .ptr a off) (hB : F.blks[a]? = some (.obj n ls))
     (hw : writeObj c.structs sizeFuel off ty (F.op v) = some (l, e))
     (h : stepInst c I env hs (.objStore ty o v) = .ok vals hs') :
-    HFacts β { F with blks := F.blks.set a (.obj n (l ++ ls.filter fun p => p.1 + 32 ≤ off || e ≤ p.1)) } G env hs' := by
+    HFacts β { F with blks := F.blks.set a (.obj n (l ++ ls.filter fun p => p.1 + 32 ≤ off || e ≤ p.1)) }
+      G env hs' := by
   unfold stepInst at h
   dsimp only at h
   cases hx : H.evalOp env o with
@@ -1393,7 +1396,8 @@ theorem factsStep_sound {β : List Nat} {F F' : AbsU} {G G' : W} {env env' : HEn
             cases h with
             | step hi hb =>
               rw [hinst] at hi
-              exact ((res_objStore hf hop hB hw hi).bind (avs := []) (by simp) hb).mono hG (Nat.le_refl _) fun _ _ => rfl
+              exact ((res_objStore hf hop hB hw hi).bind (avs := []) (by simp) hb).mono hG (Nat.le_refl _)
+                fun _ _ => rfl
             | alloca hi | objAlloc hi | malloc hi => rw [hinst] at hi; simp at hi
           · cases hok
         · cases hok
@@ -1631,7 +1635,8 @@ def ABlk.gives (γ : List Nat) : ABlk → ABlk → Bool
 
 theorem ABlk.gives_sound {γ β β' : List Nat} (hγ : Renames γ β β') {G : W} {hs : H.State} {b : Nat} {C B : ABlk}
     (hg : C.gives γ B = true) (h : BlkHolds β G hs b C) : BlkHolds β' G hs b B := by
-  cases C <;> cases B <;> simp only [ABlk.gives, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.false_eq_true] at hg
+  cases C <;> cases B <;>
+    simp only [ABlk.gives, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.false_eq_true] at hg
   case heap.heap =>
     obtain ⟨rfl, hc⟩ := hg
     exact ⟨h.1, fun r hr => covers_sound h.2 (hc r hr)⟩
