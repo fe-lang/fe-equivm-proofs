@@ -790,6 +790,34 @@ def completeCapAliases (P : Program) (b : Body) (r : FnRec) : FnRec := Id.run do
     unless changed do break
   return { r with values := r.values ++ added.reverse }
 
+/-- Complete the loads of whole roots N2 dropped: where `define v = load (root k) []` has no U instruction and `v` is not
+    in `r.values`, `v` is held where the operand of the last store to the root is: the last before it in its block, or
+    the only place any store of the body puts in it. -/
+def completeRootLoads (b : Body) (r : FnRec) : FnRec := Id.run do
+  let mut seen : Std.HashMap Nat ValSrc := r.values.foldr (fun (k, v) m => m.insert k v) {}
+  let mut added : List (Nat × ValSrc) := []
+  let stores := fun (blk : Block) => blk.statements.toList.filterMap fun st => match st.kind with
+    | .store ⟨.root k, ⟨[]⟩, _⟩ op => some (k, op.value)
+    | _ => none
+  let all := b.blocks.toList.flatMap stores
+  for blk in b.blocks do
+    let mut last : List (Nat × Nat) := []
+    for st in blk.statements do
+      match st.kind with
+      | .store ⟨.root k, ⟨[]⟩, _⟩ op => last := (k, op.value) :: last
+      | .define v (.load ⟨.root k, ⟨[]⟩, _⟩ _) =>
+        if !seen.contains v && zeroInstStmt r st.id then
+          let src := match last.lookup k with
+            | some u => seen[u]?
+            | none => match ((all.filter (·.1 == k)).map fun p => seen[p.2]?).eraseDups with
+              | [some src] => some src
+              | _ => none
+          if let some src := src then
+            seen := seen.insert v src
+            added := (v, src) :: added
+      | _ => pure ()
+  return { r with values := r.values ++ added.reverse }
+
 /-- One plan of the U module `U`, a plan with no gap `gapsWhy` names, each class taken from its N type, in N0's
     numbering: renamed (`rename`) by the alignment of N0 with the record's body of its key (`bodies`), if N2 is not N0,
     and with omitted 0-instruction capability-target aliases completed (`completeCapAliases`); if `hints` is false, read
@@ -805,7 +833,7 @@ def fnRec (P : Program) (keyOf : String → Option FuncId) (resolve : Json → R
       if n2.body.blocks == b0.blocks then pure r
       else pure (rename P b0 (← align P b0 n2.body n2.corr) r)
     | none => pure r
-  return completeCapAliases P b0 r'
+  return completeRootLoads b0 (completeCapAliases P b0 r')
 
 /-- The plans of a lowering record (`version` 3, no spec-ir error) of the U module `U`, each with its symbol: its record,
     or why it is not read; renamed into N0's numbering by the record's bodies (`fnRec`), unless `hints` is false. -/
