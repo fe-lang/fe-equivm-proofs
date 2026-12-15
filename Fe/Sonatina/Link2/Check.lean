@@ -99,4 +99,12 @@ theorem checkFull_runtime_sound_all {P : Program} {U : Select.Handover} {fns : L
   intro I σ A feed out ho ha hout
   exact h I σ A feed out ho ⟨ha, fun _ _ hmem => nomatch hmem⟩ hout
 
+/-- `runtimeOk_sound` when the plan leaves no arm out. -/
+theorem runtimeOk_sound_all {P : Program} {M : HModule} {ei er : String} {fns : List FnRec}
+    (hok : runtimeOk P M er { fns, uncovered := [] } = true)
+    (si sr : List (String × Nat × Nat)) (initLen runtimeLen : Nat) (creations : List (String × ByteArray)) :
+    HRefinesFe (Object.ofModule M ei er si sr) (feModel P initLen runtimeLen creations) CalldataFits :=
+  fun I σ A feed out ho ha hout => runtimeOk_sound hok si sr initLen runtimeLen creations I σ A feed out ho
+    ⟨ha, fun _ _ hmem => nomatch hmem⟩ hout
+
 end Fe.Link2
