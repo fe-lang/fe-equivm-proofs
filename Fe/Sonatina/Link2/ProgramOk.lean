@@ -9,7 +9,8 @@ entry plan.  `programOk P = true`, which the kernel evaluates for an instance, r
 how, in terms of fe-spec's own functions, so that the checker's code (`ProgramOk/Check.lean`) need not be read.
 
 **Layout of contract state** (storage and transient storage), for every type that has one, on any host whose storage
-behaves as one (`StorageLaws`):
+behaves as one (`StorageLaws`, which `ProgramOk/EvmHost.lean` proves of `specHost`, the host of the end-to-end
+theorems, wherever the running contract has an account):
 
 * `field_write_keeps_field`: a value written in one contract field, or anywhere within it, leaves what is read in a
   different field, or anywhere within it;
@@ -33,7 +34,8 @@ the collection's own slot with the key; no check of `P` can say that two hashes 
 Entries that a collection packs into a word itself (`LaneCodec`) are library code of `P`, not a recorded layout: the
 check does not cover their offsets.
 
-**Immutable fields** (`immutables_apart`) and **memory** (`memory_round_trip`, `memory_frame`, from fe-spec).
+**Immutable fields** (`immutables_apart`) and **memory** (`memory_round_trip`, `memory_frame`, from fe-spec, on a host with its
+`MemoryLaws`; those are not proved of `specHost`).
 
 **Entry plan** (`arms_ok`, `selectors_distinct`, `fallback_unique`, `dispatch`, `init_ok`); `selector_is_hash` says
 what the separate check `selectorsOk` gives.

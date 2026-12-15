@@ -13,7 +13,7 @@ It is accepted.  Each other program changes one thing and is refused:
   type, a mapping at a plain field's slot, two immutable fields over the same words, one past the contract's words;
 - layout of a type: two fields of a struct over the same bytes, in one slot, a lane outside its slot, a field past the
   struct's slots, an array whose slots are fewer than its elements', an enum whose payload does not fit, lanes of one
-  slot that are not written together;
+  slot that are not written together, a struct with no places, a field whose type is an access;
 - memory: two fields of a struct at one offset;
 - entry plan: two arms with one selector, no selector, a selector of more than four bytes, a fallback with one, two
   fallbacks, no `returnValue`, a result type that is not the body's, `init`'s body, no decoder, an argument the body does
@@ -123,6 +123,13 @@ def split : TypeInfo :=
   { structOf 2 #[lane 0 0 1, word 1, lane 0 1 20] with kind := .struct #[⟨"a", n⟩, ⟨"c", n + 1⟩, ⟨"b", n + 2⟩] }
 
 example : programOk (withLayout (types (s := split)) fields) = false := by decide +kernel
+
+/-- A field whose type is an access: contract state holds no such value. -/
+example : programOk (withLayout (types (s := { structOf 2 #[lane 0 0 1, lane 0 1 20, word 1] with
+    kind := .capability .ref (n + 1) })) fields) = false := by decide +kernel
+/-- A struct whose layout records no place for its fields. -/
+example : programOk (withLayout (types (s := { structOf 2 #[] with storage := some ⟨2, none, none, #[]⟩ })) fields) =
+    false := by decide +kernel
 
 /-! ## Memory -/
 
