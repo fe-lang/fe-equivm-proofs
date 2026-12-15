@@ -4257,7 +4257,22 @@ The generator is not trusted: the kernel checks what it prints, and `InputCheck.
 the theorems with the files.  The hashes are checked here only, not by a theorem.
 
 `ProgramOk.lean` and `ProgramSpecCheck.lean` (`program_ok`, `selectors_ok`, `spec_check`) check the program itself: its
-layout and entry plan, its selectors, and fe-spec's `Program.check`. -/
+layout and entry plan, its selectors, and fe-spec's `Program.check`.
+
+With `Audit.lean` comes `Ends.lean`, if `scripts/TermBound.lean` finds gas bounds for the code: `runtime_ends_fe` and
+`deploy_ends_fe`, the two end theorems without the excuse for running out of gas or of stack.  If it finds none, the
+reason is printed and the instance has no such module. -/
+
+/-- `scripts/TermBound.lean ends` on the instance in `dir`, whose `Bin.lean` and `RefinesFe.lean` it reads: whether it wrote
+    `Ends.lean`.  Code 3 is its refusal, for want of a bound; any other is an error. -/
+def runTermBound (modPrefix ns dir : String) : IO Bool := do
+  let out ← IO.Process.output { cmd := "lake", args := #["--log-level=error", "lean", "scripts/TermBound.lean", "--",
+    "--run", "scripts/TermBound.lean", "ends", modPrefix, ns, dir] }
+  IO.print out.stdout
+  match out.exitCode with
+  | 0 => return true
+  | 3 => return false
+  | c => throw <| IO.userError s!"scripts/TermBound.lean ended with code {c}: {out.stdout}{out.stderr}"
 
 /-- String-literal-aware replacer quoting Lean keyword structure field names (`partial`, `at`)
     emitted by `deriving Repr` for `Fe.IR` values. -/
@@ -4589,7 +4604,9 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     s!"end {ns}\n"
   manifestEntries := manifestEntries.push (fmtManifestEntry "InputCheck" "1" "light" ["Bin", "Link2Prog"])
 
-  -- The checks of the program itself, beside the end theorems.  `program_ok` is quick; the other two are not.
+  -- The checks of the program itself, beside the end theorems.  `program_ok` is quick; the other two are not, and take up
+  -- to 15 GB (FeERC20).  So their module imports `RefinesFe`, which it does not need: the other large module,
+  -- `Link2Check` (12 GB), is done by then, whatever builds the instance.
   writeOut outDir "ProgramOk.lean" <|
     s!"import Fe.Sonatina.Link2.ProgramOk\n{imp "Link2Prog"}\n\n" ++
     s!"namespace {ns}\n\n" ++
@@ -4597,15 +4614,15 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     "theorem program_ok : Fe.Link2.ProgramOk.programOk P = true := by decide +kernel\n\n" ++
     s!"end {ns}\n"
   writeOut outDir "ProgramSpecCheck.lean" <|
-    s!"import Fe.Sonatina.Link2.ProgramOk\nimport Fe.IR.Check\n{imp "Link2Prog"}\n\n" ++
+    s!"import Fe.Sonatina.Link2.ProgramOk\nimport Fe.IR.Check\n{imp "Link2Prog"}\n" ++
+    s!"-- Not needed: it keeps two large modules from being compiled at once.\n{imp "RefinesFe"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "/-- Each selector is the first four bytes of the Keccak-256 of its signature. -/\n" ++
     "theorem selectors_ok : Fe.Link2.ProgramOk.selectorsOk P = true := by decide +kernel\n\n" ++
     "/-- fe-spec's well-formedness check accepts the program. -/\n" ++
     "theorem spec_check : (P.check matches .ok _) = true := by decide +kernel\n\n" ++
     s!"end {ns}\n"
-  for m in ["ProgramOk", "ProgramSpecCheck"] do
-    manifestEntries := manifestEntries.push (fmtManifestEntry m "1" "heavy" ["Link2Prog"])
+  manifestEntries := manifestEntries.push (fmtManifestEntry "ProgramOk" "1" "light" ["Link2Prog"])
 
   -- 5. Emit Link2Plan.lean (sharded if large so no file is huge)
   let recArr := recs.toArray
@@ -4734,9 +4751,13 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     deployedFe words ns s!"import Fe.Sonatina.Link2.Deployed\n{imp "RefinesFe"}\n\n" model
   manifestEntries := manifestEntries.push (fmtManifestEntry "DeployedFe" "3" "light" ["RefinesFe"])
 
+  manifestEntries := manifestEntries.push (fmtManifestEntry "ProgramSpecCheck" "3" "heavy" ["Link2Prog", "RefinesFe"])
+
   if emitAudit then
+    let ends ← runTermBound modPrefix ns outDir
+    if ends then manifestEntries := manifestEntries.push (fmtManifestEntry "Ends" "3" "light" ["RefinesFe"])
     writeOut outDir "Audit.lean" <|
-      s!"{imp "DeployedFe"}\n{imp "ProgramOk"}\n{imp "ProgramSpecCheck"}\n\n" ++
+      s!"{imp "DeployedFe"}\n{imp "ProgramOk"}\n{imp "ProgramSpecCheck"}\n" ++ (if ends then s!"{imp "Ends"}\n" else "") ++ "\n" ++
       s!"#check @{ns}.deploy_refines_fe\n" ++
       s!"#check @{ns}.runtime_refines_fe\n" ++
       s!"#check @{ns}.deployed_refines_fe\n" ++
@@ -4750,8 +4771,10 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
       s!"#print axioms {ns}.runtimeBin_eq\n" ++
       s!"#print axioms {ns}.program_ok\n" ++
       s!"#print axioms {ns}.selectors_ok\n" ++
-      s!"#print axioms {ns}.spec_check\n"
-    manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "4" "light" ["DeployedFe", "ProgramOk", "ProgramSpecCheck"])
+      s!"#print axioms {ns}.spec_check\n" ++
+      (if ends then s!"#print axioms {ns}.runtime_ends_fe\n#print axioms {ns}.deploy_ends_fe\n" else "")
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "4" "light"
+      (["DeployedFe", "ProgramOk", "ProgramSpecCheck"] ++ if ends then ["Ends"] else []))
     writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
   IO.println s!"generated e2e instance in {outDir} ({manifestEntries.size} modules total; initBin.size={s3f.initBin.size}, runtimeBin.size={s3f.runtimeBin.size}, embed={embedName}@({off},{size}), recs={recArr.size})"
 

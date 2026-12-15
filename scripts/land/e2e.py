@@ -3,9 +3,9 @@
 
 The worktree must be built at its tree.  For each contract of the list: check the sha256 of every input against the
 list; generate the instance from the inputs with the worktree's own `scripts/GenInstance.lean` (mode `e2e`); compile every generated module with `lean`, against the
-worktree's own compiled files (`landlib.overlay`); then ask the environment (`e2e_audit.lean`) for the two end theorems,
-`deploy_refines_fe` and `runtime_refines_fe`.  The contract holds when every generated module compiles, both are theorems, and
-their axioms are among propext, Classical.choice and Quot.sound.  Of the generator it uses the command line and those two names
+worktree's own compiled files (`landlib.overlay`); then ask the environment (`e2e_audit.lean`) for the theorems
+`THEOREMS` below.  The contract holds when every generated module compiles, each of them is a theorem, and
+their axioms are among propext, Classical.choice and Quot.sound.  Of the generator it uses the command line and those names
 only: the modules are the `.lean` files it writes, their order is their imports'.
 
 Writes OUTDIR/e2e.json, the record (what was proved, from which inputs, on which tree, at what cost), OUTDIR/e2e.log, and
@@ -25,7 +25,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import landlib  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-THEOREMS = ('deploy_refines_fe', 'runtime_refines_fe')
+# The end theorems, the deployed contract in one statement, the checks of the program itself, and the end theorems without the
+# excuse for running out of gas or of stack: a contract of the list must have all of them.
+THEOREMS = ('deploy_refines_fe', 'runtime_refines_fe', 'deployed_refines_fe', 'created_refines_fe', 'program_ok', 'selectors_ok',
+            'spec_check', 'runtime_ends_fe', 'deploy_ends_fe')
 AXIOMS = {'propext', 'Classical.choice', 'Quot.sound'}
 # The generator's arguments, in order, and the files they are: C is the contract's name.
 INPUTS = (('sidecar', '{C}.sidecar.json'), ('init_bin', '{C}.bin'), ('runtime_bin', '{C}.runtime.bin'), ('link2', '{C}.link2.json'),
@@ -166,7 +169,7 @@ def contract(c, cfg, w, work, env, lean, say):
         rec['compile'] = {'seconds': round(time.monotonic() - t1, 1), 'sum_of_module_seconds': round(sum(x['seconds'] for x in stats), 1),
                           'peak_process_mb': top['peak_mb'], 'peak_module': top['module'], 'slowest': sorted(stats, key=lambda x: -x['seconds'])[:5]}
 
-        rc, _, _, text = run([lean, '--run', os.path.join(HERE, 'e2e_audit.lean'), ns, *sinks], gen, env, gen + '.audit.log', cfg['timeout'])
+        rc, _, _, text = run([lean, '--run', os.path.join(HERE, 'e2e_audit.lean'), ns, ','.join(THEOREMS), *sinks], gen, env, gen + '.audit.log', cfg['timeout'])
         if rc != 0:
             raise Failed(f'reading the end theorems failed ({rc}): {" ".join(text.split())[:600]}')
         thms = json.loads(text)

@@ -117,6 +117,10 @@ import Fe.Sonatina.Stage3.Steps.Cae
 import Fe.Sonatina.Link2.Statement
 import Fe.Sonatina.Link2.Check
 import Fe.Sonatina.Link2.FeConstant
+import Fe.Sonatina.Link2.O1v.FeConstant.DeployedFe
+import Fe.Sonatina.Link2.O1v.FeCodeScalar.DeployedFe
+import Fe.Sonatina.Link2.S1FeCodeScalar
+import Fe.Sonatina.Link2.HeapHalt
 import Fe.Sonatina.Link2.O1v.FeConstant.RefinesFe
 import Fe.Sonatina.Link2.O1v.FeConstant.ProgramOk
 import Fe.Sonatina.Link2.O1v.FeConstant.ProgramSpecCheck
@@ -342,7 +346,10 @@ modules (`Mem.refines_of_core_and_group`, `Group.stepRefines_of_…`, the `check
 selectors guarantees (`Fe.Link2.ProgramOk`), and that FeConstant's program passes it and fe-spec's own check (`program_ok`,
 `selectors_ok`, `spec_check`); and the gas bounds of compiled code (`Fe.Sonatina.Term`: `check_sound`, and the two
 refinements without the excuse for running out of gas or of stack, `EndsFrom.refines` and `refinesDeploy`), with their
-instances for FeConstant and FeERC20.  Run:
+instances for FeConstant and FeERC20; one statement for a deployment and the later calls of the code it returns
+(`Fe.EVM.RefinesDeployed`), with the init section of a contract with one immutable word (`Fe.Link2.initOkImm_deploy`) and the
+instances FeConstant and FeCodeScalar; and the general checker of heap statements, not used by `checkFn` yet
+(`Fe.Link2.heapOk_sound` and its companions).  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -420,7 +427,13 @@ open Lean
           ``Fe.Link2.O1v.FeConstant.globalsRead_unopt,
           ``Fe.Link2.O1v.FeConstant.initBin_eq, ``Fe.Link2.O1v.FeConstant.runtimeBin_eq,
           ``Fe.Link2.funcSim_all,
-          -- Link 2's `libFunc_sound` and `assertMsg_run` belong here once their branch is merged.
+          ``Fe.Link2.libFunc_sound, ``Fe.Link2.assertMsg_run,
+          ``Fe.EVM.RefinesDeployed.of, ``Fe.EVM.RefinesDeployed.create, ``Fe.EVM.RefinesDeployed.keeps,
+          ``Fe.Sonatina.H.deployed_refines_fe, ``Fe.Link2.initOkImm_deploy,
+          ``Fe.Link2.FeCodeScalar.runtime_hrefines_fe, ``Fe.Link2.FeCodeScalar.deploy_hrefines_fe,
+          ``Fe.Link2.O1v.FeConstant.deployed_refines_fe, ``Fe.Link2.O1v.FeConstant.created_refines_fe,
+          ``Fe.Link2.O1v.FeCodeScalar.deployed_refines_fe, ``Fe.Link2.O1v.FeCodeScalar.created_refines_fe,
+          ``Fe.Link2.factsStep_sound, ``Fe.Link2.heapOk_sound, ``Fe.Link2.aliasOk_sound, ``Fe.Link2.heapHaltOk_sound,
           ``Fe.Link2.ProgramOk.field_write_keeps_field, ``Fe.Link2.ProgramOk.part_write_keeps_part, ``Fe.Link2.ProgramOk.payload_write_keeps_tag,
           ``Fe.Link2.ProgramOk.field_reads_back, ``Fe.Link2.ProgramOk.entry_reads_back, ``Fe.Link2.ProgramOk.lane_holds,
           ``Fe.Link2.ProgramOk.collection_ne_fields, ``Fe.Link2.ProgramOk.collection_ne_parts, ``Fe.Link2.ProgramOk.root_write_keeps_root,

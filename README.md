@@ -334,6 +334,13 @@ compiler forwards the stored total to the sum it returns, where the exported mod
 back, and on an account map without the code owner's account a store is dropped, so the two
 returned different words there.
 
+### From a Fe program to its bytes
+
+`Fe/Sonatina/Link2/README.md` describes the chain of checkers that proves, for one compile at a time, that a contract's bytes
+do what its Fe program means: what the end theorems say, what they rest on, and what they leave out. The main limits: a
+run that ends out of gas or of stack is excused, unless the contract also has the theorems with a gas bound
+(`Fe/Sonatina/Term`), and only compiles at `-O1 --verified` within the checkers' subset are covered.
+
 ## Layout
 
 Each contract directory (`FeProofs/<Contract>/`) holds the Fe source, the pinned bytecode, the
@@ -400,7 +407,8 @@ cleanup helpers used to shrink the proofs, and the scripts of the exported model
 ## Checking the proofs
 
 CI (`.github/workflows/ci.yml`) runs these scripts on pushes to `main` and `fe-model` and on pull
-requests. Each runs the same on a laptop, from any directory.
+requests. On `chain` it builds a part only and skips the axiom audit; the rest is checked when a change lands
+(`scripts/land/README.md`). Each runs the same on a laptop, from any directory.
 
 ```sh
 scripts/check_build.sh   # Mathlib's prebuilt files (`lake exe cache get`), then `lake build`
