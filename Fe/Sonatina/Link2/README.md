@@ -20,8 +20,13 @@ ends as the Fe program means. The Lean kernel checks it for each compile. It is 
 | `runtime_ends_fe`, `deploy_ends_fe` (`../Term/`) | the same without the excuse, from a stated amount of gas on |
 | `program_ok`, `selectors_ok`, `spec_check` (`ProgramOk.lean`) | `P` itself is well formed: see below |
 
+`deployed_refines_fe` has a companion, `created_refines_fe`: the same at a creation by an account that exists.
+
 `O1v/FeConstant` and `O1v/FeCodeScalar` are complete instances in the build; `scripts/GenInstance.lean e2e` writes them, and
-larger ones are generated and checked outside the default build.
+larger ones are generated and checked outside the default build. Each landing that touches the proofs checks the four contracts of
+`scripts/land/e2e.json` again. `scripts/expected/e2e.tsv` records a wider run, of 68 contracts chosen because link 2 was known or
+hoped to take them, at `-O1 --verified`: 57 have every theorem above but the two `ends`, and 55 of them have those too. The
+other 11 are refused, with the reason in the table. It is the record of one run at the commit it names, not checked at each change.
 
 ## The links
 

@@ -2,6 +2,11 @@ Ethereum.EVM.Invariant.LambdaCall.frame_calldataFits: [Classical.choice, Quot.so
 Ethereum.EVM.Invariant.LambdaCall.frame_codeFits: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Ethereum.EVM.Invariant.xiOk_initFits: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.EVM.RefinesDeployFut.toH: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.EVM.RefinesDeployed.create: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.EVM.RefinesDeployed.keeps: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.EVM.RefinesDeployed.of: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.FeCodeScalar.deploy_hrefines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.FeCodeScalar.runtime_hrefines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.FeConstant.arm0_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.FeConstant.deploy_hrefines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.FeConstant.deploy_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -20,10 +25,14 @@ Fe.Link2.Holder.newCallData_sim: [Classical.choice, Quot.sound, propext] + 0 nat
 Fe.Link2.Holder.u64FromWordDead_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Holder.u64FromWord_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Inv.weaken: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.O1v.FeCodeScalar.created_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.O1v.FeCodeScalar.deployed_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.O1v.FeConstant.created_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.deploy_code_bin_unopt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.deploy_hrefines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.deploy_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.deployed_bin_unopt: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.O1v.FeConstant.deployed_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.globalsRead_unopt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.initBin_eq: [] + 0 native_decide
 Fe.Link2.O1v.FeConstant.program_ok: [Quot.sound, propext] + 0 native_decide
@@ -64,7 +73,9 @@ Fe.Link2.StRel.revertRange: [Classical.choice, Quot.sound, propext] + 0 native_d
 Fe.Link2.StRel.writeUnrelated: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.aggFold_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.agg_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.aliasOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.assertMsgBlock_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.assertMsg_run: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.callHalt_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.callHalt_soundB: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.call_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -81,10 +92,15 @@ Fe.Link2.cmp_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.enter_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.enter_soundB: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.eventEmit_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.factsStep_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.funcSim_all: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.haltOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.heapHaltOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.heapOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.initOkFull_deploy: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.initOkImm_deploy: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.initOk_deploy: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.libFunc_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.mappingSlot_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.noRet_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.op1_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -335,6 +351,7 @@ Fe.Sonatina.H.Val.zeroOf_cells: [Classical.choice, Quot.sound, propext] + 0 nati
 Fe.Sonatina.H.Val.zeroOf_fitsIn: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.cells_int_zero: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.createWith_eq_core: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.H.deployed_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.message_eq_core: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.runDeploy_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.H.runH_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
