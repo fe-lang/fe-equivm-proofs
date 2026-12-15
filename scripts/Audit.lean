@@ -330,7 +330,10 @@ library: `Fe.Link2.mappingSlot_sound`, `eventEmit_sound` and `assertMsgBlock_sou
 `SendValue.sendValue_sound`, `RevertError.revertError_sound`; the state places' loads and stores,
 `Fe.Link2.stateLoad_sound` and `stateStore_sound`, with the path walk's steps (`HeadStateWalk`); and the generated instance
 of FeConstant at `-O1 --verified`, against fe-spec on deployments and on every call (`Fe.Link2.O1v.FeConstant`), with the
-theorems it composes (`slice3g_sound_of_refines_full` and its two companions).  Run:
+theorems it composes (`slice3g_sound_of_refines_full` and its two companions), the kernel's comparison of its code with
+the `.bin` files (`initBin_eq`, `runtimeBin_eq`), and the theorems by which `scripts/GenInstance.lean` splits a checker into
+modules (`Mem.refines_of_core_and_group`, `Group.stepRefines_of_…`, the `checkWitness…_sound`, `Inline.replayOk_…`,
+`ModStep.…_objRefinesQ`), on which no other audited theorem depends.  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -404,6 +407,22 @@ open Lean
           ``Fe.Link2.HeadStateWalk.stepInst, ``Fe.Link2.HeadStateWalk.stepCall, ``Fe.Link2.HeadStateWalk.stepCallHalt,
           ``Fe.Link2.O1v.FeConstant.deploy_hrefines_fe, ``Fe.Link2.O1v.FeConstant.runtime_hrefines_fe,
           ``Fe.Link2.O1v.FeConstant.deploy_refines_fe, ``Fe.Link2.O1v.FeConstant.runtime_refines_fe,
+          ``Fe.Link2.O1v.FeConstant.deploy_code_bin_unopt, ``Fe.Link2.O1v.FeConstant.deployed_bin_unopt,
+          ``Fe.Link2.O1v.FeConstant.globalsRead_unopt,
+          ``Fe.Link2.O1v.FeConstant.initBin_eq, ``Fe.Link2.O1v.FeConstant.runtimeBin_eq,
+          ``Fe.Sonatina.Check.checkEntry_of_ranges, ``Fe.Sonatina.Check.checkWith_of_entries, ``Fe.Sonatina.Steps.validate_of_ranges,
+          ``Fe.Sonatina.Stage3.Place.Mem.refines_of_core_and_group, ``Fe.Sonatina.Stage3.Place.Early.check_of_checkCore, ``Fe.Sonatina.Stage3.Place.Early.Head.check_of_parts,
+          ``Fe.Sonatina.Stage3.Place.Group.checkPassIndices_cons, ``Fe.Sonatina.Stage3.Place.Group.check_constref_of_split,
+          ``Fe.Sonatina.Stage3.Place.Group.stepRefines_of_heavy, ``Fe.Sonatina.Stage3.Place.Group.stepRefines_of_pureAggregate, ``Fe.Sonatina.Stage3.Place.Group.stepRefines_of_pureRaw,
+          ``Fe.Sonatina.Stage3.Place.AggAlias.checkWitness_sound, ``Fe.Sonatina.Stage3.Place.Cae.checkWitness_sound, ``Fe.Sonatina.Stage3.Place.CleanupX.checkWitness_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.checkWitnessRWithDoms_sound, ``Fe.Sonatina.Stage3.Place.BranchPrune.checkWitnessRWithTailDom_sound,
+          ``Fe.Sonatina.Stage3.Place.BranchPrune.checkWitnessZWithDoms_sound, ``Fe.Sonatina.Stage3.Place.BranchPrune.checkWitnessZWithTailDom_sound,
+          ``Fe.Sonatina.Stage3.Place.Gvn.checkFuncPure_sound, ``Fe.Sonatina.Stage3.Place.ObjLs.witnessHopV, ``Fe.Sonatina.Stage3.Place.ObjSplit.witnessHopV,
+          ``Fe.Sonatina.Stage3.Place.Inline.replayOkWithDoms_of_B, ``Fe.Sonatina.Stage3.Place.Inline.replayOk_append, ``Fe.Sonatina.Stage3.Place.Inline.replayOk_frame_chunk,
+          ``Fe.Sonatina.Stage3.Place.Inline.replayOk_of_replayOkB, ``Fe.Sonatina.Stage3.Place.Inline.replay_of_replayOk,
+          ``Fe.Sonatina.Stage3.Place.ModStep.modInlineSteps_objRefinesQ, ``Fe.Sonatina.Stage3.Place.ModStep.modRel_injSub_objRefinesQ,
+          ``Fe.Sonatina.Stage3.Place.ModStep.modRel_objRefinesQ_syms, ``Fe.Sonatina.Stage3.Place.ModStep.modRel_threeHop_objRefinesQ,
+          ``Fe.Sonatina.Stage3.Place.ModStep.modSigOpt_objRefinesQ,
           ``Fe.Sonatina.Stage3.Place.S11a.checkFunc_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheck_sound,
           ``Fe.Sonatina.Stage3.Place.S11a.secCheckUpdate_sound,
