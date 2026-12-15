@@ -3,8 +3,8 @@ import Lean
 /-!
 The end theorems of a generated end-to-end instance (stage `e2e` of the landing tools, `e2e.py`).
 
-`lean --run e2e_audit.lean NAMESPACE MODULE…` imports the MODULEs from LEAN_PATH and prints one JSON object: for
-`NAMESPACE.deploy_refines_fe` and `NAMESPACE.runtime_refines_fe`, the constant's kind (`missing` if there is none), the
+`lean --run e2e_audit.lean NAMESPACE THEOREM,… MODULE…` imports the MODULEs from LEAN_PATH and prints one JSON object: for
+each `NAMESPACE.THEOREM`, the constant's kind (`missing` if there is none), the
 axioms it depends on and its statement as text.  It judges nothing; `e2e.py` does.
 
 The axioms are collected here by walking every constant the theorem reaches, types and bodies.  `#print axioms` gives the same
@@ -42,11 +42,11 @@ def axiomsOf (env : Environment) (root : Name) : IO (Array Name) := do
   return out
 
 def main (args : List String) : IO UInt32 := do
-  let ns :: mods := args | throw (IO.userError "usage: e2e_audit.lean NAMESPACE MODULE…")
+  let ns :: thms :: mods := args | throw (IO.userError "usage: e2e_audit.lean NAMESPACE THEOREM,… MODULE…")
   initSearchPath (← getBuildDir)
   let env ← importModules (mods.toArray.map fun m => { module := m.toName }) {}
   let mut out : List (String × Json) := []
-  for thm in ["deploy_refines_fe", "runtime_refines_fe"] do
+  for thm in thms.splitOn "," do
     let n := ns.toName ++ thm.toName
     let j ← match env.find? n with
       | none => pure (Json.mkObj [("kind", "missing")])

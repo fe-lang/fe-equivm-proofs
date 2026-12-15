@@ -81,14 +81,14 @@ also name scripts (`LAND_ROOTS_*`): a change to any module they import, directly
 - `e2e`: the end-to-end instances of `e2e.json` (`rune2e.sh`, `e2e.py`): for each contract, the merge's own
   `scripts/GenInstance.lean e2e` generates the instance from the corpus, and every generated module is compiled, hence kernel-checked,
   against the landing worktree's own compiled files.  Selected by any change below `Fe/` or to the generator.  CLEAN needs, for
-  each contract: the inputs are the ones `e2e.json` names by sha256; every module compiles; `deploy_refines_fe` and `runtime_refines_fe`
-  exist in the instance's namespace and are theorems; the axioms they reach are among `propext`, `Classical.choice`, `Quot.sound`.
+  each contract: the inputs are the ones `e2e.json` names by sha256; every module compiles; the theorems `THEOREMS` of `e2e.py` (the two end
+  theorems, the deployed contract, the checks of the program, and the end theorems with gas bounds) exist in the instance's namespace and are theorems; the axioms they reach are among `propext`, `Classical.choice`, `Quot.sound`.
   The axioms are collected by walking every constant (`e2e_audit.lean`), not read from a generated file.
-  What the two theorems say is recorded, not judged.
+  What the theorems say is recorded, not judged.
 
   The record, `e2e-after/e2e.json` in the run (kept in `tables/TREE/e2e/`): the proofs commit and tree, the Lean toolchain, the Fe
   and Sonatina commits, the sha256 of every input (sidecar, link2.json, spec-ir, library, both .bin) and of the list; per contract the
-  bytecode sizes, the two statements with their axioms, module count, seconds, the largest process and its module; the total
+  bytecode sizes, the statements with their axioms, module count, seconds, the largest process and its module; the total
   time and the peak memory of the stage.  `peak_process_mb` counts mapped .olean files, `peak_scope_mb` the file cache: both
   are above what the run needs.
 
