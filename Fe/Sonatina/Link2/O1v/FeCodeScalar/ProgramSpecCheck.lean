@@ -1,6 +1,8 @@
 import Fe.Sonatina.Link2.ProgramOk
 import Fe.IR.Check
 import Fe.Sonatina.Link2.O1v.FeCodeScalar.Link2Prog
+-- Not needed: it keeps two large modules from being compiled at once.
+import Fe.Sonatina.Link2.O1v.FeCodeScalar.RefinesFe
 
 namespace Fe.Link2.O1v.FeCodeScalar
 

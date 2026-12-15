@@ -1,0 +1,85 @@
+# End-to-end instances checked by the kernel, one for each row: `GenInstance.lean e2e` generated the instance on the
+# clean proofs commit 8247735c73c3b92adbd40b2605f3a8e2bd394d7c and every module of it compiled there, but for its Audit,
+# in whose place the run asked for the axioms itself.  `ok` under a theorem's name: the instance has it as a theorem, on
+# no axiom but propext, Classical.choice and Quot.sound.  `-` under runtime_ends_fe and deploy_ends_fe: the instance has
+# neither, because scripts/TermBound.lean found no gas bound for one of its two codes, for the reason the gas columns
+# give.  Elsewhere those are the least gas from which the two theorems speak.  Not theorems: that the program and the
+# code in the theorems are the content of the compiler's files, which each instance's InputCheck.lean checks with
+# fe-spec's reader trusted, and that the code has the hashes the spec-ir file records, which the generator checks.  To
+# reproduce a row: compile `app`, a fixture of Fe (crates/fe/tests/fixtures/fe_test/) or a source of FeProofs/, with Fe
+# a529cd5131415b15fae0dcf84790282ed5a8d86a on Sonatina 16c65592491eafd6dee16da7746381abb39b5c79 by `fe build
+# --standalone FILE -O 1 --verified --emit bytecode,runtime-bytecode,spec-ir,sidecar,link2`; compare inputs_sha256, the
+# sha256 of C.sidecar.json, C.bin, C.runtime.bin, C.link2.json, C.spec-ir.json and spec-ir.library.json after one
+# another; run `GenInstance.lean e2e` on them and compile its modules by their imports.  The first four rows are the
+# ones the landing stage `e2e` checks each time (scripts/land/e2e.json).  Seconds and the largest process's memory are
+# of one run on lindog, four processes at a time.
+app	contract	init_bytes	runtime_bytes	deploy_refines_fe	runtime_refines_fe	deployed_refines_fe	created_refines_fe	program_ok	selectors_ok	spec_check	runtime_ends_fe	deploy_ends_fe	runtime_gas	creation_gas	modules	generate_s	compile_s	peak_mb	inputs_sha256
+Case44Bank	Case44Bank	195	176	ok	ok	ok	ok	ok	ok	ok	ok	ok	75409	76	85	9.7	52.7	10406	dce4329e2b3a67d903739f13c7a147343edc4e192db1b38ba63588208ca024e9
+FeConstant	FeConstant	64	45	ok	ok	ok	ok	ok	ok	ok	ok	ok	96	52	70	8.9	32.2	8346	24facca5f89b93f10a7134c7f858ea424b5382b79ab68ee59f591af4a0d2ae0d
+FeERC20	FeERC20	971	864	ok	ok	ok	ok	ok	ok	ok	ok	ok	77466	46336	118	15.6	173.2	17986	87aaf125249cb72e71b87e0e059fc792c61afd5a362e25492aa1545d0e0f0570
+FeScalarStore	FeScalarStore	127	80	ok	ok	ok	ok	ok	ok	ok	ok	ok	22229	22237	72	9.2	43.4	9046	518dc16f8929cc5a469b20a5f5ea3a2719a8028fbb041c882911fba60f0aeaa5
+abi_decode_field_names	C	199	180	ok	ok	ok	ok	ok	ok	ok	ok	ok	307	76	75	9.5	40.9	9098	00467c7d8448c9aad5470a742f68226730bdbd15d1deeda6df86bfc1134fd7a6
+abi_signed_int_boundary	C	613	593	ok	ok	ok	ok	ok	ok	ok	ok	ok	393	154	121	15.0	155.6	19154	6df4185d708e30a8a26bf535a639200200c2a58ef326824e2f7ba07f003a5257
+acceptance	Case44Bank	195	176	ok	ok	ok	ok	ok	ok	ok	ok	ok	75409	76	87	10.3	61.7	13566	1a54a09a10a130ed0e0dc55ecb4d40a9c2f5701216730045edda8c5dcbadcca2
+address_call_method	Counter	121	99	ok	ok	ok	ok	ok	ok	ok	ok	ok	24351	22170	70	9.4	36.3	8351	75d5473e11b6d701426a6d615ee51341d4603dbe6f68e0c14e8050410117a3cf
+address_validation	Book	230	211	ok	ok	ok	ok	ok	ok	ok	ok	ok	24540	82	84	10.9	66.1	12029	597b4ef264ef6671ac3a3bb5351e900e5f870b30ed098e94d669b6a4a341a958
+assignment_order	C	229	210	ok	ok	ok	ok	ok	ok	ok	ok	ok	77588	82	73	9.8	42.1	9644	d18c9ff9958d02032ed751acfe8ad9b463b6432eb88014eba2e12b8b1f3461ba
+assoc_type_fields	C	71	52	ok	ok	ok	ok	ok	ok	ok	ok	ok	44308	52	72	8.9	28.7	8311	8558bf37d08f960021a1129d15bd188910e060fad6925a016537fb5671cfb2f6
+block_env	BlockBox	79	60	ok	ok	ok	ok	ok	ok	ok	ok	ok	113	52	73	9.8	41.6	9910	900e66c0b2d14447ffd74c35dd52aaba8321327d1c0664cb1585a1629e231467
+call_with_default	CompliantToken	85	66	ok	ok	ok	ok	ok	ok	ok	ok	ok	154	58	74	9.9	59.9	14012	3108c3476431514f144faf0675b654e6ec898c5ce528fea88403c1d5887b1ed7
+call_with_default	FalseToken	84	65	ok	ok	ok	ok	ok	ok	ok	ok	ok	154	58	74	10.0	60.2	14004	704cd664841431ccde3931b73a3806fbd8cf626c38a6504759ab0458bd39f7f1
+call_with_default	NoReturnToken	80	61	ok	ok	ok	ok	ok	ok	ok	ok	ok	143	52	70	9.4	52.4	14005	2cc51f20b9bf1fe7e93bdc4cdfd41b6fa843fd28dab65aac4877726d963fece5
+call_with_default	ValueToken	76	57	ok	ok	ok	ok	ok	ok	ok	ok	ok	106	52	74	9.8	53.2	14048	92f9e6a0bb5af71f39a481c648fc5cf7742982f328e9fdc03de33013ba00f388
+code_backed_scalar_field	CodeScalarStore	166	55	ok	ok	ok	ok	ok	ok	ok	ok	ok	125	255	71	9.0	31.7	8611	ab51e5c0e1a71e7a526277bb4651474224aa796633fe3c4d5974479f57e120ec
+coin	Coin	383	352	ok	ok	ok	ok	ok	ok	ok	ok	ok	48713	66424	77	10.3	48.2	9277	0c3796f59d0bb56588dc97769cc39197657b3e656799903987842ffa4bd255ee
+ctx	CtxBox	321	301	ok	ok	ok	ok	ok	ok	ok	ok	ok	237	100	85	10.7	67.2	11676	eee1b8f7b0482b4109189ecf21881b1f3f5759f32888b9832988f66b289c2f47
+deploy_and_call	Counter	121	99	ok	ok	ok	ok	ok	ok	ok	ok	ok	24351	22170	70	9.3	29.8	8350	ea08a7d9c37ed45cb28acf38c94c8e00780f40a9f32f9304b81d1891c8f2c7bc
+erc721_erc1155_try_transfer	Nft	175	156	ok	ok	ok	ok	ok	ok	ok	ok	ok	22429	70	78	10.5	86.9	20105	acd062cd5fb50154f5334c19fd8d9528bf15610c64c0a1e04d5eec382d8c1e08
+evm_init_code_hash	Plain	182	163	ok	ok	ok	ok	ok	ok	ok	-	-	refused: loop	bounded, not written	75	10.1	53.2	12915	8cb4743c266ac68c35cf9601e3adf12148c8587e2a3168a46448a410928a9183
+factory	Child	207	141	ok	ok	ok	ok	ok	ok	ok	ok	ok	24382	66491	78	9.6	39.5	9601	86ed6db3a9822f898b1342ad608a976f8d441ea488b1b842258aa6699ce7f749
+FeCodeScalar	FeCodeScalar	166	55	ok	ok	ok	ok	ok	ok	ok	ok	ok	125	255	71	9.0	35.1	8610	eeb5280b65ab12b57683ea8a2968df3494a1d1158707c45bf04575ddc4979cd4
+FeIdentity	FeIdentity	77	58	ok	ok	ok	ok	ok	ok	ok	ok	ok	132	52	70	9.6	35.7	8603	2438aac983f342603c45c4b52217c35d6d88aa917e6c9dbd11f0ba87ef1405c6
+fixed_bytes_constant_return	Constants	171	152	ok	ok	ok	ok	ok	ok	ok	ok	ok	2358	70	80	10.2	71.2	11843	11db06183edc404ae037c97b08ba82b36c5ae8b277a474ec9280e1b51d029970
+gcd	GcdProbe	106	87	ok	ok	ok	ok	ok	ok	ok	-	-	refused: loop	bounded, not written	70	9.5	34.5	8849	e89ccda11f2b517ce3f3501b647cc51bb2bbf4553ff5a9dc11f4fa512b1a32d7
+generated_type_param_names	C	157	138	ok	ok	ok	ok	ok	ok	ok	ok	ok	331	70	75	9.7	46.5	9379	ab749c7fd9fddd726db948abc89c98264fd3dfda9a864446eb93653a384ca3c2
+generated_type_param_names	SpellingC	128	109	ok	ok	ok	ok	ok	ok	ok	ok	ok	244	64	73	9.4	38.6	8942	ba315447c06e66362e4db9d5f5a388325a9fd1528e753ec300575d3f2be4e87b
+mandelbrot_minimal	TestSub	110	91	ok	ok	ok	ok	ok	ok	ok	ok	ok	220	58	71	9.6	40.4	9129	c32e74775cdd7f592abccb47c3fe8a6294b7faf57d966b299bd96f1155772a8d
+nested_index_assignment	C	273	254	ok	ok	ok	ok	ok	ok	ok	ok	ok	75698	88	76	10.0	45.5	9683	140e1474a0a9a4447a3a35df1afc1b62d2b2ca4764acfdb8ec0a16102f076fc4
+non_mem_effect_provider_mut_struct_receiver	C	235	197	ok	ok	ok	ok	ok	ok	ok	ok	ok	24381	88506	72	9.3	34.7	8827	875a3937e8d1f5d613868c86f4c6cdf69d5a78eebe575c66e9b8c93f9f87fd46
+ownable	Ownable	202	176	ok	ok	ok	ok	ok	ok	ok	ok	ok	26496	44287	75	9.8	45.9	11028	298ed0a273c7f88ccc84c5a25911ab04f38a31603755fcf0678a99e82353b62a
+payable	NoInitBox	64	45	ok	ok	ok	ok	ok	ok	ok	ok	ok	96	52	70	9.2	37.1	9714	4a9f4bf697c1f3018b4e5e26e01ff6939f3afeb22352b291e64b00fd3b2b8290
+payable	NonPayableBox	64	45	ok	ok	ok	ok	ok	ok	ok	ok	ok	96	52	70	9.2	37.0	9710	d8a55859f4b95d9fe463b18de7420cea9eb98d1b1d37f16aff63297b795555da
+payable	PayableBox	68	58	ok	ok	ok	ok	ok	ok	ok	ok	ok	101	33	71	9.3	42.2	9817	0909ea11768f53e275bbc74c5defc7e12333fc099ab7a82d4e625e94bfe72df2
+recv_arm_variant_paths	Bare	126	107	ok	ok	ok	ok	ok	ok	ok	ok	ok	189	64	71	9.4	41.9	11057	28d7ee361ee7328f55d027c11bd5ed2aec388847f045a166b92470c21f46f48a
+recv_arm_variant_paths	Named	126	107	ok	ok	ok	ok	ok	ok	ok	ok	ok	189	64	71	9.5	42.2	11057	e8a537e710a9dac62e6519ce96b12cb1a164d7015ff525562d992970a243adcc
+recv_fallback	Counter	132	113	ok	ok	ok	ok	ok	ok	ok	ok	ok	24363	64	70	9.1	29.0	8354	22826d5dd2f262ffe2ba2dad31c3112d6c96e4855574b02c73515e4af1ba9a1c
+recv_short_calldata_selector_guard	GuardedFallback	151	132	ok	ok	ok	ok	ok	ok	ok	ok	ok	24385	70	70	9.1	30.9	8461	cae97d3cbecc249d004d9645de24cebcc9c4cbb37c780c55cdb0f7169748f264
+recv_short_calldata_selector_guard	NoFallback	60	41	ok	ok	ok	ok	ok	ok	ok	ok	ok	96	52	70	9.1	27.9	8244	4c65c00f19c88f8fb0d6090178b00c47e263a65e5a8a71997f26ec7e905c88a5
+safe_erc20	CompliantToken	170	151	ok	ok	ok	ok	ok	ok	ok	ok	ok	201	70	76	10.1	66.8	10796	c11d75c766d365a6fd81a487203ee2573c02718bf4bd8e4ea29ea2c2af1e090a
+safe_erc20	FalseToken	169	150	ok	ok	ok	ok	ok	ok	ok	ok	ok	201	70	76	10.3	66.4	10766	eeeb76e88e98dab68fb3dd141055e8a914d829ed0eda858d8af0a29f3094027a
+safe_erc20	NoReturnToken	257	235	ok	ok	ok	ok	ok	ok	ok	ok	ok	24452	22194	76	10.4	70.6	10903	e34c2e58a885ff4a281d389ae85a4894e74b6df3e908b047690ba8bad310fb3e
+simple_amm	SimpleAmm	511	484	ok	ok	ok	ok	ok	ok	ok	ok	ok	48835	44348	79	10.8	55.4	9831	606abfb2cf142308cc247a08a75e83e6eb7ec1b7446b4a99ac323edeca85cffc
+snapshot_view_call_effects	Counter	118	99	ok	ok	ok	ok	ok	ok	ok	ok	ok	24351	64	72	9.5	54.5	12664	ae255d353218073d35c559418750924b322fade57ba41cc601fb905d3734d42b
+storage_layout_agreement	Other	22	3	ok	ok	ok	ok	ok	ok	ok	ok	ok	6	46	54	8.6	26.2	9409	75404b89c3c4e5b113da2cd53d1e9bfb77f5d978e78d5c13b971176659b38327
+storage_map	BalanceMap	403	383	ok	ok	ok	ok	ok	ok	ok	ok	ok	48922	112	80	10.8	70.1	10822	6c38a71113183d5abb681a780690dc5af92ffda90649a74d4cc43a7a31b2909b
+storage_map_aggregate_effects	C	221	202	ok	ok	ok	ok	ok	ok	ok	ok	ok	22319	82	76	10.3	56.9	10592	e684b75182ee1eb1ac16d64c6895b5929a80c8e07046a626128856ee304664dd
+storage_map_array	C	173	154	ok	ok	ok	ok	ok	ok	ok	ok	ok	22332	70	79	10.4	56.3	10500	1143b36a00ccc2663b2994d322d1009c795d57a089df2aa408f9d5ecca7b28b4
+storage_map_generic_pair_fields	C	109	90	ok	ok	ok	ok	ok	ok	ok	ok	ok	24494	58	74	9.6	45.3	10374	4517df5966c5b17e8b3896bae926538e0b77f4c55a524b0445a01782f2588c45
+storage_map_index	Pair	347	327	ok	ok	ok	ok	ok	ok	ok	ok	ok	51032	106	78	10.4	55.5	10294	2d9430dd27c644b5bfa5183b1aa25e517596ee1e6a3e46f20d15d7a67e468eb5
+tuple_struct	CounterContract	118	99	ok	ok	ok	ok	ok	ok	ok	ok	ok	24351	64	70	9.1	30.1	8342	696a49ea887d07bb392d6cc4f3348dd086e71cb53b9363a613ded82dcea4bde1
+typed_calls	Plain	135	116	ok	ok	ok	ok	ok	ok	ok	ok	ok	154	64	76	10.1	61.4	10687	feb325452be5ba9cd5f28f7c9662a6c6abec343408e8b693cb25cf5b2018bf3f
+typed_calls	Target	209	190	ok	ok	ok	ok	ok	ok	ok	ok	ok	231	76	78	10.1	64.4	10740	12910569b4bdb90c01247f3947cb13cf8039f357e561fb0ed2300738e01037ea
+unchecked_storage_compound_assignment	Wrapping	68	49	ok	ok	ok	ok	ok	ok	ok	ok	ok	24311	52	71	9.1	28.5	8275	5ddbd0a267507b72a1036e7a291a2bb8c4dd7934e0a29de8ac90b48e86acfc6f
+vault	Vault	531	504	ok	ok	ok	ok	ok	ok	ok	ok	ok	75244	44348	81	11.1	74.1	13225	8575a08e3bfc7d36c13617d3ba317cacb87dcc2c696c790f11d6c922d0d2fdbd
+# No instance: contracts tried, with the first check that fails (app, contract, why).  A limit of coverage, not a failed proof:
+# code_backed_array_storage_copy	CodeArrayStore	the generator refuses: Fe.Link2.runtimeOk returned false
+# code_backed_field_const_data	Table	the generator refuses: Fe.Link2.runtimeOk returned false
+# code_struct_field_offsets	StructGap	the generator refuses: Fe.Link2.runtimeOk returned false
+# contract_field_packing	Placed	the generator refuses: Fe.Link2.runtimeOk returned false
+# eip712_domain	Signer	the generator refuses: Fe.Link2.runtimeOk returned false
+# erc4337	Account	the generator refuses: Fe.Link2.runtimeOk returned false
+# erc4337	Paymaster	the generator refuses: Fe.Link2.runtimeOk returned false
+# forward_delegatecall	Proxy	the generator refuses: Fe.Link2.runtimeOk returned false
+# immutable_aggregate_forwarding	Snapshot	the generator refuses: Fe.Link2.runtimeOk returned false
+# param_patterns	PairStore	the generator refuses: Fe.Link2.initOkImm returned false (codeSlotCount = 1; only one immutable word is supported)
+# unchecked_signed_negation	Negation	the generator refuses: in gvn/gvn_rewrite: gvn_rewrite failed on decode_i8_word
