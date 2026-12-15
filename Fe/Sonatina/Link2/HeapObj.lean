@@ -538,7 +538,8 @@ theorem derefStore_sound {p : ValueId} {pty : TypeId} {x : Fe.IR.Operand} {i : H
   obtain ⟨pinfo, hpi, hsp⟩ := Option.bind_eq_some_iff.mp hsp
   obtain ⟨sg', hty⟩ := Option.isSome_iff_exists.mp hty
   obtain ⟨tinfo, ml, hti, htk, hml, hms⟩ := int256Mem32?_some hty
-  obtain ⟨ptinfo, elem, hpt, hpk⟩ : ∃ ptinfo elem, P.types[pinfo.ty]? = some ptinfo ∧ ptinfo.kind = .ptr elem .memory := by
+  obtain ⟨ptinfo, elem, hpt, hpk⟩ :
+      ∃ ptinfo elem, P.types[pinfo.ty]? = some ptinfo ∧ ptinfo.kind = .ptr elem .memory := by
     unfold ptrSpace? at hsp
     split at hsp
     · next info hinfo =>

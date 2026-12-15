@@ -330,8 +330,9 @@ private theorem writeV_size {p x : Fe.Sonatina.Operand} {n k : Nat} {bs : ByteAr
   exact h1
 
 /-- `mstore` against any step that puts the word's bytes. -/
-theorem mstore_put {R : Except (Exit World) (Value × World) → Prop} {p x : Fe.Sonatina.Operand} {addr n k : Nat} {h : Fe.Sonatina.H.Val}
-    (hinst : i.inst = .base (.mstore p x (.int 256))) (hR : R (.ok (unitValue, memPut w addr (natBytes n 32))))
+theorem mstore_put {R : Except (Exit World) (Value × World) → Prop} {p x : Fe.Sonatina.Operand} {addr n k : Nat}
+    {h : Fe.Sonatina.H.Val} (hinst : i.inst = .base (.mstore p x (.int 256)))
+    (hR : R (.ok (unitValue, memPut w addr (natBytes n 32))))
     (hf : HFacts β F G env hs) (hrel : StRel G s w hs) (hp : evalOp env p = some h) (hw : WordRel G addr h)
     (hx : evalOp env x = some (.int 256 n)) (hn : n < 2 ^ 256) (hF : stepU S.module.structs F i = some (F', k))
     (hrun : InstRun S I env hs i o) :

@@ -308,7 +308,7 @@ def SpecHolds (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
   ∀ r, recOf fns sp.symbol = some r → ∃ fid func owner proj dimpl res body, r.func? = some fid ∧
     P.funcs[fid]? = some func ∧ func.kind = .body owner proj dimpl res body ∧
     ∀ vs hs o G s w args effects rest β, ExecFunc S I sp.symbol vs hs o → ArgsRelB G s r args effects vs →
-      ErasedCapsRel P r args → StRel G s w hs →
+      ErasedCapsRel P r args → StRel G s w hs → (∀ id ∈ G.frozen, id < s.cells.size) →
       (0 < sp.budget → G.req0 + G.spent + sp.budget < Fe.Sonatina.H.heapBudget) →
       HFacts β { blks := sp.pre } G {} hs → AHoldsAll β sp.args vs → Typed β G (specTau r sp.args) →
       SpecPost P regionLen creations I r fid sp args effects rest G s w β o
@@ -406,6 +406,7 @@ theorem callH_ret {env' : HEnv} {vals : List Fe.Sonatina.H.Val} {hs' : Fe.Sonati
     (hok : callHOk P fns specs budget b r a F τ st i = some res)
     (hspecs : ∀ sp ∈ specs, SpecHolds P S fns regionLen creations I sp) (hinv : Inv G s base P b r fr env a)
     (hf : HFacts β F G env hs) (hτ : Typed β G τ) (hat : AtStmt fr blk st) (hrel : StRel G s w hs)
+    (hfz : ∀ id ∈ G.frozen, id < s.cells.size)
     (hbd : 0 < budget → G.req0 + budget < Fe.Sonatina.H.heapBudget) (hi : i.inst = .base (.call g ops))
     (ha : ops.mapM (evalOp env) = some vs) (hrun : ExecFunc S I g vs hs (.ret vals hs'))
     (hb : bindVals S.module.structs env i.dsts vals = some env') :
@@ -423,7 +424,7 @@ theorem callH_ret {env' : HEnv} {vals : List Fe.Sonatina.H.Val} {hs' : Fe.Sonati
       cases hr''
       refine ⟨fid, func, owner, proj, dimpl, ty, body, h1, h2, h3, fun argv effects rest' hargs hec => ?_⟩
       obtain ⟨G', x, s', w', h4, h5, h6, h7, h8, h9, h10⟩ := hcall vs hs _ G s w argv effects rest' β' hrun hargs
-        (hec rfl) hrel (callH_budget hc hi hinv.spent hbd) hf' hvs hτ'
+        (hec rfl) hrel hfz (callH_budget hc hi hinv.spent hbd) hf' hvs hτ'
       exact ⟨G', x, s', w', h4, by rw [budgetOf_one]; exact h5, h6, h7, h8, h9, h10⟩) hb
   rcases hres with ⟨hn, -⟩ | ⟨p', hp', hcok, rfl⟩
   · rw [hn] at hp; cases hp
@@ -437,6 +438,7 @@ theorem callH_halt {out : Fe.Sonatina.H.Outcome}
     (hok : callHOk P fns specs budget b r a F τ st i = some res)
     (hspecs : ∀ sp ∈ specs, SpecHolds P S fns regionLen creations I sp) (hinv : Inv G s base P b r fr env a)
     (hf : HFacts β F G env hs) (hτ : Typed β G τ) (hat : AtStmt fr blk st) (hrel : StRel G s w hs)
+    (hfz : ∀ id ∈ G.frozen, id < s.cells.size)
     (hbd : 0 < budget → G.req0 + budget < Fe.Sonatina.H.heapBudget) (hi : i.inst = .base (.call g ops))
     (ha : ops.mapM (evalOp env) = some vs) (hrun : ExecFunc S I g vs hs (.halt out)) (hq : QuietB rest) :
     ∃ e, (∃ m s' w', Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w m s' w' ∧
@@ -449,8 +451,8 @@ theorem callH_halt {out : Fe.Sonatina.H.Outcome}
       rw [hr'] at hr''
       cases hr''
       exact ⟨fid, func, owner, proj, dimpl, ty, body, h1, h2, h3, fun argv effects rest' hargs hec hq =>
-        hcall vs hs _ G s w argv effects rest' β' hrun hargs (hec rfl) hrel (callH_budget hc hi hinv.spent hbd) hf' hvs
-          hτ' hq⟩) hq
+        hcall vs hs _ G s w argv effects rest' β' hrun hargs (hec rfl) hrel hfz (callH_budget hc hi hinv.spent hbd) hf'
+          hvs hτ' hq⟩) hq
 
 end Call
 
