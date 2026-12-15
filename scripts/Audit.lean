@@ -118,6 +118,11 @@ import Fe.Sonatina.Link2.Statement
 import Fe.Sonatina.Link2.Check
 import Fe.Sonatina.Link2.FeConstant
 import Fe.Sonatina.Link2.O1v.FeConstant.RefinesFe
+import Fe.Sonatina.Link2.O1v.FeConstant.ProgramOk
+import Fe.Sonatina.Link2.O1v.FeConstant.ProgramSpecCheck
+import Fe.Sonatina.Link2.ProgramOk.EvmHost
+import Fe.Sonatina.Term.FeConstant
+import Fe.Sonatina.Term.FeERC20
 import Fe.Sonatina.Link2.S1FeScalarStore
 import Fe.Sonatina.Link2.S1FeConstant
 import Fe.Sonatina.Link2.CallTests
@@ -333,7 +338,11 @@ of FeConstant at `-O1 --verified`, against fe-spec on deployments and on every c
 theorems it composes (`slice3g_sound_of_refines_full` and its two companions), the kernel's comparison of its code with
 the `.bin` files (`initBin_eq`, `runtimeBin_eq`), and the theorems by which `scripts/GenInstance.lean` splits a checker into
 modules (`Mem.refines_of_core_and_group`, `Group.stepRefines_of_…`, the `checkWitness…_sound`, `Inline.replayOk_…`,
-`ModStep.…_objRefinesQ`), on which no other audited theorem depends.  Run:
+`ModStep.…_objRefinesQ`), on which no other audited theorem depends; what the check of a program's layout, entry plan and
+selectors guarantees (`Fe.Link2.ProgramOk`), and that FeConstant's program passes it and fe-spec's own check (`program_ok`,
+`selectors_ok`, `spec_check`); and the gas bounds of compiled code (`Fe.Sonatina.Term`: `check_sound`, and the two
+refinements without the excuse for running out of gas or of stack, `EndsFrom.refines` and `refinesDeploy`), with their
+instances for FeConstant and FeERC20.  Run:
 `lake lean scripts/Audit.lean`. -/
 open Lean
 
@@ -410,6 +419,19 @@ open Lean
           ``Fe.Link2.O1v.FeConstant.deploy_code_bin_unopt, ``Fe.Link2.O1v.FeConstant.deployed_bin_unopt,
           ``Fe.Link2.O1v.FeConstant.globalsRead_unopt,
           ``Fe.Link2.O1v.FeConstant.initBin_eq, ``Fe.Link2.O1v.FeConstant.runtimeBin_eq,
+          ``Fe.Link2.funcSim_all,
+          -- Link 2's `libFunc_sound` and `assertMsg_run` belong here once their branch is merged.
+          ``Fe.Link2.ProgramOk.field_write_keeps_field, ``Fe.Link2.ProgramOk.part_write_keeps_part, ``Fe.Link2.ProgramOk.payload_write_keeps_tag,
+          ``Fe.Link2.ProgramOk.field_reads_back, ``Fe.Link2.ProgramOk.entry_reads_back, ``Fe.Link2.ProgramOk.lane_holds,
+          ``Fe.Link2.ProgramOk.collection_ne_fields, ``Fe.Link2.ProgramOk.collection_ne_parts, ``Fe.Link2.ProgramOk.root_write_keeps_root,
+          ``Fe.Link2.ProgramOk.immutables_apart, ``Fe.Link2.ProgramOk.memory_round_trip, ``Fe.Link2.ProgramOk.memory_frame,
+          ``Fe.Link2.ProgramOk.selectors_distinct, ``Fe.Link2.ProgramOk.fallback_unique, ``Fe.Link2.ProgramOk.dispatch,
+          ``Fe.Link2.ProgramOk.init_ok, ``Fe.Link2.ProgramOk.arms_ok, ``Fe.Link2.ProgramOk.selector_is_hash,
+          ``Fe.Link2.ProgramOk.specHost_storageLaws,
+          ``Fe.Link2.O1v.FeConstant.program_ok, ``Fe.Link2.O1v.FeConstant.selectors_ok, ``Fe.Link2.O1v.FeConstant.spec_check,
+          ``Fe.Sonatina.Term.check_sound, ``Fe.Sonatina.Term.Xi_fuel, ``Fe.Sonatina.Term.EndsFrom.refines,
+          ``Fe.Sonatina.Term.EndsFrom.refinesDeploy, ``Fe.Sonatina.Term.FeConstant.runtime_ends_fe, ``Fe.Sonatina.Term.FeConstant.deploy_ends_fe,
+          ``Fe.Sonatina.Term.FeERC20.runtime_ends, ``Fe.Sonatina.Term.FeERC20.init_ends,
           ``Fe.Sonatina.Check.checkEntry_of_ranges, ``Fe.Sonatina.Check.checkWith_of_entries, ``Fe.Sonatina.Steps.validate_of_ranges,
           ``Fe.Sonatina.Stage3.Place.Mem.refines_of_core_and_group, ``Fe.Sonatina.Stage3.Place.Early.check_of_checkCore, ``Fe.Sonatina.Stage3.Place.Early.Head.check_of_parts,
           ``Fe.Sonatina.Stage3.Place.Group.checkPassIndices_cons, ``Fe.Sonatina.Stage3.Place.Group.check_constref_of_split,

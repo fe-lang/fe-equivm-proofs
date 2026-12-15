@@ -26,9 +26,31 @@ Fe.Link2.O1v.FeConstant.deploy_refines_fe: [Classical.choice, Quot.sound, propex
 Fe.Link2.O1v.FeConstant.deployed_bin_unopt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.globalsRead_unopt: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.initBin_eq: [] + 0 native_decide
+Fe.Link2.O1v.FeConstant.program_ok: [Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.runtimeBin_eq: [] + 0 native_decide
 Fe.Link2.O1v.FeConstant.runtime_hrefines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.O1v.FeConstant.runtime_refines_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.O1v.FeConstant.selectors_ok: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.O1v.FeConstant.spec_check: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.arms_ok: [Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.collection_ne_fields: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.collection_ne_parts: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.dispatch: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.entry_reads_back: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.fallback_unique: [Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.field_reads_back: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.field_write_keeps_field: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.immutables_apart: [Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.init_ok: [Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.lane_holds: [Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.memory_frame: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.memory_round_trip: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.part_write_keeps_part: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.payload_write_keeps_tag: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.root_write_keeps_root: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.selector_is_hash: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.selectors_distinct: [Quot.sound, propext] + 0 native_decide
+Fe.Link2.ProgramOk.specHost_storageLaws: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.Reader.aps_sim: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.RevertError.revertError_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.SendValue.rawCall_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -59,6 +81,7 @@ Fe.Link2.cmp_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.enter_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.enter_soundB: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.eventEmit_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Link2.funcSim_all: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.haltOk_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.initOkFull_deploy: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Link2.initOk_deploy: [Classical.choice, Quot.sound, propext] + 0 native_decide
@@ -930,6 +953,14 @@ Fe.Sonatina.Steps.machine_sound_spills_sidecar: [Classical.choice, Quot.sound, p
 Fe.Sonatina.Steps.machine_sound_spills_sidecar_fut: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.stepSound_of_stepSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.Steps.validate_of_ranges: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.EndsFrom.refines: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.EndsFrom.refinesDeploy: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.FeConstant.deploy_ends_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.FeConstant.runtime_ends_fe: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.FeERC20.init_ends: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.FeERC20.runtime_ends: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.Xi_fuel: [Classical.choice, Quot.sound, propext] + 0 native_decide
+Fe.Sonatina.Term.check_sound: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.coalesceCopies_stepSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.edgeSplit_stepSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
 Fe.Sonatina.noRetSp_execSp: [Classical.choice, Quot.sound, propext] + 0 native_decide
