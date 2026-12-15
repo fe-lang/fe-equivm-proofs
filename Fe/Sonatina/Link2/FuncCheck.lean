@@ -997,10 +997,10 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
   shapeOfB [] P U fns r
 
 /-- Budgeted per-function checker: accepts a regular body (`shapeOfB`) or a checked `mapping_slot` helper
-    (`mappingSlotOk`). -/
+    (`mappingSlotOk`).  A record of `Origin.heap` says nothing by itself and passes. -/
 def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
   (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r ||
-    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r
+    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r || r.isHeap
 
 /-- Budgeted checker over a set of records: each accepted under `B`. -/
 def checkFnsB (B : Budgets) (P : Program) (U : HModule) (fs : List FnRec) : Bool :=
@@ -1026,7 +1026,7 @@ def callsOf (U : HModule) (g : String) : List String :=
 def recsReach (U : HModule) (fns : List FnRec) : Nat → List String → List FnRec → List FnRec
   | 0, _, acc => acc
   | n + 1, todo, acc =>
-    let new := (todo.filterMap (recOf fns)).filter fun r => !acc.any (·.symbol == r.symbol)
+    let new := (todo.filterMap fun g => fns.find? (·.symbol == g)).filter fun r => !acc.any (·.symbol == r.symbol)
     if new.isEmpty then acc else recsReach U fns n (new.flatMap fun r => callsOf U r.symbol) (acc ++ new)
 
 /-- The records the checker reads with `r`: `r`, then the records of `fns` its calls reach. -/
@@ -1114,15 +1114,16 @@ theorem shapeFacts {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} 
   · cases h
 /-- What `checkFnB` accepts: a function read statement by statement, or a library function recognized whole. -/
 theorem checkFnB_cases {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
-    (h : checkFnB B P U fns r = true) : (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true := by
-  simpa only [checkFnB, libFuncOk, Bool.or_assoc, Bool.or_eq_true (shapeOfB B P U fns r).isSome,
+    (hr : r.isHeap = false) (h : checkFnB B P U fns r = true) :
+    (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true := by
+  simpa only [checkFnB, hr, Bool.or_false, libFuncOk, Bool.or_assoc, Bool.or_eq_true (shapeOfB B P U fns r).isSome,
     Option.isSome_iff_exists] using h
 
 theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
-    (h : checkFnB B P U fns r = true) :
+    (hr : r.isHeap = false) (h : checkFnB B P U fns r = true) :
     ∃ f func owner proj dimpl res body,
       r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
-  rcases checkFnB_cases h with ⟨sh, hsh⟩ | hlib
+  rcases checkFnB_cases hr h with ⟨sh, hsh⟩ | hlib
   · have F := shapeFacts hsh
     obtain ⟨func, hfunc, hbody⟩ := F.body
     obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
@@ -1240,7 +1241,7 @@ theorem calleeRetB {B : Budgets} {S : HSection} {g : String} {vs vals : List Fe.
   intro r' hrec
   have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
   have hsym := recOf_symbol hrec
-  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
+  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body (recOf_isHeap hrec) hck
   refine ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec => ?_⟩
   have h := (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
     (fun hne => hec (hallow hne)) hrel).1 vals hs' rfl
@@ -1258,7 +1259,7 @@ theorem calleeHaltB {B : Budgets} {S : HSection} {g : String} {vs : List Fe.Sona
   intro r' hrec
   have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
   have hsym := recOf_symbol hrec
-  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
+  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body (recOf_isHeap hrec) hck
   exact ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec hq =>
     (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
       (fun hne => hec (hallow hne)) hrel).2 o rfl hq⟩

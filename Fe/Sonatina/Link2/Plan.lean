@@ -88,10 +88,12 @@ inductive Synthetic where
   deriving Repr, DecidableEq, Inhabited
 
 /-- What a U function lowers (§2.2 `origin`): a normalized body, with the class of each of its arguments and whether it
-    unwinds, or an entry function. -/
+    unwinds, or an entry function.  `heap` is a body that takes or returns memory addresses: no statement about it holds
+    by itself (`FnRec.func?` is none), a caller the heap tier checks reads its plan for the values it passes. -/
 inductive Origin where
   | body (func : FuncId) (params : List Class) (unwinds : Bool)
   | synthetic (kind : Synthetic)
+  | heap (func : FuncId) (params : List Class) (unwinds : Bool)
   deriving Repr, DecidableEq, Inhabited
 
 /-- What a U helper block is (§2.2 `helpers`): a panic with its code, or a revert with no data. -/
@@ -185,12 +187,18 @@ def root (r : FnRec) (k : RootId) : Option RootSrc := r.roots.lookup k
 def func? (r : FnRec) : Option FuncId :=
   match r.origin with
   | .body f _ _ => some f
-  | .synthetic _ => none
+  | .synthetic _ | .heap .. => none
+
+/-- Whether the record is read only for the heap tier (`Origin.heap`). -/
+def isHeap (r : FnRec) : Bool :=
+  match r.origin with
+  | .heap .. => true
+  | _ => false
 
 /-- The number of the body's arguments (an erased one included). -/
 def arity (r : FnRec) : Nat :=
   match r.origin with
-  | .body _ ps _ => ps.length
+  | .body _ ps _ | .heap _ ps _ => ps.length
   | .synthetic _ => 0
 
 /-- The record of an entry function (`origin.synthetic`): what it is.  Its template reads the rest from the program's

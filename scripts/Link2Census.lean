@@ -1094,6 +1094,8 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
     if isBody && r.isOk && kinds.any located.contains then
       c := { c with readLocated := c.readLocated + 1,
                     readLocatedClass := c.readLocatedClass + (if kinds.contains "class" then 1 else 0) }
+    -- A plan read for the heap tier alone (`Origin.heap`) has no verdict of its own: as one not read.
+    let r := r.bind fun r => if r.isHeap then .error "class scalar: T5: a memory address (heap tier)" else .ok r
     match r with
     | .error e =>
       let gaps := if e.startsWith "gaps: " then (((e.drop 6).toString.splitOn ", ").foldl

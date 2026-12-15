@@ -74,7 +74,7 @@ theorem FuncMotive.mk {B : Budgets} {P : Program} {S : HSection} {fns : List FnR
     FuncMotive B P S fns regionLen creations I g vs hs o := by
   intro r fid G s w args effects rest hchk hfid hg hbd ha hec hrel
   subst hg
-  rcases checkFnB_cases hchk with ⟨sh, hsh⟩ | hlib
+  rcases checkFnB_cases (FnRec.isHeap_of_func? hfid) hchk with ⟨sh, hsh⟩ | hlib
   · exact shapeFunc_sound hsh hfid hf he hp ihr hbd ha hec hrel
   · exact libFunc_sound hlib hfid hbd ha hec hrel (.mk hf he hp hr)
 
@@ -188,10 +188,10 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     intro r' hr'
     have h' := List.all_eq_true.mp hall r' hr'
     simp [checkFnB, checkFn, shapeOf] at h' ⊢
-    exact .inl (.inl (.inl (.inl h')))
+    exact .inl (.inl (.inl (.inl (.inl h'))))
   have hcB : checkFnB [] P S.module fns r = true := by
     simp [checkFnB, checkFn, shapeOf] at hc ⊢
-    exact .inl (.inl (.inl (.inl hc)))
+    exact .inl (.inl (.inl (.inl (.inl hc))))
   have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
     (fun hpos => by simp [budgetOf] at hpos) ha.toB (fun h => by simp at h) hs
   exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq;

@@ -645,6 +645,26 @@ def rename (P : Program) (b0 : Body) (al : Align) (r : FnRec) : FnRec := Id.run 
       | n => n)
     sides := r.sides.map fun (u, x) => (u, site x) }
 
+mutual
+/-- Whether a value of the class holds a memory address. -/
+def hasAddr : Class → Bool
+  | .memWord => true
+  | .agg cs => hasAddrs cs
+  | .snap c | .obj c => hasAddr c
+  | _ => false
+
+def hasAddrs : Fields → Bool
+  | .nil => false
+  | .cons c cs => hasAddr c || hasAddrs cs
+end
+
+/-- The record of a body that takes or returns a memory address, for the heap tier alone (`Origin.heap`). -/
+def heapRec (r : FnRec) : FnRec :=
+  match r.origin with
+  | .body f ps unw =>
+    if (r.ret :: ps ++ r.params.map (·.cls)).any hasAddr then { r with origin := .heap f ps unw } else r
+  | _ => r
+
 /-- One plan of the U module `U`, a plan with no gap `gapsWhy` names, each class taken from its N type, read in N2's
     numbering. -/
 def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : Json) :
@@ -670,7 +690,7 @@ def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : 
   let kb ← match body? with
     | some (_, b) => do pure (some (← (← (← p.getObjVal? "origin").getObjVal? "body").getObjValAs? String "key", b))
     | none => pure none
-  return ({
+  let rec_ : FnRec := {
     symbol
     origin := o
     params := ← (← listAt p "params").mapM fun q => do
@@ -721,7 +741,8 @@ def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : 
       return (← natAt x "u", ← site (← x.getObjVal? "n"))
     terms := ← (← listAt p "terms").mapM fun x => do
       exactKeys "a terminator's code" ["n", "at"] x
-      return (← natAt x "n", ← rangesAt x "at") }, kb)
+      return (← natAt x "n", ← rangesAt x "at") }
+  return (heapRec rec_, kb)
 
 /-- Whether `sid` is carried by no U instruction in `r.stmts`. -/
 def zeroInstStmt (r : FnRec) (sid : Nat) : Bool :=

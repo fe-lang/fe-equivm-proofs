@@ -146,7 +146,11 @@ theorem FnRec.func?_origin {r : FnRec} {fid : FuncId} (h : r.func? = some fid) :
     ∃ nparams unw, r.origin = .body fid nparams unw := by
   cases ho : r.origin with
   | body fid' nparams unw => simp [FnRec.func?, ho] at h; subst h; exact ⟨nparams, unw, rfl⟩
-  | synthetic _ => simp [FnRec.func?, ho] at h
+  | synthetic _ | heap _ _ _ => simp [FnRec.func?, ho] at h
+
+theorem FnRec.isHeap_of_func? {r : FnRec} {fid : FuncId} (h : r.func? = some fid) : r.isHeap = false := by
+  obtain ⟨_, _, ho⟩ := FnRec.func?_origin h
+  simp [FnRec.isHeap, ho]
 
 /-! ## Their soundness -/
 

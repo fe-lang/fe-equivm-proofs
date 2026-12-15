@@ -27,12 +27,18 @@ open Fe.Sonatina.H (HStmt HInst HEnv HSection BOut stepInst bindVals evalOp IRes
 
 /-! ## The callee's record -/
 
-/-- The plan table's record of the U function `g`. -/
-def recOf (fns : List FnRec) (g : String) : Option FnRec := fns.find? (·.symbol == g)
+/-- The plan table's record of the U function `g`; none if it is read for the heap tier alone (`Origin.heap`). -/
+def recOf (fns : List FnRec) (g : String) : Option FnRec := fns.find? fun r => r.symbol == g && !r.isHeap
 
 theorem recOf_symbol {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g = some r) : r.symbol = g := by
   have := List.find?_some h
-  simpa using this
+  simp only [Bool.and_eq_true, beq_iff_eq] at this
+  exact this.1
+
+theorem recOf_isHeap {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g = some r) : r.isHeap = false := by
+  have := List.find?_some h
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+  exact this.2
 
 theorem recOf_mem {fns : List FnRec} {g : String} {r : FnRec} (h : recOf fns g = some r) : r ∈ fns :=
   List.mem_of_find?_eq_some h

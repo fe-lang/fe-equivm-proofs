@@ -729,6 +729,7 @@ theorem sendValueOk_body {P : Program} {U : HModule} {B : Budgets} {r : FnRec}
   unfold sendValueOk at h
   cases ho : r.origin with
   | synthetic _ => simp [ho] at h
+  | heap _ _ _ => simp [ho] at h
   | body fid nparams unw =>
     cases unw with
     | true => simp [ho] at h
