@@ -7,6 +7,7 @@ Templates for reading/projecting object-held cells (`Class.obj`) and dereferenci
 - 0-instruction `pointerCast` between `u256`/`i256` and non-memory raw pointers (`Class.statePtr`), and
   0-instruction `makeView`/`borrow` of `(capabilityTarget c) []` on `Class.obj`;
 - 1-instruction `load (deref ptr) []` on `Class.statePtr .code` against `evm_code_load`;
+- 1-instruction `load (root k) []` of an immutable field, a provider root in code, against `evm_code_load`;
 - 1-instruction `load (capabilityTarget c) []` on `Class.obj` against `obj.load`;
 - 1-instruction `borrow`/`makeView (capabilityTarget c) [.field k]` on `Class.obj (.agg cs)` against `obj.proj`;
 - 2-instruction `load (capabilityTarget c) [.field k]` on `Class.obj (.agg cs)` against `obj.proj; obj.load`.
@@ -27,6 +28,19 @@ def int256Mem32? (P : Program) (ty : TypeId) : Option Bool :=
     | .int 256 sg, some m => if m.size == 32 then some sg else none
     | _, _ => none
   | none => none
+
+theorem int256Mem32?_some {P : Program} {ty : TypeId} {sg : Bool} (h : int256Mem32? P ty = some sg) :
+    ∃ info ml, P.types[ty]? = some info ∧ info.kind = .int 256 sg ∧ info.memory = some ml ∧ ml.size = 32 := by
+  unfold int256Mem32? at h
+  split at h
+  · next info hi =>
+    split at h
+    · next hk hm =>
+      split at h
+      · next hs => cases h; exact ⟨info, _, hi, hk, hm, by simpa using hs⟩
+      · cases h
+    · cases h
+  · cases h
 
 /-- `ty` is a pointer type in address space `sp`. -/
 def ptrSpace? (P : Program) (ty : TypeId) : Option AddressSpace :=
@@ -118,6 +132,21 @@ def codeLoad1Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (pl
     | _, _, _, _ => none
   | _, _, _, _ => none
 
+/-- 1-instruction `load (root k) []` of a 256-bit int from a root in the code (an immutable field: a provider root the U
+    parameter `p` holds as `.stateRef .code`, the field's byte offset), against `x = evm_code_load p`. -/
+def codeRoot1Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (place : IR.Place) (i : HStmt) :
+    Option Abs :=
+  match place.base, place.path.toList, i.dsts, i.inst with
+  | .root k, [], [(x, .int 256)], .base (.evm .codeLoad [.var p]) =>
+    match (b.roots[k]?).bind (fun info => match info.kind with | .provider _ => some info.space | _ => none),
+      int256Mem32? P place.ty, valClass P b v with
+    | some .code, some sg, some (.word 256 sg') =>
+      if sg' = sg ∧ r.root k = some (.param p) ∧ v < b.values.size ∧ x ∉ a.dU ∧ valIs r v (some (.var x)) = true then
+        some { a with dN := (v, .word 256 sg) :: a.dN, dU := x :: a.dU }
+      else none
+    | _, _, _ => none
+  | _, _, _, _ => none
+
 /-- 1-instruction `load (capabilityTarget c) []` on `Class.obj C`, against `x = obj.load ty o`. -/
 def objLoad1Ok (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (b : Body) (r : FnRec) (a : Abs)
     (v : ValueId) (place : IR.Place) (i : HStmt) : Option Abs :=
@@ -186,7 +215,10 @@ def objOk (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (b : Bo
     | .define v (.load place _) =>
       match codeLoad1Ok P b r a v place i with
       | some a' => some a'
-      | none => objLoad1Ok structs P b r a v place i
+      | none =>
+        match codeRoot1Ok P b r a v place i with
+        | some a' => some a'
+        | none => objLoad1Ok structs P b r a v place i
     | .define v (.makeView place _) => objProj1Ok structs P b r a v place i
     | .define v (.borrow place _ _) => objProj1Ok structs P b r a v place i
     | _ => none
@@ -1139,6 +1171,33 @@ theorem steps_codeLoad {regionLen : Nat} {creations : List (String × ByteArray)
     rfl
   · exact stepTo_define P (specHost regionLen creations) I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
 
+/-- 3-step spec proof for `define v = load (root k) []` of a root in the code (`Ref.host .code addr none`), a 256-bit
+    integer whose memory layout is 32 bytes. -/
+theorem steps_codeRoot {regionLen : Nat} {creations : List (String × ByteArray)} {fr : Frame} {blk : Block}
+    {id' v k addr : Nat} {pty : TypeId} {mode : ReadMode} {info : RootInfo} {tyinfo : TypeInfo}
+    {sg : Bool} {ml : MemLayout} {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtStmt fr blk ⟨id', .define v (.load ⟨.root k, #[], pty⟩ mode)⟩)
+    (hk : fr.body.roots[k]? = some info) (hp : fr.roots[k]? = some (some (.host .code addr none)))
+    (htyi : P.types[pty]? = some tyinfo) (htyk : tyinfo.kind = .int 256 sg)
+    (hml : tyinfo.memory = some ml) (hmsz : ml.size = 32) (hv : v < fr.env.size) :
+    Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
+      ⟨(fr.setVal v (.int ((Sem.IntTy.mk 256 sg).ofPattern (bytesNat (I.code.readWithPadding addr 32))))).succ :: rest⟩ s w := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host .code addr none) info.ty [] (.load v pty)] } :: rest⟩)
+    (s₁ := s) (w₁ := w) ?_
+    (.step (m₁ := ⟨{ fr with work := [.define v (.int ((Sem.IntTy.mk 256 sg).ofPattern (bytesNat (I.code.readWithPadding addr 32))))] } :: rest⟩)
+      (s₁ := s) (w₁ := w) ?_ (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P (specHost regionLen creations) h]
+    simp only [execStatement, statementWork, placeBase, hk, hp, expectSome_some, pure_bind, pinRef]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace, loadRef]
+    unfold loadBytes
+    simp only [Fold.typeInfo_eq htyi, memLayout, hml, hmsz, expectSome_some, pure_bind, bytesRead, htyk,
+      specHost_codeRead]
+    rfl
+  · exact stepTo_define P (specHost regionLen creations) I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl hv
+
 /-- 3-step spec proof for `define v = borrow (capabilityTarget c) [.field k]` on a cell reference. -/
 theorem steps_capBorrow1 {fr : Frame} {blk : Block} {id' v c cid k : Nat} {p : List CellStep} {pty : TypeId}
     {kind : BorrowKind} {prov : Option AddressSpace} {cinfo : ValueInfo} {tinfo Tinfo : TypeInfo}
@@ -1374,6 +1433,36 @@ private theorem codeLoad1Ok_some {v : ValueId} {place : IR.Place} {i : HStmt}
                                             hc.2.2.2.1, hc.2.2.2.2, rfl⟩
                                         · cases wbits <;> simp [hw] at h
             · cases bits <;> simp [hb] at h
+
+private theorem codeRoot1Ok_some {v : ValueId} {place : IR.Place} {i : HStmt}
+    (h : codeRoot1Ok P b r a v place i = some a') :
+    ∃ k info bd pty x p sg, place = ⟨.root k, #[], pty⟩ ∧
+      i = ⟨[(x, .int 256)], .base (.evm .codeLoad [.var p])⟩ ∧
+      b.roots[k]? = some info ∧ info.kind = .provider bd ∧ info.space = .code ∧ r.root k = some (.param p) ∧
+      int256Mem32? P pty = some sg ∧ v < b.values.size ∧ x ∉ a.dU ∧ valIs r v (some (.var x)) = true ∧
+      a' = { a with dN := (v, .word 256 sg) :: a.dN, dU := x :: a.dU } := by
+  obtain ⟨pbase, ppath, pty⟩ := place
+  obtain ⟨dsts, inst⟩ := i
+  unfold codeRoot1Ok at h
+  split at h
+  · next k x p hb hpl hd hi =>
+    simp only at hb hpl hd hi
+    have hpe : ppath = #[] := by cases ppath; simp_all
+    subst hb hpe hd hi
+    split at h
+    · next sg sg' hsp him hvc =>
+      obtain ⟨info, hk, hsp⟩ := Option.bind_eq_some_iff.mp hsp
+      split at hsp
+      · next bd hkind =>
+        split at h
+        · next hc =>
+          obtain ⟨rfl, hr, hv, hx, hvx⟩ := hc
+          cases h
+          exact ⟨k, info, bd, pty, x, p, _, rfl, rfl, hk, hkind, by simpa using hsp, hr, him, hv, hx, hvx, rfl⟩
+        · cases h
+      · cases hsp
+    · cases h
+  · cases h
 
 private theorem objLoad1Ok_some {v : ValueId} {place : IR.Place} {i : HStmt}
     (h : objLoad1Ok structs P b r a v place i = some a') :
@@ -1835,34 +1924,73 @@ theorem obj1_sound {regionLen : Nat} {creations : List (String × ByteArray)} {I
         | objAlloc hst => cases hst
         | malloc hst => cases hst
         | exhausted hst => cases hst
-      · obtain ⟨c, pty, x, xty, ty, op, C, T, rfl, rfl, hcc, hct, hm, hpos, hv, hxU, hcOp, hvOp, rfl⟩ :=
-          objLoad1Ok_some hok
-        have hrvC : r.val c = some op := valIs_eq hcOp
-        have hrvV : r.val v = some (.var x) := valIs_eq hvOp
-        obtain ⟨cv, hcv, hrelC⟩ := hinv.vals c (.obj C) hcc
-        rw [hrvC, Option.bind_some] at hrelC
-        obtain ⟨cid, path, blk, off, rfl, hop⟩ := valRel_obj_unpack hrelC
-        rw [hop] at hrelC
-        obtain ⟨rootX, partHv, hxCell, partV, hgetV, hvrV, hstep⟩ :=
-          objLoad_exec (S := S) (I := I) hrel hop hrelC hm hpos
-        obtain ⟨cinfo, tinfo, ckind, hci, hti, hkind⟩ := capTargetTy?_some hct
-        cases hrun with
-        | step hst hbv =>
-          rw [hstep] at hst; cases hst
-          have henv := bindVals_one hbv; subst henv
-          have hsteps := steps_loadView0 P (specHost regionLen creations) I (rest := rest) (w := w) hat hcv
-            (hinv.body ▸ hci) hti hkind hxCell hgetV (hinv.envSize ▸ hv)
-          refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G, hsteps, rfl, rfl, ?_, hrel⟩
-          refine hinv.setVal (fun k hk => insert_ne (fun h => hxU (h ▸ hk)))
-            (fun _ hk => List.mem_cons_of_mem _ hk) hv ?_
-            (fun k hk => by rw [hrvV] at hk; cases hk; exact List.mem_cons_self)
-          rw [hrvV]; simp only [evalOp, Std.TreeMap.getElem?_insert_self, Option.bind_some]; exact hvrV
-        | exit hst => rw [hstep] at hst; cases hst
-        | ub hst => rw [hstep] at hst; cases hst
-        | alloca hst => cases hst
-        | objAlloc hst => cases hst
-        | malloc hst => cases hst
-        | exhausted hst => cases hst
+      · split at hok
+        · next a₁ hcl =>
+          cases hok
+          obtain ⟨k, info, bd, pty, x, p, sg, rfl, rfl, hk, hkind, hspace, hr, him, hv, hxU, hvOp, rfl⟩ :=
+            codeRoot1Ok_some hcl
+          have hrvV : r.val v = some (.var x) := valIs_eq hvOp
+          obtain ⟨ref, hfr, hrelp⟩ := hinv.roots.param hk hr ⟨bd, hkind⟩
+          obtain ⟨addr, rfl, henvp⟩ := valRel_stateRef hrelp
+          rw [hspace] at hfr
+          have halt : addr < 2 ^ 256 := hinv.roots.paramsLt k p addr hr henvp
+          obtain ⟨tyinfo, ml, htyi, htyk, hml, hmsz⟩ := int256Mem32?_some him
+          have hstep : stepInst S.ctx I env hs (.base (.evm .codeLoad [.var p])) =
+              .ok [.int 256 (uInt256OfByteArray (I.code.readWithPadding (UInt256.ofNat addr).toNat 32)).toNat] hs :=
+            stepInst_evm1 (c := S.ctx) (I := I) (env := env) (st := hs)
+              (eop := .codeLoad) (o := .var p) (q := addr) (m := Fe.EVM.cload)
+              (u := uInt256OfByteArray (I.code.readWithPadding (UInt256.ofNat addr).toNat 32))
+              rfl rfl henvp (fun _ => rfl)
+              (by simp [Fe.EVM.cload, Fe.M.exec_read, Fe.M.exec_map])
+          rw [UInt256.toNat_ofNat_of_lt halt] at hstep
+          have hwval := uInt256OfByteArray_toNat (I.code.readWithPadding addr 32)
+          cases hrun with
+          | step hst hbv =>
+            rw [hstep] at hst; cases hst
+            have henv := bindVals_one hbv; subst henv
+            have hsteps := steps_codeRoot P I (regionLen := regionLen) (creations := creations) (rest := rest)
+              (s := s) (w := w) hat (hinv.body ▸ hk) hfr htyi htyk hml hmsz (hinv.envSize ▸ hv)
+            refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G, hsteps, rfl, rfl, ?_, hrel⟩
+            refine hinv.setVal (fun j hj => insert_ne (fun h => hxU (h ▸ hj)))
+              (fun _ hj => List.mem_cons_of_mem _ hj) hv ?_
+              (fun j hj => by rw [hrvV] at hj; cases hj; exact List.mem_cons_self)
+            rw [hrvV]; simp only [evalOp, Std.TreeMap.getElem?_insert_self, Option.bind_some]
+            refine ⟨rfl, ?_, by decide, Sem.IntTy.ofPattern_fits (Sem.IntTy.mk 256 sg) (by simp) _⟩
+            rw [hwval, pattern_ofPattern_mod (Sem.IntTy.mk 256 sg)]
+          | exit hst => rw [hstep] at hst; cases hst
+          | ub hst => rw [hstep] at hst; cases hst
+          | alloca hst => cases hst
+          | objAlloc hst => cases hst
+          | malloc hst => cases hst
+          | exhausted hst => cases hst
+        · obtain ⟨c, pty, x, xty, ty, op, C, T, rfl, rfl, hcc, hct, hm, hpos, hv, hxU, hcOp, hvOp, rfl⟩ :=
+            objLoad1Ok_some hok
+          have hrvC : r.val c = some op := valIs_eq hcOp
+          have hrvV : r.val v = some (.var x) := valIs_eq hvOp
+          obtain ⟨cv, hcv, hrelC⟩ := hinv.vals c (.obj C) hcc
+          rw [hrvC, Option.bind_some] at hrelC
+          obtain ⟨cid, path, blk, off, rfl, hop⟩ := valRel_obj_unpack hrelC
+          rw [hop] at hrelC
+          obtain ⟨rootX, partHv, hxCell, partV, hgetV, hvrV, hstep⟩ :=
+            objLoad_exec (S := S) (I := I) hrel hop hrelC hm hpos
+          obtain ⟨cinfo, tinfo, ckind, hci, hti, hkind⟩ := capTargetTy?_some hct
+          cases hrun with
+          | step hst hbv =>
+            rw [hstep] at hst; cases hst
+            have henv := bindVals_one hbv; subst henv
+            have hsteps := steps_loadView0 P (specHost regionLen creations) I (rest := rest) (w := w) hat hcv
+              (hinv.body ▸ hci) hti hkind hxCell hgetV (hinv.envSize ▸ hv)
+            refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G, hsteps, rfl, rfl, ?_, hrel⟩
+            refine hinv.setVal (fun k hk => insert_ne (fun h => hxU (h ▸ hk)))
+              (fun _ hk => List.mem_cons_of_mem _ hk) hv ?_
+              (fun k hk => by rw [hrvV] at hk; cases hk; exact List.mem_cons_self)
+            rw [hrvV]; simp only [evalOp, Std.TreeMap.getElem?_insert_self, Option.bind_some]; exact hvrV
+          | exit hst => rw [hstep] at hst; cases hst
+          | ub hst => rw [hstep] at hst; cases hst
+          | alloca hst => cases hst
+          | objAlloc hst => cases hst
+          | malloc hst => cases hst
+          | exhausted hst => cases hst
     | makeView place acc =>
       obtain ⟨c, k, pty, x, xty, baseTy, op, cs, ck, tf, rfl, rfl, hcc, hcf, hgk, hklt, hm, hv, hxU, hcOp, hvOp, rfl⟩ :=
         objProj1Ok_some (by simpa [objOk] using hok)
@@ -1936,8 +2064,12 @@ theorem obj1_noCall {i : HStmt} (hok : objOk structs P b r a st [i] = some a') (
       · next _ hcl =>
         obtain ⟨_, _, _, _, _, _, hi, -⟩ := codeLoad1Ok_some hcl
         rw [hi] at hcall; cases hcall
-      · obtain ⟨_, _, _, _, _, _, _, _, _, hi, -⟩ := objLoad1Ok_some hok
-        rw [hi] at hcall; cases hcall
+      · split at hok
+        · next _ hcl =>
+          obtain ⟨_, _, _, _, _, _, _, _, hi, -⟩ := codeRoot1Ok_some hcl
+          rw [hi] at hcall; cases hcall
+        · obtain ⟨_, _, _, _, _, _, _, _, _, hi, -⟩ := objLoad1Ok_some hok
+          rw [hi] at hcall; cases hcall
     | makeView place _ | borrow place _ _ =>
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hi, -⟩ := objProj1Ok_some (by simpa [objOk] using hok)
       rw [hi] at hcall; cases hcall
