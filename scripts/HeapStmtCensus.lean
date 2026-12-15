@@ -1,4 +1,4 @@
-import Fe.Sonatina.Link2.HeapSim
+import Fe.Sonatina.Link2.HeapHalt
 import Fe.Sonatina.Link2.Read
 import Fe.Sonatina.Stage3.Steps.SelectRead
 
@@ -9,7 +9,8 @@ import Fe.Sonatina.Stage3.Steps.SelectRead
 each `ROOT`, with its sidecar and spec IR beside it, the calls of memory builtins in the N bodies of the families that
 reach raw memory, each asked of `heapOk` with the facts every variant's walk has before the instructions that carry it.
 A record is read as far as the rules need it, though `Read.planOf` refuse it (the reasons are counted); the N side is a guess in the rule's favour: every value is defined, at its type's class, a pointer's being `memWord`.
-So the count bounds from above what the rules cover, and names the shapes they do not.
+So the count bounds from above what the rules cover, and names the shapes they do not.  The other statements that define or
+read a pointer are counted by shape.
 -/
 
 open Fe.IR Fe.Sonatina Fe.Sonatina.H Fe.Link2 Lean
@@ -32,6 +33,14 @@ def memBuiltin : Builtin → Bool
   | .DelegateCall | .Create | .Create2 | .ExtCodeCopy | .TryMalloc | .Realloc | .TryRealloc | .IntrinsicKeccak256
   | .IntrinsicKeccakWords => true
   | _ => false
+
+/-- The N values an expression reads by value. -/
+def operandsOf : Fe.IR.Expr → List ValueId
+  | .forward a | .projectValue a _ | .structuralRepack a _ | .unary _ a | .pointerCast a _ | .scalarCast a _
+  | .arrayRepeat _ a | .getEnumTag a | .isEnumVariant a _ => [a.value]
+  | .binary _ a z => [a.value, z.value]
+  | .aggregateMake _ fs | .enumMake _ _ fs | .call _ _ fs _ => fs.toList.map (·.value)
+  | _ => []
 
 def ctor {α : Type} [Repr α] (x : α) : String :=
   (((reprStr x).takeWhile (fun c => c != ' ' && c != '\n')).toString.splitOn ".").getLast?.getD ""
@@ -118,6 +127,7 @@ def main (args : List String) : IO Unit := do
   let mut all : Tally := {}
   let mut bad : Tally := {}
   let mut errors := 0
+  let mut ptrs : Tally := {}
   let mut bodies : Tally := {}
   for root in args.filter (· != "-v") do
     for p in (← records root).qsort (·.toString < ·.toString) do
@@ -169,6 +179,20 @@ def main (args : List String) : IO Unit := do
           let a : Abs := { dN, dU := [], slots := default }
           for (blk : Fe.IR.Block) in b.blocks do
             for (sm : Statement) in blk.statements do
+              if let .define v e := sm.kind then
+                let ptr := fun (v : ValueId) => a.cls v == some .memWord
+                let memCall := match e with
+                  | .call _ h _ _ => match (P.funcs[h]?).map (·.kind) with
+                    | some (FuncKind.intrinsic (.builtin bn) ..) => memBuiltin bn
+                    | _ => false
+                  | _ => false
+                if !memCall && (ptr v || (operandsOf e).any ptr) then
+                  let shape := match r.stmts.lookup sm.id with
+                    | some [⟨bu, x, z⟩] => match gf.block? bu with
+                      | some ub => ", ".intercalate (((ub.body.drop x).take (z - x)).map instName)
+                      | none => "no block"
+                    | _ => "no one range"
+                  ptrs := ptrs.alter s!"{ctor e}: {shape}" (fun n => some (n.getD 0 + 1))
               let .define v (.call _ h xs effs) := sm.kind | continue
               let some fn := P.funcs[h]? | continue
               let .intrinsic (.builtin bn) ps rty _ := fn.kind | continue
@@ -181,7 +205,8 @@ def main (args : List String) : IO Unit := do
                     match facts[(bu, x)]? with
                     | none => some "not reached"
                     | some Fs =>
-                      if Fs.all fun F => (heapOk P b r M.structs (heapBudget - 1) a F sm seg).isSome then none
+                      if x == ub.body.length && Fs.all (fun F => heapHaltOk P r a F sm ub.term) then none
+                      else if Fs.all fun F => (heapOk P b r M.structs (heapBudget - 1) a F sm seg).isSome then none
                       else match Fs.find? fun F => (heapOk P b r M.structs (heapBudget - 1) a F sm seg).isNone with
                         | some F => some ((if effs.isEmpty then "" else "effects; ") ++ why P r a M.structs F v bn ps rty xs seg)
                         | none => none
@@ -200,4 +225,5 @@ def main (args : List String) : IO Unit := do
   for (k, n) in bodies.lines do IO.println s!"# {k} {n}"
   IO.println s!"# programs not read {errors}"
   for (k, n) in all.lines do IO.println s!"{k}\t{ok.getD k 0}/{n}"
+  for (k, n) in ptrs.lines.take 25 do IO.println s!"# other statement on a pointer: {k} {n}"
   for (k, n) in bad.lines.take 60 do IO.println s!"refused {n}\t{k}"
