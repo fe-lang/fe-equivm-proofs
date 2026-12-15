@@ -8,7 +8,7 @@ function's run can stand (`AtBlock`).  The cases of the induction (`Link2/FuncSi
 section, `BlocksMotive.goto`, `ret`, `halt` and `bodyHalt`.  Each enters its block (`AtBlock.enter`) and takes one
 of the five kinds of block (`Entered`) to its rule, for the way the block ends:
 
-- the prologue, `prologue_run`;
+- the prologue, `shapePrologue_run`;
 - a block of a chain (`ChainAt`), its first or a later one: its statements by `ChainAt.runTail` (the chain's last block)
   or `runStage` (one that ends in a split), then its terminator by `goto_exit` (edges and phis), `goto_split`, `ret`,
   `halt`;
@@ -494,7 +494,7 @@ theorem ChainAt.bodyHalt {out : Fe.Sonatina.H.Outcome} (F : ShapeFacts B P S.mod
 /-! ### The other blocks -/
 
 /-- **The prologue** allocates dead objects and jumps to the entry block's chain. -/
-theorem prologue_run (F : ShapeFacts B P S.module fns r sh) (hblk : fr.block = sh.body.entry) (hst : fr.stmt = 0)
+theorem shapePrologue_run (F : ShapeFacts B P S.module fns r sh) (hblk : fr.block = sh.body.entry) (hst : fr.stmt = 0)
     (hinv : Inv G s base P sh.body r fr env (entryAbsB (!B.isEmpty) P sh.body r sh.f.params)) (hrel : StRel G s w hs)
     (hbody : ExecBody S I env sh.pro.body hs o) :
     ∃ env₂ hs₂ dest, o = .cont env₂ hs₂ ∧ stepTerm I env₂ hs₂ sh.pro.term = .goto dest ∧
@@ -613,7 +613,7 @@ theorem Entered.goto (F : ShapeFacts B P S.module fns r sh)
   cases h with
   | prologue hpro hblk hst hinv =>
     subst hpro
-    obtain ⟨_, _, _, heq, ht', hpost⟩ := prologue_run (regionLen := regionLen) (creations := creations) (rest := rest)
+    obtain ⟨_, _, _, heq, ht', hpost⟩ := shapePrologue_run (regionLen := regionLen) (creations := creations) (rest := rest)
       (id := id) F hblk hst hinv hrel hbody
     cases heq
     rw [ht'] at ht; cases ht
@@ -641,7 +641,7 @@ theorem Entered.ret {vals : List Fe.Sonatina.H.Val} (F : ShapeFacts B P S.module
   cases h with
   | prologue hpro hblk hst hinv =>
     subst hpro
-    obtain ⟨_, _, _, heq, ht', -⟩ := prologue_run (regionLen := regionLen) (creations := creations) (rest := rest)
+    obtain ⟨_, _, _, heq, ht', -⟩ := shapePrologue_run (regionLen := regionLen) (creations := creations) (rest := rest)
       (id := id) F hblk hst hinv hrel hbody
     cases heq
     rw [ht'] at ht; cases ht
@@ -668,7 +668,7 @@ theorem Entered.halt {out : Fe.Sonatina.H.Outcome} (F : ShapeFacts B P S.module 
   cases h with
   | prologue hpro hblk hst hinv =>
     subst hpro
-    obtain ⟨_, _, _, heq, ht', -⟩ := prologue_run (regionLen := regionLen) (creations := creations) (rest := rest)
+    obtain ⟨_, _, _, heq, ht', -⟩ := shapePrologue_run (regionLen := regionLen) (creations := creations) (rest := rest)
       (id := id) F hblk hst hinv hrel hbody
     cases heq
     rw [ht'] at ht; cases ht
