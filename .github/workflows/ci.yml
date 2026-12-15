@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, fe-model]
+    branches: [main, fe-model, chain]
   pull_request:
   workflow_dispatch:
 
@@ -20,12 +20,24 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 
+# On `chain`, and for a pull request to it, CI checks a part only.
+#   checked: FeProofs, and the proofs of the compiler's passes that an end-to-end instance rests on: every module that
+#     scripts/GenInstance.lean or scripts/Link2Census.lean imports, directly or not (scripts/ci_chain_targets.sh).
+#   NOT checked: the rest of FeModel (about 330 modules: kernel instances, fixtures and tests of single passes), the axiom audit
+#     (scripts/Audit.lean imports those instances), and the job `exports`, which builds all of FeModel.
+# The omitted modules take 3 to 9 GB each, and Lake, which does not look at memory, builds one per core: on a standard
+# runner (4 cores, 16 GB) several together run out of memory, and one at a time the whole build would pass the six hours a job
+# may take.  They, the audit, the corpus comparisons and the end-to-end instances are checked when a change lands, by
+# scripts/land/ on a larger machine: a green run here is not that verdict.
 jobs:
   proofs:
     name: Proofs
     runs-on: ubuntu-latest
-    # Estimated: about 40 minutes with cold caches, under 10 with warm ones.
+    # Estimated: about 40 minutes with cold caches, under 10 with warm ones.  On `chain`: not yet run on a runner; the
+    # same build from nothing took 22 minutes on 4 cores of a faster machine with 15 GB, so perhaps an hour with cold caches.
     timeout-minutes: 180
+    env:
+      CHAIN: ${{ github.ref == 'refs/heads/chain' || github.base_ref == 'chain' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -52,7 +64,13 @@ jobs:
       - name: Build
         id: build
         timeout-minutes: 150
-        run: scripts/check_build.sh
+        run: |
+          if [ "$CHAIN" = true ]; then
+            # shellcheck disable=SC2046
+            scripts/check_build.sh $(scripts/ci_chain_targets.sh)
+          else
+            scripts/check_build.sh
+          fi
       # Also after a failed or timed-out build, so that the next run resumes from it.
       - name: Save Lean build
         if: always() && steps.build-cache.outputs.cache-hit != 'true' && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
@@ -67,10 +85,12 @@ jobs:
           path: .lake/packages
           key: ${{ steps.deps.outputs.cache-primary-key }}
       - name: Check axioms
+        if: env.CHAIN != 'true'
         run: scripts/check_audit.sh
 
   exports:
     name: Exported models
+    if: github.ref != 'refs/heads/chain' && github.base_ref != 'chain'
     runs-on: ubuntu-latest
     # Estimated: about 60 minutes with cold caches, 40 with warm ones.
     timeout-minutes: 150
