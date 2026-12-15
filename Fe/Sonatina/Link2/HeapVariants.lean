@@ -172,7 +172,7 @@ structure HSpec where
   pre : List ABlk
   /-- What holds at a return, `none` if the function does not return. -/
   post : Option HPost
-  /-- No run of it that returns takes more heap. -/
+  /-- No run of it takes more heap. -/
   budget : Nat
   deriving Repr, Inhabited
 
@@ -181,23 +181,37 @@ def mergeBlk : ABlk → ABlk → ABlk
   | .heap _ wr, .heap n wr' => .heap n (wr.foldl (fun rs r => addRange r.1 r.2 rs) wr')
   | _, B => B
 
+/-- The callee's blocks in the caller's: those it had, then the new ones after the caller's `n`. -/
+def callNames (n : Nat) (γ : List Nat) (p : HPost) : List Nat :=
+  γ ++ (List.range (p.blks.length - γ.length)).map (n + ·)
+
 /-- The facts after a call of `s`, its blocks being `γ`'s. -/
 def AbsU.call (F : AbsU) (dsts : List (Nat × Ty)) (γ : List Nat) (p : HPost) : AbsU :=
-  let γ' := γ ++ (List.range (p.blks.length - γ.length)).map (F.blks.length + ·)
-  let rec old : List Nat → List ABlk → List ABlk → List ABlk
-    | a :: as, B :: Bs, blks => old as Bs (match blks[a]? with
-      | some A => blks.set a (mergeBlk A (B.rename γ'))
-      | none => blks)
-    | _, _, blks => blks
+  let γ' := callNames F.blks.length γ p
   { vals := bindFacts dsts [p.ret.rename γ'] F.vals
-    blks := old γ p.blks F.blks ++ (p.blks.drop γ.length).map (ABlk.rename γ') }
+    blks := (F.blks.zipIdx.map fun (A, a) => match γ.idxOf? a with
+        | some i => match p.blks[i]? with
+          | some B => mergeBlk A (B.rename γ')
+          | none => A
+        | none => A) ++ (p.blks.drop γ.length).map (ABlk.rename γ') }
+
+/-- The arguments `vs` of a call and the blocks that go with them, numbered, and which they are: those the arguments
+    reach, and every object, which the callee is told of so that what it leaves alone stays known. -/
+def AbsU.callArgs (F : AbsU) (vs : List AVal) : List AVal × List ABlk × List Nat :=
+  let objs := F.blks.zipIdx.filterMap fun (B, a) => match B with
+    | .obj .. => some (.ptr a 0)
+    | .heap .. => none
+  let (args, pre, γ) := F.number [] (vs ++ objs)
+  (args.take vs.length, pre, γ)
 
 /-! ## The walk -/
 
-/-- How a walk asks for what it does not find by itself: a call's variant, a step's count, a refusal. -/
+/-- How a walk asks for what it does not find by itself: a call's variant, a step's count, a refusal; and how it tells
+    the heap taken. -/
 structure WalkOps (m : Type → Type) where
   call : String → List AVal → List ABlk → m HSpec
   tick : m Unit
+  spend : Nat → m Unit
   fail : {α : Type} → String → m α
 
 /-- The facts of a block's phis, entered from block `prev`. -/
@@ -216,13 +230,16 @@ def stmtsU (f : HFunc) : List HStmt → AbsU → Nat → m (Option (AbsU × Nat)
   | [], F, sp => pure (some (F, sp))
   | i :: is, F, sp => match i.inst with
     | .base (.call g ops) => do
-      let (args, pre, γ) := F.number [] (ops.map F.op)
+      let (args, pre, γ) := F.callArgs (ops.map F.op)
       let s ← W.call g args pre
+      W.spend (sp + s.budget)
       match s.post with
       | some p => stmtsU f is (F.call i.dsts γ p) (sp + s.budget)
       | none => pure none
     | _ => match stepU U.structs F i with
-      | some (F', k) => stmtsU f is F' (sp + k)
+      | some (F', k) => do
+        W.spend (sp + k)
+        stmtsU f is F' (sp + k)
       | none => W.fail s!"{f.name}: {reprStr i.inst}"
 
 /-- The blocks a terminator goes to, a known condition to its side only. -/
@@ -303,6 +320,7 @@ def findSpec (specs : List HSpec) (g : String) (args : List AVal) (pre : List AB
 def checkOps (specs : List HSpec) : WalkOps Option where
   call g args pre := findSpec specs g args pre
   tick := some ()
+  spend _ := some ()
   fail _ := none
 
 /-- The return `(v, F, sp)` gives what `s` promises. -/
@@ -364,19 +382,21 @@ def joinReturns (n : Nat) : List (AVal × AbsU × Nat) → Option HPost × Nat
     | (some q, k) => (some (p.join q), max sp k)
 
 /-- The state of the search: the variants found, those that failed and why, the calls being walked, the blocks visited
-    in the current variant. -/
+    in the current variant and the most heap it takes. -/
 structure FindState where
   specs : List HSpec := []
   failed : List (HSpec × String) := []
   stack : List String := []
   steps : Nat := 0
+  most : Nat := 0
   deriving Inhabited
 
 abbrev FindM := ExceptT String (StateM FindState)
 
 /-- The search's walk: a variant not found yet is walked, `depth` calls deep at most. -/
 def findOps (U : HModule) : Nat → WalkOps FindM
-  | 0 => { call := fun _ _ _ => throw "calls too deep", tick := pure (), fail := fun s => throw s }
+  | 0 => { call := fun _ _ _ => throw "calls too deep", tick := pure (), spend := fun _ => pure (),
+           fail := fun s => throw s }
   | depth + 1 =>
     { call := fun g args pre => do
         let st ← get
@@ -384,22 +404,24 @@ def findOps (U : HModule) : Nat → WalkOps FindM
         if let some (_, why) := st.failed.find? fun p => (findSpec [p.1] g args pre).isSome then throw why
         if st.stack.contains g then throw "recursion"
         let some f := U.func? g | throw s!"no function {g}"
-        set { st with stack := g :: st.stack, steps := 0 }
+        set { st with stack := g :: st.stack, steps := 0, most := 0 }
         try
           let rs ← funcU (findOps U depth) U f args pre
-          let (post, budget) := joinReturns pre.length rs
-          let s : HSpec := { symbol := g, args, pre, post, budget }
-          modify fun st' => { st' with specs := st'.specs ++ [s], stack := st.stack, steps := st.steps }
+          let (post, _) := joinReturns pre.length rs
+          let s : HSpec := { symbol := g, args, pre, post, budget := (← get).most }
+          modify fun st' => { st' with
+            specs := st'.specs ++ [s], stack := st.stack, steps := st.steps, most := st.most }
           return s
         catch why =>
           modify fun st' => { st' with
             failed := ({ symbol := g, args, pre, post := none, budget := 0 }, why) :: st'.failed
-            stack := st.stack, steps := st.steps }
+            stack := st.stack, steps := st.steps, most := st.most }
           throw why
       tick := do
         let st ← get
         if st.steps > 3000 then throw "too many paths"
         set { st with steps := st.steps + 1 }
+      spend := fun n => modify fun st => { st with most := max st.most n }
       fail := fun s => throw s }
 
 /-- The variants a call of `g` with these arguments needs, beside those of `st`, or why there are none. -/
