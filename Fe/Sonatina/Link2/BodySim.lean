@@ -1,4 +1,4 @@
-import Fe.Sonatina.Link2.FuncCheck
+import Fe.Sonatina.Link2.Checker
 
 /-!
 # The run of a block's statements (`funcSim`'s first motive)

@@ -1,6 +1,6 @@
 import Fe.Sonatina.Link2.HeapCall
 import Fe.Sonatina.Link2.HeapHalt
-import Fe.Sonatina.Link2.BodySim
+import Fe.Sonatina.Link2.FuncCheck
 
 /-!
 # The walk of a function of the heap tier beside its body
@@ -282,10 +282,24 @@ def heapFuncOk (P : Program) (U : HModule) (B : Budgets) (fns : List FnRec) (r :
     let (res, st) := computeU U r.symbol args []
     match res, findSpec st.specs r.symbol args [] with
     | .ok _, some sp =>
-      !B.isEmpty && r.func?.isSome && decide (sp.budget ≤ budgetOf B r.symbol) && sp.args.all (·.same .top) &&
-        sp.pre.isEmpty && r.ret.cellFree &&
+      !B.isEmpty && ((r.func?.bind (P.funcs[·]?)).bind (·.body?)).isSome && decide (sp.budget ≤ budgetOf B r.symbol) &&
+        sp.args.all (·.same .top) && sp.pre.isEmpty && r.ret.cellFree &&
         specsWalkOk P U (r :: fns.map FnRec.asBody) [] st.specs
     | _, _ => false
   | none => false
+
+theorem heapFuncOk_body {P : Program} {U : HModule} {B : Budgets} {fns : List FnRec} {r : FnRec}
+    (h : heapFuncOk P U B fns r = true) : ∃ f func owner proj dimpl res body,
+      r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
+  unfold heapFuncOk at h
+  split at h
+  swap; · cases h
+  dsimp only at h
+  split at h
+  swap; · cases h
+  simp only [Bool.and_eq_true, Option.isSome_iff_exists, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨⟨⟨⟨⟨-, b, func, ⟨f, hf, hfunc⟩, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hb
+  exact ⟨f, func, owner, proj, dimpl, res, b, hf, hfunc, hk⟩
 
 end Fe.Link2

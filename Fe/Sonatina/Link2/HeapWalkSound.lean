@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.HeapWalk
+import Fe.Sonatina.Link2.BodySim
 
 /-!
 # The walk of the heap tier is sound

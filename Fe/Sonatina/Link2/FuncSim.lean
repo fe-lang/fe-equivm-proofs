@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.ChainSim
+import Fe.Sonatina.Link2.HeapFunc
 
 /-!
 # `funcSim`: one U function simulates one normalized body (`s4/link2/POC-PLAN.md` §3.1, tips T2c, T4c7)
@@ -64,7 +65,7 @@ theorem shapeFunc_sound {B : Budgets} {P : Program} {S : HSection} {fns : List F
     exact ⟨e, .inr ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩, hm⟩
 
 /-- A run of a function `checkFnB` accepts, by the run of its blocks: read statement by statement
-    (`shapeFunc_sound`), or recognized whole (`libFunc_sound`). -/
+    (`shapeFunc_sound`), recognized whole (`libFunc_sound`), or walked by the heap tier (`heapFunc_sound`). -/
 theorem FuncMotive.mk {B : Budgets} {P : Program} {S : HSection} {fns : List FnRec} {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv} {g : String} {f : HFunc} {e : HBlock} {env : HEnv}
     {vs : List Fe.Sonatina.H.Val} {hs : Fe.Sonatina.H.State} {o : FOut}
@@ -74,9 +75,10 @@ theorem FuncMotive.mk {B : Budgets} {P : Program} {S : HSection} {fns : List FnR
     FuncMotive B P S fns regionLen creations I g vs hs o := by
   intro r fid G s w args effects rest hchk hfid hg hbd ha hec hrel
   subst hg
-  rcases checkFnB_cases (FnRec.isHeap_of_func? hfid) hchk with ⟨sh, hsh⟩ | hlib
+  rcases checkFnB_cases (FnRec.isHeap_of_func? hfid) hchk with ⟨sh, hsh⟩ | hlib | hheap
   · exact shapeFunc_sound hsh hfid hf he hp ihr hbd ha hec hrel
   · exact libFunc_sound hlib hfid hbd ha hec hrel (.mk hf he hp hr)
+  · exact heapFunc_sound hheap hfid hbd ha hec hrel (.mk hf he hp hr)
 
 /-- **`funcSim`, by mutual induction on H's derivations**: a run of a function `checkFn` accepts, a run of its blocks
     from its prologue or its one block, and a run of that block's statements from a statement boundary, each give the
@@ -188,10 +190,10 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     intro r' hr'
     have h' := List.all_eq_true.mp hall r' hr'
     simp [checkFnB, checkFn, shapeOf] at h' ⊢
-    exact .inl (.inl (.inl (.inl (.inl h'))))
+    exact .inl (.inl (.inl (.inl (.inl (.inl h')))))
   have hcB : checkFnB [] P S.module fns r = true := by
     simp [checkFnB, checkFn, shapeOf] at hc ⊢
-    exact .inl (.inl (.inl (.inl (.inl hc))))
+    exact .inl (.inl (.inl (.inl (.inl (.inl hc)))))
   have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
     (fun hpos => by simp [budgetOf] at hpos) ha.toB (fun h => by simp at h) hs
   exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq;

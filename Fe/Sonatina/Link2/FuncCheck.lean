@@ -9,9 +9,8 @@ import Fe.Sonatina.Link2.LibFunc
 
 The per-function checker `checkFn P U fns r` (a `Bool`; `shapeOf` computes what it accepts), the records `fns` those
 of the functions `r`'s calls name, and `checkFns P U fs`, every record of `fs` accepted with `fs`.  Its soundness is
-`checkFn_sound` (`Link2/FuncSim.lean`).  This file has the definitions, what each of them checks as propositions
-(`ChainFacts`, `ShapeFacts`), and what an accepted function's runs must give (`FuncMotive`, the motive of the induction
-of `FuncSim.lean`, with the form a call of one takes, `calleeRetB` and `calleeHaltB`).
+`checkFn_sound` (`Link2/FuncSim.lean`).  This file has `shapeOf`, and what each of its parts checks as propositions
+(`ChainFacts`, `ShapeFacts`); `Link2/Checker.lean` has `checkFn` and what an accepted function's runs must give.
 
 What `checkFn` accepts (slice S1's shapes, then tips T4c's; later tips add cases):
 - `r` names a U function of `U` and a body of `P` (`r.func?`), whose entry is A7's (`entryOk`);
@@ -29,8 +28,7 @@ What `checkFn` accepts (slice S1's shapes, then tips T4c's; later tips add cases
   against its U block's, every edge with it (`blkTermOk`, `edgeOk`).  The bases are the finder's (`blocksOf`), which
   nothing trusts.
 
-`checkFnB` accepts a function read so (`shapeOfB`), or a library function recognized whole (`libFuncOk`,
-`Link2/LibFunc.lean`): `checkFnB_cases`.
+`checkFnB` (`Link2/Checker.lean`) accepts a function read so (`shapeOfB`), or by one of two other checks.
 -/
 
 namespace Fe.Link2
@@ -996,90 +994,6 @@ def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : F
 def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Shape :=
   shapeOfB [] P U fns r
 
-/-- Budgeted per-function checker: accepts a regular body (`shapeOfB`) or a checked `mapping_slot` helper
-    (`mappingSlotOk`).  A record of `Origin.heap` says nothing by itself and passes. -/
-def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
-  (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r ||
-    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r || r.isHeap
-
-/-- Budgeted checker over a set of records: each accepted under `B`. -/
-def checkFnsB (B : Budgets) (P : Program) (U : HModule) (fs : List FnRec) : Bool :=
-  fs.all (checkFnB B P U fs)
-
-/-- The per-function checker at zero budget: the plan `r` of a U function of `U` against `P`, the records of its
-    callees in `fns`. -/
-def checkFn (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool := (shapeOf P U fns r).isSome
-
-/-- The checker over a set of records at zero budget: each accepted, its callees' records in the set. -/
-def checkFns (P : Program) (U : HModule) (fs : List FnRec) : Bool := fs.all (checkFn P U fs)
-
-/-- The U functions the function `g` of `U` calls. -/
-def callsOf (U : HModule) (g : String) : List String :=
-  match U.func? g with
-  | some f => f.blocks.flatMap fun blk => blk.body.filterMap fun st => match st.inst with
-    | .base (.call h _) => some h
-    | _ => none
-  | none => []
-
-/-- The records of `fns` reachable from the U functions `todo` through U's calls, after those of `acc`, layer by layer,
-    in at most the given number of layers. -/
-def recsReach (U : HModule) (fns : List FnRec) : Nat → List String → List FnRec → List FnRec
-  | 0, _, acc => acc
-  | n + 1, todo, acc =>
-    let new := (todo.filterMap fun g => fns.find? (·.symbol == g)).filter fun r => !acc.any (·.symbol == r.symbol)
-    if new.isEmpty then acc else recsReach U fns n (new.flatMap fun r => callsOf U r.symbol) (acc ++ new)
-
-/-- The records the checker reads with `r`: `r`, then the records of `fns` its calls reach. -/
-def closure (U : HModule) (fns : List FnRec) (r : FnRec) : List FnRec :=
-  recsReach U fns (fns.length + 1) (callsOf U r.symbol) [r]
-
-theorem mem_recsReach {U : HModule} {fns : List FnRec} {r : FnRec} :
-    ∀ {n : Nat} {todo : List String} {acc : List FnRec}, r ∈ acc → r ∈ recsReach U fns n todo acc
-  | 0, _, _, h => h
-  | n + 1, todo, acc, h => by
-    simp only [recsReach]
-    split
-    · exact h
-    · exact mem_recsReach (List.mem_append_left _ h)
-
-theorem mem_closure (U : HModule) (fns : List FnRec) (r : FnRec) : r ∈ closure U fns r :=
-  mem_recsReach List.mem_cons_self
-
-/-- Maximum aligned heap allocation across any `fail (.assert (some msg))` revert blocks in `r`. -/
-def assertMsgMaxBudget (P : Program) (U : HModule) (r : FnRec) : Nat :=
-  match U.func? r.symbol, r.func?.bind (P.funcs[·]?) |>.bind (·.body?) with
-  | some f, some body =>
-    r.blocks.foldl (fun acc (n, us) =>
-      match us, body.blocks[n]? with
-      | [u], some blkN =>
-        match blkN.terminator, f.block? u with
-        | .fail (.assert (some msg)), some bU =>
-          match assertMsgBlockOk msg bU with
-          | some allocLen => max acc (Fe.Sonatina.H.align32 allocLen)
-          | none => acc
-        | _, _ => acc
-      | _, _ => acc) 0
-  | _, _ => 0
-
-def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
-  let msSyms : List String := (fns.filter fun r => mappingSlotOk P U [(r.symbol, 64)] r).map (·.symbol)
-  let evSyms : List String := (fns.filter fun r => eventEmitRecOk P U [(r.symbol, 32)] r).map (·.symbol)
-  let svSyms : List String := (fns.filter fun r => SendValue.sendValueOk P U [(r.symbol, 32)] r).map (·.symbol)
-  let reSyms : List String := (fns.filter fun r => RevertError.revertErrorOk P U [(r.symbol, 64)] r).map (·.symbol)
-  let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r)
-  let assertOf (sym : String) : Nat := (assertMap.lookup sym).getD 0
-  let init : Budgets := fns.map fun r =>
-    (r.symbol, if msSyms.contains r.symbol || reSyms.contains r.symbol then 64 else if evSyms.contains r.symbol || svSyms.contains r.symbol then 32 else assertOf r.symbol)
-  let callMap : List (String × List String) := fns.map fun r => (r.symbol, callsOf U r.symbol)
-  let step (B : Budgets) : Budgets :=
-    callMap.map fun (sym, cs) =>
-      if msSyms.contains sym || reSyms.contains sym then (sym, 64)
-      else if evSyms.contains sym || svSyms.contains sym then (sym, 32)
-      else
-        let sum := cs.foldl (fun acc g => min Fe.Sonatina.H.heapBudget (acc + budgetOf B g)) (assertOf sym)
-        (sym, max (budgetOf B sym) sum)
-  (List.range (fns.length + 1)).foldl (fun B _ => step B) init
-
 /-- What `shapeOfB` checks, as propositions. -/
 structure ShapeFacts (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) (sh : Shape) : Prop where
   func : U.func? r.symbol = some sh.f
@@ -1112,23 +1026,6 @@ theorem shapeFacts {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} 
       chainsOf_facts hchains, List.all_eq_true.mp ht,
       fun cs hcs => of_decide_eq_true (List.all_eq_true.mp hsp cs hcs)⟩
   · cases h
-/-- What `checkFnB` accepts: a function read statement by statement, or a library function recognized whole. -/
-theorem checkFnB_cases {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
-    (hr : r.isHeap = false) (h : checkFnB B P U fns r = true) :
-    (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true := by
-  simpa only [checkFnB, hr, Bool.or_false, libFuncOk, Bool.or_assoc, Bool.or_eq_true (shapeOfB B P U fns r).isSome,
-    Option.isSome_iff_exists] using h
-
-theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
-    (hr : r.isHeap = false) (h : checkFnB B P U fns r = true) :
-    ∃ f func owner proj dimpl res body,
-      r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
-  rcases checkFnB_cases hr h with ⟨sh, hsh⟩ | hlib
-  · have F := shapeFacts hsh
-    obtain ⟨func, hfunc, hbody⟩ := F.body
-    obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
-    exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk⟩
-  · exact libFuncOk_body hlib
 
 /-! ## Facts of the checker's pieces -/
 
@@ -1213,55 +1110,5 @@ theorem segs_nil : ∀ {segs : List (Statement × List HStmt)}, [] = segs.flatMa
     rcases List.mem_cons.mp hx with rfl | hx
     · exact h'.1
     · exact segs_nil h'.2.symm x hx
-
-/-! ## What a run of an accepted function gives -/
-
-/-- What a run of an accepted function from its entry gives the spec: the motive of `ExecFunc`. -/
-def FuncMotive (B : Budgets) (P : Program) (S : HSection) (fns : List FnRec) (regionLen : Nat)
-    (creations : List (String × ByteArray)) (I : ExecutionEnv) (g : String) (vs : List Fe.Sonatina.H.Val)
-    (hs : Fe.Sonatina.H.State) (o : FOut) : Prop :=
-  ∀ (r : FnRec) (fid : FuncId) (G : W) (s : InterpState) (w : World) (args : Array Value) (effects : Array (Nat × Ref))
-    (rest : List Frame),
-    checkFnB B P S.module fns r = true → r.func? = some fid → g = r.symbol →
-    (budgetOf B r.symbol > 0 → G.req0 + G.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) →
-    ArgsRelB G s r args effects vs → (!B.isEmpty = true → ErasedCapsRel P r args) → StRel G s w hs →
-    FuncPost B P regionLen creations I r fid args effects rest G s w o
-
-variable {P : Program} {fns : List FnRec} {regionLen : Nat} {creations : List (String × ByteArray)}
-  {I : ExecutionEnv}
-
-/-- A callee's return, by the induction's hypothesis for its run: what `call_soundB` & `HeadStateWalk.stepCall` need. -/
-theorem calleeRetB {B : Budgets} {S : HSection} {g : String} {vs vals : List Fe.Sonatina.H.Val}
-    {hs hs' : Fe.Sonatina.H.State} {G : W} {s : InterpState} {w : World} {allowCap : Bool}
-    (hallow : !B.isEmpty = true → allowCap = true)
-    (hall : checkFnsB B P S.module fns = true)
-    (ih : FuncMotive B P S fns regionLen creations I g vs hs (.ret vals hs')) (hrel : StRel G s w hs)
-    (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
-    CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs' allowCap := by
-  intro r' hrec
-  have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
-  have hsym := recOf_symbol hrec
-  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body (recOf_isHeap hrec) hck
-  refine ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec => ?_⟩
-  have h := (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
-    (fun hne => hec (hallow hne)) hrel).1 vals hs' rfl
-  rw [hsym] at h
-  exact h
-
-/-- A callee's halt, by the induction's hypothesis for its run (`CalleeHaltB`). -/
-theorem calleeHaltB {B : Budgets} {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val}
-    {hs : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {G : W} {s : InterpState} {w : World} {allowCap : Bool}
-    (hallow : !B.isEmpty = true → allowCap = true)
-    (hall : checkFnsB B P S.module fns = true)
-    (ih : FuncMotive B P S fns regionLen creations I g vs hs (.halt o)) (hrel : StRel G s w hs)
-    (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
-    CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o allowCap := by
-  intro r' hrec
-  have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
-  have hsym := recOf_symbol hrec
-  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body (recOf_isHeap hrec) hck
-  exact ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec hq =>
-    (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
-      (fun hne => hec (hallow hne)) hrel).2 o rfl hq⟩
 
 end Fe.Link2
