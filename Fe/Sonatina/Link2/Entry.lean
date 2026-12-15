@@ -1475,7 +1475,7 @@ theorem enter_soundB {allowCap : Bool} {P : Program} {host : Fe.Host.Host Env Wo
   · -- the roots: providers held by the U parameters, slots at their fresh cells, the parameters' places holding the
     -- arguments, root providers at plain references
     refine ⟨fun k info p hk hrp => ?_, fun k hsl => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
-      fun k info bd hk hkind hsrc => ?_, fun _ _ _ _ h => bindVals_empty_int_lt hp h⟩
+      fun k info bd hk hkind hsrc => ?_, fun _ _ _ _ h => bindVals_empty_int_lt hp h, fun k z u c _ hl => ?_⟩
     · rcases hroot k info p hk hrp with ⟨bd, ref, hkind, href, hrr⟩ | hsr
       · have hsrc : bd.source matches .usesParam _ | .contractField _ := by
           have hro := he.roots k info hk
@@ -1549,6 +1549,16 @@ theorem enter_soundB {allowCap : Bool} {P : Program} {host : Fe.Host.Host Env Wo
       | none =>
         rw [heff] at h
         exact ⟨_, h, rfl⟩
+    · -- an input writes no entry of class `.obj`
+      have hm := mem_of_lookup hl
+      simp only [entryAbsB, inputSlots, List.mem_filterMap] at hm
+      obtain ⟨input, hm, hin⟩ := hm
+      rcases inputOk_cases (he.inputs _ hm) with ⟨_, _, _, _, _, rfl, -⟩ |
+        ⟨index, sp, k', -, p, c', rfl, -, -, -, -, hcar, hcf⟩
+      · simp at hin
+      · simp only [hcar, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hin
+        obtain ⟨-, -, rfl⟩ := hin
+        simp [Class.cellFree] at hcf
   · -- the U values the roots read: the parameters, those that carry the parameters' places' arguments
     intro j hj
     simp only [entryAbsB, rootVars, List.mem_append, List.mem_filterMap] at hj

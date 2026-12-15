@@ -2312,7 +2312,7 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
       exact _hinv.rho u cu (slotSafeVals_lookup hu).1 j hj
     · -- the roots: the slot's cell holds the value stored
       refine ⟨fun k' info' p hk' hr => ?_, fun k' hsl' => ?_, _hinv.roots.distinct,
-        _hinv.roots.rootProvs, _hinv.roots.paramsLt⟩
+        _hinv.roots.rootProvs, _hinv.roots.paramsLt, fun k' z u c'' hr' hl' => ?_⟩
       · obtain ⟨bd, ref, hkind, hfr', hv'⟩ := _hinv.roots.params k' info' p hk' hr
         exact ⟨bd, ref, hkind, hfr', fun hp => ValRel.cells _ rfl (hv' hp)⟩
       · obtain ⟨id', hfr', hbase', hid', hno', hcont⟩ := _hinv.roots.slots k' hsl'
@@ -2330,6 +2330,12 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
           simp only [List.lookup_cons, hb, lookup_filter_ne hkk] at hl'
           obtain ⟨hcf', z, hz, hrz⟩ := hcont o' c'' hl'
           exact ⟨hcf', z, by rw [setCell_ne hne]; exact hz, ValRel.cells _ hcf' hrz⟩
+      · by_cases hkk : k' = k
+        · subst hkk
+          rcases (ssaSlot_kind hsl).1 with h | ⟨p, h⟩ <;> rw [hr'] at h <;> cases h
+        · have hb : (k' == k) = false := by simpa using hkk
+          simp only [List.lookup_cons, hb, lookup_filter_ne hkk] at hl'
+          exact _hinv.roots.objSlots k' z u c'' hr' hl'
     · intro j hj
       rcases rootVars_store hj with hj | hj
       · exact _hinv.varsIn j hj
@@ -2798,7 +2804,8 @@ def SlotAbs.meet (x y : SlotAbs) : SlotAbs :=
 theorem RootsInv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {x x' : SlotAbs} {env : HEnv} (h : RootsInv G s base P b r fr x' env) (hle : SlotAbs.le x x' = true) :
     RootsInv G s base P b r fr x env := by
-  refine ⟨h.params, fun k hk => ?_, h.distinct, h.rootProvs, h.paramsLt⟩
+  refine ⟨h.params, fun k hk => ?_, h.distinct, h.rootProvs, h.paramsLt,
+    fun k z u c hr hl => h.objSlots k z u c hr (SlotAbs.le_lookup hle hl)⟩
   obtain ⟨id, hfr, hb, hlt, hno, hc⟩ := h.slots k hk
   exact ⟨id, hfr, hb, hlt, hno, fun o c hl => hc o c (SlotAbs.le_lookup hle hl)⟩
 
@@ -2806,6 +2813,6 @@ theorem RootsInv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b 
 theorem RootsInv.jump {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {x : SlotAbs} {env : HEnv} {j : BlockId} (h : RootsInv G s base P b r fr x env) :
     RootsInv G s base P b r { fr with block := j, stmt := 0, work := [] } x env :=
-  ⟨h.params, h.slots, h.distinct, h.rootProvs, h.paramsLt⟩
+  ⟨h.params, h.slots, h.distinct, h.rootProvs, h.paramsLt, h.objSlots⟩
 
 end Fe.Link2

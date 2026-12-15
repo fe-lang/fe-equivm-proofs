@@ -1451,7 +1451,8 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
         exact henvAgree j hjNot
       have hrJump : RootsInv G s base P b r (fr.jumpArgs bt.n bt.blkN.params.toList vsArr.toList)
           srcExit.slots env := hfrRoots.jump
-      refine ⟨fun k info p hbi hrk => ?_, fun k hkSsa => ?_, hrJump.distinct, hrJump.rootProvs, fun k p ad hrk he1 => ?_⟩
+      refine ⟨fun k info p hbi hrk => ?_, fun k hkSsa => ?_, hrJump.distinct, hrJump.rootProvs,
+        fun k p ad hrk he1 => ?_, fun k z u c hrk hl => ?_⟩
       · obtain ⟨bd, ref, hkind, hfr, hv⟩ := hrJump.params k info p hbi hrk
         rw [← hpreAgr p (param_mem_rootVars hrk)] at hv
         exact ⟨bd, ref, hkind, hfr, hv⟩
@@ -1514,6 +1515,30 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
             have hjRV : j ∈ rootVars r (preAbs r bt).slots := slot_mem_rootVars hpreL
             simpa [evalOp, hpreAgr j hjRV] using hrel
       · exact hrJump.paramsLt k p ad hrk (by rwa [← hpreAgr p (param_mem_rootVars hrk)])
+      · have hkPhi : k ∉ phiSlotRoots r bt.bU := by
+          intro hkPhi
+          unfold phiSlotRoots at hkPhi
+          simp only [List.mem_filterMap] at hkPhi
+          obtain ⟨⟨phi, idx⟩, hmemPhi, hres⟩ := hkPhi
+          have hpokPhi := hphiOk _ hmemPhi
+          rw [hidU] at hres
+          cases hlk : r.phis.lookup (bt.u, idx) with
+          | none => simp [hlk] at hres
+          | some src =>
+            cases src with
+            | slot root =>
+              simp only [hlk, Option.some.injEq] at hres
+              subst hres
+              simp only [hlk, Bool.and_eq_true] at hpokPhi
+              rcases (ssaSlot_kind hpokPhi.1.1).1 with h | ⟨p, h⟩ <;> rw [hrk] at h <;> cases h
+            | _ => simp [hlk] at hres
+        have hpreL : (preAbs r bt).slots.slots.lookup k = some (.var u, .obj c) := by
+          change bt.base.slots.slots.lookup k = some (.var u, .obj c) at hl
+          unfold preAbs
+          rw [lookup_filter_key (fun u => !(phiSlotRoots r bt.bU).contains u) k]
+          simp [hkPhi, hl]
+        rw [hpreAgr u (slot_mem_rootVars hpreL)]
+        exact hrJump.objSlots k z u c hrk (SlotAbs.le_lookup hleSlots hpreL)
     · -- Inv.written
       intro k off len hw
       obtain ⟨hkPre, hm⟩ := hleWr (k, off, len) hw

@@ -144,6 +144,11 @@ structure RootsInv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Bod
     info.kind = .provider bd → bd.source = .rootProvider → ∃ ref, fr.roots[k]? = some (some ref) ∧ plainRef ref = true
   /-- Every U parameter holding a root holds a 256-bit word below `2 ^ 256`. -/
   paramsLt : ∀ k p ad, r.root k = some (.param p) → env[p]? = some (.int 256 ad) → ad < 2 ^ 256
+  /-- A local slot U holds in an object, where the slot state names the object (an entry of class `.obj`): at a whole
+      cell of the frame's own, which the object carries. -/
+  objSlots : ∀ k z u c, r.root k = some (.obj z) → x.slots.lookup k = some (.var u, .obj c) →
+    (b.roots[k]?).any slotRoot = true ∧ ∃ e ∈ G.objs, fr.roots[k]? = some (some (.cell e.cell [])) ∧
+      base ≤ e.cell ∧ e.cell ∉ G.frozen ∧ e.cls = c ∧ env[u]? = some (.ptr e.block 0)
 
 /-! ## The interface -/
 
@@ -170,7 +175,7 @@ theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r f
     RootsInv G s base P b r (fr.setVal v y) x env := by
   obtain ⟨hp, hs⟩ := h.roots_setVal (v := v) (y := y) hb
   refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, fun k₁ k₂ id h₁ h₂ hr₁ hr₂ => ?_,
-    fun k info bd hi hk hsrc => ?_, h.paramsLt⟩
+    fun k info bd hi hk hsrc => ?_, h.paramsLt, fun k z u c hr hl => ?_⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, fun hprov => hp k info p hi hr ref (hfr hprov), hv⟩
   · obtain ⟨id, hfr, hrest⟩ := h.slots k hk
@@ -184,16 +189,20 @@ theorem RootsInv.setVal {v : ValueId} {y : Value} (h : RootsInv G s base P b r f
     exact h.distinct k₁ k₂ id h₁ h₂ hf₁ hf₂
   · obtain ⟨ref, hfr, hpl⟩ := h.rootProvs k info bd hi hk hsrc
     exact ⟨ref, setVal_roots_kept hfr (hb ▸ hi) fun src => by rw [hk]; exact ⟨nofun, nofun⟩, hpl⟩
+  · obtain ⟨hsl, e, he, hfr, hrest⟩ := h.objSlots k z u c hr hl
+    obtain ⟨info, hi, hsr⟩ := Option.any_eq_true _ _ |>.mp hsl
+    exact ⟨hsl, e, he, setVal_roots_kept hfr (hb ▸ hi) (slotRoot_kept hsr), hrest⟩
 
 /-- `RootsInv` at the next statement. -/
 theorem RootsInv.succ (h : RootsInv G s base P b r fr x env) : RootsInv G s base P b r fr.succ x env :=
-  ⟨h.params, h.slots, h.distinct, h.rootProvs, h.paramsLt⟩
+  ⟨h.params, h.slots, h.distinct, h.rootProvs, h.paramsLt, h.objSlots⟩
 
 /-- `RootsInv` reads only the U values `rootVars` names. -/
 theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ rootVars r x, env'[j]? = env[j]?) :
     RootsInv G s base P b r fr x env' := by
   refine ⟨fun k info p hi hr => ?_, fun k hk => ?_, h.distinct, h.rootProvs,
-    fun k p ad hr he => h.paramsLt k p ad hr (by rwa [← hag p (param_mem_rootVars hr)])⟩
+    fun k p ad hr he => h.paramsLt k p ad hr (by rwa [← hag p (param_mem_rootVars hr)]),
+    fun k z u c hr hl => by rw [hag u (slot_mem_rootVars hl)]; exact h.objSlots k z u c hr hl⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, fun hprov => by rw [hag p (param_mem_rootVars hr)]; exact hv hprov⟩
   · obtain ⟨id, hfr, hb, hid, hno, hv⟩ := h.slots k hk
@@ -208,7 +217,9 @@ theorem RootsInv.agree (h : RootsInv G s base P b r fr x env) (hag : ∀ j ∈ r
 theorem RootsInv.mono (h : RootsInv G s base P b r fr x env) (hW : G ≤ G')
     (hk : CellsKeep s.cells.size s s' G G') :
     RootsInv G' s' base P b r fr x env := by
-  refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct, h.rootProvs, h.paramsLt⟩
+  refine ⟨fun k info p hi hr => ?_, fun k hsl => ?_, h.distinct, h.rootProvs, h.paramsLt, fun k z u c hr hl =>
+    let ⟨hsl, e, he, hfr, hb, hnf, hrest⟩ := h.objSlots k z u c hr hl
+    ⟨hsl, e, hW.1 e he, hfr, hb, hW.2.2.2.1 ▸ hnf, hrest⟩⟩
   · obtain ⟨bd, ref, hkind, hfr, hv⟩ := h.params k info p hi hr
     exact ⟨bd, ref, hkind, hfr, fun hprov => ValRel.mono hW hk _ (hv hprov)⟩
   · obtain ⟨id, hfr, hb, hid, hno, hv⟩ := h.slots k hsl
