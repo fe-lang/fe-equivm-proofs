@@ -61,7 +61,7 @@ theorem EndsFrom.refines {p : Profile} {code : ByteArray} {m : ContractModel} {a
     (hr σ σ₀ g A I tail hc ht ho h1)
 
 /-- **Deployment and enough gas.**  `admits'` may be narrower than the refinement's `admits`, for code that copies
-    all that follows it to memory: `CodeFits` allows `2 ^ 64` bytes of them, whose copy no block could pay for, so the
+    all that follows it to memory: `CodeFits` allows `2 ^ 64` bytes of it, whose copy no block could pay for, so the
     instances of such code take `I.code.size ≤ 49152`, the EVM's own limit on creation code (EIP-3860).  This takes
     nothing from `RefinesDeployFutOn`: the conclusion is a separate statement, and the refinement keeps its premise. -/
 theorem EndsFrom.refinesDeploy {p : Profile} {creation runtime : ByteArray} {m : ContractModel}
