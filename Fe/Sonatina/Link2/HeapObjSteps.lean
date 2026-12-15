@@ -66,6 +66,31 @@ theorem steps_storeCapField {id' c cid i : Nat} {pty T part : TypeId} {op : Oper
     rfl
   · exact stepTo_finish P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl
 
+/-- `store (deref p) [] ← src` of a 256-bit integer at the memory address `p`: the word's bytes there. -/
+theorem steps_storeDeref {id' p addr : Nat} {pty elem : TypeId} {op : Operand} {pinfo : ValueInfo}
+    {ptinfo tinfo : TypeInfo} {ml : MemLayout} {sg : Bool} {n : Int}
+    (h : AtStmt fr blk ⟨id', .store ⟨.deref p, #[], pty⟩ op⟩)
+    (hp : fr.env[p]? = some (some (.ptr addr))) (hpi : fr.body.values[p]? = some pinfo)
+    (hpt : P.types[pinfo.ty]? = some ptinfo) (hpk : ptinfo.kind = .ptr elem .memory)
+    (hty : P.types[pty]? = some tinfo) (hk : tinfo.kind = .int 256 sg) (hml : tinfo.memory = some ml)
+    (hms : ml.size = 32) (hx : fr.env[op.value]? = some (some (.int n))) :
+    Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s
+      (memPut w addr (natBytes ((Sem.IntTy.mk 256 sg).pattern n) 32)) := by
+  refine .step (m₁ := ⟨{ fr with work := [.walk (.host .memory addr none) elem [] (.store pty (.int n))] } :: rest⟩)
+    (s₁ := s) (w₁ := w) ?_ (.step (m₁ := ⟨{ fr with work := [.finish] } :: rest⟩) (s₁ := s)
+      (w₁ := memPut w addr (natBytes ((Sem.IntTy.mk 256 sg).pattern n) 32)) ?_ (.single ?_))
+  · unfold StepTo
+    rw [step_atStmt P _ h]
+    simp only [execStatement, statementWork, placeBase, Frame.value, hx, hp, Frame.valueTy, hpi, expectSome_some,
+      map_pure, pure_bind, Fold.typeInfo_eq hpt, hpk]
+    rfl
+  · unfold StepTo
+    simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork, walkPlain, afterPlace, storeRef]
+    rw [storeBytes]
+    simp only [Fold.typeInfo_eq hty, pure_bind, memLayout, hml, expectSome_some, hk, hms]
+    rfl
+  · exact stepTo_finish P _ I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl
+
 /-- Whether a drop of `t` in `fr` destroys its fields one by one: of `self` whole, inside `Drop::drop`. -/
 def dropOwn (fr : Frame) (t : DropTarget) : Bool :=
   (match t with

@@ -1258,7 +1258,7 @@ variable {P : Program} {structs : List (String × List Fe.Sonatina.Ty)} {G : W} 
   {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block} {st : Statement}
   {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State}
 
-private theorem capTargetTy?_some {P : Program} {b : Body} {c : ValueId} {T : TypeId}
+theorem capTargetTy?_some {P : Program} {b : Body} {c : ValueId} {T : TypeId}
     (h : capTargetTy? P b c = some T) :
     ∃ cinfo tinfo ckind, b.values[c]? = some cinfo ∧ P.types[cinfo.ty]? = some tinfo ∧
       tinfo.kind = .capability ckind T := by
@@ -1274,7 +1274,7 @@ private theorem capTargetTy?_some {P : Program} {b : Body} {c : ValueId} {T : Ty
       cases hk : tinfo.kind <;> simp [hk] at h
       subst h; exact ⟨cinfo, tinfo, _, rfl, hti, hk⟩
 
-private theorem capFieldTy?_some {P : Program} {b : Body} {c : ValueId} {k : Nat} {tf : TypeId × TypeId}
+theorem capFieldTy?_some {P : Program} {b : Body} {c : ValueId} {k : Nat} {tf : TypeId × TypeId}
     (h : capFieldTy? P b c k = some tf) :
     ∃ cinfo tinfo ckind T Tinfo part,
       b.values[c]? = some cinfo ∧ P.types[cinfo.ty]? = some tinfo ∧ tinfo.kind = .capability ckind T ∧
@@ -1322,7 +1322,7 @@ private theorem valRel_statePtr_unpack {sp : AddressSpace} {pv : Value} {hvo : O
       | _ => simp [ValRel] at h
   | _ => cases hvo <;> (try cases ‹Fe.Sonatina.H.Val›) <;> simp [ValRel] at h
 
-private theorem valRel_obj_unpack {C : Class} {cv : Value} {hvo : Option Fe.Sonatina.H.Val}
+theorem valRel_obj_unpack {C : Class} {cv : Value} {hvo : Option Fe.Sonatina.H.Val}
     (h : ValRel G s (.obj C) cv hvo) :
     ∃ cid path blk off, cv = .ref (.cell cid path) ∧ hvo = some (.ptr blk off) := by
   cases cv with
@@ -1765,7 +1765,7 @@ theorem obj0_sound {host : Fe.Host.Host Env World} {I : ExecutionEnv}
   | _ => simp [objOk] at hok
 
 /-- Helper: executing `obj.load ty (.ptr blk off)` on a valid initialized object-held cell yields a related value. -/
-private theorem objLoad_exec {S : HSection} {I : ExecutionEnv} {o : Fe.Sonatina.Operand} {ty : Fe.Sonatina.Ty}
+theorem objLoad_exec {S : HSection} {I : ExecutionEnv} {o : Fe.Sonatina.Operand} {ty : Fe.Sonatina.Ty}
     {C : Class} {cid blk off : Nat} {path : List CellStep}
     (hrel : StRel G s w hs)
     (ho : evalOp env o = some (.ptr blk off))
@@ -1817,7 +1817,7 @@ private theorem objLoad_exec {S : HSection} {I : ExecutionEnv} {o : Fe.Sonatina.
   simp only [stepInst, Fe.Sonatina.H.HSection.ctx, ho, Fe.Sonatina.H.Val.isScalar, ↓reduceIte, hhtS, hszS, hrange, hwrSub, hldS]
 
 /-- Helper: executing `obj.proj baseTy o [k.i256]` on an aggregate `Class.obj` yields the field `Class.obj`. -/
-private theorem objProj_exec {S : HSection} {I : ExecutionEnv} {o : Fe.Sonatina.Operand} {baseTy : Fe.Sonatina.Ty}
+theorem objProj_exec {S : HSection} {I : ExecutionEnv} {o : Fe.Sonatina.Operand} {baseTy : Fe.Sonatina.Ty}
     {cs : Fields} {ck : Class} {cid blk off k : Nat} {path : List CellStep}
     (hrel : StRel G s w hs)
     (ho : evalOp env o = some (.ptr blk off))
