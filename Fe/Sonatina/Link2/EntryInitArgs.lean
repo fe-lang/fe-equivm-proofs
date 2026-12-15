@@ -1029,7 +1029,7 @@ private theorem initTail_body_sim {P : Program} {fns : List FnRec} {S : HSection
         rw [hr] at hcall
         simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcall
         obtain ⟨⟨⟨⟨⟨⟨hfunc, harity⟩, hargsOk⟩, hret⟩, hnoEC⟩, hbud⟩, hcf⟩ := hcall
-        have hcheck := List.all_eq_true.mp hcf rInit (mem_closure S.module fns rInit)
+        have hcheck := checkFnB_of_checkFnsB hcf (mem_closure S.module fns rInit) (FnRec.isHeap_of_func? hfunc)
         have hbd : budgetOf (computeBudgets P S.module (closure S.module fns rInit)) rInit.symbol > 0 →
             G.req0 + G.spent + budgetOf (computeBudgets P S.module (closure S.module fns rInit)) rInit.symbol <
               Fe.Sonatina.H.heapBudget := fun _ => by omega
@@ -1453,7 +1453,7 @@ theorem initArgs_sim {α β : Type} {P : Program} {fns : List FnRec} {abi : Stri
       idDec, v15, vMsg, t15, tMsg, gDec, rest, termDec, hfbDec, h15_0, h15_5, h15_10,
       rDec, hrDec, cs, hretDec, hDecFunc, hDecArity, hDecParams, target, hMat, hDecBud, hDecCf, hArgFieldsOk,
       ex, rest', hEx, hTail⟩ := initAbiArgsWith?_some h
-    have hDecCheck := List.all_eq_true.mp hDecCf rDec (mem_closure S.module fns rDec)
+    have hDecCheck := checkFnB_of_checkFnsB hDecCf (mem_closure S.module fns rDec) (FnRec.isHeap_of_func? hDecFunc)
     have hszL : Fe.Sonatina.H.sizeOf S.module.structs Fe.Sonatina.H.sizeFuel (.struct layout) = some 32 := by
       simp [Fe.Sonatina.H.sizeOf, Fe.Sonatina.H.sizeFuel, hlu]
     have hfb0 : f.block? id0 = some ⟨id0, [], [⟨[(v0, t0_)], .objAlloc (.struct layout)⟩], .base (.jump b1)⟩ := by
@@ -1764,7 +1764,7 @@ theorem initArgs_sim {α β : Type} {P : Program} {fns : List FnRec} {abi : Stri
                 have hlt : ((I.code.size - initLen : Nat) : Int) < ((2 ^ 256 : Nat) : Int) := Int.ofNat_lt.mpr hremLt
                 norm_num at hlt ⊢; omega⟩
           · simp at hp
-        have hDecCheck := List.all_eq_true.mp hDecCf rDec (mem_closure S.module fns rDec)
+        have hDecCheck := checkFnB_of_checkFnsB hDecCf (mem_closure S.module fns rDec) (FnRec.isHeap_of_func? hDecFunc)
         -- Spec prefix up to `callFunc dec.decode`
         have hSpecDecPrefix :
             (((initArgsSpec P (specHost initLen creations) dec k).run {}).run).exec I w =
