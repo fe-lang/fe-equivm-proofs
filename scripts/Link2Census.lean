@@ -1,4 +1,5 @@
 import Fe.Sonatina.Link2.Check
+import Fe.Sonatina.Link2.EntryInitImm
 import Fe.Sonatina.Link2.Read
 
 /-!
@@ -864,9 +865,10 @@ def initAbiArgsWhy (P : Program) (M : HModule) (fns : List FnRec) (abi : String)
               | _ => some "ABI function: sub shape"
           | _ => some "ABI function: length check shape"
 
-/-- `initOkFull`'s first refusal. -/
+/-- `initOkFull`'s first refusal; none where `initOkImm` (one immutable word) accepts. -/
 def initWhy (P : Program) (M : HModule) (entry : String) (fns : List FnRec) : Option String :=
-  if P.contract.codeSlotCount != 0 then some "immutables"
+  if initOkImm P M entry fns then none
+  else if P.contract.codeSlotCount != 0 then some "immutables"
   else match P.contract.init.effects.toList.findSome? (armEffectWhy P) with
     | some why => some why
     | none =>
@@ -1226,7 +1228,7 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
                     armsLiveAccepted := c.armsLiveAccepted + (if liveBlocked.isEmpty then 1 else 0) }
       IO.println s!"arm\t{path}\t{i}\t{arm.name}\t{ok}\t{tab why}\t{fs.length}\t{unread.length}\t{blocks.length - unread.length}\t{tab (", ".intercalate cats)}\t{",".intercalate live}"
   -- init, and the whole check
-  let iok := initOkFull P M U.initEntry fns
+  let iok := initOkFull P M U.initEntry fns || initOkImm P M U.initEntry fns
   let iwhyOpt := initWhy P M U.initEntry fns
   if iok != iwhyOpt.isNone then
     c := { c with mismatches := c.mismatches + 1 }

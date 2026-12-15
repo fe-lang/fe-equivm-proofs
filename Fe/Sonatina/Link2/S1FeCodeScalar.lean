@@ -1,15 +1,17 @@
 import Fe.Sonatina.Link2.Check
+import Fe.Sonatina.Link2.EntryInitImm
 import Fe.Sonatina.Link2.Read
 import Fe.Sonatina.Stage3.Steps.SelectExamples
 import Fe.IR.Load
 
 /-!
-# An immutable field read at runtime: FeCodeScalar's runtime section
+# A contract with an immutable field: FeCodeScalar
 
 FeCodeScalar (corpus v25, `feproofs/O0/FeCodeScalar`) keeps one `u256` in the code, set by `init(value)` and returned by
 `get`.  `runtime_hrefines_fe` is link 2 for its whole runtime section: the arm's ABI function computes the field's address
 from the end of the code, `s = evm_code_size; a = add s -32`, as fe-spec's `fieldRef` does, and the arm's body reads it with
-`evm_code_load a`.
+`evm_code_load a`.  `deploy_hrefines_fe` is link 2 for its init section: it returns the runtime code with the word of
+`init`'s argument after it, as fe-spec's `initEntry` does.
 -/
 
 namespace Fe.Link2.FeCodeScalar
@@ -45,6 +47,24 @@ theorem runtime_hrefines_fe (si sr : List (String × Nat × Nat)) (initLen runti
   exact runtimeOk_sound runtime_ok si sr initLen runtimeLen [] I σ A feed out ho
     ⟨ha, fun _ _ hmem => nomatch hmem⟩ hout
 
+theorem init_ok : initOkImm P irU.module irU.initEntry records = true := by decide +kernel
+
+/-- **Link 2 for FeCodeScalar's init section**: every run of it on a deployment ends as fe-spec's `initEntry` of the program
+    does, the immutable word it returns put after the runtime code.  `e` is the runtime section's embed, at `(off, size)` in
+    the creation code, `initLen` the length of the creation code before the constructor arguments. -/
+theorem deploy_hrefines_fe {e : String} (he : immEmbed? irU.module irU.initEntry = some e)
+    {si sr : List (String × Nat × Nat)} {off size : Nat} (hsym : si.lookup e = some (off, size)) (h0 : size ≠ 0)
+    (hs : size ≤ 2 ^ 253) {creation runtime : ByteArray}
+    (hread : ∀ args, (creation ++ args).readWithPadding off size = runtime) (initLen runtimeLen : Nat)
+    (hown : si.lookup "." = some (0, initLen)) (hinit : initLen < 2 ^ 256) (validArgs : ByteArray → Prop)
+    (admits : Ethereum.ExecutionEnv → Prop) (hadm : ∀ I, admits I → I.code.size < 2 ^ 256) :
+    HRefinesDeployFe (Object.ofModule irU.module irU.initEntry irU.runtimeEntry si sr) (feModel P initLen runtimeLen)
+      creation runtime validArgs admits :=
+  initOkImm_deploy init_ok he hsym h0 hs hread initLen runtimeLen hown hinit [] validArgs admits hadm
+
+/-- The embed the init section returns first. -/
+theorem init_embed : (immEmbed? irU.module irU.initEntry).isSome = true := by decide +kernel
+
 /-! ## Refused -/
 
 /-- `irU.module` with every instruction changed by `f`. -/
@@ -77,7 +97,43 @@ theorem reject_class :
       checkFns P irU.module [{ records.«__FeCodeScalar_recv_0_0» with
         params := [⟨.effect 0, .stateRef .storage⟩] }] = false := by decide +kernel
 
-/-- The rewriting itself changes nothing the checker refuses. -/
+/-- The user's `init` stores zero into the field. -/
+theorem reject_init_value :
+    initOkImm P (mapInsts fun
+      | .objStore t o _ => .objStore t o (.imm 256 0)
+      | i => i) irU.initEntry records = false := by decide +kernel
+
+/-- The buffer's word is not the field's object's. -/
+theorem reject_init_buffer :
+    initOkImm P (mapInsts fun
+      | .objLoad t (.var _) => .objLoad t (.var 18)
+      | i => i) irU.initEntry records = false := by decide +kernel
+
+/-- The init section returns the runtime code alone. -/
+theorem reject_init_length :
+    initOkImm P (mapInsts fun
+      | .base (.ovf .uaddo x _) => .base (.ovf .uaddo x (.imm 256 0))
+      | i => i) irU.initEntry records = false := by decide +kernel
+
+/-- The init section does not copy the buffer after the runtime code. -/
+theorem reject_init_copy :
+    initOkImm P (mapInsts fun
+      | .base (.evm .mcopy [d, s, _]) => .base (.evm .mcopy [d, s, .imm 256 0])
+      | i => i) irU.initEntry records = false := by decide +kernel
+
+/-- A contract with two immutable words. -/
+theorem reject_init_slots :
+    initOkImm { P with contract := { P.contract with codeSlotCount := 2 } } irU.module irU.initEntry records = false := by
+  decide +kernel
+
+/-- An effect of `init` that is no field of the contract. -/
+theorem reject_init_effect :
+    initOkImm { P with contract := { P.contract with init := { P.contract.init with effects := #[] } } } irU.module
+      irU.initEntry records = false := by decide +kernel
+
+/-- The rewriting itself changes nothing the checkers refuse. -/
 theorem accept_mapInsts : runtimeOk P (mapInsts id) irU.runtimeEntry plan = true := by decide +kernel
+
+theorem accept_mapInsts_init : initOkImm P (mapInsts id) irU.initEntry records = true := by decide +kernel
 
 end Fe.Link2.FeCodeScalar
