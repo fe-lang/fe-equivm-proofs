@@ -17,15 +17,19 @@ open Fe.Sonatina.H (HStmt HInst HTerm HEnv HFunc HBlock HModule HSection stepIns
   ExecBody ExecBlocks ExecFunc BOut FOut)
 
 /-- Budgeted per-function checker: accepts a regular body (`shapeOfB`), a library function recognized whole
-    (`libFuncOk`), or a function the heap tier walks (`heapFuncOk`).  A record of `Origin.heap` says nothing by itself
-    and passes. -/
+    (`libFuncOk`), or a function the heap tier walks (`heapFuncOk`).  A record of `Origin.heap` is none of them. -/
 def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
   (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r ||
-    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r || r.isHeap || heapFuncOk P U B fns r
+    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r || heapFuncOk P U B fns r
 
-/-- Budgeted checker over a set of records: each accepted under `B`. -/
+/-- Budgeted checker over a set of records: each accepted under `B`, but for those of `Origin.heap`, which say nothing
+    by themselves: the heap tier reads them with the functions that call them. -/
 def checkFnsB (B : Budgets) (P : Program) (U : HModule) (fs : List FnRec) : Bool :=
-  fs.all (checkFnB B P U fs)
+  fs.all fun r => r.isHeap || checkFnB B P U fs r
+
+theorem checkFnB_of_checkFnsB {B : Budgets} {P : Program} {U : HModule} {fs : List FnRec} {r : FnRec}
+    (hc : checkFnsB B P U fs = true) (hr : r ∈ fs) (hh : r.isHeap = false) : checkFnB B P U fs r = true := by
+  simpa [hh] using List.all_eq_true.mp hc r hr
 
 /-- The per-function checker at zero budget: the plan `r` of a U function of `U` against `P`, the records of its
     callees in `fns`. -/
@@ -161,16 +165,16 @@ def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
 /-- What `checkFnB` accepts: a function read statement by statement, a library function recognized whole, or a function
     the heap tier walks. -/
 theorem checkFnB_cases {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
-    (hr : r.isHeap = false) (h : checkFnB B P U fns r = true) :
+    (h : checkFnB B P U fns r = true) :
     (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true ∨ heapFuncOk P U B fns r = true := by
-  simpa only [checkFnB, hr, Bool.or_false, libFuncOk, Bool.or_assoc, Bool.or_eq_true (shapeOfB B P U fns r).isSome,
+  simpa only [checkFnB, libFuncOk, Bool.or_assoc, Bool.or_eq_true (shapeOfB B P U fns r).isSome,
     Option.isSome_iff_exists, Bool.or_eq_true, or_assoc] using h
 
 theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
-    (hr : r.isHeap = false) (h : checkFnB B P U fns r = true) :
+    (h : checkFnB B P U fns r = true) :
     ∃ f func owner proj dimpl res body,
       r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
-  rcases checkFnB_cases hr h with ⟨sh, hsh⟩ | hlib | hheap
+  rcases checkFnB_cases h with ⟨sh, hsh⟩ | hlib | hheap
   · have F := shapeFacts hsh
     obtain ⟨func, hfunc, hbody⟩ := F.body
     obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
@@ -203,9 +207,9 @@ theorem calleeRetB {B : Budgets} {S : HSection} {g : String} {vs vals : List Fe.
     (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
     CalleeRetB B P (specHost regionLen creations) I fns g vs G s w vals hs' allowCap := by
   intro r' hrec
-  have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
+  have hck := checkFnB_of_checkFnsB hall (recOf_mem hrec) (recOf_isHeap hrec)
   have hsym := recOf_symbol hrec
-  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body (recOf_isHeap hrec) hck
+  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
   refine ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec => ?_⟩
   have h := (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
     (fun hne => hec (hallow hne)) hrel).1 vals hs' rfl
@@ -221,9 +225,9 @@ theorem calleeHaltB {B : Budgets} {S : HSection} {g : String} {vs : List Fe.Sona
     (hbd : budgetOf B g > 0 → G.req0 + G.spent + budgetOf B g < Fe.Sonatina.H.heapBudget) :
     CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o allowCap := by
   intro r' hrec
-  have hck := List.all_eq_true.mp hall r' (recOf_mem hrec)
+  have hck := checkFnB_of_checkFnsB hall (recOf_mem hrec) (recOf_isHeap hrec)
   have hsym := recOf_symbol hrec
-  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body (recOf_isHeap hrec) hck
+  obtain ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk⟩ := checkFnB_body hck
   exact ⟨fid, func, owner, proj, dimpl, res, body, hfid, hfunc, hk, fun argv effects rest hargs hec hq =>
     (ih r' fid G s w argv effects rest hck hfid hsym.symm (by rw [hsym]; exact hbd) hargs
       (fun hne => hec (hallow hne)) hrel).2 o rfl hq⟩

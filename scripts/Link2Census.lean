@@ -660,7 +660,7 @@ def callWhy (P : Program) (M : HModule) (fns : List FnRec) (func : FuncId) (effe
       let fs := closure M fns r
       let B := computeBudgets P M fs
       if !(budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) then some "callee: budget"
-      else match fs.find? (!checkFnB B P M fs ·) with
+      else match fs.find? (fun r' => !(r'.isHeap || checkFnB B P M fs r')) with
         | some r' => some s!"callee: {(whyFnB B P M fs r').getD "?"}"
         | none => none
   | none => some "callee: no record"
@@ -671,7 +671,7 @@ def closureWhy (P : Program) (M : HModule) (fns : List FnRec) (r : FnRec) (who :
   let fs := closure M fns r
   let B := computeBudgets P M fs
   if !(used + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) then some s!"{who} callee: budget"
-  else match fs.find? (!checkFnB B P M fs ·) with
+  else match fs.find? (fun r' => !(r'.isHeap || checkFnB B P M fs r')) with
     | some r' => some s!"{who} callee: {(whyFnB B P M fs r').getD "?"}"
     | none => none
 
@@ -1138,7 +1138,7 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
           let Bfs := computeBudgets P M fs
           let why' :=
             if !(budgetOf Bfs r.symbol < Fe.Sonatina.H.heapBudget) then "budget"
-            else match fs.find? (fun r' => !checkFnB Bfs P M fs r') with
+            else match fs.find? (fun r' => !(r'.isHeap || checkFnB Bfs P M fs r')) with
               | some r' => category ((whyFnB Bfs P M fs r').getD "?")
               | none => "?"
           c := { c with uncovered := c.uncovered.add why' }

@@ -75,7 +75,7 @@ theorem FuncMotive.mk {B : Budgets} {P : Program} {S : HSection} {fns : List FnR
     FuncMotive B P S fns regionLen creations I g vs hs o := by
   intro r fid G s w args effects rest hchk hfid hg hbd ha hec hrel
   subst hg
-  rcases checkFnB_cases (FnRec.isHeap_of_func? hfid) hchk with ⟨sh, hsh⟩ | hlib | hheap
+  rcases checkFnB_cases hchk with ⟨sh, hsh⟩ | hlib | hheap
   · exact shapeFunc_sound hsh hfid hf he hp ihr hbd ha hec hrel
   · exact libFunc_sound hlib hfid hbd ha hec hrel (.mk hf he hp hr)
   · exact heapFunc_sound hheap hfid hbd ha hec hrel (.mk hf he hp hr)
@@ -152,7 +152,7 @@ theorem checkFn_soundB {B : Budgets} {P : Program} {U : HModule} {fs : List FnRe
     (hc : checkFnsB B P U fs = true) (hr : r ∈ fs) : FuncSimB B P U r := by
   intro S hS f hf regionLen creations I vs st out h W s w args effects rest hbd ha hec hs
   subst hS
-  exact funcSimB hc (List.all_eq_true.mp hc r hr) hf h hbd ha hec hs
+  exact funcSimB hc (checkFnB_of_checkFnsB hc hr (FnRec.isHeap_of_func? hf)) hf h hbd ha hec hs
 
 /-- One U function simulates one normalized body (§3.1): every run of the function `r.symbol` of any section whose
     module is `U`, on U values related to a spec call's arguments, from related states, is matched by fe-spec's call of
@@ -190,10 +190,10 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     intro r' hr'
     have h' := List.all_eq_true.mp hall r' hr'
     simp [checkFnB, checkFn, shapeOf] at h' ⊢
-    exact .inl (.inl (.inl (.inl (.inl (.inl h')))))
+    exact .inr (.inl (.inl (.inl (.inl (.inl h')))))
   have hcB : checkFnB [] P S.module fns r = true := by
     simp [checkFnB, checkFn, shapeOf] at hc ⊢
-    exact .inl (.inl (.inl (.inl (.inl (.inl hc)))))
+    exact .inl (.inl (.inl (.inl (.inl hc))))
   have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
     (fun hpos => by simp [budgetOf] at hpos) ha.toB (fun h => by simp at h) hs
   exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq;
