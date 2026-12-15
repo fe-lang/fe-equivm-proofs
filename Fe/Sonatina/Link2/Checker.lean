@@ -42,17 +42,56 @@ def callsOf (U : HModule) (g : String) : List String :=
     | _ => none
   | none => []
 
+/-- The blocks of `f` reached from those of `todo`, after those of `acc`, a branch on an immediate taken to its one
+    side, in at most the given number of steps. -/
+def liveReach (f : HFunc) : Nat → List Nat → List Nat → List Nat
+  | 0, _, acc => acc
+  | n + 1, todo, acc =>
+    let next := todo.flatMap fun u => match f.block? u with
+      | some b => match b.term with
+        | .base (.br (.imm _ x) nz z) => [if x != 0 then nz else z]
+        | tm => tm.succs
+      | none => []
+    let new := next.eraseDups.filter (!acc.contains ·)
+    if new.isEmpty then acc else liveReach f n new (acc ++ new)
+
+/-- The U functions the function `g` of `U` calls in blocks a run can reach. -/
+def liveCallsOf (U : HModule) (g : String) : List String :=
+  match U.func? g with
+  | some f =>
+    let start := (f.blocks.head?.map (·.id)).toList
+    let live := liveReach f f.blocks.length start start
+    f.blocks.flatMap fun blk => if live.contains blk.id then blk.body.filterMap fun st => match st.inst with
+      | .base (.call h _) => some h
+      | _ => none
+    else []
+  | none => []
+
+/-- The functions of `heap`, those of the records read for the heap tier alone, that `r` calls in blocks a run
+    can reach. -/
+def heapCalls (U : HModule) (heap : List String) (r : FnRec) : List String :=
+  if (callsOf U r.symbol).any heap.contains then (liveCallsOf U r.symbol).filter heap.contains else []
+
+/-- The U functions whose records the checker reads with `r`'s: those it calls, but of `heap` only what a run can
+    reach. -/
+def callsFor (U : HModule) (heap : List String) (r : FnRec) : List String :=
+  let cs := callsOf U r.symbol
+  if cs.any heap.contains then cs.filter (!heap.contains ·) ++ heapCalls U heap r else cs
+
+/-- The functions read for the heap tier alone. -/
+def heapSyms (fns : List FnRec) : List String := (fns.filter (·.isHeap)).map (·.symbol)
+
 /-- The records of `fns` reachable from the U functions `todo` through U's calls, after those of `acc`, layer by layer,
     in at most the given number of layers. -/
 def recsReach (U : HModule) (fns : List FnRec) : Nat → List String → List FnRec → List FnRec
   | 0, _, acc => acc
   | n + 1, todo, acc =>
     let new := (todo.filterMap fun g => fns.find? (·.symbol == g)).filter fun r => !acc.any (·.symbol == r.symbol)
-    if new.isEmpty then acc else recsReach U fns n (new.flatMap fun r => callsOf U r.symbol) (acc ++ new)
+    if new.isEmpty then acc else recsReach U fns n (new.flatMap (callsFor U (heapSyms fns))) (acc ++ new)
 
 /-- The records the checker reads with `r`: `r`, then the records of `fns` its calls reach. -/
 def closure (U : HModule) (fns : List FnRec) (r : FnRec) : List FnRec :=
-  recsReach U fns (fns.length + 1) (callsOf U r.symbol) [r]
+  recsReach U fns (fns.length + 1) (callsFor U (heapSyms fns) r) [r]
 
 theorem mem_recsReach {U : HModule} {fns : List FnRec} {r : FnRec} :
     ∀ {n : Nat} {todo : List String} {acc : List FnRec}, r ∈ acc → r ∈ recsReach U fns n todo acc
@@ -82,10 +121,10 @@ def assertMsgMaxBudget (P : Program) (U : HModule) (r : FnRec) : Nat :=
       | _, _ => acc) 0
   | _, _ => 0
 
-/-- The budget of a function of the heap tier, by its variants: one that calls a function of `Origin.heap`, which no
-    other check takes. -/
-def heapBudget? (U : HModule) (fns : List FnRec) (r : FnRec) : Option Nat :=
-  if !r.isHeap && (callsOf U r.symbol).any (fun g => fns.any fun r' => r'.symbol == g && r'.isHeap) then
+/-- The budget of a function of the heap tier, by its variants: one that can come to a call of a function of `heap`,
+    which no other check takes. -/
+def heapBudget? (U : HModule) (heap : List String) (r : FnRec) : Option Nat :=
+  if !r.isHeap && !(heapCalls U heap r).isEmpty then
     match U.func? r.symbol with
     | some f => match (computeU U r.symbol (f.params.map fun _ => .top) []).1 with
       | .ok sp => some sp.budget
@@ -98,8 +137,9 @@ def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
   let evSyms : List String := (fns.filter fun r => eventEmitRecOk P U [(r.symbol, 32)] r).map (·.symbol)
   let svSyms : List String := (fns.filter fun r => SendValue.sendValueOk P U [(r.symbol, 32)] r).map (·.symbol)
   let reSyms : List String := (fns.filter fun r => RevertError.revertErrorOk P U [(r.symbol, 64)] r).map (·.symbol)
+  let heap := heapSyms fns
   let heapMap : List (String × Nat) := (fns.filter fun r => !(msSyms.contains r.symbol || evSyms.contains r.symbol ||
-    svSyms.contains r.symbol || reSyms.contains r.symbol)).filterMap fun r => (heapBudget? U fns r).map (r.symbol, ·)
+    svSyms.contains r.symbol || reSyms.contains r.symbol)).filterMap fun r => (heapBudget? U heap r).map (r.symbol, ·)
   let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r)
   let assertOf (sym : String) : Nat := (assertMap.lookup sym).getD 0
   let init : Budgets := fns.map fun r =>
