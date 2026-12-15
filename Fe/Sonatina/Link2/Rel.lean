@@ -628,7 +628,7 @@ def fieldClass (P : Program) : Nat → TypeId → Option Class
       | .int bits signed => some (.word bits signed)
       | .bool => some (.word 1 false)
       | .string _ => some .str
-      | .ptr _ sp => if sp != .memory then some (.statePtr sp) else none
+      | .ptr _ sp => if sp != .memory then some (.statePtr sp) else some .memWord
       | .tuple fields => (fields.toList.mapM (fieldClass P n)).map (.agg ∘ .ofList)
       | .struct fields => (fields.toList.mapM fun f => fieldClass P n f.ty).map (.agg ∘ .ofList)
       | _ => none

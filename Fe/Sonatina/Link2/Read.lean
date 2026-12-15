@@ -166,6 +166,7 @@ def agrees : Class → String → Bool
   | .snap c, k => agrees c k
   | .agg _, k => k == "aggregate"
   | .str, k => k == "scalar"
+  | .memWord, k => k == "scalar"
   | .zeroRef, k => k == "providerRef"
   | _, _ => false
 
