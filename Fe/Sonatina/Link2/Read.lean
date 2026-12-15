@@ -40,7 +40,7 @@ natural number (an immediate's word a decimal string), every tag is one of the w
 - `keyOf` resolves a body's spec-ir key to its index in the program `P` (`fe_program` names it `P.fn.«key».id`, or
   `lib.fn.«key».id` for a library body).
 
-Nothing read is trusted: the checker verifies each field it uses (`Link2/FuncSim.lean`, `Link2/Check.lean`).
+Nothing read is trusted: the checker verifies each field it uses (`Link2/FuncCheck.lean`, `Link2/Check.lean`).
 
 `link2_plan name from "path" for P from "spec-ir" using lib on ir from "sidecar"` reads the file at elaboration time
 and adds each record read as a constant `name.«symbol» : FnRec`, and `name : List FnRec`, the records in the file's
