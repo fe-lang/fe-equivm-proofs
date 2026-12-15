@@ -6,7 +6,7 @@ import Fe.Sonatina.Link2.Templates
 The statements of a body that read or write its roots beyond A1 and A2: a local slot promoted to SSA (C8), a load
 through a view passed by value (C6), a view of the `Evm` root (C9).  `slotOk` checks one statement against the U
 instructions that carry it (at most one), from the checker's state `Abs` before it to the one after it, like the other
-templates (`tmplOk`, `Link2/Templates.lean`); the dispatcher `stmtOk` (`Link2/FuncSim.lean`) tries it after them.
+templates (`tmplOk`, `Link2/Templates.lean`); the dispatcher `stmtOk` (`Link2/FuncCheck.lean`) tries it after them.
 
 C8, a statement on the whole of a local slot `k` U promotes to SSA values (`ssaSlot`), carried by no U instruction:
 - `store (root k) [] ← src`: `src` defined, of a class (the checker state's, `Abs.cls`) that reads no cell, held as

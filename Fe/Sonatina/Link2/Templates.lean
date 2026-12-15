@@ -29,7 +29,8 @@ A7, the entry, is `Link2/FuncSim.lean`'s (`enter`).
 Soundness (`tmpl0_sound`, `tmpl1_sound`, `term_sound`): from a spec frame and an H environment related by `Inv`
 (`Link2/Inv.lean`), the range's H run gives the statement's spec steps with `Inv` and `StRel` kept, or an exit the spec
 makes too (`static`, for a store in a static call); never `ub` (`Sim`).  The checker's statement kinds are these, the
-calls' (`Link2/FuncSim.lean`) and the slot templates' (`Link2/Slots.lean`), one dispatcher over them (`stmtOk`).
+calls' (`Link2/Call.lean`) and the slot templates' (`Link2/Slots.lean`), one dispatcher over them (`stmtOk`,
+`Link2/FuncCheck.lean`).
 -/
 
 namespace Fe.Link2
