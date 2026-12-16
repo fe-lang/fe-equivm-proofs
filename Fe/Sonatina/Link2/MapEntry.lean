@@ -27,7 +27,7 @@ open Fe.Sonatina.H (HStmt HInst HEnv HSection ExecFunc BOut FOut stepInst bindVa
 /-- A class whose related spec values are never `.ref _`, so `materialize` places them in a fresh cell
     when passed to a `view` parameter (such as `StorageMap::locate`'s key parameter). -/
 def Class.nonRef : Class → Bool
-  | .word _ _ | .str | .agg _ | .statePtr _ | .memWord => true
+  | .word _ _ | .str | .agg _ | .statePtr _ | .memWord | .dynString => true
   | _ => false
 
 theorem ValRel.nonRef {G : W} {s : InterpState} {c : Class} {x : Value} {h : Option Fe.Sonatina.H.Val}

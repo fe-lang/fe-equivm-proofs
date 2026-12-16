@@ -160,6 +160,7 @@ def cls (j : Json) : R RecClass := do
 def agrees : Class → String → Bool
   | .snap c, k => agrees c k
   | .agg _, k => k == "aggregate"
+  | .dynString, k => k == "aggregate"
   | .str, k => k == "scalar"
   | .zeroRef, k => k == "providerRef"
   | _, _ => false
@@ -654,7 +655,10 @@ def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : 
       k.startsWith "std::evm::layout::mapping_slot<" ||
       (k.splitOn " as std::evm::event::Event>::emit<").length == 2 ||
       k.startsWith "std::evm::effects::Call::send_value<" ||
-      k.startsWith "std::evm::effects::revert_error<"
+      k.startsWith "std::evm::effects::revert_error<" ||
+      k == "<std::evm::effects::Evm as core::contracts::ContractHost>::return_value<std::abi::sol::Sol, core::abi::DynString>" ||
+      (k.splitOn "::SolString::store at (").length == 2 ||
+      (k.splitOn "::SolString::load at (").length == 2
     | none => false
   let gaps ← gapsWhy f p
   unless gaps.isEmpty || isSpecialBody do throw s!"gaps: {", ".intercalate gaps}"

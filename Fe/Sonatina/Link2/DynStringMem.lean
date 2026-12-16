@@ -674,7 +674,7 @@ theorem StRel.setReturnData {G : W} {s : InterpState} {w : World} {st : Fe.Sonat
 
 /-- Dynamic `evm_revert` on a tracked heap buffer `e ∈ G.heap` halts with
     `.revert (w.memory.readWithPadding (e.addr + off) n)`, matching `Fe.M.revert`. -/
-theorem StRel.revertRange {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State}
+theorem StRel.revertRangeOp {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State}
     {I : ExecutionEnv} {env : HEnv} {regionLen : Nat} {creations : List (String × ByteArray)}
     {ap lp : Fe.Sonatina.Operand} {e : HeapEntry} {off n : Nat}
     (hrel : StRel G s w st) (he : e ∈ G.heap)

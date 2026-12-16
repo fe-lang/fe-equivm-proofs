@@ -72,6 +72,89 @@ def isSingleI256Struct (U : HModule) : Ty → Bool
   | _ => false
 
 /-- Check whether a `Statement` is a no-op unit define (`define v (const unit)`). -/
+def hasCapFieldDS (P : Program) (b : Body) (v : ValueId) (fidx : Nat) : Bool :=
+  match b.values[v]? with
+  | some vi =>
+    match P.types[vi.ty]? with
+    | some ti =>
+      match ti.kind with
+      | .capability _ sty =>
+        match P.types[sty]? with
+        | some si =>
+          match si.kind with
+          | .struct fs => fidx < fs.size
+          | _ => false
+        | none => false
+      | _ => false
+    | none => false
+  | none => false
+
+def isU256Val (P : Program) (b : Body) (v : ValueId) : Bool :=
+  match b.values[v]? with
+  | some vi => isIntTy P vi.ty 256 false
+  | none => false
+
+def isRootSlot (rt : RootInfo) : Bool :=
+  match rt.kind with | .localSlot _ | .paramPlace _ => true | _ => false
+
+def allocBytesPanic65Ok (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool :=
+  match uSingleBlock? U gU, U.func? gU, bodyOf P gN with
+  | some ([(v0, .int 256)], b1), some f, some b =>
+    match b1.body, b1.term with
+    | [⟨[(vGt, .int 1)], .base (.cmp .gt (.var a0) (.imm 256 maxA))⟩],
+      .base (.br (.var aGt) bidOom _) =>
+      a0 == v0 && aGt == vGt && maxA == 2 ^ 64 - 1 &&
+      match f.block? bidOom, b.blocks[0]?, b.blocks[1]? with
+      | some bOom, some nb0, some nb1 =>
+        bOom.phis.isEmpty && bOom.body.isEmpty &&
+        bOom.term == .revertWord (.imm 32 1313373041) (.imm 256 65) &&
+        nb1.params.isEmpty &&
+        (match nb0.terminator with
+         | .branch _ tT _ => tT.block == 1 && tT.args.isEmpty
+         | _ => false) &&
+        (match nb1.statements.toList, nb1.terminator with
+         | [⟨_, .define v4 (.const c65)⟩,
+            ⟨_, .define v5 (.call _ pcN aPc ePc)⟩],
+           .unreachable =>
+           v4 < b.values.size && v5 < b.values.size &&
+           sconstInt? P c65 == some 65 && callArgsIs aPc ePc [v4] &&
+           match P.funcs[pcN]? with
+           | some fn =>
+             match fn.kind with
+             | .intrinsic (.builtin .PanicCode) ps _ _ =>
+               ps.size == 1 && isIntTy P (unwrapViewTy P ps[0]!) 256 false
+             | _ => false
+           | none => false
+         | _, _ => false)
+      | _, _, _ => false
+    | _, _ => false
+  | _, _, _ => false
+
+def newUninitPanic65Ok (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool :=
+  match uSingleBlock? U gU, bodyOf P gN with
+  | some ([(p0, .int 256)], b1), some b =>
+    match b1.body, b.blocks[0]? with
+    | ⟨[(v2, .int 256)], .base (.call gAllocU [.var a0])⟩ :: _, some nb0 =>
+      a0 == p0 && v2 != p0 &&
+      match nb0.statements.toList with
+      | ⟨_, .define _ (.call _ gAllocN _ _)⟩ :: _ =>
+        allocBytesPanic65Ok P U gAllocU gAllocN
+      | _ => false
+    | _, _ => false
+  | _, _ => false
+
+def memBufferNewPanic65Ok (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool :=
+  match uSingleBlock? U gU, bodyOf P gN with
+  | some ([(v0, .int 256)], b1), some b =>
+    match b1.body, b.blocks[0]? with
+    | ⟨[(_, .struct _)], .base (.call nuU [.var a0])⟩ :: _, some nb0 =>
+      a0 == v0 &&
+      match nb0.statements.toList with
+      | ⟨_, .define _ (.call _ nuN _ _)⟩ :: _ => newUninitPanic65Ok P U nuU nuN
+      | _ => false
+    | _, _ => false
+  | _, _ => false
+
 def isUnitDefine (st : Statement) : Bool :=
   match st.kind with
   | .define _ (.const (.value .unit)) => true
@@ -130,11 +213,14 @@ def dynStringEncodedSpanNOk (P : Program) (gN : FuncId) : Bool :=
          ⟨_, .define vSl (.call _ frpN argsFrp effsFrp)⟩],
         .yield yv res,
         [⟨_, .end acc⟩], .return none =>
+        vPtr < b.values.size && vEnc < b.values.size && vUsz < b.values.size && vSl < b.values.size &&
+        vPtr != 0 && vEnc != vPtr && vUsz != vPtr && vSl != vPtr &&
+        hasCapFieldDS P b 0 0 && hasCapFieldDS P b 0 2 &&
         pl0.base == .capabilityTarget 0 && projFieldIs pl0.path 0 &&
         pl2.base == .capabilityTarget 0 && projFieldIs pl2.path 2 &&
         wordToUsizeNOk P wtuN && callArgsIs argsWtu effsWtu [vEnc] &&
         memSliceFromRawPartsRefOk P frpN && callArgsIs argsFrp effsFrp [vPtr, vUsz] &&
-        yv.value == vSl && res.block == 1 && acc == vSl
+        yv.value == vSl && res.block == 1 && res.args.isEmpty && acc == vSl
       | _, _, _, _ => false
     | _, _ => false
   | none => false
@@ -1239,7 +1325,7 @@ def dynStringEncodedSizeOk (P : Program) (U : HModule) (gU : String) (gN : FuncI
       a0 == v0 && rSz == vSz && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define v1 (.load pl _)⟩], .return (some r) =>
-        pl.base == .capabilityTarget 0 && projFieldIs pl.path 2 && r.value == v1
+        v1 < b.values.size && hasCapFieldDS P b 0 2 && pl.base == .capabilityTarget 0 && projFieldIs pl.path 2 && r.value == v1
       | _, _ => false
     | _, _, _ => false
   | _, _ => false
@@ -1254,7 +1340,7 @@ def dynStringPayloadSizeOk (P : Program) (U : HModule) (gU : String) (gN : FuncI
       a0 == v0 && rSz == vSz && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define v1 (.call _ esN args effs)⟩], .return (some r) =>
-        callArgsIs args effs [0] && r.value == v1 && dynStringEncodedSizeOk P U esU esN
+        v1 < b.values.size && callArgsIs args effs [0] && r.value == v1 && dynStringEncodedSizeOk P U esU esN
       | _, _ => false
     | _, _, _ => false
   | _, _ => false
@@ -1275,19 +1361,23 @@ def abiFieldSizeDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : 
           aPs == vPs && aOvf == vOvf &&
           match f.block? bidPan, f.block? bidRet, b.blocks[0]?, b.blocks[1]? with
           | some bPan, some bRet, some nb0, some nb1 =>
+            bDyn.phis.isEmpty && bPan.phis.isEmpty && bPan.body.isEmpty && vAdd != vOvf &&
             bPan.term == .revertWord (.imm 32 1313373041) (.imm 256 17) &&
             bRet.phis.isEmpty && bRet.body.isEmpty && bRet.term == .base (.ret [.var vAdd]) &&
+            nb0.params.isEmpty && nb1.params.isEmpty &&
             (match nb0.statements.toList, nb0.terminator with
              | [⟨_, .define v1 (.call _ psN args effs)⟩,
                 ⟨_, .define v2 (.forward f1)⟩,
                 ⟨_, .define vDyn (.const cDyn)⟩],
                .branch cnd tT _ =>
+               v1 < b.values.size && v2 < b.values.size && vDyn < b.values.size && vDyn != v2 &&
                callArgsIs args effs [0] && f1.value == v1 && sconstBool? cDyn == some true &&
-               cnd.value == vDyn && tT.block == 1 && dynStringPayloadSizeOk P U psU psN &&
+               cnd.value == vDyn && tT.block == 1 && tT.args.isEmpty && dynStringPayloadSizeOk P U psU psN &&
                match nb1.statements.toList, nb1.terminator with
                | [⟨_, .define v32 (.const c32)⟩,
                   ⟨_, .define vRes (.binary (.add .checked) l r)⟩],
                  .return (some rr) =>
+                 v32 < b.values.size && vRes < b.values.size && v32 != v2 && isU256Val P b v32 &&
                  sconstInt? P c32 == some 32 && l.value == v32 && r.value == v2 && rr.value == vRes
                | _, _ => false
              | _, _ => false)
@@ -1307,7 +1397,7 @@ def abiSingleRootSizeDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncI
       a0 == v0 && rSz == vSz && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define v1 (.call _ afsN args effs)⟩], .return (some r) =>
-        callArgsIs args effs [0] && r.value == v1 && abiFieldSizeDynOk P U afsU afsN
+        v1 < b.values.size && callArgsIs args effs [0] && r.value == v1 && abiFieldSizeDynOk P U afsU afsN
       | _, _ => false
     | _, _, _ => false
   | _, _ => false
@@ -1322,7 +1412,7 @@ def abiFrameLenOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool
       a0 == v0 && rLen == vLen && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define v1 (.load pl _)⟩], .return (some r) =>
-        pl.base == .capabilityTarget 0 && projFieldIs pl.path 1 && r.value == v1
+        v1 < b.values.size && hasCapFieldDS P b 0 1 && pl.base == .capabilityTarget 0 && projFieldIs pl.path 1 && r.value == v1
       | _, _ => false
     | _, _, _ => false
   | _, _ => false
@@ -1334,10 +1424,19 @@ def copyRawOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool :=
     simpleBody P b 3 && b.blocks.size == 1 &&
     match b1.body, b1.term, b.blocks[0]? with
     | [⟨[], .base (.evm .mcopy [.var aD, .var aS, .var aL])⟩], .base (.ret []), some nb0 =>
+      vDst != vSrc && vDst != vLen && vSrc != vLen &&
       aD == vDst && aS == vSrc && aL == vLen && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
-      | [⟨_, .define _ (.call _ mcN args effs)⟩], .return none =>
-        builtinOf P mcN == some .Mcopy && callArgsIs args effs [0, 1, 2]
+      | [⟨_, .define vMc (.call _ mcN args effs)⟩], .return none =>
+        vMc < b.values.size && callArgsIs args effs [0, 1, 2] &&
+        match P.funcs[mcN]? with
+        | some fn =>
+          match fn.kind with
+          | .intrinsic (.builtin .Mcopy) ps _ _ =>
+            ps.size == 3 && isPtrTy P (unwrapViewTy P ps[0]!) &&
+            isPtrTy P (unwrapViewTy P ps[1]!) && isIntTy P (unwrapViewTy P ps[2]!) 256 false
+          | _ => false
+        | none => false
       | _, _ => false
     | _, _, _ => false
   | _, _ => false
@@ -1352,12 +1451,15 @@ def copySliceOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool :
        ⟨[(vLen, .int 256)], .base (.call lenU [.var aSl1])⟩,
        ⟨[], .base (.call crU [.var aDst, .var aSrc, .var aLen])⟩],
       .base (.ret []), some nb0 =>
+      vDst != vSl && vSrc != vSl && vSrc != vDst && vLen != vDst && vLen != vSrc &&
       aSl0 == vSl && aSl1 == vSl && aDst == vDst && aSrc == vSrc && aLen == vLen && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define vP (.call _ ptrN aP eP)⟩,
          ⟨_, .define vL (.call _ lenN aL eL)⟩,
-         ⟨_, .define _ (.call _ crN aC eC)⟩],
+         ⟨_, .define vC (.call _ crN aC eC)⟩],
         .return none =>
+        vP < b.values.size && vL < b.values.size && vC < b.values.size &&
+        vP != 0 && vP != 1 && vL != 0 && vL != vP &&
         callArgsIs aP eP [1] && callArgsIs aL eL [1] && callArgsIs aC eC [0, vP, vL] &&
         memSliceFieldOk P U 0 ptrU ptrN && memSliceFieldOk P U 1 lenU lenN && copyRawOk P U crU crN
       | _, _ => false
@@ -1375,16 +1477,23 @@ def abiFrameCopyFromOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) :
        ⟨[(vDst, .int 256)], .extractConst (.var aSub) 0⟩,
        ⟨[], .base (.call copyU [.var aDst, .var aSl1])⟩],
       .base (.ret []), some nb0 =>
-      isPairI256Struct U subTy && aSl0 == vSl && aFrm == vFrm && aOff == vOff && aLen == vLen &&
+      isPairI256Struct U subTy &&
+      vFrm != vOff && vFrm != vSl && vOff != vSl && vLen != vFrm && vLen != vOff && vLen != vSl &&
+      vSub != vSl && vDst != vSl &&
+      aSl0 == vSl && aFrm == vFrm && aOff == vOff && aLen == vLen &&
       aSub == vSub && aDst == vDst && aSl1 == vSl && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define vL (.call _ lenN aL eL)⟩,
-         ⟨_, .define vL256 (.scalarCast sc _)⟩,
+         ⟨_, .define vL256 (.scalarCast sc dstTy)⟩,
          ⟨_, .define vSubN (.call _ sliceN aS eS)⟩,
          ⟨_, .define vSubF (.forward fSub)⟩,
          ⟨_, .define vDstN (.projectValue pv pth)⟩,
-         ⟨_, .define _ (.call _ copyN aC eC)⟩],
+         ⟨_, .define vC (.call _ copyN aC eC)⟩],
         .return none =>
+        vL < b.values.size && vL256 < b.values.size && vSubN < b.values.size &&
+        vSubF < b.values.size && vDstN < b.values.size && vC < b.values.size &&
+        vL != 0 && vL != 1 && vL != 2 && vL256 != 0 && vL256 != 1 && vL256 != 2 &&
+        vSubN != 2 && vSubF != 2 && vDstN != 2 && isIntTy P dstTy 256 false &&
         callArgsIs aL eL [2] && sc.value == vL && callArgsIs aS eS [0, 1, vL256] &&
         fSub.value == vSubN && pv.value == vSubF && projFieldIs pth 0 && callArgsIs aC eC [vDstN, 2] &&
         memSliceFieldOk P U 1 lenU lenN && abiFrameSliceOk P U sliceU sliceN && copySliceOk P U copyU copyN
@@ -1402,7 +1511,7 @@ def dynStringEncodeOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : 
       simpleBody P b 2 [0, 1] && b.blocks.size == 1 &&
       match b0.body, b0.term with
       | [⟨[(vObj, .objRef slTy)], .objAlloc slTy'⟩], .base (.jump bid1) =>
-        isPairI256Struct U slTy && slTy' == slTy &&
+        b0.phis.isEmpty && vStr != vFrm && vObj != vStr && vObj != vFrm && isPairI256Struct U slTy && slTy' == slTy &&
         match f.block? bid1 with
         | some b1 =>
           match b1.body, b1.term with
@@ -1414,7 +1523,7 @@ def dynStringEncodeOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : 
                  ⟨[(vEnc, .int 256)], .extractConst (.var aStr2) 2⟩,
                  ⟨[(vUsz, .int 256)], .base (.call wtuU [.var aEnc])⟩],
                 .base (.jump bid5) =>
-                aStr0 == vStr && aStr2 == vStr && aEnc == vEnc &&
+                b1.phis.isEmpty && b3.phis.isEmpty && vPtr != vStr && vPtr != vObj && vPtr != vFrm && vEnc != vPtr && vEnc != vObj && vEnc != vFrm && vUsz != vObj && vUsz != vPtr && vUsz != vFrm && aStr0 == vStr && aStr2 == vStr && aEnc == vEnc &&
                 match f.block? bid5 with
                 | some b5 =>
                   match b5.body, b5.term with
@@ -1422,7 +1531,7 @@ def dynStringEncodeOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : 
                      ⟨[], .objStore slTy4 (.var aObj) (.var aSl)⟩],
                     .base (.jump bid4) =>
                     slTy2 == slTy && slTy3 == slTy && slTy4 == slTy &&
-                    aPtr == vPtr && aUsz == vUsz && aObj == vObj && aSl == vSl &&
+                    b5.phis.isEmpty && vSl != vObj && vSl != vFrm && aPtr == vPtr && aUsz == vUsz && aObj == vObj && aSl == vSl &&
                     match f.block? bid4 with
                     | some b4 =>
                       match b4.body, b4.term with
@@ -1432,7 +1541,7 @@ def dynStringEncodeOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : 
                           match b2.body, b2.term with
                           | [⟨[], .base (.call cfU [.var aFrm, .imm 256 0, .var aObj2])⟩],
                             .base (.jump bid7) =>
-                            aFrm == vFrm && aObj2 == vObj && reachesEmptyRet f 5 bid7 &&
+                            b4.phis.isEmpty && b2.phis.isEmpty && aFrm == vFrm && aObj2 == vObj && reachesEmptyRet f 5 bid7 &&
                             match b.blocks[0]? with
                             | some nb0 =>
                               nb0.params.isEmpty &&
@@ -1440,9 +1549,11 @@ def dynStringEncodeOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : 
                               | [⟨_, .define vZ (.const cZ)⟩,
                                  ⟨_, .define vSp (.call _ spN aSp eSp)⟩,
                                  ⟨_, .define vMv (.makeView plV .read)⟩,
-                                 ⟨_, .define _ (.call _ cfN aCf eCf)⟩,
+                                 ⟨_, .define vCf (.call _ cfN aCf eCf)⟩,
                                  ⟨_, .end acc⟩],
                                 .return none =>
+                                vZ < b.values.size && vSp < b.values.size && vMv < b.values.size && vCf < b.values.size &&
+                                vZ != 0 && vZ != 1 && vSp != 1 && vSp != vZ && vMv != 1 && vMv != vZ && vMv != vSp &&
                                 sconstInt? P cZ == some 0 && callArgsIs aSp eSp [0] &&
                                 plV.base == .capabilityTarget vSp && plV.path.isEmpty &&
                                 callArgsIs aCf eCf [1, vZ, vMv] && acc == vSp &&
@@ -1471,7 +1582,23 @@ def encodeFieldDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : B
   match uSingleBlock? U gU, U.func? gU, bodyOf P gN with
   | some ([(vStr, strTy), (vFrm, frmTy), (vOff, .int 256), (vTail, tailTy)], b1), some f, some b =>
     isTripleI256Struct U strTy && isPairI256Struct U frmTy && isPairI256Struct U tailTy &&
-    b.entry == 0 && b.paramCount == 4 && b.blocks.size == 4 && b.roots.size == 3 && simpleNoFlags b &&
+    b.entry == 0 && b.paramCount == 4 && b.blocks.size == 4 && b.roots.size == 3 &&
+    b.inputs.size == 4 && simpleNoFlags b &&
+    (match b.inputs.toList, b.roots.toList with
+     | [i0, i1, i2, i3], [r0, r1, r2] =>
+       (match i0.input with | .param 0 _ false => true | _ => false) && i0.target == .value 0 &&
+       (match i1.input with | .param 1 _ false => true | _ => false) && i1.target == .value 1 &&
+       (match i2.input with | .param 2 _ false => true | _ => false) && i2.target == .value 2 &&
+       (match i3.input with | .param 3 _ false => true | _ => false) && i3.target == .root 0 &&
+       isRootSlot r0 && isRootSlot r1 && isRootSlot r2 &&
+       P.types[r0.ty]?.isSome && !capTy P r0.ty &&
+       (match b.values[0]?, b.values[1]?, b.values[2]? with
+        | some vi0, some vi1, some vi2 =>
+          P.types[vi0.ty]?.isSome && capTy P vi0.ty &&
+          P.types[vi1.ty]?.isSome && capTy P vi1.ty &&
+          P.types[vi2.ty]?.isSome && !capTy P vi2.ty
+        | _, _, _ => false)
+     | _, _ => false) &&
     match b1.body, b1.term with
     | [], .base (.br (.imm 1 1) bidDyn _) =>
       match f.block? bidDyn with
@@ -1487,6 +1614,12 @@ def encodeFieldDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : B
            ⟨[], .base (.call encU [.var aStr2, .var aSub])⟩,
            ⟨[(vNext, nextTy)], .base (.call tailU [.var aTail3, .var aPs2])⟩],
           .base (.ret [.var rNext]) =>
+          vStr != vFrm && vStr != vOff && vStr != vTail && vFrm != vOff && vFrm != vTail && vOff != vTail &&
+          vPs != vStr && vPs != vFrm && vPs != vOff && vPs != vTail &&
+          vFL != vStr && vFL != vFrm && vFL != vOff && vFL != vTail && vFL != vPs &&
+          vTL != vStr && vTL != vFrm && vTL != vOff && vTL != vTail && vTL != vPs && vTL != vFL &&
+          vRel != vStr && vRel != vFrm && vRel != vOff && vRel != vTail && vRel != vPs &&
+          vSub != vStr && vSub != vTail && vSub != vPs &&
           aStr == vStr && aFrm == vFrm && aTail == vTail && lenU1 == lenU2 &&
           aFL == vFL && aTL == vTL && aFrm2 == vFrm && aOff == vOff && aRel == vRel &&
           isPairI256Struct U subTy && aTail2 == vTail && aPs == vPs &&
@@ -1496,7 +1629,9 @@ def encodeFieldDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : B
           | some nb0, some nb1 =>
             (match nb0.statements.toList, nb0.terminator with
              | [⟨_, .define vDyn (.const cDyn)⟩], .branch cnd tT _ =>
-               sconstBool? cDyn == some true && cnd.value == vDyn && tT.block == 1
+               nb0.params.isEmpty && nb1.params.isEmpty &&
+               vDyn < b.values.size && vDyn != 0 && vDyn != 1 && vDyn != 2 &&
+               sconstBool? cDyn == some true && cnd.value == vDyn && tT.block == 1 && tT.args.isEmpty
              | _, _ => false) &&
             (match nb1.statements.toList, nb1.terminator with
              | [⟨_, .define vPsN (.call _ psN aPsN ePsN)⟩,
@@ -1505,16 +1640,32 @@ def encodeFieldDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : B
                 ⟨_, .define vMT1 (.makeView plT1 .read)⟩,
                 ⟨_, .define vTLN (.call _ lenN2 aL2 eL2)⟩,
                 ⟨_, .define vRelN (.binary (.sub .wrapping) lSub rSub)⟩,
-                ⟨_, .define _ (.call _ stwN aSw eSw)⟩,
+                ⟨_, .define vStwN (.call _ stwN aSw eSw)⟩,
                 ⟨_, .define vZ (.const cZ)⟩,
                 ⟨_, .define vMT2 (.makeView plT2 .read)⟩,
                 ⟨_, .define vSubN (.call _ sliceN aSl eSl)⟩,
                 ⟨_, .store plR1 svSub⟩,
                 ⟨_, .define vMR1 (.makeView plR1' .read)⟩,
-                ⟨_, .define _ (.call _ encN aEnc eEnc)⟩,
+                ⟨_, .define vEncN (.call _ encN aEnc eEnc)⟩,
                 ⟨_, .define vMT3 (.makeView plT3 .read)⟩,
                 ⟨_, .define vNextN (.call _ tailN aTl eTl)⟩],
                .return (some rr) =>
+               vPsN < b.values.size && vPsF < b.values.size && vFLN < b.values.size &&
+               vMT1 < b.values.size && vTLN < b.values.size && vRelN < b.values.size &&
+               vStwN < b.values.size && vZ < b.values.size && vMT2 < b.values.size &&
+               vSubN < b.values.size && vMR1 < b.values.size && vEncN < b.values.size &&
+               vMT3 < b.values.size && vNextN < b.values.size &&
+               isU256Val P b vFLN &&
+               vPsN != 0 && vPsN != 1 && vPsN != 2 &&
+               vPsF != 0 && vPsF != 1 && vPsF != 2 &&
+               vFLN != 0 && vFLN != 1 && vFLN != 2 && vFLN != vPsF &&
+               vMT1 != 0 && vMT1 != 1 && vMT1 != 2 && vMT1 != vPsF && vMT1 != vFLN &&
+               vTLN != 0 && vTLN != 1 && vTLN != 2 && vTLN != vPsF && vTLN != vFLN &&
+               vRelN != 0 && vRelN != 1 && vRelN != 2 && vRelN != vPsF &&
+               vStwN != 0 && vStwN != vPsF && vZ != 0 && vZ != vPsF &&
+               vMT2 != 0 && vMT2 != vPsF && vMT2 != vZ &&
+               vSubN != 0 && vSubN != vPsF && vMR1 != 0 && vMR1 != vPsF &&
+               vEncN != vPsF && vMT3 != vPsF &&
                callArgsIs aPsN ePsN [0] && fPs.value == vPsN && callArgsIs aL1 eL1 [1] &&
                plT1.base == .root 0 && plT1.path.isEmpty && callArgsIs aL2 eL2 [vMT1] &&
                lSub.value == vFLN && rSub.value == vTLN && callArgsIs aSw eSw [1, 2, vRelN] &&
@@ -1546,17 +1697,20 @@ def abiSingleRootHeadSize32NOk (P : Program) (gN : FuncId) : Bool :=
       nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define v1 (.const c32)⟩], .return (some r) =>
-        sconstInt? P c32 == some 32 && r.value == v1
+        v1 < b.values.size && sconstInt? P c32 == some 32 && r.value == v1
       | [⟨_, .define v1 (.call _ hN args effs)⟩], .return (some r) =>
-        args.isEmpty && effs.isEmpty && r.value == v1 &&
+        v1 < b.values.size && args.isEmpty && effs.isEmpty && r.value == v1 &&
         match bodyOf P hN with
         | some b2 =>
+          simpleBody P b2 0 &&
           match b2.blocks[0]?, b2.blocks[1]? with
           | some nb20, some nb21 =>
+            nb20.params.isEmpty && nb21.params.isEmpty &&
             match nb20.statements.toList, nb20.terminator, nb21.statements.toList, nb21.terminator with
             | [⟨_, .define vDyn (.const cDyn)⟩], .branch cnd tT _,
               [⟨_, .define v32 (.const c32)⟩], .return (some r2) =>
-              sconstBool? cDyn == some true && cnd.value == vDyn && tT.block == 1 &&
+              vDyn < b2.values.size && v32 < b2.values.size &&
+              sconstBool? cDyn == some true && cnd.value == vDyn && tT.block == 1 && tT.args.isEmpty &&
               sconstInt? P c32 == some 32 && r2.value == v32
             | _, _, _, _ => false
           | _, _ => false
@@ -1570,7 +1724,14 @@ def encodeSingleRootAllocDynOk (P : Program) (U : HModule) (gU : String) (gN : F
   match uSingleBlock? U gU, bodyOf P gN with
   | some ([(vStr, strTy)], b1), some b =>
     isTripleI256Struct U strTy &&
-    b.entry == 0 && b.paramCount == 1 && b.roots.size == 3 && b.blocks.size == 1 && simpleNoFlags b &&
+    b.entry == 0 && b.paramCount == 1 && b.roots.size == 3 && b.inputs.size == 1 &&
+    b.blocks.size == 1 && simpleNoFlags b &&
+    (match b.inputs.toList, b.roots.toList with
+     | [i0], [r0, r1, r2] =>
+       (match i0.input with | .param 0 _ false => true | _ => false) && i0.target == .root 0 &&
+       isRootSlot r0 && isRootSlot r1 && isRootSlot r2 &&
+       P.types[r0.ty]?.isSome && !capTy P r0.ty
+     | _, _ => false) &&
     match b1.body, b1.term, b.blocks[0]? with
     | [⟨[(vSz, .int 256)], .base (.call srsU [.var aStr0])⟩,
        ⟨[(vAl, .int 256)], .base (.call alenU [.var aSz0])⟩,
@@ -1582,6 +1743,9 @@ def encodeSingleRootAllocDynOk (P : Program) (U : HModule) (gU : String) (gN : F
       .base (.ret [.var rBuf]),
       some nb0 =>
       isTripleI256Struct U bufTy && isPairI256Struct U frmTy && isPairI256Struct U tailTy &&
+      vSz != vStr && vAl != vStr && vAl != vSz &&
+      vBuf != vStr && vBuf != vSz && vPtr != vStr && vPtr != vSz && vPtr != vBuf &&
+      vFrm != vStr && vFrm != vBuf && vTail != vStr && vTail != vBuf && vTail != vFrm &&
       aStr0 == vStr && aSz0 == vSz && aAl == vAl && aBuf0 == vBuf && aPtr == vPtr && aSz1 == vSz &&
       aFrm0 == vFrm && aStr1 == vStr && aFrm1 == vFrm && aTail == vTail && rBuf == vBuf &&
       allocationLenUOk U alenU && nb0.params.isEmpty &&
@@ -1605,10 +1769,27 @@ def encodeSingleRootAllocDynOk (P : Program) (U : HModule) (gU : String) (gN : F
          ⟨_, .define vTlN (.call _ tailN aTl eTl)⟩,
          ⟨_, .define vM0' (.makeView plR0' .read)⟩,
          ⟨_, .define vM2' (.makeView plR2'' .read)⟩,
-         ⟨_, .define _ (.call _ efN aEf eEf)⟩,
-         ⟨_, .drop (.place _)⟩,
+         ⟨_, .define vEfN (.call _ efN aEf eEf)⟩,
+         ⟨sidD2, .drop (.place plDrop)⟩,
          ⟨_, .define vRet (.load plRet _)⟩],
         .return (some rr) =>
+        vM0 < b.values.size && vSzN < b.values.size && vSzF < b.values.size &&
+        vAlN < b.values.size && vBN < b.values.size && vBF < b.values.size &&
+        vM1 < b.values.size && vPN < b.values.size && vFN < b.values.size &&
+        vFF < b.values.size && vZ < b.values.size && vHs < b.values.size &&
+        vM2 < b.values.size && vTlN < b.values.size && vM0' < b.values.size &&
+        vM2' < b.values.size && vEfN < b.values.size && vRet < b.values.size &&
+        vAlN != vSzF && vBN != vSzF && vBF != vSzF && vM1 != vSzF && vPN != vSzF &&
+        vHs != vZ && vM2 != vZ && vM2 != vHs && vTlN != vZ &&
+        vM0' != vZ && vM0' != vTlN && vM2' != vZ && vM2' != vTlN && vM2' != vM0' &&
+        plDrop.base == .root 0 && plDrop.path.isEmpty &&
+        (isNoopDrop b sidD2 ||
+          match b.drops with
+          | some d =>
+            match d.drops.find? (·.statement == sidD2) with
+            | some dr => dr.parts.size == 1 && dr.parts[0]!.path.isEmpty && dr.parts[0]!.flags.isEmpty
+            | none => false
+          | none => false) &&
         plR0.base == .root 0 && plR0.path.isEmpty && callArgsIs aSrs eSrs [vM0] &&
         fSz.value == vSzN && callArgsIs aAlN eAlN [vSzF] && callArgsIs aBN eBN [vAlN] &&
         fB.value == vBN && plR1.base == .root 1 && plR1.path.isEmpty && svB.value == vBF &&
@@ -1622,7 +1803,7 @@ def encodeSingleRootAllocDynOk (P : Program) (U : HModule) (gU : String) (gN : F
         rr.value == vRet &&
         abiSingleRootSizeDynOk P U srsU srsN &&
         allocationLenNOk P alenN &&
-        memBufferNewOk P U mbNewU mbNewN &&
+        memBufferNewOk P U mbNewU mbNewN && memBufferNewPanic65Ok P U mbNewU mbNewN &&
         memBufferPtrOk P U mbPtrU mbPtrN &&
         abiFrameFromRawPartsOk P U frpU frpN &&
         abiSingleRootHeadSize32NOk P hsN &&
@@ -1652,17 +1833,24 @@ def encodeReturnAllocDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncI
               isTripleI256Struct U bufTy && a0 == v0 && rBuf == vBuf &&
               match b.blocks[0]?, b.blocks[2]?, b.blocks[3]? with
               | some nb0, some nb2, some nb3 =>
+                nb0.params.isEmpty && nb2.params.isEmpty && nb3.params.isEmpty &&
                 (match nb0.statements.toList, nb0.terminator with
                  | [⟨_, .define vPL (.const cPL)⟩], .branch cnd _ eT =>
-                   sconstBool? cPL == some false && cnd.value == vPL && eT.block == 2
+                   vPL < b.values.size && vPL != 0 &&
+                   sconstBool? cPL == some false && cnd.value == vPL && eT.block == 2 && eT.args.isEmpty
                  | _, _ => false) &&
-                (match nb2.terminator with | .goto t => t.block == 3 && t.args.isEmpty | _ => false) &&
+                (match nb2.statements.toList, nb2.terminator with
+                 | [⟨_, .define vU0 (.const (.value .unit))⟩, ⟨_, .define vU1 (.forward opU)⟩], .goto t =>
+                   vU0 < b.values.size && vU1 < b.values.size && vU0 != 0 && vU1 != 0 &&
+                   opU.value == vU0 && t.block == 3 && t.args.isEmpty
+                 | _, _ => false) &&
                 (match nb3.statements.toList, nb3.terminator with
                  | [⟨_, .define vf (.forward f0)⟩,
                     ⟨_, .define vRes (.call _ sraN args effs)⟩,
                     ⟨sidD1, .drop (.value _)⟩,
                     ⟨sidD2, .drop (.value _)⟩],
                    .return (some rr) =>
+                   vf < b.values.size && vRes < b.values.size &&
                    f0.value == 0 && callArgsIs args effs [vf] &&
                    isNoopDrop b sidD1 && isNoopDrop b sidD2 && rr.value == vRes &&
                    encodeSingleRootAllocDynOk P U sraU sraN
@@ -1685,15 +1873,25 @@ def returnDataOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool 
        ⟨[(vLen, .int 256)], .base (.call lenU [.var aSl1])⟩],
       .base (.evmReturn (.var aPtr) (.var aLen)),
       some nb0 =>
+      vPtr != vSl && vLen != vPtr &&
       aSl0 == vSl && aSl1 == vSl && aPtr == vPtr && aLen == vLen && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
       | [⟨_, .define vP (.call _ ptrN aP eP)⟩,
          ⟨_, .define vL (.call _ lenN aL eL)⟩,
-         ⟨_, .define vL256 (.scalarCast sc _)⟩,
-         ⟨_, .define _ (.call _ rdN aR eR)⟩],
+         ⟨_, .define vL256 (.scalarCast sc dstTy)⟩,
+         ⟨_, .define vRd (.call _ rdN aR eR)⟩],
         .unreachable =>
+        vP < b.values.size && vL < b.values.size && vL256 < b.values.size && vRd < b.values.size &&
+        vP != 1 && vL != vP && vL256 != vP && isIntTy P dstTy 256 false &&
         callArgsIs aP eP [1] && callArgsIs aL eL [1] && sc.value == vL &&
-        builtinOf P rdN == some .ReturnData && callArgsIs aR eR [vP, vL256] &&
+        callArgsIs aR eR [vP, vL256] &&
+        (match P.funcs[rdN]? with
+         | some fn =>
+           match fn.kind with
+           | .intrinsic (.builtin .ReturnData) ps _ _ =>
+             ps.size == 2 && isPtrTy P (unwrapViewTy P ps[0]!) && isIntTy P (unwrapViewTy P ps[1]!) 256 false
+           | _ => false
+         | none => false) &&
         memSliceFieldOk P U 0 ptrU ptrN && memSliceFieldOk P U 1 lenU lenN
       | _, _ => false
     | _, _, _ => false
@@ -1708,7 +1906,7 @@ def returnBytesOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) : Bool
     | [⟨[], .base (.call rdU [.var aSl])⟩], .base .unreachable, some nb0 =>
       aSl == vSl && nb0.params.isEmpty &&
       match nb0.statements.toList, nb0.terminator with
-      | [⟨_, .define _ (.call _ rdN args effs)⟩], .unreachable =>
+      | [⟨_, .define vRd (.call _ rdN args effs)⟩], .unreachable => vRd < b.values.size &&
         callArgsIs args effs [0, 1] && returnDataOk P U rdU rdN
       | _, _ => false
     | _, _, _ => false
@@ -1730,52 +1928,68 @@ def returnValueDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) :
   let b ← bodyOf P gN
   let [(vStr, strTy)] := f.params | none
   if !(isTripleI256Struct U strTy) then none
-  if !(b.entry == 0 && b.paramCount == 2 && b.blocks.size ≥ 3 && simpleNoFlags b) then none
+  if !(b.entry == 0 && b.paramCount == 2 && b.blocks.size ≥ 3 && b.inputs.size == 2 &&
+       b.roots.size ≥ 1 && simpleNoFlags b && b.values.size ≥ 1) then none
+  let inOk := match b.inputs.toList, b.roots.toList, b.values[0]? with
+    | [i0, i1], r0 :: restRoots, some vi0 =>
+      (match i0.input with | .param 0 _ false => true | _ => false) && i0.target == .value 0 &&
+      (match i1.input with | .param 1 _ false => true | _ => false) && i1.target == .root 0 &&
+      P.types[vi0.ty]?.isSome && capTy P vi0.ty &&
+      isRootSlot r0 && P.types[r0.ty]?.isSome && !capTy P r0.ty &&
+      restRoots.all (fun rt => match rt.kind with | .localSlot _ => true | _ => false)
+    | _, _, _ => false
+  if !inOk then none
   let b0 ← f.blocks.head?
-  let (sliceObjs, bid1) ← match b0.term with
-    | .base (.jump bid) =>
-      if b0.body.all (fun s => match s.inst with | .objAlloc ty => isPairI256Struct U ty | _ => false) then
-        some (b0.body.flatMap (fun s => s.dsts.map (·.1)), bid)
+  let (sliceObjs, bid1) ← match b0.phis, b0.term with
+    | [], .base (.jump bid) =>
+      if b0.body.all (fun s => match s.dsts, s.inst with
+          | [(v, .objRef ty)], .objAlloc ty2 => ty2 == ty && isPairI256Struct U ty && v != vStr
+          | _, _ => false) then
+        let vs := b0.body.flatMap (fun s => s.dsts.map (·.1))
+        if vs.eraseDups.length == vs.length then some (vs, bid) else none
       else none
-    | _ => none
-  let b1 ← f.block? bid1
-  let bidDyn ← match b1.body, b1.term with | [], .base (.br (.imm 1 0) _ bidE) => some bidE | _, _ => none
-  let bDyn ← f.block? bidDyn
-  let (vBuf, eraU, bidSpan) ← match bDyn.body, bDyn.term with
-    | [⟨[(vB, bufTy)], .base (.call eU [.var aStr])⟩], .base (.jump bSp) =>
-      if isTripleI256Struct U bufTy && aStr == vStr then some (vB, eU, bSp) else none
     | _, _ => none
+  let b1 ← f.block? bid1
+  let bidDyn ← match b1.phis, b1.body, b1.term with | [], [], .base (.br (.imm 1 0) _ bidE) => some bidE | _, _, _ => none
+  let bDyn ← f.block? bidDyn
+  let (vBuf, eraU, bidSpan) ← match bDyn.phis, bDyn.body, bDyn.term with
+    | [], [⟨[(vB, bufTy)], .base (.call eU [.var aStr])⟩], .base (.jump bSp) =>
+      if isTripleI256Struct U bufTy && aStr == vStr && !sliceObjs.contains vB then some (vB, eU, bSp) else none
+    | _, _, _ => none
   let bSpan ← f.block? bidSpan
-  let (vPtr, vLen, bidStore) ← match bSpan.body, bSpan.term with
-    | [⟨[(vP, .int 256)], .extractConst (.var aB0) 0⟩,
+  let (vPtr, vLen, bidStore) ← match bSpan.phis, bSpan.body, bSpan.term with
+    | [], [⟨[(vP, .int 256)], .extractConst (.var aB0) 0⟩,
        ⟨[(vL, .int 256)], .extractConst (.var aB1) 1⟩],
       .base (.jump bSt) =>
-      if aB0 == vBuf && aB1 == vBuf then some (vP, vL, bSt) else none
-    | _, _ => none
+      if aB0 == vBuf && aB1 == vBuf && vP != vBuf && vL != vP && !sliceObjs.contains vP && !sliceObjs.contains vL then some (vP, vL, bSt) else none
+    | _, _, _ => none
   let bStore ← f.block? bidStore
-  let (vObjUsed, bidAfter) ← match bStore.body, bStore.term with
-    | [⟨[(vSl, slTy)], .aggMake slTy' [.op (.var aP), .op (.var aL)]⟩,
+  let (vObjUsed, bidAfter) ← match bStore.phis, bStore.body, bStore.term with
+    | [], [⟨[(vSl, slTy)], .aggMake slTy' [.op (.var aP), .op (.var aL)]⟩,
        ⟨[], .objStore slTy'' (.var aObj) (.var aSl)⟩],
       .base (.jump bA) =>
       if isPairI256Struct U slTy && slTy' == slTy && slTy'' == slTy &&
-         aP == vPtr && aL == vLen && aSl == vSl && sliceObjs.contains aObj then
+         aP == vPtr && aL == vLen && aSl == vSl && sliceObjs.contains aObj && vSl != aObj then
         some (aObj, bA)
       else none
-    | _, _ => none
+    | _, _, _ => none
   let bAfter ← f.block? bidAfter
-  let bidRet ← match bAfter.body, bAfter.term with | [], .base (.jump bR) => some bR | _, _ => none
+  let bidRet ← match bAfter.phis, bAfter.body, bAfter.term with | [], [], .base (.jump bR) => some bR | _, _, _ => none
   let bRet ← f.block? bidRet
-  let rbU ← match bRet.body, bRet.term with
-    | [⟨[], .base (.call rU [.var aObj])⟩], .base .unreachable =>
+  let rbU ← match bRet.phis, bRet.body, bRet.term with
+    | [], [⟨[], .base (.call rU [.var aObj])⟩], .base .unreachable =>
       if aObj == vObjUsed then some rU else none
-    | _, _ => none
+    | _, _, _ => none
   -- Check N side (`B0`: `!IS_DYNAMIC` -> `elseTarget = B2`; `B2`: `encode_return_alloc`, `MemBuffer::span#ref`, `return_bytes`)
   let nb0 ← b.blocks[0]?
+  if !nb0.params.isEmpty then none
   let bidN2 ← match nb0.statements.toList, nb0.terminator with
     | [⟨_, .define vD (.const cD)⟩, ⟨_, .define vNot (.unary .not uD)⟩], .branch cnd _ eT =>
-      if sconstBool? cD == some true && uD.value == vD && cnd.value == vNot then some eT.block else none
+      if vD < b.values.size && vNot < b.values.size && vD != 0 && vNot != 0 &&
+         sconstBool? cD == some true && uD.value == vD && cnd.value == vNot && eT.args.isEmpty then some eT.block else none
     | _, _ => none
   let nb2 ← b.blocks[bidN2]?
+  if !nb2.params.isEmpty then none
   let (eraN, rbN) ← match nb2.statements.toList, nb2.terminator with
     | [⟨_, .define vLd (.load pl0 _)⟩,
        ⟨_, .define vF1 (.forward fLd)⟩,
@@ -1788,10 +2002,15 @@ def returnValueDynOk (P : Program) (U : HModule) (gU : String) (gN : FuncId) :
        ⟨_, .define vSp (.call _ spN aSp eSp)⟩,
        ⟨_, .define vEvm (.makeView plEvm .read)⟩,
        ⟨_, .define vMSp (.makeView plSp .read)⟩,
-       ⟨_, .define _ (.call _ rN aR eR)⟩,
+       ⟨_, .define vR (.call _ rN aR eR)⟩,
        ⟨_, .end acc⟩],
       .unreachable =>
-      if pl0.base == .root 0 && pl0.path.isEmpty && fLd.value == vLd &&
+      if vLd < b.values.size && vF1 < b.values.size && vB < b.values.size && vF2 < b.values.size &&
+         vMB < b.values.size && vSp < b.values.size && vEvm < b.values.size && vMSp < b.values.size &&
+         vR < b.values.size &&
+         vLd != 0 && vF1 != 0 && vB != 0 && vF2 != 0 && vMB != 0 && vSp != 0 && vEvm != vSp && vMSp != vEvm &&
+         (match plBuf.base with | .root k => k < b.roots.size && k != 0 | _ => false) &&
+         pl0.base == .root 0 && pl0.path.isEmpty && fLd.value == vLd &&
          callArgsIs aE eE [vF1] && fB.value == vB && plBuf.base == plBuf'.base &&
          plBuf.path.isEmpty && plBuf'.path.isEmpty && svB.value == vF2 &&
          isNoopDrop b sidD1 && isNoopDrop b sidD2 &&

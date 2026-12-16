@@ -3630,7 +3630,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
           ⟨hGall.1, hGall.2.1, hGall.2.2.1, rfl, rfl, Nat.le_add_right _ _, hGall.2.2.2.2.2.2⟩,
           by simp [W.afterCall]; exact hsp_out, hk₀.trans hk' hG₀.2.2.2.1,
           ⟨fr₀, s₀, w₀, fr', hent, hsteps, hatr⟩,
-          ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hGall.2.2.2.1.symm rfl _ hv,
+          ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hGall.2.2.2.1.symm rfl rfl _ hv,
           hrel.afterCall hrel' hGall.2.2.2.2.1 hGall.2.2.2.1⟩
       · obtain ⟨e, ⟨m, s', w', hsteps, hx⟩, hm⟩ := hhalt out heq hq
         exact ⟨e, .inr ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩, hm⟩
