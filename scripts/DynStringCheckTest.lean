@@ -32,10 +32,8 @@ def checkOne (label : String) (ok : Bool) : IO Bool := do
   IO.println s!"  [{if ok then "PASS" else "FAIL"}] {label}"
   pure ok
 
-def main : IO UInt32 := do
-  let dir : System.FilePath :=
-    "/home/sean/code/fe-correctness-scratch/provable-pipeline/s4/v25/e2e-o1v-targets/WETH9"
-  IO.println s!"=== Testing WETH9 (-O1 --verified) M5b DynString Checkers ({dir}) ==="
+def testWeth9Dir (label : String) (dir : System.FilePath) : IO Bool := do
+  IO.println s!"=== Testing {label} M5b DynString Checkers ({dir}) ==="
   let (P, keys, M, symToKey) ← loadContract dir "WETH9"
   let lookupFid := fun sym => symToKey.get? sym |>.bind keys.get?
   let mut allOk := true
@@ -134,10 +132,30 @@ def main : IO UInt32 := do
       allOk := (← checkOne s!"helper {sym}" (fn P M sym fid)) && allOk
     | none =>
       allOk := (← checkOne s!"helper {sym} (missing)" false) && allOk
+  pure allOk
 
+def main (args : List String) : IO UInt32 := do
+  let some rootStr := args.head? <|> (← IO.getEnv "FE_LINK2_CORPUS")
+    | throw <| IO.userError "no corpus: give its directory as the argument or in FE_LINK2_CORPUS"
+  let root := System.FilePath.mk rootStr
+  let mut targets : List (String × System.FilePath) := []
+  if (← (root / "e2e-O1v" / "WETH9" / "WETH9.spec-ir.json").pathExists) then
+    targets := targets ++ [("WETH9 (-O1 --verified)", root / "e2e-O1v" / "WETH9")]
+  if (← (root / "top265-O0" / "WETH9" / "WETH9.spec-ir.json").pathExists) then
+    targets := targets ++ [("WETH9 (top265-O0)", root / "top265-O0" / "WETH9")]
+  if targets.isEmpty then
+    if (← (root / "WETH9" / "WETH9.spec-ir.json").pathExists) then
+      targets := [("WETH9", root / "WETH9")]
+    else if (← (root / "WETH9.spec-ir.json").pathExists) then
+      targets := [("WETH9", root)]
+    else
+      throw <| IO.userError s!"no WETH9 artifacts found under {root}"
+  let mut allOk := true
+  for (label, dir) in targets do
+    allOk := (← testWeth9Dir label dir) && allOk
   if allOk then
-    IO.println "\nALL M5b PHASE 1 DYNSTRING CHECKER TESTS PASSED!"
+    IO.println "\nALL M5b DYNSTRING CHECKER TESTS PASSED!"
     return 0
   else
-    IO.println "\nSOME M5b PHASE 1 DYNSTRING CHECKER TESTS FAILED!"
+    IO.println "\nSOME M5b DYNSTRING CHECKER TESTS FAILED!"
     return 1

@@ -28,9 +28,83 @@ private def uSingleBlock? (U : HModule) (g : String) :
   match U.func? g with
   | some f =>
     match f.blocks with
-    | [b] => some (f.params, b)
+    | [b] => if b.phis.isEmpty then some (f.params, b) else none
+    | [b0, b1] =>
+      if b0.phis.isEmpty && b0.body.isEmpty && b0.term == .base (.jump b1.id) &&
+         b0.id != b1.id && b1.phis.isEmpty then
+        some (f.params, b1)
+      else none
     | _ => none
   | none => none
+
+private theorem uSingleBlock_enter {S : HSection} {I : ExecutionEnv}
+    {M : String → List Fe.Sonatina.H.Val → Fe.Sonatina.H.State → FOut → Prop}
+    {setU : String} {params : List (Nat × Fe.Sonatina.Ty)} {b1 : HBlock}
+    {vs : List Fe.Sonatina.H.Val} {hs : Fe.Sonatina.H.State} {o : FOut}
+    (hu : uSingleBlock? S.module setU = some (params, b1))
+    (hrun : ExecFuncM S I M setU vs hs o) :
+    ∃ fU env0 prev, S.module.func? setU = some fU ∧ fU.params = params ∧
+      fU.block? b1.id = some b1 ∧ b1.phis = [] ∧
+      bindVals S.module.structs {} params vs = some env0 ∧
+      ExecBlocksM S I M fU env0 prev b1.id hs o := by
+  unfold uSingleBlock? at hu
+  cases huf : S.module.func? setU with
+  | none => simp [huf] at hu
+  | some fU =>
+    rw [huf] at hu; dsimp only at hu
+    cases hrun with
+    | mk hf' he' hp' hr' =>
+      rw [huf] at hf'; cases hf'
+      cases hblks : fU.blocks with
+      | nil => simp [hblks] at hu
+      | cons b0 rest =>
+        cases rest with
+        | nil =>
+          rw [hblks] at hu he'
+          simp only [List.head?_cons, Option.some.injEq] at he'; subst he'
+          dsimp only at hu
+          split at hu; swap; · cases hu
+          rename_i hph
+          simp only [Option.some.injEq, Prod.mk.injEq] at hu
+          obtain ⟨rfl, rfl⟩ := hu
+          exact ⟨fU, _, none, rfl, rfl, by simp [Fe.Sonatina.H.HFunc.block?, hblks],
+            by simpa [List.isEmpty_iff] using hph, hp', hr'⟩
+        | cons b1' rest2 =>
+          cases rest2 with
+          | cons _ _ => simp [hblks] at hu
+          | nil =>
+            rw [hblks] at hu he'
+            simp only [List.head?_cons, Option.some.injEq] at he'; subst he'
+            dsimp only at hu
+            split at hu; swap; · cases hu
+            rename_i hcond
+            simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, List.isEmpty_iff] at hcond
+            obtain ⟨⟨⟨⟨hb0p, hb0b⟩, hb0t⟩, hne⟩, hb1p⟩ := hcond
+            simp only [Option.some.injEq, Prod.mk.injEq] at hu
+            obtain ⟨rfl, rfl⟩ := hu
+            have hb0f : fU.block? b0.id = some b0 := by simp [Fe.Sonatina.H.HFunc.block?, hblks]
+            have hb1f : fU.block? b1'.id = some b1' := by
+              simp [Fe.Sonatina.H.HFunc.block?, hblks, hne]
+            have hstep : ∀ {env}, Fe.Sonatina.H.enter S.module.structs env none b0 = some env := by
+              intro env; simp [Fe.Sonatina.H.enter, hb0p, bindVals]
+            cases hr' with
+            | goto hb' he0 hbodyM ht' hnext =>
+              rw [hb0f] at hb'; cases hb'
+              rw [hstep] at he0; cases he0
+              rw [hb0b] at hbodyM; cases hbodyM
+              rw [hb0t] at ht'; simp [stepTerm] at ht'; subst ht'
+              exact ⟨fU, _, some b0.id, rfl, rfl, hb1f, hb1p, hp', hnext⟩
+            | ret hb' _ hbodyM ht' =>
+              rw [hb0f] at hb'; cases hb'
+              rw [hb0b] at hbodyM; cases hbodyM
+              rw [hb0t] at ht'; simp [stepTerm] at ht'
+            | halt hb' _ hbodyM ht' =>
+              rw [hb0f] at hb'; cases hb'
+              rw [hb0b] at hbodyM; cases hbodyM
+              rw [hb0t] at ht'; simp [stepTerm] at ht'
+            | bodyHalt hb' _ hbodyM =>
+              rw [hb0f] at hb'; cases hb'
+              rw [hb0b] at hbodyM; cases hbodyM
 
 private def simpleNoFlags (b : Body) : Bool :=
   match b.drops with
@@ -1963,40 +2037,21 @@ theorem solWordSet_sound {B : Budgets} {P : Program} {S : HSection} {fns : List 
             obtain ⟨oS0, oS1, rfl, hoS0, hoS1⟩ := hAshift
             obtain ⟨oM0, rfl, hoM0⟩ := hAmask
             obtain ⟨oP0, rfl, hoP0⟩ := hApack
-            unfold uSingleBlock? at huSingle
-            cases huf : S.module.func? setU with
-            | none => simp [huf] at huSingle
-            | some fU =>
-              rw [huf] at huSingle; dsimp only at huSingle
-              cases hblksU : fU.blocks with
-              | nil => simp [hblksU] at huSingle
-              | cons bU0 restU =>
-                cases restU with
-                | cons _ _ => simp [hblksU] at huSingle
-                | nil =>
-                  rw [hblksU] at huSingle
-                  simp only [Option.some.injEq, Prod.mk.injEq] at huSingle
-                  obtain ⟨hfUParams, hbU0⟩ := huSingle
-                  subst bU0
-                  have hbU0_find : fU.block? b1.id = some b1 := by
-                    simp [Fe.Sonatina.H.HFunc.block?, hblksU]
-                  cases hrun with
-                  | mk hf' he' hp' hr' =>
-                    rw [huf] at hf'; cases hf'
-                    rw [hblksU] at he'; simp at he'; subst he'
-                    rw [hfUParams] at hp'
-                    have hfits0 : (Fe.Sonatina.H.Val.ptr eTmp.block 0).fitsIn S.module.structs (.objRef (.struct wName)) = true := by
-                      simp [Fe.Sonatina.H.Val.fitsIn]
-                    have hfits1 : (Fe.Sonatina.H.Val.int 256 offU).fitsIn S.module.structs (.int 256) = true := by
-                      simpa [Fe.Sonatina.H.Val.fitsIn] using hoff
-                    have hfits2 : (Fe.Sonatina.H.Val.int bits valU).fitsIn S.module.structs (.int bits) = true := by
-                      simpa [Fe.Sonatina.H.Val.fitsIn] using hval
-                    simp only [bindVals, List.length_cons, List.length_nil, beq_self_eq_true,
-                      List.zip_cons_cons, List.zip_nil_right, List.all_cons, List.all_nil,
-                      hfits0, hfits1, hfits2, Bool.and_self, ↓reduceIte, List.foldl_cons, List.foldl_nil,
-                      Option.some.injEq] at hp'
-                    subst hp'
-                    set env0 : HEnv := ((({} : HEnv).insert vObj (.ptr eTmp.block 0)).insert vOff (.int 256 offU)).insert vVal (.int bits valU)
+            obtain ⟨fU, env0', prevU, huf, hfUParams, hbU0_find, hb1Phis, hp', hr'⟩ :=
+              uSingleBlock_enter huSingle hrun
+            have hfits0 : (Fe.Sonatina.H.Val.ptr eTmp.block 0).fitsIn S.module.structs (.objRef (.struct wName)) = true := by
+              simp [Fe.Sonatina.H.Val.fitsIn]
+            have hfits1 : (Fe.Sonatina.H.Val.int 256 offU).fitsIn S.module.structs (.int 256) = true := by
+              simpa [Fe.Sonatina.H.Val.fitsIn] using hoff
+            have hfits2 : (Fe.Sonatina.H.Val.int bits valU).fitsIn S.module.structs (.int bits) = true := by
+              simpa [Fe.Sonatina.H.Val.fitsIn] using hval
+            simp only [bindVals, List.length_cons, List.length_nil, beq_self_eq_true,
+              List.zip_cons_cons, List.zip_nil_right, List.all_cons, List.all_nil,
+              hfits0, hfits1, hfits2, Bool.and_self, ↓reduceIte, List.foldl_cons, List.foldl_nil,
+              Option.some.injEq] at hp'
+            subst hp'
+            set env0 : HEnv := ((({} : HEnv).insert vObj (.ptr eTmp.block 0)).insert vOff (.int 256 offU)).insert vVal (.int bits valU)
+            focus
                     have hsz3 : 3 ≤ b.values.size := inputsAre3_values_size hbInp3
                     set fr0 : Frame := { func := setN, body := b, block := 0, stmt := 0, env := (((Array.replicate b.values.size none).setIfInBounds 0 (some (.ref (.cell eTmp.cell [])))).setIfInBounds 1 (some (.int offU))).setIfInBounds 2 (some (.int valU)), roots := #[], borrows := #[], pending := none, sessions := #[], flags := #[], work := [] }
                     have hentSet : EnterOk P (specHost regionLen creations) I setN
@@ -2638,11 +2693,9 @@ theorem solWordSet_sound {B : Budgets} {P : Program} {S : HSection} {fns : List 
                         obtain ⟨e, hex, hm⟩ := hCO1.2 out rfl hq1
                         obtain ⟨m, sm, wm, hstEx, hExit⟩ := steps_call_body_exits hAt1 hArgs1N hbS hex
                         exact ⟨e, .inr ⟨fr0, s, w, m, sm, wm, hentSet, hS0.trans hstEx, hExit⟩, hm⟩
-                    have hEnv0 : ∀ x, Fe.Sonatina.H.enter S.module.structs env0 none b1 = some x → x = env0 := by
+                    have hEnv0 : ∀ x, Fe.Sonatina.H.enter S.module.structs env0 prevU b1 = some x → x = env0 := by
                       intro x hx
-                      cases hph : b1.phis with
-                      | nil => simp [Fe.Sonatina.H.enter, hph, bindVals] at hx; exact hx.symm
-                      | cons _ _ => simp [Fe.Sonatina.H.enter, hph] at hx
+                      cases prevU <;> simp [Fe.Sonatina.H.enter, hb1Phis, bindVals] at hx <;> exact hx.symm
                     cases hr' with
                     | goto hb' he' hbodyM ht' _ =>
                       rw [hbU0_find] at hb'; cases hb'
@@ -3499,5 +3552,31 @@ theorem solSlotWrite_sound {B : Budgets} {P : Program} {S : HSection} {fns : Lis
                                     | _ => simp [ValRel] at hv0Rel
                                   | _ => simp [ValRel] at hv0Rel
                                 | _ => simp [ValRel] at hv0Rel
+
+theorem solSlotWriteRecOk_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
+    (h : solSlotWriteRecOk B P U fns r = true) :
+    ∃ f func owner proj dimpl res body,
+      r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
+  unfold solSlotWriteRecOk at h
+  split at h; swap; · cases h
+  rename_i fid ps bits horig _ _
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨-, hrest⟩ := h
+  cases huf : U.func? r.symbol with
+  | none => simp [huf] at hrest
+  | some _ =>
+    cases hbn : Fe.Link2.Events.bodyOf P fid with
+    | none => simp [huf, hbn] at hrest
+    | some body =>
+      unfold Fe.Link2.Events.bodyOf Fe.Link2.nBodyOf at hbn
+      cases hfn : P.funcs[fid]? with
+      | none => simp [hfn] at hbn
+      | some fn =>
+        rw [hfn] at hbn
+        cases hfk : fn.kind with
+        | intrinsic _ _ => simp [hfk] at hbn
+        | body ow pr di rs b' =>
+          simp only [hfk, Option.some.injEq] at hbn
+          exact ⟨fid, fn, ow, pr, di, rs, b', by simp [FnRec.func?, horig], hfn, hfk⟩
 
 end Fe.Link2.SolSlotWrite

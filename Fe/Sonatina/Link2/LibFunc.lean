@@ -5,6 +5,9 @@ import Fe.Sonatina.Link2.EventsBody
 import Fe.Sonatina.Link2.EventsLog
 import Fe.Sonatina.Link2.SendValue
 import Fe.Sonatina.Link2.RevertError
+import Fe.Sonatina.Link2.DynStringLoad
+import Fe.Sonatina.Link2.DynStringStore
+import Fe.Sonatina.Link2.DynStringReturn
 
 /-!
 # The library functions the checker recognizes whole
@@ -60,11 +63,14 @@ def FuncPost (B : Budgets) (P : Program) (regionLen : Nat) (creations : List (St
 
 /-- The plan `r` is that of a library function some recognizer accepts whole. -/
 def libFuncOk (P : Program) (U : HModule) (B : Budgets) (r : FnRec) : Bool :=
-  mappingSlotOk P U B r || eventEmitRecOk P U B r || SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r
+  mappingSlotOk P U B r || eventEmitRecOk P U B r || SendValue.sendValueOk P U B r ||
+    RevertError.revertErrorOk P U B r || DynString.dynStringStoreRecOk B P U r ||
+    DynString.dynStringLoadRecOk B P U r || DynString.returnValueDynRecOk B P U r
 
 theorem libFuncOk_cases {P : Program} {U : HModule} {B : Budgets} {r : FnRec} (h : libFuncOk P U B r = true) :
     mappingSlotOk P U B r = true ∨ eventEmitRecOk P U B r = true ∨ SendValue.sendValueOk P U B r = true ∨
-      RevertError.revertErrorOk P U B r = true := by
+      RevertError.revertErrorOk P U B r = true ∨ DynString.dynStringStoreRecOk B P U r = true ∨
+      DynString.dynStringLoadRecOk B P U r = true ∨ DynString.returnValueDynRecOk B P U r = true := by
   simpa only [libFuncOk, Bool.or_eq_true, or_assoc] using h
 
 theorem mappingSlotOk_body {P : Program} {U : HModule} {B : Budgets} {r : FnRec} (h : mappingSlotOk P U B r = true) :
@@ -90,11 +96,14 @@ theorem mappingSlotOk_body {P : Program} {U : HModule} {B : Budgets} {r : FnRec}
 theorem libFuncOk_body {P : Program} {U : HModule} {B : Budgets} {r : FnRec} (h : libFuncOk P U B r = true) :
     ∃ f func owner proj dimpl res body,
       r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
-  rcases libFuncOk_cases h with h | h | h | h
+  rcases libFuncOk_cases h with h | h | h | h | h | h | h
   · exact mappingSlotOk_body h
   · exact eventEmitRecOk_body h
   · exact SendValue.sendValueOk_body h
   · exact RevertError.revertErrorOk_body h
+  · exact DynString.dynStringStoreRecOk_body h
+  · exact DynString.dynStringLoadRecOk_body h
+  · exact DynString.returnValueDynRecOk_body h
 
 /-! ## Their budgets -/
 
@@ -161,7 +170,7 @@ theorem libFunc_sound {B : Budgets} {P : Program} {S : HSection} {r : FnRec} {fi
     (hrun : ExecFunc S I r.symbol vs hs o) :
     FuncPost B P regionLen creations I r fid args effects rest G s w o := by
   obtain ⟨nparams, unw, horig⟩ := FnRec.func?_origin hfid
-  rcases libFuncOk_cases hok with hms | hev | hsv | hre
+  rcases libFuncOk_cases hok with hms | hev | hsv | hre | hds | hdl | hdr
   · have hpos : 0 < budgetOf B r.symbol := Nat.lt_of_lt_of_le (by decide) (mappingSlotOk_budget hms)
     have h := mappingSlot_sound (regionLen := regionLen) (creations := creations) (rest := rest) hms horig (hbd hpos)
       ha hrel hrun
@@ -177,6 +186,9 @@ theorem libFunc_sound {B : Budgets} {P : Program} {S : HSection} {r : FnRec} {fi
   · have h := RevertError.revertError_sound (regionLen := regionLen) (creations := creations) (rest := rest) hre horig
       (hbd (revertErrorOk_budget hre)) ha hrel hrun
     exact ⟨h.1, fun out heq _ => h.2 out heq⟩
+  · exact DynString.dynStringStoreRec_sound hds hfid regionLen creations I hrun hbd ha hrel
+  · exact DynString.dynStringLoadRec_sound hdl hfid hbd ha hrel hrun
+  · exact DynString.returnValueDynRec_sound hdr hfid hbd ha hec hrel hrun
 
 /-- The one recognizer of a block: U's revert block of an `assert!` with a message runs to its end, its terminator
     halts, and the spec's `fail` at the N block's end exits with the same data. -/

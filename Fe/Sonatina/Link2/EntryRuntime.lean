@@ -226,7 +226,7 @@ def recvTailOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPlan)
   | some ret, [⟨[], .base (.call gRet opsRet)⟩], .base .unreachable =>
     match recOf fns gRet with
     | some rRet =>
-      let fs := closure M fns rRet
+      let fs := closureP P M fns rRet
       let B := computeBudgets P M fs
       decide (rRet.func? = some ret) && rRet.arity == 2 &&
         retArgsOk vRoot? vRes? rRet.params opsRet && !isErasedCapParamP P rRet 1 &&
@@ -243,7 +243,7 @@ def recvArmAndTailOk (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmPl
   | ⟨resArm, .base (.call gArm opsArm)⟩ :: rest, term =>
     match recOf fns gArm with
     | some rArm =>
-      let fs := closure M fns rArm
+      let fs := closureP P M fns rArm
       let B := computeBudgets P M fs
       let used' := used + budgetOf B rArm.symbol
       decide (rArm.func? = some arm.func) &&
@@ -279,7 +279,7 @@ def recvDecodeAndRestOk (P : Program) (M : HModule) (fns : List FnRec) (arm : Ar
     | ⟨resDec, .base (.call gDec opsDec)⟩ :: rest =>
       match recOf fns gDec with
       | some rDec =>
-        let fs := closure M fns rDec
+        let fs := closureP P M fns rDec
         let B := computeBudgets P M fs
         let used := budgetOf B rDec.symbol
         decide (rDec.func? = some dec) && rDec.arity == 1 &&
@@ -3623,9 +3623,9 @@ private theorem recvTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
                 simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
                 obtain ⟨⟨⟨⟨⟨⟨hfid, har⟩, hargs⟩, hnoEC1⟩, hno⟩, hbud⟩, hchk⟩ := hok
                 have hsym := recOf_symbol hrec
-                have hsim := checkFn_soundB hchk (mem_closure _ fns rRet) S rfl _ hfid regionLen creations I
-                have hbd : budgetOf (computeBudgets P S.module (closure S.module fns rRet)) rRet.symbol > 0 →
-                    W.req0 + W.spent + budgetOf (computeBudgets P S.module (closure S.module fns rRet)) rRet.symbol <
+                have hsim := checkFn_soundB hchk (mem_closureP P _ fns rRet) S rfl _ hfid regionLen creations I
+                have hbd : budgetOf (computeBudgets P S.module (closureP P S.module fns rRet)) rRet.symbol > 0 →
+                    W.req0 + W.spent + budgetOf (computeBudgets P S.module (closureP P S.module fns rRet)) rRet.symbol <
                       Fe.Sonatina.H.heapBudget := fun _ => by omega
                 rcases body_call hb with ⟨vs, vals', st', env'', hvs, hc, -, -⟩ | ⟨vs, out', hvs, hc, ho'⟩
                 · exact absurd hc (noRet_sound hno)
@@ -3696,9 +3696,9 @@ private theorem armAndTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
             simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
             obtain ⟨⟨⟨⟨⟨⟨hfid, har⟩, hargs⟩, hnoEC⟩, hbud⟩, hchk⟩, htail⟩ := hok
             have hsym := recOf_symbol hrec
-            have hsim := checkFn_soundB hchk (mem_closure _ fns rArm) S rfl _ hfid regionLen creations I
-            have hbd : budgetOf (computeBudgets P S.module (closure S.module fns rArm)) rArm.symbol > 0 →
-                W.req0 + W.spent + budgetOf (computeBudgets P S.module (closure S.module fns rArm)) rArm.symbol <
+            have hsim := checkFn_soundB hchk (mem_closureP P _ fns rArm) S rfl _ hfid regionLen creations I
+            have hbd : budgetOf (computeBudgets P S.module (closureP P S.module fns rArm)) rArm.symbol > 0 →
+                W.req0 + W.spent + budgetOf (computeBudgets P S.module (closureP P S.module fns rArm)) rArm.symbol <
                   Fe.Sonatina.H.heapBudget := fun _ => by omega
             rcases body_call hb with ⟨vs, vals', st', env'', hvs, hc, hbv, hr⟩ | ⟨vs, out', hvs, hc, ho'⟩
             · obtain ⟨hl, hin⟩ := armArgsOk_rel (W := W) (s := s) hvr hex hcv heff hargs hvs
@@ -3710,7 +3710,7 @@ private theorem armAndTail_sim {P : Program} {fns : List FnRec} {arm : ArmPlan}
                   have hsz' := (Array.getElem?_eq_some_iff.mp ha).1; rw [hargsRel.1, har] at hsz'; exact hsz'
                 have hm := List.all_eq_true.mp hnoEC i (List.mem_range.mpr hlt)
                 simp [hi] at hm) hrel).1 _ _ rfl
-              have hused' : W'.req0 + W'.spent ≤ used + budgetOf (computeBudgets P S.module (closure S.module fns rArm)) rArm.symbol := by
+              have hused' : W'.req0 + W'.spent ≤ used + budgetOf (computeBudgets P S.module (closureP P S.module fns rArm)) rArm.symbol := by
                 have hrq : W'.req0 = W.req0 := hW.2.2.2.2.1; omega
               have hvr' : ∀ vr, vRoot? = some vr → env[vr]? = some (.ptr b off) := hvr
               cases hretC : rArm.ret with
@@ -3900,9 +3900,9 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
             simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
             obtain ⟨⟨⟨⟨⟨hfid, har⟩, hargs⟩, hbud⟩, hchk⟩, hrest⟩ := hok
             have hsym := recOf_symbol hrec
-            have hsim := checkFn_soundB hchk (mem_closure _ fns rDec) S rfl _ hfid regionLen creations I
-            have hbd : budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol > 0 →
-                ({} : W).req0 + ({} : W).spent + budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol <
+            have hsim := checkFn_soundB hchk (mem_closureP P _ fns rDec) S rfl _ hfid regionLen creations I
+            have hbd : budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol > 0 →
+                ({} : W).req0 + ({} : W).spent + budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol <
                   Fe.Sonatina.H.heapBudget := fun _ => by simpa using hbud
             rcases body_call hb with ⟨vs, vals', st', env'', hvs, hc, hbv, hr⟩ | ⟨vs, out', hvs, hc, ho'⟩
             · obtain ⟨hl, hin⟩ := decodeArgsOk_rel (W := {}) (s := s) (id := id) hvr hargs hvs
@@ -3911,7 +3911,7 @@ private theorem decodeAndRest_sim {P : Program} {fns : List FnRec} {arm : ArmPla
               rw [← hsym] at hc
               obtain ⟨W₁, v_msg, s₁, w₁, hW₁, hsp₁, hkeep₁, hret, hvrel, hrel₁⟩ :=
                 (hsim _ _ _ hc {} s wW _ #[] [] hbd hargsRel.toB (fun _ i a _ ha ref href => by cases i with | zero => simp at ha; subst ha; cases href; rfl | succ _ => simp at ha) hrel).1 _ _ rfl
-              have hused₁ : W₁.req0 + W₁.spent ≤ budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol := by
+              have hused₁ : W₁.req0 + W₁.spent ≤ budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol := by
                 have hrq : W₁.req0 = ({} : W).req0 := hW₁.2.2.2.2.1; simp at hrq hsp₁; omega
               cases hretC : rDec.ret with
               | erased =>

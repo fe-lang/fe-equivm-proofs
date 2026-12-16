@@ -22,7 +22,7 @@ Proves soundness for all callees beneath `encode_field<Sol, DynString>` / `retur
 
 namespace Fe.Link2.DynString
 
-open Fe.IR Fe.Sem Fe.EVM Fe.Link2 Fe.Link2.Events Fe.Link2.SendValue
+open Ethereum Ethereum.EVM Fe Fe.IR Fe.Sem Fe.EVM Fe.Link2 Fe.Link2.Events Fe.Link2.SendValue
 open Fe.Sonatina.H (HStmt HInst HTerm HFunc HBlock HModule HSection HEnv
   stepTerm stepInst bindVals evalOp MByte align32 heapBudget
   ExecBody ExecBlocks ExecFunc BOut FOut)
@@ -40,9 +40,11 @@ theorem isTripleI256Struct_spec {U : HModule} {ty : Fe.Sonatina.Ty}
     | none => simp [hl] at h
     | some fs =>
       rw [hl] at h
-      match fs with
-      | [.int 256, .int 256, .int 256] => exact ⟨sName, rfl, hl⟩
-      | _ => simp at h
+      rcases fs with _ | ⟨t0, _ | ⟨t1, _ | ⟨t2, _ | _⟩⟩⟩
+      all_goals first
+        | (cases t0 <;> cases t1 <;> cases t2 <;> simp at h;
+           obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨sName, rfl, hl⟩)
+        | simp at h
   | _ => simp at h
 
 theorem isPairI256Struct_spec {U : HModule} {ty : Fe.Sonatina.Ty}
@@ -56,9 +58,11 @@ theorem isPairI256Struct_spec {U : HModule} {ty : Fe.Sonatina.Ty}
     | none => simp [hl] at h
     | some fs =>
       rw [hl] at h
-      match fs with
-      | [.int 256, .int 256] => exact ⟨sName, rfl, hl⟩
-      | _ => simp at h
+      rcases fs with _ | ⟨t0, _ | ⟨t1, _ | _⟩⟩
+      all_goals first
+        | (cases t0 <;> cases t1 <;> simp at h;
+           obtain ⟨rfl, rfl⟩ := h; exact ⟨sName, rfl, hl⟩)
+        | simp at h
   | _ => simp at h
 
 theorem pairI256_info {structs : List (String × List Fe.Sonatina.Ty)} {sName : String}
@@ -100,8 +104,46 @@ theorem hasCapFieldDS_spec {P : Program} {b : Body} {v fidx : Nat}
           | struct fs =>
             rw [hsk] at h; dsimp only at h
             simp only [decide_eq_true_eq] at h
-            exact ⟨vi, ti, si, ck, sty, fs, fs[fidx], hvi, hti, htk, hsi, hsk, by simp [Array.getElem?_eq_getElem h]⟩
+            exact ⟨vi, ti, si, ck, sty, fs, fs[fidx], rfl, hti, htk, hsi, hsk, Array.getElem?_eq_getElem h⟩
           | _ => simp [hsk] at h
+      | _ => simp [htk] at h
+
+theorem steps_load_capField_ds {P : Program} {host : Fe.Host.Host Fe.EVM.Env World} {I : ExecutionEnv}
+    {fr : Frame} {blk : Block} {sid : Nat} {v carrier fidx : ValueId} {pl : Fe.IR.Place} {md : ReadMode}
+    {c : Nat} {vi : ValueInfo} {ti si : TypeInfo} {ck : CapabilityKind} {sty : TypeId}
+    {fs : Array FieldInfo} {fi : FieldInfo} {fields : Array Value} {fv : Value}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (hat : AtStmt fr blk ⟨sid, .define v (.load pl md)⟩)
+    (hplB : pl.base = .capabilityTarget carrier)
+    (hplP : pl.path = #[.field fidx])
+    (hcar : fr.env[carrier]? = some (some (.ref (.cell c []))))
+    (hvi : fr.body.values[carrier]? = some vi)
+    (hti : P.types[vi.ty]? = some ti) (htk : ti.kind = .capability ck sty)
+    (hsi : P.types[sty]? = some si) (hsk : si.kind = .struct fs) (hfi : fs[fidx]? = some fi)
+    (hc : s.cells[c]? = some (some (.agg fields)))
+    (hfv : fields[fidx]? = some fv)
+    (hv : v < fr.env.size) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v fv).succ :: rest⟩ s w := by
+  rcases pl with ⟨pb, pp, pty⟩
+  dsimp only at hplB hplP; subst hplB hplP
+  have hfts : fieldTys si = some (fs.map (·.ty)) := by simp [fieldTys, hsk]
+  have hft : (fs.map (·.ty))[fidx]? = some fi.ty := by simp [hfi]
+  exact steps_load_capField_gen hat hcar (by simp [hvi]) hti htk hc hsi hfts hft hfv hv
+
+theorem hasCapTargetDS_spec {P : Program} {b : Body} {v : ValueId}
+    (h : hasCapTargetDS P b v = true) :
+    ∃ vi ti ck sty, b.values[v]? = some vi ∧ P.types[vi.ty]? = some ti ∧ ti.kind = .capability ck sty := by
+  unfold hasCapTargetDS at h
+  cases hvi : b.values[v]? with
+  | none => simp [hvi] at h
+  | some vi =>
+    rw [hvi] at h; dsimp only at h
+    cases hti : P.types[vi.ty]? with
+    | none => simp [hti] at h
+    | some ti =>
+      rw [hti] at h; dsimp only at h
+      cases htk : ti.kind with
+      | capability ck sty => exact ⟨vi, ti, ck, sty, rfl, hti, htk⟩
       | _ => simp [htk] at h
 
 theorem isU256Val_spec {P : Program} {b : Body} {v : ValueId}
@@ -113,7 +155,23 @@ theorem isU256Val_spec {P : Program} {b : Body} {v : ValueId}
   | some vi =>
     rw [hvi] at h; dsimp only at h
     obtain ⟨ti, hti, htk⟩ := Events.isIntTy_spec h
-    exact ⟨vi, ti, hvi, hti, htk⟩
+    exact ⟨vi, ti, rfl, hti, htk⟩
+
+theorem isAnyIntVal_spec {P : Program} {b : Body} {v : ValueId}
+    (h : isAnyIntVal P b v = true) :
+    ∃ vi ti bits signed, b.values[v]? = some vi ∧ P.types[vi.ty]? = some ti ∧ ti.kind = .int bits signed := by
+  unfold isAnyIntVal at h
+  cases hvi : b.values[v]? with
+  | none => simp [hvi] at h
+  | some vi =>
+    rw [hvi] at h; dsimp only at h
+    cases hti : P.types[vi.ty]? with
+    | none => simp [hti] at h
+    | some ti =>
+      rw [hti] at h; dsimp only at h
+      cases htk : ti.kind with
+      | int bits signed => exact ⟨vi, ti, bits, signed, rfl, hti, htk⟩
+      | _ => simp [htk] at h
 
 theorem env_get_ne {env : HEnv} {v w : Nat} {x : Fe.Sonatina.H.Val} (hne : v ≠ w) :
     (env.insert v x)[w]? = env[w]? := by
@@ -154,7 +212,7 @@ theorem bindVals_three_eq {structs : List (String × List Fe.Sonatina.Ty)} {env 
 
 theorem bindVals_nil_eq {structs : List (String × List Fe.Sonatina.Ty)} {env env' : HEnv}
     (hbv : bindVals structs env [] [] = some env') : env' = env := by
-  simp only [bindVals, Option.some.injEq] at hbv
+  simp [bindVals] at hbv
   exact hbv.symm
 
 theorem hbody_nil_eq {S : HSection} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State} {bo : BOut}
@@ -223,6 +281,10 @@ theorem hbody_objAlloc_step {S : HSection} {I : ExecutionEnv} {env : HEnv} {st :
     cases hsi; rw [hsz] at hn; cases hn
     exact ⟨_, _, _, hf, hbv, hr⟩
 
+private theorem blocks_write_at_ne (st : Fe.Sonatina.H.State) (b o : Nat) (cs : List MByte) (k : Nat) (hne : b ≠ k) :
+    (st.write (.at b o) cs).blocks[k]? = st.blocks[k]? := by
+  simp [Fe.Sonatina.H.State.write, Array.getElem?_modify, hne]
+
 theorem scalarArgs_3_nonRef {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
     {p0 p1 p2 : TypeId} {v0 v1 v2 : Value}
     (hnr0 : ¬ ∃ r, v0 = .ref r) (hnr1 : ¬ ∃ r, v1 = .ref r) (hnr2 : ¬ ∃ r, v2 = .ref r)
@@ -231,28 +293,45 @@ theorem scalarArgs_3_nonRef {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
         InterpM Fe.EVM.Env World (Array TypeId × Array Value)) =
       pure (#[unwrapViewTy P p0, unwrapViewTy P p1, unwrapViewTy P p2], #[v0, v1, v2]) := by
   have h1 : ∀ (p : TypeId) (v : Value), (¬ ∃ r, v = .ref r) → P.types[p]?.isSome = true →
-      (scalarArg P host false p v : InterpM Fe.EVM.Env World (TypeId × Value)) = pure (unwrapViewTy P p, v) := by
+      (do
+        match (← typeInfo P p).kind, v with
+        | .capability _ target, .ref r =>
+          if false then pure (target, v) else pure (target, ← loadRef P host r target)
+        | .capability _ target, arg => pure (target, arg)
+        | _, arg => pure (p, arg) : InterpM Fe.EVM.Env World (TypeId × Value)) =
+      pure (unwrapViewTy P p, v) := by
     intro p v hnr hp
     cases h : P.types[p]? with
     | none => simp [h] at hp
     | some ti =>
-      unfold scalarArg unwrapViewTy
-      rw [h]; dsimp only
+      simp only [typeInfo, h, expectSome_some, pure_bind]
       cases hk : ti.kind with
       | capability ck target =>
-        cases ck <;> simp only [hk, typeInfo, h, expectSome_some, pure_bind]
-        · cases v with
-          | ref r => exact absurd ⟨r, rfl⟩ hnr
-          | _ => rfl
-        · cases v with
-          | ref r => exact absurd ⟨r, rfl⟩ hnr
-          | _ => rfl
-      | _ => simp [typeInfo, h, hk, expectSome_some]
+        cases v with
+        | ref r => exact absurd ⟨r, rfl⟩ hnr
+        | _ => simp [unwrapViewTy, h, hk]
+      | _ => simp [unwrapViewTy, h, hk]
+  have hzip : ∀ (f : TypeId × Value → InterpM Fe.EVM.Env World (TypeId × Value)) (l : List (TypeId × Value)),
+      (∀ x ∈ l, f x = pure (unwrapViewTy P x.1, x.2)) →
+      l.mapM f = pure (l.map fun x => (unwrapViewTy P x.1, x.2)) := by
+    intro f l; induction l with
+    | nil => intro _; rfl
+    | cons hd tl ih =>
+      intro hall
+      simp only [List.mapM_cons, hall hd List.mem_cons_self, pure_bind,
+        ih (fun x hx => hall x (List.mem_cons_of_mem _ hx)), List.map_cons]
   unfold scalarArgs
-  simp only [Array.toList_toArray, List.zip_cons_cons, List.zip_nil_right,
-    List.mapM_cons, List.mapM_nil, h1 p0 v0 hnr0 hp0, h1 p1 v1 hnr1 hp1, h1 p2 v2 hnr2 hp2,
-    pure_bind, List.unzip_cons, List.unzip_nil]
-  rfl
+  rw [Array.mapM_eq_mapM_toList]
+  have hz : (#[p0, p1, p2].zip #[v0, v1, v2]).toList = [(p0, v0), (p1, v1), (p2, v2)] := by
+    simp []
+  rw [hz, hzip]
+  · simp [map_pure]
+  · intro x hx
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl | rfl
+    · exact h1 p0 v0 hnr0 hp0
+    · exact h1 p1 v1 hnr1 hp1
+    · exact h1 p2 v2 hnr2 hp2
 
 theorem step_call_panicCode {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid v : Nat} {sp : String} {pcN : FuncId}
@@ -266,24 +345,30 @@ theorem step_call_panicCode {P : Program} {regionLen : Nat} {creations : List (S
     (hcode : code < 2 ^ 256) :
     StepExits P (specHost regionLen creations) I ⟨fr :: rest⟩ s w (.panic code) := by
   have hps0 : ps = #[ps[0]!] := array_eq_singleton hpsz (array_getElem?_bang (a := ps) (i := 0) (by omega))
-  have hargs : (#[a0] : Array Fe.IR.Operand).mapM (fun o => fr.value o.value) =
-      (pure #[.int code] : InterpM Fe.EVM.Env World (Array Value)) := by
-    simp [Frame.value, ha0]
-  have hsc : (scalarArgs P (specHost regionLen creations) false #[ps[0]!] #[.int code] :
-      InterpM Fe.EVM.Env World (Array TypeId × Array Value)) =
-      pure (#[unwrapViewTy P ps[0]!], #[.int code]) :=
-    scalarArgs_1_nonRef (by rintro ⟨_, h⟩; cases h) (isIntTy_unwrap_isSome hp0)
-  have htw : (toWord P (unwrapViewTy P ps[0]!) (.int code) : InterpM Fe.EVM.Env World Nat) = pure code :=
-    toWord_int hp0 hcode
-  unfold StepExits
-  rw [step_atStmt P (specHost regionLen creations) hat]
-  simp only [execStatement, statementWork, hfn, expectSome_some, pure_bind, hargs, hfk, hps0]
-  simp only [intrinsic, show (#[ps[0]!].size != #[Value.int code].size) = false from rfl,
-    Bool.false_eq_true, ↓reduceIte, hsc, pure_bind, expectSome_some,
-    show (#[unwrapViewTy P ps[0]!])[0]? = some (unwrapViewTy P ps[0]!) from rfl,
-    show (some (unwrapViewTy P ps[0]!) <|> some res) = some (unwrapViewTy P ps[0]!) from rfl,
-    show (#[Value.int code])[0]? = some (.int code) from rfl, htw, liftHost]
-  simp [StateT.run, ExceptT.run, Fe.M.exec_panic]
+  have hwt : wordTy? P ps[0]! = some (unwrapViewTy P ps[0]!) := by
+    have hscT : scalarTy? P (unwrapViewTy P ps[0]!) = true := by
+      obtain ⟨ti, hti, htk⟩ := Events.isIntTy_spec hp0
+      simp [scalarTy?, hti, htk]
+    cases h : P.types[ps[0]!]? with
+    | none =>
+      have hne := isIntTy_unwrap_isSome hp0
+      simp [h] at hne
+    | some ti =>
+      cases hk : ti.kind with
+      | capability ck tg =>
+        have huw : unwrapViewTy P ps[0]! = tg := by simp [unwrapViewTy, h, hk]
+        rw [huw] at hscT ⊢
+        simp [wordTy?, h, hk, hscT]
+      | _ =>
+        have huw : unwrapViewTy P ps[0]! = ps[0]! := by simp [unwrapViewTy, h, hk]
+        rw [huw] at hscT ⊢
+        simp [wordTy?, h, hk, hscT]
+  have hmod : ((code : Int) % (wordMod : Int)).toNat = code := by
+    have hw : (wordMod : Int) = (2 ^ 256 : Nat) := rfl
+    rw [hw, Int.emod_eq_of_lt (Int.natCast_nonneg _) (by exact_mod_cast hcode)]
+    exact Int.toNat_natCast _
+  rw [← hmod]
+  exact stepExits_panicCode P (specHost regionLen creations) I hat hfn (hps0 ▸ hfk) hwt ha0
 
 theorem step_call_mcopy {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid v : Nat} {sp : String} {mcN : FuncId}
@@ -299,7 +384,8 @@ theorem step_call_mcopy {P : Program} {regionLen : Nat} {creations : List (Strin
     (ha0 : fr.env[a0.value]? = some (some (.ptr dst)))
     (ha1 : fr.env[a1.value]? = some (some (.ptr src)))
     (ha2 : fr.env[a2.value]? = some (some (.int len)))
-    (hdst : dst < 2 ^ 256) (hsrc : src < 2 ^ 256) (hlen : len < 2 ^ 256)
+    (hdst : dst < 2 ^ 256) (_hsrc : src < 2 ^ 256) (hlen : len < 2 ^ 256)
+    (hfit : src + len ≤ w.memory.size)
     (hv : v < fr.env.size) :
     let bs := w.memory.readWithPadding src len
     let w' : World := { w with memory := bs.write 0 w.memory dst len }
@@ -308,12 +394,11 @@ theorem step_call_mcopy {P : Program} {regionLen : Nat} {creations : List (Strin
   intro bs w'
   have hpsEq : ps = #[ps[0]!, ps[1]!, ps[2]!] := by
     rcases ps with ⟨l⟩
-    match l with
-    | [x0, x1, x2] => rfl
-    | _ => simp at hpsz
+    rcases l with _ | ⟨x0, _ | ⟨x1, _ | ⟨x2, _ | _⟩⟩⟩ <;> simp at hpsz ⊢
   have hargs : (#[a0, a1, a2] : Array Fe.IR.Operand).mapM (fun o => fr.value o.value) =
       (pure #[.ptr dst, .ptr src, .int len] : InterpM Fe.EVM.Env World (Array Value)) := by
-    simp [Frame.value, ha0, ha1, ha2]
+    rw [Array.mapM_eq_mapM_toList]
+    simp [List.mapM_cons, List.mapM_nil, Frame.value, ha0, ha1, ha2]
   have hsc : (scalarArgs P (specHost regionLen creations) false #[ps[0]!, ps[1]!, ps[2]!] #[.ptr dst, .ptr src, .int len] :
       InterpM Fe.EVM.Env World (Array TypeId × Array Value)) =
       pure (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!, unwrapViewTy P ps[2]!],
@@ -323,56 +408,69 @@ theorem step_call_mcopy {P : Program} {regionLen : Nat} {creations : List (Strin
   have htw0 := toWord_ptr (P := P) (ty := unwrapViewTy P ps[0]!) (addr := dst) hp0
   have htw1 := toWord_ptr (P := P) (ty := unwrapViewTy P ps[1]!) (addr := src) hp1
   have htw2 := toWord_int (P := P) (ty := unwrapViewTy P ps[2]!) (n := len) hp2 hlen
-  have hbsSz : bs.size = len := by simp [bs, ByteArray.readWithPadding]
+  have hbsSz : bs.size = len := readWithPadding_size_of_le w.memory src len hfit
   have hmcExec :
       ((intrinsic P (specHost regionLen creations) (.builtin .Mcopy) ps res ta
           #[.ptr dst, .ptr src, .int len]).run s).run.exec I w =
       some (.ok (.ok (unitValue, s), w')) := by
     unfold intrinsic
     rw [hpsEq]
+    have hmr : ((specHost regionLen creations).memRead src len).exec I w = some (.ok (bs, w)) := by
+      dsimp only [specHost]
+      simp [Fe.M.exec_get, bs]
+    have hmw : ((specHost regionLen creations).memWrite dst bs).exec I w = some (.ok ((), w')) := by
+      dsimp only [specHost, Fe.EVM.mstoreBytes]
+      simp [Fe.M.exec_modify, UInt256.toNat_ofNat_of_lt hdst, hbsSz, w']
     simp only [show (#[ps[0]!, ps[1]!, ps[2]!].size != #[Value.ptr dst, Value.ptr src, Value.int len].size) = false from rfl,
       Bool.false_eq_true, ↓reduceIte, hsc, pure_bind, expectSome_some,
       show (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!, unwrapViewTy P ps[2]!])[0]? = some (unwrapViewTy P ps[0]!) from rfl,
       show (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!, unwrapViewTy P ps[2]!])[1]? = some (unwrapViewTy P ps[1]!) from rfl,
       show (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!, unwrapViewTy P ps[2]!])[2]? = some (unwrapViewTy P ps[2]!) from rfl,
       show (some (unwrapViewTy P ps[0]!) <|> some res) = some (unwrapViewTy P ps[0]!) from rfl,
-      show (some (unwrapViewTy P ps[1]!) <|> some res) = some (unwrapViewTy P ps[1]!) from rfl,
-      show (some (unwrapViewTy P ps[2]!) <|> some res) = some (unwrapViewTy P ps[2]!) from rfl,
+      
+      
       show (#[Value.ptr dst, Value.ptr src, Value.int len])[0]? = some (.ptr dst) from rfl,
       show (#[Value.ptr dst, Value.ptr src, Value.int len])[1]? = some (.ptr src) from rfl,
       show (#[Value.ptr dst, Value.ptr src, Value.int len])[2]? = some (.int len) from rfl,
-      htw0, htw1, htw2, liftHost, StateT.run_bind, StateT.run_pure, ExceptT.run_bind, ExceptT.run_pure,
-      Fe.M.exec_bind]
-    dsimp only [Fe.EVM.specHost, Fe.EVM.mstoreBytes]
-    simp only [StateT.run, ExceptT.run, ExceptT.mk, UInt256.toNat_ofNat_of_lt hdst,
-      UInt256.toNat_ofNat_of_lt hsrc, UInt256.toNat_ofNat_of_lt hlen, bs, w', hbsSz, unitValue]
-    rfl
+      htw0, htw1, htw2, go_bind, go_liftHost, go_pure, Fe.M.exec_bind, hmr, Fe.M.exec_pure, hmw, unitValue]
+  have hsc' : (scalarArgs P (specHost regionLen creations) false ps #[.ptr dst, .ptr src, .int len] :
+      InterpM Fe.EVM.Env World (Array TypeId × Array Value)) =
+      pure (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!, unwrapViewTy P ps[2]!],
+            #[.ptr dst, .ptr src, .int len]) := by
+    conv_lhs => rw [hpsEq]
+    exact hsc
   have hnh : Fe.IR.Builtin.Mcopy ≠ .ReturnData ∧ Fe.IR.Builtin.Mcopy ≠ .ReturnWord ∧
       Fe.IR.Builtin.Mcopy ≠ .Stop ∧ Fe.IR.Builtin.Mcopy ≠ .SelfDestruct ∧ Fe.IR.Builtin.Mcopy ≠ .Clear :=
     ⟨by decide, by decide, by decide, by decide, by decide⟩
-  exact step_call_builtin_define hat hfn hfk hnh hargs hmcExec hv
+  exact step_call_builtin_define hat hargs hfn hfk hnh hsc' hmcExec hv
 
 theorem step_define_scalarCast_u256 {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid v : Nat} {op : Fe.IR.Operand} {dstTy : TypeId}
     {n : Nat} {rest : List Frame} {s : InterpState} {w : World}
     (hat : AtStmt fr blk ⟨sid, .define v (.scalarCast op dstTy)⟩)
+    (hsrc : isAnyIntVal P fr.body op.value = true)
     (hdst : isIntTy P dstTy 256 false = true)
     (hop : fr.env[op.value]? = some (some (.int n)))
     (hn : n < 2 ^ 256) (hv : v < fr.env.size) :
     StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.int n)).succ :: rest⟩ s w := by
-  obtain ⟨ti, hti, htk⟩ := Events.isIntTy_spec hdst
+  obtain ⟨vi, tiS, bitsS, sgnS, hvi, htiS, htkS⟩ := isAnyIntVal_spec hsrc
+  obtain ⟨tiD, htiD, htkD⟩ := Events.isIntTy_spec hdst
   have hwrap : (Sem.IntTy.mk 256 false).wrap (n : Int) = (n : Int) := by
-    have hm : (n : Int) % ((2 ^ 256 : Nat) : Int) = (n : Int) :=
-      Int.emod_eq_of_lt (Int.natCast_nonneg _) (by exact_mod_cast hn)
-    simp [Sem.IntTy.wrap, Sem.IntTy.pattern, Sem.IntTy.ofPattern, hm, Nat.mod_eq_of_lt hn]
+    simp [Sem.IntTy.wrap, Sem.IntTy.pattern, Sem.IntTy.ofPattern]
+    omega
+  have hvt : (fr.valueTy op.value : InterpM Fe.EVM.Env World TypeId) = pure vi.ty := by
+    simp [Frame.valueTy, hvi, expectSome_some]
+  have hcastP : Fold.castP P vi.ty dstTy (.int n) = some (.int n) := by
+    simp [Fold.castP, Fold.castWrapP, htiS, htkS, htiD, htkD, oneField, fieldTys, hwrap]
+  have hcast := Fold.castP_eq (ρ := Fe.EVM.Env) (σ := World) hcastP (P.types.size + 1)
   have hdef : (fr.define v (.int n) : InterpM Fe.EVM.Env World Frame) = pure (fr.setVal v (.int n)) :=
     define_eq hv
   have hnxt : ((fr.setVal v (.int n)).next : InterpM Fe.EVM.Env World Frame) = pure (fr.setVal v (.int n)).succ :=
     next_eq hat.flags hat.block hat.stmt
   unfold StepTo
   rw [step_atStmt P host hat]
-  simp only [execStatement, statementWork, evalExpr, Frame.value, hop, expectSome_some,
-    typeInfo, hti, htk, pure_bind, map_pure, hwrap, hdef, hnxt]
+  simp only [execStatement, statementWork, evalExpr, Frame.value, hop, 
+    hvt, pure_bind, hcast, hdef, hnxt]
   rfl
 
 theorem step_define_projectValue0 {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
@@ -388,27 +486,32 @@ theorem step_define_projectValue0 {P : Program} {host : Fe.Host.Host Fe.EVM.Env 
     define_eq hv
   have hnxt : ((fr.setVal v v0).next : InterpM Fe.EVM.Env World Frame) = pure (fr.setVal v v0).succ :=
     next_eq hat.flags hat.block hat.stmt
+  have hproj : (#[Step.field 0].foldlM (projectValue fr) (.agg #[v0, v1]) : InterpM Fe.EVM.Env World Value) = pure v0 := by
+    simp [projectValue, expectSome_some]
   unfold StepTo
   rw [step_atStmt P host hat]
-  simp only [execStatement, statementWork, evalExpr, Frame.value, hop, expectSome_some,
-    hp0, Value.get, Array.getElem?_eq_getElem (by decide : 0 < 2), pure_bind, hdef, hnxt]
+  simp only [execStatement, statementWork, evalExpr, Frame.value, hop, 
+    hp0, pure_bind, hproj, hdef, hnxt]
   rfl
 
 theorem step_define_notTrue {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid v : Nat} {op : Fe.IR.Operand}
-    {rest : List Frame} {s : InterpState} {w : World}
+    {vi : ValueInfo} {rest : List Frame} {s : InterpState} {w : World}
     (hat : AtStmt fr blk ⟨sid, .define v (.unary .not op)⟩)
+    (hvi : fr.body.values[op.value]? = some vi)
     (hop : fr.env[op.value]? = some (some (.bool true)))
     (hv : v < fr.env.size) :
     StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.bool false)).succ :: rest⟩ s w := by
+  have hvt : (fr.valueTy op.value : InterpM Fe.EVM.Env World TypeId) = pure vi.ty := by
+    simp [Frame.valueTy, hvi, expectSome_some]
   have hdef : (fr.define v (.bool false) : InterpM Fe.EVM.Env World Frame) = pure (fr.setVal v (.bool false)) :=
     define_eq hv
   have hnxt : ((fr.setVal v (.bool false)).next : InterpM Fe.EVM.Env World Frame) = pure (fr.setVal v (.bool false)).succ :=
     next_eq hat.flags hat.block hat.stmt
   unfold StepTo
   rw [step_atStmt P host hat]
-  simp only [execStatement, statementWork, evalExpr, Frame.value, hop, expectSome_some,
-    evalUnary, pure_bind, map_pure, hdef, hnxt]
+  simp only [execStatement, statementWork, evalExpr, Frame.value, hop, 
+    hvt, unaryValue, Bool.not_true, pure_bind, hdef, hnxt]
   rfl
 
 theorem step_define_checkedAdd256 {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
@@ -424,35 +527,40 @@ theorem step_define_checkedAdd256 {P : Program} {host : Fe.Host.Host Fe.EVM.Env 
     (2 ^ 256 ≤ a + b →
       StepExits P host I ⟨fr :: rest⟩ s w (.panic 17)) := by
   obtain ⟨vi, ti, hvi, hti, htk⟩ := isU256Val_spec hty
-  have hev : (evalBinary P (.add .checked) vi.ty (.int a) (.int b) : InterpM Fe.EVM.Env World Value) =
-      if (Sem.IntTy.mk 256 false).fits ((a : Int) + (b : Int)) then pure (.int ((a : Int) + (b : Int)))
-      else liftHost (Fe.M.panic 17) := by
-    simp [evalBinary, typeInfo, hti, htk, expectSome_some, checkOverflow]
+  have hvt : (fr.valueTy oL.value : InterpM Fe.EVM.Env World TypeId) = pure vi.ty := by
+    simp [Frame.valueTy, hvi, expectSome_some]
+  have hiti : (intTyOf P vi.ty : InterpM Fe.EVM.Env World Sem.IntTy) = pure ⟨256, false⟩ := by
+    cases ti; dsimp only at htk; subst htk
+    simp [intTyOf, intTy?, hti, expectSome_some]
   constructor
   · intro hlt
-    have hfits : (Sem.IntTy.mk 256 false).fits ((a : Int) + (b : Int)) = true := by
-      simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, Bool.false_eq_true, ↓reduceIte,
-        decide_eq_true_eq]
-      omega
+    have har : (Sem.IntTy.mk 256 false).arith (.add .checked) (a : Int) (b : Int) = .ok ((a + b : Nat) : Int) := by
+      simp only [Sem.IntTy.arith, Sem.IntTy.checked, Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max,
+        Bool.false_eq_true, ↓reduceIte, Nat.cast_add, decide_eq_true_eq]
+      split
+      · rfl
+      · omega
     have hdef : (fr.define v (.int (a + b : Nat)) : InterpM Fe.EVM.Env World Frame) =
         pure (fr.setVal v (.int (a + b : Nat))) := define_eq hv
     have hnxt : ((fr.setVal v (.int (a + b : Nat))).next : InterpM Fe.EVM.Env World Frame) =
         pure (fr.setVal v (.int (a + b : Nat))).succ := next_eq hat.flags hat.block hat.stmt
     unfold StepTo
     rw [step_atStmt P host hat]
-    simp only [execStatement, statementWork, evalExpr, Frame.value, hL, hR, Frame.valueTy, hvi,
-      expectSome_some, pure_bind, hev, hfits, ↓reduceIte, ← Nat.cast_add, hdef, hnxt]
+    simp only [execStatement, statementWork, evalExpr, Frame.value, hL, hR, hvt,
+      pure_bind, binaryValue, hiti, har, liftOp, map_pure, hdef, hnxt]
     rfl
   · intro hge
-    have hfits : (Sem.IntTy.mk 256 false).fits ((a : Int) + (b : Int)) = false := by
-      simp only [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max, Bool.false_eq_true, ↓reduceIte,
-        decide_eq_false_iff_not]
-      omega
+    have har : (Sem.IntTy.mk 256 false).arith (.add .checked) (a : Int) (b : Int) = .error (.panic 17) := by
+      simp only [Sem.IntTy.arith, Sem.IntTy.checked, Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max,
+        Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq]
+      split
+      · omega
+      · rfl
     unfold StepExits
     rw [step_atStmt P host hat]
-    simp only [execStatement, statementWork, evalExpr, Frame.value, hL, hR, Frame.valueTy, hvi,
-      expectSome_some, pure_bind, hev, hfits, Bool.false_eq_true, ↓reduceIte, liftHost]
-    simp [StateT.run, ExceptT.run, Fe.M.exec_panic]
+    simp only [execStatement, statementWork, evalExpr, Frame.value, hL, hR, hvt,
+      pure_bind, binaryValue, hiti, har, liftOp]
+    simp only [go_map, go_bind, go_liftHost, Fe.M.exec_bind, Fe.M.exec_panic]
 
 theorem step_define_constBool {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid v : Nat} {c : SConst} {bv : Bool}
@@ -460,19 +568,20 @@ theorem step_define_constBool {P : Program} {host : Fe.Host.Host Fe.EVM.Env Worl
     (hat : AtStmt fr blk ⟨sid, .define v (.const c)⟩)
     (hc : sconstBool? c = some bv) (hv : v < fr.env.size) :
     StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.bool bv)).succ :: rest⟩ s w := by
-  have hev : (evalExpr P host fr (.const c) : InterpM Fe.EVM.Env World Value) = pure (.bool bv) := by
+  have hev : (evalExpr P host fr (.const c) : InterpM Fe.EVM.Env World (Value × Frame)) = pure (.bool bv, fr) := by
     cases c with
     | value cv =>
       cases cv with
-      | bool b => simp [sconstBool?] at hc; subst hc; simp [evalExpr, evalConst]
+      | bool _ b => simp [sconstBool?] at hc; subst hc; simp [evalExpr, constValue]
       | _ => simp [sconstBool?] at hc
     | ref _ _ cv =>
       cases cv with
       | none => simp [sconstBool?] at hc
       | some cv =>
         cases cv with
-        | bool b => simp [sconstBool?] at hc; subst hc; simp [evalExpr, evalConst]
+        | bool _ b => simp [sconstBool?] at hc; subst hc; simp [evalExpr, constValue]
         | _ => simp [sconstBool?] at hc
+    | _ => simp [sconstBool?] at hc
   have hdef : (fr.define v (.bool bv) : InterpM Fe.EVM.Env World Frame) = pure (fr.setVal v (.bool bv)) :=
     define_eq hv
   have hnxt : ((fr.setVal v (.bool bv)).next : InterpM Fe.EVM.Env World Frame) = pure (fr.setVal v (.bool bv)).succ :=
@@ -481,6 +590,14 @@ theorem step_define_constBool {P : Program} {host : Fe.Host.Host Fe.EVM.Env Worl
   rw [step_atStmt P host hat]
   simp only [execStatement, statementWork, hev, pure_bind, hdef, hnxt]
   rfl
+
+theorem step_define_constInt {P : Program} {host : Fe.Host.Host Fe.EVM.Env World}
+    {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid v : Nat} {c : SConst} {k : Nat}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (hat : AtStmt fr blk ⟨sid, .define v (.const c)⟩)
+    (hk : k < 2 ^ 256) (hc : sconstIntIs P c k = true) (hv : v < fr.env.size) :
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.int k)).succ :: rest⟩ s w :=
+  step_define_const hat (evalExpr_sconstInt hk hc) hv
 
 theorem steps_returnData_exits {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {fr : Frame} {blk : Block} {sid v : Nat} {sp : String} {rdN : FuncId}
@@ -494,7 +611,7 @@ theorem steps_returnData_exits {P : Program} {regionLen : Nat} {creations : List
     (hp1 : isIntTy P (unwrapViewTy P ps[1]!) 256 false = true)
     (ha0 : fr.env[a0.value]? = some (some (.ptr addr)))
     (ha1 : fr.env[a1.value]? = some (some (.int len)))
-    (haddr : addr < 2 ^ 256) (hlen : len < 2 ^ 256)
+    (_haddr : addr < 2 ^ 256) (hlen : len < 2 ^ 256)
     (hfc : frameCopies fr = #[]) (hq : QuietB rest) :
     let bs := w.memory.readWithPadding addr len
     ∃ m, Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w m s w ∧
@@ -502,9 +619,6 @@ theorem steps_returnData_exits {P : Program} {regionLen : Nat} {creations : List
   intro bs
   have hpsEq := array_eq_pair hpsz (array_getElem?_bang (a := ps) (i := 0) (by omega))
     (array_getElem?_bang (a := ps) (i := 1) (by omega))
-  have hargs : (#[a0, a1] : Array Fe.IR.Operand).mapM (fun o => fr.value o.value) =
-      (pure #[.ptr addr, .int len] : InterpM Fe.EVM.Env World (Array Value)) := by
-    simp [Frame.value, ha0, ha1]
   have hsc : (scalarArgs P (specHost regionLen creations) false #[ps[0]!, ps[1]!] #[.ptr addr, .int len] :
       InterpM Fe.EVM.Env World (Array TypeId × Array Value)) =
       pure (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!], #[.ptr addr, .int len]) :=
@@ -512,38 +626,47 @@ theorem steps_returnData_exits {P : Program} {regionLen : Nat} {creations : List
       (isPtrTy_unwrap_isSome hp0) (isIntTy_unwrap_isSome hp1)
   have htw0 := toWord_ptr (P := P) (ty := unwrapViewTy P ps[0]!) (addr := addr) hp0
   have htw1 := toWord_int (P := P) (ty := unwrapViewTy P ps[1]!) (n := len) hp1 hlen
-  have hnoU : (fr :: rest).any (·.work.any (· matches .unwind ..)) = false := by
-    rw [List.any_cons, hat.work]
-    simp only [List.any_nil, Bool.false_or, List.any_eq_false]
-    intro c hc
-    have hwc := (hq c hc).1
-    simp only [List.all_eq_true, Bool.not_eq_true'] at hwc
-    simp only [List.any_eq_true, not_exists, not_and]
-    intro i hi; exact (hwc i hi) ▸ Bool.false_ne_true
+  have hargs : (#[a0, a1] : Array Fe.IR.Operand).mapM (fun o => fr.value o.value) =
+      (pure #[.ptr addr, .int len] : InterpM Fe.EVM.Env World (Array Value)) := by
+    rw [Array.mapM_eq_mapM_toList]
+    simp [List.mapM_cons, List.mapM_nil, Frame.value, ha0, ha1]
+  have hfk' : fn.kind = .intrinsic (.builtin .ReturnData) #[ps[0]!, ps[1]!] res ta := hpsEq ▸ hfk
   have h1 : StepTo P (specHost regionLen creations) I ⟨fr :: rest⟩ s w
       ⟨{ fr with work := [.storeBacks [], .unwind (.inl (addr, len)) none] } :: rest⟩ s w := by
     unfold StepTo
     rw [step_atStmt P (specHost regionLen creations) hat]
-    simp only [execStatement, statementWork, hfn, expectSome_some, pure_bind, hargs, hfk, hpsEq,
+    simp only [execStatement, statementWork, hfn, expectSome_some, pure_bind, hargs, hfk',
       hsc, show (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!])[0]? = some (unwrapViewTy P ps[0]!) from rfl,
       show (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!])[1]? = some (unwrapViewTy P ps[1]!) from rfl,
       show (#[Value.ptr addr, Value.int len])[0]? = some (.ptr addr) from rfl,
       show (#[Value.ptr addr, Value.int len])[1]? = some (.int len) from rfl,
-      htw0, htw1, hnoU, Bool.false_eq_true, ↓reduceIte,
-      heldCopies_eq, hfc, Array.toList_empty]
-    rfl
+      htw0, htw1, heldCopies_empty fr hfc]
+    split
+    · next hany =>
+      exfalso
+      obtain ⟨c, hc', hw⟩ := List.any_eq_true.mp hany
+      rcases List.mem_cons.mp hc' with rfl | hc'
+      · rw [hat.work] at hw; simp at hw
+      · have hwc := (hq c hc').1
+        simp only [List.all_eq_true, Bool.not_eq_true'] at hwc
+        obtain ⟨it, hit, huw⟩ := List.any_eq_true.mp hw
+        have hni := hwc it hit
+        cases it <;> simp at hni huw
+    · rfl
   have h2 : StepTo P (specHost regionLen creations) I
       ⟨{ fr with work := [.storeBacks [], .unwind (.inl (addr, len)) none] } :: rest⟩ s w
       ⟨{ fr with work := [.unwind (.inl (addr, len)) none] } :: rest⟩ s w :=
     stepTo_storeBacksNil P (specHost regionLen creations) I hat.block
   have hmemR : ((specHost regionLen creations).memRead addr len).exec I w = some (.ok (bs, w)) := by
-    simp [specHost, bs, UInt256.toNat_ofNat_of_lt haddr, UInt256.toNat_ofNat_of_lt hlen, Fe.M.exec_get, Fe.M.exec_pure]
+    dsimp only [specHost]
+    simp [Fe.M.exec_get, 
+      bs]
   cases rest with
   | nil =>
     refine ⟨_, .step h1 (.single h2), ?_⟩
     unfold StepExits
-    simp only [Sem.step, hat.block, expectSome_some, pure_bind, stepWork, halt, liftHost]
-    simp [StateT.run, ExceptT.run, Fe.M.exec_bind, hmemR, Fe.M.exec_stop]
+    simp only [Sem.step, hat.block, expectSome_some, pure_bind, stepWork, halt,
+      go_map, go_bind, go_liftHost, Fe.M.exec_bind, hmemR, Fe.M.exec_pure, Fe.M.exec_stop]
   | cons c rest' =>
     obtain ⟨-, hcc, hcb⟩ := hq c List.mem_cons_self
     obtain ⟨cblk, hcblk⟩ := Option.isSome_iff_exists.mp hcb
@@ -551,13 +674,14 @@ theorem steps_returnData_exits {P : Program} {regionLen : Nat} {creations : List
         ⟨{ fr with work := [.unwind (.inl (addr, len)) none] } :: c :: rest'⟩ s w
         ⟨{ c with work := [.storeBacks [], .unwind (.inr bs) none], pending := none } :: rest'⟩ s w := by
       unfold StepTo
-      simp only [Sem.step, hat.block, expectSome_some, pure_bind, stepWork, liftHost,
-        heldCopies_eq, hcc, Array.toList_empty]
-      simp [StateT.run, ExceptT.run, Fe.M.exec_bind, hmemR, Fe.M.exec_pure]
+      simp only [Sem.step, hat.block, expectSome_some, pure_bind, stepWork,
+        heldCopies_empty c hcc, go_map, go_bind, go_liftHost, Fe.M.exec_bind, hmemR, Fe.M.exec_pure, go_pure]
     have h4 : StepTo P (specHost regionLen creations) I
         ⟨{ c with work := [.storeBacks [], .unwind (.inr bs) none], pending := none } :: rest'⟩ s w
         ⟨{ c with work := [.unwind (.inr bs) none], pending := none } :: rest'⟩ s w :=
-      stepTo_storeBacksNil P (specHost regionLen creations) I hcblk
+      stepTo_storeBacksNil P (specHost regionLen creations) I
+        (fr := { c with work := [.storeBacks [], .unwind (.inr bs) none], pending := none })
+        (items := [.unwind (.inr bs) none]) hcblk
     obtain ⟨m, hst, hx⟩ := steps_unwindB (P := P) (host := specHost regionLen creations) (I := I)
       (data := bs) (s := s) (w := w) (rest := rest') (fr := { c with pending := none })
       (fun c' hc' => hq c' (List.mem_cons_of_mem _ hc')) hcb
@@ -615,7 +739,8 @@ theorem allocBytes_panic65 {S : HSection} {P : Program} {regionLen : Nat}
           (.base (.cmp .gt (.var v0) (.imm 256 (2 ^ 64 - 1)))) = .ok [.int 1 1] st := by
         have hcond : decide (n > 2 ^ 64 - 1) = true := by simp; omega
         simp [stepInst, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
-          Fe.Sonatina.H.Val.word, Fe.Sonatina.H.Val.bits, Fe.Sonatina.CmpOp.eval, Nat.mod_eq_of_lt (by decide : 2 ^ 64 - 1 < 2 ^ 256), hcond]
+          Fe.Sonatina.H.Val.word, Fe.Sonatina.H.Val.bits, Fe.Sonatina.CmpOp.eval]
+        omega
       obtain ⟨env1, hbv1, hbm1'⟩ := hbody_inst_step hbm1 hgt1 ⟨by simp, by simp, by simp, by simp⟩
       have henv1 := bindVals_one_eq hbv1; subst henv1
       have hbo1 := hbody_nil_eq hbm1'; subst hbo1
@@ -627,12 +752,13 @@ theorem allocBytes_panic65 {S : HSection} {P : Program} {regionLen : Nat}
         obtain ⟨boO, hbmO, hresO⟩ := hblocks_step_body (hbidOom ▸ hbOom) hbOomPh (hbidOom ▸ hrOom)
         rw [hbOomBd] at hbmO; have hboO := hbody_nil_eq hbmO; subst hboO
         rcases hresO with ⟨_, htO, _⟩ | ⟨_, htO, _⟩ | ⟨outO, htO, rfl⟩
-        · rw [hbOomTm] at htO; simp [stepTerm, evalOp] at htO
-        · rw [hbOomTm] at htO; simp [stepTerm, evalOp] at htO
+        · rw [hbOomTm] at htO; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar] at htO
+        · rw [hbOomTm] at htO; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar] at htO
         · rw [hbOomTm] at htO
           simp only [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Bool.and_self, ↓reduceIte,
-            Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, Fe.Sonatina.H.HTerm.step_revertWord] at htO
-          cases htO; congr 3
+            Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at htO
+          cases htO
+          exact congrArg (fun d => FOut.halt (.ends (.error (.revert d)))) (revertWordData_panic 65)
       · rw [hb1Term] at ht1; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at ht1
       · rw [hb1Term] at ht1; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at ht1
     refine ⟨hoU, ?_⟩
@@ -644,35 +770,28 @@ theorem allocBytes_panic65 {S : HSection} {P : Program} {regionLen : Nat}
     rw [hnbEq] at hnOk; dsimp only at hnOk
     simp only [Bool.and_eq_true] at hnOk
     obtain ⟨hsi0, hblks⟩ := hnOk
-    rw [hnb0] at hblks; dsimp only at hblks
+    rw [hnb0] at hblks
     split at hblks; swap; · cases hblks
-    rename_i nb2 nb3 hnb2 hnb3
+    rename_i blk0' nb2 nb3 hblk0Eq hnb2 hnb3
+    cases hblk0Eq
     simp only [Bool.and_eq_true, Array.isEmpty_iff] at hblks
     obtain ⟨⟨⟨_, _⟩, _⟩, hmt⟩ := hblks
     split at hmt; swap; · cases hmt
-    rename_i sid1 v1 op0 sid2 v2 cMax sid3 v3 op1 op2 op3 tT0' a0e sid6 v6 cU sid7 v7 op6 a2g sid8 v8 sp8 gMalloc args3 eff3 hnb0Stmts hnb0Term' _ _ _ _
-    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hmt
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hop0, hcMax⟩, hop1⟩, hop2⟩, hop3⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩,
-      hv1Lt⟩, hv2Lt⟩, hv3Lt⟩, _⟩, _⟩, hv2Ne1⟩, hv1U256⟩ := hmt.1
-    rw [hnb0Term] at hnb0Term'; cases hnb0Term'
+    rename_i sid1 v1 op0 sid2 v2 cMax sid3 v3 op1 op2 op3 tT0_1 tT0_2 a0e sid6 v6 cU sid7 v7 op6 a2g sid8 v8 sp8 gMalloc args3 eff3 opRet hnb0Stmts hnb0Term' _ _ _ _
+    simp only [Bool.and_eq_true, bne_iff_ne, decide_eq_true_eq, Array.isEmpty_iff] at hmt
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hv1Lt, hv2Lt⟩, hv3Lt⟩, _⟩, _⟩, _⟩, hv1Ne2⟩, hv10⟩, hv20⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, hargs3M⟩ := hmt
+    have hv2Ne1 : v2 ≠ v1 := hv1Ne2.symm
+    split at hargs3M; swap; · cases hargs3M
+    simp only [Bool.and_eq_true, beq_iff_eq] at hargs3M
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hop0, hcMax⟩, hop1⟩, hop2⟩, hop3⟩, hv1U256⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := hargs3M
+    rw [hnb0Term] at hnb0Term'
+    injection hnb0Term' with hcndEq htTEq heTEq
+    subst hcndEq
     have hsiProps := simpleInputs0_props hsi0
-    obtain ⟨hfl, hent0, _, hvsz1⟩ := ⟨hsiProps.1, hsiProps.2.1, hsiProps.2.2.1, hsiProps.2.2.2.1⟩
-    have hsb : simpleBody P bN 1 = true := by
-      unfold Fe.Link2.simpleInputs0 at hsi0
-      unfold simpleBody
-      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Array.isEmpty_iff] at hsi0 ⊢
-      obtain ⟨⟨⟨⟨⟨⟨he, hp⟩, hr⟩, hin⟩, hvs⟩, hnf⟩, hi0⟩ := hsi0
-      refine ⟨⟨⟨⟨⟨⟨he, hp⟩, hr⟩, hin⟩, hnf⟩, ?_⟩, hvs⟩
-      cases h0 : bN.inputs[0]? with
-      | none => simp [h0] at hi0
-      | some i0 =>
-        rw [h0] at hi0; dsimp only at hi0
-        simp only [List.zipIdx, List.range, List.all_cons, List.all_nil, Bool.and_true, h0]
-        exact hi0
+    obtain ⟨hfl, hent0, hvsz1⟩ := hsiProps
     let fr0 := (frame0 gN bN #[] s.cells.size).setVal 0 (.int n)
     have hentN : EnterOk P (specHost regionLen creations) I gN #[.int n] #[] s w fr0 s w :=
-      enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-        (s := s) (w := w) (v0 := .int n) hbN hsb (fun _ h => by simp at h)
+      enterSimple0_1 (host := specHost regionLen creations) (I := I) (v0 := .int n) hbN hsi0
     have hfr0_0 : fr0.env[0]? = some (some (.int n)) := by
       simp [fr0, Frame.setVal, frame0, show 0 < bN.values.size by omega]
     have hnb0_stmt : ∀ (k : Nat) st, nb0.statements.toList[k]? = some st → nb0.statements[k]? = some st := by
@@ -682,13 +801,13 @@ theorem allocBytes_panic65 {S : HSection} {P : Program} {regionLen : Nat}
     have hat0 : AtStmt fr0 nb0 ⟨sid1, .define v1 (.forward op0)⟩ :=
       ⟨hfl, by simp [fr0, frame0, hent0, hnb0],
        by simp [fr0, frame0]; exact hnb0_stmt 0 _ (by rw [hnb0Stmts]; rfl), rfl⟩
-    have hst0 := step_define_fwd (P := P) (host := specHost regionLen creations) (I := I)
+    have hst0 := step_define_forward (P := P) (host := specHost regionLen creations) (I := I)
       (rest := rest) (s := s) (w := w) hat0 (by rw [hop0]; exact hfr0_0) (by simp [fr0, frame0, hv1Lt])
     let fr1 := (fr0.setVal v1 (.int n)).succ
     have hat1 : AtStmt fr1 nb0 ⟨sid2, .define v2 (.const cMax)⟩ :=
       ⟨hfl, by simp [fr1, fr0, frame0, hent0, hnb0],
        by simp [fr1, fr0, frame0]; exact hnb0_stmt 1 _ (by rw [hnb0Stmts]; rfl), rfl⟩
-    have hst1 := Fe.Link2.step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
+    have hst1 := step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
       (rest := rest) (s := s) (w := w) hat1 (by decide : 2 ^ 64 - 1 < 2 ^ 256) hcMax (by simp [fr1, fr0, frame0, hv2Lt])
     let fr2 := (fr1.setVal v2 (.int (2 ^ 64 - 1 : Nat))).succ
     have hat2 : AtStmt fr2 nb0 ⟨sid3, .define v3 (.binary (.comp .gt) op1 op2)⟩ :=
@@ -698,26 +817,31 @@ theorem allocBytes_panic65 {S : HSection} {P : Program} {regionLen : Nat}
       rw [hop1]; simp only [fr2, Frame.succ_env, setVal_env_ne hv2Ne1.symm]
       simpa [fr1] using setVal_env_self (fr := fr0) (v := v1) (x := .int n) (by simp [fr0, frame0, hv1Lt])
     have hfr2_2 : fr2.env[op2.value]? = some (some (.int (2 ^ 64 - 1 : Nat))) := by
-      rw [hop2]; simpa [fr2] using setVal_env_self (fr := fr1) (v := v2) (x := .int (2 ^ 64 - 1 : Nat)) (by simp [fr1, fr0, frame0, hv2Lt])
+      rw [hop2]
+      exact setVal_env_self (fr := fr1) (v := v2) (x := .int (2 ^ 64 - 1 : Nat)) (by simp [fr1, fr0, frame0, hv2Lt])
     have hgtT : decide ((n : Int) > ((2 ^ 64 - 1 : Nat) : Int)) = true := by simp; omega
     obtain ⟨vi1, ti1, hvi1, hti1, htk1⟩ : ∃ vi1 ti1, bN.values[v1]? = some vi1 ∧ P.types[vi1.ty]? = some ti1 ∧ ti1.kind = .int 256 false := by
       cases hv : bN.values[v1]? with
       | none => simp [hv] at hv1U256
       | some vi1 =>
         rw [hv] at hv1U256; dsimp only at hv1U256
-        obtain ⟨ti1, hti1, htk1⟩ := isIntTy_spec hv1U256
-        exact ⟨vi1, ti1, hv, hti1, htk1⟩
+        obtain ⟨ti1, hti1, htk1⟩ := Events.isIntTy_spec hv1U256
+        exact ⟨vi1, ti1, rfl, hti1, htk1⟩
+    have hv1Int : Fe.Link2.isIntTy P vi1.ty 256 false = true := by
+      rw [hvi1] at hv1U256; exact hv1U256
     have hst2 := Fe.Link2.step_define_cmp (P := P) (host := specHost regionLen creations) (I := I)
-      (rest := rest) (s := s) (w := w) hat2 (by simp [fr2, fr1, fr0, frame0, hop1, hvi1]) hti1 htk1
-      hfr2_1 hfr2_2 (by simp [fr2, fr1, fr0, frame0, hv3Lt])
+      (rest := rest) (s := s) (w := w) hat2 hfr2_1 hfr2_2
+      (by rw [hop1]; simp [fr2, fr1, fr0, frame0, hvi1]) hv1Int
+      (by simp [fr2, fr1, fr0, frame0, hv3Lt])
     rw [hgtT] at hst2
     let fr3 := (fr2.setVal v3 (.bool true)).succ
     let frB1 := fr3.goto 1
     have hbr : StepTo P (specHost regionLen creations) I ⟨fr3 :: rest⟩ s w ⟨frB1 :: rest⟩ s w := by
       have hstNone : nb0.statements[fr3.stmt]? = none := by
         rw [show fr3.stmt = 3 by simp [fr3, fr2, fr1, fr0, frame0], ← Array.getElem?_toList, hnb0Stmts]; rfl
-      have hfr3_c : fr3.env[op3.value]? = some (some (.bool true)) := by
-        rw [hop3]; simpa [fr3] using setVal_env_self (fr := fr2) (v := v3) (x := .bool true) (by simp [fr2, fr1, fr0, frame0, hv3Lt])
+      have hfr3_c : fr3.env[cnd0.value]? = some (some (.bool true)) := by
+        rw [hop3]
+        simpa [fr3] using setVal_env_self (fr := fr2) (v := v3) (x := .bool true) (by simp [fr2, fr1, fr0, frame0, hv3Lt])
       have hgt := stepTo_branch (P := P) (host := specHost regionLen creations) (I := I)
         (fr := fr3) (blk := nb0) (blkT := nb1) (bb := true) (vs := []) (rest := rest) (s := s) (w := w)
         ⟨hfl, by simp [fr3, fr2, fr1, fr0, frame0, hent0, hnb0], hstNone, rfl⟩
@@ -728,7 +852,7 @@ theorem allocBytes_panic65 {S : HSection} {P : Program} {regionLen : Nat}
     have hatB1_0 : AtStmt frB1 nb1 ⟨sid4, .define v4 (.const c65)⟩ :=
       ⟨hfl, by simp [frB1, Frame.goto, fr3, fr2, fr1, fr0, frame0, hnb1],
        by simp [frB1, Frame.goto]; exact hnb1_stmt 0 _ (by rw [hnb1Stmts]; rfl), rfl⟩
-    have hstB1_0 := Fe.Link2.step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
+    have hstB1_0 := step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
       (rest := rest) (s := s) (w := w) hatB1_0 (by decide : 65 < 2 ^ 256)
       (sconstInt?_to_is hc65) (by simp [frB1, Frame.goto, fr3, fr2, fr1, fr0, frame0, hv4Lt])
     let frB1_1 := (frB1.setVal v4 (.int 65)).succ
@@ -738,10 +862,11 @@ theorem allocBytes_panic65 {S : HSection} {P : Program} {regionLen : Nat}
     have hfrB1_1_4 : frB1_1.env[oPc.value]? = some (some (.int 65)) := by
       rw [hoPc]; simpa [frB1_1] using setVal_env_self (fr := frB1) (v := v4) (x := .int 65)
         (by simp [frB1, Frame.goto, fr3, fr2, fr1, fr0, frame0, hv4Lt])
-    have hexB1 := step_call_panicCode (regionLen := regionLen) (creations := creations)
+    have hexB1 := step_call_panicCode (regionLen := regionLen) (creations := creations) (I := I)
+      (rest := rest) (s := s) (w := w)
       hatB1_1 hfnPc hfkPc hpszPc hp0Pc hfrB1_1_4 (by decide)
     exact .inr ⟨fr0, s, w, ⟨frB1_1 :: rest⟩, s, w, hentN,
-      hst0.trans (hst1.trans (hst2.trans (.step hbr hstB1_0))), hexB1⟩
+      .step hst0 (.step hst1 (.step hst2 (.step hbr (.single hstB1_0)))), hexB1⟩
 
 theorem newUninit_panic65 {S : HSection} {P : Program} {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv} {gU : String} {gN : FuncId}
@@ -763,7 +888,7 @@ theorem newUninit_panic65 {S : HSection} {P : Program} {regionLen : Nat}
   subst a0
   split at hnb0M; swap; · cases hnb0M
   rename_i sid1 v1 sp1 gAllocN args1 eff1 stRest hnb0Stmts
-  rename_i hAllocP65
+  have hAllocP65 : allocBytesPanic65Ok P S.module gAllocU gAllocN = true := hnb0M
   -- Extract allocBytesOk, simpleInputs0, and args1/eff1 from hok
   unfold Fe.Link2.Events.newUninitOk Fe.Link2.newUninitOk at hok
   obtain ⟨fU, env0, hfU, hfUp, _, hb1Find, hph1, hbind, hblks⟩ := uSingleBlock_exec hus hrun
@@ -780,10 +905,10 @@ theorem newUninit_panic65 {S : HSection} {P : Program} {regionLen : Nat}
     have h1 := hblock_id_eq hb1Find
     unfold uSingleBlock? at hus
     rw [hfU] at hus; simp only [Option.bind_eq_bind, Option.bind_some, hb0H, hb0Ph, hb0Bd, hb0Tm,
-      List.isEmpty_nil, Bool.not_true, Bool.or_self, ↓reduceIte, hb1Find'] at hus
+      List.isEmpty_nil, Bool.not_true, Bool.or_self, hb1Find'] at hus
     split at hus; · cases hus
     split at hus; · cases hus
-    simp at hus; exact hus.2
+    simp at hus; exact hus.2.2
   subst hb1Eq
   split at hok; swap; · cases hok
   rename_i v2' gAllocU' a0' v3 sName sName2 p l c r _ hb1Bd' _
@@ -799,8 +924,13 @@ theorem newUninit_panic65 {S : HSection} {P : Program} {regionLen : Nat}
   simp only [List.cons.injEq] at hstEq
   obtain ⟨hst1Eq, _⟩ := hstEq
   cases hst1Eq
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hnb0St
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hargs1, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, hAllocOk⟩ := hnb0St
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hnb0St
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩, heff1⟩, hMatch⟩ := hnb0St
+  split at hMatch; swap; · cases hMatch
+  rename_i an0 fo0 fo1 fo2 hargs1L _
+  simp only [Bool.and_eq_true, beq_iff_eq] at hMatch
+  have han0 : an0.value = 0 := hMatch.1.1.1.1.1.1.1
+  have hAllocOk := hMatch.2
   -- Invert U call on gAllocU
   have henv0 := bindVals_one_eq hbind; subst henv0
   obtain ⟨bo1, hbm1, hres1⟩ := hblocks_step_body hb1Find hph1 hblks
@@ -815,37 +945,20 @@ theorem newUninit_panic65 {S : HSection} {P : Program} {regionLen : Nat}
     subst hoEqOut
     -- N side: enter new_uninit and call gAllocN -> ExitsWith (.panic 65)
     have hsiProps := simpleInputs0_props hsi0
-    obtain ⟨hfl, hent0, _, hvsz1⟩ := ⟨hsiProps.1, hsiProps.2.1, hsiProps.2.2.1, hsiProps.2.2.2.1⟩
-    have hsb : simpleBody P bN 1 = true := by
-      unfold Fe.Link2.simpleInputs0 at hsi0
-      unfold simpleBody
-      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Array.isEmpty_iff] at hsi0 ⊢
-      obtain ⟨⟨⟨⟨⟨⟨he, hp⟩, hr⟩, hin⟩, hvs⟩, hnf⟩, hi0⟩ := hsi0
-      refine ⟨⟨⟨⟨⟨⟨he, hp⟩, hr⟩, hin⟩, hnf⟩, ?_⟩, hvs⟩
-      cases h0 : bN.inputs[0]? with
-      | none => simp [h0] at hi0
-      | some i0 =>
-        rw [h0] at hi0; dsimp only at hi0
-        simp only [List.zipIdx, List.range, List.all_cons, List.all_nil, Bool.and_true, h0]
-        exact hi0
+    obtain ⟨hfl, hent0, hvsz1⟩ := hsiProps
     let fr0 := (frame0 gN bN #[] s.cells.size).setVal 0 (.int n)
     have hentN : EnterOk P (specHost regionLen creations) I gN #[.int n] #[] s w fr0 s w :=
-      enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-        (s := s) (w := w) (v0 := .int n) hbN hsb (fun _ h => by simp at h)
+      enterSimple0_1 (host := specHost regionLen creations) (I := I) (v0 := .int n) hbN hsi0
     have hfr0_0 : fr0.env[0]? = some (some (.int n)) := by
       simp [fr0, Frame.setVal, frame0, show 0 < bN.values.size by omega]
-    obtain ⟨hargs1A, heff1E⟩ := by
-      simp only [Bool.and_eq_true, Array.isEmpty_iff] at hargs1
-      exact hargs1
+    have heff1E : eff1 = #[] := by simpa [Array.isEmpty_iff] using heff1
     subst heff1E
+    have hargs1Eq : args1 = #[an0] := by
+      rcases args1 with ⟨l⟩; simp at hargs1L; subst hargs1L; rfl
     have hArgs1 : (args1.mapM (fun o => fr0.value o.value) : InterpM Fe.EVM.Env World (Array Value)) =
         pure #[.int n] := by
-      rcases args1 with ⟨l⟩
-      match l with
-      | [o0] =>
-        simp only [Array.toList_mk, List.map_cons, List.map_nil, beq_iff_eq, List.cons.injEq, and_true] at hargs1A
-        simp [Frame.value, hargs1A, hfr0_0]
-      | _ => simp at hargs1A
+      rw [hargs1Eq, Array.mapM_eq_mapM_toList]
+      simp [List.mapM_cons, List.mapM_nil, Frame.value, han0, hfr0_0]
     have hat0 : AtStmt fr0 nb0 ⟨sid1, .define v1 (.call sp1 gAllocN args1 #[])⟩ :=
       ⟨hfl, by simp [fr0, frame0, hent0, hnb0],
        by simp [fr0, frame0, ← Array.getElem?_toList, hnb0Stmts], rfl⟩
@@ -906,7 +1019,8 @@ theorem zeroBytesN_sound {S : HSection} {P : Program} {regionLen : Nat}
   obtain ⟨hrange, hGle, hRel', hwr'⟩ := StRel.zeroMem hrel he hb hfit
   have haddrLt : e.addr + off < 2 ^ 256 := by
     have hmem := hrel.heap.inMem e he
-    have hmsz := hrel.world.2.2.2.2.1
+    have hmsz := hrel.heap.memLt
+    have h256 : UInt256.size = 2 ^ 256 := rfl
     omega
   unfold zeroBytesOk at hok
   simp only [Bool.and_eq_true] at hok
@@ -917,7 +1031,8 @@ theorem zeroBytesN_sound {S : HSection} {P : Program} {regionLen : Nat}
     split at huOk; swap; · cases huOk
     rename_i a0 a1 hb1Bd hb1Tm
     simp only [Bool.and_eq_true, beq_iff_eq] at huOk
-    obtain ⟨rfl, rfl⟩ := huOk
+    obtain ⟨ha0, ha1⟩ := huOk
+    rw [ha0, ha1] at hb1Bd
     obtain ⟨fU, env0, _, _, hnd, hb1Find, hph1, hbind, hblks⟩ := uSingleBlock_exec hu hrun
     have hv01 : v0 ≠ v1 := by
       simp only [List.map_cons, List.map_nil, List.cons_append, List.nodup_cons, List.mem_cons] at hnd
@@ -928,11 +1043,13 @@ theorem zeroBytesN_sound {S : HSection} {P : Program} {regionLen : Nat}
     have hStep : stepInst S.ctx I ((({} : HEnv).insert v0 (.ptr b off)).insert v1 (.int 256 n)) st
         (.base (.memzero (.var v0) (.var v1))) = .ok [] st' := by
       have hEv0 : evalOp ((({} : HEnv).insert v0 (.ptr b off)).insert v1 (.int 256 n)) (.var v0) = some (.ptr b off) := by
-        simp [evalOp, env_get_ne hv01.symm]
+        simp only [evalOp, env_get_ne hv01.symm, Std.TreeMap.getElem?_insert_self]
       have hEv1 : evalOp ((({} : HEnv).insert v0 (.ptr b off)).insert v1 (.int 256 n)) (.var v1) = some (.int 256 n) := by
         simp [evalOp]
+      have htoList : (ByteArray.mk (Array.replicate n 0)).toList = List.replicate n 0 := by
+        rw [ba_toList_eq_data_toList]; simp
       simp [stepInst, hEv0, hEv1, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
-        Fe.Sonatina.H.Val.word, hrange, st']
+        Fe.Sonatina.H.Val.word, hrange, st', r, Fe.Sonatina.H.State.writeBytes, htoList, List.map_replicate]
     obtain ⟨env1, hbv1, hbm1'⟩ := hbody_inst_step hbm1 hStep ⟨by simp, by simp, by simp, by simp⟩
     have hbo1 := hbody_nil_eq hbm1'; subst hbo1
     rcases hres1 with ⟨_, ht1, _⟩ | ⟨vals, ht1, rfl⟩ | ⟨_, ht1, _⟩
@@ -1006,19 +1123,24 @@ theorem zeroBytesN_sound {S : HSection} {P : Program} {regionLen : Nat}
             show (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!])[0]? = some (unwrapViewTy P ps[0]!) from rfl,
             show (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!])[1]? = some (unwrapViewTy P ps[1]!) from rfl,
             show (some (unwrapViewTy P ps[0]!) <|> some res) = some (unwrapViewTy P ps[0]!) from rfl,
-            show (some (unwrapViewTy P ps[1]!) <|> some res) = some (unwrapViewTy P ps[1]!) from rfl,
+            
             show (#[Value.ptr (e.addr + off), Value.int n])[0]? = some (.ptr (e.addr + off)) from rfl,
             show (#[Value.ptr (e.addr + off), Value.int n])[1]? = some (.int n) from rfl,
             htw0, htw1, liftHost, StateT.run_bind, StateT.run_pure, ExceptT.run_bind, ExceptT.run_pure,
             Fe.M.exec_bind]
           dsimp only [Fe.EVM.specHost, Fe.EVM.mstoreBytes]
           simp only [StateT.run, ExceptT.run, ExceptT.mk, UInt256.toNat_ofNat_of_lt haddrLt,
-            UInt256.toNat_ofNat_of_lt hnLt, unitValue, ByteArray.size, Array.size_replicate, w', bs]
+            unitValue, ByteArray.size, Array.size_replicate, w', bs]
           rfl
         have hnh : Fe.IR.Builtin.ZeroMem ≠ .ReturnData ∧ Fe.IR.Builtin.ZeroMem ≠ .ReturnWord ∧
             Fe.IR.Builtin.ZeroMem ≠ .Stop ∧ Fe.IR.Builtin.ZeroMem ≠ .SelfDestruct ∧ Fe.IR.Builtin.ZeroMem ≠ .Clear :=
           ⟨by decide, by decide, by decide, by decide, by decide⟩
-        have hStepN := step_call_builtin_define hat0 hfn hfk hnh hargs hzmExec (by simp [fr0, frame0, hv2lt])
+        have hsc' : (scalarArgs P (specHost regionLen creations) false ps #[.ptr (e.addr + off), .int n] :
+            InterpM Fe.EVM.Env World (Array TypeId × Array Value)) =
+            pure (#[unwrapViewTy P ps[0]!, unwrapViewTy P ps[1]!], #[.ptr (e.addr + off), .int n]) := by
+          conv_lhs => rw [hpsEq]
+          exact hsc
+        have hStepN := step_call_builtin_define (rest := rest) hat0 hargs hfn hfk hnh hsc' hzmExec (by simp [fr0, frame0, hv2lt])
         let fr1 := (fr0.setVal v2 .unit).succ
         have hRet : AtReturn fr1 .unit := by
           refine ⟨rfl, rfl, rfl, fun s' => by rw [applyFlags_eq (fr := fr1) hfl]; rfl,
@@ -1040,6 +1162,7 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
     (n < 2 ^ 64 →
       ∃ (b : Nat) (e : HeapEntry) (w' : World) (st' : Fe.Sonatina.H.State) (G' : W),
         o = .ret [.agg [.ptr b 0, .int 256 n, .int 256 n]] st' ∧
+        st.blocks.size ≤ b ∧
         e ∈ G'.heap ∧ e.block = b ∧ e.len = n ∧
         st'.heapReq = st.heapReq + align32 n ∧
         G'.spent = G.spent + align32 n ∧
@@ -1065,11 +1188,13 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at hstN; swap; · cases hstN
   rename_i sid1 v1 sp1 nuN args1 effs1 sid2 v2 nf sidD vd sid3 v3 pv pvPath sid4 v4 sp4 zbN args4 effs4 nr hssN htmN
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at hstN
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hv1lt, hv2lt⟩, hv3lt⟩, hv4lt⟩, hv10⟩, hv20⟩, hv30⟩, hv32⟩, hv42⟩,
-    hnoop⟩, hca1⟩, hnf⟩, _⟩, hpv⟩, hpath⟩, hca4⟩, hnr⟩, hnuOk⟩, hzbOk⟩ := hstN
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hv1lt, hv2lt⟩, hv3lt⟩, hv4lt⟩, hv10⟩, hv20⟩, hv30⟩, hv32⟩, hv42⟩,
+    hnoop⟩, hca1⟩, hnf⟩, hvd⟩, hpv⟩, hpath⟩, hca4⟩, hnr⟩, hnuOk⟩, hzbOk⟩ := hstN
   have hnuP65 : newUninitPanic65Ok P S.module nuU nuN = true := by
     unfold memBufferNewPanic65Ok at hp65
-    rw [hus, hbN, hbdU, hblk0, hssN] at hp65; dsimp only at hp65
+    rw [hus, hbN] at hp65; simp only at hp65
+    rw [hbdU, hblk0] at hp65; simp only at hp65
+    rw [hssN] at hp65
     simp only [Bool.and_eq_true] at hp65; exact hp65.2
   obtain ⟨na0, rfl, rfl, hna0⟩ := callArgsIs_1 hca1
   obtain ⟨np, nl, rfl, rfl, hnp, hnl⟩ := callArgsIs_2 hca4
@@ -1090,7 +1215,7 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
   let fr0 := (frame0 gN body #[] s.cells.size).setVal 0 (.int n)
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.int n] #[] s w fr0 s w :=
     enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) (v0 := .int n) hbN hsb (fun _ h => by simp at h)
+      (s := s) (w := w) (v0 := .int n) hbN hsb (fun _ _ h => by simp at h)
   have hfr0_0 : fr0.env[0]? = some (some (.int n)) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hblk_stmt : ∀ (k : Nat) st, blk.statements.toList[k]? = some st → blk.statements[k]? = some st := by
@@ -1140,9 +1265,9 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
       simp [stepInst, evalOp]
     obtain ⟨env2, hbind2, hbody3⟩ := hbody_inst_step hbody2 hsi2 ⟨by simp, by simp, by simp, by simp⟩
     have henv2 := bindVals_one_eq hbind2; subst henv2
-    have hevPtr : evalOp (((({} : HEnv).insert v0 (.int 256 n)).insert vBuf _).insert vPtr (.ptr st.blocks.size 0)) (.var vPtr) =
+    have hevPtr : evalOp (((({} : HEnv).insert v0 (.int 256 n)).insert vBuf (.agg [.ptr st.blocks.size 0, .int 256 n, .int 256 n])).insert vPtr (.ptr st.blocks.size 0)) (.var vPtr) =
         some (.ptr st.blocks.size 0) := by simp [evalOp]
-    have hevLen : evalOp (((({} : HEnv).insert v0 (.int 256 n)).insert vBuf _).insert vPtr (.ptr st.blocks.size 0)) (.var v0) =
+    have hevLen : evalOp (((({} : HEnv).insert v0 (.int 256 n)).insert vBuf (.agg [.ptr st.blocks.size 0, .int 256 n, .int 256 n])).insert vPtr (.ptr st.blocks.size 0)) (.var v0) =
         some (.int 256 n) := by
       simp only [evalOp, env_get_ne hvPtr0, env_get_ne hvBuf0, Std.TreeMap.getElem?_insert_self]
     let mbVal : Value := .agg #[.ptr e.addr, .int n, .int n]
@@ -1158,6 +1283,7 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
         zeroBytesN_sound (P := P) (regionLen := regionLen) (creations := creations)
           (rest := []) (s := s) (w := w1) hzbOk hrel1 he1 hbe (by omega) hnLt hcallZb
       cases hretZb
+    let stZ := st1.write (if n = 0 then .empty else .at st.blocks.size 0) (List.replicate n (MByte.byte 0))
     obtain ⟨hretZb, hGle2, hrel2, hwr2, hretN2⟩ :=
       zeroBytesN_sound (P := P) (regionLen := regionLen) (creations := creations)
         (rest := { fr4 with work := [], pending := some ⟨.define v4, #[]⟩ } :: rest)
@@ -1165,10 +1291,10 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
     cases hretZb
     have henv3 := bindVals_nil_eq hbind3; subst henv3
     have hbo4 := hbody_nil_eq hbody4; subst hbo4
-    have hevBufFinal : evalOp (((({} : HEnv).insert v0 (.int 256 n)).insert vBuf _).insert vPtr (.ptr st.blocks.size 0)) (.var vBuf) =
+    have hevBufFinal : evalOp (((({} : HEnv).insert v0 (.int 256 n)).insert vBuf (.agg [.ptr st.blocks.size 0, .int 256 n, .int 256 n])).insert vPtr (.ptr st.blocks.size 0)) (.var vBuf) =
         some (.agg [.ptr st.blocks.size 0, .int 256 n, .int 256 n]) := by
       simp only [evalOp, env_get_ne hvPtrBuf, Std.TreeMap.getElem?_insert_self]
-    have hoRet : o = .ret [.agg [.ptr st.blocks.size 0, .int 256 n, .int 256 n]] st3 := by
+    have hoRet : o = .ret [.agg [.ptr st.blocks.size 0, .int 256 n, .int 256 n]] stZ := by
       rcases hresU with ⟨_, htU, _⟩ | ⟨vals, htU, rfl⟩ | ⟨_, htU, _⟩
       · rw [htmU] at htU; simp [stepTerm, hevBufFinal] at htU
       · rw [htmU] at htU; simp [stepTerm, hevBufFinal] at htU; subst htU; rfl
@@ -1180,13 +1306,23 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
        by simp [fr1, fr0, frame0]; exact hblk_stmt 1 _ (by rw [hssN]; rfl), rfl⟩
     have hfr1_nf : fr1.env[nf.value]? = some (some mbVal) := by
       rw [hnf]; simpa [fr1] using setVal_env_self (fr := fr0) (v := v1) (x := mbVal) (by simp [fr0, frame0, hv1lt])
-    have hS1 := step_define_fwd (P := P) (host := specHost regionLen creations) (I := I)
+    have hS1 := step_define_forward (P := P) (host := specHost regionLen creations) (I := I)
       (rest := rest) (s := s) (w := w1) hat1 hfr1_nf (by simp [fr1, fr0, frame0, hv2lt])
     have hat2 : AtStmt fr2 blk ⟨sidD, .drop (.value vd)⟩ :=
       ⟨hfl, by simp [fr2, fr1, fr0, frame0, hentb, hblk0],
        by simp [fr2, fr1, fr0, frame0]; exact hblk_stmt 2 _ (by rw [hssN]; rfl), rfl⟩
+    have hvalD : fr2.env[vd]? = some (some mbVal) := by
+      rw [hvd]
+      by_cases h12 : v1 = v2
+      · subst h12; simp [fr2, Frame.succ, Frame.setVal, fr1, fr0, frame0, hv1lt]
+      · simp [fr2, Frame.succ, Frame.setVal, fr1, fr0, frame0, Ne.symm h12, hv1lt]
+    have htyD : ∃ tyD, fr2.body.values[vd]?.map (·.ty) = some tyD := by
+      rw [hvd]
+      have hlt : v1 < fr2.body.values.size := by simp [fr2, Frame.succ, fr1, fr0, frame0, hv1lt]
+      exact ⟨(fr2.body.values[v1]'hlt).ty, by simp [Array.getElem?_eq_getElem hlt]⟩
+    obtain ⟨tyD, htyD⟩ := htyD
     have hS2 := steps_drop_noop_value (P := P) (host := specHost regionLen creations) (I := I)
-      (rest := rest) (s := s) (w := w1) hat2 hnoop
+      (rest := rest) (s := s) (w := w1) hat2 hvalD htyD (by simpa [fr2, Frame.succ, fr1, fr0, frame0] using hnoop)
     have hat3 : AtStmt fr3 blk ⟨sid3, .define v3 (.projectValue pv #[.field 0])⟩ :=
       ⟨hfl, by simp [fr3, fr2, fr1, fr0, frame0, hentb, hblk0],
        by simp [fr3, fr2, fr1, fr0, frame0]; exact hblk_stmt 3 _ (by rw [hssN]; rfl), rfl⟩
@@ -1198,9 +1334,11 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
         define_eq (by simp [fr3, fr2, fr1, fr0, frame0, hv3lt])
       have hnxt : ((fr3.setVal v3 (.ptr e.addr)).next : InterpM Fe.EVM.Env World Frame) = pure fr4 :=
         next_eq hat3.flags hat3.block hat3.stmt
+      have hproj : (#[Step.field 0].foldlM (projectValue fr3) mbVal : InterpM Fe.EVM.Env World Value) = pure (.ptr e.addr) := by
+        simp [mbVal, projectValue, expectSome_some]
       unfold StepTo; rw [step_atStmt P (specHost regionLen creations) hat3]
-      simp only [execStatement, statementWork, evalExpr, Frame.value, hfr3_pv, expectSome_some,
-        mbVal, Value.get, Array.getElem?_eq_getElem (by decide : 0 < 3), pure_bind, hdef, hnxt]
+      simp only [execStatement, statementWork, evalExpr, Frame.value, hfr3_pv, 
+        pure_bind, hproj, hdef, hnxt]
       rfl
     have hat4 : AtStmt fr4 blk ⟨sid4, .define v4 (.call sp4 zbN #[np, nl] #[])⟩ :=
       ⟨hfl, by simp [fr4, fr3, fr2, fr1, fr0, frame0, hentb, hblk0],
@@ -1225,23 +1363,19 @@ theorem memBufferNewN_sound {S : HSection} {P : Program} {regionLen : Nat}
         blk, some nr, by simp [fr5, fr4, fr3, fr2, fr1, fr0, frame0, hentb, hblk0],
         by rw [show fr5.stmt = 5 by simp [fr5, fr4, fr3, fr2, fr1, fr0, frame0], ← Array.getElem?_toList, hssN]; rfl,
         htmN, by simp [RetVal, hfr5_nr]⟩
-    have hblks3 : ∀ k < st.blocks.size, st3.blocks[k]? = st.blocks[k]? := by
+    have hblks3 : ∀ k < st.blocks.size, stZ.blocks[k]? = st.blocks[k]? := by
       intro k hk
-      have hwrNe : st3.blocks[k]? = st1.blocks[k]? := by
-        -- st3 writes into block st.blocks.size (which is ≠ k since k < st.blocks.size)
-        have hlt1 : st.blocks.size < st1.blocks.size := by
-          obtain ⟨blk1, hget1, _, _, _⟩ := hrel1.heap.block e he1
-          rw [hbe] at hget1; exact (Array.getElem?_eq_some_iff.mp hget1).1
+      have hwrNe : stZ.blocks[k]? = st1.blocks[k]? := by
         by_cases hn0 : n = 0
-        · simp [hn0, Fe.Sonatina.H.State.write]
-        · simp only [hn0, ↓reduceIte]
-          exact Fe.Sonatina.H.blocks_write_ne st1 st.blocks.size 0 _ k (by omega)
+        · simp [stZ, hn0, Fe.Sonatina.H.State.write]
+        · simp only [stZ, hn0, ↓reduceIte]
+          exact blocks_write_at_ne st1 st.blocks.size 0 _ k (by omega)
       rw [hwrNe, hblks1 k hk]
-    have hreq3 : st3.heapReq = st.heapReq + align32 n := by
+    have hreq3 : stZ.heapReq = st.heapReq + align32 n := by
       by_cases hn0 : n = 0
-      · simpa [hn0, Fe.Sonatina.H.State.write] using hreq1
-      · simpa [hn0, Fe.Sonatina.H.State.write] using hreq1
-    refine ⟨st.blocks.size, e, _, st3, _, hoRet,
+      · simpa [stZ, hn0, Fe.Sonatina.H.State.write] using hreq1
+      · simpa [stZ, hn0, Fe.Sonatina.H.State.write] using hreq1
+    refine ⟨st.blocks.size, e, _, stZ, _, hoRet, Nat.le_refl _,
       by simp [hG1Eq], hbe, helen, hreq3, by simp [hG1Eq], by simp [hG1Eq], by simp [hG1Eq],
       hblks3, W.le_trans hGle1 hGle2, hrel2, by simpa using hwr2,
       ⟨fr0, s, w, fr5, hent0, hS0.trans (.step hS1 (hS2.trans (.step hS3 hS4))), hAtRet⟩⟩
@@ -1279,7 +1413,8 @@ theorem dynStringEncodedSize_sound {S : HSection} {P : Program} {regionLen : Nat
   split at hrest; swap; · cases hrest
   rename_i vSz a0 rSz blk hbdU htmU hblk0
   simp only [Bool.and_eq_true, beq_iff_eq, Array.isEmpty_iff] at hrest
-  obtain ⟨⟨⟨rfl, rfl⟩, _⟩, hstN⟩ := hrest
+  obtain ⟨⟨⟨ha0, hrSz⟩, _⟩, hstN⟩ := hrest
+  rw [ha0] at hbdU; rw [hrSz] at htmU
   split at hstN; swap; · cases hstN
   rename_i sid1 v1 pl md nr hssN htmN
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hstN
@@ -1312,20 +1447,23 @@ theorem dynStringEncodedSize_sound {S : HSection} {P : Program} {regionLen : Nat
   let fr0 := (frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell cStr []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell cStr [])] #[] s w fr0 s w :=
     enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun _ _ => ⟨_, rfl⟩)
+      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun i hi _ => by cases Nat.lt_one_iff.mp hi; exact ⟨_, rfl⟩)
   have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell cStr []))) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hstmts : blk.statements = #[⟨sid1, .define v1 (.load pl md)⟩] := by
     have := congrArg Array.mk hssN; simpa using this
   have hplB' : pl.base = .capabilityTarget 0 := by
-    cases hb' : pl.base <;> simp [hb', BEq.beq, instBEqPlaceBase] at hplB
-    rename_i k; simp at hplB; subst hplB; rfl
+    cases hb' : pl.base with
+    | capabilityTarget k =>
+      rw [hb'] at hplB; simp only [BEq.beq] at hplB
+      change (k == 0) = true at hplB; rw [beq_iff_eq] at hplB; subst hplB; rfl
+    | _ => rw [hb'] at hplB; cases hplB
   have hplP' := projFieldIs_eq hplP
   have hat0 : AtStmt fr0 blk ⟨sid1, .define v1 (.load pl md)⟩ :=
     ⟨hfl, by simp [fr0, frame0, hentb, hblk0], by simp [fr0, frame0, hstmts], rfl⟩
-  have hS0 := steps_load_capField_gen (P := P) (host := specHost regionLen creations) (I := I)
-    (rest := rest) (s := s) (w := w) (fidx := 2) (y := .int encU)
-    hat0 hplB' hplP' hfr0_0 hvi0 hti0 htk0 hsi0 hsk0 hfi2 hc (by simp [Value.get])
+  have hS0 := steps_load_capField_ds (P := P) (host := specHost regionLen creations) (I := I)
+    (rest := rest) (s := s) (w := w)
+    hat0 hplB' hplP' hfr0_0 hvi0 hti0 htk0 hsi0 hsk0 hfi2 hc rfl
     (by simp [fr0, frame0, hv1lt])
   let fr1 := (fr0.setVal v1 (.int encU)).succ
   have hfr1_r : fr1.env[nr.value]? = some (some (.int encU)) := by
@@ -1371,7 +1509,7 @@ theorem dynStringPayloadSize_sound {S : HSection} {P : Program} {regionLen : Nat
   let fr0 := (frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell cStr []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell cStr [])] #[] s w fr0 s w :=
     enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun _ _ => ⟨_, rfl⟩)
+      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun i hi _ => by cases Nat.lt_one_iff.mp hi; exact ⟨_, rfl⟩)
   have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell cStr []))) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hstmts : blk.statements = #[⟨sid1, .define v1 (.call sp1 esN #[a0N] #[])⟩] := by
@@ -1437,13 +1575,15 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at hrest; swap; · cases hrest
   rename_i vPs psU a0 bidDyn bidElse hbd1 htm1
   simp only [Bool.and_eq_true, beq_iff_eq] at hrest
-  obtain ⟨rfl, hdyn⟩ := hrest
+  obtain ⟨ha0, hdyn⟩ := hrest
+  rw [ha0] at hbd1
   split at hdyn; swap; · cases hdyn
   rename_i bDyn hbDyn
   split at hdyn; swap; · cases hdyn
   rename_i vAdd vOvf aPs aOvf bidPan bidRet hbDynBd hbDynTm
   simp only [Bool.and_eq_true, beq_iff_eq] at hdyn
-  obtain ⟨⟨rfl, rfl⟩, hpan⟩ := hdyn
+  obtain ⟨⟨haPs, haOvf⟩, hpan⟩ := hdyn
+  rw [haPs] at hbDynBd; rw [haOvf] at hbDynTm
   split at hpan; swap; · cases hpan
   rename_i bPan bRet nb0 nb1 hbPan hbRet hnb0 hnb1
   simp only [Bool.and_eq_true, List.isEmpty_iff, Array.isEmpty_iff, beq_iff_eq, bne_iff_ne] at hpan
@@ -1475,7 +1615,7 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
   let fr0 := (frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell cStr []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell cStr [])] #[] s w fr0 s w :=
     enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun _ _ => ⟨_, rfl⟩)
+      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun i hi _ => by cases Nat.lt_one_iff.mp hi; exact ⟨_, rfl⟩)
   have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell cStr []))) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hnb0_stmt : ∀ (k : Nat) st, nb0.statements.toList[k]? = some st → nb0.statements[k]? = some st := by
@@ -1517,7 +1657,7 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
     ⟨hfl, by simp [fr1, fr0, frame0, hentb, hnb0], by simp [fr1, fr0, frame0]; exact hnb0_stmt 1 _ (by rw [hnb0Stmts]; rfl), rfl⟩
   have hfr1_f1 : fr1.env[f1.value]? = some (some (.int encU)) := by
     rw [hf1]; simpa [fr1] using setVal_env_self (fr := fr0) (v := v1) (x := .int encU) (by simp [fr0, frame0, hv1lt])
-  have hS1 := step_define_fwd (P := P) (host := specHost regionLen creations) (I := I)
+  have hS1 := step_define_forward (P := P) (host := specHost regionLen creations) (I := I)
     (rest := rest) (s := s) (w := w) hat1 hfr1_f1 (by simp [fr1, fr0, frame0, hv2lt])
   let fr2 := (fr1.setVal v2 (.int encU)).succ
   have hat2 : AtStmt fr2 nb0 ⟨sid3, .define vDyn (.const cDyn)⟩ :=
@@ -1541,7 +1681,7 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
   have hatB1_0 : AtStmt frB1 nb1 ⟨sid4, .define v32 (.const c32)⟩ :=
     ⟨hfl, by simp [frB1, Frame.goto, fr3, fr2, fr1, fr0, frame0, hnb1],
      by simp [frB1, Frame.goto]; exact hnb1_stmt 0 _ (by rw [hnb1Stmts]; rfl), rfl⟩
-  have hS3 := Fe.Link2.step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
+  have hS3 := step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
     (rest := rest) (s := s) (w := w) hatB1_0 (by decide : 32 < 2 ^ 256) (sconstInt?_to_is hc32)
     (by simp [frB1, Frame.goto, fr3, fr2, fr1, fr0, frame0, hv32Lt])
   let frB1_1 := (frB1.setVal v32 (.int 32)).succ
@@ -1560,14 +1700,16 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
     (rest := rest) (s := s) (w := w) hatB1_1 (by simp [frB1_1, frB1, Frame.goto, fr3, fr2, fr1, fr0, frame0, hlAdd, hv32U256])
     hfrB1_1_l hfrB1_1_r (by decide) hencLt (by simp [frB1_1, frB1, Frame.goto, fr3, fr2, fr1, fr0, frame0, hvResLt])
   have hPreN : Steps P (specHost regionLen creations) I ⟨fr0 :: rest⟩ s w ⟨frB1_1 :: rest⟩ s w :=
-    hS0.trans (.step hS1 (.step hS2 (.step hbr hS3)))
+    hS0.trans (.step hS1 (.step hS2 (.step hbr (.single hS3))))
   constructor
   · intro hlt
     have huadd : stepInst S.ctx I (({} : HEnv).insert v0 (.agg [v0U, v1U, .int 256 encU]) |>.insert vPs (.int 256 encU)) st
         (.base (.ovf .uaddo (.imm 256 32) (.var vPs))) = .ok [.int 256 (32 + encU), .int 1 0] st := by
       have hcond : decide (32 + encU ≥ 2 ^ 256) = false := by simp; omega
       simp [stepInst, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
-        Fe.Sonatina.H.Val.word, Fe.Sonatina.H.Val.bits, Fe.Sonatina.OvfOp.eval, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic, Nat.mod_eq_of_lt hlt, hcond]
+        Fe.Sonatina.H.Val.word, Fe.Sonatina.H.Val.bits, Fe.Sonatina.OvfOp.eval, Fe.Sonatina.H.binVal,
+        Fe.Sonatina.BinOp.generic, Fe.Sonatina.BinOp.eval, Fe.Sonatina.wrap]
+      omega
     obtain ⟨env2, hbv2, hbmDyn'⟩ := hbody_inst_step hbmDyn huadd ⟨by simp, by simp, by simp, by simp⟩
     have henv2 := bindVals_two_eq hbv2; subst henv2
     have hboDyn := hbody_nil_eq hbmDyn'; subst hboDyn
@@ -1579,7 +1721,7 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
         have hbidRet := hblock_id_eq hbRet
         obtain ⟨boR, hbmR, hresR⟩ := hblocks_step_body (hbidRet ▸ hbRet) hbRetPh (hbidRet ▸ hnext)
         rw [hbRetBd] at hbmR; have hboR := hbody_nil_eq hbmR; subst hboR
-        have hevAdd : evalOp (((({} : HEnv).insert v0 _).insert vPs _).insert vAdd (.int 256 (32 + encU)) |>.insert vOvf (.int 1 0)) (.var vAdd) =
+        have hevAdd : evalOp (((({} : HEnv).insert v0 (.agg [v0U, v1U, .int 256 encU])).insert vPs (.int 256 encU)).insert vAdd (.int 256 (32 + encU)) |>.insert vOvf (.int 1 0)) (.var vAdd) =
             some (.int 256 (32 + encU)) := by
           simp only [evalOp, env_get_ne hvAddOvf.symm, Std.TreeMap.getElem?_insert_self]
         rcases hresR with ⟨_, htR, _⟩ | ⟨vals, htR, rfl⟩ | ⟨_, htR, _⟩
@@ -1604,7 +1746,9 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
         (.base (.ovf .uaddo (.imm 256 32) (.var vPs))) = .ok [.int 256 ((32 + encU) % 2 ^ 256), .int 1 1] st := by
       have hcond : decide (32 + encU ≥ 2 ^ 256) = true := by simp; omega
       simp [stepInst, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
-        Fe.Sonatina.H.Val.word, Fe.Sonatina.H.Val.bits, Fe.Sonatina.OvfOp.eval, Fe.Sonatina.H.binVal, Fe.Sonatina.BinOp.generic, hcond]
+        Fe.Sonatina.H.Val.word, Fe.Sonatina.H.Val.bits, Fe.Sonatina.OvfOp.eval, Fe.Sonatina.H.binVal,
+        Fe.Sonatina.BinOp.generic, Fe.Sonatina.BinOp.eval, Fe.Sonatina.wrap]
+      omega
     obtain ⟨env2, hbv2, hbmDyn'⟩ := hbody_inst_step hbmDyn huadd ⟨by simp, by simp, by simp, by simp⟩
     have henv2 := bindVals_two_eq hbv2; subst henv2
     have hboDyn := hbody_nil_eq hbmDyn'; subst hboDyn
@@ -1617,12 +1761,13 @@ theorem abiFieldSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat}
         obtain ⟨boP, hbmP, hresP⟩ := hblocks_step_body (hbidPan ▸ hbPan) hbPanPh (hbidPan ▸ hnext)
         rw [hbPanBd] at hbmP; have hboP := hbody_nil_eq hbmP; subst hboP
         rcases hresP with ⟨_, htP, _⟩ | ⟨_, htP, _⟩ | ⟨outP, htP, rfl⟩
-        · rw [hbPanTm] at htP; simp [stepTerm, evalOp] at htP
-        · rw [hbPanTm] at htP; simp [stepTerm, evalOp] at htP
+        · rw [hbPanTm] at htP; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar] at htP
+        · rw [hbPanTm] at htP; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar] at htP
         · rw [hbPanTm] at htP
           simp only [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Bool.and_self, ↓reduceIte,
-            Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, Fe.Sonatina.H.HTerm.step_revertWord] at htP
-          cases htP; congr 3
+            Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at htP
+          cases htP
+          exact congrArg (fun d => FOut.halt (.ends (.error (.revert d)))) (revertWordData_panic 17)
       · rw [hbDynTm] at ht; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at ht
       · rw [hbDynTm] at ht; simp [stepTerm, evalOp, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at ht
     exact ⟨hoU, .inr ⟨fr0, s, w, ⟨frB1_1 :: rest⟩, s, w, hent0, hPreN, hAddN.2 hge⟩⟩
@@ -1668,7 +1813,7 @@ theorem abiSingleRootSizeDyn_sound {S : HSection} {P : Program} {regionLen : Nat
   let fr0 := (frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell cStr []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell cStr [])] #[] s w fr0 s w :=
     enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun _ _ => ⟨_, rfl⟩)
+      (s := s) (w := w) (v0 := .ref (.cell cStr [])) hbN hsb (fun i hi _ => by cases Nat.lt_one_iff.mp hi; exact ⟨_, rfl⟩)
   have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell cStr []))) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hstmts : blk.statements = #[⟨sid1, .define v1 (.call sp1 afsN #[a0N] #[])⟩] := by
@@ -1744,7 +1889,8 @@ theorem abiFrameLen_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at hrest; swap; · cases hrest
   rename_i vLen a0 rLen blk hbdU htmU hblk0
   simp only [Bool.and_eq_true, beq_iff_eq, Array.isEmpty_iff] at hrest
-  obtain ⟨⟨⟨rfl, rfl⟩, _⟩, hstN⟩ := hrest
+  obtain ⟨⟨⟨ha0, hrLen⟩, _⟩, hstN⟩ := hrest
+  rw [ha0] at hbdU; rw [hrLen] at htmU
   split at hstN; swap; · cases hstN
   rename_i sid1 v1 pl md nr hssN htmN
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hstN
@@ -1775,20 +1921,23 @@ theorem abiFrameLen_sound {S : HSection} {P : Program} {regionLen : Nat}
   let fr0 := (frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell cFrm []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell cFrm [])] #[] s w fr0 s w :=
     enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) (v0 := .ref (.cell cFrm [])) hbN hsb (fun _ _ => ⟨_, rfl⟩)
+      (s := s) (w := w) (v0 := .ref (.cell cFrm [])) hbN hsb (fun i hi _ => by cases Nat.lt_one_iff.mp hi; exact ⟨_, rfl⟩)
   have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell cFrm []))) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hstmts : blk.statements = #[⟨sid1, .define v1 (.load pl md)⟩] := by
     have := congrArg Array.mk hssN; simpa using this
   have hplB' : pl.base = .capabilityTarget 0 := by
-    cases hb' : pl.base <;> simp [hb', BEq.beq, instBEqPlaceBase] at hplB
-    rename_i k; simp at hplB; subst hplB; rfl
+    cases hb' : pl.base with
+    | capabilityTarget k =>
+      rw [hb'] at hplB; simp only [BEq.beq] at hplB
+      change (k == 0) = true at hplB; rw [beq_iff_eq] at hplB; subst hplB; rfl
+    | _ => rw [hb'] at hplB; cases hplB
   have hplP' := projFieldIs_eq hplP
   have hat0 : AtStmt fr0 blk ⟨sid1, .define v1 (.load pl md)⟩ :=
     ⟨hfl, by simp [fr0, frame0, hentb, hblk0], by simp [fr0, frame0, hstmts], rfl⟩
-  have hS0 := steps_load_capField_gen (P := P) (host := specHost regionLen creations) (I := I)
-    (rest := rest) (s := s) (w := w) (fidx := 1) (y := .int lenU)
-    hat0 hplB' hplP' hfr0_0 hvi0 hti0 htk0 hsi0 hsk0 hfi1 hc (by simp [Value.get])
+  have hS0 := steps_load_capField_ds (P := P) (host := specHost regionLen creations) (I := I)
+    (rest := rest) (s := s) (w := w)
+    hat0 hplB' hplP' hfr0_0 hvi0 hti0 htk0 hsi0 hsk0 hfi1 hc rfl
     (by simp [fr0, frame0, hv1lt])
   let fr1 := (fr0.setVal v1 (.int lenU)).succ
   have hfr1_r : fr1.env[nr.value]? = some (some (.int lenU)) := by
@@ -1825,9 +1974,9 @@ theorem copyRaw_sound {S : HSection} {P : Program} {regionLen : Nat}
   intro bs rd w' st' G'
   obtain ⟨hevm, _, hGle, hRel', hwr'⟩ := StRel.mcopyRange (I := I) hrel hdst hsrc hdFit hsFit hsrcWr
   have hdstLt : dst.addr + dstOff < 2 ^ 256 := by
-    have := hrel.heap.inMem dst hdst; have := hrel.world.2.2.2.2.1; omega
+    have := hrel.heap.inMem dst hdst; have := hrel.heap.memLt; have : UInt256.size = 2 ^ 256 := rfl; omega
   have hsrcLt : src.addr + srcOff < 2 ^ 256 := by
-    have := hrel.heap.inMem src hsrc; have := hrel.world.2.2.2.2.1; omega
+    have := hrel.heap.inMem src hsrc; have := hrel.heap.memLt; have : UInt256.size = 2 ^ 256 := rfl; omega
   unfold copyRawOk at hok
   split at hok; swap; · cases hok
   rename_i vDst vSrc vLen b1 body hus hbN
@@ -1836,7 +1985,8 @@ theorem copyRaw_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at hrest; swap; · cases hrest
   rename_i aD aS aL blk hbdU htmU hblk0
   simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Array.isEmpty_iff] at hrest
-  obtain ⟨⟨⟨⟨⟨⟨⟨hvDS, hvDL⟩, hvSL⟩, rfl⟩, rfl⟩, rfl⟩, _⟩, hstN⟩ := hrest
+  obtain ⟨⟨⟨⟨⟨⟨⟨hvDS, hvDL⟩, hvSL⟩, haD⟩, haS⟩, haL⟩, _⟩, hstN⟩ := hrest
+  rw [haD, haS, haL] at hbdU
   split at hstN; swap; · cases hstN
   rename_i sid0 vMc sp0 mcN args effs hssN htmN
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hstN
@@ -1865,7 +2015,7 @@ theorem copyRaw_sound {S : HSection} {P : Program} {regionLen : Nat}
         some (.int 256 len) := by simp [evalOp]
     have hStep : stepInst S.ctx I (((({} : HEnv).insert vDst (.ptr dst.block dstOff)).insert vSrc (.ptr src.block srcOff)).insert vLen (.int 256 len)) st
         (.base (.evm .mcopy [.var vDst, .var vSrc, .var vLen])) = .ok [] st' := by
-      simp [stepInst, List.mapM_cons, List.mapM_nil, hEvD, hEvS, hEvL, hevm]
+      simp [stepInst, List.mapM_cons, List.mapM_nil, hEvD, hEvS, hEvL, Fe.Sonatina.H.Val.isScalar, hevm, st', rd, bs]
     obtain ⟨env1, hbv1, hbm1'⟩ := hbody_inst_step hbm1 hStep ⟨by simp, by simp, by simp, by simp⟩
     have hbo1 := hbody_nil_eq hbm1'; subst hbo1
     have hoU : o = .ret [] st' := by
@@ -1896,9 +2046,11 @@ theorem copyRaw_sound {S : HSection} {P : Program} {regionLen : Nat}
       have := congrArg Array.mk hssN; simpa using this
     have hat0 : AtStmt fr0 blk ⟨sid0, .define vMc (.call sp0 mcN #[na0, na1, na2] #[])⟩ :=
       ⟨hfl, by simp [fr0, frame0, hentb, hblk0], by simp [fr0, frame0, hstmts], rfl⟩
-    have hStepN := step_call_mcopy (regionLen := regionLen) (creations := creations)
+    have hStepN := step_call_mcopy (regionLen := regionLen) (creations := creations) (I := I)
+      (rest := rest) (s := s) (w := w)
       hat0 hfn hfk hpsz hp0 hp1 hp2 (by rw [hna0]; exact hfr0_0) (by rw [hna1]; exact hfr0_1)
-      (by rw [hna2]; exact hfr0_2) hdstLt hsrcLt hlenLt (by simp [fr0, frame0, hvMcLt])
+      (by rw [hna2]; exact hfr0_2) hdstLt hsrcLt hlenLt
+      (Nat.le_trans (by omega) (hrel.heap.inMem src hsrc).2) (by simp [fr0, frame0, hvMcLt])
     let fr1 := (fr0.setVal vMc .unit).succ
     have hAtRet : AtReturn fr1 .unit :=
       ⟨rfl, rfl, rfl, fun s' => by rw [applyFlags_eq (fr := fr1) hfl]; rfl,
@@ -1942,7 +2094,8 @@ theorem copySlice_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at hrest; swap; · cases hrest
   rename_i vSrc ptrU aSl0 vLen lenU aSl1 crU aDst aSrc aLen blk hbdU htmU hblk0
   simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Array.isEmpty_iff] at hrest
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvDSl, hvSSl⟩, hvSD⟩, hvLD⟩, hvLS⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, _⟩, hstN⟩ := hrest
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvDSl, hvSSl⟩, hvSD⟩, hvLD⟩, hvLS⟩, haSl0⟩, haSl1⟩, haDst⟩, haSrc⟩, haLen⟩, _⟩, hstN⟩ := hrest
+  rw [haSl0, haSl1, haDst, haSrc, haLen] at hbdU
   split at hstN; swap; · cases hstN
   rename_i sid0 vP sp0 ptrN aP eP sid1 vL sp1 lenN aL eL sid2 vC sp2 crN aC eC hssN htmN
   simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at hstN
@@ -1969,8 +2122,10 @@ theorem copySlice_sound {S : HSection} {P : Program} {regionLen : Nat}
   let fr0 := ((frame0 gN body #[] s.cells.size).setVal 0 (.ptr (dst.addr + dstOff))).setVal 1 (.ref (.cell cSl []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ptr (dst.addr + dstOff), .ref (.cell cSl [])] #[] s w fr0 s w :=
     enterSimpleBody2 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) hbN hsb (fun i _ h => by
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at h; subst h; exact ⟨_, rfl⟩)
+      (s := s) (w := w) hbN hsb (fun i hi h => by
+        cases i with
+        | zero => simp at h
+        | succ j => cases j with | zero => exact ⟨_, rfl⟩ | succ _ => omega)
   have hfr0_0 : fr0.env[0]? = some (some (.ptr (dst.addr + dstOff))) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hfr0_1 : fr0.env[1]? = some (some (.ref (.cell cSl []))) := by
@@ -1986,9 +2141,9 @@ theorem copySlice_sound {S : HSection} {P : Program} {regionLen : Nat}
       (by simp [List.mapM_cons, List.mapM_nil, evalOp]) with
     ⟨vals1, st1, env1, hcallP, hbv1, hbm2⟩ | ⟨out, hcallP, _⟩
   swap
-  · have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]) hcallP
+  · have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]; have := hrel.heap.inMem src hsrc; have := hrel.heap.memLt; have : UInt256.size = 2 ^ 256 := rfl; omega) hcallP
     cases hretP
-  have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]) hcallP
+  have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]; have := hrel.heap.inMem src hsrc; have := hrel.heap.memLt; have : UInt256.size = 2 ^ 256 := rfl; omega) hcallP
   cases hretP
   have henv1 := bindVals_one_eq hbv1; subst henv1
   have hEvSl1 : evalOp (((({} : HEnv).insert vDst (.ptr dst.block dstOff)).insert vSl (.ptr objBlk 0)).insert vSrc (.ptr src.block srcOff)) (.var vSl) =
@@ -1998,9 +2153,9 @@ theorem copySlice_sound {S : HSection} {P : Program} {regionLen : Nat}
       (by simp [List.mapM_cons, List.mapM_nil, hEvSl1]) with
     ⟨vals2, st2, env2, hcallL, hbv2, hbm3⟩ | ⟨out, hcallL, _⟩
   swap
-  · have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits, hlenLt]) hcallL
+  · have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits]; omega) hcallL
     cases hretL
-  have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits, hlenLt]) hcallL
+  have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits]; omega) hcallL
   cases hretL
   have henv2 := bindVals_one_eq hbv2; subst henv2
   have hEvD2 : evalOp ((((({} : HEnv).insert vDst (.ptr dst.block dstOff)).insert vSl (.ptr objBlk 0)).insert vSrc (.ptr src.block srcOff)).insert vLen (.int 256 len)) (.var vDst) =
@@ -2103,7 +2258,8 @@ theorem abiFrameCopyFrom_sound {S : HSection} {P : Program} {regionLen : Nat}
   intro bs rd w' st' G'
   have hlenLt : len < 2 ^ 256 := by omega
   have hmemDst := hrel.heap.inMem dst hdst
-  have hmsz := hrel.world.2.2.2.2.1
+  have hmsz := hrel.heap.memLt
+  have h256 : UInt256.size = 2 ^ 256 := rfl
   have hboffLt : baseOff + off < 2 ^ 256 := by omega
   have haddrLt : dst.addr + baseOff + off < 2 ^ 256 := by omega
   unfold abiFrameCopyFromOk at hok
@@ -2115,12 +2271,13 @@ theorem abiFrameCopyFrom_sound {S : HSection} {P : Program} {regionLen : Nat}
   rename_i vLen lenU aSl0 vSub subTy sliceU aFrm aOff aLen vDst aSub copyU aDst aSl1 blk hbdU htmU hblk0
   simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Array.isEmpty_iff] at hrest
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨_, hvFO⟩, hvFSl⟩, hvOSl⟩, hvLF⟩, hvLO⟩, hvLSl⟩, hvSubSl⟩, hvDstSl⟩,
-    rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, _⟩, hstN⟩ := hrest
+    haSl0⟩, haFrm⟩, haOff⟩, haLen⟩, haSub⟩, haDst⟩, haSl1⟩, _⟩, hstN⟩ := hrest
+  rw [haSl0, haFrm, haOff, haLen, haSub, haDst, haSl1] at hbdU
   split at hstN; swap; · cases hstN
   rename_i sid0 vL sp0 lenN aL eL sid1 vL256 sc dstTy sid2 vSubN sp2 sliceN aS eS sid3 vSubF fSub sid4 vDstN pv pth sid5 vC sp5 copyN aC eC hssN htmN
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at hstN
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvLLt, hvL256Lt⟩, hvSubNLt⟩, hvSubFLt⟩, hvDstNLt⟩, hvCLt⟩,
-    hvL0⟩, hvL1⟩, hvL2⟩, hvL256_0⟩, hvL256_1⟩, hvL256_2⟩, hvSubN2⟩, hvSubF2⟩, hvDstN2⟩, hdstTy⟩,
+    hvL0⟩, hvL1⟩, hvL2⟩, hvL256_0⟩, hvL256_1⟩, hvL256_2⟩, hvSubN2⟩, hvSubF2⟩, hvDstN2⟩, hvLInt⟩, hdstTy⟩,
     hcaL⟩, hsc⟩, hcaS⟩, hfSub⟩, hpv⟩, hpth⟩, hcaC⟩, hlenOk⟩, hsliceOk⟩, hcopyOk⟩ := hstN
   obtain ⟨oL, rfl, rfl, hoL⟩ := callArgsIs_1 hcaL
   obtain ⟨oS0, oS1, oS2, rfl, rfl, hoS0, hoS1, hoS2⟩ := callArgsIs_3 hcaS
@@ -2146,9 +2303,13 @@ theorem abiFrameCopyFrom_sound {S : HSection} {P : Program} {regionLen : Nat}
   let fr0 := (((frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell cFrm []))).setVal 1 (.int off)).setVal 2 (.ref (.cell cSl []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell cFrm []), .int off, .ref (.cell cSl [])] #[] s w fr0 s w :=
     enterSimpleBody3 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) hbN hsb (fun i _ h => by
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-        rcases h with rfl | rfl <;> exact ⟨_, rfl⟩)
+      (s := s) (w := w) hbN hsb (fun i hi h => by
+        cases i with
+        | zero => exact ⟨_, rfl⟩
+        | succ j =>
+          cases j with
+          | zero => simp at h
+          | succ k => cases k with | zero => exact ⟨_, rfl⟩ | succ _ => omega)
   have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell cFrm []))) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hfr0_1 : fr0.env[1]? = some (some (.int off)) := by
@@ -2166,9 +2327,9 @@ theorem abiFrameCopyFrom_sound {S : HSection} {P : Program} {regionLen : Nat}
       (by simp [List.mapM_cons, List.mapM_nil, evalOp]) with
     ⟨vals1, st1, env1, hcallL, hbv1, hbm2⟩ | ⟨out, hcallL, _⟩
   swap
-  · have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits, hlenLt]) hcallL
+  · have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits]; omega) hcallL
     cases hretL
-  have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits, hlenLt]) hcallL
+  have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits]; omega) hcallL
   cases hretL
   have henv1 := bindVals_one_eq hbv1
   have hEvF1 : evalOp env1 (.var vFrm) = some (.agg [.ptr dst.block baseOff, .int 256 flen]) := by
@@ -2225,7 +2386,7 @@ theorem abiFrameCopyFrom_sound {S : HSection} {P : Program} {regionLen : Nat}
     · rw [htmU] at ht; simp [stepTerm] at ht; subst ht; rfl
     · rw [htmU] at ht; simp [stepTerm] at ht
   have haddAssoc : dst.addr + (baseOff + off) = dst.addr + baseOff + off := (Nat.add_assoc _ _ _).symm
-  rw [haddAssoc] at hretCN
+  rw [haddAssoc] at hretCN hRel'
   refine ⟨hoU, hGle, hRel', hwr', ?_⟩
   -- Step N across the 6 statements (with clear_value checkpoint at fr3)
   have hat0 : AtStmt fr0 blk ⟨sid0, .define vL (.call sp0 lenN #[oL] #[])⟩ :=
@@ -2241,7 +2402,8 @@ theorem abiFrameCopyFrom_sound {S : HSection} {P : Program} {regionLen : Nat}
   have hfr1_L : fr1.env[sc.value]? = some (some (.int len)) := by
     rw [hsc]; simpa [fr1] using setVal_env_self (fr := fr0) (v := vL) (x := .int len) (by simp [fr0, frame0, hvLLt])
   have hS1 := step_define_scalarCast_u256 (P := P) (host := specHost regionLen creations) (I := I)
-    (rest := rest) (s := s) (w := w) hat1 hdstTy hfr1_L hlenLt (by simp [fr1, fr0, frame0, hvL256Lt])
+    (rest := rest) (s := s) (w := w) hat1 (by simp [fr1, fr0, frame0, hsc, hvLInt]) hdstTy hfr1_L hlenLt
+    (by simp [fr1, fr0, frame0, hvL256Lt])
   have hat2 : AtStmt fr2 blk ⟨sid2, .define vSubN (.call sp2 sliceN #[oS0, oS1, oS2] #[])⟩ :=
     ⟨hfl, by simp [fr2, fr1, fr0, frame0, hentb, hblk0], by simp [fr2, fr1, fr0, frame0]; exact hblk_stmt 2 _ (by rw [hssN]; rfl), rfl⟩
   have hfr2_0 : fr2.env[0]? = some (some (.ref (.cell cFrm []))) := by
@@ -2268,7 +2430,7 @@ theorem abiFrameCopyFrom_sound {S : HSection} {P : Program} {regionLen : Nat}
   have hat3 : AtStmt fr3 blk ⟨sid3, .define vSubF (.forward fSub)⟩ :=
     ⟨by rw [hfr3_b]; exact hfl, by rw [hfr3_b, hfr3_bl]; exact hblk0,
      by rw [hfr3_st]; exact hblk_stmt 3 _ (by rw [hssN]; rfl), rfl⟩
-  have hS3 := step_define_fwd (P := P) (host := specHost regionLen creations) (I := I)
+  have hS3 := step_define_forward (P := P) (host := specHost regionLen creations) (I := I)
     (rest := rest) (s := s) (w := w) hat3 (by rw [hfSub]; exact hfr3_Sub) (by rw [hfr3_sz]; exact hvSubFLt)
   have hat4 : AtStmt fr4 blk ⟨sid4, .define vDstN (.projectValue pv pth)⟩ :=
     ⟨by simp [fr4, hfr3_b, hfl], by simp [fr4, hfr3_b, hfr3_bl, hblk0],
@@ -2315,11 +2477,11 @@ theorem dynStringEncodedSpanN_sound {P : Program} {regionLen : Nat}
       (∃ fr0, EnterOk P (specHost regionLen creations) I gN #[.ref (.cell c0 [])] #[] s w fr0 s w ∧
         Steps P (specHost regionLen creations) I ⟨fr0 :: caller :: rest⟩ s w ⟨caller' :: rest⟩ s1 w) ∧
       (∀ (s' : InterpState) (w' : World) (callerEnd : Frame) (rest' : List Frame),
-        callerEnd.work = [] →
+        callerEnd.pending = some ⟨.slide, #[]⟩ →
         (∃ blkEnd stEnd, callerEnd.body.blocks[callerEnd.block]? = some blkEnd ∧ blkEnd.statements[callerEnd.stmt]? = some stEnd) →
         NoFlags callerEnd.body →
         Steps P (specHost regionLen creations) I
-          ⟨suspended :: callerEnd :: rest'⟩ s' w' ⟨callerEnd.succ :: rest'⟩ s' w') := by
+          ⟨suspended :: callerEnd :: rest'⟩ s' w' ⟨{ callerEnd with pending := none, work := [] }.succ :: rest'⟩ s' w') := by
   unfold dynStringEncodedSpanNOk at hok
   simp only [Bool.and_eq_true] at hok
   obtain ⟨_, hbodyM⟩ := hok
@@ -2341,7 +2503,7 @@ theorem dynStringEncodedSpanN_sound {P : Program} {regionLen : Nat}
         split at hmt; swap; · cases hmt
         rename_i sid0 vPtr pl0 md0 sid1 vEnc pl2 md2 sid2 vUsz sp2 wtuN aW eW sid3 vSl sp3 frpN aF eF yv resB sidE acc hss0 htm0 hss1 htm1
         simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne, Array.isEmpty_iff] at hmt
-        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvPtrLt, hvEncLt⟩, hvUszLt⟩, hvSlLt⟩,
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvPtrLt, hvEncLt⟩, hvUszLt⟩, hvSlLt⟩,
           hvPtr0⟩, hvEncPtr⟩, hvUszPtr⟩, hvSlPtr⟩, hcf0⟩, hcf2⟩, hpl0B⟩, hpl0P⟩,
           hpl2B⟩, hpl2P⟩, hwtuOk⟩, hcaW⟩, hfrpOk⟩, hcaF⟩, hyv⟩, hresBlk⟩, hresArgs⟩, hacc⟩ := hmt
         obtain ⟨oW, rfl, rfl, hoW⟩ := callArgsIs_1 hcaW
@@ -2363,23 +2525,29 @@ theorem dynStringEncodedSpanN_sound {P : Program} {regionLen : Nat}
         let fr0 := (frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell c0 []))
         have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell c0 [])] #[] s w fr0 s w :=
           enterSimpleBody1 (host := specHost regionLen creations) (I := I)
-            (s := s) (w := w) (v0 := .ref (.cell c0 [])) hbN hsb (fun _ _ => ⟨_, rfl⟩)
+            (s := s) (w := w) (v0 := .ref (.cell c0 [])) hbN hsb (fun i hi _ => by cases Nat.lt_one_iff.mp hi; exact ⟨_, rfl⟩)
         have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell c0 []))) := by
           simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
         have hnb0_stmt : ∀ (k : Nat) st, nb0.statements.toList[k]? = some st → nb0.statements[k]? = some st := by
           intro k st hk; rw [← Array.getElem?_toList]; exact hk
         have hpl0B' : pl0.base = .capabilityTarget 0 := by
-          cases hb' : pl0.base <;> simp [hb', BEq.beq, instBEqPlaceBase] at hpl0B
-          rename_i k; simp at hpl0B; subst hpl0B; rfl
+          cases hb' : pl0.base with
+          | capabilityTarget k =>
+            rw [hb'] at hpl0B; simp only [BEq.beq] at hpl0B
+            change (k == 0) = true at hpl0B; rw [beq_iff_eq] at hpl0B; subst hpl0B; rfl
+          | _ => rw [hb'] at hpl0B; cases hpl0B
         have hpl2B' : pl2.base = .capabilityTarget 0 := by
-          cases hb' : pl2.base <;> simp [hb', BEq.beq, instBEqPlaceBase] at hpl2B
-          rename_i k; simp at hpl2B; subst hpl2B; rfl
+          cases hb' : pl2.base with
+          | capabilityTarget k =>
+            rw [hb'] at hpl2B; simp only [BEq.beq] at hpl2B
+            change (k == 0) = true at hpl2B; rw [beq_iff_eq] at hpl2B; subst hpl2B; rfl
+          | _ => rw [hb'] at hpl2B; cases hpl2B
         -- Stmt 0: load field 0 (.ptr addr)
         have hat0 : AtStmt fr0 nb0 ⟨sid0, .define vPtr (.load pl0 md0)⟩ :=
           ⟨hfl, by simp [fr0, frame0, hentb, h0], by simp [fr0, frame0]; exact hnb0_stmt 0 _ (by rw [hss0]; rfl), rfl⟩
-        have hS0 := steps_load_capField_gen (P := P) (host := specHost regionLen creations) (I := I)
-          (rest := caller :: rest) (s := s) (w := w) (fidx := 0) (y := .ptr addr)
-          hat0 hpl0B' (projFieldIs_eq hpl0P) hfr0_0 hvi0 hti0 htk0 hsi0 hsk0 hfi0 hc0 (by simp [Value.get])
+        have hS0 := steps_load_capField_ds (P := P) (host := specHost regionLen creations) (I := I)
+          (rest := caller :: rest) (s := s) (w := w)
+          hat0 hpl0B' (projFieldIs_eq hpl0P) hfr0_0 hvi0 hti0 htk0 hsi0 hsk0 hfi0 hc0 rfl
           (by simp [fr0, frame0, hvPtrLt])
         let fr1 := (fr0.setVal vPtr (.ptr addr)).succ
         -- Stmt 1: load field 2 (.int enc)
@@ -2387,9 +2555,9 @@ theorem dynStringEncodedSpanN_sound {P : Program} {regionLen : Nat}
           ⟨hfl, by simp [fr1, fr0, frame0, hentb, h0], by simp [fr1, fr0, frame0]; exact hnb0_stmt 1 _ (by rw [hss0]; rfl), rfl⟩
         have hfr1_0 : fr1.env[0]? = some (some (.ref (.cell c0 []))) := by
           simp only [fr1, Frame.succ_env, setVal_env_ne hvPtr0.symm, hfr0_0]
-        have hS1 := steps_load_capField_gen (P := P) (host := specHost regionLen creations) (I := I)
-          (rest := caller :: rest) (s := s) (w := w) (fidx := 2) (y := .int enc)
-          hat1 hpl2B' (projFieldIs_eq hpl2P) hfr1_0 hvi0' hti0' htk0' hsi0' hsk0' hfi2 hc0 (by simp [Value.get])
+        have hS1 := steps_load_capField_ds (P := P) (host := specHost regionLen creations) (I := I)
+          (rest := caller :: rest) (s := s) (w := w)
+          hat1 hpl2B' (projFieldIs_eq hpl2P) hfr1_0 hvi0' hti0' htk0' hsi0' hsk0' hfi2 hc0 rfl
           (by simp [fr1, fr0, frame0, hvEncLt])
         let fr2 := (fr1.setVal vEnc (.int enc)).succ
         -- Stmt 2: call word_to_usize [vEnc]
@@ -2436,84 +2604,87 @@ theorem dynStringEncodedSpanN_sound {P : Program} {regionLen : Nat}
           have hfr4_yv : fr4.env[yv.value]? = some (some (.ref (.cell s.cells.size []))) := by
             rw [hyv]; simpa [fr4] using setVal_env_self (fr := { fr3 with pending := none, sessions := #[(vSl, suspFrp, #[])] })
               (v := vSl) (x := .ref (.cell s.cells.size [])) (by simp [fr3, fr2, fr1, fr0, frame0, hvSlLt])
+          have hfr4_b0 : fr4.body.blocks[fr4.block]? = some nb0 := by simp [fr4, fr3, fr2, fr1, fr0, frame0, hentb, h0]
+          have hfr4_b1 : fr4.body.blocks[1]? = some nb1 := by simp [fr4, fr3, fr2, fr1, fr0, frame0, h1]
+          have hfr4_w : fr4.work = [] := rfl
+          have hfl4 : (fr4.applyFlags (.beforeTerminator fr4.block) : InterpM Fe.EVM.Env World Frame) = pure fr4 :=
+            applyFlags_eq (fr := fr4) hfl _
+          have hflSusp : ((fr4.goto 1).applyFlags (.blockStart 1) : InterpM Fe.EVM.Env World Frame) = pure (fr4.goto 1) :=
+            applyFlags_eq (fr := fr4.goto 1) hfl _
           have hyield : StepTo P (specHost regionLen creations) I ⟨fr4 :: caller :: rest⟩ s1 w
               ⟨({ caller with pending := none, sessions := caller.sessions.push (resV, suspOuter, #[]) }.setVal resV (.ref (.cell s.cells.size []))).succ :: rest⟩ s1 w := by
             obtain ⟨blkC, stC, hblkC1, hstC1⟩ := hblkC
-            have hfl4 : (fr4.applyFlags (.beforeTerminator fr4.block) : InterpM Fe.EVM.Env World Frame) = pure fr4 :=
-              applyFlags_eq (fr := fr4) hfl _
-            have hflSusp : (suspOuter.applyFlags (.blockStart 1) : InterpM Fe.EVM.Env World Frame) = pure suspOuter :=
-              applyFlags_eq (fr := suspOuter) hfl _
-            have hdefC : ({ caller with pending := none, sessions := caller.sessions.push (resV, suspOuter, #[]) }.define resV (.ref (.cell s.cells.size [])) : InterpM Fe.EVM.Env World Frame) =
-                pure ({ caller with pending := none, sessions := caller.sessions.push (resV, suspOuter, #[]) }.setVal resV (.ref (.cell s.cells.size []))) :=
-              define_eq (by simpa using hresV)
-            have hnxtC : (({ caller with pending := none, sessions := caller.sessions.push (resV, suspOuter, #[]) }.setVal resV (.ref (.cell s.cells.size []))).next : InterpM Fe.EVM.Env World Frame) =
-                pure ({ caller with pending := none, sessions := caller.sessions.push (resV, suspOuter, #[]) }.setVal resV (.ref (.cell s.cells.size []))).succ :=
-              next_eq hflC hblkC1 hstC1
             have hresB_eq : resB = ⟨1, #[]⟩ := by
               rcases resB with ⟨rb, ra⟩; simp at hresBlk hresArgs; subst hresBlk hresArgs; rfl
+            change StepTo P (specHost regionLen creations) I ⟨fr4 :: caller :: rest⟩ s1 w
+              ⟨({ caller with pending := none, sessions := caller.sessions.push (resV, fr4.goto 1, #[]) }.setVal resV (.ref (.cell s.cells.size []))).succ :: rest⟩ s1 w
+            generalize fr4 = f4 at hfr4_b0 hfr4_b1 hfr4_w hstNone hfl4 hfr4_yv hflSusp ⊢
+            have hdefC : ({ caller with pending := none, sessions := caller.sessions.push (resV, f4.goto 1, #[]) }.define resV (.ref (.cell s.cells.size [])) : InterpM Fe.EVM.Env World Frame) =
+                pure ({ caller with pending := none, sessions := caller.sessions.push (resV, f4.goto 1, #[]) }.setVal resV (.ref (.cell s.cells.size []))) :=
+              define_eq (by simpa using hresV)
+            have hnxtC : (({ caller with pending := none, sessions := caller.sessions.push (resV, f4.goto 1, #[]) }.setVal resV (.ref (.cell s.cells.size []))).next : InterpM Fe.EVM.Env World Frame) =
+                pure ({ caller with pending := none, sessions := caller.sessions.push (resV, f4.goto 1, #[]) }.setVal resV (.ref (.cell s.cells.size []))).succ :=
+              next_eq hflC hblkC1 hstC1
+            dsimp only [Frame.goto] at hflSusp hdefC hnxtC ⊢
             unfold StepTo
-            simp only [Sem.step, show fr4.body.blocks[fr4.block]? = some nb0 by simp [fr4, fr3, fr2, fr1, fr0, frame0, hentb, h0],
-              expectSome_some, pure_bind, show fr4.work = [] from rfl, hstNone, hfl4, htm0, hresB_eq,
-              Frame.value, hfr4_yv, show fr4.body.blocks[1]? = some nb1 by simp [fr4, fr3, fr2, fr1, fr0, frame0, h1],
-              hnb1P, Array.size_empty, beq_self_eq_true, ↓reduceIte,
-              Frame.jumpArgs, Array.toList_empty, List.zip_nil_left, List.foldlM_nil,
-              show fr4.goto 1 = suspOuter from rfl, hflSusp, hpend, hnoSess, Bool.false_eq_true,
-              hdefC, hnxtC]
+            simp only [Sem.step, hfr4_b0, expectSome_some, pure_bind, hfr4_w, hstNone, hfl4,
+              execTerminator, htm0, hresB_eq, jump,
+              Frame.value, hfr4_yv, hfr4_b1, hnb1P, Array.size_empty, 
+              bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+              
+              Array.mapM_empty, 
+              show (#[] : Array ValueId).zip (#[] : Array Value) = #[] by simp, Array.foldlM_empty,
+              hflSusp, hpend, hnoSess, hdefC, hnxtC]
             rfl
           exact ⟨fr0, hent0, hS0.trans (hS1.trans (hS2.trans (hS3.trans (.single hyield))))⟩
-        · intro s' w' callerEnd rest' hwCE hblkCE hflCE
-          -- End inner session on nb1 (end acc -> return none -> pop to callerEnd.succ)
-          have hnb1Stmts : nb1.statements = #[⟨sidE, .end acc⟩] := by
+        · intro s' w' callerEnd rest' hpendCE hblkCE hflCE
+          have hnb1Stmts : nb1.statements = #[⟨sidE, .«end» acc⟩] := by
             have := congrArg Array.mk hss1; simpa using this
-          have hstepEnd : StepTo P (specHost regionLen creations) I
-              ⟨suspOuter :: callerEnd :: rest'⟩ s' w'
-              ⟨suspFrp :: { suspOuter with sessions := #[], borrows := #[] } :: callerEnd :: rest'⟩ s' w' := by
-            have hflS : (suspOuter.applyFlags (.beforeStatement sidE) : InterpM Fe.EVM.Env World Frame) = pure suspOuter :=
-              applyFlags_eq (fr := suspOuter) hfl _
-            unfold StepTo
-            simp only [Sem.step, show suspOuter.body.blocks[suspOuter.block]? = some nb1 by simp [suspOuter, Frame.goto, fr4, fr3, fr2, fr1, fr0, frame0, h1],
-              expectSome_some, pure_bind, show suspOuter.work = [] from rfl,
-              show nb1.statements[suspOuter.stmt]? = some ⟨sidE, .end acc⟩ by simp [suspOuter, Frame.goto, hnb1Stmts],
-              hflS, execStatement, statementWork,
-              show suspOuter.sessions = #[(vSl, suspFrp, #[])] by rfl,
-              show suspOuter.borrows = #[] by rfl, hacc,
-              Array.find?_cons_of_pos, beq_self_eq_true, Array.filter_singleton,
-              Bool.not_true, Bool.false_eq_true, ↓reduceIte, Array.toList_empty]
-            rfl
-          have hslide := hslideFrp s' w' { suspOuter with sessions := #[], borrows := #[] } (callerEnd :: rest')
-            rfl ⟨nb1, ⟨sidE, .end acc⟩, by simp [suspOuter, Frame.goto, fr4, fr3, fr2, fr1, fr0, frame0, h1],
-              by simp [suspOuter, Frame.goto, hnb1Stmts]⟩ hfl
-          let frDone : Frame := ({ suspOuter with sessions := #[], borrows := #[] }).succ
-          have hretStep : StepTo P (specHost regionLen creations) I
-              ⟨frDone :: callerEnd :: rest'⟩ s' w' ⟨callerEnd.succ :: rest'⟩ s' w' := by
-            obtain ⟨blkCE, stCE, hblkCE1, hstCE1⟩ := hblkCE
-            have hflD : (frDone.applyFlags (.beforeTerminator frDone.block) : InterpM Fe.EVM.Env World Frame) = pure frDone :=
-              applyFlags_eq (fr := frDone) hfl _
-            have hnxtCE : (callerEnd.next : InterpM Fe.EVM.Env World Frame) = pure callerEnd.succ :=
-              next_eq hflCE hblkCE1 hstCE1
-            unfold StepTo
-            simp only [Sem.step, show frDone.body.blocks[frDone.block]? = some nb1 by simp [frDone, suspOuter, Frame.goto, fr4, fr3, fr2, fr1, fr0, frame0, h1],
-              expectSome_some, pure_bind, show frDone.work = [] from rfl,
-              show nb1.statements[frDone.stmt]? = none by simp [frDone, suspOuter, Frame.goto, hnb1Stmts],
-              hflD, htm1, show frDone.sessions = #[] from rfl, show frDone.borrows = #[] from rfl,
-              Array.isEmpty_empty, Bool.and_self, ↓reduceIte, hnxtCE]
-            rfl
-          exact .step hstepEnd (hslide.trans (.single hretStep))
+          have hsb1 : suspOuter.body.blocks[suspOuter.block]? = some nb1 := by
+            simp [suspOuter, Frame.goto, fr4, fr3, fr2, fr1, fr0, frame0, h1]
+          have hss1_0 : nb1.statements[suspOuter.stmt]? = some ⟨sidE, .«end» acc⟩ := by
+            simp [suspOuter, Frame.goto, hnb1Stmts]
+          have hss1_1 : nb1.statements[suspOuter.stmt + 1]? = none := by
+            simp [suspOuter, Frame.goto, hnb1Stmts]
+          have hsessS : suspOuter.sessions = #[(acc, suspFrp, #[])] := by
+            simp [suspOuter, Frame.goto, fr4, hacc]
+          have hwS : suspOuter.work = [] := rfl
+          have hbrS : suspOuter.borrows = #[] := rfl
+          have hflS : NoFlags suspOuter.body := hfl
+          generalize suspOuter = sOut at hflS hsb1 hss1_0 hss1_1 hwS hbrS hsessS ⊢
+          have hresumeInner := hslideFrp
+            { sOut with sessions := #[], pending := some ⟨.slide, #[]⟩ } s' w' (callerEnd :: rest')
+            rfl hflS ⟨nb1, ⟨sidE, .«end» acc⟩, hsb1, hss1_0⟩
+          exact steps_slide_end1
+            (sFr := sOut) (suspInner := suspFrp) (cEnd := callerEnd) (blk1 := nb1)
+            (sid5 := sidE) (acc := acc)
+            hflS hsb1 hss1_0 hss1_1 htm1 hwS hbrS hsessS
+            hpendCE hflCE hblkCE hresumeInner
 
 theorem StRel.pushCell_fresh {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.State}
     {val : Option Value} {ty : TypeId} (hrel : StRel G s w st) :
-    StRel G { s with cells := s.cells.push val, tys := s.tys.push ty } w st := by
-  refine ⟨hrel.world, hrel.heap, ?_, hrel.req, hrel.written, hrel.disj, hrel.structs⟩
-  refine ⟨hrel.objs.block, hrel.objs.frags, hrel.objs.cellFree, ?_, hrel.objs.nodupC, hrel.objs.nodupB⟩
-  intro e he
-  obtain ⟨x, hx, hrest⟩ := hrel.objs.cell e he
-  have hlt : e.cell < s.cells.size := (Array.getElem?_eq_some_iff.mp hx).1
-  refine ⟨x, by simp [Array.getElem?_push_lt hlt, hx], ?_⟩
-  cases x with
-  | none => exact hrest
-  | some v =>
-    obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
-    exact ⟨n, hv, hn, hall, hld, ValRel.cells e.cls (hrel.objs.cellFree e he) hvr⟩
+    StRel G { s with cells := s.cells.push val, tys := s.tys.push ty } w st :=
+  { world := hrel.world
+    objs := {
+      inj := hrel.objs.inj
+      cellFree := hrel.objs.cellFree
+      tyMatch := hrel.objs.tyMatch
+      frags := hrel.objs.frags
+      block := hrel.objs.block
+      cell := fun e he => by
+        obtain ⟨x, hx, hrest⟩ := hrel.objs.cell e he
+        have hlt : e.cell < s.cells.size := (Array.getElem?_eq_some_iff.mp hx).1
+        refine ⟨x, by rw [Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt]; exact hx, ?_⟩
+        cases x with
+        | none => exact hrest
+        | some v =>
+          obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
+          exact ⟨n, hv, hn, hall, hld, ValRel.cells e.cls (hrel.objs.cellFree e he) hvr⟩ }
+    heap := hrel.heap
+    writtenLt := hrel.writtenLt
+    objWritten := hrel.objWritten
+    req := hrel.req
+    sum := hrel.sum }
 
 theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv} {gU : String} {gN : FuncId}
@@ -2566,14 +2737,16 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at h1; swap; · cases h1
   rename_i vPtr aStr0 vEnc aStr2 vUsz wtuU aEnc bid5 hb3Bd hb3Tm
   simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq, bne_iff_ne] at h1
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hb1Ph, hb3Ph⟩, hvPtrStr⟩, hvPtrObj⟩, hvPtrFrm⟩, hvEncPtr⟩,
-    hvEncObj⟩, hvEncFrm⟩, hvUszObj⟩, hvUszPtr⟩, hvUszFrm⟩, rfl⟩, rfl⟩, rfl⟩, h5⟩ := h1
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hb1Ph, hb3Ph⟩, hvPtrStr⟩, hvPtrObj⟩, hvPtrFrm⟩, hvEncPtr⟩,
+    hvEncObj⟩, hvEncFrm⟩, hvUszObj⟩, hvUszPtr⟩, hvUszFrm⟩, haStr0⟩, haStr2⟩, haEnc⟩, h5⟩ := h1
+  rw [haStr0, haStr2, haEnc] at hb3Bd
   split at h5; swap; · cases h5
   rename_i b5 hb5
   split at h5; swap; · cases h5
   rename_i vSl slTy2 slTy3 aPtr aUsz slTy4 aObj aSl bid4 hb5Bd hb5Tm
   simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq, bne_iff_ne] at h5
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hb5Ph, hvSlObj⟩, hvSlFrm⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, h4⟩ := h5
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsl2, hsl3⟩, hsl4⟩, hb5Ph⟩, hvSlObj⟩, hvSlFrm⟩, haPtr⟩, haUsz⟩, haObj⟩, haSl⟩, h4⟩ := h5
+  rw [hsl2, hsl3, hsl4, haPtr, haUsz, haObj, haSl] at hb5Bd
   split at h4; swap; · cases h4
   rename_i b4 hb4
   split at h4; swap; · cases h4
@@ -2583,7 +2756,8 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at h4; swap; · cases h4
   rename_i cfU aFrm aObj2 bid7 hb2Bd hb2Tm
   simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h4
-  obtain ⟨⟨⟨⟨⟨hb4Ph, hb2Ph⟩, rfl⟩, rfl⟩, hreach7⟩, hnb0M⟩ := h4
+  obtain ⟨⟨⟨⟨⟨hb4Ph, hb2Ph⟩, haFrm⟩, haObj2⟩, hreach7⟩, hnb0M⟩ := h4
+  rw [haFrm, haObj2] at hb2Bd
   split at hnb0M; swap; · cases hnb0M
   rename_i nb0 hnb0
   simp only [Bool.and_eq_true, Array.isEmpty_iff] at hnb0M
@@ -2592,7 +2766,7 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
   rename_i sid0 vZ cZ sid1 vSp sp1 spN aSp eSp sid2 vMv plV sid3 vCf sp3 cfN aCf eCf sid4 acc hssN htmN
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne, Array.isEmpty_iff] at hstN
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvZLt, hvSpLt⟩, hvMvLt⟩, hvCfLt⟩,
-    hvZ0⟩, hvZ1⟩, hvSp1⟩, hvSpZ⟩, hvMv1⟩, hvMvZ⟩, hvMvSp⟩, hcZ⟩, hcaSp⟩, hplVB⟩, hplVP⟩,
+    hvZ0⟩, hvZ1⟩, hvSp1⟩, hvSpZ⟩, hvMv1⟩, hvMvZ⟩, hvMvSp⟩, hcZ⟩, hcaSp⟩, hcapSp⟩, hplVB⟩, hplVP⟩,
     hcaCf⟩, hacc⟩, hspOk⟩, hcfOk⟩, hwtuOk⟩ := hstN
   obtain ⟨slSn, rfl, hslLookup⟩ := isPairI256Struct_spec hslPair
   obtain ⟨hslHType, hslSize, hslFits⟩ := pairI256_info hslLookup
@@ -2656,7 +2830,7 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     obtain ⟨env2, hbv2, hbm3b⟩ := hbody_inst_step hbm3 hStep3a ⟨by simp, by simp, by simp, by simp⟩
     have henv2 := bindVals_one_eq hbv2
     have hEvStr2 : evalOp env2 (.var vStr) = some (.agg [.ptr src.block srcOff, .int 256 len, .int 256 enc]) := by
-      rw [henv2]; simp only [evalOp, env_get_ne hvPtrStr, hEvStr1]
+      rw [henv2]; simp only [evalOp, env_get_ne hvPtrStr]; exact hEvStr1
     have hStep3b : stepInst S.ctx I env2 st1 (.extractConst (.var vStr) 2) = .ok [.int 256 enc] st1 := by
       simp [stepInst, hEvStr2]
     obtain ⟨env3, hbv3, hbm3c⟩ := hbody_inst_step hbm3b hStep3b ⟨by simp, by simp, by simp, by simp⟩
@@ -2684,15 +2858,15 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     have hEvUsz4 : evalOp env4 (.var vUsz) = some (.int 256 enc) := by
       rw [henv4]; simp only [evalOp, Std.TreeMap.getElem?_insert_self]
     have hFitsSl : (Fe.Sonatina.H.Val.agg [.ptr src.block srcOff, .int 256 enc]).fitsIn S.module.structs (.struct slSn) = true :=
-      hslFits (.ptr src.block srcOff) (.int 256 enc) (by simp [Fe.Sonatina.H.Val.fitsIn]) (by simpa [Fe.Sonatina.H.Val.fitsIn] using hencLt)
+      hslFits (.ptr src.block srcOff) (.int 256 enc) (by simp [Fe.Sonatina.H.Val.fitsIn]; exact hsrcOffLt) (by simp [Fe.Sonatina.H.Val.fitsIn]; exact hencLt)
     have hStep5a : stepInst S.ctx I env4 st1 (.aggMake (.struct slSn) [.op (.var vPtr), .op (.var vUsz)]) =
         .ok [.agg [.ptr src.block srcOff, .int 256 enc]] st1 := by
       simp [stepInst, HSection.ctx, Fe.Sonatina.H.evalAggArg, hEvPtr4, hEvUsz4, hslHType, hFitsSl]
     obtain ⟨env5, hbv5, hbm5b⟩ := hbody_inst_step hbm5 hStep5a ⟨by simp, by simp, by simp, by simp⟩
     have henv5 := bindVals_one_eq hbv5
-    have hObj1 : ObjBlock st1 objBlk 64 := by
-      refine ⟨_, ?_, rfl, rfl, by simp [hfreshSl], by decide⟩
-      simp [st1, objBlk, Fe.Sonatina.H.State.allocObj]
+    have hObj1 : ObjBlock st1 objBlk 64 :=
+      ⟨{ size := 64, bytes := (freshSl.map MByte.unw).toArray, addr := addrSl, kind := .obj },
+       by simp [st1, objBlk, Fe.Sonatina.H.State.allocObj], rfl, rfl, by simp [hfreshSl], by decide⟩
     have hRange1 : st1.range (.ptr objBlk 0) 64 = some (.at objBlk 0) := by
       simp [Fe.Sonatina.H.State.range, st1, objBlk, Fe.Sonatina.H.allocObj_get?]
     set st2 := st1.write (.at objBlk 0) (Fe.Sonatina.H.Val.agg [.ptr src.block srcOff, .int 256 enc]).cells
@@ -2705,7 +2879,8 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     have hStep5b : stepInst S.ctx I env5 st1 (.objStore (.struct slSn) (.var vObj) (.var vSl)) = .ok [] st2 := by
       simp [stepInst, HSection.ctx, hEvObj5, hEvSl5, Fe.Sonatina.H.Val.isScalar, hslHType, hFitsSl, hslSize, hRange1, st2]
     obtain ⟨env6, hbv6, hbm5c⟩ := hbody_inst_step hbm5b hStep5b ⟨by simp, by simp, by simp, by simp⟩
-    have henv6 := bindVals_nil_eq hbv6; subst henv6
+    have henv6 := bindVals_nil_eq hbv6
+    rw [henv6] at hbm5c
     have hbo5 := hbody_nil_eq hbm5c; subst hbo5
     obtain ⟨hObj2, hwr0_2, hwr1_2, hld0_2, hld1_2⟩ :=
       tempSlice_store_loads (b := src.block) (o := srcOff) (len := enc) hObj1 hsrcOffLt hencLt
@@ -2714,9 +2889,11 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
         intro e he; obtain ⟨blk, hget, _, _, _⟩ := hrel.heap.block e he
         have := (Array.getElem?_eq_some_iff.mp hget).1; omega
       have hneO : ∀ e ∈ G.objs, e.block ≠ objBlk := by
-        intro e he; obtain ⟨blk, hget, _, _, _⟩ := hrel.objs.block e he
+        intro e he; obtain ⟨n, _, blk, hget, _, _, _, _⟩ := hrel.objs.block e he
         have := (Array.getElem?_eq_some_iff.mp hget).1; omega
-      exact StRel.writeUnrelated hrel1 hneH hneO
+      have hneW : ∀ b' lo hi, (b', lo, hi) ∈ G.written → b' ≠ objBlk := by
+        intro b' lo hi hmem; have := hrel.writtenLt b' lo hi hmem; omega
+      exact StRel.writeUnrelated hrel1 hneO hneH hneW
     have hr4 : ExecBlocks S I fU env5 (some b5.id) bid4 st2 o := by
       rcases hres5 with ⟨tgt, ht, hn⟩ | ⟨_, ht, _⟩ | ⟨_, ht, _⟩
       · rw [hb5Tm] at ht; simp [stepTerm] at ht; subst ht; exact hn
@@ -2741,9 +2918,10 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     let fr0 := ((frame0 gN body #[] s.cells.size).setVal 0 (.ref (.cell cStr []))).setVal 1 (.ref (.cell cFrm []))
     have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref (.cell cStr []), .ref (.cell cFrm [])] #[] s w fr0 s w :=
       enterSimpleBody2 (host := specHost regionLen creations) (I := I)
-        (s := s) (w := w) hbN hsb (fun i _ h => by
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-          rcases h with rfl | rfl <;> exact ⟨_, rfl⟩)
+        (s := s) (w := w) hbN hsb (fun i hi _ => by
+          cases i with
+          | zero => exact ⟨_, rfl⟩
+          | succ j => cases j with | zero => exact ⟨_, rfl⟩ | succ _ => omega)
     have hfr0_0 : fr0.env[0]? = some (some (.ref (.cell cStr []))) := by
       simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
     have hfr0_1 : fr0.env[1]? = some (some (.ref (.cell cFrm []))) := by
@@ -2753,7 +2931,7 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     -- N stmt 0: vZ = const 0
     have hat0 : AtStmt fr0 nb0 ⟨sid0, .define vZ (.const cZ)⟩ :=
       ⟨hfl, by simp [fr0, frame0, hentb, hnb0], by simp [fr0, frame0]; exact hnb0_stmt 0 _ (by rw [hssN]; rfl), rfl⟩
-    have hS0 := Fe.Link2.step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
+    have hS0 := step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
       (rest := rest) (s := s) (w := w) hat0 (by decide : 0 < 2 ^ 256) (sconstInt?_to_is hcZ) (by simp [fr0, frame0, hvZLt])
     let fr1 := (fr0.setVal vZ (.int 0)).succ
     -- N stmt 1: vSp = call encoded_span [0] (projection yield -> pushes s1 cell cSl = s.cells.size!)
@@ -2779,42 +2957,55 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     have hrel2_s1 : StRel G s1 w st2 := StRel.pushCell_fresh hrel2
     have hcFrm1 : s1.cells[cFrm]? = some (some (.agg #[.ptr (dst.addr + baseOff), .int flen])) := by
       have hlt : cFrm < s.cells.size := (Array.getElem?_eq_some_iff.mp hcFrm).1
-      simp [s1, Array.getElem?_push_lt hlt, hcFrm]
+      simp only [s1, Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt]
+      exact hcFrm
     let fr2 : Frame := ({ fr1 with pending := none, sessions := #[(vSp, suspSp, #[])] }.setVal vSp (.ref (.cell cSl []))).succ
     -- N stmt 2: vMv = makeView (capabilityTarget vSp) .read
     have hplVB' : plV.base = .capabilityTarget vSp := by
-      cases hb' : plV.base <;> simp [hb', BEq.beq, instBEqPlaceBase] at hplVB
-      rename_i k; simp at hplVB; subst hplVB; rfl
-    have hat2 : AtStmt fr2 nb0 ⟨sid2, .define vMv (.makeView plV .read)⟩ :=
-      ⟨hfl, by simp [fr2, fr1, fr0, frame0, hentb, hnb0], by simp [fr2, fr1, fr0, frame0]; exact hnb0_stmt 2 _ (by rw [hssN]; rfl), rfl⟩
+      cases hb' : plV.base with
+      | capabilityTarget k =>
+        rw [hb'] at hplVB; simp only [BEq.beq] at hplVB
+        change (k == vSp) = true at hplVB; rw [beq_iff_eq] at hplVB; subst hplVB; rfl
+      | _ => rw [hb'] at hplVB; cases hplVB
+    obtain ⟨viSp, ciSp, ckSp, innerSp, hviSp, hciSp, hckSp⟩ := hasCapTargetDS_spec hcapSp
+    have hplVP' : plV.path = #[] := hplVP
+    have hplVEq : plV = ⟨.capabilityTarget vSp, #[], plV.ty⟩ := by
+      rcases plV with ⟨pb, pp, pt⟩; dsimp only at hplVB' hplVP'; subst hplVB' hplVP'; rfl
+    have hat2 : AtStmt fr2 nb0 ⟨sid2, .define vMv (.makeView ⟨.capabilityTarget vSp, #[], plV.ty⟩ .read)⟩ :=
+      ⟨hfl, by simp [fr2, fr1, fr0, frame0, hentb, hnb0],
+       by simp [fr2, fr1, fr0, frame0]; rw [← hplVEq]; exact hnb0_stmt 2 _ (by rw [hssN]; rfl), rfl⟩
     have hfr2_Sp : fr2.env[vSp]? = some (some (.ref (.cell cSl []))) := by
       simpa [fr2] using setVal_env_self (fr := { fr1 with pending := none, sessions := #[(vSp, suspSp, #[])] })
         (v := vSp) (x := .ref (.cell cSl [])) (by simp [fr1, fr0, frame0, hvSpLt])
     have hS2 := steps_makeView_capTarget (P := P) (host := specHost regionLen creations) (I := I)
-      (rest := rest) (s := s1) (w := w) hat2 hplVB' hplVP hfr2_Sp (by simp [fr2, fr1, fr0, frame0, hvMvLt])
+      (rest := rest) (s := s1) (w := w) hat2 (by simpa [fr2, fr1, fr0, frame0] using hviSp) hciSp hckSp
+      hfr2_Sp (by simp [fr2, fr1, fr0, frame0, hvMvLt])
     let fr3 := (fr2.setVal vMv (.ref (.cell cSl []))).succ
     -- Now call copy_from on U and N!
     rcases hbody_call_step (vs := [.agg [.ptr dst.block baseOff, .int 256 flen], .int 256 0, .ptr objBlk 0]) hbm2
-        (by simp [List.mapM_cons, List.mapM_nil, hEvFrm5, hEvObj5, evalOp]) with
+        (by simp only [List.mapM_cons, List.mapM_nil, hEvFrm5, hEvObj5]; simp [evalOp]) with
       ⟨valsCf, st3, env7, hcallCf, hbv7, hbm2'⟩ | ⟨_, hcallCf, _⟩
     swap
     · obtain ⟨hretCf, _, _, _, _⟩ := abiFrameCopyFrom_sound (P := P) (regionLen := regionLen) (creations := creations)
         (rest := []) (s := s1) (w := w) hcfOk hrel2_s1 hdst hsrc (by omega) hflen (by omega) hsFit hsrcWr
         hObj2 hwr0_2 hwr1_2 hld0_2 hld1_2 hcFrm1 hcSl1 hcallCf
       cases hretCf
+    let st3' := st2.write (if enc = 0 then .empty else .at dst.block (baseOff + 0))
+      ((w.memory.readWithPadding (src.addr + srcOff) enc).data.toList.map MByte.byte)
     obtain ⟨hretCf, hGle, hRel3, hwr3, hretCfN⟩ := abiFrameCopyFrom_sound (P := P) (regionLen := regionLen) (creations := creations)
       (rest := { fr3 with work := [], pending := some ⟨.define vCf, #[]⟩ } :: rest)
       (s := s1) (w := w) hcfOk hrel2_s1 hdst hsrc (by omega) hflen (by omega) hsFit hsrcWr
       hObj2 hwr0_2 hwr1_2 hld0_2 hld1_2 hcFrm1 hcSl1 hcallCf
     cases hretCf
-    have henv7 := bindVals_nil_eq hbv7; subst henv7
+    have henv7 := bindVals_nil_eq hbv7
+    rw [henv7] at hbm2'
     have hbo2 := hbody_nil_eq hbm2'; subst hbo2
-    have hr7 : ExecBlocks S I fU env5 (some b2.id) bid7 st3 o := by
+    have hr7 : ExecBlocks S I fU env5 (some b2.id) bid7 st3' o := by
       rcases hres2 with ⟨tgt, ht, hn⟩ | ⟨_, ht, _⟩ | ⟨_, ht, _⟩
       · rw [hb2Tm] at ht; simp [stepTerm] at ht; subst ht; exact hn
       · rw [hb2Tm] at ht; simp [stepTerm] at ht
       · rw [hb2Tm] at ht; simp [stepTerm] at ht
-    have hoU : o = .ret [] st3 := reachesEmptyRet_exec hreach7 hr7
+    have hoU : o = .ret [] st3' := reachesEmptyRet_exec hreach7 hr7
     -- N stmt 3: call copy_from [1, vZ, vMv]
     have hat3 : AtStmt fr3 nb0 ⟨sid3, .define vCf (.call sp3 cfN #[oCf0, oCf1, oCf2] #[])⟩ :=
       ⟨hfl, by simp [fr3, fr2, fr1, fr0, frame0, hentb, hnb0], by simp [fr3, fr2, fr1, fr0, frame0]; exact hnb0_stmt 3 _ (by rw [hssN]; rfl), rfl⟩
@@ -2832,43 +3023,46 @@ theorem dynStringEncode_sound {S : HSection} {P : Program} {regionLen : Nat}
     have hS3 := steps_call_body_define hat3 hargsCf hcfBodySome (by simp [fr3, fr2, fr1, fr0, frame0, hvCfLt]) rfl hretCfN
     let fr4 := (fr3.setVal vCf .unit).succ
     -- N stmt 4: end acc (= vSp) -> slide suspSp -> fr4' = { fr4 with sessions := #[], borrows := #[] }.succ
-    have hat4 : AtStmt fr4 nb0 ⟨sid4, .end acc⟩ :=
+    have hat4 : AtStmt fr4 nb0 ⟨sid4, .«end» acc⟩ :=
       ⟨hfl, by simp [fr4, fr3, fr2, fr1, fr0, frame0, hentb, hnb0], by simp [fr4, fr3, fr2, fr1, fr0, frame0]; exact hnb0_stmt 4 _ (by rw [hssN]; rfl), rfl⟩
-    have hS4a := steps_end_session (P := P) (host := specHost regionLen creations) (I := I)
-      (rest := rest) (s := s1) (w := w') (acc := acc) (susp := suspSp) hat4
-      (by simp [fr4, fr3, fr2, hacc]) (by simp [fr4, fr3, fr2, fr1, fr0, frame0])
-    have hS4b := hslideSp s1 w' { fr4 with sessions := #[], borrows := #[] } rest rfl
-      ⟨nb0, ⟨sid4, .end acc⟩, by simp [fr4, fr3, fr2, fr1, fr0, frame0, hentb, hnb0],
+    have hsess4 : fr4.sessions = #[(acc, suspSp, #[])] := by simp [fr4, fr3, fr2, hacc]
+    have hS4b := hslideSp s1 w' { fr4 with sessions := #[], pending := some ⟨.slide, #[]⟩ } rest rfl
+      ⟨nb0, ⟨sid4, .«end» acc⟩, by simp [fr4, fr3, fr2, fr1, fr0, frame0, hentb, hnb0],
        by simp [fr4, fr3, fr2, fr1, fr0, frame0]; exact hnb0_stmt 4 _ (by rw [hssN]; rfl)⟩ hfl
-    let fr5 := ({ fr4 with sessions := #[], borrows := #[] }).succ
+    have hS4 : Steps P (specHost regionLen creations) I ⟨fr4 :: rest⟩ s1 w'
+        ⟨({ fr4 with sessions := #[], pending := none, work := [] }).succ :: rest⟩ s1 w' := by
+      generalize fr4 = f4 at hat4 hsess4 hS4b ⊢
+      exact steps_end_session (P := P) (host := specHost regionLen creations) (I := I)
+        (rest := rest) (s := s1) (w := w') hat4 hsess4 hS4b
+    let fr5 := ({ fr4 with sessions := #[], pending := none, work := [] }).succ
     have hAtRet : AtReturn fr5 .unit :=
       ⟨rfl, rfl, rfl, fun s' => by rw [applyFlags_eq (fr := fr5) hfl]; rfl,
        nb0, none, by simp [fr5, fr4, fr3, fr2, fr1, fr0, frame0, hentb, hnb0],
        by rw [show fr5.stmt = 5 by simp [fr5, fr4, fr3, fr2, fr1, fr0, frame0], ← Array.getElem?_toList, hssN]; rfl,
        htmN, rfl⟩
-    have hblks3 : ∀ k < st.blocks.size, k ≠ dst.block → st3.blocks[k]? = st.blocks[k]? := by
+    have hblks3 : ∀ k < st.blocks.size, k ≠ dst.block → st3'.blocks[k]? = st.blocks[k]? := by
       intro k hk hne
       have hk1 : st1.blocks[k]? = st.blocks[k]? := by
         simp [st1, Fe.Sonatina.H.State.allocObj, Array.getElem?_push_lt hk]
       have hk2 : st2.blocks[k]? = st1.blocks[k]? :=
-        Fe.Sonatina.H.blocks_write_ne st1 objBlk 0 _ k (by omega)
-      have hk3 : st3.blocks[k]? = st2.blocks[k]? := by
+        blocks_write_at_ne st1 objBlk 0 _ k (by omega)
+      have hk3 : st3'.blocks[k]? = st2.blocks[k]? := by
         by_cases h0 : enc = 0
-        · simp [h0, Fe.Sonatina.H.State.write]
-        · simp only [h0, ↓reduceIte]
-          exact Fe.Sonatina.H.blocks_write_ne st2 dst.block (baseOff + 0) _ k hne
+        · simp [st3', h0, Fe.Sonatina.H.State.write]
+        · simp only [st3', h0, ↓reduceIte]
+          exact blocks_write_at_ne st2 dst.block (baseOff + 0) _ k hne.symm
       rw [hk3, hk2, hk1]
-    have hreq3 : st3.heapReq = st.heapReq := by
+    have hreq3 : st3'.heapReq = st.heapReq := by
       by_cases h0 : enc = 0
-      · simp [h0, st2, st1, Fe.Sonatina.H.State.write, Fe.Sonatina.H.State.allocObj]
-      · simp [h0, st2, st1, Fe.Sonatina.H.State.write, Fe.Sonatina.H.State.allocObj]
-    have hRel3' : StRel G' s1 w' st3 := by simpa [G', w'] using hRel3
+      · simp [st3', h0, st2, st1, Fe.Sonatina.H.State.write, Fe.Sonatina.H.State.allocObj]
+      · simp [st3', h0, st2, st1, Fe.Sonatina.H.State.write, Fe.Sonatina.H.State.allocObj]
+    have hRel3' : StRel G' s1 w' st3' := by simpa [G', w', st3'] using hRel3
     have hwr3' : ∀ j < enc, Written G' dst.block (baseOff + j) := by simpa [G'] using hwr3
     have hretN' : ReturnsTo P (specHost regionLen creations) I gN #[.ref (.cell cStr []), .ref (.cell cFrm [])] #[] rest s w .unit s1 w' := by
       refine ⟨fr0, s, w, fr5, hent0, ?_, hAtRet⟩
       have hpre := (Steps.single hS0).trans (hS1.trans (hS2.trans (by simpa [w'] using hS3)))
-      exact hpre.trans (hS4a.trans hS4b)
-    exact ⟨st3, s1, by simp [s1], fun id hid => by simp [s1, Array.getElem?_push_lt hid],
+      exact hpre.trans hS4
+    exact ⟨st3', s1, by simp [s1, cSl], fun id hid => by simp [s1, Array.getElem?_push_lt hid],
       hoU, hreq3, hblks3, by simpa [G'] using hGle, hRel3', hwr3', hretN'⟩
 
 /-! ### Section 5: `abiSingleRootHeadSize32N_sound`, `returnData_sound`, `returnBytes_sound` -/
@@ -2907,7 +3101,7 @@ theorem abiSingleRootHeadSize32N_sound {P : Program} {regionLen : Nat}
           have := congrArg Array.mk hss; simpa using this
         have hat0 : AtStmt fr0 nb0 ⟨sid1, .define v1 (.const c32)⟩ :=
           ⟨hfl, by simp [fr0, frame0, hentb, h0], by simp [fr0, frame0, hstmts], rfl⟩
-        have hS0 := Fe.Link2.step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
+        have hS0 := step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
           (rest := rest) (s := s) (w := w) hat0 (by decide : 32 < 2 ^ 256) (sconstInt?_to_is hc32) (by simp [fr0, frame0, hv1lt])
         let fr1 := (fr0.setVal v1 (.int 32)).succ
         have hfr1_r : fr1.env[r.value]? = some (some (.int 32)) := by
@@ -2974,7 +3168,7 @@ theorem abiSingleRootHeadSize32N_sound {P : Program} {regionLen : Nat}
                 simpa [Frame.jumpArgs, Frame.goto, hnb21P, htTBlk, fr2_B1] using hgt
               have hat2_1 : AtStmt fr2_B1 nb21 ⟨sid32, .define v32 (.const c32)⟩ :=
                 ⟨hfl2, by simp [fr2_B1, Frame.goto, fr2_1, fr2_0, frame0, h21], by simp [fr2_B1, Frame.goto, hstmts21], rfl⟩
-              have hS2_1 := Fe.Link2.step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
+              have hS2_1 := step_define_constInt (P := P) (host := specHost regionLen creations) (I := I)
                 (rest := { fr0 with work := [], pending := some ⟨.define v1, #[]⟩ } :: rest) (s := s) (w := w)
                 hat2_1 (by decide : 32 < 2 ^ 256) (sconstInt?_to_is hc32) (by simp [fr2_B1, Frame.goto, fr2_1, fr2_0, frame0, hv32Lt])
               let fr2_2 := (fr2_B1.setVal v32 (.int 32)).succ
@@ -3024,7 +3218,7 @@ theorem returnData_sound {S : HSection} {P : Program} {regionLen : Nat}
     WorldEq w st.world := by
   intro bs
   have haddrLt : e.addr + off < 2 ^ 256 := by
-    have := hrel.heap.inMem e he; have := hrel.world.2.2.2.2.1; omega
+    have := hrel.heap.inMem e he; have := hrel.heap.memLt; have : UInt256.size = 2 ^ 256 := rfl; omega
   unfold returnDataOk at hok
   split at hok; swap; · cases hok
   rename_i vSl slSn b1 body hus hbN
@@ -3033,11 +3227,12 @@ theorem returnData_sound {S : HSection} {P : Program} {regionLen : Nat}
   split at hrest; swap; · cases hrest
   rename_i vPtr ptrU aSl0 vLen lenU aSl1 aPtr aLen blk hbdU htmU hblk0
   simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Array.isEmpty_iff] at hrest
-  obtain ⟨⟨⟨⟨⟨⟨⟨hvPtrSl, hvLenPtr⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, _⟩, hstN⟩ := hrest
+  obtain ⟨⟨⟨⟨⟨⟨⟨hvPtrSl, hvLenPtr⟩, haSl0⟩, haSl1⟩, haPtr⟩, haLen⟩, _⟩, hstN⟩ := hrest
+  rw [haSl0, haSl1] at hbdU; rw [haPtr, haLen] at htmU
   split at hstN; swap; · cases hstN
   rename_i sid0 vP sp0 ptrN aP eP sid1 vL sp1 lenN aL eL sid2 vL256 sc dstTy sid3 vRd sp3 rdN aR eR hssN _
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at hstN
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvPLt, hvLLt⟩, hvL256Lt⟩, hvRdLt⟩, hvP1⟩, hvLP⟩, hvL256P⟩, hdstTy⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hvPLt, hvLLt⟩, hvL256Lt⟩, hvRdLt⟩, hvP1⟩, hvLP⟩, hvL256P⟩, hvLInt⟩, hdstTy⟩,
     hcaP⟩, hcaL⟩, hsc⟩, hcaR⟩, hrdFn⟩, hptrOk⟩, hlenOk⟩ := hstN
   obtain ⟨oP, rfl, rfl, hoP⟩ := callArgsIs_1 hcaP
   obtain ⟨oL, rfl, rfl, hoL⟩ := callArgsIs_1 hcaL
@@ -3067,9 +3262,9 @@ theorem returnData_sound {S : HSection} {P : Program} {regionLen : Nat}
         (by simp [List.mapM_cons, List.mapM_nil, evalOp]) with
       ⟨vals1, st1, env1, hcallP, hbv1, hbm2⟩ | ⟨out, hcallP, _⟩
     swap
-    · have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]) hcallP
+    · have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]; have := hrel.heap.inMem e he; have := hrel.heap.memLt; have : UInt256.size = 2 ^ 256 := rfl; omega) hcallP
       cases hretP
-    have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]) hcallP
+    have hretP := Fe.Link2.sliceFieldLoadU_sound hptrU (.inl rfl) hobj hwr0 hld0 (by simp [Fe.Sonatina.H.Val.fits]; have := hrel.heap.inMem e he; have := hrel.heap.memLt; have : UInt256.size = 2 ^ 256 := rfl; omega) hcallP
     cases hretP
     have henv1 := bindVals_one_eq hbv1
     have hEvSl1 : evalOp env1 (.var vSl) = some (.ptr objBlk 0) := by
@@ -3078,9 +3273,9 @@ theorem returnData_sound {S : HSection} {P : Program} {regionLen : Nat}
         (by simp [List.mapM_cons, List.mapM_nil, hEvSl1]) with
       ⟨vals2, st2, env2, hcallL, hbv2, hbm3⟩ | ⟨out, hcallL, _⟩
     swap
-    · have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits, hlenLt]) hcallL
+    · have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits]; omega) hcallL
       cases hretL
-    have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits, hlenLt]) hcallL
+    have hretL := Fe.Link2.sliceFieldLoadU_sound hlenU (.inr rfl) hobj hwr1 hld1 (by simp [Fe.Sonatina.H.Val.fits]; omega) hcallL
     cases hretL
     have henv2 := bindVals_one_eq hbv2
     have hbo3 := hbody_nil_eq hbm3; subst hbo3
@@ -3106,9 +3301,10 @@ theorem returnData_sound {S : HSection} {P : Program} {regionLen : Nat}
     let fr0 := ((frame0 gN body #[] s.cells.size).setVal 0 (.ref evmRef)).setVal 1 (.ref (.cell cSl []))
     have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref evmRef, .ref (.cell cSl [])] #[] s w fr0 s w :=
       enterSimpleBody2 (host := specHost regionLen creations) (I := I)
-        (s := s) (w := w) hbN hsb (fun i _ h => by
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-          rcases h with rfl | rfl <;> exact ⟨_, rfl⟩)
+        (s := s) (w := w) hbN hsb (fun i hi _ => by
+          cases i with
+          | zero => exact ⟨_, rfl⟩
+          | succ j => cases j with | zero => exact ⟨_, rfl⟩ | succ _ => omega)
     have hfr0_1 : fr0.env[1]? = some (some (.ref (.cell cSl []))) := by
       simp [fr0, Frame.setVal, frame0, show 1 < body.values.size by omega]
     have hblk_stmt : ∀ (k : Nat) st, blk.statements.toList[k]? = some st → blk.statements[k]? = some st := by
@@ -3138,7 +3334,8 @@ theorem returnData_sound {S : HSection} {P : Program} {regionLen : Nat}
     have hfr2_L : fr2.env[sc.value]? = some (some (.int len)) := by
       rw [hsc]; simpa [fr2] using setVal_env_self (fr := fr1) (v := vL) (x := .int len) (by simp [fr1, fr0, frame0, hvLLt])
     have hS2 := step_define_scalarCast_u256 (P := P) (host := specHost regionLen creations) (I := I)
-      (rest := rest) (s := s) (w := w) hat2 hdstTy hfr2_L hlenLt (by simp [fr2, fr1, fr0, frame0, hvL256Lt])
+      (rest := rest) (s := s) (w := w) hat2 (by simp [fr2, fr1, fr0, frame0, hsc, hvLInt]) hdstTy hfr2_L hlenLt
+      (by simp [fr2, fr1, fr0, frame0, hvL256Lt])
     let fr3 := (fr2.setVal vL256 (.int len)).succ
     have hat3 : AtStmt fr3 blk ⟨sid3, .define vRd (.call sp3 rdN #[oR0, oR1] #[])⟩ :=
       ⟨hfl, by simp [fr3, fr2, fr1, fr0, frame0, hentb, hblk0], by simp [fr3, fr2, fr1, fr0, frame0]; exact hblk_stmt 3 _ (by rw [hssN]; rfl), rfl⟩
@@ -3150,7 +3347,7 @@ theorem returnData_sound {S : HSection} {P : Program} {regionLen : Nat}
       rw [hoR1]; simpa [fr3] using setVal_env_self (fr := fr2) (v := vL256) (x := .int len) (by simp [fr2, fr1, fr0, frame0, hvL256Lt])
     obtain ⟨m, hstEx, hExit⟩ := steps_returnData_exits (regionLen := regionLen) (creations := creations)
       hat3 hfnRd hfkRd hpszRd hp0Rd hp1Rd hfr3_P hfr3_L haddrLt hlenLt
-      (by simp [frameCopies, fr3, fr2, fr1, fr0, frame0]) hq
+      (by simp [frameCopies, fr3, fr2, fr1, fr0, frame0, Frame.setVal, Frame.succ, workCopies, sessionsCopies]) hq
     exact .inr ⟨fr0, s, w, m, s, w, hent0, hS0.trans (hS1.trans (.step hS2 hstEx)), hExit⟩
 
 theorem returnBytes_sound {S : HSection} {P : Program} {regionLen : Nat}
@@ -3200,9 +3397,10 @@ theorem returnBytes_sound {S : HSection} {P : Program} {regionLen : Nat}
   let fr0 := ((frame0 gN body #[] s.cells.size).setVal 0 (.ref evmRef)).setVal 1 (.ref (.cell cSl []))
   have hent0 : EnterOk P (specHost regionLen creations) I gN #[.ref evmRef, .ref (.cell cSl [])] #[] s w fr0 s w :=
     enterSimpleBody2 (host := specHost regionLen creations) (I := I)
-      (s := s) (w := w) hbN hsb (fun i _ h => by
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-        rcases h with rfl | rfl <;> exact ⟨_, rfl⟩)
+      (s := s) (w := w) hbN hsb (fun i hi h => by
+        cases i with
+        | zero => exact ⟨_, rfl⟩
+        | succ j => cases j with | zero => exact ⟨_, rfl⟩ | succ _ => omega)
   have hfr0_0 : fr0.env[0]? = some (some (.ref evmRef)) := by
     simp [fr0, Frame.setVal, frame0, show 0 < body.values.size by omega]
   have hfr0_1 : fr0.env[1]? = some (some (.ref (.cell cSl []))) := by
@@ -3217,7 +3415,7 @@ theorem returnBytes_sound {S : HSection} {P : Program} {regionLen : Nat}
   have hq' : QuietB ({ fr0 with work := [], pending := some ⟨.define vRd, #[]⟩ } :: rest) := by
     intro c hc
     rcases List.mem_cons.mp hc with rfl | hc
-    · exact ⟨rfl, by simp [frameCopies, fr0, frame0], by simp [fr0, frame0, hentb, hblk0]⟩
+    · exact ⟨rfl, by simp [frameCopies, fr0, frame0, workCopies, sessionsCopies], by simp [fr0, frame0, hentb, hblk0]⟩
     · exact hq c hc
   -- U side
   obtain ⟨fU, env0, _, _, _, hb1, hph1, hbind, hblks⟩ := uSingleBlock_exec hus hrun
@@ -3228,10 +3426,9 @@ theorem returnBytes_sound {S : HSection} {P : Program} {regionLen : Nat}
       (by simp [List.mapM_cons, List.mapM_nil, evalOp]) with
     ⟨_, _, _, hcallRd, _, _⟩ | ⟨out, hcallRd, hbo1⟩
   · obtain ⟨hretRd, _, _⟩ := returnData_sound (P := P) (regionLen := regionLen) (creations := creations)
-      (evmRef := evmRef) (rest := []) hok := by
-      -- unreachable since returnData halts
-      exact hrdOk
-    exact absurd hretRd (by simp)
+      (evmRef := evmRef) (rest := []) hrdOk hrel he hfit hwr hlenLt hobj hwr0 hwr1 hld0 hld1 hcSl
+      (fun _ h => by cases h) hcallRd
+    cases hretRd
   · subst hbo1
     have hoEq : o = .halt out := hres1; subst hoEq
     obtain ⟨hoU, hExRd, hweq⟩ := returnData_sound (P := P) (regionLen := regionLen) (creations := creations)

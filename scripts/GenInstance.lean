@@ -4605,24 +4605,93 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
   manifestEntries := manifestEntries.push (fmtManifestEntry "InputCheck" "1" "light" ["Bin", "Link2Prog"])
 
   -- The checks of the program itself, beside the end theorems.  `program_ok` is quick; the other two are not, and take up
-  -- to 15 GB (FeERC20).  So their module imports `RefinesFe`, which it does not need: the other large module,
-  -- `Link2Check` (12 GB), is done by then, whatever builds the instance.
+  -- to 15 GB (FeERC20).  For small programs, `ProgramSpecCheck` checks both in one module after `RefinesFe`.  For large
+  -- programs (> 80 functions or > 6 arms, e.g. WETH9), `SpecCheckSplit` shards `P.funcs` and `selectorsOk` across
+  -- bounded-memory heavy modules and reassembles `selectors_ok` and `spec_check` in `ProgramSpecCheck`.
   writeOut outDir "ProgramOk.lean" <|
     s!"import Fe.Sonatina.Link2.ProgramOk\n{imp "Link2Prog"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "/-- The program's layout and entry plan pass the check (`Fe/Sonatina/Link2/ProgramOk.lean` says what that guarantees). -/\n" ++
     "theorem program_ok : Fe.Link2.ProgramOk.programOk P = true := by decide +kernel\n\n" ++
     s!"end {ns}\n"
-  writeOut outDir "ProgramSpecCheck.lean" <|
-    s!"import Fe.Sonatina.Link2.ProgramOk\nimport Fe.IR.Check\n{imp "Link2Prog"}\n" ++
-    s!"-- Not needed: it keeps two large modules from being compiled at once.\n{imp "RefinesFe"}\n\n" ++
-    s!"namespace {ns}\n\n" ++
-    "/-- Each selector is the first four bytes of the Keccak-256 of its signature. -/\n" ++
-    "theorem selectors_ok : Fe.Link2.ProgramOk.selectorsOk P = true := by decide +kernel\n\n" ++
-    "/-- fe-spec's well-formedness check accepts the program. -/\n" ++
-    "theorem spec_check : (P.check matches .ok _) = true := by decide +kernel\n\n" ++
-    s!"end {ns}\n"
   manifestEntries := manifestEntries.push (fmtManifestEntry "ProgramOk" "1" "light" ["Link2Prog"])
+  let shardSpecCheck := P.funcs.size > 80 || P.contract.runtime.arms.size > 6
+  let mut specCheckDeps : List String := ["Link2Prog", "RefinesFe"]
+  if !shardSpecCheck then
+    writeOut outDir "ProgramSpecCheck.lean" <|
+      s!"import Fe.Sonatina.Link2.ProgramOk\nimport Fe.IR.Check\n{imp "Link2Prog"}\n" ++
+      s!"-- Not needed: it keeps two large modules from being compiled at once.\n{imp "RefinesFe"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "/-- Each selector is the first four bytes of the Keccak-256 of its signature. -/\n" ++
+      "theorem selectors_ok : Fe.Link2.ProgramOk.selectorsOk P = true := by decide +kernel\n\n" ++
+      "/-- fe-spec's well-formedness check accepts the program. -/\n" ++
+      "theorem spec_check : (P.check matches .ok _) = true := by decide +kernel\n\n" ++
+      s!"end {ns}\n"
+  else
+    let fnChunk := 60
+    let selChunk := 4
+    let nFns := P.funcs.size
+    let nArms := P.contract.runtime.arms.size
+    writeOut outDir "SpecCheckHead.lean" <|
+      s!"import Fe.Sonatina.Link2.SpecCheckSplit\n{imp "Link2Prog"}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      s!"theorem spec_funcs_le : P.funcs.size ≤ {nFns} := by decide +kernel\n\n" ++
+      s!"theorem spec_arms_le : P.contract.runtime.arms.size ≤ {nArms} := by decide +kernel\n\n" ++
+      "theorem spec_check_head : Fe.Link2.SpecCheckSplit.isOk (Fe.Link2.SpecCheckSplit.checkHead P) = true := by decide +kernel\n\n" ++
+      "theorem spec_check_tail : Fe.Link2.SpecCheckSplit.isOk (Fe.Link2.SpecCheckSplit.checkTail P) = true := by decide +kernel\n\n" ++
+      s!"end {ns}\n"
+    manifestEntries := manifestEntries.push (fmtManifestEntry "SpecCheckHead" "1" "light" ["Link2Prog"])
+    let mut fnMods : List String := []
+    let mut fnThms : List String := []
+    let numFnShards := max 1 ((nFns + fnChunk - 1) / fnChunk)
+    for si in [:numFnShards] do
+      let lo := si * fnChunk
+      let hi := min (lo + fnChunk) nFns
+      let modName := s!"SpecCheckFns_{si}"
+      let thmName := s!"spec_funcs_slice_{si}"
+      writeOut outDir s!"{modName}.lean" <|
+        s!"import Fe.Sonatina.Link2.SpecCheckSplit\n{imp "Link2Prog"}\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        s!"theorem {thmName} : Fe.Link2.SpecCheckSplit.funcsSliceOk P {lo} {hi} = true := by decide +kernel\n\n" ++
+        s!"end {ns}\n"
+      manifestEntries := manifestEntries.push (fmtManifestEntry modName "1" "heavy" ["Link2Prog"])
+      fnMods := fnMods ++ [modName]
+      fnThms := fnThms ++ [thmName]
+    let mut selMods : List String := []
+    let mut selThms : List String := []
+    let numSelShards := max 1 ((nArms + selChunk - 1) / selChunk)
+    for sj in [:numSelShards] do
+      let lo := sj * selChunk
+      let hi := min (lo + selChunk) nArms
+      let modName := s!"SpecCheckSel_{sj}"
+      let thmName := s!"spec_sel_slice_{sj}"
+      writeOut outDir s!"{modName}.lean" <|
+        s!"import Fe.Sonatina.Link2.SpecCheckSplit\n{imp "Link2Prog"}\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        s!"theorem {thmName} : Fe.Link2.SpecCheckSplit.selectorsSliceOk P {lo} {hi} = true := by decide +kernel\n\n" ++
+        s!"end {ns}\n"
+      manifestEntries := manifestEntries.push (fmtManifestEntry modName "1" "heavy" ["Link2Prog"])
+      selMods := selMods ++ [modName]
+      selThms := selThms ++ [thmName]
+    let combineExpr (combFn : String) (thms : List String) : String :=
+      match thms with
+      | [] => "by decide +kernel"
+      | t :: rest => rest.foldl (fun acc t' => s!"({combFn} (Nat.le_of_ble_eq_true rfl) (Nat.le_of_ble_eq_true rfl) {acc} {t'})") t
+    let fnProof := combineExpr "Fe.Link2.SpecCheckSplit.funcsSliceOk_combine" fnThms
+    let selProof := combineExpr "Fe.Link2.SpecCheckSplit.selectorsSliceOk_combine" selThms
+    let allShardMods := ["SpecCheckHead"] ++ fnMods ++ selMods
+    let shardImps := "\n".intercalate (allShardMods.map imp)
+    writeOut outDir "ProgramSpecCheck.lean" <|
+      s!"import Fe.Sonatina.Link2.ProgramOk\nimport Fe.IR.Check\nimport Fe.Sonatina.Link2.SpecCheckSplit\n{imp "Link2Prog"}\n{shardImps}\n\n" ++
+      s!"namespace {ns}\n\n" ++
+      "/-- Each selector is the first four bytes of the Keccak-256 of its signature. -/\n" ++
+      "theorem selectors_ok : Fe.Link2.ProgramOk.selectorsOk P = true :=\n" ++
+      s!"  Fe.Link2.SpecCheckSplit.selectorsOk_of_slice spec_arms_le {selProof}\n\n" ++
+      "/-- fe-spec's well-formedness check accepts the program. -/\n" ++
+      "theorem spec_check : (P.check matches .ok _) = true := by\n" ++
+      s!"  rw [Fe.Link2.SpecCheckSplit.check_of_split spec_funcs_le spec_check_head {fnProof} spec_check_tail]\n\n" ++
+      s!"end {ns}\n"
+    specCheckDeps := ["Link2Prog"] ++ allShardMods
 
   -- 5. Emit Link2Plan.lean (sharded if large so no file is huge)
   let recArr := recs.toArray
@@ -4751,7 +4820,7 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     deployedFe words ns s!"import Fe.Sonatina.Link2.Deployed\n{imp "RefinesFe"}\n\n" model
   manifestEntries := manifestEntries.push (fmtManifestEntry "DeployedFe" "3" "light" ["RefinesFe"])
 
-  manifestEntries := manifestEntries.push (fmtManifestEntry "ProgramSpecCheck" "3" "heavy" ["Link2Prog", "RefinesFe"])
+  manifestEntries := manifestEntries.push (fmtManifestEntry "ProgramSpecCheck" (if shardSpecCheck then "2" else "3") (if shardSpecCheck then "light" else "heavy") specCheckDeps)
 
   if emitAudit then
     let ends ← runTermBound modPrefix ns outDir

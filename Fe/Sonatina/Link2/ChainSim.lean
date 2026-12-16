@@ -335,7 +335,7 @@ theorem ChainAt.runTail (CF : ChainFacts B S.module.structs P sh.f fns sh.body r
   obtain ⟨hmap, hflat⟩ := segsOf_spec hts
   refine ⟨rfl, rfl, _, ?_, BodyPost.toSim (blk := cs.blkN) (ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) cs.tailSegs none
     cs.tailBase cs.exit base G s w fr rest ?_ htok (by rw [hmap]; exact h.segsLeft CF) (fun _ h => by cases h)
-    (fun _ h => by cases hd <;> cases h) (by rw [h.block]; exact CF.blkN) h.baseInv hrel hbd hq)⟩
+    (fun _ h => by cases hd <;> cases h) (by rw [h.block]; exact CF.blkN) h.baseInv (segsRel_ofDiv hd hrel) hbd hq)⟩
   · rw [h.count, ← CF.stmtList_eq h.noAssert, ChainSh.stmtList, ← stageStmtCount_eq_stmtList_len, ← h.stages,
       List.append_nil]
   · rw [tailInsts_ofDiv, List.append_nil, ← hflat]
@@ -352,7 +352,7 @@ theorem ChainAt.runStage (CF : ChainFacts B S.module.structs P sh.f fns sh.body 
   obtain ⟨rfl, rfl, rfl, rfl, -, hpreOk, hdrop, hspOk, remSts, bUNext, rfl, -⟩ := h.link
   refine ⟨rfl, _, h.count stg.preSegs, ihb.2 sh.body r cs.blkN (BodyHead.ofDiv hd) stg.preSegs (some stg) stg.base
     stg.preExit base G s w fr rest ?_ hpreOk (fun j st hj => hsts j st ?_) ?_ (fun _ h => by cases hd <;> cases h)
-    (by rw [h.block]; exact CF.blkN) h.baseInv hrel hbd hq⟩
+    (by rw [h.block]; exact CF.blkN) h.baseInv (segsRel_ofDiv hd hrel) hbd hq⟩
   · rw [tailInsts_ofDiv, ← hdrop]
     exact h.insts
   · rw [List.getElem?_append_left (by have := (List.getElem?_eq_some_iff.mp hj).1; simpa using this)]

@@ -64,19 +64,25 @@ theorem shapeFunc_sound {B : Budgets} {P : Program} {S : HSection} {fns : List F
     exact ⟨e, .inr ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩, hm⟩
 
 /-- A run of a function `checkFnB` accepts, by the run of its blocks: read statement by statement
-    (`shapeFunc_sound`), or recognized whole (`libFunc_sound`). -/
+    (`shapeFunc_sound`), recognized whole (`libFunc_sound`), or delegating (`solSlotWrite_sound`). -/
 theorem FuncMotive.mk {B : Budgets} {P : Program} {S : HSection} {fns : List FnRec} {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv} {g : String} {f : HFunc} {e : HBlock} {env : HEnv}
     {vs : List Fe.Sonatina.H.Val} {hs : Fe.Sonatina.H.State} {o : FOut}
+    (hall : checkFnsB B P S.module fns = true)
     (hf : S.module.func? g = some f) (he : f.blocks.head? = some e)
     (hp : bindVals S.module.structs {} f.params vs = some env) (hr : ExecBlocks S I f env none e.id hs o)
-    (ihr : BlocksMotive B P S fns regionLen creations I f env none e.id hs o) :
+    (ihr : BlocksMotive B P S fns regionLen creations I f env none e.id hs o)
+    (hrm : ExecBlocksM S I (FuncMotive B P S fns regionLen creations I) f env none e.id hs o) :
     FuncMotive B P S fns regionLen creations I g vs hs o := by
   intro r fid G s w args effects rest hchk hfid hg hbd ha hec hrel
   subst hg
-  rcases checkFnB_cases hchk with ⟨sh, hsh⟩ | hlib
+  rcases checkFnB_cases hchk with ⟨sh, hsh⟩ | hlib | hssw
   · exact shapeFunc_sound hsh hfid hf he hp ihr hbd ha hec hrel
   · exact libFunc_sound hlib hfid hbd ha hec hrel (.mk hf he hp hr)
+  · exact SolSlotWrite.solSlotWrite_sound hssw hfid
+      (fun r' fid' vs' hs' o' hr' hfid' hfm => fun G' s' w' args' effects' rest' hbd' ha' hec' hrel' =>
+        hfm r' fid' G' s' w' args' effects' rest' (List.all_eq_true.mp hall r' hr') hfid' rfl hbd' ha' hec' hrel')
+      hbd ha hrel (.mk hf he hp hrm)
 
 /-- **`funcSim`, by mutual induction on H's derivations**: a run of a function `checkFn` accepts, a run of its blocks
     from its prologue or its one block, and a run of that block's statements from a statement boundary, each give the
@@ -86,29 +92,32 @@ theorem FuncMotive.mk {B : Budgets} {P : Program} {S : HSection} {fns : List FnR
 theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : Nat} {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {S : HSection} {g : String} {vs : List Fe.Sonatina.H.Val} {st : Fe.Sonatina.H.State}
     {out : FOut} (hall : checkFnsB B P S.module fns = true) (h : ExecFunc S I g vs st out) :
-    FuncMotive B P S fns regionLen creations I g vs st out := by
-  refine ExecFunc.rec
-    (motive_1 := fun env stmts hs o _ => BodyMotive B S.module.structs P fns regionLen creations I env stmts hs o)
-    (motive_2 := fun f env prev id hs o _ => BlocksMotive B P S fns regionLen creations I f env prev id hs o)
-    (motive_3 := fun g vs hs o _ => FuncMotive B P S fns regionLen creations I g vs hs o)
-    ?nil ?step ?exit ?ub ?alloca ?objAlloc ?malloc ?exhausted ?call ?callHalt ?goto ?ret ?halt ?bodyHalt ?mk h
-  case nil => intros; exact .nil
-  case step => intro _ _ _ _ _ _ _ _ hi hbv _ ih; exact .inst (.step hi hbv) ih
-  case exit => intro _ _ _ _ _ hi; exact .instHalt (.exit hi)
-  case ub => intro _ _ _ _ hi; exact .instHalt (.ub hi)
-  case alloca => intro _ _ _ _ _ _ _ _ _ _ hsi hn ha hf hbv _ ih; exact .inst (.alloca hsi hn ha hf hbv) ih
-  case objAlloc => intro _ _ _ _ _ _ _ _ _ _ hsi hn ha hf hbv _ ih; exact .inst (.objAlloc hsi hn ha hf hbv) ih
-  case malloc =>
-    intro _ _ _ _ _ _ _ _ _ _ hsi hv hsc hbud ha hf hbv _ ih
-    exact .inst (.malloc hsi hv hsc hbud ha hf hbv) ih
-  case exhausted => intro _ _ _ _ _ _ hsi hv hsc hbud; exact .instHalt (.exhausted hsi hv hsc hbud)
-  case call => intro _ _ _ _ _ _ _ _ _ _ _ hsi ha hcall hbv _ ihc ih; exact .call hall hsi ha hcall hbv ihc ih
-  case callHalt => intro _ _ _ _ _ _ _ _ hsi ha hcall ihc; exact .callHalt hall hsi ha hcall ihc
-  case goto => intro _ _ _ _ _ _ _ _ _ _ _ hb he hbody ht _ ihb ihr; exact .goto hb he hbody ht ihb ihr
-  case ret => intro _ _ _ _ _ _ _ _ _ _ hb he hbody ht ihb; exact .ret hb he hbody ht ihb
-  case halt => intro _ _ _ _ _ _ _ _ _ _ hb he hbody ht ihb; exact .halt hb he hbody ht ihb
-  case bodyHalt => intro _ _ _ _ _ _ _ _ hb he hbody ihb; exact .bodyHalt hb he hbody ihb
-  case mk => intro _ _ _ _ _ _ _ hf he hp hr ihr; exact .mk hf he hp hr ihr
+    FuncMotive B P S fns regionLen creations I g vs st out :=
+  (ExecFunc.rec
+    (motive_1 := fun env stmts hs o _ =>
+      BodyMotive B S.module.structs P fns regionLen creations I env stmts hs o ∧
+      ExecBodyM S I (FuncMotive B P S fns regionLen creations I) env stmts hs o)
+    (motive_2 := fun f env prev id hs o _ =>
+      BlocksMotive B P S fns regionLen creations I f env prev id hs o ∧
+      ExecBlocksM S I (FuncMotive B P S fns regionLen creations I) f env prev id hs o)
+    (motive_3 := fun g vs hs o _ =>
+      FuncMotive B P S fns regionLen creations I g vs hs o ∧
+      ExecFuncM S I (FuncMotive B P S fns regionLen creations I) g vs hs o)
+    (by intros; exact ⟨.nil, .nil⟩)
+    (by intro _ _ _ _ _ _ _ _ hi hbv _ ih; exact ⟨.inst (.step hi hbv) ih.1, .step hi hbv ih.2⟩)
+    (by intro _ _ _ _ _ hi; exact ⟨.instHalt (.exit hi), .exit hi⟩)
+    (by intro _ _ _ _ hi; exact ⟨.instHalt (.ub hi), .ub hi⟩)
+    (by intro _ _ _ _ _ _ _ _ _ _ hsi hn ha hf hbv _ ih; exact ⟨.inst (.alloca hsi hn ha hf hbv) ih.1, .alloca hsi hn ha hf hbv ih.2⟩)
+    (by intro _ _ _ _ _ _ _ _ _ _ hsi hn ha hf hbv _ ih; exact ⟨.inst (.objAlloc hsi hn ha hf hbv) ih.1, .objAlloc hsi hn ha hf hbv ih.2⟩)
+    (by intro _ _ _ _ _ _ _ _ _ _ hsi hv hsc hbud ha hf hbv _ ih; exact ⟨.inst (.malloc hsi hv hsc hbud ha hf hbv) ih.1, .malloc hsi hv hsc hbud ha hf hbv ih.2⟩)
+    (by intro _ _ _ _ _ _ hsi hv hsc hbud; exact ⟨.instHalt (.exhausted hsi hv hsc hbud), .exhausted hsi hv hsc hbud⟩)
+    (by intro _ _ _ _ _ _ _ _ _ _ _ hsi ha hcall hbv _ ihc ih; exact ⟨.call hall hsi ha hcall hbv ihc.1 ih.1, .call hsi ha ihc.1 ihc.2 hbv ih.2⟩)
+    (by intro _ _ _ _ _ _ _ _ hsi ha hcall ihc; exact ⟨.callHalt hall hsi ha hcall ihc.1, .callHalt hsi ha ihc.1 ihc.2⟩)
+    (by intro _ _ _ _ _ _ _ _ _ _ _ hb he hbody ht _ ihb ihr; exact ⟨.goto hb he hbody ht ihb.1 ihr.1, .goto hb he ihb.2 ht ihr.2⟩)
+    (by intro _ _ _ _ _ _ _ _ _ _ hb he hbody ht ihb; exact ⟨.ret hb he hbody ht ihb.1, .ret hb he ihb.2 ht⟩)
+    (by intro _ _ _ _ _ _ _ _ _ _ hb he hbody ht ihb; exact ⟨.halt hb he hbody ht ihb.1, .halt hb he ihb.2 ht⟩)
+    (by intro _ _ _ _ _ _ _ _ hb he hbody ihb; exact ⟨.bodyHalt hb he hbody ihb.1, .bodyHalt hb he ihb.2⟩)
+    (by intro _ _ _ _ _ _ _ hf he hp hr ihr; exact ⟨.mk hall hf he hp hr ihr.1 ihr.2, .mk hf he hp ihr.2⟩) h).1
 
 /-! ## The statements -/
 
@@ -188,10 +197,10 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     intro r' hr'
     have h' := List.all_eq_true.mp hall r' hr'
     simp [checkFnB, checkFn, shapeOf] at h' ⊢
-    exact .inl (.inl (.inl (.inl h')))
+    simp [h']
   have hcB : checkFnB [] P S.module fns r = true := by
     simp [checkFnB, checkFn, shapeOf] at hc ⊢
-    exact .inl (.inl (.inl (.inl hc)))
+    simp [hc]
   have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
     (fun hpos => by simp [budgetOf] at hpos) ha.toB (fun h => by simp at h) hs
   exact ⟨fun vals st' heq => let ⟨G', v, s', w', hG, _, hk, hret, hv, hrel⟩ := hres.1 vals st' heq;

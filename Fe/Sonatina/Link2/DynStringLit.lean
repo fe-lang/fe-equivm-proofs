@@ -29,98 +29,6 @@ open Fe.Link2.SendValue (dropSingleOk steps_drop_root_call)
 
 /-! ## Part 1: `DynString` Drop (`<core::abi::DynString as core::ops::Drop>::drop`) -/
 
-/-- Check `core::ptr::cast<u8, u8>` on N: 1-param simple body with 2 forwards returning param 0. -/
-def castPtrNOk (P : Program) (gN : FuncId) : Bool :=
-  match bodyOf P gN with
-  | some b =>
-    simpleBody P b 1 && b.blocks.size == 1 &&
-    match b.blocks[0]? with
-    | some blk =>
-      blk.params.isEmpty &&
-      match blk.statements.toList, blk.terminator with
-      | [⟨_, .define v1 (.forward f0)⟩,
-         ⟨_, .define v2 (.forward f1)⟩],
-        .return (some nr) =>
-        v1 < b.values.size && v2 < b.values.size &&
-        f0.value == 0 && f1.value == v1 && nr.value == v2
-      | _, _ => false
-    | none => false
-  | none => false
-
-/-- Check `core::ptr::dealloc_raw`: intrinsic `Builtin.Free` with 1 parameter. -/
-def deallocRawNOk (P : Program) (gN : FuncId) : Bool :=
-  match P.funcs[gN]? with
-  | some fn =>
-    match fn.kind with
-    | .intrinsic (.builtin .Free) params _ _ =>
-      params.size == 1 && (params[0]?.bind (P.types[·]?)).isSome
-    | _ => false
-  | none => false
-
-/-- Check `core::ptr::dealloc<u8>`: 1-block body calling `castPtrNOk` then `deallocRawNOk`. -/
-def deallocNOk (P : Program) (gN : FuncId) : Bool :=
-  match bodyOf P gN with
-  | some b =>
-    simpleBody P b 1 && b.blocks.size == 1 &&
-    match b.blocks[0]? with
-    | some blk0 =>
-      blk0.params.isEmpty &&
-      match blk0.statements.toList, blk0.terminator with
-      | [⟨_, .define v1 (.call _ gCast args1 effs1)⟩,
-         ⟨_, .define v2 (.call _ gRaw args2 effs2)⟩],
-        .return none =>
-        v1 < b.values.size && v2 < b.values.size && v1 != 0 && v2 != 0 && v2 != v1 &&
-        args1.toList.map (·.value) == [0] && effs1.isEmpty &&
-        args2.toList.map (·.value) == [v1] && effs2.isEmpty &&
-        castPtrNOk P gCast && deallocRawNOk P gRaw
-      | _, _ => false
-    | none => false
-  | none => false
-
-/-- Check `<core::abi::DynString as core::ops::Drop>::drop`: `dropImpl = true`, projects field 0,
-    calls `deallocNOk`, field-wise drops `self` (whose 3 fields all have `dropGlue = false`), returns unit. -/
-def dynStringDropImplNOk (P : Program) (gDrop : FuncId) (dsTy : TypeId) : Bool :=
-  match P.funcs[gDrop]? with
-  | some fn =>
-    match fn.kind with
-    | .body _ _ true _ b =>
-      b.entry == 0 && b.paramCount == 1 && b.roots.isEmpty &&
-      b.inputs.size == 1 && b.values.size > 2 &&
-      (match b.drops with | none => false | some d => d.flags.isEmpty && d.updates.isEmpty) &&
-      (match b.inputs[0]?, b.values[0]? with
-       | some inp, some vi0 =>
-         (inp.input matches .param 0 _ _) && inp.target == .value 0 &&
-         vi0.ty == dsTy && (vi0.definition == .entryParam 0) &&
-         match P.types[dsTy]? with
-         | some ti =>
-           ti.dynString && !capTy P dsTy &&
-           match Fe.Sem.fieldTys ti with
-           | some fts =>
-             fts.size == 3 &&
-             fts.all fun fty =>
-               match P.types[fty]? with
-               | some fti => !fti.dropGlue
-               | none => false
-           | none => false
-         | none => false
-       | _, _ => false) &&
-      match b.blocks[0]? with
-      | some blk0 =>
-        blk0.params.isEmpty &&
-        match blk0.statements.toList, blk0.terminator with
-        | [⟨_, .define v1 (.projectValue op0 pth0)⟩,
-           ⟨_, .define v2 (.call _ gDealloc args1 effs1)⟩,
-           ⟨sidD, .drop (.value vd)⟩],
-          .return none =>
-          v1 < b.values.size && v2 < b.values.size && v1 != 0 && v2 != 0 && v2 != v1 &&
-          op0.value == 0 && pth0.toList == [.field 0] &&
-          args1.toList.map (·.value) == [v1] && effs1.isEmpty &&
-          vd == 0 && deallocNOk P gDealloc && dropSingleOk b sidD
-        | _, _ => false
-      | none => false
-    | _ => false
-  | none => false
-
 /-- Check a 0-instruction `.drop (.place ⟨.root k, #[], ty⟩)` for a promoted local slot holding a `DynString`. -/
 def dynStringDropOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) : Option Abs :=
   match st.kind with
@@ -575,7 +483,7 @@ theorem dynStringDropImplN_sound {P : Program} {regionLen : Nat}
                       have hne : (0 : Nat) ≠ v2 := Ne.symm hv20
                       simp only [fr2, Frame.succ, Frame.setVal, Events.setIfInBounds_getElem?_ne hne, hfr1_env0]
                     -- Step 2: field-wise drop (.value 0)
-                    unfold dropSingleOk at hdrOk
+                    unfold dropSingleOkDS at hdrOk
                     rw [hd] at hdrOk; dsimp only at hdrOk
                     cases hdr : d.drops.find? (·.statement == sidD) with
                     | none => rw [hdr] at hdrOk; cases hdrOk
@@ -1431,7 +1339,7 @@ inductive DynLitStep (structs : List (String × List Fe.Sonatina.Ty)) (P : Progr
     (blk : Block) (rest : List Frame) (G : W) (s : InterpState) (w : World) (fr : Frame) (exitAbs : Abs) :
     List HStmt → BOut → Prop where
   | cont (dl' : HeadDynLit) (G' : W) (env' : HEnv) (hs' : Fe.Sonatina.H.State)
-      (hG : G ≤ G') (hval : dl'.Valid structs P b r base G' s w hs' fr env' blk)
+      (hG : G ≤ G') (hObjs : G'.objs = G.objs) (hval : dl'.Valid structs P b r base G' s w hs' fr env' blk)
       (hexit : dl'.exitAbs = exitAbs) :
       DynLitStep structs P regionLen creations I base b r blk rest G s w fr exitAbs dl'.remInsts (.cont env' hs')
   | done (hsim : Sim P (specHost regionLen creations) I base b r rest G s w fr exitAbs 1 o) :
@@ -1673,7 +1581,7 @@ theorem dynStringLit_start {B : Budgets} {budget : Nat} {P : Program}
     (hbd : budget > 0 → G.req0 + budget < heapBudget) :
     ∃ (dl : HeadDynLit) (G₁ : W) (env₁ : HEnv) (hs₁ : Fe.Sonatina.H.State),
       o = .cont env₁ hs₁ ∧ tail = dl.remInsts ∧ dl.exitAbs = a' ∧
-      G ≤ G₁ ∧ dl.Valid S.module.structs P b r base G₁ s w hs₁ fr env₁ blk := by
+      G ≤ G₁ ∧ G₁.objs = G.objs ∧ dl.Valid S.module.structs P b r base G₁ s w hs₁ fr env₁ blk := by
   obtain ⟨v, ty, hex, ti, fs, bs, vRaw, vPtr, vAgg, aggTy, wordInsts, hsk, hti, hdsTrue, htk, hhex,
     hiEq, htailEq, hvlt, hencLt, hspLe, htr, hrv, hnRaw, hnPtr, hnAgg, hvPtrNe, hvAggNe, hwordsOk, ha'⟩ :=
     dynStringLitStmtOk_spec hok
@@ -1715,7 +1623,7 @@ theorem dynStringLit_start {B : Budgets} {budget : Nat} {P : Program}
       ⟨v, ty, hex, bs,
         { a with dN := (v, .dynString) :: a.dN, dU := vAgg :: a.dU, spent := a.spent + align32 encSize },
         .ptrToInt vRaw vPtr vAgg aggTy (bytesToBeWords bs) wordInsts⟩
-    refine ⟨dl, G₁, env₁, hs₁, rfl, rfl, rfl, hle, ?_⟩
+    refine ⟨dl, G₁, env₁, hs₁, rfl, rfl, rfl, hle, rfl, ?_⟩
     refine ⟨sid, ti, fs, a, G, env, e, { w with memory := w.memory ++ ⟨Array.replicate encSize 0⟩ },
       hat.stmt, hat, hti, hdsTrue, htk, hhex, hvlt, hencLt,
       hinv, hle, rfl, hrel1, List.mem_cons_self, rfl, rfl, hmemLt,
@@ -1788,7 +1696,7 @@ theorem HeadDynLit.step {P : Program} {regionLen : Nat} {creations : List (Strin
       rw [hstepEq] at hstep; cases hstep
       have hbind' := bindVals_one_insert hbind; subst hbind'
       let dl' : HeadDynLit := ⟨v, ty, hex, bytes, exitAbs, .aggMake vPtr vAgg aggTy words wordInsts⟩
-      refine .cont dl' G (env.insert vPtr (.ptr e.block 0)) hs (W.le_refl G) ?_ rfl
+      refine .cont dl' G (env.insert vPtr (.ptr e.block 0)) hs (W.le_refl G) rfl ?_ rfl
       refine ⟨stId, ti, fs, a0, G0, env0, e, wCur, hst, hat, hti, hds, htk, hhex, hvlt, hencLt,
         hinv0, hG0, hObjs, hrelCur, he, heAddr, heLen, hmemLt, hspent, ?_, ?_⟩
       · intro k hk
@@ -1830,7 +1738,7 @@ theorem HeadDynLit.step {P : Program} {regionLen : Nat} {creations : List (Strin
         rw [hstepEq] at hstep; cases hstep
         have hbind' := bindVals_one_insert hbind; subst hbind'
         let dl' : HeadDynLit := ⟨v, ty, hex, bytes, exitAbs, .mstoreLen vPtr vAgg words wordInsts⟩
-        refine .cont dl' G (env.insert vAgg vAggVal) hs (W.le_refl G) ?_ rfl
+        refine .cont dl' G (env.insert vAgg vAggVal) hs (W.le_refl G) rfl ?_ rfl
         refine ⟨stId, ti, fs, a0, G0, env0, e, wCur, hst, hat, hti, hds, htk, hhex, hvlt, hencLt,
           hinv0, hG0, hObjs, hrelCur, he, heAddr, heLen, hmemLt, hspent, ?_, ?_⟩
         · intro k hk
@@ -1900,7 +1808,7 @@ theorem HeadDynLit.step {P : Program} {regionLen : Nat} {creations : List (Strin
           ⟨v, ty, hex, bytes, exitAbs,
             .addWord vPtr vAgg 32 w0 vOff ws
               (⟨[], .base (.mstore (.var vOff) (.imm 256 w0) (.int 256))⟩ :: restM)⟩
-        refine .cont dl' G1 env st1 hle1 ?_ rfl
+        refine .cont dl' G1 env st1 hle1 rfl ?_ rfl
         refine ⟨stId, ti, fs, a0, G0, env0, e, w1, hst, hat, hti, hds, htk, hhex, hvlt, hencLt,
           hinv0, W.le_trans hG0 hle1, hObjs, hrel1, hle1.2.1 e he, heAddr, heLen, hmemLt,
           by simpa [G1] using hspent, hag, ?_⟩
@@ -1943,7 +1851,7 @@ theorem HeadDynLit.step {P : Program} {regionLen : Nat} {creations : List (Strin
         rw [hstepEq] at hstep; cases hstep
         have hbind' := bindVals_one_insert hbind; subst hbind'
         let dl' : HeadDynLit := ⟨v, ty, hex, bytes, exitAbs, .mstoreWord vPtr vAgg off wk' vOff' remWords restM⟩
-        refine .cont dl' G (env.insert vOff' (.ptr e.block off)) hs (W.le_refl G) ?_ rfl
+        refine .cont dl' G (env.insert vOff' (.ptr e.block off)) hs (W.le_refl G) rfl ?_ rfl
         refine ⟨stId, ti, fs, a0, G0, env0, e, wCur, hst, hat, hti, hds, htk, hhex, hvlt, hencLt,
           hinv0, hG0, hObjs, hrelCur, he, heAddr, heLen, hmemLt, hspent, ?_, ?_⟩
         · intro k hk
@@ -2019,7 +1927,7 @@ theorem HeadDynLit.step {P : Program} {regionLen : Nat} {creations : List (Strin
           ⟨v, ty, hex, bytes, exitAbs,
             .addWord vPtr vAgg (off + 32) wNext vOff2 wsNext
               (⟨[], .base (.mstore (.var vOff2) (.imm 256 wNext) (.int 256))⟩ :: restM)⟩
-        refine .cont dl' G1 env st1 hle1 ?_ rfl
+        refine .cont dl' G1 env st1 hle1 rfl ?_ rfl
         refine ⟨stId, ti, fs, a0, G0, env0, e, w1, hst, hat, hti, hds, htk, hhex, hvlt, hencLt,
           hinv0, W.le_trans hG0 hle1, hObjs, hrel1, hle1.2.1 e he, heAddr, heLen, hmemLt,
           by simpa [G1] using hspent, hag, ?_⟩

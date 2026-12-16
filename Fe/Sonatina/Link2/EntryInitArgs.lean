@@ -94,7 +94,7 @@ def initCallOk (P : Program) (M : HModule) (fns : List FnRec) (ex : List (Nat ×
   match recOf fns g with
   | some r =>
     let arity := if P.contract.init.decode.isSome then P.contract.init.argFields.size else 0
-    let fs := closure M fns r
+    let fs := closureP P M fns r
     let B := computeBudgets P M fs
     decide (r.func? = some P.contract.init.func) && r.arity == arity &&
       initArgsOk P ex r.params os && r.ret == .erased &&
@@ -168,7 +168,7 @@ def initAbiArgsWith? {α : Type} (P : Program) (M : HModule) (fns : List FnRec) 
                 | some rDec =>
                   match rDec.ret with
                   | .agg cs =>
-                    let fsDec := closure M fns rDec
+                    let fsDec := closureP P M fns rDec
                     let BDec := computeBudgets P M fsDec
                     if rDec.func? = some dec.decode ∧ rDec.arity = 3 ∧
                         rDec.params = [⟨.param 0, .obj codeArgsClass⟩, ⟨.param 1, .word 256 false⟩,
@@ -1029,9 +1029,9 @@ private theorem initTail_body_sim {P : Program} {fns : List FnRec} {S : HSection
         rw [hr] at hcall
         simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcall
         obtain ⟨⟨⟨⟨⟨⟨hfunc, harity⟩, hargsOk⟩, hret⟩, hnoEC⟩, hbud⟩, hcf⟩ := hcall
-        have hcheck := List.all_eq_true.mp hcf rInit (mem_closure S.module fns rInit)
-        have hbd : budgetOf (computeBudgets P S.module (closure S.module fns rInit)) rInit.symbol > 0 →
-            G.req0 + G.spent + budgetOf (computeBudgets P S.module (closure S.module fns rInit)) rInit.symbol <
+        have hcheck := List.all_eq_true.mp hcf rInit (mem_closureP P S.module fns rInit)
+        have hbd : budgetOf (computeBudgets P S.module (closureP P S.module fns rInit)) rInit.symbol > 0 →
+            G.req0 + G.spent + budgetOf (computeBudgets P S.module (closureP P S.module fns rInit)) rInit.symbol <
               Fe.Sonatina.H.heapBudget := fun _ => by omega
         have hsym := recOf_symbol hr
         rcases body_call hbody with ⟨vs, vals, st', env', hvs, hcallRun, hbv, hr'⟩ | ⟨vs, out', hvs, hcallRun, ho'⟩
@@ -1314,13 +1314,13 @@ private inductive InitAbiArgsData {α : Type} (P : Program) (M : HModule) (fns :
     (hDecParams : rDec.params = [⟨.param 0, .obj codeArgsClass⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word 256 false⟩])
     (target : TypeId)
     (hMat : decMatOk P dec.decode = some target)
-    (hDecBud : budgetOf (computeBudgets P M (closure M fns rDec)) rDec.symbol < Fe.Sonatina.H.heapBudget)
-    (hDecCf : checkFnsB (computeBudgets P M (closure M fns rDec)) P M (closure M fns rDec) = true)
+    (hDecBud : budgetOf (computeBudgets P M (closureP P M fns rDec)) rDec.symbol < Fe.Sonatina.H.heapBudget)
+    (hDecCf : checkFnsB (computeBudgets P M (closureP P M fns rDec)) P M (closureP P M fns rDec) = true)
     (hArgFieldsOk : P.contract.init.argFields.toList.all (fun field => (cs.get? field).isSome) = true)
     (ex : List (Nat × Nat × Class))
     (rest' : List HStmt)
     (hEx : takeExtracts none vMsg cs [] rest = some (ex, rest'))
-    (hTail : tail f ex rest' termDec (budgetOf (computeBudgets P M (closure M fns rDec)) rDec.symbol) = some user)
+    (hTail : tail f ex rest' termDec (budgetOf (computeBudgets P M (closureP P M fns rDec)) rDec.symbol) = some user)
 
 private theorem initAbiArgsWith?_some {α : Type} {P : Program} {M : HModule} {fns : List FnRec} {abi : String}
     {dec : InitDecode} {tail : HFunc → List (Nat × Nat × Class) → List HStmt → HTerm → Nat → Option α} {user : α}
@@ -1453,7 +1453,7 @@ theorem initArgs_sim {α β : Type} {P : Program} {fns : List FnRec} {abi : Stri
       idDec, v15, vMsg, t15, tMsg, gDec, rest, termDec, hfbDec, h15_0, h15_5, h15_10,
       rDec, hrDec, cs, hretDec, hDecFunc, hDecArity, hDecParams, target, hMat, hDecBud, hDecCf, hArgFieldsOk,
       ex, rest', hEx, hTail⟩ := initAbiArgsWith?_some h
-    have hDecCheck := List.all_eq_true.mp hDecCf rDec (mem_closure S.module fns rDec)
+    have hDecCheck := List.all_eq_true.mp hDecCf rDec (mem_closureP P S.module fns rDec)
     have hszL : Fe.Sonatina.H.sizeOf S.module.structs Fe.Sonatina.H.sizeFuel (.struct layout) = some 32 := by
       simp [Fe.Sonatina.H.sizeOf, Fe.Sonatina.H.sizeFuel, hlu]
     have hfb0 : f.block? id0 = some ⟨id0, [], [⟨[(v0, t0_)], .objAlloc (.struct layout)⟩], .base (.jump b1)⟩ := by
@@ -1764,7 +1764,7 @@ theorem initArgs_sim {α β : Type} {P : Program} {fns : List FnRec} {abi : Stri
                 have hlt : ((I.code.size - initLen : Nat) : Int) < ((2 ^ 256 : Nat) : Int) := Int.ofNat_lt.mpr hremLt
                 norm_num at hlt ⊢; omega⟩
           · simp at hp
-        have hDecCheck := List.all_eq_true.mp hDecCf rDec (mem_closure S.module fns rDec)
+        have hDecCheck := List.all_eq_true.mp hDecCf rDec (mem_closureP P S.module fns rDec)
         -- Spec prefix up to `callFunc dec.decode`
         have hSpecDecPrefix :
             (((initArgsSpec P (specHost initLen creations) dec k).run {}).run).exec I w =
@@ -1840,8 +1840,8 @@ theorem initArgs_sim {α β : Type} {P : Program} {fns : List FnRec} {abi : Stri
         · -- `gDec` returned `vals, st3`
           have hsymDec := recOf_symbol hrDec
           rw [← hsymDec] at hcDecRun
-          have hDecBd : budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol > 0 →
-              G1.req0 + G1.spent + budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol <
+          have hDecBd : budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol > 0 →
+              G1.req0 + G1.spent + budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol <
                 Fe.Sonatina.H.heapBudget := fun _ => by simpa [G1] using hDecBud
           obtain ⟨G2, vDec, s2, w2, hG2, hsp2, _, hretDecTo, hvrDec, hrel3⟩ :=
             (funcSimB (regionLen := initLen) (creations := creations) hDecCf hDecCheck hDecFunc hcDecRun hDecBd hDecArgsRel.toB (fun _ i a _ ha ref href => by cases i with | zero => simp at ha; subst ha; cases href; rfl | succ i1 => cases i1 with | zero => simp at ha; subst ha; cases href | succ i2 => cases i2 with | zero => simp at ha; subst ha; cases href | succ _ => simp at ha) hrel2).1 vals st3 rfl
@@ -1870,7 +1870,7 @@ theorem initArgs_sim {α β : Type} {P : Program} {fns : List FnRec} {abi : Stri
                 argFields_mapM_exec (ρ := Fe.EVM.Env) (σ := World) hfr hArgFieldsOk
               obtain ⟨env6, hTailBody, _, _, hExRel⟩ := extractConst_body (b := 0) (off := 0) hEx hfr
                 Std.TreeMap.getElem?_insert_self (fun _ h => by simp at h) hRest
-              have hG2used : G2.req0 + G2.spent ≤ budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol := by
+              have hG2used : G2.req0 + G2.spent ≤ budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol := by
                 have hrq : G2.req0 = G1.req0 := hG2.2.2.2.2.1
                 simp only [G1] at hrq hsp2
                 omega
@@ -1891,8 +1891,8 @@ theorem initArgs_sim {α β : Type} {P : Program} {fns : List FnRec} {abi : Stri
         · -- `gDec` halted
           have hsymDec := recOf_symbol hrDec
           rw [← hsymDec] at hcDecHalt
-          have hDecBd : budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol > 0 →
-              G1.req0 + G1.spent + budgetOf (computeBudgets P S.module (closure S.module fns rDec)) rDec.symbol <
+          have hDecBd : budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol > 0 →
+              G1.req0 + G1.spent + budgetOf (computeBudgets P S.module (closureP P S.module fns rDec)) rDec.symbol <
                 Fe.Sonatina.H.heapBudget := fun _ => by simpa [G1] using hDecBud
           obtain ⟨e', hexit', hm⟩ :=
             (funcSimB (regionLen := initLen) (creations := creations) hDecCf hDecCheck hDecFunc hcDecHalt hDecBd hDecArgsRel.toB (fun _ i a _ ha ref href => by cases i with | zero => simp at ha; subst ha; cases href; rfl | succ i1 => cases i1 with | zero => simp at ha; subst ha; cases href | succ i2 => cases i2 with | zero => simp at ha; subst ha; cases href | succ _ => simp at ha) hrel2).2 _ rfl quietB_nil

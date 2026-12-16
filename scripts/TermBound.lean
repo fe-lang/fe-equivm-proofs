@@ -75,11 +75,28 @@ def after (what key s : String) : IO String :=
   | [_, rest] => return rest
   | _ => throw <| IO.userError s!"{what}: no single `{key}`"
 
-/-- The bytes of the constant `name` of an instance's `Bin.lean`: the numbers of its body, in order. -/
+/-- The bytes of the constant `name` of an instance's `Bin.lean`: the numbers of its body, in order.
+    Handles both direct definitions and chunked `{name}_l0`, `{name}_l1`, … definitions emitted by
+    `GenInstance.lean` for byte arrays longer than 1024 bytes. -/
 def binOf (bin name : String) : IO ByteArray := do
-  let rest ← after "Bin.lean" s!"def {name} : ByteArray :=" bin
-  let body := ((rest.splitOn "\nnoncomputable").head!.splitOn "\nend ").head!
-  let nums := (body.splitToList fun c => !c.isDigit).filter (!·.isEmpty) |>.map String.toNat!
+  let parseNums (body : String) : List Nat :=
+    (body.splitToList fun c => !c.isDigit).filter (!·.isEmpty) |>.map String.toNat!
+  let nums ←
+    if (bin.splitOn s!"def {name}_l0 : List UInt8 :=").length == 2 then
+      let mut acc : List Nat := []
+      let mut k := 0
+      while true do
+        match bin.splitOn s!"def {name}_l{k} : List UInt8 :=" with
+        | [_, rest] =>
+          let body := ((rest.splitOn "\nprivate noncomputable").head!.splitOn "\nnoncomputable").head!
+          acc := acc ++ parseNums body
+          k := k + 1
+        | _ => break
+      pure acc
+    else
+      let rest ← after "Bin.lean" s!"def {name} : ByteArray :=" bin
+      let body := ((rest.splitOn "\nnoncomputable").head!.splitOn "\nend ").head!
+      pure (parseNums body)
   if nums.isEmpty || nums.any (· > 255) then throw <| IO.userError s!"Bin.lean: cannot read `{name}`"
   return ⟨(nums.map UInt8.ofNat).toArray⟩
 

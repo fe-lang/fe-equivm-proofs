@@ -3,6 +3,8 @@ import Fe.Sonatina.Link2.Entry
 import Fe.Sonatina.Link2.Obj
 import Fe.Sonatina.Link2.MapEntry
 import Fe.Sonatina.Link2.LibFunc
+import Fe.Sonatina.Link2.DynStringLit
+import Fe.Sonatina.Link2.SolSlotWrite
 
 /-!
 # The checker of one U function against one normalized body (`s4/link2/POC-PLAN.md` §3.1, tips T2c, T4c7)
@@ -77,7 +79,8 @@ def segsOf (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat �
       else none
     | _ => none
 
-/-- Non-walk statement kinds (0, 1, or 2 U instructions): templates, ops, budgeted calls (`callOkB`), slots, objects. -/
+/-- Non-walk statement kinds (0, 1, or 2 U instructions): templates, ops, budgeted calls (`callOkB`), slots, objects,
+    and 0-instruction promoted `DynString` drops (`dynStringDropOk`). -/
 def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
     (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
   match seg with
@@ -93,16 +96,22 @@ def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r :
         | none =>
           match slotOk P b r a st seg with
           | some a' => some a'
-          | none => objOk structs P b r a st seg
+          | none =>
+            match objOk structs P b r a st seg with
+            | some a' => some a'
+            | none => if seg.isEmpty then DynString.dynStringDropOk P b r a st else none
   | _ => none
 
 /-- Budgeted statement checker: non-walk statement kinds, then compositional `.storage`/`.transient` path walk
-    (`statePathOk`, any length `≥ 1`). -/
+    (`statePathOk`, any length `≥ 1`), then `DynString` literal allocation (`dynStringLitStmtOk`). -/
 def stmtOkB (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
     (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
   match stmtNonWalkOk B P fns b r a st seg structs with
   | some a' => some a'
-  | none => statePathOk B (budgetOf B r.symbol) P fns b r a st seg
+  | none =>
+    match statePathOk B (budgetOf B r.symbol) P fns b r a st seg with
+    | some a' => some a'
+    | none => DynString.dynStringLitStmtOk B (budgetOf B r.symbol) structs P b r a st seg
 
 /-- The checker's statement kinds at zero budget (`B := []`). -/
 def stmtOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt)
@@ -996,11 +1005,13 @@ def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : F
 def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Shape :=
   shapeOfB [] P U fns r
 
-/-- Budgeted per-function checker: accepts a regular body (`shapeOfB`) or a checked `mapping_slot` helper
-    (`mappingSlotOk`). -/
+/-- Budgeted per-function checker: accepts a regular body (`shapeOfB`), a whole-function library recognizer
+    (`libFuncOk`), or a delegating `SolSlot::write<T>` (`solSlotWriteRecOk`). -/
 def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
   (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r ||
-    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r
+    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r ||
+    DynString.dynStringStoreRecOk B P U r || DynString.dynStringLoadRecOk B P U r ||
+    DynString.returnValueDynRecOk B P U r || SolSlotWrite.solSlotWriteRecOk B P U fns r
 
 /-- Budgeted checker over a set of records: each accepted under `B`. -/
 def checkFnsB (B : Budgets) (P : Program) (U : HModule) (fs : List FnRec) : Bool :=
@@ -1027,11 +1038,55 @@ def recsReach (U : HModule) (fns : List FnRec) : Nat → List String → List Fn
   | 0, _, acc => acc
   | n + 1, todo, acc =>
     let new := (todo.filterMap (recOf fns)).filter fun r => !acc.any (·.symbol == r.symbol)
-    if new.isEmpty then acc else recsReach U fns n (new.flatMap fun r => callsOf U r.symbol) (acc ++ new)
+    if new.isEmpty then acc
+    else recsReach U fns n (new.flatMap fun r => callsOf U r.symbol ++ SolSlotWrite.solSlotWriteCallees U r.symbol) (acc ++ new)
 
 /-- The records the checker reads with `r`: `r`, then the records of `fns` its calls reach. -/
 def closure (U : HModule) (fns : List FnRec) (r : FnRec) : List FnRec :=
-  recsReach U fns (fns.length + 1) (callsOf U r.symbol) [r]
+  recsReach U fns (fns.length + 1) (callsOf U r.symbol ++ SolSlotWrite.solSlotWriteCallees U r.symbol) [r]
+
+/-- Callees of `r` whose `FnRec`s must be checked in `fns`:
+    - empty for whole-function folded library functions (`libFuncOk` with max budget),
+    - `SolSlotWrite.solSlotWriteCallees U r.symbol` for `SolSlot::write<T>` (skipping `SolWord::set`),
+    - `callsOf U r.symbol` for all other functions. -/
+def closureCalls (P : Program) (U : HModule) (r : FnRec) : List String :=
+  if mappingSlotOk P U [(r.symbol, 64)] r ||
+     eventEmitRecOk P U [(r.symbol, 32)] r ||
+     SendValue.sendValueOk P U [(r.symbol, 32)] r ||
+     RevertError.revertErrorOk P U [(r.symbol, 64)] r ||
+     DynString.dynStringStoreRecOk [(r.symbol, 64)] P U r ||
+     DynString.dynStringLoadRecOk [(r.symbol, 2 ^ 64)] P U r ||
+     DynString.returnValueDynRecOk [(r.symbol, 2 ^ 64)] P U r then
+    []
+  else
+    let ssw := SolSlotWrite.solSlotWriteCallees U r.symbol
+    if !ssw.isEmpty && (match r.params, r.ret with
+      | [⟨.param 0, .stateRef .storage⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word _ false⟩], .erased => true
+      | _, _ => false) then ssw
+    else callsOf U r.symbol
+
+/-- Program-aware reachable closure: does not descend into internal helpers of folded whole-function recognizers. -/
+def recsReachP (P : Program) (U : HModule) (fns : List FnRec) : Nat → List String → List FnRec → List FnRec
+  | 0, _, acc => acc
+  | n + 1, todo, acc =>
+    let new := (todo.filterMap (recOf fns)).filter fun r => !acc.any (·.symbol == r.symbol)
+    if new.isEmpty then acc
+    else recsReachP P U fns n (new.flatMap (closureCalls P U)) (acc ++ new)
+
+def closureP (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : List FnRec :=
+  recsReachP P U fns (fns.length + 1) (closureCalls P U r) [r]
+
+theorem mem_recsReachP {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} :
+    ∀ {n : Nat} {todo : List String} {acc : List FnRec}, r ∈ acc → r ∈ recsReachP P U fns n todo acc
+  | 0, _, _, h => h
+  | n + 1, todo, acc, h => by
+    simp only [recsReachP]
+    split
+    · exact h
+    · exact mem_recsReachP (List.mem_append_left _ h)
+
+theorem mem_closureP (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : r ∈ closureP P U fns r :=
+  mem_recsReachP List.mem_cons_self
 
 theorem mem_recsReach {U : HModule} {fns : List FnRec} {r : FnRec} :
     ∀ {n : Nat} {todo : List String} {acc : List FnRec}, r ∈ acc → r ∈ recsReach U fns n todo acc
@@ -1066,14 +1121,23 @@ def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
   let evSyms : List String := (fns.filter fun r => eventEmitRecOk P U [(r.symbol, 32)] r).map (·.symbol)
   let svSyms : List String := (fns.filter fun r => SendValue.sendValueOk P U [(r.symbol, 32)] r).map (·.symbol)
   let reSyms : List String := (fns.filter fun r => RevertError.revertErrorOk P U [(r.symbol, 64)] r).map (·.symbol)
-  let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r)
+  let dsStoreSyms : List String := (fns.filter fun r => DynString.dynStringStoreRecOk [(r.symbol, 64)] P U r).map (·.symbol)
+  let dsLoadSyms : List String := (fns.filter fun r => DynString.dynStringLoadRecOk [(r.symbol, 2 ^ 64)] P U r).map (·.symbol)
+  let dsRetSyms : List String := (fns.filter fun r => DynString.returnValueDynRecOk [(r.symbol, 2 ^ 64)] P U r).map (·.symbol)
+  let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r + DynString.dynStringLitBudget P r)
   let assertOf (sym : String) : Nat := (assertMap.lookup sym).getD 0
   let init : Budgets := fns.map fun r =>
-    (r.symbol, if msSyms.contains r.symbol || reSyms.contains r.symbol then 64 else if evSyms.contains r.symbol || svSyms.contains r.symbol then 32 else assertOf r.symbol)
-  let callMap : List (String × List String) := fns.map fun r => (r.symbol, callsOf U r.symbol)
+    (r.symbol,
+      if dsLoadSyms.contains r.symbol || dsRetSyms.contains r.symbol then 2 ^ 64
+      else if msSyms.contains r.symbol || reSyms.contains r.symbol || dsStoreSyms.contains r.symbol then 64
+      else if evSyms.contains r.symbol || svSyms.contains r.symbol then 32
+      else assertOf r.symbol)
+  let callMap : List (String × List String) := fns.map fun r =>
+    (r.symbol, callsOf U r.symbol ++ SolSlotWrite.solSlotWriteCallees U r.symbol)
   let step (B : Budgets) : Budgets :=
     callMap.map fun (sym, cs) =>
-      if msSyms.contains sym || reSyms.contains sym then (sym, 64)
+      if dsLoadSyms.contains sym || dsRetSyms.contains sym then (sym, 2 ^ 64)
+      else if msSyms.contains sym || reSyms.contains sym || dsStoreSyms.contains sym then (sym, 64)
       else if evSyms.contains sym || svSyms.contains sym then (sym, 32)
       else
         let sum := cs.foldl (fun acc g => min Fe.Sonatina.H.heapBudget (acc + budgetOf B g)) (assertOf sym)
@@ -1112,22 +1176,36 @@ theorem shapeFacts {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} 
       chainsOf_facts hchains, List.all_eq_true.mp ht,
       fun cs hcs => of_decide_eq_true (List.all_eq_true.mp hsp cs hcs)⟩
   · cases h
-/-- What `checkFnB` accepts: a function read statement by statement, or a library function recognized whole. -/
+/-- What `checkFnB` accepts: a function read statement by statement, a library function recognized whole,
+    or a delegating `SolSlot::write<T>`. -/
 theorem checkFnB_cases {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
-    (h : checkFnB B P U fns r = true) : (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true := by
-  simpa only [checkFnB, libFuncOk, Bool.or_assoc, Bool.or_eq_true (shapeOfB B P U fns r).isSome,
-    Option.isSome_iff_exists] using h
+    (h : checkFnB B P U fns r = true) :
+    (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true ∨
+      SolSlotWrite.solSlotWriteRecOk B P U fns r = true := by
+  unfold checkFnB at h
+  simp only [Bool.or_eq_true, Option.isSome_iff_exists] at h
+  rcases h with (((((((h | h) | h) | h) | h) | h) | h) | h) | h
+  · exact .inl h
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inr h)
 
 theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
     (h : checkFnB B P U fns r = true) :
     ∃ f func owner proj dimpl res body,
       r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
-  rcases checkFnB_cases h with ⟨sh, hsh⟩ | hlib
+  rcases checkFnB_cases h with ⟨sh, hsh⟩ | hlib | hssw
   · have F := shapeFacts hsh
     obtain ⟨func, hfunc, hbody⟩ := F.body
     obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
     exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk⟩
   · exact libFuncOk_body hlib
+  · exact SolSlotWrite.solSlotWriteRecOk_body hssw
 
 /-! ## Facts of the checker's pieces -/
 
