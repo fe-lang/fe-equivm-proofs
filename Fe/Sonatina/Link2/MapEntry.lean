@@ -520,7 +520,7 @@ inductive WalkPhase where
   | afterLocate (tmp : Nat) (nextSp : AddressSpace) (nextTy : TypeId) (remPath : List Step)
   deriving Repr
 
-/-- Mid-statement state carried by `BodyHead.stateWalk` in `FuncSim.lean`. -/
+/-- Mid-statement state carried by `BodyHead.stateWalk` in `BodySim.lean`. -/
 structure HeadStateWalk where
   B : Budgets
   myBudget : Nat

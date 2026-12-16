@@ -11,8 +11,10 @@ import Fe.Sonatina.Stage3.Steps.ModOpt
 import Fe.Sonatina.Stage3.Steps.InlineSplit
 import Fe.Sonatina.Stage3.Steps.GroupWitnessCheck
 import Fe.IR.Json
+import Fe.Host.Keccak
 import Fe.Sonatina.Link2.Read
 import Fe.Sonatina.Link2.Check
+import Fe.Sonatina.Link2.EntryInitImm
 
 /-!
 # Standalone `.lean` contract instance generator
@@ -28,6 +30,7 @@ Generates self-contained directories of plain `.lean` files with:
 
 Usage:
   lake --log-level=error lean --run scripts/GenInstance.lean slice3f SIDECAR INIT.BIN RUNTIME.BIN OUTDIR MODPREFIX NAME
+  lake --log-level=error lean --run scripts/GenInstance.lean e2e SIDECAR INIT.BIN RUNTIME.BIN LINK2 SPEC_IR LIBRARY OUTDIR MODPREFIX NAME [--fe-program REL_LIB REL_SPEC_IR]
   lake --log-level=error lean --run scripts/GenInstance.lean objls SIDECAR FUNC OUTDIR MODPREFIX NAME [--split]
   lake --log-level=error lean --run scripts/GenInstance.lean inline SIDECAR OUTDIR MODPREFIX NAME [--chunk N]
 -/
@@ -4242,7 +4245,34 @@ def runSlice3gBatch (tsvPath : String) (chunkSize : Nat) : IO Unit := do
       IO.println s!"BATCH\t<bad-row>\terror\t0\t{line}"
 
 
-/-! ## Mode 5: `e2e` end-to-end (`fe-spec` → `.bin`) whole-contract instance -/
+/-! ## Mode 5: `e2e` end-to-end (`fe-spec` → `.bin`) whole-contract instance
+
+`RefinesFe.lean` ends in `deploy_refines_fe` and `runtime_refines_fe`.  Generation fails unless
+
+- the checkers accept (`Link2.checkFull`, and slice 3g's);
+- the `.bin` files are the code the spec-ir file records the hashes of (`checkBytecodeHash`);
+- each section's own symbol `.` has the length of its code.
+
+The generator is not trusted: the kernel checks what it prints, and `InputCheck.lean` compares the program and the code in
+the theorems with the files.  The hashes are checked here only, not by a theorem.
+
+`ProgramOk.lean` and `ProgramSpecCheck.lean` (`program_ok`, `selectors_ok`, `spec_check`) check the program itself: its
+layout and entry plan, its selectors, and fe-spec's `Program.check`.
+
+With `Audit.lean` comes `Ends.lean`, if `scripts/TermBound.lean` finds gas bounds for the code: `runtime_ends_fe` and
+`deploy_ends_fe`, the two end theorems without the excuse for running out of gas or of stack.  If it finds none, the
+reason is printed and the instance has no such module. -/
+
+/-- `scripts/TermBound.lean ends` on the instance in `dir`, whose `Bin.lean` and `RefinesFe.lean` it reads: whether it wrote
+    `Ends.lean`.  Code 3 is its refusal, for want of a bound; any other is an error. -/
+def runTermBound (modPrefix ns dir : String) : IO Bool := do
+  let out ← IO.Process.output { cmd := "lake", args := #["--log-level=error", "lean", "scripts/TermBound.lean", "--",
+    "--run", "scripts/TermBound.lean", "ends", modPrefix, ns, dir] }
+  IO.print out.stdout
+  match out.exitCode with
+  | 0 => return true
+  | 3 => return false
+  | c => throw <| IO.userError s!"scripts/TermBound.lean ended with code {c}: {out.stdout}{out.stderr}"
 
 /-- String-literal-aware replacer quoting Lean keyword structure field names (`partial`, `at`)
     emitted by `deriving Repr` for `Fe.IR` values. -/
@@ -4311,6 +4341,128 @@ def fmtIrFunc (f : Fe.IR.Func) : String :=
 def fmtFnRec (r : Fe.Link2.FnRec) : String :=
   s!"\{ symbol := {fmtStr r.symbol}, origin := {rep r.origin}, params := {fmtList rep r.params 32}, ret := {rep r.ret}, prologue := {fmtList rep r.prologue 32}, blocks := {fmtList rep r.blocks 32}, helpers := {fmtList rep r.helpers 32}, values := {fmtList rep r.values 32}, roots := {fmtList rep r.roots 32}, stmts := {fmtList rep r.stmts 32}, phis := {fmtList rep r.phis 32}, paramStores := {fmtList rep r.paramStores 32}, edges := {fmtList rep r.edges 32}, sides := {fmtList rep r.sides 32}, terms := {fmtList rep r.terms 32} }"
 
+/-- The hash the spec-ir file records of the code the same compile produced must be that of the code in the file `path`,
+    in hex. -/
+def checkBytecodeHash (what : String) (recorded : Option ByteArray) (path : String) : IO Unit := do
+  let some hash := recorded
+    | throw (IO.userError s!"e2e pre-flight failed: the spec-ir provenance records no {what} code hash")
+  let code ← IO.ofExcept (Fe.IR.hexBytes (← IO.FS.readFile path).trimAscii.toString)
+  unless Fe.Host.Keccak.keccak256 code == hash do
+    throw (IO.userError s!"e2e pre-flight failed: the {what} code in {path} is not the code the spec-ir provenance records")
+
+/-! ## Contracts with immutable fields, and the deployed contract
+
+An instance whose program has `words` immutable words differs from one with none in the check of the init section
+(`initOkImm` for `initOkFull`) and in the `32 * words` bytes the deployed code has after `runtimeBin`. -/
+
+/-- Link 2's checks of `P` against `U`, run before anything is written; the runtime section's embed in the init section. -/
+def link2PreFlight (P : Fe.IR.Program) (U : Select.Handover) (plan : Fe.Link2.Plan) (name : String) : IO String := do
+  let embed ←
+    if P.contract.codeSlotCount == 0 then
+      unless Fe.Link2.checkFull P U plan do
+        throw (IO.userError s!"e2e pre-flight failed: Fe.Link2.checkFull returned false on {name}")
+      pure (Fe.Link2.initEmbed? U.module U.initEntry)
+    else
+      unless Fe.Link2.runtimeOk P U.module U.runtimeEntry plan do
+        throw (IO.userError s!"e2e pre-flight failed: Fe.Link2.runtimeOk returned false on {name}")
+      unless Fe.Link2.initOkImm P U.module U.initEntry plan.fns do
+        throw (IO.userError <| s!"e2e pre-flight failed: Fe.Link2.initOkImm returned false on {name} " ++
+          s!"(codeSlotCount = {P.contract.codeSlotCount}; only one immutable word is supported)")
+      pure (Fe.Link2.immEmbed? U.module U.initEntry)
+  let some e := embed
+    | throw (IO.userError s!"e2e pre-flight failed: the init section of {name} returns no embed")
+  return e
+
+/-- The chain's and link 2's counts of the bytes after the runtime code must agree, and the embed must be one
+    `initOkImm_deploy` takes. -/
+def immutablesPreFlight (words tailK size : Nat) : IO Unit := do
+  unless tailK == words * 32 do
+    throw (IO.userError s!"e2e pre-flight failed: deployTail = {tailK}, but the program has {words} immutable words")
+  unless words == 0 || (size != 0 && size ≤ 2 ^ 253) do
+    throw (IO.userError s!"e2e pre-flight failed: the runtime section's embed has {size} bytes")
+
+/-- `Link2Check.lean`: the kernel's check of both sections, and the init section's embed. -/
+def link2CheckThms (words : Nat) (irUExpr embedName : String) : String :=
+  if words == 0 then
+    s!"theorem link2_check_ok : Fe.Link2.checkFull P {irUExpr} link2Plan = true := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_embed : Fe.Link2.initEmbed? {irUExpr}.module {irUExpr}.initEntry = some {fmtStr embedName} := by\n" ++
+    "  decide +kernel\n\n"
+  else
+    s!"theorem link2_runtime_ok : Fe.Link2.runtimeOk P {irUExpr}.module {irUExpr}.runtimeEntry link2Plan = true := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_init_ok : Fe.Link2.initOkImm P {irUExpr}.module {irUExpr}.initEntry records = true := by\n" ++
+    "  decide +kernel\n\n" ++
+    s!"theorem link2_embed : Fe.Link2.immEmbed? {irUExpr}.module {irUExpr}.initEntry = some {fmtStr embedName} := by\n" ++
+    "  decide +kernel\n\n"
+
+/-- `Link2Check.lean`: the bytes after the runtime code, and the bound on the deployed code's size. -/
+def link2SizeThms (words : Nat) (model : String) : String :=
+  s!"theorem link2_immutables : {model}.immutables = {words * 32} := by\n" ++
+  "  decide +kernel\n\n" ++
+  s!"theorem link2_runtime_size : runtimeBin.size {if words == 0 then "" else s!"+ {words * 32} "}< 2 ^ 256 := by\n" ++
+  "  decide +kernel\n\n"
+
+/-- `RefinesFe.lean`: the proof of `deploy_hrefines_fe`. -/
+def deployHRefinesProof (words : Nat) : String :=
+  let lens := "initBin.size runtimeBin.size"
+  let fits := "(fun _ h => Nat.lt_trans h.2 (by decide))"
+  if words == 0 then
+    s!"  Fe.Link2.checkFull_deploy_sound link2_check_ok link2_embed si_runtime code_read {lens} (fun _ => si_own) link2_init_size [] _ _ {fits}\n\n"
+  else
+    "  Fe.Link2.initOkImm_deploy link2_init_ok link2_embed si_runtime (by decide) (by decide) code_read\n" ++
+    s!"    {lens} si_own link2_init_size [] _ _ {fits}\n\n"
+
+/-- `RefinesFe.lean`: the proof of `runtime_hrefines_fe`. -/
+def runtimeHRefinesProof (words : Nat) : String :=
+  if words == 0 then
+    "  Fe.Link2.checkFull_runtime_sound_all (fns := records) link2_check_ok _ _ initBin.size runtimeBin.size []\n\n"
+  else
+    "  Fe.Link2.runtimeOk_sound_all (fns := records) link2_runtime_ok _ _ initBin.size runtimeBin.size []\n\n"
+
+/-- `DeployedFe.lean`: the creation and runtime bytes against the program in one statement, and the same at a creation. -/
+def deployedFe (words : Nat) (ns imports model : String) : String :=
+  let codeTop := if words == 0 then "runtimeBin" else "runtimeBin ++ tail"
+  let returns := if words == 0 then "the code it returns is `runtimeBin`; fe-spec's `initEntry` under the deployment's\nreal feed succeeds with the same accounts and the same logs;"
+    else s!"the code it returns is `runtimeBin` and then {words * 32} bytes `tail`, the immutable fields; fe-spec's\n`initEntry` under the deployment's real feed succeeds with that `tail`, the same\naccounts and the same logs;"
+  imports ++
+  s!"namespace {ns}\n\n" ++
+  "open Ethereum Ethereum.EVM Ethereum.EVM.Invariant Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H\n\n" ++
+  s!"/-- **The deployed contract behaves as the program `P` means.**  When a deployment by `initBin` and any argument bytes\nsucceeds, {returns} and every call that runs that code runs out of gas or of\nstack, or ends as fe-spec's `runtime` does under that call's real feed.\n`creations := []`: as in `deploy_refines_fe`. -/\n" ++
+  "theorem deployed_refines_fe :\n" ++
+  s!"    RefinesDeployed .P1 initBin runtimeBin {model}\n" ++
+  "      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) CalldataFits :=\n" ++
+  "  Fe.Sonatina.H.deployed_refines_fe refines_bin_unopt.2 deploy_hrefines_fe refines_bin_unopt.1 runtime_hrefines_fe\n" ++
+  "    (by rw [link2_immutables]; exact link2_runtime_size)\n" ++
+  "    (fun σ σ₀ g A I args _ hI ho hp ha accounts g' A' code hx => by\n" ++
+  "      rw [link2_immutables]\n" ++
+  (if words == 0 then
+    "      exact (deploy_code_bin_unopt hI ho hp ha.1 ha.2 hx).imp_left fun h => ⟨.empty, by rw [h]; simp, rfl⟩)\n\n"
+  else
+    "      exact deploy_code_bin_unopt hI ho hp ha.1 ha.2 hx)\n\n") ++
+  s!"/-- The same at a creation: a creation `L` by an account that exists, not in a static frame, whose init code is `initBin`\nand any argument bytes, at most 49152 bytes in all, and that succeeds, leaves at `L.addr` an account with that code, and the\naccount map and logs fe-spec's `initEntry` ends with; and every call that runs that code refines fe-spec's `runtime`. -/\n" ++
+  "theorem created_refines_fe {L : LambdaCall} {args : ByteArray} (hi : L.i = initBin ++ args) (hsz : L.i.size ≤ 49152)\n" ++
+  "    (hs : ∃ acc, L.σ[L.s]? = some acc) (hw : L.w = true) (hz : L.run.2.2.2.2.1 = true) :\n" ++
+  (if words == 0 then "    L.run.1 = L.addr ∧ " else s!"    L.run.1 = L.addr ∧ ∃ tail : ByteArray, tail.size = {words * 32} ∧\n      ") ++
+  s!"(∃ acc, L.run.2.1[L.addr]? = some acc ∧ acc.code = {codeTop}) ∧\n" ++
+  "      (∃ feed w, RealFeed L.frame.1 L.σ₀ L.g L.frame.2.1 L.frame.2.2 feed ∧\n" ++
+  s!"        {model}.Constructs runtimeBin args\n" ++
+  s!"          L.frame.2.2 (World.init L.frame.1 L.frame.2.1 feed) {if words == 0 then ".empty" else "tail"} w ∧\n" ++
+  s!"        L.run.2.1 = w.accounts.insert L.addr \{ w.accounts.getD L.addr default with code := {codeTop} } ∧\n" ++
+  "        w.logs = L.run.2.2.2.1.logSeries) ∧\n" ++
+  s!"      ∀ σ₁ σ₁₀ g₁ A₁ I₁, I₁.code = {codeTop} → OwnerExists σ₁ I₁ → CalldataFits I₁ →\n" ++
+  s!"        RefinesForFut .P1 {model} σ₁ σ₁₀ g₁ A₁ I₁ := by\n" ++
+  "  obtain ⟨ha, tail, ht, hacc, ⟨feed, w, hreal, hcon, hrun, hlog⟩, hcalls⟩ :=\n" ++
+  "    deployed_refines_fe.create trivial hi hs hw (LambdaCall.frame_fits hsz) hz\n" ++
+  "  rw [link2_immutables] at ht\n" ++
+  (if words == 0 then
+    "  obtain rfl := ByteArray.size_eq_zero_iff.mp ht\n" ++
+    "  simp only [ByteArray.append_empty] at hacc hrun hcalls\n" ++
+    "  exact ⟨ha, hacc, ⟨feed, w, hreal, hcon, hrun, hlog rfl⟩, hcalls⟩\n\n"
+  else
+    "  exact ⟨ha, tail, ht, hacc, ⟨feed, w, hreal, hcon, hrun, hlog rfl⟩, hcalls⟩\n\n") ++
+  s!"end {ns}\n"
+
 def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryPath
     outDir modPrefix name : String)
     (chunkSize : Nat := 10)
@@ -4326,8 +4478,12 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
   let .ok linked := Fe.IR.Program.link libText specIrText
     | throw (IO.userError s!"Fe.IR.Program.link failed on {libraryPath} + {specIrPath}")
   let P := linked.program
-  unless P.contract.codeSlotCount == 0 do
-    throw (IO.userError s!"e2e pre-flight failed: codeSlotCount = {P.contract.codeSlotCount} != 0 (immutables unsupported)")
+  let prov ← match Fe.IR.Provenance.ofJson linked.provenance with
+    | .ok prov => pure prov
+    | .error e => throw (IO.userError s!"e2e pre-flight failed: {specIrPath} has no provenance: {e}")
+  checkBytecodeHash "creation" prov.creation initBinPath
+  checkBytecodeHash "runtime" prov.runtime runtimeBinPath
+  let words := P.contract.codeSlotCount
   let ids (keys : Array String) : Std.HashMap String Nat :=
     keys.zipIdx.foldl (fun m (k, i) => m.insert k i) {}
   let funcIds := ids linked.funcKeys
@@ -4337,10 +4493,7 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     | .ok rs => pure rs
     | .error e => throw (IO.userError s!"Fe.Link2.Read.recordsOf failed on {link2Path}: {e}")
   let plan : Fe.Link2.Plan := { fns := recs, uncovered := [] }
-  unless Fe.Link2.checkFull P U0 plan == true do
-    throw (IO.userError s!"e2e pre-flight failed: Fe.Link2.checkFull returned false on {name}")
-  let some embedName := Fe.Link2.initEmbed? U0.module U0.initEntry
-    | throw (IO.userError s!"e2e pre-flight failed: initEmbed? returned none on {name}")
+  let embedName ← link2PreFlight P U0 plan name
 
   -- 2. Emit Slice3g files (without Audit/manifest so e2e owns them)
   let s3g ← runSlice3gWithMeta sidecarPath initBinPath runtimeBinPath outDir modPrefix name chunkSize nsOverride false
@@ -4349,13 +4502,14 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     | throw (IO.userError s!"e2e pre-flight failed: before.init.symbols missing {embedName}")
   unless s3f.s.runtimeAt == some (off, size) do
     throw (IO.userError s!"e2e pre-flight failed: s.runtimeAt ({repr s3f.s.runtimeAt}) != some ({off}, {size})")
-  let initLen := (s3f.before.init.symbols.lookup ".").map Prod.snd |>.getD s3f.initBin.size
-  let runtimeLen := (s3f.before.runtime.symbols.lookup ".").map Prod.snd |>.getD s3f.runtimeBin.size
-  if P.contract.init.decode.isSome then
-    unless s3f.before.init.symbols.lookup "." == some (0, initLen) do
-      throw (IO.userError s!"e2e pre-flight failed: before.init.symbols missing '.' = some (0, {initLen})")
-  unless initLen < 2 ^ 256 do
-    throw (IO.userError s!"e2e pre-flight failed: initLen >= 2^256")
+  immutablesPreFlight words s3f.tailK size
+  -- The model's two lengths are the sizes of the code: each section's own symbol `.` must say the same.
+  for (sec, syms, len) in [("init", s3f.before.init.symbols, s3f.initBin.size),
+      ("runtime", s3f.before.runtime.symbols, s3f.runtimeBin.size)] do
+    unless syms.lookup "." == some (0, len) do
+      throw (IO.userError s!"e2e pre-flight failed: the {sec} symbol '.' is {repr (syms.lookup ".")}, the {sec} code has {len} bytes")
+  unless s3f.initBin.size < 2 ^ 256 do
+    throw (IO.userError s!"e2e pre-flight failed: initBin.size >= 2^256")
   unless s3f.runtimeBin.size < 2 ^ 256 do
     throw (IO.userError s!"e2e pre-flight failed: runtimeBin.size >= 2^256")
 
@@ -4367,6 +4521,8 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
   -- 3. Emit Link2Prog.lean (either `fe_program` macro mode or zero-macro sharded mode)
   match feProgram with
   | some (relLib, relSpecIr) =>
+    unless (← IO.FS.readFile relLib) == libText && (← IO.FS.readFile relSpecIr) == specIrText do
+      throw (IO.userError s!"e2e pre-flight failed: {relLib}, {relSpecIr} are not the files {libraryPath}, {specIrPath}")
     writeOut outDir "Link2Prog.lean" <|
       "import Fe.IR.Load\n\n" ++
       s!"namespace {ns}\n\n" ++
@@ -4425,7 +4581,50 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
       s!"end {ns}\n"
     manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Prog" "0" "light" progDeps)
 
-  -- 4. Emit Link2Plan.lean (sharded if large so no file is huge)
+  -- 4. Emit InputCheck.lean: the printed constants against the files they were printed from, by the kernel
+  let inputPath (path : String) : IO String := do
+    if feProgram.isSome then return path
+    return (← IO.FS.realPath path).toString
+  -- Comparing two lists of bytes recurses once for each byte.
+  let deep := if max s3f.initBin.size s3f.runtimeBin.size > 8000 then "set_option maxRecDepth 100000 in\n" else ""
+  let progCheck ← match feProgram with
+    | some _ => pure ""
+    | none => pure <|
+      s!"fe_program_check P_eq : P from {fmtStr (← inputPath specIrPath)}\n  using {fmtStr (← inputPath libraryPath)}\n\n"
+  writeOut outDir "InputCheck.lean" <|
+    "import Fe.Sonatina.Link2.ProgramCheck\n" ++
+    s!"{imp "Bin"}\n{imp "Link2Prog"}\n\n" ++
+    "/-!\nThe constants the theorems are about, against the compiler's files.  Each command adds a theorem of the kernel,\n" ++
+    "`constant = literal`.  That the literal is the file's content is not a theorem: it rests on the reader and on `ToExpr`\n" ++
+    "(`Fe/Sonatina/Link2/ProgramCheck.lean`)" ++
+    (if feProgram.isSome then ", as `P` itself does, which `fe_program` loads.\n-/\n\n" else ".\n-/\n\n") ++
+    s!"namespace {ns}\n\n" ++ progCheck ++
+    s!"{deep}fe_code_check initBin_eq : initBin from {fmtStr (← inputPath initBinPath)}\n\n" ++
+    s!"{deep}fe_code_check runtimeBin_eq : runtimeBin from {fmtStr (← inputPath runtimeBinPath)}\n\n" ++
+    s!"end {ns}\n"
+  manifestEntries := manifestEntries.push (fmtManifestEntry "InputCheck" "1" "light" ["Bin", "Link2Prog"])
+
+  -- The checks of the program itself, beside the end theorems.  `program_ok` is quick; the other two are not, and take up
+  -- to 15 GB (FeERC20).  So their module imports `RefinesFe`, which it does not need: the other large module,
+  -- `Link2Check` (12 GB), is done by then, whatever builds the instance.
+  writeOut outDir "ProgramOk.lean" <|
+    s!"import Fe.Sonatina.Link2.ProgramOk\n{imp "Link2Prog"}\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "/-- The program's layout and entry plan pass the check (`Fe/Sonatina/Link2/ProgramOk.lean` says what that guarantees). -/\n" ++
+    "theorem program_ok : Fe.Link2.ProgramOk.programOk P = true := by decide +kernel\n\n" ++
+    s!"end {ns}\n"
+  writeOut outDir "ProgramSpecCheck.lean" <|
+    s!"import Fe.Sonatina.Link2.ProgramOk\nimport Fe.IR.Check\n{imp "Link2Prog"}\n" ++
+    s!"-- Not needed: it keeps two large modules from being compiled at once.\n{imp "RefinesFe"}\n\n" ++
+    s!"namespace {ns}\n\n" ++
+    "/-- Each selector is the first four bytes of the Keccak-256 of its signature. -/\n" ++
+    "theorem selectors_ok : Fe.Link2.ProgramOk.selectorsOk P = true := by decide +kernel\n\n" ++
+    "/-- fe-spec's well-formedness check accepts the program. -/\n" ++
+    "theorem spec_check : (P.check matches .ok _) = true := by decide +kernel\n\n" ++
+    s!"end {ns}\n"
+  manifestEntries := manifestEntries.push (fmtManifestEntry "ProgramOk" "1" "light" ["Link2Prog"])
+
+  -- 5. Emit Link2Plan.lean (sharded if large so no file is huge)
   let recArr := recs.toArray
   let recShardSize := 25
   if recArr.size <= recShardSize then
@@ -4472,39 +4671,43 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
       s!"end {ns}\n"
     manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Plan" "0" "light" recShardMods)
 
-  -- 5. Emit Link2Check.lean (Layer 1 kernel check)
+  -- The model the theorems state: both lengths are the sizes of the code itself, and no creation code is known.
+  let model := "(Fe.Link2.feModel P initBin.size runtimeBin.size (creations := []))"
+
+  -- 6. Emit Link2Check.lean (Layer 1 kernel check)
   let unoptMod := if s3g.isO0 then "PipeIr" else "ModMeta"
   let irUExpr := if s3g.isO0 then "ir" else "unopt"
   writeOut outDir "Link2Check.lean" <|
-    "import Fe.Sonatina.Link2.Check\nimport Fe.Sonatina.Stage3.Place.DeployCheck\n" ++
+    (if words == 0 then "import Fe.Sonatina.Link2.Check\n" else "import Fe.Sonatina.Link2.EntryInitImm\n") ++
+    "import Fe.Sonatina.Stage3.Place.DeployCheck\n" ++
     s!"{imp "Bin"}\n{imp "Slice1Data"}\n{imp "PipeBefore"}\n{imp unoptMod}\n{imp "Link2Prog"}\n{imp "Link2Plan"}\n\n" ++
     s!"namespace {ns}\n\n" ++
-    s!"theorem link2_check_ok : Fe.Link2.checkFull P {irUExpr} link2Plan = true := by\n" ++
-    "  decide +kernel\n\n" ++
-    s!"theorem link2_embed : Fe.Link2.initEmbed? {irUExpr}.module {irUExpr}.initEntry = some {fmtStr embedName} := by\n" ++
-    "  decide +kernel\n\n" ++
+    link2CheckThms words irUExpr embedName ++
     s!"theorem link2_si_runtime : before.init.symbols.lookup {fmtStr embedName} = some ({off}, {size}) := by\n" ++
     "  decide +kernel\n\n" ++
-    s!"theorem link2_si_own : P.contract.init.decode.isSome → before.init.symbols.lookup \".\" = some (0, {initLen}) := by\n" ++
+    "/-- The init section's length in its symbol table is the size of the init code. -/\n" ++
+    "theorem link2_si_own : before.init.symbols.lookup \".\" = some (0, initBin.size) := by\n" ++
     "  decide +kernel\n\n" ++
-    s!"theorem link2_init_size : {initLen} < 2 ^ 256 := by\n" ++
-    "  decide\n\n" ++
+    "/-- The runtime section's length in its symbol table is the size of the runtime code. -/\n" ++
+    "theorem link2_sr_own : before.runtime.symbols.lookup \".\" = some (0, runtimeBin.size) := by\n" ++
+    "  decide +kernel\n\n" ++
+    "theorem link2_init_size : initBin.size < 2 ^ 256 := by\n" ++
+    "  decide +kernel\n\n" ++
     s!"theorem link2_runtime_at : s.runtimeAt = some ({off}, {size}) := by\n" ++
     "  decide +kernel\n\n" ++
-    s!"theorem link2_immutables : (Fe.Link2.feModel P {initLen} {runtimeLen}).immutables = 0 := by\n" ++
-    "  decide +kernel\n\n" ++
-    s!"theorem link2_runtime_size : runtimeBin.size < 2 ^ 256 := by\n" ++
-    "  decide +kernel\n\n" ++
+    link2SizeThms words model ++
     s!"end {ns}\n"
   manifestEntries := manifestEntries.push (fmtManifestEntry "Link2Check" "1" "heavy" ["Bin", "Slice1Data", "PipeBefore", unoptMod, "Link2Prog", "Link2Plan"])
 
-  -- 6. Emit RefinesFe.lean (Layer 2 composition: ZERO decide +kernel!)
+  -- 7. Emit RefinesFe.lean (Layer 2 composition: ZERO decide +kernel!)
   let symExprI := "(front.before (head.before (early.before (mem.before (pre.before before))))).init.symbols"
   let symExprR := "(front.before (head.before (early.before (mem.before (pre.before before))))).runtime.symbols"
   let objUnopt := s!"Object.ofModule unopt.module unopt.initEntry unopt.runtimeEntry\n        {symExprI}\n        {symExprR}"
+  let creationsDoc := "`creations := []`: the model knows the creation code of no other contract.  A run that needs one has no meaning\n" ++
+    "in it, and the theorem does not excuse such a run."
   writeOut outDir "RefinesFe.lean" <|
     "import Fe.Sonatina.Link2.Check\n" ++
-    s!"{imp "Slice3gRefines"}\n{imp "Link2Check"}\n\n" ++
+    s!"{imp "Slice3gRefines"}\n{imp "Link2Check"}\n{imp "InputCheck"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
     s!"theorem code_read (args : ByteArray) : (initBin ++ args).readWithPadding {off} {size} = runtimeBin := by\n" ++
@@ -4518,40 +4721,62 @@ def runE2e (sidecarPath initBinPath runtimeBinPath link2Path specIrPath libraryP
     "  rw [(pipe_before_symbols front head early mem pre before).1]\n" ++
     "  exact link2_si_runtime\n\n" ++
     "private theorem si_own :\n" ++
-    s!"    P.contract.init.decode.isSome → {symExprI}.lookup \".\" = some (0, {initLen}) := by\n" ++
+    s!"    {symExprI}.lookup \".\" = some (0, initBin.size) := by\n" ++
     "  rw [(pipe_before_symbols front head early mem pre before).1]\n" ++
     "  exact link2_si_own\n\n" ++
     "theorem deploy_hrefines_fe :\n" ++
     "    Fe.Link2.HRefinesDeployFe\n" ++
     s!"      ({objUnopt})\n" ++
-    s!"      (Fe.Link2.feModel P {initLen} {runtimeLen}) initBin runtimeBin\n" ++
+    s!"      {model} initBin runtimeBin\n" ++
     "      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=\n" ++
-    s!"  Fe.Link2.checkFull_deploy_sound link2_check_ok link2_embed si_runtime code_read {initLen} {runtimeLen} si_own link2_init_size [] _ _ (fun _ h => Nat.lt_trans h.2 (by decide))\n\n" ++
+    deployHRefinesProof words ++
     "theorem runtime_hrefines_fe :\n" ++
     "    Fe.Link2.HRefinesFe\n" ++
     s!"      ({objUnopt})\n" ++
-    s!"      (Fe.Link2.feModel P {initLen} {runtimeLen}) CalldataFits :=\n" ++
-    s!"  Fe.Link2.checkFull_runtime_sound_all (fns := records) link2_check_ok _ _ {initLen} {runtimeLen} []\n\n" ++
+    s!"      {model} CalldataFits :=\n" ++
+    runtimeHRefinesProof words ++
+    s!"/-- Deployment by `initBin`, with any arguments, runs out of gas or of stack or ends as the program `P` means.\n{creationsDoc} -/\n" ++
     "theorem deploy_refines_fe :\n" ++
-    s!"    RefinesDeployFutOn .P1 initBin runtimeBin (Fe.Link2.feModel P {initLen} {runtimeLen})\n" ++
+    s!"    RefinesDeployFutOn .P1 initBin runtimeBin {model}\n" ++
     "      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) :=\n" ++
     "  refines_bin_unopt.2.toFe deploy_hrefines_fe\n\n" ++
+    s!"/-- Every call of `runtimeBin` runs out of gas or of stack or ends as the program `P` means.\n{creationsDoc} -/\n" ++
     "theorem runtime_refines_fe :\n" ++
-    s!"    RefinesOnFut .P1 runtimeBin (Fe.Link2.feModel P {initLen} {runtimeLen}) CalldataFits :=\n" ++
+    s!"    RefinesOnFut .P1 runtimeBin {model}\n      CalldataFits :=\n" ++
     "  refines_bin_unopt.1.toFe runtime_hrefines_fe link2_immutables link2_runtime_size\n\n" ++
     s!"end {ns}\n"
-  manifestEntries := manifestEntries.push (fmtManifestEntry "RefinesFe" "2" "heavy" ["Slice3gRefines", "Link2Check"])
+  manifestEntries := manifestEntries.push (fmtManifestEntry "RefinesFe" "2" "heavy" ["Slice3gRefines", "Link2Check", "InputCheck"])
+
+  writeOut outDir "DeployedFe.lean" <|
+    deployedFe words ns s!"import Fe.Sonatina.Link2.Deployed\n{imp "RefinesFe"}\n\n" model
+  manifestEntries := manifestEntries.push (fmtManifestEntry "DeployedFe" "3" "light" ["RefinesFe"])
+
+  manifestEntries := manifestEntries.push (fmtManifestEntry "ProgramSpecCheck" "3" "heavy" ["Link2Prog", "RefinesFe"])
 
   if emitAudit then
+    let ends ← runTermBound modPrefix ns outDir
+    if ends then manifestEntries := manifestEntries.push (fmtManifestEntry "Ends" "3" "light" ["RefinesFe"])
     writeOut outDir "Audit.lean" <|
-      s!"{imp "RefinesFe"}\n\n" ++
+      s!"{imp "DeployedFe"}\n{imp "ProgramOk"}\n{imp "ProgramSpecCheck"}\n" ++ (if ends then s!"{imp "Ends"}\n" else "") ++ "\n" ++
       s!"#check @{ns}.deploy_refines_fe\n" ++
       s!"#check @{ns}.runtime_refines_fe\n" ++
+      s!"#check @{ns}.deployed_refines_fe\n" ++
+      s!"#check @{ns}.created_refines_fe\n" ++
+      s!"#print axioms {ns}.deployed_refines_fe\n" ++
+      s!"#print axioms {ns}.created_refines_fe\n" ++
       s!"#print axioms {ns}.deploy_refines_fe\n" ++
-      s!"#print axioms {ns}.runtime_refines_fe\n"
-    manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "3" "light" ["RefinesFe"])
+      s!"#print axioms {ns}.runtime_refines_fe\n" ++
+      (if feProgram.isSome then "" else s!"#print axioms {ns}.P_eq\n") ++
+      s!"#print axioms {ns}.initBin_eq\n" ++
+      s!"#print axioms {ns}.runtimeBin_eq\n" ++
+      s!"#print axioms {ns}.program_ok\n" ++
+      s!"#print axioms {ns}.selectors_ok\n" ++
+      s!"#print axioms {ns}.spec_check\n" ++
+      (if ends then s!"#print axioms {ns}.runtime_ends_fe\n#print axioms {ns}.deploy_ends_fe\n" else "")
+    manifestEntries := manifestEntries.push (fmtManifestEntry "Audit" "4" "light"
+      (["DeployedFe", "ProgramOk", "ProgramSpecCheck"] ++ if ends then ["Ends"] else []))
     writeOut outDir "manifest.json" ("[\n" ++ ",\n".intercalate manifestEntries.toList ++ "\n]\n")
-  IO.println s!"generated e2e instance in {outDir} ({manifestEntries.size} modules total; initLen={initLen}, runtimeLen={runtimeLen}, embed={embedName}@({off},{size}), recs={recArr.size})"
+  IO.println s!"generated e2e instance in {outDir} ({manifestEntries.size} modules total; initBin.size={s3f.initBin.size}, runtimeBin.size={s3f.runtimeBin.size}, embed={embedName}@({off},{size}), recs={recArr.size})"
 
 end GenInstance
 

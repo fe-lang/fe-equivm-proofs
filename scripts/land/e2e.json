@@ -1,0 +1,58 @@
+{
+ "comment": "The contracts of the landing stage e2e (e2e.py): `dir` is below LAND_E2E_ROOT (config.sh), made by the gen.sh there; `compilers` are the commits that compiled them.  An input whose sha256 is not the one here fails the stage: after recompiling, change both together.",
+ "flags": "-O1 --verified",
+ "compilers": {
+  "fe": "a529cd5131415b15fae0dcf84790282ed5a8d86a",
+  "sonatina": "16c65592491eafd6dee16da7746381abb39b5c79"
+ },
+ "contracts": [
+  {
+   "contract": "FeConstant",
+   "dir": "FeConstant",
+   "sha256": {
+    "sidecar": "b1c67f665db910a92c33502d5a384f8cc71d4dd2f359e78641f79f7cd9d51fce",
+    "init_bin": "bbf4904f10fdc284c8f86b0350bc0f96111c971d08ee0f137c1bb70f719346a0",
+    "runtime_bin": "c709a9061f4ef5d4b8de7162f1124cb492c541702f36dccc7a973d3066de9346",
+    "link2": "df05915ccc66b0b465e205992490f8de347ca26268c6a7d26a74f3e738878685",
+    "spec_ir": "f1c638a4aaa75bd8519f72699a172a39ef0ac2e636cb5fc93b163d1a52c33ebc",
+    "library": "e32c0a1fa3e9727163f0af9ca0a0954201cff0e661d963f5a8079da0c2370d6b"
+   }
+  },
+  {
+   "contract": "FeScalarStore",
+   "dir": "FeScalarStore",
+   "sha256": {
+    "sidecar": "bea1ccb026b19cdfe4dc9620142cd1d3df4d4a2428b20fbbbfe739997aceb98b",
+    "init_bin": "0565f19a0000510c025298681b2df9e90f2a3d43c9ed8ee0ebd8b8afa6cec660",
+    "runtime_bin": "238eecc6a6b4873bb8537751bf08f0107ffa260a407d61973bc6c0dbd957ad50",
+    "link2": "6958967c075506617634d337650e9388445b3a3ed626450f0b999daf6f6d37e3",
+    "spec_ir": "98ed0cde40f69617e9de565c8f452f6e6e09becf40e61b25723c74ef78a88d2b",
+    "library": "e46cc4b6eb6cc2e4c8653c3964b93b50419aab9ec8634e395f4a80f521ae4780"
+   }
+  },
+  {
+   "contract": "Case44Bank",
+   "dir": "Case44Bank",
+   "sha256": {
+    "sidecar": "ea3f1fff63a22ada6c2be326cf4ae0895dcb8990aa77eed37566b140332e7b8b",
+    "init_bin": "242c712b22cc6cb2a56e477e8528b23232985f2b957fe2cd9de666c3e750df91",
+    "runtime_bin": "3de3d4b5be60b17e65a1b0c9eaab8fefcf253daeeb115c5863c543880da1711a",
+    "link2": "28ce4bf2bd985df6855acaf8d1a050a5913ebda41f312c37e651b38aba510f70",
+    "spec_ir": "ae34151008d09837b19a841e934f0df7d6be56ebe91628980ab2004cff875029",
+    "library": "2a4b227f53317ba4f582191a3ec2991014511fbb2ed92fe2abab3246e50a0c98"
+   }
+  },
+  {
+   "contract": "FeERC20",
+   "dir": "FeERC20",
+   "sha256": {
+    "sidecar": "2b98286f18c1bec02c7a0bdd4dd0fa74b735dc4d85f6afd436d49bd8634117ee",
+    "init_bin": "c674698811e280df3a798398703edbf664df20e12c5dcc615e7798b48a2136fb",
+    "runtime_bin": "54491c13be72ea9aaf6fd8eaa569f3960f55ad5f67ff620bbd05cb9b3408b3a3",
+    "link2": "9a5abae0d4224a110063dad418301c59351cb1186f6487b140de4cfce906e8f1",
+    "spec_ir": "2d0aa97d5b751c495125b2a766a1371f86a169fe0150a567a994e252e3f39c83",
+    "library": "d80e68f928625f916812045ecc27ea6b0a0a349e49f5949526c2ca340a4962da"
+   }
+  }
+ ]
+}

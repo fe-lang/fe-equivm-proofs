@@ -1,6 +1,6 @@
 import Fe.Sonatina.Stage3.Steps.KbDemandCheck
 import Fe.Sonatina.Link2.O1v.FeConstant.ModDecls
-import Fe.Sonatina.Link2.O1v.FeConstant.ModFns_0
+import Fe.Sonatina.Link2.O1v.FeConstant.ModFns_1
 
 namespace Fe.Link2.O1v.FeConstant
 

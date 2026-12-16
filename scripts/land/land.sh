@@ -25,7 +25,7 @@ if [ -z "${LAND_SNAPSHOT:-}" ]; then
   case "$here/" in "$W0"/*) echo "land.sh: run this script from a checkout other than the landing worktree $W0" >&2; exit 1 ;; esac
   snap=$LAND_STATE/snapshots/$(date +%Y%m%d-%H%M%S)-$$
   mkdir -p "$snap"
-  cp "$here"/*.sh "$here"/*.py "$snap/"
+  cp "$here"/*.sh "$here"/*.py "$here"/*.lean "$here"/*.json "$snap/"
   LAND_SNAPSHOT=$snap exec bash "$snap/land.sh" "$@"
 fi
 
@@ -217,17 +217,24 @@ runner() { # STAGE OUTDIR
   case $1 in
     passtable) capped bash "$here/runpt.sh" "$W" "$2" ;;
     machine) capped bash "$here/runmachine.sh" "$W" "$2" ;;
+    elab) capped bash "$here/runelab.sh" "$W" "$2" ;;
+    link2census) capped bash "$here/runlink2census.sh" "$W" "$2" ;;
+    e2e) capped bash "$here/rune2e.sh" "$W" "$2" ;;
   esac
 }
-have() { chk healthy "$1" "$2/$1" 2> /dev/null; } # STAGE TREE-DIR: the product exists and is healthy
+export LAND_ELAB_NAMES=$RUN/elab-names
+good() { chk healthy --names "$LAND_ELAB_NAMES" "$1" "$2"; } # STAGE DIR: a complete, healthy output of the stage
+have() { good "$1" "$2/$1" 2> /dev/null; } # STAGE TREE-DIR: the product exists and is healthy
 produce() { # STAGE TREE-DIR LABEL: run the stage into the run directory, keep a healthy result under tables/
   local st=$1 tdir=$2 label=$3 out="$RUN/$1-$3"
   say "$st ($label): running"
   tick
   quiet runner "$st" "$out" || true
   tock "${st}_$label"
-  if chk healthy "$st" "$out"; then
+  if good "$st" "$out"; then
     mkdir -p "$tdir"
+    # An older product that does not serve (elab: other names; e2e: another list) makes way; it is not deleted.
+    [ ! -e "$tdir/$st" ] || mv "$tdir/$st" "$tdir/$st.before-$name"
     mv "$out" "$tdir/$st"
     ln -s "$tdir/$st" "$out"
     meta "${st}_$label" "computed in this run, kept in $tdir/$st"
@@ -240,7 +247,9 @@ reuse() { [ -e "$RUN/$1-$3" ] || { ln -s "$2/$1" "$RUN/$1-$3"; meta "$1_$3" "reu
 base_tdir=$T/$base_tree
 tree_tdir=$T/$tree
 missing=''
-for st in $stages; do have "$st" "$base_tdir" || missing+=" $st"; done
+# The stage e2e asks only whether the instances of the merge hold: it has no baseline.
+compared=$(for st in $stages; do [ "$st" = e2e ] || printf '%s ' "$st"; done)
+for st in $compared; do have "$st" "$base_tdir" || missing+=" $st"; done
 meta base_ran no
 if [ -n "$missing" ]; then
   say "no baseline for$missing at the base tree ${base_tree:0:12}: computing it"
@@ -261,7 +270,7 @@ if [ -n "$missing" ]; then
     finish
   fi
 fi
-for st in $stages; do [ -e "$RUN/$st-before" ] || reuse "$st" "$base_tdir" before; done
+for st in $compared; do [ -e "$RUN/$st-before" ] || reuse "$st" "$base_tdir" before; done
 
 meta build ran
 heavy_lock merge
@@ -286,11 +295,15 @@ fi
 heavy_unlock
 
 # --- the comparisons
-for st in $stages; do
+for st in $compared; do
   [ -e "$RUN/$st-before" ] && [ -e "$RUN/$st-after" ] || continue
   case $st in
     passtable) python3 "$here/pt_compare.py" --json "$RUN/passtable-before" "$RUN/passtable-after" > "$RUN/table.json" ;;
     machine) chk machine "$RUN" "$RUN/machine-before" "$RUN/machine-after" ;;
+    # A stage that stopped early leaves nothing to compare: the verdict says so.
+    elab) quiet chk elab "$RUN" "$RUN/elab-before" "$RUN/elab-after" || true ;;
+    link2census)
+      python3 "$here/link2census.py" compare --json "$RUN/link2census-before" "$RUN/link2census-after" > "$RUN/census.json" 2>> "$RUN/land.log" || true ;;
   esac
 done
 finish

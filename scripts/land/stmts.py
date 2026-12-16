@@ -15,8 +15,10 @@ as `body_changed` (information: its statement is the header only).
 
 Status per name: unchanged, changed (old and new text), added (declared at B, audited only at B),
 removed (declared at A, gone at B and no longer audited), not_found (no declaration found at one or both
-revisions).  `hold` lists the names a landing must not take silently: changed, removed, and not_found of
-a name audited at A.  Exit status 0, whatever the result; the callers read `hold`.
+revisions).  `hold` lists the names a landing must not take silently: changed and removed.  A not_found name is
+neither: a command may generate the declaration, so only a built environment can tell.  `undecided` lists those audited at
+A, and the caller must compare them by their elaborated statements (land.sh: the stage `elab`) or hold.
+Exit status 0, whatever the result; the callers read `hold` and `undecided`.
 """
 import argparse
 import bisect
@@ -153,15 +155,15 @@ def git(repo, *args, data=None):
     return subprocess.run(['git', '-C', repo, *args], input=data, capture_output=True, check=True).stdout
 
 
-def sources(repo, rev):
-    """{path: blob sha} of the Lean sources outside scripts/ at rev."""
+def sources(repo, rev, scripts=False):
+    """{path: blob sha} of the Lean sources outside scripts/ (or with them) at rev."""
     out = {}
     for rec in git(repo, 'ls-tree', '-r', '-z', rev).split(b'\0'):
         if not rec:
             continue
         meta, path = rec.split(b'\t', 1)
         path = path.decode()
-        if path.endswith('.lean') and not path.startswith(('scripts/', '.lake/')):
+        if path.endswith('.lean') and not path.startswith('.lake/') and (scripts or not path.startswith('scripts/')):
             out[path] = meta.split()[2].decode()
     return out
 
@@ -208,7 +210,7 @@ def compare(repo, rev_a, rev_b, extra=()):
     cache = {}
     ia, ib = index(repo, rev_a, cache), index(repo, rev_b, cache)
     res = {'rev_a': rev_a, 'rev_b': rev_b, 'names': len(names), 'unchanged': [], 'changed': [], 'added': [], 'removed': [],
-           'not_found': [], 'body_changed': [], 'hold': []}
+           'not_found': [], 'body_changed': [], 'hold': [], 'undecided': []}
 
     def show(d):
         return [{'file': f, 'line': ln, 'kind': k, 'text': s} for f, ln, k, s, _ in d]
@@ -232,7 +234,7 @@ def compare(repo, rev_a, rev_b, extra=()):
             where = ('A' if not da else '') + ('B' if not db else '')
             res['not_found'].append({'name': n, 'missing_at': where, 'audited_at_a': n in audit_a})
             if n in audit_a:
-                res['hold'].append(f'not found (cannot compare): {n}')
+                res['undecided'].append(n)
     return res
 
 

@@ -7,7 +7,7 @@ import Fe.Sonatina.Syntax
 The record the compiler writes (C2, `<Contract>.link2.json`, `fe build --emit link2`) for each function of the handover
 module U: where each value and root of the normalized body it lowers lives in U, which U instructions carry each
 statement, and how its parameters carry the body's inputs.  `Link2/Read.lean` reads it.  Everything here is a hint:
-the checker (`Link2/FuncSim.lean`) verifies every field it uses, and no soundness proof depends on a field being right.
+the checker (`Link2/FuncCheck.lean`) verifies every field it uses, and no soundness proof depends on a field being right.
 
 The fields are §2.2's, with the four the record adds (`paramStores`, `edges`, `sides`, `terms`) and the phis a
 statement's own code builds (`PhiSrc.built`).  One representation choice: `Origin.body` names the body by its `FuncId`

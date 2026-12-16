@@ -5,6 +5,9 @@ from it, and a design for splitting a bytecode certificate at that IR. Nothing h
 interpreter is a contract model like any other, so an error in it makes a proof or a comparison
 fail, not pass.
 
+This file is about the IR and the byte checker. The whole chain, from a Fe program to its bytes, and its limits are in
+`Link2/README.md`.
+
 | Module | Contents |
 | --- | --- |
 | `Syntax.lean` | IR modules, functions, blocks, instructions; `Sidecar` (IR, sections, lowering) |

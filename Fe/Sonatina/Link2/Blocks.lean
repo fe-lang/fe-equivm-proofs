@@ -5,7 +5,7 @@ import Fe.Sonatina.Link2.Slots
 /-!
 # The blocks of a body (`s4/link2/POC-PLAN.md` §3.4, C11; tip T4c7: C11a)
 
-The checker (`shapeOf`, `Link2/FuncSim.lean`) reads a body as the graph of the N blocks it reaches from the entry, each
+The checker (`shapeOf`, `Link2/FuncCheck.lean`) reads a body as the graph of the N blocks it reaches from the entry, each
 carried by one U block (`r.blocks`): per block, the checker's state it starts from, its base, and the state after its
 statements, its exit (`BlockSh`).  This file holds what is checked at the blocks' ends, and its soundness:
 
@@ -24,7 +24,7 @@ statements, its exit (`BlockSh`).  This file holds what is checked at the blocks
   condition the class `.word 1 _` and that the plan hold it as that immediate, so `Inv.vals` gives N's `bool` with the
   immediate's value.
 
-The bases are not trusted: `FuncSim.lean`'s finder takes, in reverse postorder, the meet of the exits of the edges into
+The bases are not trusted: `FuncCheck.lean`'s finder takes, in reverse postorder, the meet of the exits of the edges into
 a block it has read; nothing proves it right.  What is checked, and all the proof reads, is `edgeOk` on every edge, back
 edges included.  So a loop's checked base at its header is its invariant, and `funcSim` needs no measure: its induction
 is on H's derivation, in which a loop's later turns are sub-derivations (partial correctness: a U run that does not end
