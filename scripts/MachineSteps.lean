@@ -148,9 +148,9 @@ def stepReport (syms : List String) (r : MachineSteps) (final : Module) : List S
       I := stepIds I st.funcs
   return out
 
-/-- The first reason `validateWith allowed syms r final` rejects, or `none` if it accepts. -/
-def diagnose (allowed : List StepKind) (syms : List String) (r : MachineSteps) (final : Module) :
-    Option String := Id.run do
+/-- The first reason `validateWithRoots roots allowed syms r final` rejects, or `none` if it accepts. -/
+def diagnose (roots : List String) (allowed : List StepKind) (syms : List String) (r : MachineSteps)
+    (final : Module) : Option String := Id.run do
   let lowered := r.module final.structs
   if !lowered.machine then return some "lowered: not machine IR (malloc, alloca, aggregates)"
   for f in lowered.funcs do
@@ -159,15 +159,20 @@ def diagnose (allowed : List StepKind) (syms : List String) (r : MachineSteps) (
   let mut M := lowered
   let mut I := r.ids
   for p in r.passes do
-    if !SummariesOk p.funcBehavior M then
+    let isCcaPass := p.steps.all (fun st => st.kind == .constCallArgs) && !p.steps.isEmpty
+    if !isCcaPass && !SummariesOk p.funcBehavior M then
       return some s!"summaries: a noreturn claim fails against the pass input (pass {p.name})"
     let mut i := 0
     for st in p.steps do
       if !allowed.contains st.kind then
         return some s!"{st.kind.name}: kind not allowed (pass {p.name}, step {i})"
-      for fs in st.funcs do
-        if !(checkStep st.kind syms p.funcBehavior M I [fs]) then
-          return some s!"{st.kind.name}: {stepWhy st.kind syms p.funcBehavior M I fs} ({fs.func}, pass {p.name}, step {i})"
+      if isCcaPass then
+        if let some why := ConstCallArgs.whyStep roots syms M st.funcs then
+          return some s!"const_call_args: {why} (pass {p.name}, step {i})"
+      else
+        for fs in st.funcs do
+          if !(checkStep st.kind syms p.funcBehavior M I [fs]) then
+            return some s!"{st.kind.name}: {stepWhy st.kind syms p.funcBehavior M I fs} ({fs.func}, pass {p.name}, step {i})"
       M := stepOut M st.funcs
       I := stepIds I st.funcs
       i := i + 1
@@ -182,15 +187,20 @@ def bytesWhy (s : Sidecar) (plan : String → SpillPlan) : String :=
 
 /-- Which theorem applies to the sidecar, (a), (b) or (c), and why not a better one. -/
 def theoremOf (s : Sidecar) : String × String := Id.run do
-  if !s.validate then
+  let plainOk := s.validate
+  let entryOk := plainOk || s.validateEntry
+  if !entryOk then
     for n in ["runtime", "init"] do
-      if let some why := diagnose StepKind.proved (s.symbolsOf n) (s.stepsOf n) (s.machineOf n)
+      let roots := match s.entryOf n with | some e => [e] | none => []
+      let allowed := if (s.entryOf n).isSome then StepKind.provedWithConstCallArgs else StepKind.proved
+      if let some why := diagnose roots allowed (s.symbolsOf n) (s.stepsOf n) (s.machineOf n)
       then return ("c", s!"validate: {n}: {why}")
     return ("c", "validate rejects")
-  if Check.check s then return ("a", "machine_sound_sidecar")
+  let suffix := if plainOk then "" else "_entry"
+  if Check.check s then return ("a", s!"machine_sound_sidecar{suffix}")
   if !Check.checkSpills s then return ("c", s!"checkSpills: {bytesWhy s s.spillPlan}")
   let why := if s.noSpills then bytesWhy s fun _ => [] else "memory spills"
-  return ("b", s!"machine_sound_spills_sidecar (FrameSafe); check: {why}")
+  return ("b", s!"machine_sound_spills_sidecar{suffix} (FrameSafe); check: {why}")
 
 def main (args : List String) : IO Unit := do
   let kinds :: files := args | throw (IO.userError "usage: <kinds> <sidecar>...")
@@ -220,8 +230,13 @@ def main (args : List String) : IO Unit := do
           continue
         let kindsPresent := (r.kinds.eraseDups.map (·.name))
         let syms := sec.symbols.map (·.1)
-        let verdict := validateWith allowed syms r low.machine
-        let reason := (diagnose allowed syms r low.machine).getD "-"
+        let roots := match s.entryOf sec.name with | some e => [e] | none => r.roots
+        let verdict :=
+          if allowed.contains .constCallArgs then
+            validateWithRoots roots allowed syms r low.machine
+          else
+            validateWith allowed syms r low.machine
+        let reason := (diagnose roots allowed syms r low.machine).getD "-"
         let size := low.machine.funcs.foldl (fun n f => n + f.blocks.foldl
           (fun n b => n + b.phis.length + b.body.length + 1) 0) 0
         IO.println s!"{path}\t{sec.name}\t{if verdict then "ACCEPT" else "REJECT"}\t{reason}\tinsts={size}\tkinds={kindsPresent}"

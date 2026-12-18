@@ -191,7 +191,7 @@ inductive Change where
   deriving Inhabited
 
 /-- One function step of a step of kind `sk` of the pass `kind`: the function and its change. -/
-def readFunc (kind sk : String) (j : Json) : Except String (String × Change) := do
+def readFunc (version : Nat) (kind sk : String) (j : Json) : Except String (String × Change) := do
   let func ← j.getObjValAs? String "func"
   (do
     if sk == "inline_trivial" || sk == "inline_full" then
@@ -202,7 +202,7 @@ def readFunc (kind sk : String) (j : Json) : Except String (String × Change) :=
       return (func, .inlineDiff (← readEdits (← j.getObjVal? "edits")) (← readSite (← j.getObjVal? "inline")))
     else
       Schemas.exactKeys "function step" ["func", "edits", "facts"] j
-      let facts ← parseFacts chainVersion (← j.getObjVal? "facts")
+      let facts ← parseFacts version (← j.getObjVal? "facts")
       for (k, _) in facts do
         unless (S13.stepFactKeys sk).contains k do throw s!"a function step of {sk} has the fact {k}"
       return (func, .edits (← readEdits (← j.getObjVal? "edits")) facts) : Except String (String × Change)).mapError
@@ -225,7 +225,7 @@ def distinct (what : String) (names : List String) : Except String Unit := do
     if seen.contains n then throw s!"{what}: {n} twice"
     seen := n :: seen
 
-def readPass (j : Json) : Except String PassJson := do
+def readPass (version : Nat := chainVersion) (j : Json) : Except String PassJson := do
   Schemas.exactKeys "pass" ["kind", "decls", "added", "removed", "steps"] j
   let kind ← j.getObjValAs? String "kind"
   (do
@@ -243,7 +243,7 @@ def readPass (j : Json) : Except String PassJson := do
       Schemas.exactKeys "step" ["kind", "funcs"] s
       let sk ← s.getObjValAs? String "kind"
       unless (modStepKinds kind).contains sk do throw s!"a step {sk}"
-      let funcs ← (← s.getObjValAs? (Array Json) "funcs").toList.mapM (readFunc kind sk)
+      let funcs ← (← s.getObjValAs? (Array Json) "funcs").toList.mapM (readFunc version kind sk)
       distinct s!"step {sk}" (funcs.map (·.1))
       return (sk, funcs)
     return ({ kind, decls, added, removed, steps } : PassJson) : Except String PassJson).mapError (s!"{kind}: " ++ ·)
@@ -426,11 +426,11 @@ def checkEnd (kinds : Array String) (last : List (String × Nat)) (got : State) 
 def recordOf (text : String) : Except String (Profile × Rec) := do
   let json ← Json.parse text
   let (version, _) ← sidecarSections json
-  unless version == chainVersion do throw s!"sidecar version {version}: no record of the module optimizer"
+  unless isChainVersion version do throw s!"sidecar version {version}: no record of the module optimizer"
   let profile ← readProfile (← json.getObjVal? "profile")
   let ms ← json.getObjVal? "module_steps"
   Schemas.exactKeys "module_steps" ["passes"] ms
-  let passes ← (← ms.getObjValAs? (Array Json) "passes").toList.mapM readPass
+  let passes ← (← ms.getObjValAs? (Array Json) "passes").toList.mapM (readPass version)
   let start ← (ModuleText.parse (← json.getObjValAs? String "ir_unoptimized")).mapError ("ir_unoptimized: " ++ ·)
   let stop ← (ModuleText.parse (← json.getObjValAs? String "ir")).mapError ("ir: " ++ ·)
   unless start.rest == stop.rest do throw "the objects of ir_unoptimized are not ir's"

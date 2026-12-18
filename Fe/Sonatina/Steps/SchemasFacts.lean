@@ -59,6 +59,8 @@ structure StepFacts where
   finiteLoops : List (Nat × Nat × Nat × Nat × Nat) := []
   /-- GVN's facts (`gvn_prune`, `gvn_rewrite`). -/
   gvn : Option GvnFacts := none
+  /-- For `const_call_args`: `(param_index, immediate_word)` (sidecar version 17). -/
+  constArgs : List (Nat × Nat) := []
   /-- The keys of the record these checkers do not read: `ranges`, if not empty. -/
   unread : List String := []
   deriving Repr, Inhabited, Lean.ToExpr
@@ -169,6 +171,7 @@ def readFacts (fs : List (String × String)) : Except String StepFacts := do
         let n (k : String) : Except String Nat := do jNat (← e.getObjVal? k)
         return (← n "header", ← n "latch", ← n "iv", ← n "step", ← n "exit")
       return { F with finiteLoops := ls }
+    | "const_args" => return { F with constArgs := ← jPairs j }
     | "ranges" => return { F with unread := F.unread ++ ["ranges"] }
     | k => throw s!"unknown fact key {k}") {}
 

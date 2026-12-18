@@ -7,6 +7,7 @@ import Fe.Sonatina.Steps.SpillSchemas
 import Fe.Sonatina.Steps.GvnRewriteSound
 import Fe.Sonatina.Steps.GvnPruneSound
 import Fe.Sonatina.Steps.SccpPruneSound
+import Fe.Sonatina.Steps.SpillValidate
 import Fe.Sonatina.CheckCert
 
 /-!
@@ -254,10 +255,16 @@ theorem machine_sound_edgeSplit {s : Sidecar} {rr ri : MachineSteps}
   machine_sound (fun k hk => by simp at hk; subst hk; exact edgeSplit_stepSound) hr hi hc
 
 /-- Every kind `validate` accepts is sound. -/
+private theorem scheduleHashStores_stepSound : StepSound .scheduleHashStores :=
+  stepSound_of_stepSp <| StepSp.of_func fun _ _ _ _ f _ s F _ hwf hc _ => by
+    simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at hc
+    rw [hc.2]
+    exact ⟨_, fun _ _ hcl _ => FuncSimSp.refl hcl (Func.wf_machine hwf)⟩
+
 theorem StepKind.proved_sound : ∀ k ∈ StepKind.proved, StepSound k := by
   intro k hk
   simp only [StepKind.proved, List.mem_cons, List.not_mem_nil, or_false] at hk
-  rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact edgeSplit_stepSound
   · exact cfgCleanup_stepSound
   · exact branchCanon_stepSound
@@ -271,6 +278,7 @@ theorem StepKind.proved_sound : ∀ k ∈ StepKind.proved, StepSound k := by
   · exact Schemas.gvnRewrite_stepSound
   · exact Schemas.gvnPrune_stepSound
   · exact Schemas.sccpPrune_stepSound
+  · exact scheduleHashStores_stepSound
 
 /-- `machine_sound_of_sound` for records that `validate` accepts, which use only the proved
     kinds: wherever the bytes refine the machine IR, they refine the modules right after
@@ -443,5 +451,117 @@ theorem machine_sound_spills_sidecar_fut {s : Sidecar} (hv : s.validate = true)
         (fun _ => True) := by
   simp only [Sidecar.validate, Bool.and_eq_true] at hv
   exact machine_sound_spills_proved_fut hv.1 hv.2 hc hfr hfi
+
+/-! ## Root-preserving validation (allowing machine-stage `const_call_args`) -/
+
+/-- `runSection_approx` using `ModRefinesAt [sec.entry]`. -/
+theorem runSection_approx_at {s : Sidecar} {name : String} {m' : Module}
+    (h : ∀ obj sec code low,
+      s.objects.find? (·.name == s.object) = some obj →
+      obj.sections.find? (·.name == name) = some sec →
+      s.section? name = some code → code.lowering = some low →
+      low.machine.machine = true ∧
+        ModRefinesAt [sec.entry] (code.symbols.map (·.1)) low.machine m') :
+    Approx Eq (s.runSection name .machine) ((s.withMachine name m').runSection name .machine) := by
+  unfold Sidecar.runSection Sidecar.runSectionWith
+  rw [withMachine_section?]
+  simp only [Sidecar.withMachine]
+  cases hobj : s.objects.find? (·.name == s.object) with
+  | none => exact Approx.stuck _
+  | some obj =>
+  dsimp only
+  cases hsec : obj.sections.find? (·.name == name) with
+  | none => exact Approx.stuck _
+  | some sec =>
+  dsimp only
+  cases hc : s.section? name with
+  | none => exact Approx.stuck _
+  | some code =>
+  have hname : code.name = name := by simpa [Sidecar.section?] using List.find?_some hc
+  simp only [Option.map_some, hname, beq_self_eq_true, ite_true, Sidecar.moduleAt]
+  cases hl : code.lowering with
+  | none => exact Approx.stuck _
+  | some low =>
+  obtain ⟨hm, href⟩ := h obj sec code low hobj hsec hc hl
+  simp only [Option.map_some, Option.bind_some, show (Level.machine == Level.machine) = true from rfl,
+    ite_true, runFuncG_none]
+  have key : Approx Eq
+      (runFunc low.machine ⟨(code.symbols.lookup ·), low.machine.fixedEnd, low.machine.structs⟩ sec.entry [])
+      (runFunc m' ⟨(code.symbols.lookup ·), m'.fixedEnd, m'.structs⟩ sec.entry []) :=
+    (runFunc_ctx (c' := ⟨(code.symbols.lookup ·), low.machine.fixedEnd, low.machine.structs⟩)
+      (c := ⟨(code.symbols.lookup ·), m'.fixedEnd, m'.structs⟩) hm rfl sec.entry [] rfl).trans_eq
+      (href _ (lookup_has _ _ code.symbols) sec.entry (List.mem_cons_self ..) [] rfl)
+  repeat' first
+    | exact Approx.bind (R := Eq) key fun _ _ _ => Approx.stuck _
+    | refine Approx.bind (R := Eq) (approx_mstore _ _) fun _ _ _ => ?_
+    | split
+
+/-- Section refinement from `Sidecar.validateSecEntry`. -/
+theorem section_refines_entry {s : Sidecar} {name : String}
+    (hv : s.validateSecEntry name = true) :
+    ∀ obj sec code low,
+      s.objects.find? (·.name == s.object) = some obj →
+      obj.sections.find? (·.name == name) = some sec →
+      s.section? name = some code → code.lowering = some low →
+      low.machine.machine = true ∧
+        ModRefinesAt [sec.entry] (code.symbols.map (·.1)) low.machine
+          ((s.stepsOf name).module (s.machineOf name).structs) := by
+  intro obj sec code low hobj hsec hc hl
+  have hentry : s.entryOf name = some sec.entry := by
+    simp [Sidecar.entryOf, hobj, hsec]
+  simp only [Sidecar.validateSecEntry, hentry] at hv
+  have hm : s.machineOf name = low.machine := by simp [Sidecar.machineOf, hc, hl]
+  have hsy : s.symbolsOf name = code.symbols.map (·.1) := by simp [Sidecar.symbolsOf, hc]
+  obtain ⟨_, hfm, href⟩ := validateWithRoots_sound (fun k _ => Or.inr (stepSp_all k)) hv
+  rw [hsy] at href
+  rw [hm] at hfm href ⊢
+  exact ⟨Module.wf_machine hfm, href⟩
+
+/-- `machine_implementsP_same` under `Sidecar.validateEntry`. -/
+theorem machine_implementsP_same_entry {s : Sidecar} (hv : s.validateEntry = true) :
+    ImplementsPSame (s.asLowered.model .machine) (s.model .machine) CalldataFits ∧
+      ImplementsDeployPSame (s.asLowered.model .machine) (s.model .machine) (s.code "init")
+        .empty .empty (fun _ => True) := by
+  simp only [Sidecar.validateEntry, Bool.and_eq_true] at hv
+  have hrt : Approx Eq (s.runSection "runtime" .machine)
+      (s.asLowered.runSection "runtime" .machine) := by
+    unfold Sidecar.asLowered Sidecar.lowered
+    rw [runSection_withMachine_ne _ (by decide)]
+    exact runSection_approx_at (section_refines_entry hv.1)
+  have hit : Approx Eq (s.runSection "init" .machine)
+      (s.asLowered.runSection "init" .machine) := by
+    unfold Sidecar.asLowered Sidecar.lowered
+    have h1 := runSection_approx_at (s := s.withMachine "runtime"
+      ((s.stepsOf "runtime").module (s.machineOf "runtime").structs))
+      (name := "init") (m' := (s.stepsOf "init").module (s.machineOf "init").structs)
+      (fun obj sec code low hobj hsec hc hl => by
+        rw [withMachine_section?_ne _ _ (by decide)] at hc
+        exact section_refines_entry hv.2 obj sec code low hobj hsec hc hl)
+    rwa [runSection_withMachine_ne _ (by decide)] at h1
+  constructor
+  · intro I σ A feed _ _
+    exact endsAsP_of_resRel (hrt I _ _ (WRel.refl _))
+  · intro I σ A feed args _ _ _ _
+    exact endsAsP_of_resRel
+      (Approx.bind (R := Eq) hit (fun _ _ e => e ▸ Approx.pure_eq _) I _ _ (WRel.refl _))
+
+/-- `machine_sound_sidecar` allowing machine-stage `const_call_args` on non-entry helpers. -/
+theorem machine_sound_sidecar_entry {s : Sidecar} (hv : s.validateEntry = true)
+    (hc : check s = true) :
+    RefinesOn .P1 (s.code "runtime") (s.asLowered.model .machine) CalldataFits ∧
+      RefinesDeploy .P1 (s.code "init") .empty (s.asLowered.model .machine) (fun _ => True) := by
+  obtain ⟨hR, hD⟩ := check_sound_fut hc
+  obtain ⟨hPR, hPD⟩ := machine_implementsP_same_entry hv
+  exact ⟨(RefinesOnFut.of_implementsPSame hR hPR rfl).toRefinesOn,
+         (RefinesDeployFut.of_implementsPSame hD hPD).toRefinesDeploy⟩
+
+/-- `machine_sound_spills_sidecar` allowing machine-stage `const_call_args` on non-entry helpers. -/
+theorem machine_sound_spills_sidecar_entry {s : Sidecar} (hv : s.validateEntry = true)
+    (hc : checkSpills s = true) (hf : FrameSafe s) :
+    RefinesOn .P1 (s.code "runtime") (s.asLowered.model .machine) CalldataFits ∧
+      RefinesDeploy .P1 (s.code "init") .empty (s.asLowered.model .machine) (fun _ => True) := by
+  obtain ⟨hR, hD⟩ := checkSpills_sound hc hf
+  obtain ⟨hPR, hPD⟩ := machine_implementsP_same_entry hv
+  exact ⟨RefinesOn.of_implementsP hR hPR.toP rfl, RefinesDeploy.of_implementsP hD hPD.toP⟩
 
 end Fe.Sonatina.Steps

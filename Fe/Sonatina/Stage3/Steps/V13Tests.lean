@@ -731,11 +731,11 @@ partial def stripNew : Json → Json
     -- the sidecar of corpus v20: version 12, facts without the three keys
     let v12 := (stripNew json).setObjVal! "version" (toJson 12) |>.compress
     errorsWith s!"{n}: version 12 (objectsOf)" "sidecar version 12: no record of the 71 passes" (objectsOf v12)
-    errorsWith s!"{n}: version 12 (the machine IR's reader)" "sidecar version 12, not one of [4, 5, 16]"
+    errorsWith s!"{n}: version 12 (the machine IR's reader)" "sidecar version 12, not one of [4, 5, 16, 17]"
       (Fe.Sonatina.Parse.parseSidecar v12)
-    errorsWith s!"{n}: version 12 (the handover reader)" "sidecar version 12, not one of [4, 5, 16]"
+    errorsWith s!"{n}: version 12 (the handover reader)" "sidecar version 12, not one of [4, 5, 16, 17]"
       (H.Parse.objectOfSidecar v12)
-    errorsWith s!"{n}: version 12 (the module)" "sidecar version 12, not one of [4, 5, 16]" (Select.moduleOf v12)
+    errorsWith s!"{n}: version 12 (the module)" "sidecar version 12, not one of [4, 5, 16, 17]" (Select.moduleOf v12)
     for sec in ["init", "runtime"] do
       errorsWith s!"{n}: version 12 (placementOf {sec})" "sidecar version 12 has no placement record" (placementOf v12 sec)
     -- the facts of version 12 in a sidecar that says 16: every reader of facts refuses them

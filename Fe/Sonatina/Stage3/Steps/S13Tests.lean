@@ -961,16 +961,16 @@ def editSection (sec : String) (f : Json → Json) : Json → Json :=
   unless (obj json).isOk && (side json).isOk do fail "FeConstant: not read"
   -- version 15 (`profile.passes` with five keys) is not read by either reader, nor are 6, 7, 8, 9, 10, 11, 12, 13, 14
   -- and 17
-  for v in [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17] do
-    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 16]"
+  for v in [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18] do
+    errorsWith s!"version {v}" s!"sidecar version {v}, not one of [4, 5, 16, 17]"
       (obj (json.setObjVal! "version" (toJson v)))
-    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 16]"
+    errorsWith s!"version {v} (machine IR's reader)" s!"sidecar version {v}, not one of [4, 5, 16, 17]"
       (side (json.setObjVal! "version" (toJson v)))
   -- the placement record is read from version 16 only: both sections of this file's version 16 read,
   -- and no other version does, version 15 (the one before) among them
   for sec in ["init", "runtime"] do
     unless (placementOf text sec).isOk do fail s!"FeConstant: the placement record of {sec}"
-    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17] do
+    for v in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18] do
       errorsWith s!"placementOf, version {v}, {sec}" s!"sidecar version {v} has no placement record"
         (placementOf (json.setObjVal! "version" (toJson v)).compress sec)
   let func := "\nfunc "
