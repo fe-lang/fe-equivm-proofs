@@ -40,7 +40,27 @@ theorem ValRel.grow {G G' : W} {s : InterpState} (ho : G.objs ⊆ G'.objs) (hh :
       ValRel G' s c x h)
     (motive_2 := fun cs' => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs' xs hs →
       FieldsRel G' s cs' xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c x h
+    (motive_3 := fun vs => ∀ (tag : Nat) (xs : List Value) (hs : List Fe.Sonatina.H.Val), VariantsRel G s vs tag xs hs →
+      VariantsRel G' s vs tag xs hs)
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?enum ?nil ?cons ?vnil ?vcons c x h
+  case enum =>
+    intro vs ih x h hr
+    cases h with
+    | none => cases x with | ref r => cases r <;> exact hr | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | variant tag xs => cases v with
+        | agg hs =>
+          obtain ⟨tb, hfs, hhs, hvr⟩ := hr
+          exact ⟨tb, hfs, hhs, ih tag xs.toList hfs hvr⟩
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case vnil => intro _ _ _ hr; exact hr
+  case vcons =>
+    intro fs vs ih₁ ih₂ tag xs hs hr
+    cases tag with
+    | zero => exact ih₁ xs hs hr
+    | succ k => exact ih₂ k xs hs hr
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -161,7 +181,7 @@ theorem flat_array (structs : List (String × List Fe.Sonatina.Ty)) (hf : cs.fla
   have key : ∀ {fuel : Nat} {cs : Fields}, cs.flat = true →
       matchFields (tyMatchesClass structs fuel) (List.replicate cs.len (.int 256)) cs = true := by
     intro fuel cs
-    induction cs using Fields.rec (motive_1 := fun _ => True) with
+    induction cs using Fields.rec (motive_1 := fun _ => True) (motive_3 := fun _ => True) with
     | nil => intro _; rfl
     | cons c cs _ ih =>
       intro h

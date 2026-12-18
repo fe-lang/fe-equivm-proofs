@@ -53,6 +53,9 @@ inductive Class where
   | memWord
   /-- M5b: `core::abi::DynString` (`{ptr, len, encoded_size}`), carried as an aggregate with tracked written heap tail. -/
   | dynString
+  /-- An enum by value, carried as a Sonatina enum value (`agg [tag, agg payload]`): per variant in order, the classes
+      of its fields. -/
+  | enum (variants : Variants)
   deriving Repr, DecidableEq, Inhabited
 
 /-- The classes of an aggregate's fields, in order. -/
@@ -61,12 +64,34 @@ inductive Fields where
   | cons (c : Class) (cs : Fields)
   deriving Repr, DecidableEq, Inhabited
 
+/-- The field lists of an enum's variants, in order. -/
+inductive Variants where
+  | vnil
+  | vcons (fs : Fields) (vs : Variants)
+  deriving Repr, DecidableEq, Inhabited
+
 end
 
 /-- The fields of a list of classes. -/
 def Fields.ofList : List Class → Fields
   | [] => .nil
   | c :: cs => .cons c (ofList cs)
+
+/-- The variants of a list of field lists. -/
+def Variants.ofList : List Fields → Variants
+  | [] => .vnil
+  | fs :: vs => .vcons fs (ofList vs)
+
+/-- The field classes of variant `k` of an enum. -/
+def Variants.get? : Variants → Nat → Option Fields
+  | .vnil, _ => none
+  | .vcons fs _, 0 => some fs
+  | .vcons _ vs, k + 1 => vs.get? k
+
+/-- The number of variants of an enum. -/
+def Variants.length : Variants → Nat
+  | .vnil => 0
+  | .vcons _ vs => vs.length + 1
 
 /-- What a U parameter carries (§2.2 `params[].input`): the body's argument `index`, or the caller's effect argument of
     provider `provider`. -/

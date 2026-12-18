@@ -511,7 +511,8 @@ theorem fieldStore_sound {host : Fe.Host.Host Env World} {c : ValueId} {j : Nat}
       fun k hk => List.mem_cons_of_mem _ (hinv₁.varsIn k hk), hinv₁.body, hinv₁.flags, hinv₁.envSize, hinv₁.baseLe,
       fun k off len hw => let ⟨h1, h2⟩ := hinv₁.written k off len hw
         ⟨List.mem_cons_of_mem _ h1, fun blk o ho => h2 blk o (by rw [← hag k h1]; exact ho)⟩,
-      hinv₁.spent, hinv₁.extIn, hinv₁.extSnaps⟩
+      hinv₁.spent, hinv₁.extIn, hinv₁.extSnaps,
+      fun u k ht => let ⟨hu, tb, hs', he⟩ := hinv₁.tags u k ht; ⟨List.mem_cons_of_mem _ hu, tb, hs', by rwa [hag u hu]⟩⟩
 
 theorem derefStore_sound {p : ValueId} {pty : TypeId} {x : Fe.IR.Operand} {i : HStmt}
     (hok : derefStoreOk S.module.structs P b r a F p pty x.value i = some (a', F'))

@@ -585,7 +585,7 @@ private theorem tyMatchesClass_loadTy_scalar {G : W} {s : InterpState} {st : Fe.
     cases ty₂ <;> simp [tyMatchesClass] at hm₂
     · exact ⟨rfl, by simp [Fe.Sonatina.H.State.loadTy, state_load_ptr hload (.inl ⟨_, rfl⟩)]⟩
     · exact ⟨rfl, by simp [Fe.Sonatina.H.State.loadTy, state_load_ptr hload (.inr (.inl ⟨_, rfl⟩))]⟩
-  | erased | erasedCap | snap _ | dynString =>
+  | erased | erasedCap | snap _ | dynString | enum _ =>
     cases ty₁ <;> simp [tyMatchesClass] at hm₁
 
 /-- `State.loadTy` on a value satisfying `ValRel` is independent of struct names and fuel as long as `tyMatchesClass`
@@ -2169,7 +2169,9 @@ theorem obj2_step1 {S : HSection} {I : ExecutionEnv} {i1 i2 : HStmt} {hs hs' : F
         hinv.roots.agree (fun j hj => insert_ne (fun h => hpU (h ▸ hinv.varsIn j hj))),
         fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
         hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
-        fun j jo jl hw => ?_, hinv.spent, hinv.extIn, hinv.extSnaps⟩
+        fun j jo jl hw => ?_, hinv.spent, hinv.extIn, hinv.extSnaps,
+        fun u k ht => let ⟨hu, tb, hs', he⟩ := hinv.tags u k ht
+          ⟨List.mem_cons_of_mem _ hu, tb, hs', by rw [insert_ne (fun (h : p = u) => hpU (h ▸ hu))]; exact he⟩⟩
       · obtain ⟨y, hy, hry⟩ := hinv.vals u cu hu
         exact ⟨y, hy, by rwa [bind_evalOp_agree (hinv.rho u cu hu) (fun j hj => insert_ne (fun h => by cases h; exact hpU hj))]⟩
       · obtain ⟨hj, hwr⟩ := hinv.written j jo jl hw

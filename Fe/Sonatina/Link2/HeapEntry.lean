@@ -53,7 +53,7 @@ theorem Inv.addObj {k u : Nat} (h : Inv G s base P b r fr env a) (hssa : ssaSlot
                slots := { a.slots with slots := (k, .var u, .obj (.agg cs)) :: a.slots.slots } } := by
   have hroots := h.roots.agree fun j hj => hag j (h.varsIn j hj)
   refine ⟨h.work, h.pending, h.borrows, h.sessions, ?_, ?_, ?_, ?_, h.body, h.flags, h.envSize, h.baseLe, ?_, h.spent,
-    h.extIn, ?_⟩
+    h.extIn, ?_, ?_⟩
   · intro v c hv
     obtain ⟨x, hx, hr⟩ := h.vals v c hv
     exact ⟨x, hx, ValRel.addObj hc _ (by
@@ -107,6 +107,9 @@ theorem Inv.addObj {k u : Nat} (h : Inv G s base P b r fr env a) (hssa : ssaSlot
   · intro v hv hcount c hcl
     obtain ⟨id, path, h1, h2⟩ := h.extSnaps v hv hcount c hcl
     exact ⟨id, path, h1, fun j hj => h2 j (ssaSlot_withRoot hj).2⟩
+  · intro u k ht
+    obtain ⟨hu, tb, hs', he⟩ := h.tags u k ht
+    exact ⟨List.mem_cons_of_mem _ hu, tb, hs', by rwa [hag u hu]⟩
 
 end AddObj
 

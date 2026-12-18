@@ -166,6 +166,7 @@ def agrees : Class → String → Bool
   | .snap c, k => agrees c k
   | .agg _, k => k == "aggregate"
   | .dynString, k => k == "aggregate"
+  | .enum _, k => k == "aggregate"
   | .str, k => k == "scalar"
   | .memWord, k => k == "scalar"
   | .zeroRef, k => k == "providerRef"
@@ -651,12 +652,17 @@ mutual
 def hasAddr : Class → Bool
   | .memWord => true
   | .agg cs => hasAddrs cs
+  | .enum vs => hasAddrVariants vs
   | .snap c | .obj c => hasAddr c
   | _ => false
 
 def hasAddrs : Fields → Bool
   | .nil => false
   | .cons c cs => hasAddr c || hasAddrs cs
+
+def hasAddrVariants : Variants → Bool
+  | .vnil => false
+  | .vcons fs vs => hasAddrs fs || hasAddrVariants vs
 end
 
 /-- The record of a body that takes or returns a memory address, for the heap tier alone (`Origin.heap`). -/
@@ -683,6 +689,9 @@ def fnRecN2 (P : Program) (keyOf : String → Option FuncId) (U : HModule) (p : 
       k.startsWith "std::evm::effects::Call::send_value<" ||
       k.startsWith "std::evm::effects::revert_error<" ||
       k == "<std::evm::effects::Evm as core::contracts::ContractHost>::return_value<std::abi::sol::Sol, core::abi::DynString>" ||
+      k == "<std::evm::effects::Evm as core::contracts::ContractHost>::return_value<std::abi::sol::Sol, core::abi::Bytes>" ||
+      k == "core::abi::Bytes::byte_at" ||
+      k == "core::abi::DynString::byte_at" ||
       (k.splitOn "::SolString::store at (").length == 2 ||
       (k.splitOn "::SolString::load at (").length == 2
     | none => false

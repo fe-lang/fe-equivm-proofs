@@ -105,7 +105,7 @@ mutual
 def Class.byteSize : Class → Option Nat
   | .word _ _ | .stateRef _ | .str | .statePtr _ | .laneRef .. | .obj _ | .zeroRef | .memWord => some 32
   | .agg cs => Fields.byteSize cs
-  | .erased | .erasedCap | .snap _ | .dynString => none
+  | .erased | .erasedCap | .snap _ | .dynString | .enum _ => none
 
 def Fields.byteSize : Fields → Option Nat
   | .nil => some 0
@@ -271,6 +271,8 @@ def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.
       encSizeU = 32 + ((lenU + 31) / 32) * 32 ∧
       off + encSizeU ≤ e.len ∧ encSizeU < 2 ^ 256 ∧
       ∀ i < encSizeU, Written W blk (off + i)
+  | .enum vs, .variant tag xs, some (.agg hs) =>
+    ∃ tb hfs, hs = [.int tb tag, .agg hfs] ∧ VariantsRel W s vs tag xs.toList hfs
   | _, _, _ => False
 
 /-- The fields of a struct or tuple against an aggregate's, each under its class. -/
@@ -279,7 +281,20 @@ def FieldsRel (W : W) (s : InterpState) : Fields → List Value → List Fe.Sona
   | .cons c cs, x :: xs, h :: hs => ValRel W s c x (some h) ∧ FieldsRel W s cs xs hs
   | _, _, _ => False
 
+/-- The payload of variant `tag` of an enum against its U payload fields. -/
+def VariantsRel (W : W) (s : InterpState) : Variants → Nat → List Value → List Fe.Sonatina.H.Val → Prop
+  | .vnil, _, _, _ => False
+  | .vcons fs _, 0, xs, hs => FieldsRel W s fs xs hs
+  | .vcons _ vs, k + 1, xs, hs => VariantsRel W s vs k xs hs
+
 end
+
+theorem variantsRel_iff {G : W} {s : InterpState} :
+    ∀ {vs : Variants} {tag : Nat} {xs : List Value} {hs : List Fe.Sonatina.H.Val},
+    VariantsRel G s vs tag xs hs ↔ ∃ fs, vs.get? tag = some fs ∧ FieldsRel G s fs xs hs
+  | .vnil, _, _, _ => by simp [VariantsRel, Variants.get?]
+  | .vcons _ _, 0, _, _ => by simp [VariantsRel, Variants.get?]
+  | .vcons _ vs, k + 1, _, _ => variantsRel_iff (vs := vs) (tag := k)
 
 /-! ## Classes that read no cell -/
 
@@ -289,6 +304,7 @@ mutual
 def Class.cellFree : Class → Bool
   | .snap _ | .obj _ => false
   | .agg cs => Fields.cellFree cs
+  | .enum vs => Variants.cellFree vs
   | _ => true
 
 /-- Fields none of whose classes reads a cell. -/
@@ -296,7 +312,23 @@ def Fields.cellFree : Fields → Bool
   | .nil => true
   | .cons c cs => c.cellFree && Fields.cellFree cs
 
+/-- Variants none of whose field classes reads a cell. -/
+def Variants.cellFree : Variants → Bool
+  | .vnil => true
+  | .vcons fs vs => Fields.cellFree fs && Variants.cellFree vs
+
 end
+
+theorem Variants.cellFree_get? :
+    ∀ {vs : Variants} {k : Nat} {fs : Fields},
+    Variants.cellFree vs = true → vs.get? k = some fs → Fields.cellFree fs = true
+  | .vnil, _, _, _, hg => by cases hg
+  | .vcons _ _, 0, _, hc, hg => by
+    simp only [Variants.cellFree, Bool.and_eq_true] at hc
+    cases hg; exact hc.1
+  | .vcons _ vs, k + 1, _, hc, hg => by
+    simp only [Variants.cellFree, Bool.and_eq_true] at hc
+    exact Variants.cellFree_get? (vs := vs) (k := k) hc.2 hg
 
 /-- A value related under a class that reads no cell stays related in any cells. -/
 theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
@@ -306,7 +338,32 @@ theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
       ValRel G s c x h → ValRel G s' c x h)
     (motive_2 := fun cs => Fields.cellFree cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
       FieldsRel G s cs xs hs → FieldsRel G s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c
+    (motive_3 := fun vs => Variants.cellFree vs = true → ∀ (tag : Nat) (xs : List Value) (hs : List Fe.Sonatina.H.Val),
+      VariantsRel G s vs tag xs hs → VariantsRel G s' vs tag xs hs)
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?enum ?nil ?cons ?vnil ?vcons c
+  case enum =>
+    intro vs ih hc x h hr
+    simp only [Class.cellFree] at hc
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | variant tag xs => cases v with
+        | agg hs =>
+          obtain ⟨tb, hfs, hhs, hvr⟩ := hr
+          exact ⟨tb, hfs, hhs, ih hc tag xs.toList hfs hvr⟩
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case vnil =>
+    intro _ tag _ _ hr; exact hr
+  case vcons =>
+    intro fs vs ih₁ ih₂ hc tag xs hs hr
+    simp only [Variants.cellFree, Bool.and_eq_true] at hc
+    cases tag with
+    | zero => exact ih₁ hc.1 xs hs hr
+    | succ k => exact ih₂ hc.2 k xs hs hr
   case agg =>
     intro cs ih hc x h hr
     simp only [Class.cellFree] at hc
@@ -360,7 +417,30 @@ theorem ValRel.worldFields {G G' : W} {s : InterpState}
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G' s c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs' : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs' →
       FieldsRel G' s cs xs hs')
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c x h
+    (motive_3 := fun vs => ∀ (tag : Nat) (xs : List Value) (hs' : List Fe.Sonatina.H.Val),
+      VariantsRel G s vs tag xs hs' → VariantsRel G' s vs tag xs hs')
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?enum ?nil ?cons ?vnil ?vcons c x h
+  case enum =>
+    intro vs ih x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | variant tag xs => cases v with
+        | agg hs' =>
+          obtain ⟨tb, hfs, hhs, hvr⟩ := hr
+          exact ⟨tb, hfs, hhs, ih tag xs.toList hfs hvr⟩
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case vnil =>
+    intro tag _ _ hr; exact hr
+  case vcons =>
+    intro fs vs ih₁ ih₂ tag xs hs' hr
+    cases tag with
+    | zero => exact ih₁ xs hs' hr
+    | succ k => exact ih₂ k xs hs' hr
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -505,7 +585,30 @@ theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsK
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G' s' c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs →
       FieldsRel G' s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c x h
+    (motive_3 := fun vs => ∀ (tag : Nat) (xs : List Value) (hs : List Fe.Sonatina.H.Val),
+      VariantsRel G s vs tag xs hs → VariantsRel G' s' vs tag xs hs)
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?enum ?nil ?cons ?vnil ?vcons c x h
+  case enum =>
+    intro vs ih x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | variant tag xs => cases v with
+        | agg hs =>
+          obtain ⟨tb, hfs, hhs, hvr⟩ := hr
+          exact ⟨tb, hfs, hhs, ih tag xs.toList hfs hvr⟩
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case vnil =>
+    intro tag _ _ hr; exact hr
+  case vcons =>
+    intro fs vs ih₁ ih₂ tag xs hs hr
+    cases tag with
+    | zero => exact ih₁ xs hs hr
+    | succ k => exact ih₂ k xs hs hr
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -651,6 +754,21 @@ def zeroSized (P : Program) : Nat → TypeId → Bool
       | _ => false
     | none => false
 
+/-- Whether `info` is `core::abi::DynString` or `core::abi::Bytes` (identical 3-field ABI tail struct
+    `{ data: *u8, len: usize, size: u256 }` with `dropGlue` and a `Drop` impl). -/
+def isDynBytesLike (P : Program) (info : TypeInfo) : Bool :=
+  info.dynString ||
+  (info.name == "Bytes" && info.dropGlue && info.dropImpl.isSome &&
+    match info.kind with
+    | .struct fields =>
+      match fields.toList with
+      | [f0, f1, f2] =>
+        (match P.types[f0.ty]? with | some t0 => (match t0.kind with | .ptr _ .memory => true | _ => false) | none => false) &&
+        (match P.types[f1.ty]? with | some t1 => (match t1.kind with | .int 256 false => true | _ => false) | none => false) &&
+        (match P.types[f2.ty]? with | some t2 => (match t2.kind with | .int 256 false => true | _ => false) | none => false)
+      | _ => false
+    | _ => false)
+
 /-- How a value of `ty` is carried as a field of an aggregate: an integer type's word, `bool`'s bit, a fixed string's
     word, a tuple or struct as the aggregate of its fields' (`fuel` bounds the depth). -/
 def fieldClass (P : Program) : Nat → TypeId → Option Class
@@ -658,7 +776,7 @@ def fieldClass (P : Program) : Nat → TypeId → Option Class
   | n + 1, ty =>
     match P.types[ty]? with
     | some info =>
-      if info.dynString then some .dynString
+      if isDynBytesLike P info then some .dynString
       else match info.kind with
       | .int bits signed => some (.word bits signed)
       | .bool => some (.word 1 false)
@@ -666,6 +784,9 @@ def fieldClass (P : Program) : Nat → TypeId → Option Class
       | .ptr _ sp => if sp != .memory then some (.statePtr sp) else some .memWord
       | .tuple fields => (fields.toList.mapM (fieldClass P n)).map (.agg ∘ .ofList)
       | .struct fields => (fields.toList.mapM fun f => fieldClass P n f.ty).map (.agg ∘ .ofList)
+      | .enum variants =>
+        if variants.isEmpty then none
+        else (variants.toList.mapM fun (v : VariantInfo) => (v.fields.toList.mapM (fieldClass P n)).map .ofList).map (.enum ∘ .ofList)
       | _ => none
     | none => none
 
@@ -1395,7 +1516,7 @@ def PlainErasedArg (a : Value) : Prop :=
 
 /-- Whether class `c` guarantees `PlainErasedArg` for any value related under `c`. -/
 def Class.isPlainErased : Class → Bool
-  | .erasedCap | .zeroRef | .word _ _ | .stateRef _ | .agg _ | .snap _ | .str | .statePtr _ | .obj _ | .memWord | .dynString => true
+  | .erasedCap | .zeroRef | .word _ _ | .stateRef _ | .agg _ | .snap _ | .str | .statePtr _ | .obj _ | .memWord | .dynString | .enum _ => true
   | .erased | .laneRef .. => false
 
 theorem ValRel.plainErasedArg {W : W} {s : InterpState} {c : Class} {x : Value} {h : Option Fe.Sonatina.H.Val}
@@ -1426,7 +1547,7 @@ theorem ValRel.plainErasedArg {W : W} {s : InterpState} {c : Class} {x : Value} 
     cases ref with
     | cell _ _ => rfl
     | _ => cases h with | none => simp [ValRel] at hr | some hv => cases hv <;> simp [ValRel] at hr
-  | word _ _ | agg _ | str | statePtr _ | memWord | dynString =>
+  | word _ _ | agg _ | str | statePtr _ | memWord | dynString | enum _ =>
     cases h with
     | none => simp [ValRel] at hr
     | some hv => cases hv <;> simp [ValRel] at hr

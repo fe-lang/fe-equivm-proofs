@@ -1109,12 +1109,13 @@ private theorem fieldClass_ne_snap {P : Program} {n : Nat} {t : TypeId} {c : Cla
     cases P.types[t]? with
     | none => simp
     | some ti =>
-      by_cases hds : ti.dynString = true
+      by_cases hds : isDynBytesLike P ti = true
       · simp [hds]
       · simp only [hds, Bool.false_eq_true, ↓reduceIte]
         intro h
         split at h
         case h_4 => split at h <;> cases h
+        case h_7 => split at h <;> simp at h
         all_goals simp at h
 
 private theorem classOf_snap_view {P : Program} {ty : TypeId} {c : Class} (h : classOf P ty = some (.snap c)) :
@@ -1336,7 +1337,7 @@ theorem enter_soundB {allowCap : Bool} {P : Program} {host : Fe.Host.Host Env Wo
     · next param p' hkind _ => exact .inr (by simp [slotRoot, hkind])
     · cases hro
   refine ⟨hbl, hst, ⟨hw, hpe, hbr, hss, ?_, ?_, ?_, ?_, hb, he.flags, by rw [hsz]; simp [frame0],
-    by rw [pushRoots_size] at hsize; omega, (fun _ _ _ h => nomatch h), by simp [entryAbsB, hsp], ?_, ?_⟩, hrel.keepCells hkeep₀⟩
+    by rw [pushRoots_size] at hsize; omega, (fun _ _ _ h => nomatch h), by simp [entryAbsB, hsp], ?_, ?_, (fun _ _ h => nomatch h)⟩, hrel.keepCells hkeep₀⟩
   · -- the inputs' values: defined and related, of their arguments' classes
     intro v c hv
     have hv := Abs.mem_of_cls hv

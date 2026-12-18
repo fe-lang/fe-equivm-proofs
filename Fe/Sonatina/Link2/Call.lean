@@ -1143,7 +1143,7 @@ theorem call_soundQ {Q : W → Prop} {B : Budgets} {myBudget : Nat} {allowCap : 
       hinv.rho, hinv.roots.mono hG hk, hinv.varsIn, hinv.body, hinv.flags, hinv.envSize,
       Nat.le_trans hinv.baseLe hk.1,
       fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨hk', fun blk o he => hG.2.2.1 _ (hwr blk o he)⟩,
-      hsp', hinv.extIn, hinv.extSnaps⟩
+      hsp', hinv.extIn, hinv.extSnaps, hinv.tags⟩
   rcases hres with ⟨hd, hvn, rfl⟩ | ⟨y, t, hd, hy, hvy, rfl⟩
   · rw [hd] at hb
     have hvals : vals = [] := by
@@ -1219,6 +1219,70 @@ theorem callHalt_soundB {B : Budgets} {myBudget : Nat} {allowCap : Bool} {region
   rcases hex with he | ⟨fr₀, s₀, w₀, m, s', w', hent, hsteps, hx⟩
   · exact ⟨_, s, w, (steps_toInvoke hat hfunc hfk hargv hrefs), stepExits_invoke hat.block he⟩
   · exact ⟨m, s', w', (steps_invoke hat hfunc hfk hargv hrefs hent).trans hsteps, hx⟩
+
+/-- Like `callOkB`, keeping `a.spent` unchanged when the callee is in `zeroRet` (it spends 0 heap on any returning
+    path, while still checking headroom `a.spent + budgetOf B g ≤ myBudget` for halting paths). -/
+def callOkBZ (zeroRet : List String) (B : Budgets) (myBudget : Nat) (P : Program) (fns : List FnRec) (b : Body)
+    (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt) (allowCap : Bool := true) : Option Abs :=
+  (callOkB B myBudget P fns b r a st seg allowCap).map fun a' =>
+    match seg with
+    | [⟨_, .base (.call g _)⟩] => if zeroRet.contains g then { a' with spent := a.spent } else a'
+    | _ => a'
+
+theorem callOkBZ_nil {zeroRet : List String} {B : Budgets} {myBudget : Nat} {allowCap : Bool} :
+    callOkBZ zeroRet B myBudget P fns b r a st [] allowCap = none := rfl
+
+theorem callOkBZ_inst {zeroRet : List String} {B : Budgets} {myBudget : Nat} {allowCap : Bool} {a a' : Abs} {i : HStmt}
+    (hok : callOkBZ zeroRet B myBudget P fns b r a st [i] allowCap = some a') :
+    ∃ g ops, i.inst = .base (.call g ops) := by
+  unfold callOkBZ at hok
+  rw [Option.map_eq_some_iff] at hok
+  obtain ⟨_, h1, _⟩ := hok
+  exact callOkB_inst h1
+
+theorem callOkBZ_spec {zeroRet : List String} {B : Budgets} {myBudget : Nat} {allowCap : Bool} {a a' : Abs} {i : HStmt}
+    {g : String} {ops : List Fe.Sonatina.Operand}
+    (hok : callOkBZ zeroRet B myBudget P fns b r a st [i] allowCap = some a') (hsi : i.inst = .base (.call g ops)) :
+    a.spent + budgetOf B g ≤ myBudget ∧
+    ∃ a1, callOkB B myBudget P fns b r a st [i] allowCap = some a1 ∧
+      a' = (if zeroRet.contains g then { a1 with spent := a.spent } else a1) := by
+  unfold callOkBZ at hok
+  rw [Option.map_eq_some_iff] at hok
+  obtain ⟨a1, h1, ha'⟩ := hok
+  obtain ⟨dsts, inst⟩ := i
+  simp only at hsi; subst hsi
+  exact ⟨(callOkB_spec h1 rfl).1, a1, h1, ha'.symm⟩
+
+theorem call_soundBZ {zeroRet : List String} {B : Budgets} {myBudget : Nat} {allowCap : Bool} {regionLen : Nat}
+    {creations : List (String × ByteArray)} {I : ExecutionEnv} {S : HSection} {rest : List Frame}
+    {vals : List Fe.Sonatina.H.Val} {hs' : Fe.Sonatina.H.State} {env' : HEnv}
+    (hok : callOkBZ zeroRet B myBudget P fns b r a st [i] allowCap = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk st) (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
+    (hc : CalleeRetQ (fun G' => zeroRet.contains g = true → G'.spent ≤ G.spent) B P
+      (specHost regionLen creations) I fns g vs G s w vals hs' allowCap)
+    (hb : bindVals S.module.structs env i.dsts vals = some env') :
+    Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.cont env' hs') := by
+  obtain ⟨_, a1, h1, ha'⟩ := callOkBZ_spec hok hsi
+  obtain ⟨G', s', w', fr', hG, hk, hst, hblk, hst', hinv', hrel', hQ⟩ :=
+    call_soundQ (rest := rest) h1 hinv hat hsi ha hc hb
+  rw [ha']
+  by_cases hz : zeroRet.contains g = true
+  · simp only [hz, ↓reduceIte]
+    refine ⟨G', s', w', fr', hG, hk, hst, hblk, hst', ?_, hrel'⟩
+    exact ⟨hinv'.work, hinv'.pending, hinv'.borrows, hinv'.sessions, hinv'.vals, hinv'.rho, hinv'.roots,
+      hinv'.varsIn, hinv'.body, hinv'.flags, hinv'.envSize, hinv'.baseLe, hinv'.written,
+      Nat.le_trans (hQ hz) hinv.spent, hinv'.extIn, hinv'.extSnaps, hinv'.tags⟩
+  · simp only [hz, Bool.false_eq_true, ↓reduceIte]
+    exact ⟨G', s', w', fr', hG, hk, hst, hblk, hst', hinv', hrel'⟩
+
+theorem callHalt_soundBZ {zeroRet : List String} {B : Budgets} {myBudget : Nat} {allowCap : Bool} {regionLen : Nat}
+    {creations : List (String × ByteArray)} {I : ExecutionEnv} {rest : List Frame} {o : Fe.Sonatina.H.Outcome}
+    (hok : callOkBZ zeroRet B myBudget P fns b r a st [i] allowCap = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk st) (hsi : i.inst = .base (.call g ops)) (ha : ops.mapM (evalOp env) = some vs)
+    (hc : CalleeHaltB P (specHost regionLen creations) I fns g vs G s w o allowCap) (hq : QuietB rest) :
+    Sim P (specHost regionLen creations) I base b r rest G s w fr a' 1 (.halt o) := by
+  obtain ⟨_, a1, h1, _⟩ := callOkBZ_spec hok hsi
+  exact callHalt_soundB (a' := a1) h1 hinv hat hsi ha hc hq
 
 end Sound
 

@@ -194,6 +194,12 @@ def viewLoad1Ok (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (pl
           some { a with dN := (v, Ck) :: a.dN, dU := u :: a.dU }
         else none
       | none => none
+    | some (.snap .dynString), some o =>
+      if (k = 1 ∨ k = 2) ∧ opEq o' o = true ∧ k' = k ∧
+          (((viewTarget? P b c).bind fun T => (P.types[T]?).bind fieldTys).bind (·[k]?)).isSome ∧
+          v < b.values.size ∧ u ∉ a.dU ∧ valIs r v (some (.var u)) = true then
+        some { a with dN := (v, .word 256 false) :: a.dN, dU := u :: a.dU }
+      else none
     | _, _ => none
   | _, _, _, _ => none
 
@@ -657,9 +663,11 @@ theorem capRef0Ok_some {isMut : Bool} {P : Program} {b : Body} {r : FnRec} {a a'
 
 theorem viewLoad1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {place : IR.Place}
     {i : HStmt} (h : viewLoad1Ok P b r a v place i = some a') :
-    ∃ c k pty u uty o Cs Ck T Tinfo part, place = ⟨.capabilityTarget c, #[.field k], pty⟩ ∧
-      i = ⟨[(u, uty)], .extractConst o k⟩ ∧ a.cls c = some (.snap (.agg Cs)) ∧ r.val c = some o ∧
-      Cs.get? k = some Ck ∧ viewTarget? P b c = some T ∧ P.types[T]? = some Tinfo ∧
+    ∃ c k pty u uty o Ck T Tinfo part, place = ⟨.capabilityTarget c, #[.field k], pty⟩ ∧
+      i = ⟨[(u, uty)], .extractConst o k⟩ ∧ r.val c = some o ∧
+      ((∃ Cs, a.cls c = some (.snap (.agg Cs)) ∧ Cs.get? k = some Ck) ∨
+        (a.cls c = some (.snap .dynString) ∧ (k = 1 ∨ k = 2) ∧ Ck = .word 256 false)) ∧
+      viewTarget? P b c = some T ∧ P.types[T]? = some Tinfo ∧
       (fieldTys Tinfo).bind (·[k]?) = some part ∧ v < b.values.size ∧ u ∉ a.dU ∧ r.val v = some (.var u) ∧
       a' = { a with dN := (v, Ck) :: a.dN, dU := u :: a.dU } := by
   obtain ⟨base, path, pty⟩ := place
@@ -683,9 +691,25 @@ theorem viewLoad1Ok_some {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : 
           subst hp
           simp only [Option.isSome_iff_exists, Option.bind_eq_some_iff] at ht
           obtain ⟨part, fs, ⟨T, hT, Tinfo, hTi, hfs⟩, hf⟩ := ht
-          exact ⟨c, k', pty, u, uty, o, Cs, Ck, T, Tinfo, part, rfl, by rw [opEq_eq ho], hcls, hval, hCk, hT, hTi,
-            by rw [hfs]; exact hf, hv, hu, valIs_eq hvi, rfl⟩
+          exact ⟨c, k', pty, u, uty, o, Ck, T, Tinfo, part, rfl, by rw [opEq_eq ho], hval,
+            .inl ⟨Cs, hcls, hCk⟩, hT, hTi, by rw [hfs]; exact hf, hv, hu, valIs_eq hvi, rfl⟩
         · cases h
+      · cases h
+    · next o hcls hval =>
+      split at h
+      · next hcond =>
+        obtain ⟨hk12, ho, hk, ht, hv, hu, hvi⟩ := hcond
+        cases h
+        subst hk
+        simp only at hb hd hi
+        subst hb hd hi
+        obtain ⟨l⟩ := path
+        simp only at hp
+        subst hp
+        simp only [Option.isSome_iff_exists, Option.bind_eq_some_iff] at ht
+        obtain ⟨part, fs, ⟨T, hT, Tinfo, hTi, hfs⟩, hf⟩ := ht
+        exact ⟨c, k', pty, u, uty, o, .word 256 false, T, Tinfo, part, rfl, by rw [opEq_eq ho], hval,
+          .inr ⟨hcls, hk12, rfl⟩, hT, hTi, by rw [hfs]; exact hf, hv, hu, valIs_eq hvi, rfl⟩
       · cases h
     · cases h
   · cases h
@@ -1668,24 +1692,62 @@ theorem viewLoad1_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execu
     (hok : viewLoad1Ok P b r a v place i = some a') (hinv : Inv G s base P b r fr env a)
     (hat : AtStmt fr blk ⟨id, .define v (.load place mode)⟩) (hrel : StRel G s w hs)
     (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
-  obtain ⟨c, k, pty, u, uty, oc, Cs, Ck, T, Tinfo, part, rfl, rfl, hcls, hval, hCk, hT, hTi, hf, hv, hu, hvu, rfl⟩ :=
+  obtain ⟨c, k, pty, u, uty, oc, Ck, T, Tinfo, part, rfl, rfl, hval, hclsCase, hT, hTi, hf, hv, hu, hvu, rfl⟩ :=
     viewLoad1Ok_some hok
-  obtain ⟨xc, hxc, hrc⟩ := hinv.vals c _ hcls
-  rw [hval, Option.bind_some] at hrc
-  obtain ⟨cid, p, y, z, rfl, hy, hz, hrz⟩ := ValRel.snap_inv hrc
-  obtain ⟨xs, hvs, rfl, heo, hfr⟩ := ValRel.agg_inv hrz
-  obtain ⟨xk, hvk, hxk, hhk, hrk⟩ := FieldsRel.get hfr hCk
   obtain ⟨cinfo, tinfo, kind, hci, hti, hkind⟩ := viewTarget?_some hT
-  have hstep : stepInst S.ctx I env hs (.extractConst oc k) = .ok [hvk] hs := by
-    simp only [stepInst, heo, hhk]
-  have hg : y.get (p ++ [.field k]) = .ok xk := by
-    rw [Value.get_append, hz]
-    have hxk' : xs[k]? = some xk := by simpa using hxk
-    show (Value.agg xs).get [.field k] = .ok xk
-    simp only [Value.get, hxk']
-    rfl
-  exact extractConst_sound hstep hrun hinv hv hu hvu hrk
-    (steps_loadView1 P host I hat hxc (hinv.body ▸ hci) hti hkind hTi hf hy hg (hinv.envSize ▸ hv) (rest := rest)) hrel
+  rcases hclsCase with ⟨Cs, hcls, hCk⟩ | ⟨hcls, hk12, rfl⟩
+  · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c _ hcls
+    rw [hval, Option.bind_some] at hrc
+    obtain ⟨cid, p, y, z, rfl, hy, hz, hrz⟩ := ValRel.snap_inv hrc
+    obtain ⟨xs, hvs, rfl, heo, hfr⟩ := ValRel.agg_inv hrz
+    obtain ⟨xk, hvk, hxk, hhk, hrk⟩ := FieldsRel.get hfr hCk
+    have hstep : stepInst S.ctx I env hs (.extractConst oc k) = .ok [hvk] hs := by
+      simp only [stepInst, heo, hhk]
+    have hg : y.get (p ++ [.field k]) = .ok xk := by
+      rw [Value.get_append, hz]
+      have hxk' : xs[k]? = some xk := by simpa using hxk
+      show (Value.agg xs).get [.field k] = .ok xk
+      simp only [Value.get, hxk']
+      rfl
+    exact extractConst_sound hstep hrun hinv hv hu hvu hrk
+      (steps_loadView1 P host I hat hxc (hinv.body ▸ hci) hti hkind hTi hf hy hg (hinv.envSize ▸ hv) (rest := rest)) hrel
+  · obtain ⟨xc, hxc, hrc⟩ := hinv.vals c _ hcls
+    rw [hval, Option.bind_some] at hrc
+    obtain ⟨cid, p, y, z, rfl, hy, hz, hrz⟩ := ValRel.snap_inv hrc
+    cases hze : evalOp env oc with
+    | none => rw [hze] at hrz; cases z with | ref r => cases r <;> exact False.elim hrz | _ => exact False.elim hrz
+    | some hvU =>
+      rw [hze] at hrz
+      cases z with
+      | agg xs =>
+        cases hvU with
+        | agg hvs =>
+          obtain ⟨ptrN, lenN, encN, blk, off, lenU, encU, e, rfl, rfl, -, -, -, rfl, rfl, hsz, -, hlt, -⟩ := hrz
+          have hlenLt : lenU < 2 ^ 256 := by omega
+          rcases hk12 with rfl | rfl
+          · have hstep : stepInst S.ctx I env hs (.extractConst oc 1) = .ok [.int 256 lenU] hs := by
+              simp [stepInst, hze]
+            have hg : y.get (p ++ [.field 1]) = .ok (.int (lenU : Int)) := by
+              rw [Value.get_append, hz]; rfl
+            have hrk : ValRel G s (.word 256 false) (.int (lenU : Int)) (some (.int 256 lenU)) := by
+              refine ⟨rfl, ?_, by decide, ?_⟩
+              · simp [Sem.IntTy.pattern]; omega
+              · simp [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max]; omega
+            exact extractConst_sound hstep hrun hinv hv hu hvu hrk
+              (steps_loadView1 P host I hat hxc (hinv.body ▸ hci) hti hkind hTi hf hy hg (hinv.envSize ▸ hv) (rest := rest)) hrel
+          · have hstep : stepInst S.ctx I env hs (.extractConst oc 2) = .ok [.int 256 encU] hs := by
+              simp [stepInst, hze]
+            have hg : y.get (p ++ [.field 2]) = .ok (.int (encU : Int)) := by
+              rw [Value.get_append, hz]; rfl
+            have hrk : ValRel G s (.word 256 false) (.int (encU : Int)) (some (.int 256 encU)) := by
+              refine ⟨rfl, ?_, by decide, ?_⟩
+              · simp [Sem.IntTy.pattern]; omega
+              · simp [Sem.IntTy.fits, Sem.IntTy.min, Sem.IntTy.max]; omega
+            exact extractConst_sound hstep hrun hinv hv hu hvu hrk
+              (steps_loadView1 P host I hat hxc (hinv.body ▸ hci) hti hkind hTi hf hy hg (hinv.envSize ▸ hv) (rest := rest)) hrel
+        | _ => exact False.elim hrz
+      | ref r => cases r <;> cases hvU <;> exact False.elim hrz
+      | _ => cases hvU <;> exact False.elim hrz
 
 /-- C8 field load: field `idx` of a promoted aggregate slot, against `extract_value` of the slot's operand. -/
 theorem slotLoad1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
@@ -2288,7 +2350,7 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
        fun j hj x hx => ⟨x, (setCell_ne (by omega)).trans hx⟩⟩
     refine ⟨G, s.setCell id y, w, fr.succ, W.le_refl G, hkeep, hst, rfl, rfl, ⟨rfl, _hinv.pending, _hinv.borrows,
       _hinv.sessions, ?_, ?_, ?_, ?_, _hinv.body, _hinv.flags, _hinv.envSize, by rw [setCell_size]; exact _hinv.baseLe,
-      _hinv.written, _hinv.spent, ?_, ?_⟩,
+      _hinv.written, _hinv.spent, ?_, ?_, ?_⟩,
       _hrel.cellsAgree fun e he => setCell_ne (hno e he)⟩
     · -- the values that read no promoted local slot cell
       intro u cu hu
@@ -2352,6 +2414,7 @@ theorem slot0_sound {P : Program} {host : Fe.Host.Host Env World} {I : Execution
         rw [countP_filter_key (fun v => (a.dN.lookup v).all (slotSafeVal a.dN a.slots.extSnaps v)) u a.dN] at hcnt
         simpa [hq] using hcnt
       exact _hinv.extSnaps u huExt hcntOrig cu huOrig
+    · exact _hinv.tags
   · -- load: the slot's value
     simp only at hst
     subst hst
@@ -2439,7 +2502,7 @@ theorem slot1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Sta
       simp only [slotOk] at hok
       split at hok
       · next a1 h1 =>
-        obtain ⟨c, k, pty, u, uty, o, Cs, Ck, T, Tinfo, part, -, hi, -⟩ := viewLoad1Ok_some h1
+        obtain ⟨c, k, pty, u, uty, o, Ck, T, Tinfo, part, -, hi, -⟩ := viewLoad1Ok_some h1
         rw [hi]
         simp
       · split at hok
@@ -2694,7 +2757,8 @@ theorem slot2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s :
       fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
       hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
       fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨List.mem_cons_of_mem _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-      hinv.spent, hinv.extIn, hinv.extSnaps⟩⟩
+      hinv.spent, hinv.extIn, hinv.extSnaps,
+      fun u k ht => let ⟨hu, tb, hs', he⟩ := hinv.tags u k ht; ⟨List.mem_cons_of_mem _ hu, tb, hs', by rwa [hag u hu]⟩⟩⟩
   obtain ⟨sid, skind⟩ := st
   cases skind with
   | store place op =>

@@ -59,7 +59,8 @@ def Abs.le (r : FnRec) (a a' : Abs) : Bool :=
     a.written.all (fun w => a.dU.contains w.1 && a'.written.contains w) &&
     decide (a'.spent ≤ a.spent) &&
     a.slots.extSnaps.all (fun v => (a.cls v).isSome && a'.slots.extSnaps.contains v &&
-      (!(a.dN.countP (·.1 == v) == 1) || a'.dN.countP (·.1 == v) == 1))
+      (!(a.dN.countP (·.1 == v) == 1) || a'.dN.countP (·.1 == v) == 1)) &&
+    a.tags.all (fun t => a.dU.contains t.1 && a'.tags.contains t)
 
 /-- `Inv` under a state gives `Inv` under a weaker one. -/
 theorem Inv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
@@ -67,9 +68,9 @@ theorem Inv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
     Inv G s base P b r fr env a := by
   simp only [Abs.le, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, beq_iff_eq,
     List.contains_iff_mem, decide_eq_true_eq] at hle
-  obtain ⟨⟨⟨⟨⟨⟨hcls, hrho⟩, hvars⟩, hsl⟩, hwr⟩, hsp⟩, hext⟩ := hle
+  obtain ⟨⟨⟨⟨⟨⟨⟨hcls, hrho⟩, hvars⟩, hsl⟩, hwr⟩, hsp⟩, hext⟩, htags⟩ := hle
   refine ⟨h.work, h.pending, h.borrows, h.sessions, fun v c hc => ?_, fun v c hc k hk => ?_, h.roots.weaken hsl,
-    hvars, h.body, h.flags, h.envSize, h.baseLe, fun k off len hw => ?_, Nat.le_trans h.spent hsp, ?_, ?_⟩
+    hvars, h.body, h.flags, h.envSize, h.baseLe, fun k off len hw => ?_, Nat.le_trans h.spent hsp, ?_, ?_, fun u k ht => ?_⟩
   · exact h.vals v c ((hcls _ (Abs.mem_of_cls hc)).trans hc)
   · have := hrho _ (Abs.mem_of_cls hc)
     simpa [hk] using this
@@ -84,6 +85,8 @@ theorem Inv.weaken {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
       · simp [hcnt] at hne
       · exact heq
     exact h.extSnaps v hv' hcnt' c ((hcls _ (Abs.mem_of_cls hc)).trans hc)
+  · obtain ⟨hu, hm⟩ := htags _ ht
+    exact ⟨hu, (h.tags u k hm).2⟩
 
 /-! ## Jumps -/
 
@@ -98,7 +101,7 @@ def _root_.Fe.Sem.Frame.jumpTo (fr : Frame) (j : BlockId) : Frame := { fr with b
 theorem Inv.jumpTo {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a : Abs} (h : Inv G s base P b r fr env a) (j : BlockId) : Inv G s base P b r (fr.jumpTo j) env a :=
   ⟨rfl, h.pending, h.borrows, h.sessions, h.vals, h.rho, h.roots.jump, h.varsIn, h.body, h.flags, h.envSize,
-    h.baseLe, h.written, h.spent, h.extIn, h.extSnaps⟩
+    h.baseLe, h.written, h.spent, h.extIn, h.extSnaps, h.tags⟩
 
 /-- A frame past its block's statements, with no work: its step runs the block's terminator. -/
 structure AtTerm (fr : Frame) (blk : Block) : Prop where
@@ -265,6 +268,30 @@ theorem stepTo_branch {fr : Frame} {blk blkT : Block} {c : Operand} {t e : Succe
   simp only [execTerminator, Frame.value, hc, pure_bind, jump_eq h.flags hT hsz hpb hvs ha]
   rfl
 
+/-- `matchEnum` on an enum value `.variant tag xs` steps to the matched target (case or default). -/
+theorem stepTo_matchEnum {fr : Frame} {blk blkT : Block} {op : Operand} {enumTy : TypeId}
+    {cases : Array MatchCase} {def_ : Option Successor} {tag : Nat} {xs : Array Value}
+    {vinfo : ValueInfo} {tinfo : TypeInfo} {target : Successor} {vs : List Value}
+    {rest : List Frame} {s : InterpState} {w : World}
+    (h : AtTerm fr blk) (ht : blk.terminator = .matchEnum op enumTy cases def_)
+    (hv : fr.env[op.value]? = some (some (.variant tag xs)))
+    (hvi : fr.body.values[op.value]? = some vinfo) (hti : P.types[vinfo.ty]? = some tinfo)
+    (htgt : ((cases.find? (·.variant == tag)).map (·.target) <|> def_) = some target)
+    (hT : fr.body.blocks[target.block]? = some blkT)
+    (hsz : blkT.params.size = target.args.size)
+    (hpb : ∀ v ∈ blkT.params, v < fr.env.size) (hvs : vs.length = target.args.size)
+    (ha : ∀ (j : Nat) (o : Operand) (v : Value), target.args[j]? = some o → vs[j]? = some v →
+      fr.env[o.value]? = some (some v)) :
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨fr.jumpArgs target.block blkT.params.toList vs :: rest⟩ s w := by
+  have hetag : (enumTag P host fr op : InterpM Env World Nat) = pure tag := by
+    unfold enumTag
+    simp only [Frame.value, Frame.valueTy, hv, hvi, typeInfo, expectSome_some, map_pure, pure_bind, hti]
+    cases tinfo.kind <;> rfl
+  unfold StepTo
+  rw [step_atTerm P host h, ht]
+  simp only [execTerminator, hetag, pure_bind, htgt, jump_eq h.flags hT hsz hpb hvs ha]
+  rfl
+
 /-- `fail` of an `assert!` without message: the panic `0x01`. -/
 theorem stepExits_fail {fr : Frame} {blk : Block} {rest : List Frame} {s : InterpState} {w : World}
     (h : AtTerm fr blk) (ht : blk.terminator = .fail (.assert none)) :
@@ -281,6 +308,15 @@ theorem intrinsic_revertEmpty {result : TypeId} {tyArgs : Array TypeId} (hs : (s
   have h0 : ((#[] : Array TypeId)[0]? <|> some result) = some result := rfl
   unfold intrinsic
   simp only [hne, Bool.false_eq_true, ↓reduceIte, pure_bind, hs, h0, expectSome_some]
+
+theorem intrinsic_panic {bname : Builtin} {result : TypeId} {tyArgs : Array TypeId}
+    (hb : bname = .Panic ∨ bname = .Todo)
+    (hs : (scalarArgs P host false #[] #[] : InterpM Env World (Array TypeId × Array Value)) = pure (#[], #[])) :
+    (intrinsic P host (.builtin bname) #[] result tyArgs #[] : InterpM Env World Value) =
+      liftHost (Fe.M.fail .trap) := by
+  have hne : ((#[] : Array TypeId).size != (#[] : Array Value).size) = false := rfl
+  have h0 : ((#[] : Array TypeId)[0]? <|> some result) = some result := rfl
+  rcases hb with rfl | rfl <;> (unfold intrinsic; simp only [hne, Bool.false_eq_true, ↓reduceIte, pure_bind, hs, h0, expectSome_some])
 
 theorem intrinsic_panicCode {pty t result : TypeId} {tyArgs : Array TypeId} {n : Int} (hsc : scalarTy? P t = true)
     (hs : (scalarArgs P host false #[pty] #[.int n] : InterpM Env World (Array TypeId × Array Value)) =
@@ -310,6 +346,28 @@ theorem stepExits_revertEmpty {fr : Frame} {blk : Block} {id v : Nat} {sp : Stri
   simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, hk, Array.mapM_empty, hs,
     intrinsic_revertEmpty P host hs]
   simp only [go_map, go_bind, go_liftHost, Fe.M.exec_bind, Fe.M.exec_revert]
+
+/-- `define v = call g()` of the builtin `Panic` or `Todo`: traps (`.trap`). -/
+theorem stepExits_panic {bname : Builtin} {fr : Frame} {blk : Block} {id v : Nat} {sp : String} {g : FuncId} {f : Func}
+    {result : TypeId} {tyArgs : Array TypeId} {rest : List Frame} {s : InterpState} {w : World}
+    (hb : bname = .Panic ∨ bname = .Todo)
+    (h : AtStmt fr blk ⟨id, .define v (.call sp g #[] #[])⟩) (hg : P.funcs[g]? = some f)
+    (hk : f.kind = .intrinsic (.builtin bname) #[] result tyArgs) :
+    StepExits P host I ⟨fr :: rest⟩ s w .trap := by
+  have hsp : Fold.scalarArgsP P #[] #[] = some (#[], #[]) := by
+    simp only [Fold.scalarArgsP, List.zip_toArray, List.zip_nil_left, List.mapM_toArray, List.mapM_nil, map_pure,
+      pure_bind, List.map_toArray, List.map_nil]
+    rfl
+  have hs := Fold.scalarArgsP_eq (ρ := Env) (σ := World) host false hsp
+  unfold StepExits
+  rw [step_atStmt P host h]
+  rcases hb with rfl | rfl
+  · simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, hk, Array.mapM_empty, hs,
+      intrinsic_panic P host (.inl rfl) hs]
+    simp only [go_map, go_bind, go_liftHost, Fe.M.exec_bind, Fe.M.exec_fail]
+  · simp only [execStatement, statementWork, hg, expectSome_some, pure_bind, hk, Array.mapM_empty, hs,
+      intrinsic_panic P host (.inr rfl) hs]
+    simp only [go_map, go_bind, go_liftHost, Fe.M.exec_bind, Fe.M.exec_fail]
 
 /-- `define v = call g(code)` of the builtin `PanicCode`, its parameter's word of a scalar type (`wordTy?`), on the
     integer `n`: the panic of `n`'s word. -/
@@ -467,7 +525,8 @@ def headAbs (bs : BlockSh) : Abs := bs.base
     builtin's call, which U's terminator carries. -/
 def carried (blkN : Block) (t : HTerm) : List Statement :=
   match blkN.terminator, t with
-  | .unreachable, .revertWord .. | .unreachable, .base (.evmRevert ..) | .unreachable, .returnWord _ =>
+  | .unreachable, .revertWord .. | .unreachable, .base (.evmRevert ..)
+  | .unreachable, .base .evmInvalid | .unreachable, .returnWord _ =>
     blkN.statements.toList.dropLast
   | _, _ => blkN.statements.toList
 
@@ -483,20 +542,22 @@ theorem carried_get {blkN : Block} {t : HTerm} {j : Nat} {st : Statement} (h : (
     | simpa using h
 
 theorem carried_eq {blkN : Block} {t : HTerm} (h1 : ∀ a b, t ≠ .revertWord a b)
-    (h2 : ∀ a l, t ≠ .base (.evmRevert a l)) (h3 : ∀ o, t ≠ .returnWord o) :
+    (h2 : ∀ a l, t ≠ .base (.evmRevert a l)) (h3 : t ≠ .base .evmInvalid) (h4 : ∀ o, t ≠ .returnWord o) :
     carried blkN t = blkN.statements.toList := by
   unfold carried
   split
   · next _ a b _ => exact absurd rfl (h1 a b)
   · next _ a l _ => exact absurd rfl (h2 a l)
-  · next _ o _ => exact absurd rfl (h3 o)
+  · next _ _ => exact absurd rfl h3
+  · next _ o _ => exact absurd rfl (h4 o)
   · rfl
 
 /-- A U terminator that goes to a block is no halt's. -/
 theorem stepTerm_goto {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State} {t : HTerm} {d : Nat}
     (h : stepTerm I env st t = .goto d) :
-    (∀ a b, t ≠ .revertWord a b) ∧ (∀ a l, t ≠ .base (.evmRevert a l)) ∧ ∀ o, t ≠ .returnWord o := by
-  refine ⟨fun a b he => ?_, fun a l he => ?_, fun o he => ?_⟩ <;> subst he <;> simp only [stepTerm] at h <;>
+    (∀ a b, t ≠ .revertWord a b) ∧ (∀ a l, t ≠ .base (.evmRevert a l)) ∧
+      t ≠ .base .evmInvalid ∧ ∀ o, t ≠ .returnWord o := by
+  refine ⟨fun a b he => ?_, fun a l he => ?_, fun he => ?_, fun o he => ?_⟩ <;> subst he <;> simp only [stepTerm] at h <;>
     repeat' (split at h)
   all_goals cases h
 
@@ -505,6 +566,8 @@ def termSuccs : Terminator → HTerm → List BlockId
   | .goto t, _ => [t.block]
   | .branch _ t e, .base (.br (.imm _ x) _ _) => [if x != 0 then t.block else e.block]
   | .branch _ t e, _ => [t.block, e.block]
+  | .matchEnum _ _ cases def_, .base (.brTable _ _ _) =>
+    cases.toList.map (·.target.block) ++ (def_.map (·.block)).toList
   | _, _ => []
 
 /-- The U phi destinations of `bU`. -/
@@ -528,7 +591,8 @@ def preAbs (r : FnRec) (bs : BlockSh) : Abs :=
       slots := bs.base.slots.slots.filter fun e => !sroots.contains e.1
       extSnaps := bs.base.slots.extSnaps.filter fun v => !ps.contains v }
     written := bs.base.written
-    spent := bs.base.spent }
+    spent := bs.base.spent
+    tags := bs.base.tags }
 
 /-- Check `bU`'s phis and `blkN`'s parameters against `r.phis` and `base`:
     - `blkN.params` are distinct and in bounds of `b.values`;
@@ -655,6 +719,8 @@ def haltOk (P : Program) (r : FnRec) (bs : BlockSh) : Bool :=
       | _ => false
   | .unreachable, .base (.evmRevert (.imm _ _) (.imm _ 0)), some (g, args) =>
     args.isEmpty && builtinIs P g .RevertEmpty (·.isEmpty)
+  | .unreachable, .base .evmInvalid, some (g, args) =>
+    args.isEmpty && (builtinIs P g .Panic (·.isEmpty) || builtinIs P g .Todo (·.isEmpty))
   | .fail (.assert none), .revertWord (.imm _ sel) (.imm _ 1), _ => sel == panicSel
   | _, _, _ => false
 
@@ -1000,11 +1066,13 @@ theorem lastCall?_spec {blk : Block} {g : FuncId} {args : Array Operand} (h : la
 
 /-- A block `haltOk` accepts ends in U's `revertWord` or `evm_revert`. -/
 theorem haltOk_term {P : Program} {r : FnRec} {bs : BlockSh} (h : haltOk P r bs = true) :
-    (∃ a b, bs.bU.term = .revertWord a b) ∨ ∃ a l, bs.bU.term = .base (.evmRevert a l) := by
+    (∃ a b, bs.bU.term = .revertWord a b) ∨ (∃ a l, bs.bU.term = .base (.evmRevert a l)) ∨
+      bs.bU.term = .base .evmInvalid := by
   unfold haltOk at h
   split at h
   · exact .inl ⟨_, _, by assumption⟩
-  · exact .inr ⟨_, _, by assumption⟩
+  · exact .inr (.inl ⟨_, _, by assumption⟩)
+  · exact .inr (.inr (by assumption))
   · exact .inl ⟨_, _, by assumption⟩
   · cases h
 
@@ -1095,6 +1163,25 @@ theorem haltOk_sound {P : Program} {host : Fe.Host.Host Env World} {I : Executio
       List.mapM_nil, Option.pure_def, Option.map_some, TRes.halt.injEq] at ht
     refine ⟨_, stepExits_revertEmpty P host I hat hf hk, _, ht.symm, ?_⟩
     exact .revert _
+  · next g args hN hU hL =>
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Array.isEmpty_iff] at hh
+    obtain ⟨rfl, hbi⟩ := hh
+    obtain ⟨id, v, sp, hb⟩ := lastCall?_spec hL
+    have hat : AtStmt fr bs.blkN ⟨id, .define v (.call sp g #[] #[])⟩ := by
+      refine ⟨hflags, hblock, ?_, hinv.work⟩
+      rw [hlen]
+      unfold carried
+      rw [hN, hU]
+      simpa [Array.back?_eq_getElem?] using hb
+    rw [hU] at ht
+    simp only [stepTerm, TRes.halt.injEq] at ht
+    rcases hbi with hbi | hbi
+    · obtain ⟨f, ps, result, tyArgs, hf, hk, hps⟩ := builtinIs_spec hbi
+      simp only [Array.isEmpty_iff] at hps; subst hps
+      exact ⟨_, stepExits_panic P host I (.inl rfl) hat hf hk, _, ht.symm, .trap⟩
+    · obtain ⟨f, ps, result, tyArgs, hf, hk, hps⟩ := builtinIs_spec hbi
+      simp only [Array.isEmpty_iff] at hps; subst hps
+      exact ⟨_, stepExits_panic P host I (.inr rfl) hat hf hk, _, ht.symm, .trap⟩
   · next bits sel b1 hN hU =>
     simp only [beq_iff_eq] at hh
     subst hh
@@ -1311,7 +1398,7 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
     have hle' := hle
     simp only [Abs.le, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', List.all_eq_true, beq_iff_eq,
       List.contains_iff_mem, decide_eq_true_eq] at hle'
-    obtain ⟨⟨⟨⟨⟨⟨hleCls, hleRho⟩, hleVars⟩, hleSlots⟩, hleWr⟩, hleSp⟩, hleExt⟩ := hle'
+    obtain ⟨⟨⟨⟨⟨⟨⟨hleCls, hleRho⟩, hleVars⟩, hleSlots⟩, hleWr⟩, hleSp⟩, hleExt⟩, hleTags⟩ := hle'
     have hzipLen : bt.blkN.params.toList.length = vsArr.toList.length := by simp [hsz, hvsSz]
     have hzipNodup : ((bt.blkN.params.toList.zip vsArr.toList).map (·.1)).Nodup := by
       rw [List.map_fst_zip (by omega)]; exact hndP
@@ -1325,7 +1412,7 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
       foldl_setVal_inv (bt.blkN.params.toList.zip vsArr.toList) fr hinv.body hinv.roots
     refine ⟨rfl, hfrPend ▸ hinv.pending, hfrBorr ▸ hinv.borrows, hfrSess ▸ hinv.sessions, ?_, ?_, ?_, hvarsIn,
       hfrBody, hinv.flags, by simpa [Frame.jumpArgs, hfrEnvSz] using hinv.envSize, hinv.baseLe, ?_,
-      Nat.le_trans hinv.spent hleSp, ?_, ?_⟩
+      Nat.le_trans hinv.spent hleSp, ?_, ?_, ?_⟩
     · -- Inv.vals
       intro v c hvc
       by_cases hvMem : v ∈ bt.blkN.params.toList
@@ -1609,6 +1696,13 @@ theorem edge_jump_data_from {G : W} {s : InterpState} {base : Nat} {P : Program}
         simp only [Frame.jumpArgs] at hid
         rw [hsame] at hid
         exact hne k hk id hid
+    · -- Inv.tags
+      intro u k ht
+      obtain ⟨huPre, hm⟩ := hleTags (u, k) ht
+      have huFilt := List.mem_filter.mp huPre
+      have huNotDst : u ∉ phiDsts bt.bU := by simpa using huFilt.2
+      obtain ⟨_, tb, hs', he⟩ := hinv.tags u k hm
+      exact ⟨huFilt.1, tb, hs', by rwa [henvAgree u huNotDst]⟩
 
 
 private theorem edge_jump_data {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
@@ -1687,13 +1781,14 @@ theorem term_goto {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     rw [hU] at ht
     simp only [stepTerm] at ht
     cases ht
-  · obtain ⟨h1, h2, h3⟩ := stepTerm_goto ht
+  · obtain ⟨h1, h2, h3, h4⟩ := stepTerm_goto ht
     rcases Bool.or_eq_true_iff.mp htok with hh | hh
-    · rcases haltOk_term hh with ⟨a, b', hU⟩ | ⟨a, l, hU⟩
+    · rcases haltOk_term hh with ⟨a, b', hU⟩ | ⟨a, l, hU⟩ | hU
       · exact absurd hU (h1 a b')
       · exact absurd hU (h2 a l)
+      · exact absurd hU h3
     · obtain ⟨o, hU⟩ := stopOk_term hh
-      exact absurd hU (h3 o)
+      exact absurd hU (h4 o)
 
 /-- A block whose U terminator returns: a `return` against `ret`, which A6's `termOk` accepts. -/
 theorem term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List BlockSh} {bs : BlockSh} {I : ExecutionEnv}
@@ -1704,7 +1799,7 @@ theorem term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List BlockSh} {
   have hh : haltOk P r bs = false := by
     cases hh : haltOk P r bs
     · rfl
-    · rcases haltOk_term hh with ⟨a, b, h⟩ | ⟨a, l, h⟩ <;> rw [hU] at h <;> cases h
+    · rcases haltOk_term hh with ⟨a, b, h⟩ | ⟨a, l, h⟩ | h <;> rw [hU] at h <;> cases h
   have hs : stopOk P r bs = false := by
     cases hs : stopOk P r bs
     · rfl
@@ -2417,6 +2512,7 @@ structure ChainSh where
   tailSegs : List (Statement × List HStmt)
   exit : Abs
   assertMsgAlloc? : Option Nat := none
+  termTag? : Option (Nat × Fe.Sonatina.Ty × Nat) := none
 
 def ChainSh.entryBlockSh (cs : ChainSh) : BlockSh :=
   ⟨cs.n, cs.u, cs.blkN, cs.entryBU, cs.base, [], cs.exit⟩
@@ -2437,18 +2533,45 @@ def preAbsChain (r : FnRec) (cs : ChainSh) : Abs := preAbs r cs.entryBlockSh
 def chainEdgeOk (r : FnRec) (blks : List ChainSh) (cs : ChainSh) (t : Successor) (d : Nat) : Bool :=
   edgeOkFrom r cs.exitU cs.exit (blks.map (·.entryBlockSh)) t d
 
-def chainTermOk (P : Program) (U : HModule) (r : FnRec) (blks : List ChainSh) (cs : ChainSh) : Bool :=
+/-- Helper for `matchEnum` / `br_table`: a single case `(cN, (oK, dK))` matches when `oK` is an immediate of
+    `cN.variant` and the edge from `cs.exit` augmented with `(u, cN.variant)` is accepted. -/
+def enumCaseOk (r : FnRec) (blks : List ChainSh) (cs : ChainSh) (u : Nat)
+    (cN : MatchCase) (cU : Fe.Sonatina.Operand × Nat) : Bool :=
+  match cU with
+  | (.imm _ k, dK) =>
+    k == cN.variant &&
+      edgeOkFrom r cs.exitU { cs.exit with tags := (u, cN.variant) :: cs.exit.tags } (blks.map (·.entryBlockSh)) cN.target dK
+  | _ => false
+
+def chainTermOk (P : Program) (b : Body) (U : HModule) (r : FnRec) (blks : List ChainSh) (cs : ChainSh) : Bool :=
   if cs.assertMsgAlloc?.isSome then true else
-  match cs.blkN.terminator, cs.exitBU.term with
-  | .return _, .base (.ret _) => termOk r cs.exit.dN cs.blkN.terminator cs.exitBU.term
-  | .goto t, .base (.jump d) => chainEdgeOk r blks cs t d
-  | .branch c t e, .base (.br o nz z) =>
-    condOk r cs.exit c.value o &&
-      match o with
-      | .imm _ x => if x != 0 then chainEdgeOk r blks cs t nz else chainEdgeOk r blks cs e z
-      | .var _ => chainEdgeOk r blks cs t nz && chainEdgeOk r blks cs e z
-  | .unreachable, .base .unreachable => endsNoRet U cs.exitBU.body
-  | _, _ => haltOk P r cs.exitBlockSh || stopOk P r cs.exitBlockSh
+  match cs.termTag? with
+  | some (tv, _, u) =>
+    match cs.blkN.terminator, cs.exitBU.term with
+    | .matchEnum op _ cases def_, .base (.brTable (.var tv') dU casesU) =>
+      match cs.exit.cls op.value with
+      | some (.enum vs) =>
+        tv == tv' && !cs.exit.dU.contains tv && valIs r op.value (some (.var u)) &&
+        ((b.values[op.value]?).bind fun vi => P.types[vi.ty]?).isSome &&
+        cases.size == casesU.length &&
+        (cases.toList.zip casesU).all (fun p => enumCaseOk r blks cs u p.1 p.2) &&
+        match def_, dU with
+        | some tDef, some dDef => chainEdgeOk r blks cs tDef dDef
+        | none, _ => (List.range vs.length).all fun k => cases.any (·.variant == k)
+        | _, _ => false
+      | _ => false
+    | _, _ => false
+  | none =>
+    match cs.blkN.terminator, cs.exitBU.term with
+    | .return _, .base (.ret _) => termOk r cs.exit.dN cs.blkN.terminator cs.exitBU.term
+    | .goto t, .base (.jump d) => chainEdgeOk r blks cs t d
+    | .branch c t e, .base (.br o nz z) =>
+      condOk r cs.exit c.value o &&
+        match o with
+        | .imm _ x => if x != 0 then chainEdgeOk r blks cs t nz else chainEdgeOk r blks cs e z
+        | .var _ => chainEdgeOk r blks cs t nz && chainEdgeOk r blks cs e z
+    | .unreachable, .base .unreachable => endsNoRet U cs.exitBU.body
+    | _, _ => haltOk P r cs.exitBlockSh || stopOk P r cs.exitBlockSh
 
 /-- Check a `checkedArith` split at `(bU, pos)` ending `u` with `br ovf panicU uNext`. -/
 def splitCheckedOk (P : Program) (b : Body) (r : FnRec) (bU : HBlock) (uNext : Nat)
@@ -2568,10 +2691,86 @@ def splitCheckIndexOk (P : Program) (r : FnRec) (bU : HBlock) (uNext : Nat)
 
 /-! ### Soundness of `ChainSh` terminators and splits -/
 
+private theorem variants_get?_lt :
+    ∀ {vs : Variants} {tag : Nat} {fs : Fields}, vs.get? tag = some fs → tag < vs.length
+  | .vnil, _, _, h => by cases h
+  | .vcons _ _, 0, _, _ => by simp [Variants.length]
+  | .vcons _ vs, k + 1, _, h => by
+    have := variants_get?_lt (vs := vs) (tag := k) h
+    simp [Variants.length]; omega
+
+private theorem valRel_enum_inv {G : W} {s : InterpState} {vs : Variants} {x : Value} {h : Option Fe.Sonatina.H.Val}
+    (hr : ValRel G s (.enum vs) x h) :
+    ∃ tag xs tb hfs fs, x = .variant tag xs ∧ h = some (.agg [.int tb tag, .agg hfs]) ∧
+      vs.get? tag = some fs ∧ FieldsRel G s fs xs.toList hfs := by
+  cases h with
+  | none => cases x with | ref r => cases r <;> exact False.elim hr | _ => exact False.elim hr
+  | some v => cases x with
+    | ref r => cases r <;> cases v <;> exact False.elim hr
+    | variant tag xs => cases v with
+      | agg hs =>
+        obtain ⟨tb, hfs, rfl, hvr⟩ := hr
+        obtain ⟨fs, hget, hfr⟩ := variantsRel_iff.mp hvr
+        exact ⟨tag, xs, tb, hfs, fs, rfl, rfl, hget, hfr⟩
+      | _ => exact False.elim hr
+    | _ => cases v <;> exact False.elim hr
+
+private theorem brTable_cases_eval {r : FnRec} {blks : List ChainSh} {cs : ChainSh} {u : Nat}
+    {env : HEnv} {hs : Fe.Sonatina.H.State} :
+    ∀ {casesN : List MatchCase} {casesU : List (Fe.Sonatina.Operand × Nat)},
+    casesN.length = casesU.length →
+    (casesN.zip casesU).all (fun p => enumCaseOk r blks cs u p.1 p.2) = true →
+    ∃ vals, casesU.mapM (Fe.Sonatina.H.caseEval hs.word env) = some vals ∧
+      ∀ tag,
+        (match vals.find? (·.1 == tag), casesN.find? (·.variant == tag) with
+         | some (_, d), some cN =>
+           cN.variant = tag ∧
+           edgeOkFrom r cs.exitU { cs.exit with tags := (u, tag) :: cs.exit.tags }
+             (blks.map (·.entryBlockSh)) cN.target d = true
+         | none, none => True
+         | _, _ => False)
+  | [], [], _, _ => ⟨[], rfl, fun _ => trivial⟩
+  | cN :: cNs, (oK, dK) :: cUs, hlen, hall => by
+    simp only [List.length_cons, Nat.succ.injEq] at hlen
+    simp only [List.zip_cons_cons, List.all_cons, Bool.and_eq_true] at hall
+    obtain ⟨hhead, hrest⟩ := hall
+    unfold enumCaseOk at hhead
+    cases oK with
+    | var _ => simp at hhead
+    | imm bits k =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at hhead
+      obtain ⟨rfl, hedge⟩ := hhead
+      obtain ⟨vals, hmap, hfind⟩ := brTable_cases_eval (env := env) (hs := hs) hlen hrest
+      refine ⟨(cN.variant, dK) :: vals, ?_, fun tag => ?_⟩
+      · rw [List.mapM_cons]
+        simp only [Fe.Sonatina.H.caseEval, evalOp, Fe.Sonatina.H.scalarWord,
+          Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word, hmap,
+          Option.bind_eq_bind, Option.bind_some, Option.map_some, Option.pure_def, ↓reduceIte]
+      · by_cases hEq : cN.variant = tag
+        · subst hEq
+          simp [List.find?_cons, hedge]
+        · have hne : (cN.variant == tag) = false := beq_false_of_ne hEq
+          simp only [List.find?_cons, hne]
+          exact hfind tag
+  | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
+
+private theorem inv_add_tag {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
+    {fr : Frame} {env : HEnv} {a : Abs} {u k tb : Nat} {hfs : List Fe.Sonatina.H.Val}
+    (hinv : Inv G s base P b r fr env a) (hu : u ∈ a.dU) (he : env[u]? = some (.agg [.int tb k, .agg hfs])) :
+    Inv G s base P b r fr env { a with tags := (u, k) :: a.tags } :=
+  ⟨hinv.work, hinv.pending, hinv.borrows, hinv.sessions, hinv.vals, hinv.rho, hinv.roots, hinv.varsIn,
+    hinv.body, hinv.flags, hinv.envSize, hinv.baseLe, hinv.written, hinv.spent, hinv.extIn, hinv.extSnaps,
+    fun u' k' ht => by
+      rcases List.mem_cons.mp ht with hEq | hOld
+      · cases hEq; exact ⟨hu, tb, hfs, he⟩
+      · exact hinv.tags u' k' hOld⟩
+
 theorem chain_term_goto {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {G : W} {s : InterpState}
     {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {U : HModule} {blks : List ChainSh}
     {cs : ChainSh} {hs : Fe.Sonatina.H.State} {dest : Nat} {rest : List Frame} {w : World}
-    (htok : chainTermOk P U r blks cs = true) (hnoA : cs.assertMsgAlloc? = none)
+    (htok : chainTermOk P b U r blks cs = true) (hnoA : cs.assertMsgAlloc? = none)
+    (htag : ∀ tv ty u, cs.termTag? = some (tv, ty, u) →
+      ∀ tb tag hfs, env[u]? = some (.agg [.int tb tag, .agg hfs]) → env[tv]? = some (.int tb tag))
     (hblks : ∀ ct ∈ blks, b.blocks[ct.n]? = some ct.blkN ∧
       blockPhisOk b r ct.n ct.u ct.blkN ct.entryBU ct.base = true)
     (hat : AtTerm fr cs.blkN) (hinv : Inv G s base P b r fr env cs.exit)
@@ -2587,73 +2786,157 @@ theorem chain_term_goto {P : Program} {host : Fe.Host.Host Env World} {I : Execu
     obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
     exact hblks ct hct
   unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
-  split at htok
-  · next hU =>
+  cases htg : cs.termTag? with
+  | some p =>
+    rcases p with ⟨tv, ty, u⟩
+    rw [htg] at htok
+    cases hN : cs.blkN.terminator <;> simp only [hN] at htok <;> try cases htok
+    next op enumTy casesN def_ =>
+    cases hU : cs.exitBU.term <;> simp only [hU] at htok <;> try cases htok
+    next bt =>
+    cases bt <;> try cases htok
+    next sOp dU casesU =>
+    cases sOp <;> try cases htok
+    next tv' =>
+    cases hcls : cs.exit.cls op.value <;> simp only [hcls] at htok <;> try cases htok
+    next cl =>
+    cases cl <;> try cases htok
+    next vs =>
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.isSome_iff_exists,
+      Option.bind_eq_some_iff] at htok
+    obtain ⟨⟨⟨⟨⟨⟨rfl, htvNotIn⟩, hvalOp⟩, ⟨tinfo, vinfo, hvi, hti⟩⟩, hlen⟩, hcasesAll⟩, hdefOk⟩ := htok
+    have hvalEq := valIs_eq hvalOp
+    obtain ⟨x, hx, hrx⟩ := hinv.vals op.value (.enum vs) hcls
+    rw [hvalEq, Option.bind_some] at hrx
+    obtain ⟨tag, xs, tb, hfs, fs, rfl, heu, hget, _⟩ := valRel_enum_inv hrx
+    have htvEv : env[tv]? = some (.int tb tag) := htag tv ty u htg tb tag hfs heu
+    have huIn : u ∈ cs.exit.dU := hinv.rho op.value (.enum vs) hcls u hvalEq
+    obtain ⟨vals, hmap, hfind⟩ := brTable_cases_eval (env := env) (hs := hs) (by simpa using hlen) hcasesAll
     rw [hU] at ht
-    simp only [stepTerm] at ht
-    split at ht <;> cases ht
-  · next t d hN hU =>
-    rw [hU] at ht
-    simp only [stepTerm, TRes.goto.injEq] at ht
-    subst ht
-    obtain ⟨bt, hbt, vs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinv htok hblksE
-    obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
-    dsimp only [ChainSh.entryBlockSh] at hn hu hsz hpb hinvT
-    obtain ⟨hbl, -⟩ := hblks ct hct
-    refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vs, hu.symm, rfl, rfl, ?_, hinvT⟩
-    rw [hn]
-    exact stepTo_goto P host I hat hN (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
-  · next c t e o nz z hN hU =>
-    simp only [condOk, Bool.and_eq_true] at htok
-    obtain ⟨⟨hcls, hval⟩, hedges⟩ := htok
-    split at hcls
-    · next sg hc =>
-      obtain ⟨x, hx, hr⟩ := hinv.vals _ _ hc
-      rw [valIs_eq hval, Option.bind_some] at hr
-      rcases valRel_word_cases hr with ⟨n, -, -, h1, -⟩ | ⟨bb, rfl, hev, -⟩
-      · exact absurd rfl h1
-      · rw [hU] at ht
-        simp only [stepTerm, hev] at ht
-        have hd : dest = if bb then nz else z := by
-          cases bb <;> simp_all [Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
-        have hedge : chainEdgeOk r blks cs (if bb then t else e) (if bb then nz else z) = true := by
-          cases o with
-          | imm bits x0 =>
-            simp only [evalOp, Option.some.injEq, Fe.Sonatina.H.Val.int.injEq] at hev
-            obtain ⟨-, rfl⟩ := hev
-            cases bb <;> simpa using hedges
-          | var k =>
-            simp only [Bool.and_eq_true] at hedges
-            cases bb <;> simp [hedges.1, hedges.2]
-        obtain ⟨bt, hbt, vs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinv hedge hblksE
+    simp only [stepTerm, evalOp, htvEv, hmap, Fe.Sonatina.H.Val.isScalar, ↓reduceIte,
+      Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at ht
+    have hfSpec := hfind tag
+    have hfindArr : casesN.find? (·.variant == tag) = casesN.toList.find? (·.variant == tag) := by
+      simpa using (Array.find?_toList (xs := casesN) (p := fun x => x.variant == tag)).symm
+    cases hvF : vals.find? (·.1 == tag) with
+    | some p =>
+      rcases p with ⟨k0, d0⟩
+      rw [hvF] at hfSpec ht
+      simp only [Option.map_some] at ht
+      change TRes.goto d0 = TRes.goto dest at ht
+      cases ht
+      cases hcF : casesN.toList.find? (·.variant == tag) with
+      | none => rw [hcF] at hfSpec; exact hfSpec.elim
+      | some cN =>
+        rw [hcF] at hfSpec
+        obtain ⟨hcVar, hedge⟩ := hfSpec
+        have hinvTag := inv_add_tag hinv huIn heu
+        obtain ⟨bt, hbt, vsArgs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinvTag hedge hblksE
         obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
         dsimp only [ChainSh.entryBlockSh] at hn hu hsz hpb hinvT
         obtain ⟨hbl, -⟩ := hblks ct hct
-        refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vs, hd.trans hu.symm, rfl, rfl, ?_, hinvT⟩
+        refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vsArgs, hu.symm, rfl, rfl, ?_, hinvT⟩
         rw [hn]
-        exact stepTo_branch P host I hat hN hx (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
-    · cases hcls
-  · next hU =>
-    rw [hU] at ht
-    simp only [stepTerm] at ht
-    cases ht
-  · obtain ⟨h1, h2, h3⟩ := stepTerm_goto ht
-    rcases Bool.or_eq_true_iff.mp htok with hh | hh
-    · rcases haltOk_term hh with ⟨a, b', hU⟩ | ⟨a, l, hU⟩
-      · exact absurd hU (h1 a b')
-      · exact absurd hU (h2 a l)
-    · obtain ⟨o, hU⟩ := stopOk_term hh
-      exact absurd hU (h3 o)
+        exact stepTo_matchEnum P host I hat hN hx (by rw [hfb]; exact hvi) hti
+          (by rw [hfindArr, hcF]; rfl) (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
+    | none =>
+      rw [hvF] at hfSpec ht
+      cases hcF : casesN.toList.find? (·.variant == tag) with
+      | some cN => rw [hcF] at hfSpec; exact hfSpec.elim
+      | none =>
+        cases def_ with
+        | none =>
+          simp only [List.all_eq_true, List.mem_range] at hdefOk
+          have hany := hdefOk tag (variants_get?_lt hget)
+          rw [Array.any_eq_true] at hany
+          obtain ⟨i, hi, heq⟩ := hany
+          have hmem : casesN[i] ∈ casesN.toList := Array.mem_toList_iff.mpr (Array.getElem_mem hi)
+          exact absurd (List.find?_eq_none.mp hcF casesN[i] hmem) (by simp [heq])
+        | some tDef =>
+          cases dU with
+          | none => simp at hdefOk
+          | some dDef =>
+            simp only [Option.map_none] at ht
+            change TRes.goto dDef = TRes.goto dest at ht
+            cases ht
+            obtain ⟨bt, hbt, vsArgs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinv hdefOk hblksE
+            obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
+            dsimp only [ChainSh.entryBlockSh] at hn hu hsz hpb hinvT
+            obtain ⟨hbl, -⟩ := hblks ct hct
+            refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vsArgs, hu.symm, rfl, rfl, ?_, hinvT⟩
+            rw [hn]
+            exact stepTo_matchEnum P host I hat hN hx (by rw [hfb]; exact hvi) hti
+              (by rw [hfindArr, hcF]; rfl) (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
+  | none =>
+    simp only [htg] at htok
+    split at htok
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      split at ht <;> cases ht
+    · next t d hN hU =>
+      rw [hU] at ht
+      simp only [stepTerm, TRes.goto.injEq] at ht
+      subst ht
+      obtain ⟨bt, hbt, vs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinv htok hblksE
+      obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
+      dsimp only [ChainSh.entryBlockSh] at hn hu hsz hpb hinvT
+      obtain ⟨hbl, -⟩ := hblks ct hct
+      refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vs, hu.symm, rfl, rfl, ?_, hinvT⟩
+      rw [hn]
+      exact stepTo_goto P host I hat hN (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
+    · next c t e o nz z hN hU =>
+      simp only [condOk, Bool.and_eq_true] at htok
+      obtain ⟨⟨hcls, hval⟩, hedges⟩ := htok
+      split at hcls
+      · next sg hc =>
+        obtain ⟨x, hx, hr⟩ := hinv.vals _ _ hc
+        rw [valIs_eq hval, Option.bind_some] at hr
+        rcases valRel_word_cases hr with ⟨n, -, -, h1, -⟩ | ⟨bb, rfl, hev, -⟩
+        · exact absurd rfl h1
+        · rw [hU] at ht
+          simp only [stepTerm, hev] at ht
+          have hd : dest = if bb then nz else z := by
+            cases bb <;> simp_all [Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word]
+          have hedge : chainEdgeOk r blks cs (if bb then t else e) (if bb then nz else z) = true := by
+            cases o with
+            | imm bits x0 =>
+              simp only [evalOp, Option.some.injEq, Fe.Sonatina.H.Val.int.injEq] at hev
+              obtain ⟨-, rfl⟩ := hev
+              cases bb <;> simpa using hedges
+            | var k =>
+              simp only [Bool.and_eq_true] at hedges
+              cases bb <;> simp [hedges.1, hedges.2]
+          obtain ⟨bt, hbt, vs, hn, hu, hsz, hvs, ha, hpb, hinvT⟩ := edge_jump_data_from hinv hedge hblksE
+          obtain ⟨ct, hct, rfl⟩ := List.mem_map.mp hbt
+          dsimp only [ChainSh.entryBlockSh] at hn hu hsz hpb hinvT
+          obtain ⟨hbl, -⟩ := hblks ct hct
+          refine ⟨ct, hct, fr.jumpArgs ct.n ct.blkN.params.toList vs, hd.trans hu.symm, rfl, rfl, ?_, hinvT⟩
+          rw [hn]
+          exact stepTo_branch P host I hat hN hx (by rw [hfb, ← hn]; exact hbl) hsz hpb hvs ha
+      · cases hcls
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      cases ht
+    · obtain ⟨h1, h2, h3, h4⟩ := stepTerm_goto ht
+      rcases Bool.or_eq_true_iff.mp htok with hh | hh
+      · rcases haltOk_term hh with ⟨a, b', hU⟩ | ⟨a, l, hU⟩ | hU
+        · exact absurd hU (h1 a b')
+        · exact absurd hU (h2 a l)
+        · exact absurd hU h3
+      · obtain ⟨o, hU⟩ := stopOk_term hh
+        exact absurd hU (h4 o)
 
-theorem chain_term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List ChainSh} {cs : ChainSh}
+theorem chain_term_ret {P : Program} {b : Body} {U : HModule} {r : FnRec} {blks : List ChainSh} {cs : ChainSh}
     {I : ExecutionEnv} {env : HEnv} {hs : Fe.Sonatina.H.State} {vals : List Fe.Sonatina.H.Val}
-    (htok : chainTermOk P U r blks cs = true) (hnoA : cs.assertMsgAlloc? = none) (ht : stepTerm I env hs cs.exitBU.term = .ret vals) :
+    (htok : chainTermOk P b U r blks cs = true) (hnoA : cs.assertMsgAlloc? = none) (ht : stepTerm I env hs cs.exitBU.term = .ret vals) :
     termOk r cs.exit.dN cs.blkN.terminator cs.exitBU.term = true := by
   obtain ⟨ops, hU⟩ := stepTerm_ret ht
   have hh : haltOk P r cs.exitBlockSh = false := by
     cases hh : haltOk P r cs.exitBlockSh
     · rfl
-    · rcases haltOk_term hh with ⟨a, b, h⟩ | ⟨a, l, h⟩ <;>
+    · rcases haltOk_term hh with ⟨a, b', h⟩ | ⟨a, l, h⟩ | h <;>
         dsimp only [ChainSh.exitBlockSh] at h <;> rw [hU] at h <;> cases h
   have hs : stopOk P r cs.exitBlockSh = false := by
     cases hs : stopOk P r cs.exitBlockSh
@@ -2663,83 +2946,160 @@ theorem chain_term_ret {P : Program} {U : HModule} {r : FnRec} {blks : List Chai
       rw [hU] at h
       cases h
   unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
-  dsimp only [ChainSh.exitBlockSh] at hh hs htok ⊢
-  rw [hU] at htok ⊢
-  cases hN : cs.blkN.terminator <;> simp only [hN] at htok ⊢
-  all_goals
-    first
-    | exact htok
-    | (rcases Bool.or_eq_true_iff.mp htok with hc | hc <;> simp_all)
+  cases htg : cs.termTag? with
+  | some p =>
+    rcases p with ⟨tv, ty, u⟩
+    rw [htg, hU] at htok
+    cases cs.blkN.terminator <;> simp at htok
+  | none =>
+    rw [htg] at htok
+    dsimp only [ChainSh.exitBlockSh] at hh hs htok ⊢
+    rw [hU] at htok ⊢
+    cases hN : cs.blkN.terminator <;> simp only [hN] at htok ⊢
+    all_goals
+      first
+      | exact htok
+      | (rcases Bool.or_eq_true_iff.mp htok with hc | hc <;> simp_all)
+
+private theorem chain_termTag_noHalt {P : Program} {b : Body} {U : HModule} {r : FnRec} {blks : List ChainSh}
+    {cs : ChainSh} {I : ExecutionEnv} {G : W} {s : InterpState} {base : Nat} {fr : Frame}
+    {env : HEnv} {hs : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {tv : Nat} {ty : Fe.Sonatina.Ty} {u : Nat}
+    (htok : chainTermOk P b U r blks cs = true) (hnoA : cs.assertMsgAlloc? = none)
+    (htg : cs.termTag? = some (tv, ty, u))
+    (htag : ∀ tb tag hfs, env[u]? = some (.agg [.int tb tag, .agg hfs]) → env[tv]? = some (.int tb tag))
+    (hinv : Inv G s base P b r fr env cs.exit)
+    (ht : stepTerm I env hs cs.exitBU.term = .halt o) : False := by
+  unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, htg] at htok
+  cases hN : cs.blkN.terminator <;> simp only [hN] at htok <;> try cases htok
+  next op enumTy casesN def_ =>
+  cases hU : cs.exitBU.term <;> simp only [hU] at htok <;> try cases htok
+  next bt =>
+  cases bt <;> try cases htok
+  next sOp dU casesU =>
+  cases sOp <;> try cases htok
+  next tv' =>
+  cases hcls : cs.exit.cls op.value <;> simp only [hcls] at htok <;> try cases htok
+  next cl =>
+  cases cl <;> try cases htok
+  next vs =>
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.isSome_iff_exists,
+    Option.bind_eq_some_iff] at htok
+  obtain ⟨⟨⟨⟨⟨⟨rfl, _⟩, hvalOp⟩, _⟩, hlen⟩, hcasesAll⟩, hdefOk⟩ := htok
+  have hvalEq := valIs_eq hvalOp
+  obtain ⟨x, hx, hrx⟩ := hinv.vals op.value (.enum vs) hcls
+  rw [hvalEq, Option.bind_some] at hrx
+  obtain ⟨tag, xs, tb, hfs, fs, rfl, heu, hget, _⟩ := valRel_enum_inv hrx
+  have htvEv : env[tv]? = some (.int tb tag) := htag tb tag hfs heu
+  obtain ⟨vals, hmap, hfind⟩ := brTable_cases_eval (env := env) (hs := hs) (by simpa using hlen) hcasesAll
+  rw [hU] at ht
+  simp only [stepTerm, evalOp, htvEv, hmap, Fe.Sonatina.H.Val.isScalar, ↓reduceIte,
+    Fe.Sonatina.H.State.word, Fe.Sonatina.H.Val.word] at ht
+  have hfSpec := hfind tag
+  cases hvF : vals.find? (·.1 == tag) with
+  | some p => rw [hvF] at ht; cases ht
+  | none =>
+    rw [hvF] at hfSpec ht
+    cases hcF : casesN.toList.find? (·.variant == tag) with
+    | some _ => rw [hcF] at hfSpec; exact hfSpec.elim
+    | none =>
+      cases def_ with
+      | none =>
+        simp only [List.all_eq_true, List.mem_range] at hdefOk
+        have hany := hdefOk tag (variants_get?_lt hget)
+        rw [Array.any_eq_true] at hany
+        obtain ⟨i, hi, heq⟩ := hany
+        have hmem : casesN[i] ∈ casesN.toList := Array.mem_toList_iff.mpr (Array.getElem_mem hi)
+        exact absurd (List.find?_eq_none.mp hcF casesN[i] hmem) (by simp [heq])
+      | some _ =>
+        cases dU with
+        | none => simp at hdefOk
+        | some _ => simp at ht
 
 theorem chain_term_halt {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {I : ExecutionEnv} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {blks : List ChainSh} {cs : ChainSh}
     {env env₂ : HEnv} {hs hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World}
-    (htok : chainTermOk P S.module r blks cs = true) (hnoA : cs.assertMsgAlloc? = none) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
+    (htok : chainTermOk P b S.module r blks cs = true) (hnoA : cs.assertMsgAlloc? = none)
+    (htag : ∀ tv ty u, cs.termTag? = some (tv, ty, u) →
+      ∀ tb tag hfs, env₂[u]? = some (.agg [.int tb tag, .agg hfs]) → env₂[tv]? = some (.int tb tag))
+    (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
     (ht : stepTerm I env₂ hs₂ cs.exitBU.term = .halt o) (hinv : Inv G s base P b r fr env₂ cs.exit)
     (hbl : b.blocks[fr.block]? = some cs.blkN)
     (hst : fr.stmt = (carried cs.blkN cs.exitBU.term).length) (hq : Quiet rest) (hrel : StRel G s w hs₂) :
     ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
-  unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
-  split at htok
-  · next hU =>
-    rw [hU] at ht
-    simp only [stepTerm] at ht
-    split at ht <;> cases ht
-  · next hU =>
-    rw [hU] at ht
-    simp only [stepTerm] at ht
-    cases ht
-  · next hU =>
-    rw [hU] at ht
-    simp only [stepTerm] at ht
-    repeat' (split at ht)
-    all_goals cases ht
-  · exact (endsNoRet_sound htok hbody).elim
-  · let bs' : BlockSh := { cs.exitBlockSh with segs := (carried cs.blkN cs.exitBU.term).map (·, []) }
-    have hseg : bs'.segs.map (·.1) = carried cs.blkN cs.exitBU.term := by
-      simp [bs', Function.comp_def]
-    have hst' : fr.stmt = bs'.segs.length := by simpa [bs'] using hst
-    rcases Bool.or_eq_true_iff.mp htok with hh | hh
-    · have hh' : haltOk P r bs' = true := hh
-      obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh' ht hinv hbl hseg hst'
-      exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
-    · have hh' : stopOk P r bs' = true := hh
-      exact stopOk_sound hh' ht hinv hbl hseg hst' hq hrel
+  cases htg : cs.termTag? with
+  | some p =>
+    rcases p with ⟨tv, ty, u⟩
+    exact (chain_termTag_noHalt htok hnoA htg (htag tv ty u htg) hinv ht).elim
+  | none =>
+    unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, htg] at htok
+    split at htok
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      split at ht <;> cases ht
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      cases ht
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      repeat' (split at ht)
+      all_goals cases ht
+    · exact (endsNoRet_sound htok hbody).elim
+    · let bs' : BlockSh := { cs.exitBlockSh with segs := (carried cs.blkN cs.exitBU.term).map (·, []) }
+      have hseg : bs'.segs.map (·.1) = carried cs.blkN cs.exitBU.term := by
+        simp [bs', Function.comp_def]
+      have hst' : fr.stmt = bs'.segs.length := by simpa [bs'] using hst
+      rcases Bool.or_eq_true_iff.mp htok with hh | hh
+      · have hh' : haltOk P r bs' = true := hh
+        obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh' ht hinv hbl hseg hst'
+        exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
+      · have hh' : stopOk P r bs' = true := hh
+        exact stopOk_sound hh' ht hinv hbl hseg hst' hq hrel
 
 theorem chain_term_haltB {P : Program} {host : Fe.Host.Host Env World} {S : HSection} {I : ExecutionEnv} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {blks : List ChainSh} {cs : ChainSh}
     {env env₂ : HEnv} {hs hs₂ : Fe.Sonatina.H.State} {o : Fe.Sonatina.H.Outcome} {rest : List Frame} {w : World}
-    (htok : chainTermOk P S.module r blks cs = true) (hnoA : cs.assertMsgAlloc? = none) (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
+    (htok : chainTermOk P b S.module r blks cs = true) (hnoA : cs.assertMsgAlloc? = none)
+    (htag : ∀ tv ty u, cs.termTag? = some (tv, ty, u) →
+      ∀ tb tag hfs, env₂[u]? = some (.agg [.int tb tag, .agg hfs]) → env₂[tv]? = some (.int tb tag))
+    (hbody : ExecBody S I env cs.exitBU.body hs (.cont env₂ hs₂))
     (ht : stepTerm I env₂ hs₂ cs.exitBU.term = .halt o) (hinv : Inv G s base P b r fr env₂ cs.exit)
     (hbl : b.blocks[fr.block]? = some cs.blkN)
     (hst : fr.stmt = (carried cs.blkN cs.exitBU.term).length) (hq : QuietB rest) (hrel : StRel G s w hs₂) :
     ∃ e, (∃ m s' w', Steps P host I ⟨fr :: rest⟩ s w m s' w' ∧ StepExits P host I m s' w' e) ∧ OutMatches o e := by
-  unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at htok
-  split at htok
-  · next hU =>
-    rw [hU] at ht
-    simp only [stepTerm] at ht
-    split at ht <;> cases ht
-  · next hU =>
-    rw [hU] at ht
-    simp only [stepTerm] at ht
-    cases ht
-  · next hU =>
-    rw [hU] at ht
-    simp only [stepTerm] at ht
-    repeat' (split at ht)
-    all_goals cases ht
-  · exact (endsNoRet_sound htok hbody).elim
-  · let bs' : BlockSh := { cs.exitBlockSh with segs := (carried cs.blkN cs.exitBU.term).map (·, []) }
-    have hseg : bs'.segs.map (·.1) = carried cs.blkN cs.exitBU.term := by
-      simp [bs', Function.comp_def]
-    have hst' : fr.stmt = bs'.segs.length := by simpa [bs'] using hst
-    rcases Bool.or_eq_true_iff.mp htok with hh | hh
-    · have hh' : haltOk P r bs' = true := hh
-      obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh' ht hinv hbl hseg hst'
-      exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
-    · have hh' : stopOk P r bs' = true := hh
-      exact stopOk_soundB hh' ht hinv hbl hseg hst' hq hrel
+  cases htg : cs.termTag? with
+  | some p =>
+    rcases p with ⟨tv, ty, u⟩
+    exact (chain_termTag_noHalt htok hnoA htg (htag tv ty u htg) hinv ht).elim
+  | none =>
+    unfold chainTermOk at htok; simp only [hnoA, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, htg] at htok
+    split at htok
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      split at ht <;> cases ht
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      cases ht
+    · next hU =>
+      rw [hU] at ht
+      simp only [stepTerm] at ht
+      repeat' (split at ht)
+      all_goals cases ht
+    · exact (endsNoRet_sound htok hbody).elim
+    · let bs' : BlockSh := { cs.exitBlockSh with segs := (carried cs.blkN cs.exitBU.term).map (·, []) }
+      have hseg : bs'.segs.map (·.1) = carried cs.blkN cs.exitBU.term := by
+        simp [bs', Function.comp_def]
+      have hst' : fr.stmt = bs'.segs.length := by simpa [bs'] using hst
+      rcases Bool.or_eq_true_iff.mp htok with hh | hh
+      · have hh' : haltOk P r bs' = true := hh
+        obtain ⟨e, hx, hm⟩ := haltOk_sound (rest := rest) (w := w) hh' ht hinv hbl hseg hst'
+        exact ⟨e, ⟨_, s, w, .refl _ _ _, hx⟩, hm⟩
+      · have hh' : stopOk P r bs' = true := hh
+        exact stopOk_soundB hh' ht hinv hbl hseg hst' hq hrel
 
 /-- Runtime invariant passed from `u_j` into `u_{j+1}[0]` for `divRem` (`div .wrapping` / `rem`). -/
 structure HeadDiv where
@@ -3167,7 +3527,8 @@ private theorem invAgree {G : W} {s : InterpState} {base : Nat} {P : Program} {b
     h.body, h.flags, h.envSize, h.baseLe,
     fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-    h.spent, h.extIn, h.extSnaps⟩
+    h.spent, h.extIn, h.extSnaps,
+    fun u k ht => let ⟨hu, tb, hs', he⟩ := h.tags u k ht; ⟨hu, tb, hs', by rwa [hag u hu]⟩⟩
 
 private theorem inv_extend_dU {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
     {fr : Frame} {env env' : HEnv} {a : Abs} {extra : List Nat}
@@ -3182,7 +3543,9 @@ private theorem inv_extend_dU {G : W} {s : InterpState} {base : Nat} {P : Progra
     h.body, h.flags, h.envSize, h.baseLe,
     fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨List.mem_append_right extra hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-    h.spent, h.extIn, h.extSnaps⟩
+    h.spent, h.extIn, h.extSnaps,
+    fun u k ht => let ⟨hu, tb, hs', he⟩ := h.tags u k ht
+      ⟨List.mem_append_right extra hu, tb, hs', by rwa [hag u hu]⟩⟩
 
 theorem stepTo_checkIndex {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame} {blk : Block}
     {id : Nat} {index : Index} {array : TypeId} {tinfo : TypeInfo} {elem : TypeId} {len n : Nat}

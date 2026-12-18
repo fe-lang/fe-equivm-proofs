@@ -183,12 +183,17 @@ mutual
 def Class.noObj : Class → Bool
   | .obj _ => false
   | .agg cs => Fields.noObj cs
+  | .enum vs => Variants.noObj vs
   | .snap c => c.noObj
   | _ => true
 
 def Fields.noObj : Fields → Bool
   | .nil => true
   | .cons c cs => c.noObj && Fields.noObj cs
+
+def Variants.noObj : Variants → Bool
+  | .vnil => true
+  | .vcons fs vs => Fields.noObj fs && Variants.noObj vs
 
 end
 
@@ -204,7 +209,29 @@ theorem ValRel.noObj {G G' : W} {s s' : InterpState} (hh : G.heap ⊆ G'.heap) (
       ValRel G s c x h → ValRel G' s' c x h)
     (motive_2 := fun cs => Fields.noObj cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
       FieldsRel G s cs xs hs → FieldsRel G' s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c
+    (motive_3 := fun vs => Variants.noObj vs = true → ∀ (tag : Nat) (xs : List Value) (hs : List Fe.Sonatina.H.Val),
+      VariantsRel G s vs tag xs hs → VariantsRel G' s' vs tag xs hs)
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?enum ?nil ?cons ?vnil ?vcons c
+  case enum =>
+    intro vs ih hn x h hr
+    simp only [Class.noObj] at hn
+    cases h with
+    | none => cases x with | ref r => cases r <;> exact hr | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | variant tag xs => cases v with
+        | agg hs =>
+          obtain ⟨tb, hfs, hhs, hvr⟩ := hr
+          exact ⟨tb, hfs, hhs, ih hn tag xs.toList hfs hvr⟩
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case vnil => intro _ _ _ _ hr; exact hr
+  case vcons =>
+    intro fs vs ih₁ ih₂ hn tag xs hs hr
+    simp only [Variants.noObj, Bool.and_eq_true] at hn
+    cases tag with
+    | zero => exact ih₁ hn.1 xs hs hr
+    | succ k => exact ih₂ hn.2 k xs hs hr
   case agg =>
     intro cs ih hn x h hr
     simp only [Class.noObj] at hn
@@ -346,7 +373,7 @@ theorem Inv.lend {G : W} {s s' : InterpState} {base : Nat} {P : Program} {b : Bo
       (fun id x hx hcl => hcl.imp (fun h => h) fun hno ⟨e, he, hce⟩ =>
       hne (Array.getElem?_eq_some_iff.mp hx).1 (fun e he hce => hno ⟨e, he, hce⟩) e he hce) c hcn hv
   refine ⟨h.work, h.pending, h.borrows, h.sessions, fun v c hv => ?_, h.rho, ?_, h.varsIn, h.body, h.flags, h.envSize,
-    Nat.le_trans h.baseLe hsz, h.written, h.spent, h.extIn, h.extSnaps⟩
+    Nat.le_trans h.baseLe hsz, h.written, h.spent, h.extIn, h.extSnaps, h.tags⟩
   · obtain ⟨x, hx, hv'⟩ := h.vals v c hv
     exact ⟨x, hx, hval (hd (v, c) (mem_of_lookup hv)) hv'⟩
   · refine ⟨fun k info p hi hk => ?_, fun k hk => ?_, h.roots.distinct, h.roots.rootProvs, h.roots.paramsLt,
@@ -574,7 +601,7 @@ theorem Inv.skipVal {v : ValueId} {x : Value} (h : Inv G s base P b r fr env a) 
     Inv G s base P b r (fr.setVal v x).succ env a := by
   have hne : ∀ {u cu}, a.cls u = some cu → u ≠ v := fun {u cu} hu he => by rw [he, hn] at hu; cases hu
   refine ⟨rfl, h.pending, h.borrows, h.sessions, fun u cu hu => ?_, h.rho, (h.roots.setVal h.body).succ, h.varsIn,
-    h.body, h.flags, by simp [h.envSize], h.baseLe, h.written, h.spent, h.extIn, fun u hu hcnt cu hcu => ?_⟩
+    h.body, h.flags, by simp [h.envSize], h.baseLe, h.written, h.spent, h.extIn, fun u hu hcnt cu hcu => ?_, h.tags⟩
   · simp only [succ_env]
     rw [setVal_env_ne (hne hu)]
     exact h.vals u cu hu
@@ -882,7 +909,7 @@ theorem window_sound {f : HFunc} {fns : List FnRec} {specs : List HSpec} {budget
       Inv.mono (a := { a with spent := a.spent + sp.budget })
         ⟨hinv₁.work, hinv₁.pending, hinv₁.borrows, hinv₁.sessions, hinv₁.vals, hinv₁.rho, hinv₁.roots, hinv₁.varsIn,
           hinv₁.body, hinv₁.flags, hinv₁.envSize, hinv₁.baseLe, hinv₁.written, Nat.le_trans hinv₁.spent (by simp),
-          hinv₁.extIn, hinv₁.extSnaps⟩ hG' hk' hsp₁
+          hinv₁.extIn, hinv₁.extSnaps, hinv₁.tags⟩ hG' hk' hsp₁
     have hinv₃ := (hinv₂.skipVal (v := p₂) (x := .ref (.cell s.cells.size [])) hcp).skipVal (v := x₂.value)
       (x := .ref (.cell s.cells.size [])) hcq
     have hinv₄ := hinv₃.setVal (env' := env₂.insert y hv') (dU' := y :: z' :: a.dU) (v := v) (x := x) (c := r'.ret)

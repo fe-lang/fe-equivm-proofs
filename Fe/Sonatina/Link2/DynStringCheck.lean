@@ -190,7 +190,7 @@ def dynStringDropImplNOk (P : Program) (gDrop : FuncId) (dsTy : TypeId) : Bool :
          vi0.ty == dsTy && (vi0.definition == .entryParam 0) &&
          match P.types[dsTy]? with
          | some ti =>
-           ti.dynString && !capTy P dsTy &&
+           isDynBytesLike P ti && !capTy P dsTy &&
            match Fe.Sem.fieldTys ti with
            | some fts =>
              fts.size == 3 &&

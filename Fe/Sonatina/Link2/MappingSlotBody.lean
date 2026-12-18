@@ -92,7 +92,27 @@ private theorem valRel_cellsSome {G : W} {s s' : InterpState}
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G s' c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs →
       FieldsRel G s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c x h hr
+    (motive_3 := fun vs => ∀ (tag : Nat) (xs : List Value) (hs : List Fe.Sonatina.H.Val), VariantsRel G s vs tag xs hs →
+      VariantsRel G s' vs tag xs hs)
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?enum ?nil ?cons ?vnil ?vcons c x h hr
+  case enum =>
+    intro vs ih x h hr
+    cases h with
+    | none => cases x with | ref r => cases r <;> exact hr | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | variant tag xs => cases v with
+        | agg hs =>
+          obtain ⟨tb, hfs, hhs, hvr⟩ := hr
+          exact ⟨tb, hfs, hhs, ih tag xs.toList hfs hvr⟩
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case vnil => intro _ _ _ hr; exact hr
+  case vcons =>
+    intro fs vs ih₁ ih₂ tag xs hs hr
+    cases tag with
+    | zero => exact ih₁ xs hs hr
+    | succ k => exact ih₂ k xs hs hr
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -926,7 +946,7 @@ private theorem enterMappingSlot_ok {P : Program} {host : Fe.Host.Host Fe.EVM.En
                 · refine ⟨.inr fun ⟨e, he, heq⟩ => by have := hobjsLt e he; simp [cKey, s0Base] at heq; omega,
                     v1, v1, by simp [s0', cKey], rfl, ValRel.cellsKeepAll hkeep' hOwn⟩
               | _ => simp [htk1] at hcap1
-        | word _ _ | erased | erasedCap | stateRef _ | agg _ | str | zeroRef | laneRef _ _ _ _ _ | statePtr _ | obj _ | memWord | dynString =>
+        | word _ _ | erased | erasedCap | stateRef _ | agg _ | str | zeroRef | laneRef _ _ _ _ _ | statePtr _ | obj _ | memWord | dynString | enum _ =>
           simp only [isSnapCls, Bool.false_eq_true, ↓reduceIte, Bool.not_eq_true'] at hcap1
           dsimp only at hvr1
           refine ⟨s0Base, v1, by simp [s0Base], hs0Bc, hkeepB, fun h => Bool.noConfusion h,

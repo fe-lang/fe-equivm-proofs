@@ -280,7 +280,29 @@ theorem ValRel.cellFree_frozen {G G' : W} {s : Fe.Sem.InterpState}
     (motive_1 := fun c => c.cellFree = true → ∀ {x : Fe.Sem.Value} {h : Option Val}, ValRel G s c x h → ValRel G' s c x h)
     (motive_2 := fun cs => Fields.cellFree cs = true → ∀ (xs : List Fe.Sem.Value) (hs_ : List Val),
       FieldsRel G s cs xs hs_ → FieldsRel G' s cs xs hs_)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c
+    (motive_3 := fun vs => Variants.cellFree vs = true → ∀ (tag : Nat) (xs : List Fe.Sem.Value) (hs_ : List Val),
+      VariantsRel G s vs tag xs hs_ → VariantsRel G' s vs tag xs hs_)
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?enum ?nil ?cons ?vnil ?vcons c
+  case enum =>
+    intro vs ih hc x h hr
+    simp only [Class.cellFree] at hc
+    cases h with
+    | none => cases x with | ref r => cases r <;> exact hr | _ => exact hr
+    | some v => cases x with
+      | ref r => cases r <;> cases v <;> exact hr
+      | variant tag xs => cases v with
+        | agg hs_ =>
+          obtain ⟨tb, hfs, hhs, hvr⟩ := hr
+          exact ⟨tb, hfs, hhs, ih hc tag xs.toList hfs hvr⟩
+        | _ => exact hr
+      | _ => cases v <;> exact hr
+  case vnil => intro _ _ _ _ hr; exact hr
+  case vcons =>
+    intro fs vs ih₁ ih₂ hc tag xs hs_ hr
+    simp only [Variants.cellFree, Bool.and_eq_true] at hc
+    cases tag with
+    | zero => exact ih₁ hc.1 xs hs_ hr
+    | succ k => exact ih₂ hc.2 k xs hs_ hr
   case agg =>
     intro cs ih hc x h hr
     simp only [Class.cellFree] at hc

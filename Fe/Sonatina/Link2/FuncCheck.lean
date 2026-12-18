@@ -65,6 +65,66 @@ theorem jump?_some {t : HTerm} {d : Nat} (h : jump? t = some d) : t = .base (.ju
   · cases h; rfl
   · cases h
 
+/-- Whether a U terminator is a function return. -/
+def isRetTerm : HTerm → Bool
+  | .base (.ret _) => true
+  | _ => false
+
+/-- Whether a U function has no return terminator in any block (so every terminating run halts). -/
+def noRetU (f : HFunc) : Bool :=
+  f.blocks.all fun b => !isRetTerm b.term
+
+/-- Backward reachability loop for `canReachRet`, stopping as soon as no new block is added. -/
+def canReachRetLoop (f : HFunc) : Nat → List Nat → List Nat
+  | 0, acc => acc
+  | n + 1, acc =>
+    let added := f.blocks.filter fun b => !acc.contains b.id && b.term.succs.any acc.contains
+    if added.isEmpty then acc
+    else canReachRetLoop f n (added.map (·.id) ++ acc)
+
+/-- The U block ids of `f` from which a `.base (.ret _)` terminator is syntactically reachable. -/
+def canReachRet (f : HFunc) : List Nat :=
+  let init : List Nat := f.blocks.filterMap fun b => if isRetTerm b.term then some b.id else none
+  if init.isEmpty then init else canReachRetLoop f f.blocks.length init
+
+/-- Whether a U instruction touches heap memory, storage, logs, or external calls (so a returning function
+    executing it is excluded from `zeroRetSyms`). -/
+def instHasHeapOrEffect : HInst → Bool
+  | .base (.malloc _) | .base (.mstore ..) | .base (.mload ..) | .base (.memzero ..) | .mloadBytes .. => true
+  | .base (.evm op _) => match op with
+    | .calldataCopy | .codeCopy | .extCodeCopy | .returnDataCopy | .mload | .mstore | .mstore8 | .mcopy
+    | .sload | .sstore | .tload | .tstore | .keccak256 | .log _
+    | .create | .create2 | .call | .staticCall | .delegateCall | .callCode => true
+    | _ => false
+  | _ => false
+
+/-- Greatest-fixpoint loop for `pureRetSyms`, stopping at the first step that removes no function. -/
+def pureRetSymsLoop (info : List (String × List String)) : Nat → List String → List String
+  | 0, cur => cur
+  | n + 1, cur =>
+    let next := info.filterMap fun (sym, cs) =>
+      if cur.contains sym && cs.all cur.contains then some sym else none
+    if next.length == cur.length then cur else pureRetSymsLoop info n next
+
+/-- Greatest fixpoint over `U.funcs`: functions with no heap/effect instruction and no call outside the set on any
+    path to a `.ret` terminator (functions with `noRetU` have empty `canReachRet` and are always kept). -/
+def pureRetSyms (U : HModule) : List String :=
+  let info := U.funcs.filterMap fun f =>
+    let reach := canReachRet f
+    if reach.isEmpty then some (f.name, ([] : List String))
+    else
+      let hasEff := f.blocks.any fun b => reach.contains b.id && b.body.any (fun st => instHasHeapOrEffect st.inst)
+      if hasEff then none
+      else
+        let calls := f.blocks.flatMap fun b =>
+          if reach.contains b.id then
+            b.body.filterMap fun st => match st.inst with
+              | .base (.call h _) => some h
+              | _ => none
+          else []
+        some (f.name, calls)
+  pureRetSymsLoop info info.length (info.map (·.1))
+
 /-- The statements of an N block from position `pos` of the U block `bu`'s instructions `body` on, each with the U
     instructions its one range carries (at most one), the ranges in order and to the end of `body`. -/
 def segsOf (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat → Option (List (Statement × List HStmt))
@@ -80,7 +140,7 @@ def segsOf (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat �
 /-- Non-walk statement kinds (0, 1, or 2 U instructions): templates, ops, budgeted calls (`callOkB`), slots, objects,
     and 0-instruction promoted `DynString` drops (`dynStringDropOk`). -/
 def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
-    (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
+    (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) (zeroRet : List String := []) : Option Abs :=
   match seg with
   | [] | [_] | [_, _] =>
     match tmplOk P b r a st seg with
@@ -89,7 +149,7 @@ def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r :
       match opOk P b r a st seg with
       | some a' => some a'
       | none =>
-        match callOkB B (budgetOf B r.symbol) P fns b r a st seg (!B.isEmpty) with
+        match callOkBZ zeroRet B (budgetOf B r.symbol) P fns b r a st seg (!B.isEmpty) with
         | some a' => some a'
         | none =>
           match slotOk P b r a st seg with
@@ -103,8 +163,8 @@ def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r :
 /-- Budgeted statement checker: non-walk statement kinds, then compositional `.storage`/`.transient` path walk
     (`statePathOk`, any length `≥ 1`), then `DynString` literal allocation (`dynStringLitStmtOk`). -/
 def stmtOkB (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
-    (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
-  match stmtNonWalkOk B P fns b r a st seg structs with
+    (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) (zeroRet : List String := []) : Option Abs :=
+  match stmtNonWalkOk B P fns b r a st seg structs zeroRet with
   | some a' => some a'
   | none =>
     match statePathOk B (budgetOf B r.symbol) P fns b r a st seg with
@@ -118,17 +178,18 @@ def stmtOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st
 
 /-- The statements with their ranges, each accepted by `stmtOkB B`, from the checker's state `a`. -/
 def segsOkB (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec) (b : Body)
-    (r : FnRec) : Abs → List (Statement × List HStmt) → Option Abs
-  | a, [] => some a
-  | a, (st, seg) :: rest =>
-    match stmtOkB B P fns b r a st seg structs with
-    | some a' => segsOkB B structs P fns b r a' rest
+    (r : FnRec) (a : Abs) (segs : List (Statement × List HStmt)) (zeroRet : List String := []) : Option Abs :=
+  match segs with
+  | [] => some a
+  | (st, seg) :: rest =>
+    match stmtOkB B P fns b r a st seg structs zeroRet with
+    | some a' => segsOkB B structs P fns b r a' rest zeroRet
     | none => none
 
 /-- The statements with their ranges, each a template's, from the checker's state `a` at zero budget (`B := []`). -/
-def segsOk (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) :
-    Abs → List (Statement × List HStmt) → Option Abs :=
-  segsOkB [] structs P fns b r
+def segsOk (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec)
+    (a : Abs) (segs : List (Statement × List HStmt)) : Option Abs :=
+  segsOkB [] structs P fns b r a segs
 
 /-! ## Blocks -/
 
@@ -262,10 +323,11 @@ theorem takeStagePrefix_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
 
 /-- Read one intermediate split stage from `(u, bU, pos, a, sts)` transitioning to `uNext`. -/
 def readStage (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (b : Body) (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) (uNext : Nat) :
+    (b : Body) (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) (uNext : Nat)
+    (zeroRet : List String := []) :
     Option (SplitStage × List Statement) :=
   (takeStagePrefix r u bU.body sts pos).bind fun (preSegs, sp, remSts) =>
-  (segsOkB B structs P fns b r a preSegs).bind fun preExit =>
+  (segsOkB B structs P fns b r a preSegs zeroRet).bind fun preExit =>
   (f.block? uNext).bind fun bUNext =>
   (bU.body[bU.body.length - 1]?).bind fun i1 =>
   if bUNext.phis.isEmpty then
@@ -296,25 +358,42 @@ def readStage (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P 
     | _ => none
   else none
 
+/-- Extract a 1-instruction `enum.tag` terminator prefix at the end of `exitBU.body`, or `some none` when `r.terms`
+    for `n` is empty. -/
+def termTagOf (r : FnRec) (n : BlockId) (exitU : Nat) (exitBU : HBlock) :
+    Option (Option (Nat × Fe.Sonatina.Ty × Nat)) :=
+  if (r.terms.lookup n).all List.isEmpty then some none
+  else match r.terms.lookup n with
+    | some [⟨b', a', z'⟩] =>
+      if b' = exitU ∧ z' = exitBU.body.length ∧ a' + 1 = z' then
+        match exitBU.body[a']? with
+        | some ⟨[(tv, ty)], .enumTag (.var u)⟩ => some (some (tv, ty, u))
+        | _ => none
+      else none
+    | _ => none
+
 /-- Read the stages and final tail of a U-block chain from `(u, bU, pos, a, sts)` across `rest`. -/
 def readStages (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (b : Body) (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement) :
-    List Nat → Option (List SplitStage × Nat × HBlock × Nat × Abs × List (Statement × List HStmt) × Abs)
+    (b : Body) (r : FnRec) (u : Nat) (bU : HBlock) (pos : Nat) (a : Abs) (sts : List Statement)
+    (restUs : List Nat) (zeroRet : List String := []) (tailCut : Nat := 0) :
+    Option (List SplitStage × Nat × HBlock × Nat × Abs × List (Statement × List HStmt) × Abs) :=
+  match restUs with
   | [] =>
-    (segsOf r u bU.body sts pos).bind fun tailSegs =>
-    (segsOkB B structs P fns b r a tailSegs).map fun exit =>
+    let tailBody := if tailCut = 0 then bU.body else bU.body.take (bU.body.length - tailCut)
+    (segsOf r u tailBody sts pos).bind fun tailSegs =>
+    (segsOkB B structs P fns b r a tailSegs zeroRet).map fun exit =>
       ([], u, bU, pos, a, tailSegs, exit)
   | uNext :: rest =>
-    (readStage B structs P f fns b r u bU pos a sts uNext).bind fun (stg, remSts) =>
+    (readStage B structs P f fns b r u bU pos a sts uNext zeroRet).bind fun (stg, remSts) =>
     (f.block? uNext).bind fun bUNext =>
-    (readStages B structs P f fns b r uNext bUNext stg.nextPos stg.postExit remSts rest).map
+    (readStages B structs P f fns b r uNext bUNext stg.nextPos stg.postExit remSts rest zeroRet tailCut).map
       fun (stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit) =>
         (stg :: stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit)
 
 /-- Read an N block `n` from state `base` as a chain of U blocks (`r.blocks.lookup n`), or as a message-bearing
     `fail (.assert (some msg))` revert block (`assertMsgBlockOk`). -/
 def mkChain (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (body : Body) (r : FnRec) (n : BlockId) (base : Abs) : Option ChainSh :=
+    (body : Body) (r : FnRec) (n : BlockId) (base : Abs) (zeroRet : List String := []) : Option ChainSh :=
   match r.blocks.lookup n with
   | some (u0 :: rest) =>
     match (u0 :: rest).getLast? with
@@ -322,19 +401,24 @@ def mkChain (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : 
       (f.block? u0).bind fun entryBU =>
       (f.block? exitU).bind fun exitBU =>
       (body.blocks[n]?).bind fun blkN =>
-      if blockPhisOk body r n u0 blkN entryBU base = true ∧ (r.terms.lookup n).all List.isEmpty = true then
-        (readStages B structs P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest).bind
-          fun (stages, exitU', exitBU', tailOffset, tailBase, tailSegs, exit) =>
-          if exitU' == exitU then
-            some ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit, none⟩
+      if blockPhisOk body r n u0 blkN entryBU base = true then
+        match termTagOf r n exitU exitBU with
+        | some termTag? =>
+          let tailCut := if termTag?.isSome then 1 else 0
+          (readStages B structs P f fns body r u0 entryBU 0 base (carried blkN exitBU.term) rest zeroRet tailCut).bind
+            fun (stages, exitU', exitBU', tailOffset, tailBase, tailSegs, exit) =>
+            if exitU' == exitU then
+              some ⟨n, u0, exitU, blkN, entryBU, exitBU', base, stages, tailOffset, tailBase, tailSegs, exit, none, termTag?⟩
+            else none
+        | none =>
+          if !B.isEmpty ∧ rest = [] ∧ blkN.statements.isEmpty then
+            match blkN.terminator with
+            | .fail (.assert (some msg)) =>
+              (assertMsgBlockOk msg entryBU).map fun allocLen =>
+                ⟨n, u0, u0, blkN, entryBU, entryBU, base, [], 0, base, [],
+                  { base with spent := base.spent + Fe.Sonatina.H.align32 allocLen }, some allocLen, none⟩
+            | _ => none
           else none
-      else if !B.isEmpty ∧ rest = [] ∧ blkN.statements.isEmpty ∧ blockPhisOk body r n u0 blkN entryBU base = true then
-        match blkN.terminator with
-        | .fail (.assert (some msg)) =>
-          (assertMsgBlockOk msg entryBU).map fun allocLen =>
-            ⟨n, u0, u0, blkN, entryBU, entryBU, base, [], 0, base, [],
-              { base with spent := base.spent + Fe.Sonatina.H.align32 allocLen }, some allocLen⟩
-        | _ => none
       else none
     | none => none
   | _ => none
@@ -342,15 +426,17 @@ def mkChain (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : 
 /-- Inductive linkage invariant across the stages of a chain down to `(exitU, exitBU, tailOffset, tailBase, tailSegs, exit)`. -/
 def ChainLinked (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
     (fns : List FnRec) (body : Body) (r : FnRec) (exitU : Nat) (exitBU : HBlock) (tailOffset : Nat) (tailBase : Abs)
-    (tailSegs : List (Statement × List HStmt)) (exit : Abs) :
+    (tailSegs : List (Statement × List HStmt)) (exit : Abs) (zeroRet : List String := [])
+    (tailCut : Nat := 0) :
     List SplitStage → Nat → HBlock → Nat → Abs → List Statement → Prop
   | [], u, bU, pos, a, sts =>
     u = exitU ∧ bU = exitBU ∧ pos = tailOffset ∧ a = tailBase ∧ f.block? exitU = some exitBU ∧
-      segsOf r exitU exitBU.body sts tailOffset = some tailSegs ∧
-      segsOkB B structs P fns body r tailBase tailSegs = some exit
+      segsOf r exitU (if tailCut = 0 then exitBU.body else exitBU.body.take (exitBU.body.length - tailCut)) sts tailOffset =
+        some tailSegs ∧
+      segsOkB B structs P fns body r tailBase tailSegs zeroRet = some exit
   | stg :: suf, u, bU, pos, a, sts =>
     stg.u = u ∧ stg.bU = bU ∧ stg.startPos = pos ∧ stg.base = a ∧ f.block? stg.u = some stg.bU ∧
-      segsOkB B structs P fns body r stg.base stg.preSegs = some stg.preExit ∧
+      segsOkB B structs P fns body r stg.base stg.preSegs zeroRet = some stg.preExit ∧
       stg.bU.body.drop stg.startPos = stg.preSegs.flatMap (·.2) ++ stg.tailInsts ∧
       SplitStageOk P body r stg ∧
       ∃ remSts bUNext, sts = stg.preSegs.map (·.1) ++ stg.splitStmt :: remSts ∧
@@ -361,31 +447,33 @@ def ChainLinked (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (
         (match stg.kind with
          | .divChecked _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ midU _ bMid => f.block? midU = some bMid
          | _ => True) ∧
-        ChainLinked B structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit suf stg.nextU bUNext
+        ChainLinked B structs P f fns body r exitU exitBU tailOffset tailBase tailSegs exit zeroRet tailCut suf stg.nextU bUNext
           stg.nextPos stg.postExit remSts
 
 /-- What `mkChain` checks of an N block's U-block chain, as propositions. -/
 structure ChainFacts (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
-    (fns : List FnRec) (body : Body) (r : FnRec) (cs : ChainSh) : Prop where
+    (fns : List FnRec) (body : Body) (r : FnRec) (cs : ChainSh) (zeroRet : List String := []) : Prop where
   entryBU : f.block? cs.u = some cs.entryBU
   exitBU : f.block? cs.exitU = some cs.exitBU
   blkN : body.blocks[cs.n]? = some cs.blkN
   phisOk : blockPhisOk body r cs.n cs.u cs.blkN cs.entryBU cs.base = true
+  termTagOk : ∀ tv ty u, cs.termTag? = some (tv, ty, u) →
+    0 < cs.exitBU.body.length ∧ cs.exitBU.body[cs.exitBU.body.length - 1]? = some ⟨[(tv, ty)], .enumTag (.var u)⟩
   assertOrLinked :
-    (∃ allocLen msg, cs.assertMsgAlloc? = some allocLen ∧ cs.stages = [] ∧ cs.u = cs.exitU ∧ cs.entryBU = cs.exitBU ∧
-      cs.blkN.statements = #[] ∧ cs.blkN.terminator = .fail (.assert (some msg)) ∧
+    (∃ allocLen msg, cs.assertMsgAlloc? = some allocLen ∧ cs.termTag? = none ∧ cs.stages = [] ∧ cs.u = cs.exitU ∧
+      cs.entryBU = cs.exitBU ∧ cs.blkN.statements = #[] ∧ cs.blkN.terminator = .fail (.assert (some msg)) ∧
       assertMsgBlockOk msg cs.entryBU = some allocLen ∧
       cs.exit = { cs.base with spent := cs.base.spent + Fe.Sonatina.H.align32 allocLen }) ∨
     (cs.assertMsgAlloc? = none ∧
-      ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit
-        cs.stages cs.u cs.entryBU 0 cs.base (carried cs.blkN cs.exitBU.term))
+      ChainLinked B structs P f fns body r cs.exitU cs.exitBU cs.tailOffset cs.tailBase cs.tailSegs cs.exit zeroRet
+        (if cs.termTag?.isSome then 1 else 0) cs.stages cs.u cs.entryBU 0 cs.base (carried cs.blkN cs.exitBU.term))
 
 theorem readStage_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
     {fns : List FnRec} {b : Body} {r : FnRec} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement}
-    {uNext : Nat} {stg : SplitStage} {remSts : List Statement} (hbU : f.block? u = some bU)
-    (h : readStage B structs P f fns b r u bU pos a sts uNext = some (stg, remSts)) :
+    {uNext : Nat} {stg : SplitStage} {remSts : List Statement} {zeroRet : List String} (hbU : f.block? u = some bU)
+    (h : readStage B structs P f fns b r u bU pos a sts uNext zeroRet = some (stg, remSts)) :
     stg.u = u ∧ stg.bU = bU ∧ stg.startPos = pos ∧ stg.base = a ∧ stg.nextU = uNext ∧ f.block? stg.u = some stg.bU ∧
-      segsOkB B structs P fns b r stg.base stg.preSegs = some stg.preExit ∧
+      segsOkB B structs P fns b r stg.base stg.preSegs zeroRet = some stg.preExit ∧
       stg.bU.body.drop stg.startPos = stg.preSegs.flatMap (·.2) ++ stg.tailInsts ∧
       SplitStageOk P b r stg ∧
       ∃ bUNext, sts = stg.preSegs.map (·.1) ++ stg.splitStmt :: remSts ∧
@@ -528,15 +616,15 @@ theorem readStage_facts {B : Budgets} {structs : List (String × List Fe.Sonatin
   · cases h
 
 theorem readStages_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
-    {fns : List FnRec} {b : Body} {r : FnRec} :
+    {fns : List FnRec} {b : Body} {r : FnRec} {zeroRet : List String} {tailCut : Nat} :
     ∀ {rest : List Nat} {u : Nat} {bU : HBlock} {pos : Nat} {a : Abs} {sts : List Statement}
       {stages : List SplitStage} {exitU : Nat} {exitBU : HBlock} {tailOffset : Nat} {tailBase : Abs}
       {tailSegs : List (Statement × List HStmt)} {exit : Abs},
     f.block? u = some bU →
-    readStages B structs P f fns b r u bU pos a sts rest =
+    readStages B structs P f fns b r u bU pos a sts rest zeroRet tailCut =
       some (stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit) →
     f.block? exitU = some exitBU ∧
-      ChainLinked B structs P f fns b r exitU exitBU tailOffset tailBase tailSegs exit stages u bU pos a sts
+      ChainLinked B structs P f fns b r exitU exitBU tailOffset tailBase tailSegs exit zeroRet tailCut stages u bU pos a sts
   | [], u, bU, pos, a, sts, stages, exitU, exitBU, tailOffset, tailBase, tailSegs, exit, hbU, h => by
     simp only [readStages, Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨ts, hts, ex, hex, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
@@ -557,9 +645,29 @@ theorem readStages_facts {B : Budgets} {structs : List (String × List Fe.Sonati
     · dsimp only; rw [hnu]; exact hbUNext
     · dsimp only; rw [hnu]; exact hlink
 
+private theorem termTagOf_some {r : FnRec} {n : BlockId} {exitU : Nat} {exitBU : HBlock}
+    {tv : Nat} {ty : Fe.Sonatina.Ty} {u : Nat} (h : termTagOf r n exitU exitBU = some (some (tv, ty, u))) :
+    0 < exitBU.body.length ∧ exitBU.body[exitBU.body.length - 1]? = some ⟨[(tv, ty)], .enumTag (.var u)⟩ := by
+  unfold termTagOf at h
+  split at h
+  · cases h
+  · split at h
+    · next b' a' z' _ =>
+      split at h
+      · next hc =>
+        obtain ⟨rfl, hz, ha⟩ := hc
+        split at h
+        · next tv' ty' u' hget =>
+          cases h
+          exact ⟨by omega, by simpa [show exitBU.body.length - 1 = a' by omega] using hget⟩
+        · cases h
+      · cases h
+    · cases h
+
 theorem mkChain_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
-    {fns : List FnRec} {body : Body} {r : FnRec} {n : BlockId} {base : Abs} {cs : ChainSh}
-    (h : mkChain B structs P f fns body r n base = some cs) : ChainFacts B structs P f fns body r cs := by
+    {fns : List FnRec} {body : Body} {r : FnRec} {n : BlockId} {base : Abs} {cs : ChainSh} {zeroRet : List String}
+    (h : mkChain B structs P f fns body r n base zeroRet = some cs) :
+    ChainFacts B structs P f fns body r cs zeroRet := by
   unfold mkChain at h
   split at h
   · next u0 rest hl =>
@@ -568,35 +676,43 @@ theorem mkChain_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.
       simp only [Option.bind_eq_some_iff] at h
       obtain ⟨entryBU, hentryBU, exitBU, hexitBU, blkN, hblkN, h⟩ := h
       split at h
-      · next hc =>
-        simp only [Option.bind_eq_some_iff] at h
-        obtain ⟨⟨stages, exitU', exitBU', tOff, tBase, tSegs, exit⟩, hrs, h⟩ := h
-        split at h
-        · next heq =>
-          cases h
-          have huEq : exitU' = exitU := beq_iff_eq.mp heq
-          subst huEq
-          obtain ⟨heBU, hlink⟩ := readStages_facts hentryBU hrs
-          rw [heBU] at hexitBU
-          cases hexitBU
-          exact ⟨hentryBU, heBU, hblkN, hc.1, .inr ⟨rfl, hlink⟩⟩
-        · cases h
-      · split at h
-        · next hc2 =>
-          obtain ⟨_, hrest, hemp, hphis⟩ := hc2
-          cases hterm : blkN.terminator with
-          | fail reason =>
-            cases reason with
-            | assert msg? =>
-              cases msg? with
-              | none => simp [hterm] at h
-              | some msg =>
-                simp only [hterm, Option.map_eq_some_iff] at h
-                obtain ⟨allocLen, hokA, rfl⟩ := h
-                exact ⟨hentryBU, hentryBU, hblkN, hphis,
-                  .inl ⟨allocLen, msg, rfl, rfl, rfl, rfl, Array.isEmpty_iff.mp hemp, hterm, hokA, rfl⟩⟩
-          | _ => simp [hterm] at h
-        · cases h
+      · next hphis =>
+        cases htt : termTagOf r n exitU exitBU with
+        | some tt =>
+          simp only [htt] at h
+          simp only [Option.bind_eq_some_iff] at h
+          obtain ⟨⟨stages, exitU', exitBU', tOff, tBase, tSegs, exit⟩, hrs, h⟩ := h
+          split at h
+          · next heq =>
+            cases h
+            have huEq : exitU' = exitU := beq_iff_eq.mp heq
+            subst huEq
+            obtain ⟨heBU, hlink⟩ := readStages_facts hentryBU hrs
+            rw [heBU] at hexitBU
+            cases hexitBU
+            refine ⟨hentryBU, heBU, hblkN, hphis, fun tv ty u hEq => ?_, .inr ⟨rfl, hlink⟩⟩
+            subst hEq
+            exact termTagOf_some htt
+          · cases h
+        | none =>
+          simp only [htt] at h
+          split at h
+          · next hc2 =>
+            obtain ⟨_, hrest, hemp⟩ := hc2
+            cases hterm : blkN.terminator with
+            | fail reason =>
+              cases reason with
+              | assert msg? =>
+                cases msg? with
+                | none => simp [hterm] at h
+                | some msg =>
+                  simp only [hterm, Option.map_eq_some_iff] at h
+                  obtain ⟨allocLen, hokA, rfl⟩ := h
+                  exact ⟨hentryBU, hentryBU, hblkN, hphis, (fun _ _ _ hc => by cases hc),
+                    .inl ⟨allocLen, msg, rfl, rfl, rfl, rfl, rfl, Array.isEmpty_iff.mp hemp, hterm, hokA, rfl⟩⟩
+            | _ => simp [hterm] at h
+          · cases h
+      · cases h
     · cases h
   · cases h
 
@@ -631,17 +747,31 @@ def Abs.meet (a a' : Abs) : Abs :=
     slots := { sl with extSnaps := sl.extSnaps.filter fun v =>
       (dN'.lookup v).isSome && (a.dN.countP (·.1 == v) == 1) && (a'.dN.countP (·.1 == v) == 1) }
     written := a.written.filter a'.written.contains
-    spent := max a.spent a'.spent }
+    spent := max a.spent a'.spent
+    tags := a.tags.filter a'.tags.contains }
 
 /-- Compatibility `baseOf` for single-block shapes (`scripts/Link2Census.lean`). -/
 def baseOf (blks : List BlockSh) (n : BlockId) (init : Option Abs) : Abs :=
   ((blks.filter fun bs => (termSuccs bs.blkN.terminator bs.bU.term).contains n).foldl
     (fun acc bs => some ((acc.map (·.meet bs.exit)).getD bs.exit)) init).getD default
 
-/-- The base of the N block `n`: the meet of `init` and the exits of the chains of `blks` that lead to it. -/
+/-- The exit state along the edge from `cs` to `n`: adds `(u, variant)` to `tags` when `cs` ends in a `matchEnum`
+    whose only edge to `n` is a single case for `variant`. -/
+def edgeExitFor (cs : ChainSh) (n : BlockId) : Abs :=
+  match cs.termTag?, cs.blkN.terminator with
+  | some (_, _, u), .matchEnum _ _ cases def_ =>
+    if def_.map (·.block) == some n then cs.exit
+    else match cases.toList.filter (·.target.block == n) with
+      | [c] => { cs.exit with tags := (u, c.variant) :: cs.exit.tags }
+      | _ => cs.exit
+  | _, _ => cs.exit
+
+/-- The base of the N block `n`: the meet of `init` and the edge exits of the chains of `blks` that lead to it. -/
 def chainBaseOf (blks : List ChainSh) (n : BlockId) (init : Option Abs) : Abs :=
   ((blks.filter fun cs => (termSuccs cs.blkN.terminator cs.exitBU.term).contains n).foldl
-    (fun acc cs => some ((acc.map (·.meet cs.exit)).getD cs.exit)) init).getD default
+    (fun acc cs =>
+      let ex := edgeExitFor cs n
+      some ((acc.map (·.meet ex)).getD ex)) init).getD default
 
 /-- The post-phi base of N block `n` from `blks` and `init` (untrusted finder). -/
 def phiBaseOf (P : Program) (f : HFunc) (body : Body) (r : FnRec) (blks : List ChainSh) (n : BlockId)
@@ -691,59 +821,63 @@ def phiBaseOf (P : Program) (f : HFunc) (body : Body) (r : FnRec) (blks : List C
           dU := dU1
           slots := { slots := slots1, extSnaps := pre.slots.extSnaps.filter fun v => !ps.contains v && (dN1.lookup v).isSome }
           written := pre.written.filter fun w => !dsts.contains w.1
-          spent := pre.spent }
+          spent := pre.spent
+          tags := pre.tags.filter fun t => !dsts.contains t.1 }
     | none => pre
   | _, _ => pre
 
 private def refineStep (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
-    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) (blks : List ChainSh) : Option (List ChainSh × Bool) :=
+    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) (blks : List ChainSh) (zeroRet : List String := []) :
+    Option (List ChainSh × Bool) :=
   (blks.map (·.n)).foldlM (fun (cur, changed) n =>
     let init := if n = body.entry then some a0 else none
     let base' := phiBaseOf P f body r cur n init
     match cur.find? (·.n == n) with
     | some cs =>
       if base' == cs.base then some (cur, changed)
-      else (mkChain B structs P f fns body r n base').map fun cs' =>
+      else (mkChain B structs P f fns body r n base' zeroRet).map fun cs' =>
         (cur.map (fun x => if x.n == n then cs' else x), true)
     | none => none) (blks, false)
 
 private def refineChains (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc)
-    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) : Nat → List ChainSh → Option (List ChainSh)
-  | 0, blks => some blks
-  | fuel + 1, blks => do
-    let (blks', changed) ← refineStep B structs P f fns body r a0 blks
-    if changed then refineChains B structs P f fns body r a0 fuel blks' else some blks'
+    (fns : List FnRec) (body : Body) (r : FnRec) (a0 : Abs) (fuel : Nat) (blks : List ChainSh)
+    (zeroRet : List String := []) : Option (List ChainSh) :=
+  match fuel with
+  | 0 => some blks
+  | fuel + 1 => do
+    let (blks', changed) ← refineStep B structs P f fns body r a0 blks zeroRet
+    if changed then refineChains B structs P f fns body r a0 fuel blks' zeroRet else some blks'
 
 /-- The chains the checker reads from the entry, each from its base, `a0` the entry's state: the finder's, which
     nothing trusts (`chainTermOk` checks every edge). -/
 def chainsOf (B : Budgets) (structs : List (String × List Fe.Sonatina.Ty)) (P : Program) (f : HFunc) (fns : List FnRec)
-    (body : Body) (r : FnRec) (a0 : Abs) : Option (List ChainSh) := do
+    (body : Body) (r : FnRec) (a0 : Abs) (zeroRet : List String := []) : Option (List ChainSh) := do
   let ns := (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2
   let blks ← ns.foldlM
     (fun blks n => (mkChain B structs P f fns body r n
-      (phiBaseOf P f body r blks n (if n = body.entry then some a0 else none))).map (blks ++ [·])) []
-  refineChains B structs P f fns body r a0 (blks.length + 2) blks
+      (phiBaseOf P f body r blks n (if n = body.entry then some a0 else none)) zeroRet).map (blks ++ [·])) []
+  refineChains B structs P f fns body r a0 (blks.length + 2) blks zeroRet
 
 private theorem refineStep_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
-    {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} :
+    {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} {zeroRet : List String} :
     ∀ {blks cur' : List ChainSh} {changed : Bool},
-    (∀ cs ∈ blks, ChainFacts B structs P f fns body r cs) →
-    refineStep B structs P f fns body r a0 blks = some (cur', changed) →
-    ∀ cs ∈ cur', ChainFacts B structs P f fns body r cs := by
+    (∀ cs ∈ blks, ChainFacts B structs P f fns body r cs zeroRet) →
+    refineStep B structs P f fns body r a0 blks zeroRet = some (cur', changed) →
+    ∀ cs ∈ cur', ChainFacts B structs P f fns body r cs zeroRet := by
   intro blks cur' changed hblks h
   unfold refineStep at h
   suffices H : ∀ (ns : List BlockId) (cur : List ChainSh) (ch : Bool),
-      (∀ cs ∈ cur, ChainFacts B structs P f fns body r cs) →
+      (∀ cs ∈ cur, ChainFacts B structs P f fns body r cs zeroRet) →
       ns.foldlM (fun (cur, changed) n =>
         let init := if n = body.entry then some a0 else none
         let base' := phiBaseOf P f body r cur n init
         match cur.find? (·.n == n) with
         | some cs =>
           if base' == cs.base then some (cur, changed)
-          else (mkChain B structs P f fns body r n base').map fun cs' =>
+          else (mkChain B structs P f fns body r n base' zeroRet).map fun cs' =>
             (cur.map (fun x => if x.n == n then cs' else x), true)
         | none => none) (cur, ch) = some (cur', changed) →
-      ∀ cs ∈ cur', ChainFacts B structs P f fns body r cs from
+      ∀ cs ∈ cur', ChainFacts B structs P f fns body r cs zeroRet from
     H (blks.map (·.n)) blks false hblks h
   intro ns
   induction ns with
@@ -774,11 +908,11 @@ private theorem refineStep_facts {B : Budgets} {structs : List (String × List F
         · exact hcur y hy
 
 private theorem refineChains_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program}
-    {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} :
+    {f : HFunc} {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} {zeroRet : List String} :
     ∀ (fuel : Nat) {blks blks' : List ChainSh},
-    (∀ cs ∈ blks, ChainFacts B structs P f fns body r cs) →
-    refineChains B structs P f fns body r a0 fuel blks = some blks' →
-    ∀ cs ∈ blks', ChainFacts B structs P f fns body r cs
+    (∀ cs ∈ blks, ChainFacts B structs P f fns body r cs zeroRet) →
+    refineChains B structs P f fns body r a0 fuel blks zeroRet = some blks' →
+    ∀ cs ∈ blks', ChainFacts B structs P f fns body r cs zeroRet
   | 0, blks, blks', hblks, h => by
     simp only [refineChains, Option.some.injEq] at h
     exact h ▸ hblks
@@ -791,17 +925,19 @@ private theorem refineChains_facts {B : Budgets} {structs : List (String × List
     · cases hrest; exact hcur'
 
 theorem chainsOf_facts {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {f : HFunc}
-    {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} {blks : List ChainSh}
-    (h : chainsOf B structs P f fns body r a0 = some blks) : ∀ cs ∈ blks, ChainFacts B structs P f fns body r cs := by
+    {fns : List FnRec} {body : Body} {r : FnRec} {a0 : Abs} {blks : List ChainSh} {zeroRet : List String}
+    (h : chainsOf B structs P f fns body r a0 zeroRet = some blks) :
+    ∀ cs ∈ blks, ChainFacts B structs P f fns body r cs zeroRet := by
   unfold chainsOf at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨blks0, hinit, href⟩ := h
   refine refineChains_facts (blks0.length + 2) ?_ href
   generalize (order (nextOf f body r) (body.blocks.size + 1) body.entry ([], [])).2 = ns at hinit
-  suffices H : ∀ (ns : List BlockId) (acc : List ChainSh), (∀ cs ∈ acc, ChainFacts B structs P f fns body r cs) →
+  suffices H : ∀ (ns : List BlockId) (acc : List ChainSh),
+      (∀ cs ∈ acc, ChainFacts B structs P f fns body r cs zeroRet) →
       ns.foldlM (fun blks n => (mkChain B structs P f fns body r n (phiBaseOf P f body r blks n
-        (if n = body.entry then some a0 else none))).map (blks ++ [·])) acc = some blks0 →
-      ∀ cs ∈ blks0, ChainFacts B structs P f fns body r cs from
+        (if n = body.entry then some a0 else none)) zeroRet).map (blks ++ [·])) acc = some blks0 →
+      ∀ cs ∈ blks0, ChainFacts B structs P f fns body r cs zeroRet from
     H ns [] (fun _ h => absurd h List.not_mem_nil) hinit
   intro ns
   induction ns with
@@ -960,7 +1096,9 @@ theorem Inv.bindDead {G : W} {s : InterpState} {base : Nat} {P : Program} {b : B
     fun j hj => List.mem_append_right _ (h.varsIn j hj), h.body, h.flags, h.envSize, h.baseLe,
     fun k off len hw => let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨List.mem_append_right _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-    h.spent, h.extIn, h.extSnaps⟩
+    h.spent, h.extIn, h.extSnaps,
+    fun u k ht => let ⟨hu, tb, hs', he⟩ := h.tags u k ht
+      ⟨List.mem_append_right _ hu, tb, hs', by rwa [hag u hu]⟩⟩
 
 /-! ## The function -/
 
@@ -978,7 +1116,8 @@ def Shape.blks (sh : Shape) : List BlockSh := sh.chains.map (·.exitBlockSh)
 
 /-- The checker's reading of the plan `r` of a U function of `U` against the program `P`, the records of its callees in
     `fns` (see the header). -/
-def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option Shape :=
+def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec)
+    (zeroRet : List String := []) : Option Shape :=
   (U.func? r.symbol).bind fun f =>
   r.func?.bind fun fid =>
   (P.funcs[fid]?).bind fun func =>
@@ -986,7 +1125,7 @@ def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : F
   f.blocks.head?.bind fun pro =>
   (deadObjsIn f [] pro.body).bind fun zs =>
   (jump? pro.term).bind fun u0 =>
-  (chainsOf B U.structs P f fns body r (proAbs P body r f zs (!B.isEmpty))).bind fun chains =>
+  (chainsOf B U.structs P f fns body r (proAbs P body r f zs (!B.isEmpty)) zeroRet).bind fun chains =>
   (chains.find? (·.n == body.entry)).bind fun b0 =>
   if entryOk P body r f.params = true ∧ pro.phis = [] ∧ r.prologue = [] ∧
       helpersOk f r.helpers = true ∧ r.edges = [] ∧
@@ -994,8 +1133,9 @@ def shapeOfB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : F
       deadObjsIn f (liveUBlocks f r chains) pro.body = some zs ∧
       b0.u = u0 ∧ b0.entryBU.phis.isEmpty = true ∧ b0.blkN.params.isEmpty = true ∧
       Abs.le r (headAbsChain b0) (proAbs P body r f zs (!B.isEmpty)) = true ∧
-      chains.all (chainTermOk P U r chains) = true ∧
-      chains.all (fun cs => decide (cs.exit.spent ≤ budgetOf B r.symbol)) = true then
+      chains.all (chainTermOk P body U r chains) = true ∧
+      chains.all (fun cs => decide (cs.exit.spent ≤ budgetOf B r.symbol)) = true ∧
+      (!zeroRet.contains r.symbol || chains.all (fun cs => !isRetTerm cs.exitBU.term || cs.exit.spent == 0)) = true then
     some ⟨f, fid, body, pro, zs, chains⟩
   else none
 
@@ -1004,7 +1144,8 @@ def shapeOf (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option 
   shapeOfB [] P U fns r
 
 /-- What `shapeOfB` checks, as propositions. -/
-structure ShapeFacts (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) (sh : Shape) : Prop where
+structure ShapeFacts (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) (sh : Shape)
+    (zeroRet : List String := []) : Prop where
   func : U.func? r.symbol = some sh.f
   fid : r.func? = some sh.fid
   body : ∃ func, P.funcs[sh.fid]? = some func ∧ func.body? = some sh.body
@@ -1016,24 +1157,31 @@ structure ShapeFacts (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec
   b0 : ∃ b0 ∈ sh.chains, b0.n = sh.body.entry ∧ sh.pro.term = .base (.jump b0.u) ∧
     b0.entryBU.phis = [] ∧ b0.blkN.params = #[] ∧
     Abs.le r (headAbsChain b0) (proAbs P sh.body r sh.f sh.zs (!B.isEmpty)) = true
-  chains : ∀ cs ∈ sh.chains, ChainFacts B U.structs P sh.f fns sh.body r cs
-  terms : ∀ cs ∈ sh.chains, chainTermOk P U r sh.chains cs = true
+  chains : ∀ cs ∈ sh.chains, ChainFacts B U.structs P sh.f fns sh.body r cs zeroRet
+  terms : ∀ cs ∈ sh.chains, chainTermOk P sh.body U r sh.chains cs = true
   spentLe : ∀ cs ∈ sh.chains, cs.exit.spent ≤ budgetOf B r.symbol
+  zeroRetOk : zeroRet.contains r.symbol = true → ∀ cs ∈ sh.chains, isRetTerm cs.exitBU.term = true → cs.exit.spent = 0
 
 theorem shapeFacts {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} {sh : Shape}
-    (h : shapeOfB B P U fns r = some sh) : ShapeFacts B P U fns r sh := by
+    {zeroRet : List String}
+    (h : shapeOfB B P U fns r zeroRet = some sh) : ShapeFacts B P U fns r sh zeroRet := by
   simp only [shapeOfB, Option.bind_eq_some_iff] at h
   obtain ⟨f, hf, fid, hfid, func, hfunc, body, hbody, pro, hpro, zs, hzs, u0, hj, chains, hchains, b0, hb0, h⟩ := h
   split at h
   · next hc =>
     cases h
-    obtain ⟨he, hpp, -, hhelp, -, -, -, hu, hb0p, hb0a, hle, ht, hsp⟩ := hc
+    obtain ⟨he, hpp, -, hhelp, -, -, -, hu, hb0p, hb0a, hle, ht, hsp, hzr⟩ := hc
     have hn : b0.n = body.entry := by simpa using List.find?_some hb0
-    exact ⟨hf, hfid, ⟨func, hfunc, hbody⟩, he, hpro, hpp, hzs, hhelp,
+    refine ⟨hf, hfid, ⟨func, hfunc, hbody⟩, he, hpro, hpp, hzs, hhelp,
       ⟨b0, List.mem_of_find?_eq_some hb0, hn, by rw [jump?_some hj, hu],
         List.isEmpty_iff.mp hb0p, Array.isEmpty_iff.mp hb0a, hle⟩,
       chainsOf_facts hchains, List.all_eq_true.mp ht,
-      fun cs hcs => of_decide_eq_true (List.all_eq_true.mp hsp cs hcs)⟩
+      fun cs hcs => of_decide_eq_true (List.all_eq_true.mp hsp cs hcs), ?_⟩
+    intro hz cs hcs hrt
+    simp only [hz, Bool.not_true, Bool.false_or, List.all_eq_true] at hzr
+    have hc := hzr cs hcs
+    simp only [hrt, Bool.not_true, Bool.false_or, beq_iff_eq] at hc
+    exact hc
   · cases h
 
 /-! ## Facts of the checker's pieces -/
@@ -1070,13 +1218,51 @@ theorem segsOf_spec {r : FnRec} {bu : Nat} {body : List HStmt} :
       · cases h
     · cases h
 
+theorem segsOf_pos_le {r : FnRec} {bu : Nat} {body : List HStmt} :
+    ∀ {sts : List Statement} {pos : Nat} {segs : List (Statement × List HStmt)},
+    segsOf r bu body sts pos = some segs → pos ≤ body.length
+  | [], pos, _, h => by
+    simp only [segsOf] at h
+    split at h
+    · next hp => omega
+    · cases h
+  | _ :: _, pos, _, h => by
+    simp only [segsOf] at h
+    split at h
+    · split at h
+      · next hc => omega
+      · cases h
+    · cases h
+
+theorem segsOf_spec_tag {r : FnRec} {bu : Nat} {body : List HStmt} {iTag : HStmt}
+    {sts : List Statement} {pos : Nat} {segs : List (Statement × List HStmt)}
+    (hlast : body[body.length - 1]? = some iTag) (hlen : 0 < body.length)
+    (h : segsOf r bu (body.take (body.length - 1)) sts pos = some segs) :
+    segs.map (·.1) = sts ∧ body.drop pos = segs.flatMap (·.2) ++ [iTag] := by
+  obtain ⟨hm, hd⟩ := segsOf_spec h
+  have hpos : pos ≤ body.length - 1 := by
+    have := segsOf_pos_le h
+    simpa [List.length_take, Nat.min_eq_left (Nat.sub_le _ _)] using this
+  refine ⟨hm, ?_⟩
+  have hsplit : body = body.take (body.length - 1) ++ [iTag] := by
+    have hlt : body.length - 1 < body.length := by omega
+    have hdrop : body.drop (body.length - 1) = [iTag] := by
+      rw [List.drop_eq_getElem_cons hlt]
+      have hge : body[body.length - 1] = iTag := by
+        rw [List.getElem?_eq_getElem hlt] at hlast; exact Option.some.inj hlast
+      rw [hge, List.drop_of_length_le (by omega)]
+    conv_lhs => rw [← List.take_append_drop (body.length - 1) body, hdrop]
+  conv_lhs => rw [hsplit]
+  rw [List.drop_append_of_le_length (by simp [List.length_take]; omega), hd]
+
 theorem segsOk_append {B : Budgets} {structs : List (String × List Fe.Sonatina.Ty)} {P : Program} {fns : List FnRec}
-    {b : Body} {r : FnRec} :
+    {b : Body} {r : FnRec} {zeroRet : List String} :
     ∀ {pre : List (Statement × List HStmt)} {x : Statement × List HStmt} {post : List (Statement × List HStmt)}
       {a a' : Abs},
-    segsOkB B structs P fns b r a (pre ++ x :: post) = some a' →
-    ∃ a₁ a₂, segsOkB B structs P fns b r a pre = some a₁ ∧ stmtOkB B P fns b r a₁ x.1 x.2 structs = some a₂ ∧
-      segsOkB B structs P fns b r a₂ post = some a'
+    segsOkB B structs P fns b r a (pre ++ x :: post) zeroRet = some a' →
+    ∃ a₁ a₂, segsOkB B structs P fns b r a pre zeroRet = some a₁ ∧
+      stmtOkB B P fns b r a₁ x.1 x.2 structs zeroRet = some a₂ ∧
+      segsOkB B structs P fns b r a₂ post zeroRet = some a'
   | [], ⟨st, seg⟩, post, a, a', h => by
     simp only [List.nil_append, segsOkB] at h
     split at h

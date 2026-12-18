@@ -82,76 +82,76 @@ def anInst : HStmt := ⟨[(1, .struct "layout_1")], .base (.call "input" [])⟩
 #guard entryOk P draBody draRec draParams
 
 -- the store: the slot holds `v1`, a `CallData`
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (storeRoot 3) = some ⟨[(3, callData)], [1], stored, [], 0⟩
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (storeRoot 3) = some ⟨[(3, callData)], [1], stored, [], 0, []⟩
 
 -- a view of the slot: a snapshot of a `CallData`, held in `v1`
-#guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (viewRoot 6) = some ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0⟩
-#guard slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0⟩ (viewRoot 11) =
-  some ⟨[(11, .snap callData), (6, .snap callData), (3, callData)], [1], stored, [], 0⟩
+#guard slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (viewRoot 6) = some ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩
+#guard slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩ (viewRoot 11) =
+  some ⟨[(11, .snap callData), (6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩
 
 -- a load of the slot into 2 (a `CallData` the plan holds in `v1`)
-#guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (loadRoot 2) = some ⟨[(2, callData), (3, callData)], [1], stored, [], 0⟩
+#guard slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (loadRoot 2) = some ⟨[(2, callData), (3, callData)], [1], stored, [], 0, []⟩
 
 -- the class read is the slot state's, whatever the value's type: a view of a slot of words is a snapshot of a word
-#guard slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0⟩ (viewRoot 6) =
-  some ⟨[(6, .snap (.word 256 false)), (3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0⟩
+#guard slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0, []⟩ (viewRoot 6) =
+  some ⟨[(6, .snap (.word 256 false)), (3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0, []⟩
 
 -- a store drops the views the state had (6 and 11), and replaces the slot's entry
-#guard slot ⟨[(11, .snap callData), (6, .snap callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 3) =
-  some ⟨[(3, callData)], [1], stored, [], 0⟩
+#guard slot ⟨[(11, .snap callData), (6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩ (storeRoot 3) =
+  some ⟨[(3, callData)], [1], stored, [], 0, []⟩
 
 -- it drops every entry of a value whose latest is a view, so the earlier one does not come back
-#guard slot ⟨[(6, .snap callData), (6, callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 3) =
-  some ⟨[(3, callData)], [1], stored, [], 0⟩
+#guard slot ⟨[(6, .snap callData), (6, callData), (3, callData)], [1], stored, [], 0, []⟩ (storeRoot 3) =
+  some ⟨[(3, callData)], [1], stored, [], 0, []⟩
 
 /-! ## A store, refused -/
 
 -- a path into the slot
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (storeRoot 3 #[.field 0]) = none
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (storeRoot 3 #[.field 0]) = none
 
 -- a root the plan holds in an object, or erased
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (storeRoot 3) (r := { draRec with roots := [(0, .obj 0)] }) = none
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (storeRoot 3) (r := { draRec with roots := [(0, .erased)] }) = none
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (storeRoot 3) (r := { draRec with roots := [(0, .obj 0)] }) = none
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (storeRoot 3) (r := { draRec with roots := [(0, .erased)] }) = none
 
 -- a root that is no local slot and no parameter's place (a temporary)
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (storeRoot 3)
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (storeRoot 3)
   (b := { draBody with roots := #[⟨.temporary 3, 15, .memory, false⟩] }) = none
 
 -- a place that is no root
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ ⟨3, .store ⟨.capabilityTarget 0, #[], 15⟩ ⟨3, .move⟩⟩ = none
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ ⟨3, .store ⟨.capabilityTarget 0, #[], 15⟩ ⟨3, .move⟩⟩ = none
 
 -- a source not yet defined
-#guard slot ⟨[], [1], {}, [], 0⟩ (storeRoot 3) = none
+#guard slot ⟨[], [1], {}, [], 0, []⟩ (storeRoot 3) = none
 
 -- a source held nowhere
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (storeRoot 3) (r := { draRec with values := draRec.values.filter (·.1 != 3) }) = none
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (storeRoot 3) (r := { draRec with values := draRec.values.filter (·.1 != 3) }) = none
 
 -- a source of a class that reads a cell (a view), also when an earlier entry of it is of a `CallData`
-#guard slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 6) = none
-#guard slot ⟨[(3, .snap callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 3) = none
+#guard slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩ (storeRoot 6) = none
+#guard slot ⟨[(3, .snap callData), (3, callData)], [1], stored, [], 0, []⟩ (storeRoot 3) = none
 
 -- a U instruction carrying it
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (storeRoot 3) [anInst] = none
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (storeRoot 3) [anInst] = none
 
 /-! ## A view or a load, refused -/
 
 -- a slot not yet stored
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ (viewRoot 6) = none
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (viewRoot 6) = none
 
 -- a path into the slot
-#guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (viewRoot 6 #[.field 0]) = none
+#guard slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (viewRoot 6 #[.field 0]) = none
 
 -- a root the plan holds in an object
-#guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (viewRoot 6) (r := { draRec with roots := [(0, .obj 0)] }) = none
+#guard slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (viewRoot 6) (r := { draRec with roots := [(0, .obj 0)] }) = none
 
 -- a value U holds elsewhere than the slot
-#guard slot ⟨[(3, callData)], [1], { slots := [(0, .var 3, callData)] }, [], 0⟩ (viewRoot 6) = none
+#guard slot ⟨[(3, callData)], [1], { slots := [(0, .var 3, callData)] }, [], 0, []⟩ (viewRoot 6) = none
 
 -- a value not of the body
-#guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (viewRoot 100) = none
+#guard slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (viewRoot 100) = none
 
 -- a U instruction carrying it
-#guard slot ⟨[(3, callData)], [1], stored, [], 0⟩ (viewRoot 6) [anInst] = none
+#guard slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (viewRoot 6) [anInst] = none
 
 /-! ## The entry, refused -/
 
@@ -185,8 +185,8 @@ def erasedRec : FnRec := { draRec with params := [], values := draRec.values.fil
 #guard (entryAbs P placeBody placeRec draParams).slots == { slots := [(1, .var 0, .zeroRef)] }
 
 -- a store to the place, like one to a local slot
-#guard slot ⟨[(3, callData)], [1], {}, [], 0⟩ ⟨3, .store ⟨.root 1, #[], 15⟩ ⟨3, .move⟩⟩ (r := placeRec)
-  (b := placeBody) = some ⟨[(3, callData)], [1], { slots := [(1, .var 1, callData)] }, [], 0⟩
+#guard slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ ⟨3, .store ⟨.root 1, #[], 15⟩ ⟨3, .move⟩⟩ (r := placeRec)
+  (b := placeBody) = some ⟨[(3, callData)], [1], { slots := [(1, .var 1, callData)] }, [], 0, []⟩
 
 -- an argument the plan erases, its value held nowhere
 #guard entryOk P draBody erasedRec []
@@ -239,7 +239,7 @@ def exitSlots : SlotAbs := { slots := [(0, .var 1, callData), (2, .imm 8 1, .wor
 def viewPlace (c : ValueId) (path : Path := #[.field 0]) : IR.Place := ⟨.capabilityTarget c, path, 15⟩
 
 /-- The state after the view 6 of the slot. -/
-def viewed : Abs := ⟨[(6, .snap callData)], [1], stored, [], 0⟩
+def viewed : Abs := ⟨[(6, .snap callData)], [1], stored, [], 0, []⟩
 
 /-- The plan with 7 held in `v9`. -/
 def draRec7 : FnRec := { draRec with values := (7, .value 9) :: draRec.values }
@@ -254,19 +254,19 @@ def extract (o : Fe.Sonatina.Operand := .var 1) (k : Nat := 0) (u : Nat := 9) : 
 
 -- accepted: field 0 against `v9 = extract_value v1 0`; the whole, held in `v1` with no instruction
 #guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6) extract =
-  some ⟨[(7, .word 256 false), (6, .snap callData)], [9, 1], stored, [], 0⟩
+  some ⟨[(7, .word 256 false), (6, .snap callData)], [9, 1], stored, [], 0, []⟩
 #guard viewLoad0Ok P draBody { draRec with values := (7, .value 1) :: draRec.values } viewed 7 (viewPlace 6 #[]) =
-  some ⟨[(7, callData), (6, .snap callData)], [1], stored, [], 0⟩
+  some ⟨[(7, callData), (6, .snap callData)], [1], stored, [], 0, []⟩
 
 -- refused: a carrier not defined, of a class no view's, a view of no aggregate
-#guard viewLoad1Ok P draBody draRec7 ⟨[], [1], stored, [], 0⟩ 7 (viewPlace 6) extract = none
-#guard viewLoad1Ok P draBody draRec7 ⟨[(6, callData)], [1], stored, [], 0⟩ 7 (viewPlace 6) extract = none
-#guard viewLoad1Ok P draBody draRec7 ⟨[(6, .snap (.word 256 false))], [1], stored, [], 0⟩ 7 (viewPlace 6) extract = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[], [1], stored, [], 0, []⟩ 7 (viewPlace 6) extract = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[(6, callData)], [1], stored, [], 0, []⟩ 7 (viewPlace 6) extract = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[(6, .snap (.word 256 false))], [1], stored, [], 0, []⟩ 7 (viewPlace 6) extract = none
 
 -- refused: a field past the class's fields; past the target type's (a class of two fields)
 #guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6 #[.field 1]) (extract (k := 1)) = none
 #guard viewLoad1Ok P draBody draRec7 ⟨[(6, .snap (.agg (.cons (.word 256 false) (.cons (.word 8 false) .nil))))], [1],
-  stored, [], 0⟩ 7 (viewPlace 6 #[.field 1]) (extract (k := 1)) = none
+  stored, [], 0, []⟩ 7 (viewPlace 6 #[.field 1]) (extract (k := 1)) = none
 
 -- refused: another U operand, another index, a U value the state holds
 #guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6) (extract (o := .var 2)) = none
@@ -281,20 +281,20 @@ def extract (o : Fe.Sonatina.Operand := .var 1) (k : Nat := 0) (u : Nat := 9) : 
 
 -- refused: a path of two steps; a carrier of a type that is no capability (the slot's root, value 3)
 #guard viewLoad1Ok P draBody draRec7 viewed 7 (viewPlace 6 #[.field 0, .field 0]) extract = none
-#guard viewLoad1Ok P draBody draRec7 ⟨[(3, .snap callData)], [1], stored, [], 0⟩ 7 (viewPlace 3) extract = none
+#guard viewLoad1Ok P draBody draRec7 ⟨[(3, .snap callData)], [1], stored, [], 0, []⟩ 7 (viewPlace 3) extract = none
 
 -- refused: the view after a store to the slot, which drops it (the store itself accepted)
-#guard (slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 3)).isSome
-#guard ((slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 3)).bind fun a =>
+#guard (slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩ (storeRoot 3)).isSome
+#guard ((slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩ (storeRoot 3)).bind fun a =>
   viewLoad1Ok P draBody draRec7 a 7 (viewPlace 6) extract) = none
-#guard ((slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0⟩ (storeRoot 3)).bind fun a =>
+#guard ((slot ⟨[(6, .snap callData), (3, callData)], [1], stored, [], 0, []⟩ (storeRoot 3)).bind fun a =>
   slot a ⟨7, .define 7 (.load (viewPlace 6) .copy)⟩ [extract] (r := draRec7)) = none
 
 -- the dispatcher takes both: field 0 with its instruction, the whole with none
 #guard slot viewed ⟨7, .define 7 (.load (viewPlace 6) .copy)⟩ [extract] (r := draRec7) =
-  some ⟨[(7, .word 256 false), (6, .snap callData)], [9, 1], stored, [], 0⟩
+  some ⟨[(7, .word 256 false), (6, .snap callData)], [9, 1], stored, [], 0, []⟩
 #guard slot viewed ⟨7, .define 7 (.load (viewPlace 6 #[]) .copy)⟩ (r := { draRec with values := (7, .value 1) ::
-  draRec.values }) = some ⟨[(7, callData), (6, .snap callData)], [1], stored, [], 0⟩
+  draRec.values }) = some ⟨[(7, callData), (6, .snap callData)], [1], stored, [], 0, []⟩
 
 -- refused: the whole, held elsewhere, or with a path
 #guard viewLoad0Ok P draBody draRec7 viewed 7 (viewPlace 6 #[]) = none
@@ -340,7 +340,7 @@ def stoRec : FnRec :=
   { draRec with roots := [(0, .param 3), (1, .param 4)], values := [(0, .value 3), (1, .value 9)] }
 
 /-- Initial checker state for the storage borrow tests. -/
-def stoAbs : Abs := ⟨[], [3, 4], {}, [], 0⟩
+def stoAbs : Abs := ⟨[], [3, 4], {}, [], 0, []⟩
 
 /-- `u = add vp (imm 256 n)`. -/
 def addOff (vp n : Nat) (u : Nat := 9) : HStmt :=
@@ -360,17 +360,17 @@ def borrowStmt (v k : Nat) (path : Path := #[]) (kind : BorrowKind := .mut)
 
 -- accepted (S4a): whole storage borrow (`path = []`, no U instruction)
 #guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 0 0 #[] .ref (some .storage)) [] =
-  some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩
+  some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩
 
 -- accepted (S4a): storage field borrow at offset 0 (no U instruction)
 #guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 0 0 #[.field 0]) [] =
-  some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩
+  some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩
 
 -- accepted (S4a): storage field borrow at nonzero offset `n = 1` (`add vp n`, either operand order)
 #guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 0 #[.field 1]) [addOff 3 1] =
-  some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}, [], 0⟩
+  some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}, [], 0, []⟩
 #guard slotOk stoProg stoBody stoRec stoAbs (borrowStmt 1 0 #[.field 1]) [addOffRev 3 1] =
-  some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}, [], 0⟩
+  some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}, [], 0, []⟩
 
 -- refused (D4): `end` with a U instruction
 #guard slot stoAbs ⟨0, .end 0⟩ [anInst] = none
@@ -399,60 +399,60 @@ def capViewStmt (v c : ValueId) (path : Path := #[]) (pty : TypeId := 0) (id : N
 #guard stmtAt draBody 0 == capViewStmt 1 0 (pty := (viewTarget? P draBody 0).getD 0) (id := 0)
 
 -- accepted (C9): `zeroRef` carrier (`Evm`), erased view (`r.val 1 = none`)
-#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (stmtAt draBody 0) =
-  some ⟨[(1, .erasedCap), (0, .zeroRef)], [0], {}, [], 0⟩
+#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (stmtAt draBody 0) =
+  some ⟨[(1, .erasedCap), (0, .zeroRef)], [0], {}, [], 0, []⟩
 
 -- accepted (C9): `zeroRef` carrier, non-erased view held in the carrier's operand
-#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (stmtAt draBody 0)
+#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (stmtAt draBody 0)
   (r := { draRec with values := (1, .value 0) :: draRec.values }) =
-  some ⟨[(1, .zeroRef), (0, .zeroRef)], [0], {}, [], 0⟩
+  some ⟨[(1, .zeroRef), (0, .zeroRef)], [0], {}, [], 0, []⟩
 
 -- accepted (C9): `snap C` carrier, held in the carrier's operand
 #guard slot viewed (capViewStmt 7 6)
   (r := { draRec with values := (7, .value 1) :: draRec.values }) =
-  some ⟨[(7, .snap callData), (6, .snap callData)], [1], stored, [], 0⟩
+  some ⟨[(7, .snap callData), (6, .snap callData)], [1], stored, [], 0, []⟩
 
 -- accepted (C9): `stateRef .storage` carrier, target pinned to no other space, held in the carrier's operand
 #guard slotOk stoProg stoBody { stoRec with values := [(0, .value 3), (1, .value 3)] }
-  ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ (capViewStmt 1 0) [] =
-  some ⟨[(1, .stateRef .storage), (0, .stateRef .storage)], [3, 4], {}, [], 0⟩
+  ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ (capViewStmt 1 0) [] =
+  some ⟨[(1, .stateRef .storage), (0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩
 
 -- refused (C9): non-empty path
-#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (capViewStmt 1 0 #[.field 0]) = none
+#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (capViewStmt 1 0 #[.field 0]) = none
 #guard slot viewed (capViewStmt 7 6 #[.field 0])
   (r := { draRec with values := (7, .value 1) :: draRec.values }) = none
 #guard slotOk stoProg stoBody { stoRec with values := [(0, .value 3), (1, .value 3)] }
-  ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ (capViewStmt 1 0 #[.field 0]) [] = none
+  ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ (capViewStmt 1 0 #[.field 0]) [] = none
 
 -- refused (C9): missing `viewTarget?` (non-capability type or missing value)
-#guard slot ⟨[(3, .zeroRef)], [1], {}, [], 0⟩ (capViewStmt 1 3) = none
-#guard slot ⟨[(99, .zeroRef)], [0], {}, [], 0⟩ (capViewStmt 1 99) = none
+#guard slot ⟨[(3, .zeroRef)], [1], {}, [], 0, []⟩ (capViewStmt 1 3) = none
+#guard slot ⟨[(99, .zeroRef)], [0], {}, [], 0, []⟩ (capViewStmt 1 99) = none
 
 -- accepted (C9): `snap` and `stateRef` carriers with erased view (`r.val v = none`)
 example : slot viewed (capViewStmt 7 6) (r := { draRec with values := draRec.values.filter (·.1 != 7) }) =
-    some ⟨[(7, .erasedCap), (6, .snap callData)], [1], stored, [], 0⟩ := by decide +kernel
+    some ⟨[(7, .erasedCap), (6, .snap callData)], [1], stored, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg stoBody { stoRec with values := [(0, .value 3)] }
-    ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ (capViewStmt 1 0) [] =
-    some ⟨[(1, .erasedCap), (0, .stateRef .storage)], [3, 4], {}, [], 0⟩ := by decide +kernel
+    ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ (capViewStmt 1 0) [] =
+    some ⟨[(1, .erasedCap), (0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ := by decide +kernel
 
 -- refused (C9): wrong U value (different operand or immediate)
-#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (stmtAt draBody 0)
+#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (stmtAt draBody 0)
   (r := { draRec with values := (1, .value 2) :: draRec.values }) = none
 #guard slot viewed (capViewStmt 7 6) (r := draRec7) = none
-#guard slotOk stoProg stoBody stoRec ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ (capViewStmt 1 0) [] = none
+#guard slotOk stoProg stoBody stoRec ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ (capViewStmt 1 0) [] = none
 
 -- refused (C9): `stateRef` target pinned to another space
 #guard slotOk { stoProg with types := stoProg.types.modify 0 fun t => { t with pinned := some .transient } }
   stoBody { stoRec with values := [(0, .value 3), (1, .value 3)] }
-  ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ (capViewStmt 1 0) [] = none
+  ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ (capViewStmt 1 0) [] = none
 
 -- refused (C9): carrier not defined, or of unsupported class, or result out of bounds
-#guard slot ⟨[], [0], {}, [], 0⟩ (stmtAt draBody 0) = none
-#guard slot ⟨[(0, .word 256 false)], [0], {}, [], 0⟩ (stmtAt draBody 0) = none
-#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (capViewStmt 100 0) = none
+#guard slot ⟨[], [0], {}, [], 0, []⟩ (stmtAt draBody 0) = none
+#guard slot ⟨[(0, .word 256 false)], [0], {}, [], 0, []⟩ (stmtAt draBody 0) = none
+#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (capViewStmt 100 0) = none
 
 -- refused (C9): 1 U instruction
-#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (stmtAt draBody 0) [anInst] = none
+#guard slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (stmtAt draBody 0) [anInst] = none
 #guard slot viewed (capViewStmt 7 6) [extract]
   (r := { draRec with values := (7, .value 1) :: draRec.values }) = none
 
@@ -464,36 +464,36 @@ def rootLoadStmt (v k : ValueId) (path : Path := #[.field 0]) (pty : TypeId := 1
   ⟨v, .define v (.load ⟨.root k, path, pty⟩ .copy)⟩
 
 -- accepted (C8 field load): `load (root 0) [.field 0]` against `v9 = extract_value v1 0`
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [extract] (r := draRec7) =
-    some ⟨[(7, .word 256 false), (3, callData)], [9, 1], stored, [], 0⟩ := by decide +kernel
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [extract] (r := draRec7) =
+    some ⟨[(7, .word 256 false), (3, callData)], [9, 1], stored, [], 0, []⟩ := by decide +kernel
 
 -- refused (C8 field load): slot not stored, or holds non-aggregate class
-example : slot ⟨[(3, callData)], [1], {}, [], 0⟩ (rootLoadStmt 7 0) [extract] (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0⟩ (rootLoadStmt 7 0) [extract]
+example : slot ⟨[(3, callData)], [1], {}, [], 0, []⟩ (rootLoadStmt 7 0) [extract] (r := draRec7) = none := by decide +kernel
+example : slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .word 256 false)] }, [], 0, []⟩ (rootLoadStmt 7 0) [extract]
     (r := draRec7) = none := by decide +kernel
 
 -- refused (C8 field load): field index past class's fields, or past root type's fields
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0 #[.field 1]) [extract (k := 1)]
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0 #[.field 1]) [extract (k := 1)]
     (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .agg (.cons (.word 256 false) (.cons (.word 8 false) .nil)))] }, [], 0⟩
+example : slot ⟨[(3, callData)], [1], { slots := [(0, .var 1, .agg (.cons (.word 256 false) (.cons (.word 8 false) .nil)))] }, [], 0, []⟩
     (rootLoadStmt 7 0 #[.field 1]) [extract (k := 1)] (r := draRec7) = none := by decide +kernel
 
 -- refused (C8 field load): non-SSA slot root (`temporary`), wrong U operand, wrong index, U dst in `dU`
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [extract]
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [extract]
     (b := { draBody with roots := #[⟨.temporary 3, 15, .memory, false⟩] }) (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [extract (o := .var 2)]
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [extract (o := .var 2)]
     (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [extract (k := 1)]
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [extract (k := 1)]
     (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [extract (u := 1)]
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [extract (u := 1)]
     (r := { draRec with values := (7, .value 1) :: draRec.values }) = none := by decide +kernel
 
 -- refused (C8 field load): value held elsewhere, out of bounds, 0 U instructions, wrong instruction
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [extract] = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 100 0) [extract]
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [extract] = none := by decide +kernel
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 100 0) [extract]
     (r := { draRec with values := (100, .value 9) :: draRec.values }) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [] (r := draRec7) = none := by decide +kernel
-example : slot ⟨[(3, callData)], [1], stored, [], 0⟩ (rootLoadStmt 7 0) [anInst] (r := draRec7) = none := by decide +kernel
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [] (r := draRec7) = none := by decide +kernel
+example : slot ⟨[(3, callData)], [1], stored, [], 0, []⟩ (rootLoadStmt 7 0) [anInst] (r := draRec7) = none := by decide +kernel
 
 /-! ## State field loads/stores (`evm_sload`, `evm_sstore`, `evm_tload`, `evm_tstore`) and capability borrows -/
 
@@ -570,104 +570,104 @@ def capBorrowStmt (v c : ValueId) (path : Path := #[]) (kind : BorrowKind := .mu
   ⟨v, .define v (.borrow ⟨.capabilityTarget c, path, 4⟩ kind none)⟩
 
 -- accepted (`stateLoadOk`): storage root `[.field 0]`, 2-step `[.field 0, .field 0]`, transient root `[.field 0]`
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 4, 5, 6, 7], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 4, 5, 6, 7], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0]) [sloadInst (.var 3) 9] =
-    some ⟨[(3, .word 256 false)], [9, 3, 4, 5, 6, 7], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 4, 5, 6, 7], {}, [], 0⟩
+    some ⟨[(3, .word 256 false)], [9, 3, 4, 5, 6, 7], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 4, 5, 6, 7], {}, [], 0, []⟩
     (loadRootPath 3 2 #[.field 0, .field 0]) [sloadInst (.var 5) 9] =
-    some ⟨[(3, .word 256 false)], [9, 3, 4, 5, 6, 7], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 4, 5, 6, 7], {}, [], 0⟩
+    some ⟨[(3, .word 256 false)], [9, 3, 4, 5, 6, 7], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 4, 5, 6, 7], {}, [], 0, []⟩
     (loadRootPath 3 3 #[.field 0]) [tloadInst (.var 6) 9] =
-    some ⟨[(3, .word 256 false)], [9, 3, 4, 5, 6, 7], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(3, .word 256 false)], [9, 3, 4, 5, 6, 7], {}, [], 0, []⟩ := by decide +kernel
 
 -- accepted (`stateLoadOk`): capabilityTarget `[]`, `[.field 0]`, `[.field 0, .field 0]`, storage and transient
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(0, .stateRef .storage)], [3], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(0, .stateRef .storage)], [3], {}, [], 0, []⟩
     (loadCapPath 3 0 #[]) [sloadInst (.var 3) 9] =
-    some ⟨[(3, .word 256 false), (0, .stateRef .storage)], [9, 3], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0⟩
+    some ⟨[(3, .word 256 false), (0, .stateRef .storage)], [9, 3], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0, []⟩
     (loadCapPath 3 1 #[.field 0]) [sloadInst (.var 5) 9] =
-    some ⟨[(3, .word 256 false), (1, .stateRef .storage)], [9, 5], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(2, .stateRef .storage)], [5], {}, [], 0⟩
+    some ⟨[(3, .word 256 false), (1, .stateRef .storage)], [9, 5], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(2, .stateRef .storage)], [5], {}, [], 0, []⟩
     (loadCapPath 3 2 #[.field 0, .field 0]) [sloadInst (.var 5) 9] =
-    some ⟨[(3, .word 256 false), (2, .stateRef .storage)], [9, 5], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .transient)], [5], {}, [], 0⟩
+    some ⟨[(3, .word 256 false), (2, .stateRef .storage)], [9, 5], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .transient)], [5], {}, [], 0, []⟩
     (loadCapPath 3 1 #[.field 0]) [tloadInst (.var 5) 9] =
-    some ⟨[(3, .word 256 false), (1, .stateRef .transient)], [9, 5], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(3, .word 256 false), (1, .stateRef .transient)], [9, 5], {}, [], 0, []⟩ := by decide +kernel
 
 -- accepted (`stateStoreOk`): root & capabilityTarget, storage & transient, `[]`, `[.field 0]`, `[.field 0, .field 0]`
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0] 4) [sstoreInst (.var 3) (.var 8)] =
-    some ⟨[(4, .word 256 false)], [3, 8], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [5, 8], {}, [], 0⟩
+    some ⟨[(4, .word 256 false)], [3, 8], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [5, 8], {}, [], 0, []⟩
     (storeRootPath 2 #[.field 0, .field 0] 4) [sstoreInst (.var 5) (.var 8)] =
-    some ⟨[(4, .word 256 false)], [5, 8], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [6, 8], {}, [], 0⟩
+    some ⟨[(4, .word 256 false)], [5, 8], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [6, 8], {}, [], 0, []⟩
     (storeRootPath 3 #[.field 0] 4) [tstoreInst (.var 6) (.var 8)] =
-    some ⟨[(4, .word 256 false)], [6, 8], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(0, .stateRef .storage), (4, .word 256 false)], [3, 8], {}, [], 0⟩
+    some ⟨[(4, .word 256 false)], [6, 8], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(0, .stateRef .storage), (4, .word 256 false)], [3, 8], {}, [], 0, []⟩
     (storeCapPath 0 #[] 4) [sstoreInst (.var 3) (.var 8)] =
-    some ⟨[(0, .stateRef .storage), (4, .word 256 false)], [3, 8], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage), (4, .word 256 false)], [5, 8], {}, [], 0⟩
+    some ⟨[(0, .stateRef .storage), (4, .word 256 false)], [3, 8], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage), (4, .word 256 false)], [5, 8], {}, [], 0, []⟩
     (storeCapPath 1 #[.field 0] 4) [sstoreInst (.var 5) (.var 8)] =
-    some ⟨[(1, .stateRef .storage), (4, .word 256 false)], [5, 8], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .transient), (4, .word 256 false)], [5, 8], {}, [], 0⟩
+    some ⟨[(1, .stateRef .storage), (4, .word 256 false)], [5, 8], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .transient), (4, .word 256 false)], [5, 8], {}, [], 0, []⟩
     (storeCapPath 1 #[.field 0] 4) [tstoreInst (.var 5) (.var 8)] =
-    some ⟨[(1, .stateRef .transient), (4, .word 256 false)], [5, 8], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(1, .stateRef .transient), (4, .word 256 false)], [5, 8], {}, [], 0, []⟩ := by decide +kernel
 
 -- refused (`stateLoadOk` / `stateStoreOk`): nonzero slot offset, packed lane, newtype, space/op mismatch, 0 insts
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 1]) [sloadInst (.var 3) 9] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [4], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [4], {}, [], 0, []⟩
     (loadRootPath 3 1 #[.field 0]) [sloadInst (.var 4) 9] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [7], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [7], {}, [], 0, []⟩
     (loadRootPath 3 4 #[.field 0]) [sloadInst (.var 7) 9] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0]) [tloadInst (.var 3) 9] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [6], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [6], {}, [], 0, []⟩
     (loadRootPath 3 3 #[.field 0]) [sloadInst (.var 6) 9] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 9], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[], [3, 9], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0]) [sloadInst (.var 3) 9] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 1] 4) [sstoreInst (.var 3) (.var 8)] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0] 4) [tstoreInst (.var 3) (.var 8)] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 8 false)], [3, 8], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 8 false)], [3, 8], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0] 4) [sstoreInst (.var 3) (.var 8)] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(4, .word 256 false)], [3, 8], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0] 4) [] = none := by decide +kernel
 
 -- accepted (`provBorrowOk` capability & transient borrows)
-example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .ref) [] =
-    some ⟨[(1, .erasedCap), (0, .zeroRef)], [0], {}, [], 0⟩ := by decide +kernel
-example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .ref) []
+example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (capBorrowStmt 1 0 #[] .ref) [] =
+    some ⟨[(1, .erasedCap), (0, .zeroRef)], [0], {}, [], 0, []⟩ := by decide +kernel
+example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (capBorrowStmt 1 0 #[] .ref) []
     (r := { draRec with values := (1, .value 0) :: draRec.values }) =
-    some ⟨[(1, .zeroRef), (0, .zeroRef)], [0], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(1, .zeroRef), (0, .zeroRef)], [0], {}, [], 0, []⟩ := by decide +kernel
 example : slot viewed (capBorrowStmt 7 6 #[] .mut) []
     (r := { draRec with values := (7, .value 1) :: draRec.values }) =
-    some ⟨[(7, .snap callData), (6, .snap callData)], [1], stored, [], 0⟩ := by decide +kernel
+    some ⟨[(7, .snap callData), (6, .snap callData)], [1], stored, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(0, .value 3), (1, .value 3)] }
-    ⟨[(0, .stateRef .storage)], [3], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .mut) [] =
-    some ⟨[(1, .stateRef .storage), (0, .stateRef .storage)], [3], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0⟩
+    ⟨[(0, .stateRef .storage)], [3], {}, [], 0, []⟩ (capBorrowStmt 1 0 #[] .mut) [] =
+    some ⟨[(1, .stateRef .storage), (0, .stateRef .storage)], [3], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0, []⟩
     (capBorrowStmt 3 1 #[.field 1] .mut) [addOff 5 1] =
-    some ⟨[(3, .stateRef .storage), (1, .stateRef .storage)], [9, 5], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .transient)], [5], {}, [], 0⟩
+    some ⟨[(3, .stateRef .storage), (1, .stateRef .storage)], [9, 5], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .transient)], [5], {}, [], 0, []⟩
     (capBorrowStmt 3 1 #[.field 1] .ref) [addOffRev 5 1] =
-    some ⟨[(3, .stateRef .transient), (1, .stateRef .transient)], [9, 5], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(3, .stateRef .transient), (1, .stateRef .transient)], [9, 5], {}, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(0, .value 6), (1, .value 9)] }
-    ⟨[], [6], {}, [], 0⟩ (borrowStmt 0 3 #[] .mut) [] =
-    some ⟨[(0, .stateRef .transient)], [6], {}, [], 0⟩ := by decide +kernel
+    ⟨[], [6], {}, [], 0, []⟩ (borrowStmt 0 3 #[] .mut) [] =
+    some ⟨[(0, .stateRef .transient)], [6], {}, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(0, .value 6), (1, .value 9)] }
-    ⟨[], [6], {}, [], 0⟩ (borrowStmt 1 3 #[.field 1] .mut) [addOff 6 1] =
-    some ⟨[(1, .stateRef .transient)], [9, 6], {}, [], 0⟩ := by decide +kernel
+    ⟨[], [6], {}, [], 0, []⟩ (borrowStmt 1 3 #[.field 1] .mut) [addOff 6 1] =
+    some ⟨[(1, .stateRef .transient)], [9, 6], {}, [], 0, []⟩ := by decide +kernel
 
 -- refused (`provBorrowOk`): `mut` borrow on `zeroRef`, 0-inst `[.field 0]` on `capabilityTarget`, wrong offset, `u ∈ dU`
-example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .mut) [] = none := by decide +kernel
+example : slot ⟨[(0, .zeroRef)], [0], {}, [], 0, []⟩ (capBorrowStmt 1 0 #[] .mut) [] = none := by decide +kernel
 example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(1, .value 5), (3, .value 5)] }
-    ⟨[(1, .stateRef .storage)], [5], {}, [], 0⟩ (capBorrowStmt 3 1 #[.field 0] .mut) [] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0⟩
+    ⟨[(1, .stateRef .storage)], [5], {}, [], 0, []⟩ (capBorrowStmt 3 1 #[.field 0] .mut) [] = none := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0, []⟩
     (capBorrowStmt 3 1 #[.field 1] .mut) [addOff 5 2] = none := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5, 9], {}, [], 0⟩
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5, 9], {}, [], 0, []⟩
     (capBorrowStmt 3 1 #[.field 1] .mut) [addOff 5 1] = none := by decide +kernel
 
 
@@ -691,49 +691,49 @@ def rootProvRec : FnRec :=
 def viewRootStmt (v k : ValueId) (path : Path := #[]) : Statement :=
   ⟨v, .define v (.makeView ⟨.root k, path, 4⟩ .read)⟩
 
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (viewRootStmt 0 0) [] =
-    some ⟨[(0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (borrowStmt 0 0 #[] .ref) [] =
-    some ⟨[(0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (borrowStmt 0 0 #[] .mut) [] =
-    some ⟨[(0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
-example : slot ⟨[(0, .erasedCap)], [], {}, [], 0⟩ (capBorrowStmt 1 0 #[] .mut) [] =
-    some ⟨[(1, .erasedCap), (0, .erasedCap)], [], {}, [], 0⟩ := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (viewRootStmt 0 0) [] =
+    some ⟨[(0, .erasedCap)], [], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (borrowStmt 0 0 #[] .ref) [] =
+    some ⟨[(0, .erasedCap)], [], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (borrowStmt 0 0 #[] .mut) [] =
+    some ⟨[(0, .erasedCap)], [], {}, [], 0, []⟩ := by decide +kernel
+example : slot ⟨[(0, .erasedCap)], [], {}, [], 0, []⟩ (capBorrowStmt 1 0 #[] .mut) [] =
+    some ⟨[(1, .erasedCap), (0, .erasedCap)], [], {}, [], 0, []⟩ := by decide +kernel
 
 -- refused (`rootProvider`): non-empty path, non-erased value, param root, non-`rootProvider` root, out-of-bounds, 1 inst
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (viewRootStmt 0 0 #[.field 0]) [] = none := by
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (viewRootStmt 0 0 #[.field 0]) [] = none := by
   decide +kernel
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (borrowStmt 0 0 #[.field 0] .mut) [] = none := by
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (borrowStmt 0 0 #[.field 0] .mut) [] = none := by
   decide +kernel
 example : slotOk rootProvProg rootProvBody { rootProvRec with values := [(0, .value 0)] }
-    ⟨[], [], {}, [], 0⟩ (viewRootStmt 0 0) [] = none := by decide +kernel
+    ⟨[], [], {}, [], 0, []⟩ (viewRootStmt 0 0) [] = none := by decide +kernel
 example : slotOk rootProvProg rootProvBody { rootProvRec with values := [(0, .value 0)] }
-    ⟨[], [], {}, [], 0⟩ (borrowStmt 0 0 #[] .mut) [] = none := by decide +kernel
+    ⟨[], [], {}, [], 0, []⟩ (borrowStmt 0 0 #[] .mut) [] = none := by decide +kernel
 example : slotOk rootProvProg rootProvBody { rootProvRec with roots := [(0, .param 3)] }
-    ⟨[], [3], {}, [], 0⟩ (viewRootStmt 0 0) [] = none := by decide +kernel
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (viewRootStmt 0 1) [] = none := by decide +kernel
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (borrowStmt 0 2 #[] .mut) [] = none := by
+    ⟨[], [3], {}, [], 0, []⟩ (viewRootStmt 0 0) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (viewRootStmt 0 1) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (borrowStmt 0 2 #[] .mut) [] = none := by
   decide +kernel
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (viewRootStmt 1 0) [] = none := by decide +kernel
-example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0⟩ (viewRootStmt 0 0) [anInst] = none := by
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (viewRootStmt 1 0) [] = none := by decide +kernel
+example : slotOk rootProvProg rootProvBody rootProvRec ⟨[], [], {}, [], 0, []⟩ (viewRootStmt 0 0) [anInst] = none := by
   decide +kernel
 
 -- accepted (`slotOk`): storage/transient provider `makeView` (0 and 1 insts) and `capabilityTarget` 1-inst `makeView`
 example : slotOk stoProg stoBody stoRec stoAbs (viewRootStmt 0 0 #[]) [] =
-    some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg stoBody stoRec stoAbs (viewRootStmt 0 0 #[.field 0]) [] =
-    some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(0, .stateRef .storage)], [3, 4], {}, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg stoBody stoRec stoAbs (viewRootStmt 1 0 #[.field 1]) [addOff 3 1] =
-    some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(1, .stateRef .storage)], [9, 3, 4], {}, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(0, .value 6), (1, .value 9)] }
-    ⟨[], [6], {}, [], 0⟩ (viewRootStmt 0 3 #[]) [] =
-    some ⟨[(0, .stateRef .transient)], [6], {}, [], 0⟩ := by decide +kernel
+    ⟨[], [6], {}, [], 0, []⟩ (viewRootStmt 0 3 #[]) [] =
+    some ⟨[(0, .stateRef .transient)], [6], {}, [], 0, []⟩ := by decide +kernel
 example : slotOk stoProg2 stoBody2 { stoRec2 with values := [(0, .value 6), (1, .value 9)] }
-    ⟨[], [6], {}, [], 0⟩ (viewRootStmt 1 3 #[.field 1]) [addOff 6 1] =
-    some ⟨[(1, .stateRef .transient)], [9, 6], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0⟩
+    ⟨[], [6], {}, [], 0, []⟩ (viewRootStmt 1 3 #[.field 1]) [addOff 6 1] =
+    some ⟨[(1, .stateRef .transient)], [9, 6], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg2 stoBody2 stoRec2 ⟨[(1, .stateRef .storage)], [5], {}, [], 0, []⟩
     (capViewStmt 3 1 #[.field 1]) [addOff 5 1] =
-    some ⟨[(3, .stateRef .storage), (1, .stateRef .storage)], [9, 5], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(3, .stateRef .storage), (1, .stateRef .storage)], [9, 5], {}, [], 0, []⟩ := by decide +kernel
 
 -- refused (`makeView` on storage/transient): nonzero offset at 0 insts, packed lane, wrong offset
 example : slotOk stoProg stoBody { stoRec with values := [(1, .value 3)] } stoAbs
@@ -785,86 +785,86 @@ def subOff (vp n : Nat) (u : Nat := 9) : HStmt :=
   ⟨[(u, .int 256)], .base (.bin .sub (.var vp) (.imm 256 n))⟩
 
 -- accepted (`stateLoad2Ok`): `.root` storage (`[.field 1]`, `[.field 1, .field 1]`) & transient, both `add` orders
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [addOff 3 1 9, sloadInst (.var 9) 10] =
-    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 1, .field 1]) [addOffRev 3 3 9, sloadInst (.var 9) 10] =
-    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 1 #[.field 1]) [addOff 4 1 9, tloadInst (.var 9) 10] =
-    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 1 #[.field 1]) [addOffRev 4 1 9, tloadInst (.var 9) 10] =
-    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(3, .word 256 false)], [10, 9, 3, 4], {}, [], 0, []⟩ := by decide +kernel
 
 -- accepted (`stateLoad2Ok`): `.capabilityTarget` storage (multi-field) & transient, both `add` orders
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(0, .stateRef .storage)], [7], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(0, .stateRef .storage)], [7], {}, [], 0, []⟩
     (loadCapPath 3 0 #[.field 1, .field 1]) [addOff 7 3 9, sloadInst (.var 9) 10] =
-    some ⟨[(3, .word 256 false), (0, .stateRef .storage)], [10, 9, 7], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(1, .stateRef .transient)], [8], {}, [], 0⟩
+    some ⟨[(3, .word 256 false), (0, .stateRef .storage)], [10, 9, 7], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(1, .stateRef .transient)], [8], {}, [], 0, []⟩
     (loadCapPath 3 1 #[.field 1]) [addOffRev 8 1 9, tloadInst (.var 9) 10] =
-    some ⟨[(3, .word 256 false), (1, .stateRef .transient)], [10, 9, 8], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(3, .word 256 false), (1, .stateRef .transient)], [10, 9, 8], {}, [], 0, []⟩ := by decide +kernel
 
 -- accepted (`stateStore2Ok`): `.root` and `.capabilityTarget`, storage & transient, multi-field, both `add` orders
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 1, .field 1] 4) [addOff 3 3 9, sstoreInst (.var 9) (.var 11)] =
-    some ⟨[(4, .word 256 false)], [9, 3, 11], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [4, 11], {}, [], 0⟩
+    some ⟨[(4, .word 256 false)], [9, 3, 11], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [4, 11], {}, [], 0, []⟩
     (storeRootPath 1 #[.field 1] 4) [addOffRev 4 1 9, tstoreInst (.var 9) (.var 11)] =
-    some ⟨[(4, .word 256 false)], [9, 4, 11], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(0, .stateRef .storage), (4, .word 256 false)], [7, 11], {}, [], 0⟩
+    some ⟨[(4, .word 256 false)], [9, 4, 11], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(0, .stateRef .storage), (4, .word 256 false)], [7, 11], {}, [], 0, []⟩
     (storeCapPath 0 #[.field 1, .field 1] 4) [addOffRev 7 3 9, sstoreInst (.var 9) (.var 11)] =
-    some ⟨[(0, .stateRef .storage), (4, .word 256 false)], [9, 7, 11], {}, [], 0⟩ := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(1, .stateRef .transient), (4, .word 256 false)], [8, 11], {}, [], 0⟩
+    some ⟨[(0, .stateRef .storage), (4, .word 256 false)], [9, 7, 11], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(1, .stateRef .transient), (4, .word 256 false)], [8, 11], {}, [], 0, []⟩
     (storeCapPath 1 #[.field 1] 4) [addOff 8 1 9, tstoreInst (.var 9) (.var 11)] =
-    some ⟨[(1, .stateRef .transient), (4, .word 256 false)], [9, 8, 11], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(1, .stateRef .transient), (4, .word 256 false)], [9, 8, 11], {}, [], 0, []⟩ := by decide +kernel
 
 -- refused (`stateLoad2Ok` / `stateStore2Ok`): wrong offset, wrong space, clobbered `u1`/`u2`, mismatched `u1`,
 -- partial lane, newtype, wrong op, narrow integer
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 1, .field 1]) [addOff 3 2 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 1, .field 1] 4) [addOff 3 2 9, sstoreInst (.var 9) (.var 11)] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [addOff 3 1 9, tloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 1 #[.field 1]) [addOff 4 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0, .field 1] 4) [addOff 3 1 9, tstoreInst (.var 9) (.var 11)] = none := by
   decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [4, 11], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [4, 11], {}, [], 0, []⟩
     (storeRootPath 1 #[.field 1] 4) [addOff 4 1 9, sstoreInst (.var 9) (.var 11)] = none := by decide +kernel
 -- clobbered `u1` (`9 ∈ dU`)
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 9], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 9], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [addOff 3 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 9, 11], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 9, 11], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0, .field 1] 4) [addOff 3 1 9, sstoreInst (.var 9) (.var 11)] = none := by
   decide +kernel
 -- clobbered `u2` (`10 ∈ dU`, or `u2 = u1`)
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 10], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 10], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [addOff 3 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 { stoRec3 with values := [(3, .value 9)] } ⟨[], [3], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 { stoRec3 with values := [(3, .value 9)] } ⟨[], [3], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [addOff 3 1 9, sloadInst (.var 9) 9] = none := by decide +kernel
 -- mismatched `u1`
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [addOff 3 1 9, sloadInst (.var 99) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0, .field 1] 4) [addOff 3 1 9, sstoreInst (.var 99) (.var 11)] = none := by
   decide +kernel
 -- partial lane (`root 2`) and newtype (`root 3`)
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [5], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [5], {}, [], 0, []⟩
     (loadRootPath 3 2 #[.field 1]) [addOff 5 0 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [6], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [6], {}, [], 0, []⟩
     (loadRootPath 3 3 #[.field 0]) [addOff 6 0 9, sloadInst (.var 9) 10] = none := by decide +kernel
 -- wrong op (`sub`, `sload` on store, `sstore` on load) and narrow integer (`u8`)
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [subOff 3 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[(4, .word 256 false)], [3, 11], {}, [], 0, []⟩
     (storeRootPath 0 #[.field 0, .field 1] 4) [addOff 3 1 9, sloadInst (.var 9) 11] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     (loadRootPath 3 0 #[.field 0, .field 1]) [addOff 3 1 9, sstoreInst (.var 9) (.var 10)] = none := by decide +kernel
-example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0⟩
+example : slotOk stoProg3 stoBody3 stoRec3 ⟨[], [3, 4], {}, [], 0, []⟩
     ⟨2, .define 2 (.load ⟨.root 0, #[.field 0, .field 1], 1⟩ .copy)⟩ [addOff 3 1 9, sloadInst (.var 9) 10] = none := by
   decide +kernel
 
@@ -1004,50 +1004,50 @@ def addVars (u1 u2 dst : Nat) : HStmt :=
   ⟨[(dst, .int 256)], .base (.bin .add (.var u1) (.var u2))⟩
 
 -- accepted (`stateLoad2Ok`, `stateStore2Ok`, `provBorrowOk`): dynamic `.index (.value 0)` & constant `.index (.const 2)`
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}, [], 0, []⟩
     (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, sloadInst (.var 9) 10] =
-    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 3], {}, [], 0⟩ := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}, [], 0⟩
+    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 3], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}, [], 0, []⟩
     (loadRootPath 4 0 #[.index (.value 0)]) [addVars 1 3 9, sloadInst (.var 9) 10] =
-    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 3], {}, [], 0⟩ := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 4], {}, [], 0⟩
+    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 3], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 4], {}, [], 0, []⟩
     (loadRootPath 4 1 #[.index (.value 0)]) [addVars 4 1 9, tloadInst (.var 9) 10] =
-    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 4], {}, [], 0⟩ := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (4, .word 256 false)], [1, 3, 10], {}, [], 0⟩
+    some ⟨[(4, .word 256 false), (0, .word 256 false)], [10, 9, 1, 4], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (4, .word 256 false)], [1, 3, 10], {}, [], 0, []⟩
     (storeRootPath 0 #[.index (.value 0)] 4) [addVars 1 3 9, sstoreInst (.var 9) (.var 10)] =
-    some ⟨[(0, .word 256 false), (4, .word 256 false)], [9, 1, 3, 10], {}, [], 0⟩ := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (4, .word 256 false)], [1, 4, 10], {}, [], 0⟩
+    some ⟨[(0, .word 256 false), (4, .word 256 false)], [9, 1, 3, 10], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (4, .word 256 false)], [1, 4, 10], {}, [], 0, []⟩
     (storeRootPath 1 #[.index (.value 0)] 4) [addVars 4 1 9, tstoreInst (.var 9) (.var 10)] =
-    some ⟨[(0, .word 256 false), (4, .word 256 false)], [9, 1, 4, 10], {}, [], 0⟩ := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (2, .stateRef .storage)], [1, 7], {}, [], 0⟩
+    some ⟨[(0, .word 256 false), (4, .word 256 false)], [9, 1, 4, 10], {}, [], 0, []⟩ := by decide +kernel
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (2, .stateRef .storage)], [1, 7], {}, [], 0, []⟩
     (loadCapPath 4 2 #[.index (.value 0)]) [addVars 7 1 9, sloadInst (.var 9) 10] =
-    some ⟨[(4, .word 256 false), (0, .word 256 false), (2, .stateRef .storage)], [10, 9, 1, 7], {}, [], 0⟩ := by
+    some ⟨[(4, .word 256 false), (0, .word 256 false), (2, .stateRef .storage)], [10, 9, 1, 7], {}, [], 0, []⟩ := by
   decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[], [3], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[], [3], {}, [], 0, []⟩
     (loadRootPath 4 0 #[.index (.const 2)]) [addOff 3 2 9, sloadInst (.var 9) 10] =
-    some ⟨[(4, .word 256 false)], [10, 9, 3], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(4, .word 256 false)], [10, 9, 3], {}, [], 0, []⟩ := by decide +kernel
 example : slotOk arrProg arrBody { arrRec with values := (2, .value 9) :: arrRec.values }
-    ⟨[(0, .word 256 false), (3, .stateRef .storage)], [1, 8], {}, [], 0⟩
+    ⟨[(0, .word 256 false), (3, .stateRef .storage)], [1, 8], {}, [], 0, []⟩
     (capBorrowStmt 2 3 #[.field 0, .index (.value 0)] .mut) [addVars 8 1 9] =
-    some ⟨[(2, .stateRef .storage), (0, .word 256 false), (3, .stateRef .storage)], [9, 1, 8], {}, [], 0⟩ := by
+    some ⟨[(2, .stateRef .storage), (0, .word 256 false), (3, .stateRef .storage)], [9, 1, 8], {}, [], 0, []⟩ := by
   decide +kernel
 example : slotOk arrProg arrBody { arrRec with values := (2, .value 9) :: arrRec.values }
-    ⟨[(0, .word 256 false)], [1, 4], {}, [], 0⟩
+    ⟨[(0, .word 256 false)], [1, 4], {}, [], 0, []⟩
     (borrowStmt 2 1 #[.index (.value 0)] .ref) [addVars 1 4 9] =
-    some ⟨[(2, .stateRef .transient), (0, .word 256 false)], [9, 1, 4], {}, [], 0⟩ := by decide +kernel
+    some ⟨[(2, .stateRef .transient), (0, .word 256 false)], [9, 1, 4], {}, [], 0, []⟩ := by decide +kernel
 
 -- refused: multi-slot stride (`arrPairTy`), signed/narrow index, clobbered `u1`, wrong instruction/space
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 5], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 5], {}, [], 0, []⟩
     (loadRootPath 4 2 #[.index (.value 0)]) [addVars 5 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 true)], [1, 3], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 true)], [1, 3], {}, [], 0, []⟩
     (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(1, .word 8 false)], [2, 3], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[(1, .word 8 false)], [2, 3], {}, [], 0, []⟩
     (loadRootPath 4 0 #[.index (.value 1)]) [addVars 3 2 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3, 9], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3, 9], {}, [], 0, []⟩
     (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, sloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false)], [1, 3], {}, [], 0, []⟩
     (loadRootPath 4 0 #[.index (.value 0)]) [addVars 3 1 9, tloadInst (.var 9) 10] = none := by decide +kernel
-example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (3, .stateRef .storage)], [1, 8], {}, [], 0⟩
+example : slotOk arrProg arrBody arrRec ⟨[(0, .word 256 false), (3, .stateRef .storage)], [1, 8], {}, [], 0, []⟩
     (capBorrowStmt 2 3 #[.field 0, .index (.value 0)] .mut) [subOff 8 1 9] = none := by decide +kernel
 
 -- End-to-end `checkFns` + `checkFn_sound`: `checkIndex` split stage followed by dynamic storage load + transient store

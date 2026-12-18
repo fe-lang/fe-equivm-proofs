@@ -87,14 +87,15 @@ structure Abs where
   slots : SlotAbs
   written : List (Nat × Nat × Nat) := []
   spent : Nat := 0
+  tags : List (Nat × Nat) := []
   deriving Repr, DecidableEq, Inhabited
 
 /-- The class of the defined N value `v` (its latest definition's). -/
 def Abs.cls (a : Abs) (v : ValueId) : Option Class := a.dN.lookup v
 
 @[simp] theorem Abs.cls_cons_self {v : ValueId} {c : Class} {dN : List (ValueId × Class)} {dU : List Nat}
-    {slots : SlotAbs} {written : List (Nat × Nat × Nat)} {spent : Nat} :
-    (⟨(v, c) :: dN, dU, slots, written, spent⟩ : Abs).cls v = some c := by
+    {slots : SlotAbs} {written : List (Nat × Nat × Nat)} {spent : Nat} {tags : List (Nat × Nat)} :
+    (⟨(v, c) :: dN, dU, slots, written, spent, tags⟩ : Abs).cls v = some c := by
   simp [Abs.cls]
 
 theorem Abs.mem_of_cls {a : Abs} {v : ValueId} {c : Class} (h : a.cls v = some c) : (v, c) ∈ a.dN := by
@@ -103,8 +104,9 @@ theorem Abs.mem_of_cls {a : Abs} {v : ValueId} {c : Class} (h : a.cls v = some c
   exact List.mem_append_right _ List.mem_cons_self
 
 theorem Abs.cls_cons_ne {u v : ValueId} {c : Class} {dN : List (ValueId × Class)} {dU dU' : List Nat}
-    {slots slots' : SlotAbs} {written written' : List (Nat × Nat × Nat)} {spent spent' : Nat} (h : u ≠ v) :
-    (⟨(v, c) :: dN, dU, slots, written, spent⟩ : Abs).cls u = (⟨dN, dU', slots', written', spent'⟩ : Abs).cls u := by
+    {slots slots' : SlotAbs} {written written' : List (Nat × Nat × Nat)} {spent spent' : Nat}
+    {tags tags' : List (Nat × Nat)} (h : u ≠ v) :
+    (⟨(v, c) :: dN, dU, slots, written, spent, tags⟩ : Abs).cls u = (⟨dN, dU', slots', written', spent', tags'⟩ : Abs).cls u := by
   simp only [Abs.cls, List.lookup_cons, beq_false_of_ne h]
 
 /-- The spec frame `fr`, at a statement boundary of the body `b`, against the H environment `env`, under the checker's
@@ -130,6 +132,7 @@ structure Inv (G : W) (s : InterpState) (base : Nat) (P : Program) (b : Body) (r
   extSnaps : ∀ v ∈ a.slots.extSnaps, a.dN.countP (·.1 == v) = 1 → ∀ c, a.cls v = some (.snap c) →
     ∃ cid path, fr.env[v]? = some (some (.ref (.cell cid path))) ∧
       (∀ k, ssaSlot b r k = true → ∀ id, fr.roots[k]? = some (some (.cell id [])) → cid ≠ id)
+  tags : ∀ u k, (u, k) ∈ a.tags → u ∈ a.dU ∧ ∃ tb hs, env[u]? = some (.agg [.int tb k, .agg hs])
 
 /-- An environment that agrees with `env` on `dU` evaluates the operands `dU` holds alike. -/
 theorem bind_evalOp_agree {r : FnRec} {v : ValueId} {dU : List Nat} {env env' : HEnv}
@@ -153,7 +156,7 @@ theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
   have hv' : v < fr.env.size := h.envSize ▸ hv
   refine ⟨rfl, h.pending, h.borrows, h.sessions, ?_, ?_, ((h.roots.setVal h.body).succ).agree
     (fun j hj => hag j (h.varsIn j hj)), fun j hj => hsub _ (h.varsIn j hj), h.body, h.flags, by simp [h.envSize],
-    h.baseLe, fun k off len hw => ?_, h.spent, ?_, ?_⟩
+    h.baseLe, fun k off len hw => ?_, h.spent, ?_, ?_, fun u k ht => ?_⟩
   · intro u cu hu
     simp only [succ_env]
     by_cases huv : u = v
@@ -161,7 +164,7 @@ theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
       simp only [Abs.cls_cons_self, Option.some.injEq] at hu
       subst hu
       exact ⟨x, setVal_env_self hv', hx⟩
-    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent)] at hu
+    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent) (tags' := a.tags)] at hu
       obtain ⟨y, hy, hr'⟩ := h.vals u cu hu
       refine ⟨y, by rw [setVal_env_ne huv]; exact hy, ?_⟩
       rwa [bind_evalOp_agree (h.rho u cu hu) hag]
@@ -169,14 +172,14 @@ theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
     by_cases huv : u = v
     · subst huv
       exact hrho k hk
-    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent)] at hu
+    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent) (tags' := a.tags)] at hu
       exact hsub _ (h.rho u cu hu k hk)
   · obtain ⟨hk, hwr⟩ := h.written k off len hw
     exact ⟨hsub k hk, fun blk o he => hwr blk o (by rwa [← hag k hk])⟩
   · intro u hu
     by_cases huv : u = v
     · subst huv; simp [Abs.cls]
-    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent)]
+    · rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent) (tags' := a.tags)]
       exact h.extIn u hu
   · intro u hu hcnt cu hcu
     by_cases huv : u = v
@@ -188,7 +191,7 @@ theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
       omega
     · have hb : (v == u) = false := beq_false_of_ne (Ne.symm huv)
       simp only [List.countP_cons, hb, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at hcnt
-      rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent)] at hcu
+      rw [Abs.cls_cons_ne huv (dU' := a.dU) (slots' := a.slots) (written' := a.written) (spent' := a.spent) (tags' := a.tags)] at hcu
       obtain ⟨cid, path, hfr, hne⟩ := h.extSnaps u hu hcnt cu hcu
       refine ⟨cid, path, by simp only [succ_env, setVal_env_ne huv]; exact hfr, fun k hk id hid => ?_⟩
       obtain ⟨id0, hfr0, -⟩ := h.roots.slots k hk
@@ -197,12 +200,14 @@ theorem Inv.setVal {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Bod
       rw [hsame] at hid
       simp only [Option.some.injEq, Ref.cell.injEq, and_true] at hid
       exact hne k hk id (hid ▸ hfr0)
+  · obtain ⟨hu, tb, hs', he⟩ := h.tags u k ht
+    exact ⟨hsub u hu, tb, hs', by rwa [hag u hu]⟩
 
 /-- `Inv` at the next statement, nothing defined. -/
 theorem Inv.succ {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
     {env : HEnv} {a : Abs} (h : Inv G s base P b r fr env a) : Inv G s base P b r fr.succ env a :=
   ⟨rfl, h.pending, h.borrows, h.sessions, h.vals, h.rho, h.roots.succ, h.varsIn, h.body, h.flags, h.envSize,
-    h.baseLe, h.written, h.spent, h.extIn, h.extSnaps⟩
+    h.baseLe, h.written, h.spent, h.extIn, h.extSnaps, h.tags⟩
 
 /-- The frame of `Inv` at a statement of its block. -/
 theorem Inv.atStmt {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}
@@ -221,7 +226,7 @@ theorem Inv.mono {G G' : W} {s s' : InterpState} {base : Nat} {P : Program} {b :
     fun k off len hw =>
       let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨hk', fun blk o he => hW.2.2.1 _ (hwr blk o he)⟩,
-    hsp, h.extIn, h.extSnaps⟩
+    hsp, h.extIn, h.extSnaps, h.tags⟩
 
 /-- The frame of `Inv` is one of the evaluator's. -/
 theorem Inv.frOk {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec} {fr : Frame}

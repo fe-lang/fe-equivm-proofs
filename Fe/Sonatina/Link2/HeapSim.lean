@@ -231,7 +231,7 @@ theorem Inv.grow {G' : W} {n : Nat} (h : Inv G s base P b r fr env a) (hG : G �
     fun k off len hw =>
       let ⟨hk', hwr⟩ := h.written k off len hw
       ⟨hk', fun blk o he => hG.2.2.1 _ (hwr blk o he)⟩,
-    hn, h.extIn, h.extSnaps⟩
+    hn, h.extIn, h.extSnaps, h.tags⟩
 
 /-- `heapInst`'s pairs, each by its rule. -/
 theorem heap1_rel {i : HStmt} {ops : List (Fe.Sonatina.Operand × Bool)} {c : Class} {k : Nat} {argv : Array Value}

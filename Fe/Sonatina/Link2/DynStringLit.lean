@@ -29,19 +29,30 @@ open Fe.Link2.SendValue (dropSingleOk steps_drop_root_call)
 
 /-! ## Part 1: `DynString` Drop (`<core::abi::DynString as core::ops::Drop>::drop`) -/
 
-/-- Check a 0-instruction `.drop (.place ⟨.root k, #[], ty⟩)` for a promoted local slot holding a `DynString`. -/
+/-- Check a 0-instruction `.drop t` elaborated to no part (`parts = #[]`). -/
+def dropEmptyPartsOk (b : Body) (a : Abs) (id : Nat) (t : DropTarget) : Bool :=
+  ((b.drops.bind fun ds => ds.drops.find? (·.statement == id)).any fun d => d.parts.isEmpty) &&
+  match t with
+  | .value v => (a.cls v).isSome && decide (v < b.values.size)
+  | .place _ => true
+
+/-- Check a 0-instruction `.drop`: either an empty-parts drop or a promoted local slot holding a `DynString`/`Bytes`. -/
 def dynStringDropOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) : Option Abs :=
   match st.kind with
-  | .drop (.place ⟨.root k, pth, ty⟩) =>
-    if pth.isEmpty && dropSingleOk b st.id && ssaSlot b r k then
-      match a.slots.slots.lookup k, b.roots[k]?, P.types[ty]? with
-      | some (_, .dynString), some rt, some ti =>
-        match rt.kind, ti.dropImpl with
-        | .localSlot _, some gDrop =>
-          if ti.dynString && ti.dropGlue && dynStringDropImplNOk P gDrop ty then some a else none
-        | _, _ => none
-      | _, _, _ => none
-    else none
+  | .drop t =>
+    if dropEmptyPartsOk b a st.id t then some a
+    else match t with
+      | .place ⟨.root k, pth, ty⟩ =>
+        if pth.isEmpty && dropSingleOk b st.id && ssaSlot b r k then
+          match a.slots.slots.lookup k, b.roots[k]?, P.types[ty]? with
+          | some (_, .dynString), some rt, some ti =>
+            match rt.kind, ti.dropImpl with
+            | .localSlot _, some gDrop =>
+              if isDynBytesLike P ti && ti.dropGlue && dynStringDropImplNOk P gDrop ty then some a else none
+            | _, _ => none
+          | _, _, _ => none
+        else none
+      | _ => none
   | _ => none
 
 private theorem array_eq_of_toList_singleton {α : Type} {xs : Array α} {x : α} (h : xs.toList = [x]) :
@@ -598,7 +609,50 @@ theorem dynStringDropImplN_sound {P : Program} {regionLen : Nat}
                             Steps.trans (.single hstep0) (Steps.trans hstep1 hstep2), ?_⟩
                           exact ⟨rfl, rfl, rfl, fun _ => by rw [applyFlags_eq hnf _]; rfl, blk0, none, h0, hst3, ht0, rfl⟩
 
-/-- Soundness for 0-instruction `.drop (.place ⟨.root k, #[], ty⟩)` on a promoted local `DynString` slot. -/
+private def dropOwnB (P : Program) (fr : Frame) (t : DropTarget) : Bool :=
+  (match t with
+    | .value v => fr.body.values[v]?.map (·.definition) == some (.entryParam 0)
+    | .place place => place.path.isEmpty && match place.base with
+      | .root root => fr.body.roots[root]?.map (·.kind) == some (.paramPlace 0)
+      | _ => false) &&
+  match P.funcs[fr.func]? with
+  | some { kind := .body _ _ dropImpl _ _, .. } => dropImpl
+  | _ => false
+
+private theorem steps_dropEmptyParts {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv}
+    {fr : Frame} {blk : Block} {rest : List Frame} {s : InterpState} {w : World}
+    {id' : Nat} {t : DropTarget} {ds : Drops} {d : StatementDrops}
+    (h : AtStmt fr blk ⟨id', .drop t⟩) (hds : fr.body.drops = some ds)
+    (hd : ds.drops.find? (·.statement == id') = some d) (hp : d.parts = #[])
+    (ht : ∀ v, t = .value v → (∃ x, fr.env[v]? = some (some x)) ∧ ∃ i, fr.body.values[v]? = some i) :
+    Steps P host I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s w := by
+  have go : ∀ src ty fw, StepTo P host I ⟨fr :: rest⟩ s w
+        ⟨{ fr with work := [.dropParts src ty [] fw, .finish] } :: rest⟩ s w →
+      Steps P host I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s w := fun src ty fw h1 =>
+    .step (m₁ := ⟨{ fr with work := [.dropParts src ty [] fw, .finish] } :: rest⟩) (s₁ := s) (w₁ := w) h1
+      (.step (m₁ := ⟨{ fr with work := [.finish] } :: rest⟩) (s₁ := s) (w₁ := w) (by
+        unfold StepTo
+        simp only [Sem.step, h.block, expectSome_some, pure_bind, stepWork]
+        rfl)
+        (.single (stepTo_finish P host I (fr := { fr with work := _ }) h.flags h.block h.stmt rfl)))
+  cases t with
+  | value v =>
+    obtain ⟨⟨x, hx⟩, i, hi⟩ := ht v rfl
+    refine go (.value x) i.ty (dropOwnB P fr (.value v)) ?_
+    unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, hds, hd, hp, expectSome_some, map_pure, pure_bind, Frame.value, hx,
+      Frame.valueTy, hi, dropOwnB]
+    rfl
+  | place p =>
+    refine go (.place p) p.ty (dropOwnB P fr (.place p)) ?_
+    unfold StepTo
+    rw [step_atStmt P host h]
+    simp only [execStatement, statementWork, hds, hd, hp, expectSome_some, map_pure, pure_bind,
+      dropOwnB]
+    rfl
+
+/-- Soundness for 0-instruction `.drop` (empty-parts drop or promoted local `DynString`/`Bytes` slot). -/
 theorem dynStringDrop_sound {P : Program} {regionLen : Nat} {creations : List (String × ByteArray)}
     {I : ExecutionEnv} {G : W} {s : InterpState} {base : Nat} {b : Body} {r : FnRec}
     {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block} {st : Statement}
@@ -610,6 +664,22 @@ theorem dynStringDrop_sound {P : Program} {regionLen : Nat} {creations : List (S
   unfold dynStringDropOk at hok
   cases sk with
   | drop target =>
+    dsimp only at hok
+    by_cases hempty : dropEmptyPartsOk b a sid target = true
+    · simp only [hempty, ↓reduceIte] at hok
+      cases hok
+      unfold dropEmptyPartsOk at hempty
+      simp only [Bool.and_eq_true, Option.any_eq_true, Option.bind_eq_some_iff, Array.isEmpty_iff] at hempty
+      obtain ⟨⟨d, ⟨ds, hds, hd⟩, hp⟩, htOk⟩ := hempty
+      have hst : Steps P (specHost regionLen creations) I ⟨fr :: rest⟩ s w ⟨fr.succ :: rest⟩ s w :=
+        steps_dropEmptyParts hat (hinv.body ▸ hds) hd hp (fun v htv => by
+          subst htv
+          simp only [Bool.and_eq_true, Option.isSome_iff_exists, decide_eq_true_eq] at htOk
+          obtain ⟨⟨c, hc⟩, hvlt⟩ := htOk
+          obtain ⟨x, hx, -⟩ := hinv.vals v c hc
+          exact ⟨⟨x, hx⟩, by rw [hinv.body]; exact ⟨b.values[v], Array.getElem?_eq_getElem hvlt⟩⟩)
+      exact ⟨G, s, w, fr.succ, W.le_refl G, CellsKeep.refl base s G, hst, rfl, rfl, Inv.succ hinv, hrel⟩
+    simp only [hempty, Bool.false_eq_true, ↓reduceIte] at hok
     cases target with
     | place pl =>
       obtain ⟨pbase, pth, ty⟩ := pl
@@ -1493,7 +1563,7 @@ private theorem finish_dynStringLit {P : Program} {regionLen : Nat} {creations :
       ⟨hinv0.work, hinv0.pending, hinv0.borrows, hinv0.sessions, hinv0.vals, hinv0.rho,
         hinv0.roots, hinv0.varsIn, hinv0.body, hinv0.flags, hinv0.envSize, hinv0.baseLe,
         hinv0.written, by rw [hexit]; exact Nat.le_trans hinv0.spent (Nat.le_add_right _ _),
-        hinv0.extIn, hinv0.extSnaps⟩
+        hinv0.extIn, hinv0.extSnaps, hinv0.tags⟩
     exact h0'.mono (W.le_trans hG0 hGG') hckFull hsp'
   have hvr : ValRel G' s .dynString valN ((r.val v).bind (evalOp env')) := by
     rw [hrv]; simp only [Option.bind_some, evalOp, henvAgg, ValRel, valN]

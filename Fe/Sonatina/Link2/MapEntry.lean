@@ -27,7 +27,7 @@ open Fe.Sonatina.H (HStmt HInst HEnv HSection ExecFunc BOut FOut stepInst bindVa
 /-- A class whose related spec values are never `.ref _`, so `materialize` places them in a fresh cell
     when passed to a `view` parameter (such as `StorageMap::locate`'s key parameter). -/
 def Class.nonRef : Class → Bool
-  | .word _ _ | .str | .agg _ | .statePtr _ | .memWord | .dynString => true
+  | .word _ _ | .str | .agg _ | .statePtr _ | .memWord | .dynString | .enum _ => true
   | _ => false
 
 theorem ValRel.nonRef {G : W} {s : InterpState} {c : Class} {x : Value} {h : Option Fe.Sonatina.H.Val}
@@ -616,7 +616,8 @@ private theorem inv_insert_fresh {G : W} {s : InterpState} {base : Nat} {P : Pro
     hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
     fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw
       ⟨List.mem_cons_of_mem _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-    hinv.spent, hinv.extIn, hinv.extSnaps⟩
+    hinv.spent, hinv.extIn, hinv.extSnaps,
+    fun u k ht => let ⟨hu, tb, hs', he⟩ := hinv.tags u k ht; ⟨List.mem_cons_of_mem _ hu, tb, hs', by rwa [hag u hu]⟩⟩
 
 private theorem statePlaceBase?_in_dU {G : W} {s : InterpState} {base : Nat} {P : Program} {b : Body} {r : FnRec}
     {fr : Frame} {env : HEnv} {a : Abs} {place : IR.Place} {sp : AddressSpace} {baseTy : TypeId}
@@ -1821,7 +1822,7 @@ theorem HeadStateWalk.stepCall {S : HSection} {P : Program} {fns : List FnRec} {
                       hinv.rho, hinv.roots.mono hG hkKeep, hinv.varsIn, hinv.body, hinv.flags,
                       hinv.envSize, Nat.le_trans hinv.baseLe hkKeep.1,
                       fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨hk', fun b' o' he => hG.2.2.1 _ (hwr b' o' he)⟩,
-                      hspG', hinv.extIn, hinv.extSnaps⟩
+                      hspG', hinv.extIn, hinv.extSnaps, hinv.tags⟩
                   have hinv' := inv_insert_fresh (val := .agg [.int 256 n0.toNat, .int 256 n1.toNat]) hinvMono htmpFresh
                   let sw' : HeadStateWalk :=
                     ⟨sw.B, sw.myBudget, sw.st, sw.a, sw.a', sw.end_,

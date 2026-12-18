@@ -36,7 +36,7 @@ def apsCall (ops : List Fe.Sonatina.Operand := [.var 0]) (dsts : List (Nat × Fe
   ⟨dsts, .base (.call "payload_size" ops)⟩
 
 /-- The checker's state at the call: the argument defined, a `u256`, the U parameter bound. -/
-def atCall : Abs := ⟨[(0, .word 256 false)], [0], {}, [], 0⟩
+def atCall : Abs := ⟨[(0, .word 256 false)], [0], {}, [], 0, []⟩
 
 /-- The call statement with the callee records `fns`, from the state `a`, against `i`. -/
 def apsCallOk (fns : List FnRec) (a : Abs := atCall) (i : HStmt := apsCall) : Option Abs :=
@@ -53,7 +53,7 @@ theorem aps_sim : FuncSim P irU.module apsRec :=
   checkFn_sound accept_aps List.mem_cons_self
 
 /-- The call: the result defined, its U value bound. -/
-theorem accept_call : apsCallOk [psRec] = some ⟨[(1, .word 256 false), (0, .word 256 false)], [2, 0], {}, [], 0⟩ := by
+theorem accept_call : apsCallOk [psRec] = some ⟨[(1, .word 256 false), (0, .word 256 false)], [2, 0], {}, [], 0, []⟩ := by
   decide +kernel
 
 /-! ## Hazards -/
@@ -95,12 +95,12 @@ theorem reject_extraOperand : apsCallOk [psRec] (i := apsCall [.var 0, .var 0]) 
   decide +kernel
 
 /-- The argument is not defined yet: refused. -/
-theorem reject_undefined : apsCallOk [psRec] (a := ⟨[], [0], {}, [], 0⟩) = none := by
+theorem reject_undefined : apsCallOk [psRec] (a := ⟨[], [0], {}, [], 0, []⟩) = none := by
   decide +kernel
 
 /-- The checker's state gives the argument another class than the parameter's (its type's is the parameter's): the
     stored class is the one read, refused. -/
-theorem reject_storedClass : apsCallOk [psRec] (a := ⟨[(0, .word 128 false)], [0], {}, [], 0⟩) = none := by
+theorem reject_storedClass : apsCallOk [psRec] (a := ⟨[(0, .word 128 false)], [0], {}, [], 0, []⟩) = none := by
   decide +kernel
 
 /-- The result is of another class than the callee returns: refused. -/
@@ -143,7 +143,7 @@ def recv4Call (ops : List Fe.Sonatina.Operand := [.var 0])
   ⟨dsts, .base (.call "ends" ops)⟩
 
 /-- The checker's state at the call in `__Reader_recv_0_4`: parameter `v0` bound. -/
-def atRecv4Call : Abs := ⟨[], [0], {}, [], 0⟩
+def atRecv4Call : Abs := ⟨[], [0], {}, [], 0, []⟩
 
 def recv4CallOk (fns : List FnRec) (b : Body := recv4Body) (r : FnRec := recv4Rec) (a : Abs := atRecv4Call)
     (i : HStmt := recv4Call) : Option Abs :=
@@ -154,7 +154,7 @@ theorem accept_recv4_checkFn : checkFn P irU.module [recv4Rec, endsRec] recv4Rec
   decide +kernel
 
 /-- Forwarding a storage provider root (`__Reader_recv_0_4` → `ends`). -/
-theorem accept_recv4_call : recv4CallOk [endsRec] = some ⟨[(0, .word 256 false)], [2, 0], {}, [], 0⟩ := by
+theorem accept_recv4_call : recv4CallOk [endsRec] = some ⟨[(0, .word 256 false)], [2, 0], {}, [], 0, []⟩ := by
   decide +kernel
 
 /-! ### Soundness (`checkFns` + `checkFn_sound`) with effect-argument forwarding -/
@@ -245,7 +245,7 @@ def withEffPlace (b : Body) (pl : Place) : Body :=
 /-- Forwarding a storage provider root at field 0 with slot offset 0 (`fieldZeroRef?`). -/
 theorem accept_effField0 :
     recv4CallOk [endsRec] (b := withEffPlace recv4Body ⟨.root 0, #[.field 0], tableTy⟩) =
-      some ⟨[(0, .word 256 false)], [2, 0], {}, [], 0⟩ := by
+      some ⟨[(0, .word 256 false)], [2, 0], {}, [], 0, []⟩ := by
   decide +kernel
 
 /-- Forwarding an erased `rootProvider` effect alone (callee takes no U operand for it). -/
@@ -255,8 +255,8 @@ theorem accept_effRootProv :
     recv4CallOk [erasedCalleeRec]
       (b := { withEffPlace recv4Body ⟨.root 0, #[], emptyRootTy⟩ with roots := #[rootProvRoot] })
       (r := { recv4Rec with roots := [(0, .erased)] })
-      (a := ⟨[], [], {}, [], 0⟩)
-      (i := recv4Call (ops := [])) = some ⟨[(0, .word 256 false)], [2], {}, [], 0⟩ := by
+      (a := ⟨[], [], {}, [], 0, []⟩)
+      (i := recv4Call (ops := [])) = some ⟨[(0, .word 256 false)], [2], {}, [], 0, []⟩ := by
   decide +kernel
 
 /-- Forwarding a `stateRef` value effect (`.capabilityTarget 1` of class `.stateRef .storage`, type `view Table` = 7). -/
@@ -269,8 +269,8 @@ def capTargetRec : FnRec :=
 
 theorem accept_effStateRefCap :
     recv4CallOk [endsRec] (b := capTargetBody) (r := capTargetRec)
-      (a := ⟨[(1, .stateRef .storage)], [0], {}, [], 0⟩) =
-      some ⟨[(0, .word 256 false), (1, .stateRef .storage)], [2, 0], {}, [], 0⟩ := by
+      (a := ⟨[(1, .stateRef .storage)], [0], {}, [], 0, []⟩) =
+      some ⟨[(0, .word 256 false), (1, .stateRef .storage)], [2, 0], {}, [], 0, []⟩ := by
   decide +kernel
 
 /-! ### Effect-argument hazards (refused) -/
@@ -332,7 +332,7 @@ theorem reject_effRootProvParam :
 /-- `.capabilityTarget` with class `.zeroRef` (not `.stateRef`): refused. -/
 theorem reject_effCapZeroRef :
     recv4CallOk [endsRec] (b := capTargetBody) (r := capTargetRec)
-      (a := ⟨[(1, .zeroRef)], [0], {}, [], 0⟩) = none := by
+      (a := ⟨[(1, .zeroRef)], [0], {}, [], 0, []⟩) = none := by
   decide +kernel
 
 /-- `.capabilityTarget` with non-empty place path: refused. -/
@@ -343,7 +343,7 @@ theorem reject_effCapPath :
           { capTargetBody.blocks[0]! with statements :=
             #[⟨0, .define 0 (.call "" endsFid #[] #[⟨0, ⟨.capabilityTarget 1, #[.field 0], tableTy⟩, false, none, none⟩])⟩] } })
       (r := capTargetRec)
-      (a := ⟨[(1, .stateRef .storage)], [0], {}, [], 0⟩) = none := by
+      (a := ⟨[(1, .stateRef .storage)], [0], {}, [], 0, []⟩) = none := by
   decide +kernel
 
 /-- `.deref` place base for an effect argument: refused. -/

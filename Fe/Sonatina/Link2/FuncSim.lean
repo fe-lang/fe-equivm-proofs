@@ -30,13 +30,13 @@ theorem shapeFunc_sound {B : Budgets} {P : Program} {S : HSection} {fns : List F
     {creations : List (String × ByteArray)} {I : ExecutionEnv} {r : FnRec} {sh : Shape} {fid : FuncId} {f : HFunc}
     {e : HBlock} {env : HEnv} {vs : List Fe.Sonatina.H.Val} {hs : Fe.Sonatina.H.State} {o : FOut} {G : W}
     {s : InterpState} {w : World} {args : Array Value} {effects : Array (Nat × Ref)} {rest : List Frame}
-    (hsh : shapeOfB B P S.module fns r = some sh) (hfid : r.func? = some fid)
+    (hsh : shapeOfB B P S.module fns r (zeroRetSyms B S.module) = some sh) (hfid : r.func? = some fid)
     (hf : S.module.func? r.symbol = some f) (he : f.blocks.head? = some e)
     (hp : bindVals S.module.structs {} f.params vs = some env)
     (ihr : BlocksMotive B P S fns regionLen creations I f env none e.id hs o)
     (hbd : budgetOf B r.symbol > 0 → G.req0 + G.spent + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget)
     (ha : ArgsRelB G s r args effects vs) (hec : !B.isEmpty = true → ErasedCapsRel P r args) (hrel : StRel G s w hs) :
-    FuncPost B P regionLen creations I r fid args effects rest G s w o := by
+    FuncPostZ (zeroRetSyms B S.module) B P regionLen creations I r fid args effects rest G s w o := by
   have F := shapeFacts hsh
   obtain rfl : fid = sh.fid := by rw [F.fid] at hfid; exact (Option.some.inj hfid).symm
   rw [F.func] at hf; cases hf
@@ -53,11 +53,13 @@ theorem shapeFunc_sound {B : Budgets} {P : Program} {S : HSection} {fns : List F
     omega
   obtain ⟨hret, hhalt⟩ := ihr r sh s.cells.size G₀ s₀ w₀ fr₀ rest hsh rfl hbd₀ (.prologue rfl hblk hst0 hinv) hrel₀
   refine ⟨fun vals hs' heq => ?_, fun out heq hq => ?_⟩
-  · obtain ⟨v, G_out, s', w', fr', hG, hsp_out, hk', hsteps, hatr, hv, hrel'⟩ := hret vals hs' heq
+  · obtain ⟨v, G_out, s', w', fr', hG, hsp_out, hzr_out, hk', hsteps, hatr, hv, hrel'⟩ := hret vals hs' heq
     have hGall : G.forCall G.frozen hs.heapReq ≤ G_out := W.le_trans hG₀ hG
     refine ⟨G.afterCall G_out, v, s', w',
           ⟨hGall.1, hGall.2.1, hGall.2.2.1, rfl, rfl, Nat.le_add_right _ _, hGall.2.2.2.2.2.2⟩,
-          by simp [W.afterCall]; exact hsp_out, hk₀.trans hk' hG₀.2.2.2.1,
+          by simp [W.afterCall]; exact hsp_out,
+          fun hz => by simp [W.afterCall, hzr_out hz],
+          hk₀.trans hk' hG₀.2.2.2.1,
           ⟨fr₀, s₀, w₀, fr', hent, hsteps, hatr⟩,
           ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hGall.2.2.2.1.symm rfl rfl _ hv,
           hrel.afterCall hrel' hGall.2.2.2.2.1 hGall.2.2.2.1⟩
@@ -78,15 +80,27 @@ theorem FuncMotive.mk {B : Budgets} {P : Program} {S : HSection} {fns : List FnR
     FuncMotive B P S fns regionLen creations I g vs hs o := by
   intro r fid G s w args effects rest hchk hfid hg hbd ha hec hrel
   subst hg
-  rcases checkFnB_cases hchk with ⟨sh, hsh⟩ | hlib | hssw | hheap
+  have liftSpecial (hsp : specialZeroRetOk B S.module r = true)
+      (hpst : FuncPost B P regionLen creations I r fid args effects rest G s w o) :
+      FuncPostZ (zeroRetSyms B S.module) B P regionLen creations I r fid args effects rest G s w o := by
+    refine ⟨fun vals hs' heq => ?_, hpst.2⟩
+    obtain ⟨G', v, s', w', h1, h2, h3, h4, h5, h6⟩ := hpst.1 vals hs' heq
+    refine ⟨G', v, s', w', h1, h2, fun hz => ?_, h3, h4, h5, h6⟩
+    rcases specialZeroRetOk_spec hsp hz hf with hb0 | hnr
+    · rw [hb0, Nat.add_zero] at h2; exact h2
+    · exact absurd heq (execBlocks_noRet hnr hr vals hs')
+  rcases checkFnB_cases hchk with ⟨sh, hsh⟩ | ⟨hsp, hlib | hssw | hheap⟩
   · exact shapeFunc_sound hsh hfid hf he hp ihr hbd ha hec hrel
-  · exact libFunc_sound hlib hfid hbd ha hec hrel (.mk hf he hp hr)
-  · exact SolSlotWrite.solSlotWrite_sound hssw hfid
+  · exact liftSpecial hsp (libFunc_sound hlib hfid hbd ha hec hrel (.mk hf he hp hr))
+  · exact liftSpecial hsp (SolSlotWrite.solSlotWrite_sound hssw hfid
       (fun r' fid' vs' hs' o' hr' hfid' hfm => fun G' s' w' args' effects' rest' hbd' ha' hec' hrel' =>
-        hfm r' fid' G' s' w' args' effects' rest'
-          (checkFnB_of_checkFnsB hall hr' (FnRec.isHeap_of_func? hfid')) hfid' rfl hbd' ha' hec' hrel')
-      hbd ha hrel (.mk hf he hp hrm)
-  · exact heapFunc_sound hheap hfid hbd ha hec hrel (.mk hf he hp hr)
+        let hp := hfm r' fid' G' s' w' args' effects' rest'
+          (checkFnB_of_checkFnsB hall hr' (FnRec.isHeap_of_func? hfid')) hfid' rfl hbd' ha' hec' hrel'
+        ⟨fun vals hs' heq =>
+          let ⟨G'', v, s'', w'', h1, h2, _, h3, h4, h5, h6⟩ := hp.1 vals hs' heq
+          ⟨G'', v, s'', w'', h1, h2, h3, h4, h5, h6⟩, hp.2⟩)
+      hbd ha hrel (.mk hf he hp hrm))
+  · exact liftSpecial hsp (heapFunc_sound hheap hfid hbd ha hec hrel (.mk hf he hp hr))
 
 /-- **`funcSim`, by mutual induction on H's derivations**: a run of a function `checkFn` accepts, a run of its blocks
     from its prologue or its one block, and a run of that block's statements from a statement boundary, each give the
@@ -99,7 +113,7 @@ theorem funcSim_all {B : Budgets} {P : Program} {fns : List FnRec} {regionLen : 
     FuncMotive B P S fns regionLen creations I g vs st out :=
   (ExecFunc.rec
     (motive_1 := fun env stmts hs o _ =>
-      BodyMotive B S.module.structs P fns regionLen creations I env stmts hs o ∧
+      BodyMotive B S.module.structs (zeroRetSyms B S.module) P fns regionLen creations I env stmts hs o ∧
       ExecBodyM S I (FuncMotive B P S fns regionLen creations I) env stmts hs o)
     (motive_2 := fun f env prev id hs o _ =>
       BlocksMotive B P S fns regionLen creations I f env prev id hs o ∧
@@ -156,7 +170,10 @@ theorem funcSimB {B : Budgets} {P : Program} {S : HSection} {fns : List FnRec} {
         ValRel G' s' r.ret v vals.head? ∧ StRel G' s' w' st') ∧
     (∀ o, out = .halt o → QuietB rest → ∃ e, ExitsWith P (specHost regionLen creations) I f args effects rest s w e ∧
         OutMatches o e) :=
-  funcSim_all (regionLen := regionLen) (creations := creations) hall h r f G s w args effects rest hc hf rfl hbd ha hec hs
+  let hres := funcSim_all (regionLen := regionLen) (creations := creations) hall h r f G s w args effects rest hc hf rfl hbd ha hec hs
+  ⟨fun vals st' heq =>
+    let ⟨G', v, s', w', h1, h2, _, h3, h4, h5, h6⟩ := hres.1 vals st' heq
+    ⟨G', v, s', w', h1, h2, h3, h4, h5, h6⟩, hres.2⟩
 
 /-- Budgeted checker soundness (`checkFn_soundB`). -/
 theorem checkFn_soundB {B : Budgets} {P : Program} {U : HModule} {fs : List FnRec} {r : FnRec}
@@ -200,10 +217,10 @@ theorem funcSim {P : Program} {S : HSection} {fns : List FnRec} {r : FnRec} {f :
     rw [checkFnsB, List.all_eq_true]
     intro r' hr'
     have h' := List.all_eq_true.mp hall r' hr'
-    simp [checkFnB, checkFn, shapeOf] at h' ⊢
+    simp [checkFnBZ, checkFn, shapeOf, zeroRetSyms] at h' ⊢
     simp [h']
   have hcB : checkFnB [] P S.module fns r = true := by
-    simp [checkFnB, checkFn, shapeOf] at hc ⊢
+    simp [checkFnB, checkFnBZ, checkFn, shapeOf, zeroRetSyms] at hc ⊢
     simp [hc]
   have hres := funcSimB (B := []) (regionLen := regionLen) (creations := creations) (rest := rest) hallB hcB hf h
     (fun hpos => by simp [budgetOf] at hpos) ha.toB (fun h => by simp at h) hs

@@ -327,29 +327,53 @@ theorem PureBoolEval.stepTo {P : Program} {host : Fe.Host.Host Env World} {I : E
       simp [Fold.intrinsicP, wordTy?_spec2_vals ht ht' hxr hyr, hbin]
     exact Fold.stepTo_intrinsicP hat hf hk ha hx hv
 
-/-- Intermediate state after the first instruction of a 2-instruction statement (`cmp2Ok`), ready for the second
-    instruction (`z2 = is_zero z1`). -/
-structure HeadOp2 where
-  st : Statement
-  v : ValueId
-  z1 : Nat
-  z2 : Nat
-  bVal : Bool
-  preExit : Abs
-  postExit : Abs
+/-- The class of field `k` of an aggregate's fields. -/
+def aggField? : Fields → Nat → Option Class
+  | .nil, _ => none
+  | .cons c _, 0 => some c
+  | .cons _ cs, k + 1 => aggField? cs k
 
-def HeadOp2.inst (h2 : HeadOp2) : HStmt :=
-  ⟨[(h2.z2, .int 1)], .base (.isZero (.var h2.z1))⟩
+/-- Intermediate state after the first instruction of a 2-instruction `opOk` statement:
+    - `cmpNeg`: `z1 = cmp ...` done, ready for `z2 = is_zero z1` (`cmp2Ok`);
+    - `enumExt`: `enum.assert_variant u k` done, ready for `z = enum.extract u k idx` (`enumProjOk`). -/
+inductive HeadOp2 where
+  | cmpNeg (st : Statement) (v : ValueId) (z1 z2 : Nat) (bVal : Bool) (preExit postExit : Abs)
+  | enumExt (st : Statement) (v : ValueId) (op : Operand) (u z : Nat) (zty : Fe.Sonatina.Ty)
+      (k idx : Nat) (vs : Variants) (ck : Class) (preExit postExit : Abs)
 
-def HeadOp2.midAbs (h2 : HeadOp2) : Abs :=
-  { h2.preExit with dU := h2.z1 :: h2.preExit.dU }
+def HeadOp2.st : HeadOp2 → Statement
+  | .cmpNeg st .. => st
+  | .enumExt st .. => st
 
-def HeadOp2.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv) (h2 : HeadOp2) : Prop :=
-  h2.v < b.values.size ∧ h2.z1 ∉ h2.preExit.dU ∧ h2.z2 ∉ h2.z1 :: h2.preExit.dU ∧
-    r.val h2.v = some (.var h2.z2) ∧
-    h2.postExit = { h2.preExit with dN := (h2.v, .word 1 false) :: h2.preExit.dN, dU := h2.z2 :: h2.z1 :: h2.preExit.dU } ∧
-    evalOp env (.var h2.z1) = some (.int 1 (if h2.bVal then 1 else 0)) ∧
-    PureBoolEval P b fr h2.st h2.v (!h2.bVal)
+def HeadOp2.preExit : HeadOp2 → Abs
+  | .cmpNeg _ _ _ _ _ pre _ => pre
+  | .enumExt _ _ _ _ _ _ _ _ _ _ pre _ => pre
+
+def HeadOp2.postExit : HeadOp2 → Abs
+  | .cmpNeg _ _ _ _ _ _ post => post
+  | .enumExt _ _ _ _ _ _ _ _ _ _ _ post => post
+
+def HeadOp2.inst : HeadOp2 → HStmt
+  | .cmpNeg _ _ z1 z2 _ _ _ => ⟨[(z2, .int 1)], .base (.isZero (.var z1))⟩
+  | .enumExt _ _ _ u z zty k idx _ _ _ _ => ⟨[(z, zty)], .enumExtract (.var u) k idx⟩
+
+def HeadOp2.midAbs : HeadOp2 → Abs
+  | .cmpNeg _ _ z1 _ _ pre _ => { pre with dU := z1 :: pre.dU }
+  | .enumExt _ _ _ _ _ _ _ _ _ _ pre _ => pre
+
+def HeadOp2.Valid (P : Program) (b : Body) (r : FnRec) (fr : Frame) (env : HEnv) : HeadOp2 → Prop
+  | .cmpNeg st v z1 z2 bVal preExit postExit =>
+    v < b.values.size ∧ z1 ∉ preExit.dU ∧ z2 ∉ z1 :: preExit.dU ∧
+      r.val v = some (.var z2) ∧
+      postExit = { preExit with dN := (v, .word 1 false) :: preExit.dN, dU := z2 :: z1 :: preExit.dU } ∧
+      evalOp env (.var z1) = some (.int 1 (if bVal then 1 else 0)) ∧
+      PureBoolEval P b fr st v (!bVal)
+  | .enumExt st v op u z _ k idx vs ck preExit postExit =>
+    ∃ id cs, st = ⟨id, .define v (.projectValue op #[.variantField k idx])⟩ ∧
+      preExit.cls op.value = some (.enum vs) ∧ r.val op.value = some (.var u) ∧
+      (u, k) ∈ preExit.tags ∧ vs.get? k = some cs ∧ aggField? cs idx = some ck ∧
+      v < b.values.size ∧ z ∉ preExit.dU ∧ r.val v = some (.var z) ∧
+      postExit = { preExit with dN := (v, ck) :: preExit.dN, dU := z :: preExit.dU }
 
 /-! ## C7: aggregates -/
 
@@ -388,9 +412,29 @@ def immsIs : Fields → List Value → List AggArg → Bool
   | .cons c cs, x :: xs, arg :: args => immIs c x arg && immsIs cs xs args
   | _, _, _ => false
 
-/-- The aggregate fold: `define v = e`, whose value the evaluator computes (`Fold.foldP`, as for `foldOk`) as an
-    aggregate of `v`'s class `cs` (its type's), carried by `z = agg.make T args` of immediates, each its field's
-    (`immsIs`), `z` fresh where the plan holds `v`. -/
+/-- `define v = enumMake _ variant fields` carried by `z = enum.make T variant args`: `v` of an enum class `vs`
+    (its type's), variant `variant` having field classes `cs`, each field of its class (`fieldsOk`), `z` fresh where
+    the plan holds `v`. -/
+def enumOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (variant : Nat) (fields : Array Operand) :
+    List HStmt → Option Abs
+  | [⟨[(z, _)], .enumMake _ variant' args⟩] =>
+    match valClass P b v with
+    | some (.enum vs) =>
+      if variant = variant' then
+        match vs.get? variant with
+        | some cs =>
+          if fieldsOk r a cs fields.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧
+              valIs r v (some (.var z)) = true then
+            some { a with dN := (v, .enum vs) :: a.dN, dU := z :: a.dU, tags := (z, variant) :: a.tags }
+          else none
+        | none => none
+      else none
+    | _ => none
+  | _ => none
+
+/-- The aggregate/enum fold: `define v = e`, whose value the evaluator computes (`Fold.foldP`, as for `foldOk`) as an
+    aggregate or enum of `v`'s class, carried by `z = agg.make T args` or `z = enum.make T variant args` of
+    immediates (`immsIs`), `z` fresh where the plan holds `v`. -/
 def aggFoldOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (e : Expr) : List HStmt → Option Abs
   | [⟨[(z, _)], .aggMake _ args⟩] =>
     match valClass P b v, Fold.foldP P b (known r a.dN) e with
@@ -399,6 +443,32 @@ def aggFoldOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (e : 
         some { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU }
       else none
     | _, _ => none
+  | [⟨[(z, _)], .enumMake _ variant args⟩] =>
+    match valClass P b v, Fold.foldP P b (known r a.dN) e with
+    | some (.enum vs), some (.variant tag xs) =>
+      if tag = variant then
+        match vs.get? tag with
+        | some cs =>
+          if immsIs cs xs.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
+            some { a with dN := (v, .enum vs) :: a.dN, dU := z :: a.dU, tags := (z, variant) :: a.tags }
+          else none
+        | none => none
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- `define v = forward src` of a known payload-less enum variant carried by `z = enum.make T variant []`:
+    when the compiler folds a forwarded unit variant (such as `Option::None`) to a fresh `enum.make`. -/
+def enumUnitFwdOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (src : Operand) :
+    List HStmt → Option Abs
+  | [⟨[(z, _)], .enumMake _ variant []⟩] =>
+    match a.cls src.value, valClass P b v, r.val src.value with
+    | some (.enum vs), some (.enum vs'), some (.var u) =>
+      if vs == vs' ∧ (u, variant) ∈ a.tags ∧ vs.get? variant == some .nil ∧
+          v < b.values.size ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
+        some { a with dN := (v, .enum vs) :: a.dN, dU := z :: a.dU, tags := (z, variant) :: a.tags }
+      else none
+    | _, _, _ => none
   | _ => none
 
 /-- What `aggOk` accepts, as propositions. -/
@@ -420,12 +490,44 @@ theorem aggOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : Value
     · cases hok
   · cases hok
 
+/-- What `enumOk` accepts, as propositions. -/
+theorem enumOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {variant : Nat}
+    {fields : Array Operand} {seg : List HStmt} (hok : enumOk P b r a v variant fields seg = some a') :
+    ∃ z ty name args vs cs, seg = [⟨[(z, ty)], .enumMake name variant args⟩] ∧
+      vs.get? variant = some cs ∧ fieldsOk r a cs fields.toList args = true ∧
+      v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
+      a' = { a with dN := (v, .enum vs) :: a.dN, dU := z :: a.dU, tags := (z, variant) :: a.tags } := by
+  unfold enumOk at hok
+  split at hok
+  · next z ty name variant' args =>
+    split at hok
+    · next vs _ =>
+      split at hok
+      · next hvEq =>
+        subst hvEq
+        split at hok
+        · next cs hget =>
+          split at hok
+          · next hc =>
+            obtain ⟨hf, hv, hz, hvz⟩ := hc
+            cases hok
+            exact ⟨z, ty, name, args, vs, cs, rfl, hget, hf, hv, hz, valIs_eq hvz, rfl⟩
+          · cases hok
+        · cases hok
+      · cases hok
+    · cases hok
+  · cases hok
+
 /-- What `aggFoldOk` accepts, as propositions. -/
 theorem aggFoldOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {e : Expr}
     {seg : List HStmt} (hok : aggFoldOk P b r a v e seg = some a') :
-    ∃ z ty T args cs xs, seg = [⟨[(z, ty)], .aggMake T args⟩] ∧ Fold.foldP P b (known r a.dN) e = some (.agg xs) ∧
+    (∃ z ty T args cs xs, seg = [⟨[(z, ty)], .aggMake T args⟩] ∧ Fold.foldP P b (known r a.dN) e = some (.agg xs) ∧
       immsIs cs xs.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
-      a' = { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU } := by
+      a' = { a with dN := (v, .agg cs) :: a.dN, dU := z :: a.dU }) ∨
+    (∃ z ty name variant args vs cs xs, seg = [⟨[(z, ty)], .enumMake name variant args⟩] ∧
+      Fold.foldP P b (known r a.dN) e = some (.variant variant xs) ∧ vs.get? variant = some cs ∧
+      immsIs cs xs.toList args = true ∧ v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
+      a' = { a with dN := (v, .enum vs) :: a.dN, dU := z :: a.dU, tags := (z, variant) :: a.tags }) := by
   unfold aggFoldOk at hok
   split at hok
   · next z ty T args =>
@@ -435,7 +537,24 @@ theorem aggFoldOk_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {v : V
       · next hc =>
         obtain ⟨hi, hv, hz, hvz⟩ := hc
         cases hok
-        exact ⟨z, ty, T, args, cs, xs, rfl, hx, hi, hv, hz, valIs_eq hvz, rfl⟩
+        exact .inl ⟨z, ty, T, args, cs, xs, rfl, hx, hi, hv, hz, valIs_eq hvz, rfl⟩
+      · cases hok
+    · cases hok
+  · next z ty name variant args =>
+    split at hok
+    · next vs tag xs _ hx =>
+      split at hok
+      · next htv =>
+        subst htv
+        split at hok
+        · next cs hget =>
+          split at hok
+          · next hc =>
+            obtain ⟨hi, hv, hz, hvz⟩ := hc
+            cases hok
+            exact .inr ⟨z, ty, name, tag, args, vs, cs, xs, rfl, hx, hget, hi, hv, hz, valIs_eq hvz, rfl⟩
+          · cases hok
+        · cases hok
       · cases hok
     · cases hok
   · cases hok
@@ -553,20 +672,143 @@ theorem agg_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
   exact aggMake_sim hinv (.single (Fold.stepTo_exprP hat hinv.body (fun _ _ h => Fold.valP_some h) hexpr
     (hinv.envSize ▸ hv))) (fun hs' hm => by simpa using hfs hs' hm) hv hz hvz hrel hrun
 
-/-- The aggregate fold: `Sim` of the aggregate's run, the cells, the ghost world and the world unchanged. -/
+/-- `enum.make` of arguments that evaluate: the enum aggregate of tag and payload, state unchanged; no exit, no `ub`. -/
+theorem stepInst_enumMake {ctx : Fe.Sonatina.H.Ctx} {I : ExecutionEnv} {env : HEnv} {st : Fe.Sonatina.H.State}
+    {name : String} {variant : Nat} {args : List AggArg} :
+    (∀ vals st', stepInst ctx I env st (.enumMake name variant args) = .ok vals st' →
+      ∃ tb hs, args.mapM (evalAggArg ctx env) = some hs ∧ vals = [.agg [.int tb variant, .agg hs]] ∧ st' = st) ∧
+    (∀ e, stepInst ctx I env st (.enumMake name variant args) ≠ .exit e) ∧
+    stepInst ctx I env st (.enumMake name variant args) ≠ .ub := by
+  cases hm : args.mapM (evalAggArg ctx env) with
+  | none => simp [stepInst, hm]
+  | some hs =>
+    cases htb : Fe.Sonatina.H.enumTagBits ctx.structs name with
+    | none => simp [stepInst, hm, htb]
+    | some tb =>
+      simp only [stepInst, hm, htb]
+      refine ⟨fun vals st' h => ?_, fun e h => ?_, fun h => ?_⟩
+      all_goals split_ifs at h
+      all_goals (cases h; exact ⟨tb, hs, rfl, rfl, rfl⟩)
+
+/-- A one-instruction enum (`enumOk`, enum fold): the spec's steps to the frame with `v` defined as `.variant tag xs`,
+    U's `enum.make`: `Sim` of the instruction's run. -/
+theorem enumMake_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a : Abs} {v z variant : Nat}
+    {ty : Fe.Sonatina.Ty} {name : String} {args : List AggArg} {vs : Variants} {cs : Fields} {xs : Array Value}
+    {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut} (hinv : Inv G s base P b r fr env a)
+    (hsteps : Steps P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v (.variant variant xs)).succ :: rest⟩ s w)
+    (hget : vs.get? variant = some cs)
+    (hrel_args : ∀ hs', args.mapM (evalAggArg S.ctx env) = some hs' → FieldsRel G s cs xs.toList hs')
+    (hv : v < b.values.size) (hz : z ∉ a.dU) (hvz : r.val v = some (.var z)) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs ⟨[(z, ty)], .enumMake name variant args⟩ o) :
+    Sim P host I base b r rest G s w fr { a with dN := (v, .enum vs) :: a.dN, dU := z :: a.dU, tags := (z, variant) :: a.tags } 1 o := by
+  obtain ⟨hok, hnx, hnu⟩ := stepInst_enumMake (ctx := S.ctx) (I := I) (env := env) (st := hs)
+    (name := name) (variant := variant) (args := args)
+  cases hrun with
+  | step hi hbv =>
+    obtain ⟨tb, hs', hm, rfl, rfl⟩ := hok _ _ hi
+    have henv := bindVals_one hbv
+    subst henv
+    have hbase : Inv G s base P b r (fr.setVal v (.variant variant xs)).succ
+        (env.insert z (.agg [.int tb variant, .agg hs'])) { a with dN := (v, .enum vs) :: a.dN, dU := z :: a.dU } :=
+      Inv.setVal hinv (fun k hk => insert_ne (fun he => hz (he ▸ hk))) (fun _ h => List.mem_cons_of_mem _ h) hv
+        (by rw [hvz]; simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]
+            exact ⟨tb, hs', rfl, variantsRel_iff.mpr ⟨cs, hget, hrel_args hs' hm⟩⟩)
+        (by intro k hk; rw [hvz] at hk; cases hk; exact List.mem_cons_self)
+    refine ⟨G, s, w, _, W.le_refl G, CellsKeep.refl base s G, hsteps, rfl, rfl,
+      { hbase with
+        tags := by
+          intro u k hk
+          rcases List.mem_cons.mp hk with ⟨rfl, rfl⟩ | hk'
+          · exact ⟨List.mem_cons_self, tb, hs', Std.TreeMap.getElem?_insert_self⟩
+          · exact hbase.tags u k hk' },
+      hrel⟩
+  | exit hi => exact absurd hi (hnx _)
+  | ub hi => exact absurd hi hnu
+  | alloca hi => simp at hi
+  | objAlloc hi => simp at hi
+  | malloc hi => simp at hi
+  | exhausted hi => simp at hi
+
+/-- `enumOk`: `Sim` of `enum.make`'s run. -/
+theorem enum_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
+    {id v variant : Nat} {ty : TypeId} {fields : Array Operand} {i : HStmt} {rest : List Frame} {w : World}
+    {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : enumOk P b r a v variant fields [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.enumMake ty variant fields)⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
+  obtain ⟨z, zty, name, args, vs, cs, hi, hget, hf, hv, hz, hvz, rfl⟩ := enumOk_cases hok
+  simp only [List.cons.injEq, and_true] at hi
+  subst hi
+  obtain ⟨xs, hxs, hfs⟩ := fieldsOk_rel hinv S.ctx hf
+  have hexpr : Fold.exprP P b (Fold.valP fr) (.enumMake ty variant fields) = some (.variant variant xs.toArray) := by
+    simp [Fold.exprP, Array.mapM_eq_mapM_toList, hxs]
+  exact enumMake_sim hinv (.single (Fold.stepTo_exprP hat hinv.body (fun _ _ h => Fold.valP_some h) hexpr
+    (hinv.envSize ▸ hv))) hget (fun hs' hm => by simpa using hfs hs' hm) hv hz hvz hrel hrun
+
+/-- `enumUnitFwdOk`: `Sim` of `enum.make` re-materializing a known payload-less variant on `forward`. -/
+theorem enumUnitFwd_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
+    {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
+    {id v : Nat} {src : Operand} {i : HStmt} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
+    (hok : enumUnitFwdOk P b r a v src [i] = some a') (hinv : Inv G s base P b r fr env a)
+    (hat : AtStmt fr blk ⟨id, .define v (.forward src)⟩) (hrel : StRel G s w hs)
+    (hrun : InstRun S I env hs i o) : Sim P host I base b r rest G s w fr a' 1 o := by
+  unfold enumUnitFwdOk at hok
+  split at hok; swap; · cases hok
+  next z zty name variant hi =>
+  simp only [List.cons.injEq, and_true] at hi
+  subst hi
+  split at hok; swap; · cases hok
+  next vs vs' u hcls _ hrv =>
+  split at hok; swap; · cases hok
+  next hc =>
+  obtain ⟨_, htag, hget, hv, hz, hvz⟩ := hc
+  cases hok
+  have hget' : vs.get? variant = some .nil := beq_iff_eq.mp hget
+  obtain ⟨x, hx, hrx⟩ := hinv.vals src.value (.enum vs) hcls
+  obtain ⟨_, tb, hsp, hu⟩ := hinv.tags u variant htag
+  rw [hrv, Option.bind_some, evalOp, hu] at hrx
+  cases x with
+  | variant tag xs =>
+    obtain ⟨tb', hsp', heq, hvr⟩ := hrx
+    cases heq
+    obtain ⟨cs, hget2, hfr⟩ := variantsRel_iff.mp hvr
+    rw [hget'] at hget2
+    cases hget2
+    cases hxs : xs.toList with
+    | nil =>
+      have hxs' : xs = #[] := Array.toList_inj.mp (by simpa using hxs)
+      subst hxs'
+      have hexpr : Fold.exprP P b (Fold.valP fr) (.forward src) = some (.variant variant #[]) := by
+        simp [Fold.exprP, Fold.valP, hx]
+      exact enumMake_sim hinv (.single (Fold.stepTo_exprP hat hinv.body (fun _ _ h => Fold.valP_some h) hexpr
+        (hinv.envSize ▸ hv))) hget' (fun hs' hm => by cases hm; trivial) hv hz (valIs_eq hvz) hrel hrun
+    | cons _ _ => rw [hxs] at hfr; cases hfr
+  | _ => cases hrx
+
+/-- The aggregate/enum fold: `Sim` of the aggregate or enum's run, cells/world unchanged. -/
 theorem aggFold_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {S : HSection} {G : W}
     {s : InterpState} {base : Nat} {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {blk : Block}
     {id v : Nat} {e : Expr} {i : HStmt} {rest : List Frame} {w : World} {hs : Fe.Sonatina.H.State} {o : BOut}
     (hok : aggFoldOk P b r a v e [i] = some a') (hinv : Inv G s base P b r fr env a)
     (hat : AtStmt fr blk ⟨id, .define v e⟩) (hrel : StRel G s w hs) (hrun : InstRun S I env hs i o) :
     Sim P host I base b r rest G s w fr a' 1 o := by
-  obtain ⟨z, zty, T, args, cs, xs, hi, hx, him, hv, hz, hvz, rfl⟩ := aggFoldOk_cases hok
-  simp only [List.cons.injEq, and_true] at hi
-  subst hi
-  obtain ⟨hs₀, hm₀, hrel₀⟩ := immsIs_rel (G := G) (s := s) (env := env) S.ctx him
-  exact aggMake_sim hinv
-    (Fold.foldP_steps hat hinv.frOk hinv.body (fun u y h => known_sound hinv h) hx (hinv.envSize ▸ hv))
-    (fun hs' hm => by rw [hm₀] at hm; cases hm; exact hrel₀) hv hz hvz hrel hrun
+  rcases aggFoldOk_cases hok with
+      ⟨z, zty, T, args, cs, xs, hi, hx, him, hv, hz, hvz, rfl⟩ |
+      ⟨z, zty, name, variant, args, vs, cs, xs, hi, hx, hget, him, hv, hz, hvz, rfl⟩
+  · simp only [List.cons.injEq, and_true] at hi
+    subst hi
+    obtain ⟨hs₀, hm₀, hrel₀⟩ := immsIs_rel (G := G) (s := s) (env := env) S.ctx him
+    exact aggMake_sim hinv
+      (Fold.foldP_steps hat hinv.frOk hinv.body (fun u y h => known_sound hinv h) hx (hinv.envSize ▸ hv))
+      (fun hs' hm => by rw [hm₀] at hm; cases hm; exact hrel₀) hv hz hvz hrel hrun
+  · simp only [List.cons.injEq, and_true] at hi
+    subst hi
+    obtain ⟨hs₀, hm₀, hrel₀⟩ := immsIs_rel (G := G) (s := s) (env := env) S.ctx him
+    exact enumMake_sim hinv
+      (Fold.foldP_steps hat hinv.frOk hinv.body (fun u y h => known_sound hinv h) hx (hinv.envSize ▸ hv))
+      hget (fun hs' hm => by rw [hm₀] at hm; cases hm; exact hrel₀) hv hz hvz hrel hrun
 
 /-! ## C4: wrapping arithmetic and bitwise operations -/
 
@@ -891,10 +1133,10 @@ theorem cast1_sim {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     rcases valRel_word_cases hr with ⟨n, rfl, -⟩ | ⟨c, rfl, -⟩ <;> intro ref h <;> cases h
   have hi := stepInst_cast (ctx := S.ctx) (I := I) (st := hs) hci hev
   by_cases hval : Fe.Sonatina.H.Ty.value (.int bits') = true
-  · rw [if_pos hval] at hi
+  · simp only [hval] at hi
     exact inst1_sim hinv (.single (hstep x y hx hxr hy)) hi (fun _ h => by cases h) (fun _ h => by cases h) hry hv hz
       hvz hrel hrun
-  · rw [if_neg hval] at hi
+  · simp only [hval] at hi
     cases hrun with
     | step hi' => rw [hi] at hi'; cases hi'
     | exit hi' => rw [hi] at hi'; cases hi'
@@ -1281,11 +1523,96 @@ theorem intr_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionE
 
 /-! ## Value projections (`projectValue` against `extract_value`) -/
 
-/-- The class of field `k` of an aggregate's fields. -/
-private def aggField? : Fields → Nat → Option Class
-  | .nil, _ => none
-  | .cons c _, 0 => some c
-  | .cons _ cs, k + 1 => aggField? cs k
+/-- `define v = projectValue op #[.variantField k idx]` against `[enum.assert_variant u k, z = enum.extract u k idx]`
+    when `(u, k) ∈ a.tags`. -/
+def enumProjOk (b : Body) (r : FnRec) (a : Abs) (v : ValueId) (op : Operand) (path : Path) :
+    List HStmt → Option Abs
+  | [⟨[], .enumAssertVariant (.var u1) k1⟩, ⟨[(z, _)], .enumExtract (.var u2) k2 idx'⟩] =>
+    match path.toList, a.cls op.value, r.val op.value with
+    | [.variantField k idx], some (.enum vs), some (.var u) =>
+      if u1 == u && u2 == u && k1 == k && k2 == k && idx' == idx && a.tags.contains (u, k) then
+        match vs.get? k with
+        | some cs =>
+          match aggField? cs idx with
+          | some ck =>
+            if v < b.values.size ∧ z ∉ a.dU ∧ valIs r v (some (.var z)) = true then
+              some { a with dN := (v, ck) :: a.dN, dU := z :: a.dU }
+            else none
+          | none => none
+        | none => none
+      else none
+    | _, _, _ => none
+  | _ => none
+
+theorem enumProjOk_cases {b : Body} {r : FnRec} {a a' : Abs} {v : ValueId} {op : Operand} {path : Path}
+    {seg : List HStmt} (hok : enumProjOk b r a v op path seg = some a') :
+    ∃ z zty u k idx vs cs ck,
+      seg = [⟨[], .enumAssertVariant (.var u) k⟩, ⟨[(z, zty)], .enumExtract (.var u) k idx⟩] ∧
+      path = #[.variantField k idx] ∧ a.cls op.value = some (.enum vs) ∧ r.val op.value = some (.var u) ∧
+      (u, k) ∈ a.tags ∧ vs.get? k = some cs ∧ aggField? cs idx = some ck ∧
+      v < b.values.size ∧ z ∉ a.dU ∧ r.val v = some (.var z) ∧
+      a' = { a with dN := (v, ck) :: a.dN, dU := z :: a.dU } := by
+  unfold enumProjOk at hok
+  split at hok
+  · next u1 k1 z zty u2 k2 idx' =>
+    split at hok
+    · next k idx vs u hp hcls hval =>
+      cases path with | mk pl =>
+      simp only at hp; subst hp
+      split at hok
+      · next hcond =>
+        simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at hcond
+        obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, htag⟩ := hcond
+        split at hok
+        · next cs hget =>
+          split at hok
+          · next ck hck =>
+            split at hok
+            · next hc =>
+              obtain ⟨hv, hz, hvz⟩ := hc
+              cases hok
+              exact ⟨z, zty, _, _, _, vs, cs, ck, rfl, rfl, hcls, hval, htag, hget, hck, hv, hz, valIs_eq hvz, rfl⟩
+            · cases hok
+          · cases hok
+        · cases hok
+      · cases hok
+    · cases hok
+  · cases hok
+
+theorem enumProjOk_one {b : Body} {r : FnRec} {a : Abs} {v : ValueId} {op : Operand} {path : Path} {i : HStmt} :
+    enumProjOk b r a v op path [i] = none := by simp [enumProjOk]
+
+private theorem enum_inv {G : W} {s : InterpState} {vs : Variants} {x : Value} {h : Option Fe.Sonatina.H.Val}
+    (hr : ValRel G s (.enum vs) x h) :
+    ∃ tag xs tb hfs fs, x = .variant tag xs ∧ h = some (.agg [.int tb tag, .agg hfs]) ∧
+      vs.get? tag = some fs ∧ FieldsRel G s fs xs.toList hfs := by
+  cases h with
+  | none => cases x with
+    | ref r => cases r <;> exact False.elim hr
+    | _ => exact False.elim hr
+  | some v => cases x with
+    | ref r => cases r <;> cases v <;> exact False.elim hr
+    | variant tag xs => cases v with
+      | agg hs =>
+        obtain ⟨tb, hfs, rfl, hvr⟩ := hr
+        obtain ⟨fs, hget, hfr⟩ := variantsRel_iff.mp hvr
+        exact ⟨tag, xs, tb, hfs, fs, rfl, rfl, hget, hfr⟩
+      | _ => exact False.elim hr
+    | _ => cases v <;> exact False.elim hr
+
+private theorem stepTo_projectVariant {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEnv} {fr : Frame}
+    {blk : Block} {id v k idx : Nat} {op : Operand} {xs : Array Value} {xk : Value} {rest : List Frame}
+    {s : InterpState} {w : World} (hat : AtStmt fr blk ⟨id, .define v (.projectValue op #[.variantField k idx])⟩)
+    (hx : fr.env[op.value]? = some (some (.variant k xs))) (hxk : xs[idx]? = some xk) (hv : v < fr.env.size) :
+    StepTo P host I ⟨fr :: rest⟩ s w ⟨(fr.setVal v xk).succ :: rest⟩ s w := by
+  unfold StepTo
+  rw [step_atStmt P host hat]
+  have hfold : ((#[Step.variantField k idx].foldlM (projectValue fr) (.variant k xs) : InterpM Env World Value)) = pure xk := by
+    rw [← Array.foldlM_toList]
+    simp only [List.foldlM_cons, List.foldlM_nil, projectValue, beq_self_eq_true, ↓reduceIte, hxk, expectSome_some, pure_bind]
+  simp only [execStatement, statementWork, evalExpr, Frame.value, hx, pure_bind, hfold, define_eq hv,
+    next_eq (fr := fr.setVal v xk) hat.flags hat.block hat.stmt]
+  rfl
 
 /-- `define v = projectValue op #[.field k]` against U `u = extract_value o k`: `op` defined of an aggregate class
     `agg Cs`, held in `r` as `o`, `Cs[k]` some class `Ck`, `v` valid, `u` fresh where the plan holds `v`. -/
@@ -1432,16 +1759,23 @@ def opOk (P : Program) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : 
     (b.values[x.value]?).bind fun info => arithOk P b r a v op info.ty x.value y.value seg
   | .define v (.unary op u) => unOk P b r a v op u.value seg
   | .define v (.aggregateMake _ fields) => aggOk P b r a v fields seg
+  | .define v (.enumMake _ variant fields) => enumOk P b r a v variant fields seg
   | .define v (.projectValue op path) =>
     match projOk b r a v op path seg with
     | some a' => some a'
-    | none => aggFoldOk P b r a v (.projectValue op path) seg
+    | none => match enumProjOk b r a v op path seg with
+      | some a' => some a'
+      | none => aggFoldOk P b r a v (.projectValue op path) seg
   | .define v (.scalarCast u dst) =>
     if seg.isEmpty then none else (b.values[u.value]?).bind fun info => castOk P b r a v u.value info.ty dst seg
   | .define v (.call sp g args effs) =>
     match intrOk P b r a v g args effs seg with
     | some a' => some a'
     | none => aggFoldOk P b r a v (.call sp g args effs) seg
+  | .define v (.forward src) =>
+    match enumUnitFwdOk P b r a v src seg with
+    | some a' => some a'
+    | none => aggFoldOk P b r a v (.forward src) seg
   | .define v e => aggFoldOk P b r a v e seg
   | _ => none
 
@@ -1488,12 +1822,16 @@ theorem op1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     simp only at hk
     subst hk
     exact agg_sound hok hinv hat hrel hrun
+  · next v ty variant fields hk =>
+    simp only at hk
+    subst hk
+    exact enum_sound hok hinv hat hrel hrun
   · next v op path hk =>
     simp only at hk
     subst hk
     split at hok
     · next a₁ hp => cases hok; exact proj_sound hp hinv hat hrel hrun
-    · exact aggFold_sound hok hinv hat hrel hrun
+    · rw [enumProjOk_one] at hok; exact aggFold_sound hok hinv hat hrel hrun
   · next v u dst hk =>
     simp only at hk
     subst hk
@@ -1511,6 +1849,12 @@ theorem op1_sound {P : Program} {host : Fe.Host.Host Env World} {I : ExecutionEn
     · next a₁ hi =>
       cases hok
       exact intr_sound hi hinv hat hrel hrun
+    · exact aggFold_sound hok hinv hat hrel hrun
+  · next v src hk =>
+    simp only at hk
+    subst hk
+    split at hok
+    · next a₁ hf => cases hok; exact enumUnitFwd_sound hf hinv hat hrel hrun
     · exact aggFold_sound hok hinv hat hrel hrun
   · rename_i hk
     simp only at hk
@@ -1542,16 +1886,19 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
     simp only [List.cons.injEq, and_true] at hi
     subst hi
     simp
+  · obtain ⟨z, ty, name, args, -, -, hi, -⟩ := enumOk_cases hok
+    simp only [List.cons.injEq, and_true] at hi
+    subst hi
+    simp
   · split at hok
     · next a₁ hp =>
       obtain ⟨u, uty, o, k, Cs, Ck, hi, -⟩ := projOk_cases hp
       simp only [List.cons.injEq, and_true] at hi
       subst hi
       simp
-    · obtain ⟨z, ty, T, args, -, -, hi, -⟩ := aggFoldOk_cases hok
-      simp only [List.cons.injEq, and_true] at hi
-      subst hi
-      simp
+    · rw [enumProjOk_one] at hok
+      rcases aggFoldOk_cases hok with ⟨z, ty, T, args, -, -, hi, -⟩ | ⟨z, ty, name, variant, args, -, -, -, hi, -⟩ <;>
+        (simp only [List.cons.injEq, and_true] at hi; subst hi; simp)
   · split at hok
     · cases hok
     · simp only [Option.bind_eq_some_iff] at hok
@@ -1577,14 +1924,18 @@ theorem op1_noCall {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : State
         obtain ⟨z, zt, cop, ou, _, _, _, _, hi, -⟩ := castOk_one hc
         subst hi
         simp
-    · obtain ⟨z, ty, T, args, -, -, hi, -⟩ := aggFoldOk_cases hok
-      simp only [List.cons.injEq, and_true] at hi
-      subst hi
-      simp
-  · obtain ⟨z, ty, T, args, -, -, hi, -⟩ := aggFoldOk_cases hok
-    simp only [List.cons.injEq, and_true] at hi
-    subst hi
-    simp
+    · rcases aggFoldOk_cases hok with ⟨z, ty, T, args, -, -, hi, -⟩ | ⟨z, ty, name, variant, args, -, -, -, hi, -⟩ <;>
+        (simp only [List.cons.injEq, and_true] at hi; subst hi; simp)
+  · split at hok
+    · next a₁ hf =>
+      unfold enumUnitFwdOk at hf
+      split at hf
+      · next _ _ _ _ heq => simp only [List.cons.injEq, and_true] at heq; subst heq; simp
+      · cases hf
+    · rcases aggFoldOk_cases hok with ⟨z, ty, T, args, -, -, hi, -⟩ | ⟨z, ty, name, variant, args, -, -, -, hi, -⟩ <;>
+        (simp only [List.cons.injEq, and_true] at hi; subst hi; simp)
+  · rcases aggFoldOk_cases hok with ⟨z, ty, T, args, -, -, hi, -⟩ | ⟨z, ty, name, variant, args, -, -, -, hi, -⟩ <;>
+      (simp only [List.cons.injEq, and_true] at hi; subst hi; simp)
   · cases hok
 
 
@@ -1594,14 +1945,54 @@ theorem HeadOp2.step {P : Program} {host : Fe.Host.Host Env World} {I : Executio
     (hinv : Inv G s base P b r fr env h2.midAbs) (hv : h2.Valid P b r fr env)
     (hat : AtStmt fr blk h2.st) (hrel : StRel G s w hs) (hrun : InstRun S I env hs h2.inst o) :
     Sim P host I base b r rest G s w fr h2.postExit 1 o := by
-  obtain ⟨hvlt, -, hz2, hvz, hpost, hev, heval⟩ := hv
-  have hstep : stepInst S.ctx I env hs (.base (.isZero (.var h2.z1))) =
-      .ok [.int 1 (if !h2.bVal then 1 else 0)] hs := by
-    cases hb : h2.bVal <;> simp [stepInst, hev, hb, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
-      Fe.Sonatina.H.Val.word]
-  rw [hpost]
-  exact inst1_sim hinv (.single (heval.stepTo hat hinv.body (hinv.envSize ▸ hvlt))) hstep
-    (fun _ h => by cases h) (fun _ h => by cases h) ⟨rfl, rfl, rfl⟩ hvlt hz2 hvz hrel hrun
+  cases h2 with
+  | cmpNeg st v z1 z2 bVal preExit postExit =>
+    obtain ⟨hvlt, -, hz2, hvz, hpost, hev, heval⟩ := hv
+    have hstep : stepInst S.ctx I env hs (.base (.isZero (.var z1))) =
+        .ok [.int 1 (if !bVal then 1 else 0)] hs := by
+      cases hb : bVal <;> simp [stepInst, hev, hb, Fe.Sonatina.H.Val.isScalar, Fe.Sonatina.H.State.word,
+        Fe.Sonatina.H.Val.word]
+    dsimp only [HeadOp2.postExit, HeadOp2.inst, HeadOp2.midAbs, HeadOp2.st] at hinv hat hrun ⊢
+    rw [hpost]
+    exact inst1_sim hinv (.single (heval.stepTo hat hinv.body (hinv.envSize ▸ hvlt))) hstep
+      (fun _ h => by cases h) (fun _ h => by cases h) ⟨rfl, rfl, rfl⟩ hvlt hz2 hvz hrel hrun
+  | enumExt st v op u z zty k idx vs ck preExit postExit =>
+    dsimp only [HeadOp2.postExit, HeadOp2.inst, HeadOp2.midAbs, HeadOp2.st, HeadOp2.Valid] at hinv hv hat hrun ⊢
+    obtain ⟨id, cs, rfl, hcls, hval, htag, hget, hck, hvlt, hz, hvz, rfl⟩ := hv
+    obtain ⟨x, hx, hrx⟩ := hinv.vals op.value (.enum vs) hcls
+    rw [hval, Option.bind_some] at hrx
+    obtain ⟨tag, xs, tb, hfs, fs, rfl, heo, hget', hfr⟩ := enum_inv hrx
+    obtain ⟨_, tb', hfs', htagEv⟩ := hinv.tags u k htag
+    simp only [evalOp] at heo
+    rw [htagEv] at heo
+    simp only [Option.some.injEq, Fe.Sonatina.H.Val.agg.injEq, List.cons.injEq, Fe.Sonatina.H.Val.int.injEq,
+      and_true] at heo
+    obtain ⟨⟨rfl, hkt⟩, rfl⟩ := heo
+    subst hkt
+    rw [hget] at hget'; cases hget'
+    obtain ⟨xk, hvk, hxk, hhk, hrk⟩ := fieldsRel_get hfr hck
+    have hxk' : xs[idx]? = some xk := by simpa using hxk
+    have hstep : stepInst S.ctx I env hs (.enumExtract (.var u) k idx) = .ok [hvk] hs := by
+      simp [stepInst, evalOp, htagEv, Fe.Sonatina.H.Val.enumParts, hhk]
+    cases hrun with
+    | step hi' hbv =>
+      rw [hstep] at hi'
+      simp only [IRes.ok.injEq] at hi'
+      obtain ⟨rfl, rfl⟩ := hi'
+      have henv := bindVals_one hbv
+      subst henv
+      refine ⟨G, s, w, (fr.setVal v xk).succ, W.le_refl G, CellsKeep.refl _ s G,
+        .single (stepTo_projectVariant hat hx hxk' (hinv.envSize ▸ hvlt)), rfl, rfl,
+        Inv.setVal hinv (fun j hj => insert_ne (fun he => hz (he ▸ hj))) (fun _ h => List.mem_cons_of_mem _ h) hvlt ?_ ?_,
+        hrel⟩
+      · rw [hvz]; simp only [Option.bind_some, evalOp, Std.TreeMap.getElem?_insert_self]; exact hrk
+      · intro j hj; rw [hvz] at hj; cases hj; exact List.mem_cons_self
+    | exit hi' => rw [hstep] at hi'; cases hi'
+    | ub hi' => rw [hstep] at hi'; cases hi'
+    | alloca hi' => simp at hi'
+    | objAlloc hi' => simp at hi'
+    | malloc hi' => simp at hi'
+    | exhausted hi' => simp at hi'
 
 theorem cmp2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
     {b : Body} {r : FnRec} {fr : Frame} {env env' : HEnv} {a a' : Abs} {st : Statement} {v : ValueId}
@@ -1639,7 +2030,7 @@ theorem cmp2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : 
   subst henv
   have hag : ∀ k ∈ a.dU, (env.insert z1 (Sonatina.H.Val.int 1 (if t = true then 1 else 0)))[k]? = env[k]? :=
     fun k hk => insert_ne (fun he => hz1 (he ▸ hk))
-  refine ⟨rfl, ⟨st, v, z1, z2, t, a, _⟩, rfl, rfl, rfl, rfl,
+  refine ⟨rfl, .cmpNeg st v z1 z2 t a _, rfl, rfl, rfl, rfl,
     ⟨hv, hz1, hz2, hvz, rfl, by simp [evalOp],
       heval vx vy (!t) hfx hfy hxr hyr (binaryP_negCmp hbin)⟩,
     ⟨hinv.work, hinv.pending, hinv.borrows, hinv.sessions,
@@ -1650,7 +2041,8 @@ theorem cmp2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : 
       fun j hj => List.mem_cons_of_mem _ (hinv.varsIn j hj),
       hinv.body, hinv.flags, hinv.envSize, hinv.baseLe,
       fun k off len hw => let ⟨hk', hwr⟩ := hinv.written k off len hw; ⟨List.mem_cons_of_mem _ hk', fun blk o he => hwr blk o (by rwa [← hag k hk'])⟩,
-      hinv.spent, hinv.extIn, hinv.extSnaps⟩⟩
+      hinv.spent, hinv.extIn, hinv.extSnaps,
+      fun u k ht => let ⟨hu, tb, hs', he⟩ := hinv.tags u k ht; ⟨List.mem_cons_of_mem _ hu, tb, hs', by rwa [hag u hu]⟩⟩⟩
 
 theorem cmp2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
     {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {v : ValueId} {c : CompOp} {x y : Operand}
@@ -1681,13 +2073,53 @@ private theorem castOk_two_false {P : Program} {b : Body} {r : FnRec} {a a' : Ab
   · split at h <;> simp at h
   · cases h
 
+theorem enumProj_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
+    {b : Body} {r : FnRec} {fr : Frame} {env env' : HEnv} {a a' : Abs} {id : Nat} {v : ValueId}
+    {op : Operand} {path : Path} {i1 i2 : HStmt} {hs hs' : Fe.Sonatina.H.State} {vals : List Fe.Sonatina.H.Val}
+    (hok : enumProjOk b r a v op path [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
+    (hstep : stepInst S.ctx I env hs i1.inst = .ok vals hs')
+    (hbv : bindVals S.module.structs env i1.dsts vals = some env') :
+    hs' = hs ∧ ∃ h2 : HeadOp2, h2.inst = i2 ∧ h2.st = ⟨id, .define v (.projectValue op path)⟩ ∧
+      h2.preExit = a ∧ h2.postExit = a' ∧ h2.Valid P b r fr env' ∧ Inv G s base P b r fr env' h2.midAbs := by
+  obtain ⟨z, zty, u, k, idx, vs, cs, ck, hseg, rfl, hcls, hval, htag, hget, hck, hv, hz, hvz, rfl⟩ :=
+    enumProjOk_cases hok
+  simp only [List.cons.injEq, and_true] at hseg
+  obtain ⟨rfl, rfl⟩ := hseg
+  obtain ⟨_, tb, hfs, htagEv⟩ := hinv.tags u k htag
+  have hst : stepInst S.ctx I env hs (.enumAssertVariant (.var u) k) = .ok [] hs := by
+    simp [stepInst, evalOp, htagEv, Fe.Sonatina.H.Val.enumParts]
+  rw [hst] at hstep; cases hstep
+  simp [bindVals] at hbv; subst hbv
+  exact ⟨rfl, .enumExt ⟨id, .define v (.projectValue op #[.variantField k idx])⟩ v op u z zty k idx vs ck a
+    { a with dN := (v, ck) :: a.dN, dU := z :: a.dU }, rfl, rfl, rfl, rfl,
+    ⟨id, cs, rfl, hcls, hval, htag, hget, hck, hv, hz, hvz, rfl⟩, hinv⟩
+
+theorem enumProj_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
+    {b : Body} {r : FnRec} {fr : Frame} {env : HEnv} {a a' : Abs} {v : ValueId} {op : Operand} {path : Path}
+    {i1 i2 : HStmt} {hs : Fe.Sonatina.H.State} {out : Fe.Sonatina.H.Outcome}
+    (hok : enumProjOk b r a v op path [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
+    (hrun : InstRun S I env hs i1 (.halt out)) : False := by
+  obtain ⟨z, zty, u, k, idx, vs, cs, ck, hseg, rfl, hcls, hval, htag, hget, hck, hv, hz, hvz, rfl⟩ :=
+    enumProjOk_cases hok
+  simp only [List.cons.injEq, and_true] at hseg
+  obtain ⟨rfl, rfl⟩ := hseg
+  obtain ⟨_, tb, hfs, htagEv⟩ := hinv.tags u k htag
+  have hst : stepInst S.ctx I env hs (.enumAssertVariant (.var u) k) = .ok [] hs := by
+    simp [stepInst, evalOp, htagEv, Fe.Sonatina.H.Val.enumParts]
+  cases hrun with
+  | exit hi => rw [hst] at hi; cases hi
+  | ub hi => rw [hst] at hi; cases hi
+  | exhausted hi => simp at hi
+
 private theorem opOk_two_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Statement}
     {i1 i2 : HStmt} (hok : opOk P b r a st [i1, i2] = some a') :
     (∃ id v c x y, st = ⟨id, .define v (.binary (.comp c) x y)⟩ ∧
       cmp2Ok P b r a v c x y [i1, i2] = some a') ∨
     (∃ id v sp g f c p q resTy tyArgs t t' x y, st = ⟨id, .define v (.call sp g #[x, y] #[])⟩ ∧
       P.funcs[g]? = some f ∧ f.kind = .intrinsic (.numeric (.binary (.comp c))) #[p, q] resTy tyArgs ∧
-      wordTy? P p = some t ∧ wordTy? P q = some t' ∧ cmp2Ok P b r a v c x y [i1, i2] = some a') := by
+      wordTy? P p = some t ∧ wordTy? P q = some t' ∧ cmp2Ok P b r a v c x y [i1, i2] = some a') ∨
+    (∃ id v op path, st = ⟨id, .define v (.projectValue op path)⟩ ∧
+      enumProjOk b r a v op path [i1, i2] = some a') := by
   obtain ⟨id, kind⟩ := st
   unfold opOk at hok
   split at hok
@@ -1706,12 +2138,16 @@ private theorem opOk_two_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs}
     simp [unOk] at hok
   · next v ty fields hk =>
     simp [aggOk] at hok
+  · next v ty variant fields hk =>
+    simp [enumOk] at hok
   · next v op path hk =>
     simp only at hk
     subst hk
     split at hok
     · next a₁ hp => obtain ⟨_, _, _, _, _, _, hseg, _⟩ := projOk_cases hp; cases hseg
-    · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := aggFoldOk_cases hok; cases hseg
+    · split at hok
+      · next a₁ he => cases hok; exact .inr (.inr ⟨id, v, op, path, rfl, he⟩)
+      · rcases aggFoldOk_cases hok with ⟨_, _, _, _, _, _, hseg, _⟩ | ⟨_, _, _, _, _, _, _, _, hseg, _⟩ <;> cases hseg
   · next v u dst hk =>
     split at hok
     · cases hok
@@ -1728,25 +2164,34 @@ private theorem opOk_two_cases {P : Program} {b : Body} {r : FnRec} {a a' : Abs}
           ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, ha⟩ | ⟨-, hbc⟩
       · rcases hcmp with hcmp | hcmp
         · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := cmpOk_cases hcmp; cases hseg
-        · exact .inr ⟨id, v, sp, g, f, c, p, q, resTy, tyArgs, t, t', x, y, rfl, hf, hfk, ht, ht', hcmp⟩
+        · exact .inr (.inl ⟨id, v, sp, g, f, c, p, q, resTy, tyArgs, t, t', x, y, rfl, hf, hfk, ht, ht', hcmp⟩)
       · obtain ⟨_, _, _, _, _, _, _, hseg, _⟩ := arithOk_cases ha; cases hseg
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hc⟩ := bitcastOk_cases hbc
         exact (castOk_two_false hc).elim
-    · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := aggFoldOk_cases hok; cases hseg
-  · obtain ⟨_, _, _, _, _, _, hseg, _⟩ := aggFoldOk_cases hok; cases hseg
+    · rcases aggFoldOk_cases hok with ⟨_, _, _, _, _, _, hseg, _⟩ | ⟨_, _, _, _, _, _, _, _, hseg, _⟩ <;> cases hseg
+  · split at hok
+    · next a₁ hf => simp [enumUnitFwdOk] at hf
+    · rcases aggFoldOk_cases hok with ⟨_, _, _, _, _, _, hseg, _⟩ | ⟨_, _, _, _, _, _, _, _, hseg, _⟩ <;> cases hseg
+  · rcases aggFoldOk_cases hok with ⟨_, _, _, _, _, _, hseg, _⟩ | ⟨_, _, _, _, _, _, _, _, hseg, _⟩ <;> cases hseg
   · cases hok
 
-/-- The first instruction of a 2-instruction statement accepted by `opOk` is always a `cmp` (never a call or
-    allocation). -/
+/-- The first instruction of a 2-instruction statement accepted by `opOk` is a `cmp` or `enum.assert_variant` (never a
+    call or allocation). -/
 theorem op2_isCmp {P : Program} {b : Body} {r : FnRec} {a a' : Abs} {st : Statement} {i1 i2 : HStmt}
     (hok : opOk P b r a st [i1, i2] = some a') :
-    ∃ z1 cop ox oy, i1 = ⟨[(z1, .int 1)], .base (.cmp cop ox oy)⟩ := by
+    (∃ z1 cop ox oy, i1 = ⟨[(z1, .int 1)], .base (.cmp cop ox oy)⟩) ∨
+      (∃ u k, i1 = ⟨[], .enumAssertVariant (.var u) k⟩) := by
   rcases opOk_two_cases hok with ⟨_, _, _, _, _, -, hcmp⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hcmp⟩
-  all_goals
-    obtain ⟨z1, _, cop, ox, oy, _, _, hseg, _⟩ := cmp2Ok_cases hcmp
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hcmp⟩ | ⟨_, _, _, _, -, hep⟩
+  · obtain ⟨z1, _, cop, ox, oy, _, _, hseg, _⟩ := cmp2Ok_cases hcmp
     simp only [List.cons.injEq, and_true] at hseg
-    exact ⟨z1, cop, ox, oy, hseg.1⟩
+    exact .inl ⟨z1, cop, ox, oy, hseg.1⟩
+  · obtain ⟨z1, _, cop, ox, oy, _, _, hseg, _⟩ := cmp2Ok_cases hcmp
+    simp only [List.cons.injEq, and_true] at hseg
+    exact .inl ⟨z1, cop, ox, oy, hseg.1⟩
+  · obtain ⟨_, _, u, k, _, _, _, _, hseg, _⟩ := enumProjOk_cases hep
+    simp only [List.cons.injEq, and_true] at hseg
+    exact .inr ⟨u, k, hseg.1⟩
 
 /-- First instruction of a 2-instruction `opOk` statement: `hs` unchanged, `HeadOp2` ready for the second
     instruction. -/
@@ -1759,7 +2204,8 @@ theorem op2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : I
     hs' = hs ∧ ∃ h2 : HeadOp2, h2.inst = i2 ∧ h2.st = st ∧ h2.preExit = a ∧ h2.postExit = a' ∧
       h2.Valid P b r fr env' ∧ Inv G s base P b r fr env' h2.midAbs := by
   rcases opOk_two_cases hok with ⟨id, v, c, x, y, rfl, hcmp⟩ |
-      ⟨id, v, sp, g, f, c, p, q, resTy, tyArgs, t, t', x, y, rfl, hf, hfk, ht, ht', hcmp⟩
+      ⟨id, v, sp, g, f, c, p, q, resTy, tyArgs, t, t', x, y, rfl, hf, hfk, ht, ht', hcmp⟩ |
+      ⟨id, v, op, path, rfl, hep⟩
   · refine cmp2_step1 hcmp hinv (fun vx vy bval hfx hfy _ _ hbin => ?_) hstep hbv
     obtain ⟨_, _, _, _, _, _, _, _, hx, _⟩ := cmp2Ok_cases hcmp
     obtain ⟨_, hfx0, -⟩ := hinv.vals _ _ hx
@@ -1768,6 +2214,7 @@ theorem op2_step1 {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : I
   · exact cmp2_step1 hcmp hinv (fun vx vy bval hfx hfy hxr hyr hbin =>
       .inr ⟨id, sp, g, f, c, p, q, resTy, tyArgs, x, y, rfl, hf, hfk, vx, vy, t, t', ht, ht', hfx, hfy,
         hxr, hyr, hbin⟩) hstep hbv
+  · exact enumProj_step1 hep hinv hstep hbv
 
 /-- The first instruction of a 2-instruction `opOk` statement never halts under `Inv`. -/
 theorem op2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : InterpState} {base : Nat}
@@ -1776,8 +2223,9 @@ theorem op2_noHalt {P : Program} {I : ExecutionEnv} {S : HSection} {G : W} {s : 
     (hok : opOk P b r a st [i1, i2] = some a') (hinv : Inv G s base P b r fr env a)
     (hrun : InstRun S I env hs i1 (.halt out)) : False := by
   rcases opOk_two_cases hok with ⟨_, _, _, _, _, -, hcmp⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hcmp⟩
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hcmp⟩ | ⟨_, _, _, _, -, hep⟩
   · exact cmp2_noHalt hcmp hinv hrun
   · exact cmp2_noHalt hcmp hinv hrun
+  · exact enumProj_noHalt hep hinv hrun
 
 end Fe.Link2
