@@ -71,23 +71,51 @@ def check (m : Rec) (h₀ : H.Object) : Bool :=
   let h₂ := m.memCfgCleanup.before h₃
   let h₁ := m.memLegalize.before h₂
   checkLegalizeEdgeSplit h₁ m.legalizeEdgeSplit && checkMemLegalize h₂ m.memLegalize &&
-    checkMemCfgCleanup h₃ m.memCfgCleanup && Group.check Group.rawPasses m.rawMemoryCleanup h₀
+    checkMemCfgCleanup h₃ m.memCfgCleanup &&
+    Group.check (Group.rawPassesFor m.rawMemoryCleanup.length) m.rawMemoryCleanup h₀
 
-/-- `Mem.check` from `Mem.checkCore` and `Group.check Group.rawPasses`. -/
-theorem check_of_parts {m : Rec} {h₀ : H.Object}
+/-- `Mem.check` from `Mem.checkCore` and `Group.check (Group.rawPassesFor ...)`. -/
+theorem check_of_partsFor {m : Rec} {h₀ : H.Object}
     (hc : checkCore m h₀ = true)
-    (hg : Group.check Group.rawPasses m.rawMemoryCleanup h₀ = true) :
+    (hg : Group.check (Group.rawPassesFor m.rawMemoryCleanup.length) m.rawMemoryCleanup h₀ = true) :
     check m h₀ = true := by
   simp only [check, checkCore, Bool.and_eq_true] at hc ⊢
   exact ⟨hc, hg⟩
 
-/-- `Mem.check` from `Mem.checkCore` when `rawMemoryCleanup` has 22 empty steps (e.g. `-O0`). -/
+/-- `Mem.check` from `Mem.checkCore` and `Group.check Group.rawPasses`. -/
+private theorem group_check_len : ∀ {pcs : List Group.PassCheck} {cs : List Group.Step} {h : H.Object},
+    Group.check pcs cs h = true → cs.length = pcs.length
+  | [], [], _, _ => rfl
+  | _ :: _, _ :: _, _, h => by
+    simp only [Group.check, Bool.and_eq_true] at h
+    simpa using group_check_len h.2
+  | [], _ :: _, _, h => by cases h
+  | _ :: _, [], _, h => by cases h
+
+theorem check_of_parts {m : Rec} {h₀ : H.Object}
+    (hc : checkCore m h₀ = true)
+    (hg : Group.check Group.rawPasses m.rawMemoryCleanup h₀ = true) :
+    check m h₀ = true := by
+  have hlen : m.rawMemoryCleanup.length = 22 := by
+    have := group_check_len hg
+    simpa [Group.rawPasses] using this
+  exact check_of_partsFor hc (by simp [Group.rawPassesFor, hlen, hg])
+
+/-- `Mem.check` from `Mem.checkCore` when `rawMemoryCleanup` has 22 empty steps (e.g. `-O0` v16). -/
 theorem check_of_checkCore {m : Rec} {h₀ : H.Object}
     (hc : checkCore m h₀ = true)
     (hlen : m.rawMemoryCleanup.length = 22)
     (he : Group.allEmpty m.rawMemoryCleanup = true) :
     check m h₀ = true :=
   check_of_parts hc (Group.check_rawPasses_of_allEmpty hlen he)
+
+/-- `Mem.check` from `Mem.checkCore` when `rawMemoryCleanup` has 23 empty steps (e.g. `-O0` v17). -/
+theorem check_of_checkCoreV17 {m : Rec} {h₀ : H.Object}
+    (hc : checkCore m h₀ = true)
+    (hlen : m.rawMemoryCleanup.length = 23)
+    (he : Group.allEmpty m.rawMemoryCleanup = true) :
+    check m h₀ = true :=
+  check_of_partsFor hc (by simp [Group.rawPassesFor, hlen, Group.check_rawPassesV17_of_allEmpty hlen he])
 
 /-- A record with no step is accepted whatever the object is, without reading it. -/
 theorem check_empty (h₀ : H.Object) :

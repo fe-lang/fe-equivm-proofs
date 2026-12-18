@@ -266,6 +266,83 @@ theorem repOkM_eq (S : Scope) (L : List (Nat × Operand)) (ty : Ty) (m : HInst) 
     repOkM S (.ofList L) ty m r = repOk S L ty m r := by
   simp only [repOkM, repOk, ImmFold.aliasOpM_eq]
 
+/-- Two operands agree modulo `L` and frame-invariant EVM reads (`frameInvOne`). -/
+def opEqFI (S : Scope) (L : List (Nat × Operand)) (o₁ o₂ : Operand) : Bool :=
+  let a₁ := aliasOp L o₁
+  let a₂ := aliasOp L o₂
+  if a₁ == a₂ then true
+  else match a₁, a₂ with
+    | .var x₁, .var x₂ =>
+      match S.inst x₁, S.inst x₂ with
+      | some i₁, some i₂ =>
+        frameInvOne i₁ && frameInvOne i₂ &&
+          decide (i₁.mapOps (aliasOp L) = i₂.mapOps (aliasOp L))
+      | _, _ => false
+    | _, _ => false
+
+/-- `opEqFI` using a precomputed `NatMap` for `L` (`opEqFIM_eq`). -/
+def opEqFIM (S : Scope) (LM : NatMap Operand) (o₁ o₂ : Operand) : Bool :=
+  let a₁ := ImmFold.aliasOpM LM o₁
+  let a₂ := ImmFold.aliasOpM LM o₂
+  if a₁ == a₂ then true
+  else match a₁, a₂ with
+    | .var x₁, .var x₂ =>
+      match S.inst x₁, S.inst x₂ with
+      | some i₁, some i₂ =>
+        frameInvOne i₁ && frameInvOne i₂ &&
+          decide (i₁.mapOps (ImmFold.aliasOpM LM) = i₂.mapOps (ImmFold.aliasOpM LM))
+      | _, _ => false
+    | _, _ => false
+
+theorem opEqFIM_eq (S : Scope) (L : List (Nat × Operand)) (o₁ o₂ : Operand) :
+    opEqFIM S (.ofList L) o₁ o₂ = opEqFI S L o₁ o₂ := by
+  simp only [opEqFIM, opEqFI, ImmFold.aliasOpM_eq]
+
+/-- Canonicalize an operand `o` through `L`, mapping any variable whose aliased value equals an
+    earlier operand of `anchor` via `opEqFI` to that anchor operand's alias. -/
+def fiSubstOp (S : Scope) (L : List (Nat × Operand)) (anchor : List Operand) (o : Operand) : Operand :=
+  let a := aliasOp L o
+  match a with
+  | .var _ => ((anchor.find? fun o' => opEqFI S L o' o).map (aliasOp L)).getD a
+  | .imm _ _ => a
+
+/-- `fiSubstOp` using a precomputed `NatMap` for `L` (`fiSubstOpM_eq`). -/
+def fiSubstOpM (S : Scope) (LM : NatMap Operand) (anchor : List Operand) (o : Operand) : Operand :=
+  let a := ImmFold.aliasOpM LM o
+  match a with
+  | .var _ => ((anchor.find? fun o' => opEqFIM S LM o' o).map (ImmFold.aliasOpM LM)).getD a
+  | .imm _ _ => a
+
+theorem fiSubstOpM_eq (S : Scope) (L : List (Nat × Operand)) (anchor : List Operand) (o : Operand) :
+    fiSubstOpM S (.ofList L) anchor o = fiSubstOp S L anchor o := by
+  simp only [fiSubstOpM, fiSubstOp, ImmFold.aliasOpM_eq, opEqFIM_eq]
+
+/-- `r`, declared at `ty`, is defined alone by a `pureOrFrameInv` statement whose instruction agrees
+    with `i` modulo `L` and frame-invariant EVM reads. -/
+def repOkFI (S : Scope) (L : List (Nat × Operand)) (ty : Ty) (i : HInst) (r : Nat) : Bool :=
+  decide (S.ty r = some ty) && match S.inst r with
+    | some ir =>
+      pureOrFrameInv ir &&
+        (decide (ir = i.mapOps (aliasOp L)) ||
+         decide (ir.mapOps (aliasOp L) = i.mapOps (aliasOp L)) ||
+         decide (ir.mapOps (fiSubstOp S L i.ops) = i.mapOps (fiSubstOp S L i.ops)))
+    | none => false
+
+/-- `repOkFI` using a precomputed `NatMap` for `L` (`repOkFIM_eq`). -/
+def repOkFIM (S : Scope) (LM : NatMap Operand) (ty : Ty) (i : HInst) (r : Nat) : Bool :=
+  decide (S.ty r = some ty) && match S.inst r with
+    | some ir =>
+      pureOrFrameInv ir &&
+        (decide (ir = i.mapOps (ImmFold.aliasOpM LM)) ||
+         decide (ir.mapOps (ImmFold.aliasOpM LM) = i.mapOps (ImmFold.aliasOpM LM)) ||
+         decide (ir.mapOps (fiSubstOpM S LM i.ops) = i.mapOps (fiSubstOpM S LM i.ops)))
+    | none => false
+
+theorem repOkFIM_eq (S : Scope) (L : List (Nat × Operand)) (ty : Ty) (i : HInst) (r : Nat) :
+    repOkFIM S (.ofList L) ty i r = repOkFI S L ty i r := by
+  have hf : fiSubstOpM S (.ofList L) i.ops = fiSubstOp S L i.ops := funext (fiSubstOpM_eq S L i.ops)
+  simp only [repOkFIM, repOkFI, ImmFold.aliasOpM_eq, hf]
+
 /-- The entries from the operands that `f'` replaced: the phis by destination, the statements by `stmtPairs`, the terminators. -/
 def useEntries (f f' : HFunc) : List (Nat × Operand) :=
   let lost := lostOf f f'
@@ -291,10 +368,10 @@ def firstEntries (L : List (Nat × Operand)) : List (Nat × Operand) :=
   (L.foldl (fun (acc : NatMap Unit × List (Nat × Operand)) p =>
     if (acc.1.find? p.1).isSome then acc else (acc.1.insert p.1 (), p :: acc.2)) (.empty, [])).2.reverse
 
-/-- `agreeOps` using a precomputed `NatMap` for `L`. -/
-def agreeOpsM (lost : NatMap Unit) (LM : NatMap Operand) (os os' : List Operand) : Bool :=
+/-- `agreeOps` using a precomputed `NatMap` for `L`, allowing frame-invariant EVM reads to match. -/
+def agreeOpsM (S : Scope) (lost : NatMap Unit) (LM : NatMap Operand) (os os' : List Operand) : Bool :=
   os.length == os'.length && (os.zip os').all fun p => match p.1 with
-    | .var v => (lost.find? v).isSome || ImmFold.aliasOpM LM p.1 == p.2
+    | .var v => (lost.find? v).isSome || ImmFold.aliasOpM LM p.1 == p.2 || opEqFIM S LM p.1 p.2
     | .imm .. => p.1 == p.2
 
 /-- Map-backed `propagate` using `S.stmtDefs` and a `NatMap` for `L` (`O(S log |L|)` instead of `O(|L|²)`). -/
@@ -305,7 +382,7 @@ def propagateWith (S : Scope) (O : List HBlock) (lost : NatMap Unit) (L : List (
       | [(w, _)] => match LM.find? w with
         | some (.var r) => match S.stmtDefs.find? r with
           | some (_, _, sv) =>
-            if decide (shape sw.inst = shape sv.inst) && agreeOpsM lost LM sw.inst.ops sv.inst.ops then
+            if decide (shape sw.inst = shape sv.inst) && agreeOpsM S lost LM sw.inst.ops sv.inst.ops then
               let pe := pairEntries lost sw.inst.ops sv.inst.ops
               pe.foldl (fun (LM, extra) p =>
                 if (LM.find? p.1).isSome then (LM, extra) else (LM.insert p.1 p.2, p :: extra)) (LM, extra)
@@ -318,27 +395,29 @@ def propagateWith (S : Scope) (O : List HBlock) (lost : NatMap Unit) (L : List (
 
 /-- `moreTarget` using a precomputed `NatMap` for `L`. -/
 def moreTargetM (S : Scope) (LM : NatMap Operand) (b k : Nat) (s : HStmt) : Option Operand :=
-  if pureOne s.inst then (moreTargets S (s.inst.mapOps (ImmFold.aliasOpM LM))).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·)
+  if pureOne s.inst then (moreTargets S (s.inst.mapOps (fiSubstOpM S LM s.inst.ops))).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·)
   else none
 
-/-- Coarse numeric opcode tag of a `pureCls` instruction for bucketing `sameTargetM`. -/
+/-- Coarse numeric opcode tag of a `pureOrFrameInv` instruction for bucketing `sameTargetM`. -/
 def instTag : HInst → Nat
   | .base (.bin ..) => 1 | .base (.cmp ..) => 2 | .base (.isZero _) => 3
   | .base (.not _) => 4 | .base (.neg _) => 5 | .base (.cast ..) => 6
   | .base (.select ..) => 7 | .base (.sat ..) => 8 | .base (.blackBox _) => 9
   | .base (.keccakWords _) => 10 | .bswap _ => 11 | .aggMake .. => 12
   | .extractConst .. => 13 | .objProj .. => 14 | .objIndex .. => 15
-  | .constRef .. => 16 | .constIndex .. => 17 | _ => 0
+  | .constRef .. => 16 | .constIndex .. => 17 | .base (.evm ..) => 18 | _ => 0
 
-/-- `sameTarget` searching pre-bucketed kept `pureCls` statements (`O(bucket)` instead of scanning all statements). -/
+/-- `sameTarget` searching pre-bucketed kept `pureOrFrameInv` statements (`O(bucket)` instead of scanning all statements). -/
 def sameTargetM (buckets : NatMap (List (Nat × Ty × HInst))) (S : Scope) (LM : NatMap Operand) (b k : Nat) (s : HStmt) :
     Option Operand :=
   match s.dsts with
   | [(w, ty)] =>
-    if !pureCls s.inst then none else
-    let m := s.inst.mapOps (ImmFold.aliasOpM LM)
+    if !pureOrFrameInv s.inst then none else
+    let m := s.inst.mapOps (fiSubstOpM S LM s.inst.ops)
     ((buckets.find? (instTag m)).getD []).findSome? fun (r, ty', inst) =>
-      if r != w && decide (ty' = ty) && decide (inst = m) && Steps.useOk S.defs S.dom b k (.var r) then
+      if r != w && decide (ty' = ty) &&
+          (decide (inst = m) || decide (inst.mapOps (fiSubstOpM S LM s.inst.ops) = m)) &&
+          Steps.useOk S.defs S.dom b k (.var r) then
         some (.var r)
       else none
   | _ => none
@@ -376,14 +455,14 @@ def lostOk (f f' : HFunc) : Bool :=
   let decls := Cfg.declsOf f
   f.blocks.all fun b => b.body.all fun s => s.dsts.all (fun d => (D.find? d.1).isSome) ||
       match s.dsts with
-      | [_] => classOk decls s.inst || pureCls s.inst
+      | [_] => classOk decls s.inst || pureOrFrameInv s.inst
       | _ => false
 
 /-- `lostOk` reusing precomputed `D' = defMap f'` and `S.tys` (`O(S log |decls|)`). -/
 def lostOkWith (D' : NatMap Unit) (tys : NatMap Ty) (f : HFunc) : Bool :=
   f.blocks.all fun b => b.body.all fun s => s.dsts.all (fun d => (D'.find? d.1).isSome) ||
       match s.dsts with
-      | [_] => LicmHoist.classOkM tys s.inst || pureCls s.inst
+      | [_] => LicmHoist.classOkM tys s.inst || pureOrFrameInv s.inst
       | _ => false
 
 /-! ## Pure Mathlib-free GVN checker and witness verifier -/
@@ -397,16 +476,24 @@ def ruleTargetsPure (S : Scope) (LM : NatMap Operand) (s : HStmt) : List (Option
   let m := s.inst.mapOps (ImmFold.aliasOpM LM)
   [constOfPure s.dsts m, (identRM S.ty LM s).map (·.2), cancelOf S.ty S.inst m, subSelfOf S.ty S.inst m, shiftZeroOf S.ty S.ints m]
 
-/-- Pure mirror of `targetOkM` using `ruleTargetsPure` and `List.contains` (no Mathlib). -/
+/-- `ruleTargetsPure` with frame-invariant EVM read operand canonicalization (`fiSubstOpM`). -/
+def ruleTargetsPureFI (S : Scope) (LM : NatMap Operand) (s : HStmt) : List (Option Operand) :=
+  let m := s.inst.mapOps (fiSubstOpM S LM s.inst.ops)
+  [constOfPure s.dsts m, (identRM S.ty .empty ⟨s.dsts, m⟩).map (·.2),
+   cancelOf S.ty S.inst m, subSelfOf S.ty S.inst m, shiftZeroOf S.ty S.ints m]
+
+/-- Pure mirror of `targetOkFIM` using `ruleTargetsPureFI` and `List.contains` (no Mathlib). -/
 def targetOkPure (S : Scope) (LM : NatMap Operand) (Φ : List (Nat × HInst)) (ty : Ty) (i : HInst) (t : Operand) : Bool :=
-  if !pureCls i then false
+  if !pureOrFrameInv i then false
   else
-    let m := i.mapOps (ImmFold.aliasOpM LM)
-    (ruleTargetsPure S LM ⟨[(0, ty)], i⟩).contains (some t) ||
-      (moreTargets S m).contains (some t) ||
+    let m := i.mapOps (fiSubstOpM S LM i.ops)
+    (pureCls i && ((ruleTargetsPureFI S LM ⟨[(0, ty)], i⟩).contains (some t) ||
+      (moreTargets S m).contains (some t))) ||
       match t with
-      | .var r => repOkM S LM ty m r ||
-          Φ.any fun p => p.1 == r && decide (p.2.mapOps (ImmFold.aliasOpM LM) = m)
+      | .var r => repOkFIM S LM ty i r ||
+          (pureCls i && Φ.any fun p => p.1 == r &&
+            (decide (p.2.mapOps (ImmFold.aliasOpM LM) = i.mapOps (ImmFold.aliasOpM LM)) ||
+             decide (p.2.mapOps (fiSubstOpM S LM i.ops) = m)))
       | .imm _ _ => false
 
 /-- Pure mirror of `stmtEntryOkM`. -/
@@ -436,9 +523,9 @@ def aliasesOkStPure (S : Scope) (f : HFunc) (bm : NatMap HBlock) (pm : NatMap (H
     | .imm .. => false) || stmtEntryOkPure S LM Φ p.1 p.2 || AliasGen.atEnterBM bm pm S.defs S.dom LM p.1 p.2) &&
     Φ.all fun p => phiOkPure S f pm LM Φ p.1 p.2
 
-/-- Pure mirror of `ruleTargetM` using `ruleTargetsPure`. -/
+/-- Pure mirror of `ruleTargetM` using `ruleTargetsPureFI`. -/
 def ruleTargetPure (S : Scope) (LM : NatMap Operand) (b k : Nat) (s : HStmt) : Option Operand :=
-  if pureOne s.inst then (ruleTargetsPure S LM s).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·) else none
+  if pureOne s.inst then (ruleTargetsPureFI S LM s).findSome? fun o => o.filter (Steps.useOk S.defs S.dom b k ·) else none
 
 /-- Pure mirror of `fillWith` using `ruleTargetPure`. -/
 def fillPure (S : Scope) (O : List HBlock) (bm : NatMap HBlock) (pm : NatMap (HBlock × Phi))
@@ -446,7 +533,7 @@ def fillPure (S : Scope) (O : List HBlock) (bm : NatMap HBlock) (pm : NatMap (HB
   let buckets : NatMap (List (Nat × Ty × HInst)) :=
     O.foldr (fun b m => b.body.foldr (fun sr m => match sr.dsts with
       | [(r, ty)] =>
-        if (lost.find? r).isNone && pureCls sr.inst then
+        if (lost.find? r).isNone && pureOrFrameInv sr.inst then
           let tag := instTag sr.inst
           m.insert tag ((r, ty, sr.inst) :: (m.find? tag).getD [])
         else m

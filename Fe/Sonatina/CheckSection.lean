@@ -461,7 +461,7 @@ theorem mapM_forall {α β : Type} {f : α → Option β} {P : β → Prop} {l :
 theorem exitOf_valid {c : Ctx} {t : Term} {e : Exit} (h : c.exitOf t = some e)
     (ee : ExecutionEnv) (ρ : Nat → UInt256) : e.Valid ee ρ := by
   cases e with
-  | table sc d cs ruled =>
+  | table sc d cs ruled bound =>
     cases t with
     | brTable s' def? cases =>
       cases def? with
@@ -471,7 +471,7 @@ theorem exitOf_valid {c : Ctx} {t : Term} {e : Exit} (h : c.exitOf t = some e)
         Option.some.injEq] at h
       obtain ⟨cs', hcs, ex, -, h⟩ := h
       cases h
-      refine ⟨mapM_forall hcs fun x y hxy => ?_, fun _ _ _ hk => by cases hk⟩
+      refine ⟨mapM_forall hcs fun x y hxy => ?_, fun _ _ => ⟨(fun _ hk => by cases hk), (fun _ hb => by cases hb)⟩⟩
       obtain ⟨o, dest⟩ := x
       simp only at hxy
       split at hxy

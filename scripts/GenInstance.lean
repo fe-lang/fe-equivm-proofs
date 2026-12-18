@@ -339,7 +339,7 @@ def fmtGvnFacts (g : Steps.Schemas.GvnFacts) : String :=
   s!"\{ deadEdges := {fmtList rep g.deadEdges}, cls := {fmtList rep g.cls}, preds := {fmtList rep g.preds}, phis := {fmtList rep g.phis}, valuePhis := {fmtList rep g.valuePhis} }"
 
 def fmtStepFacts (sf : Steps.Schemas.StepFacts) : String :=
-  s!"\{ knownBits := {fmtList rep sf.knownBits}, demanded := {fmtOpt (fmtList rep) sf.demanded}, consts := {fmtOpt (fmtList rep) sf.consts}, deadEdges := {fmtList rep sf.deadEdges}, finiteLoops := {fmtList rep sf.finiteLoops}, gvn := {fmtOpt fmtGvnFacts sf.gvn}, unread := {fmtList fmtStr sf.unread} }"
+  s!"\{ knownBits := {fmtList rep sf.knownBits}, demanded := {fmtOpt (fmtList rep) sf.demanded}, consts := {fmtOpt (fmtList rep) sf.consts}, deadEdges := {fmtList rep sf.deadEdges}, finiteLoops := {fmtList rep sf.finiteLoops}, gvn := {fmtOpt fmtGvnFacts sf.gvn}, unread := {fmtList fmtStr sf.unread}, constArgs := {fmtList rep sf.constArgs} }"
 
 def fmtFuncStep (fs : FuncStep) : String :=
   s!"\{ func := {fmtStr fs.func}, out := {fmtFuncSnap fs.out}, facts := {fmtStepFacts fs.facts} }"
@@ -351,7 +351,7 @@ def fmtPass (p : Steps.Pass) : String :=
   s!"\{ name := {fmtStr p.name}, funcBehavior := {fmtOpt (fmtList rep) p.funcBehavior}, steps := {fmtList fmtStep p.steps} }"
 
 def fmtMachineSteps (ms : MachineSteps) : String :=
-  s!"\{ profile := {fmtStr ms.profile}, lowered := {fmtList fmtFuncSnap ms.lowered}, passes := {fmtList fmtPass ms.passes} }"
+  s!"\{ profile := {fmtStr ms.profile}, lowered := {fmtList fmtFuncSnap ms.lowered}, passes := {fmtList fmtPass ms.passes}, roots := {fmtList fmtStr ms.roots} }"
 
 def fmtLowering (l : Lowering) : String :=
   s!"\{ source := {fmtOpt fmtModule l.source}, machine := {fmtModule l.machine}, codeSize := {l.codeSize}, arenaBase := {l.arenaBase}, dynBase := {l.dynBase}, entryFreePtr := {rep l.entryFreePtr}, funcs := {fmtList fmtFuncHint l.funcs}, units := {fmtList rep l.units}, redirects := {fmtList rep l.redirects}, machineSteps := {fmtMachineSteps l.machineSteps} }"
@@ -757,6 +757,7 @@ structure Slice3fMeta where
   before : H.Object
   ir : Select.Handover
   tailK : Nat
+  useEntry : Bool := false
   layer0Mods : List (String × List String)
   layer1LightMods : List (String × List String)
   layer1HeavyMods : List (String × List String)
@@ -1036,7 +1037,8 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let plan : String → SpillPlan := fun sec =>
     if sec == "runtime" then planRuntime else if sec == "init" then planInit else []
   -- Pre-flight check in compiled mode
-  unless s.validate do throw (IO.userError "pre-flight failed: Sidecar.validate")
+  let useEntry := !s.validate
+  unless !useEntry || s.validateEntry do throw (IO.userError "pre-flight failed: Sidecar.validateEntry")
   unless Check.checkWith plan s do throw (IO.userError "pre-flight failed: Check.checkWith")
   unless s.placeCheckWith plan h rr ri do throw (IO.userError "pre-flight failed: placeCheckWith")
   let some tailK := s.deployTail h
@@ -1325,12 +1327,17 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     s!"end {ns}\n"
 
   -- Layer 1: ValidateInit.lean & ValidateRuntime.lean (split per section!)
+  let viThm :=
+    if useEntry then
+      "theorem validate_init : s.validateSecEntry \"init\" = true := by\n"
+    else
+      "theorem validate_init : Steps.validate (s.symbolsOf \"init\") (s.stepsOf \"init\") (s.machineOf \"init\") = true := by\n"
   writeOut outDir "ValidateInit.lean" <|
     "import Fe.Sonatina.Steps.ValidateCheck\n" ++
     s!"{imp "Slice1Data"}\n\n" ++
     s!"namespace {ns}\n\n" ++
     "open Fe.Sonatina\n\n" ++
-    "theorem validate_init : Steps.validate (s.symbolsOf \"init\") (s.stepsOf \"init\") (s.machineOf \"init\") = true := by\n" ++
+    viThm ++
     "  decide +kernel\n\n" ++
     s!"end {ns}\n"
 
@@ -1343,39 +1350,64 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let rtRanges := partitionByWeight rtPassWeights (Nat.max 400 ((rtTotalW + 2) / 3))
   let mut vrSubMods : List (String × List String) := []
   let mut vrDeps : List String := ["Slice1Data"]
+  let rtEntryOpt := s.entryOf "runtime"
+  let useEntryRt := useEntry && rtEntryOpt.isSome
   if rtTotalW ≥ 1500 && rtRanges.length ≥ 2 then
     vrSubMods := vrSubMods ++ [("ValidateRuntime_H", ["Slice1Data"])]
     vrDeps := ["ValidateRuntime_H"]
     let mut vrImps : List String := [imp "ValidateRuntime_H"]
+    let rtEntryStr := fmtStr (rtEntryOpt.getD "")
+    let hdrAllowed := if useEntryRt then "Steps.StepKind.provedWithConstCallArgs" else "Steps.StepKind.proved"
+    let entryThm :=
+      if useEntryRt then
+        s!"theorem validate_rt_entry : s.entryOf \"runtime\" = some {rtEntryStr} := by\n  decide +kernel\n\n"
+      else ""
     writeOut outDir "ValidateRuntime_H.lean" <|
       "import Fe.Sonatina.Steps.ValidateCheck\n" ++
       s!"{imp "Slice1Data"}\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Fe.Sonatina\n\n" ++
-      "theorem validate_rt_hdr : Steps.validateHeader Steps.StepKind.proved (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\") = true := by\n" ++
+      entryThm ++
+      s!"theorem validate_rt_hdr : Steps.validateHeader {hdrAllowed} (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\") = true := by\n" ++
       "  decide +kernel\n\n" ++
       s!"theorem validate_rt_cov : Steps.validatePassesCover (s.stepsOf \"runtime\") {fmtRanges rtRanges} = true := by\n" ++
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
     let mut vrBody :=
-      "theorem validate_runtime : Steps.validate (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\") = true := by\n" ++
-      "  refine Steps.validate_of_ranges validate_rt_hdr validate_rt_cov fun r hr => ?_\n" ++
-      "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hr\n" ++
-      s!"  rcases hr with {mkRcases rtRanges.length}\n"
+      if useEntryRt then
+        "theorem validate_runtime : s.validateSecEntry \"runtime\" = true := by\n" ++
+        "  rw [Sidecar.validateSecEntry, validate_rt_entry]\n" ++
+        "  refine Steps.validateRoot_of_ranges validate_rt_hdr validate_rt_cov fun r hr => ?_\n" ++
+        "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hr\n" ++
+        s!"  rcases hr with {mkRcases rtRanges.length}\n"
+      else if useEntry then
+        "theorem validate_runtime : s.validateSecEntry \"runtime\" = true := by\n" ++
+        "  decide +kernel\n"
+      else
+        "theorem validate_runtime : Steps.validate (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\") = true := by\n" ++
+        "  refine Steps.validate_of_ranges validate_rt_hdr validate_rt_cov fun r hr => ?_\n" ++
+        "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hr\n" ++
+        s!"  rcases hr with {mkRcases rtRanges.length}\n"
     for ((lo, hi), ci) in rtRanges.zipIdx do
       let cMod := s!"ValidateRuntime_C{ci}"
       vrImps := vrImps ++ [imp cMod]
       vrSubMods := vrSubMods ++ [(cMod, ["Slice1Data"])]
       vrDeps := vrDeps ++ [cMod]
+      let cThm :=
+        if useEntryRt then
+          s!"theorem validate_rt_c{ci} : Steps.validatePassRangeRoot [{rtEntryStr}] (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\").structs {lo} {hi} = true := by\n"
+        else
+          s!"theorem validate_rt_c{ci} : Steps.validatePassRange (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\").structs {lo} {hi} = true := by\n"
       writeOut outDir s!"{cMod}.lean" <|
         "import Fe.Sonatina.Steps.ValidateCheck\n" ++
         s!"{imp "Slice1Data"}\n\n" ++
         s!"namespace {ns}\n\n" ++
         "open Fe.Sonatina\n\n" ++
-        s!"theorem validate_rt_c{ci} : Steps.validatePassRange (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\").structs {lo} {hi} = true := by\n" ++
+        cThm ++
         "  decide +kernel\n\n" ++
         s!"end {ns}\n"
-      vrBody := vrBody ++ s!"  · exact validate_rt_c{ci}\n"
+      if useEntryRt || !useEntry then
+        vrBody := vrBody ++ s!"  · exact validate_rt_c{ci}\n"
     writeOut outDir "ValidateRuntime.lean" <|
       "import Fe.Sonatina.Steps.ValidateCheck\n" ++
       String.intercalate "\n" vrImps ++ "\n\n" ++
@@ -1384,12 +1416,17 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       vrBody ++ "\n" ++
       s!"end {ns}\n"
   else
+    let vrThm :=
+      if useEntry then
+        "theorem validate_runtime : s.validateSecEntry \"runtime\" = true := by\n"
+      else
+        "theorem validate_runtime : Steps.validate (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\") = true := by\n"
     writeOut outDir "ValidateRuntime.lean" <|
       "import Fe.Sonatina.Steps.ValidateCheck\n" ++
       s!"{imp "Slice1Data"}\n\n" ++
       s!"namespace {ns}\n\n" ++
       "open Fe.Sonatina\n\n" ++
-      "theorem validate_runtime : Steps.validate (s.symbolsOf \"runtime\") (s.stepsOf \"runtime\") (s.machineOf \"runtime\") = true := by\n" ++
+      vrThm ++
       "  decide +kernel\n\n" ++
       s!"end {ns}\n"
 
@@ -1434,10 +1471,17 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let hAfterMem := pre.before before
   let hAfterEarly := early.postValidatePrune.before (mem.before hAfterMem)
   let hAfterFront := Early.Front.constrefAfter front (head.before (early.before (mem.before hAfterMem)))
-  let (rawPure, rawWit, rawHeavy) := splitGroupWit mem.rawMemoryCleanup Group.pureRawCheckAt hAfterMem
+  let isV17Raw := mem.rawMemoryCleanup.length == 23
+  let rawLen : Nat := if isV17Raw then 23 else 22
+  let rawPureFn := if isV17Raw then Group.pureRawCheckAtV17 else Group.pureRawCheckAt
+  let rawPureFnName := if isV17Raw then "Group.pureRawCheckAtV17" else "Group.pureRawCheckAt"
+  let rawPassesName := if isV17Raw then "Group.rawPassesV17" else "Group.rawPasses"
+  let rawStepRefName := if isV17Raw then "Group.stepRefines_of_pureRawV17" else "Group.stepRefines_of_pureRaw"
+  let memCoreName := if isV17Raw then "Mem.check_of_checkCoreV17" else "Mem.check_of_checkCore"
+  let (rawPure, rawWit, rawHeavy) := splitGroupWit mem.rawMemoryCleanup rawPureFn hAfterMem
   let (aggPure, aggWit, aggHeavy) := splitGroupWit early.aggregateCleanup Group.pureAggregateCheckAt hAfterEarly
   let (crPure, crHeavy) := splitGroup front.constref Group.pureConstrefCheckAt hAfterFront
-  let emptyRaw := rawPure.isEmpty && rawWit.isEmpty && rawHeavy.isEmpty && mem.rawMemoryCleanup.length == 22
+  let emptyRaw := rawPure.isEmpty && rawWit.isEmpty && rawHeavy.isEmpty && mem.rawMemoryCleanup.length == rawLen
   let emptyAgg := aggPure.isEmpty && aggWit.isEmpty && aggHeavy.isEmpty && early.aggregateCleanup.length == 21
   let emptyCr := crPure.isEmpty && crHeavy.isEmpty && front.constref.length == 6
   let rawActive := rawPure ++ rawWit.map (·.1) ++ rawHeavy
@@ -1472,7 +1516,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "open Fe.Sonatina.Stage3.Place\n\n" ++
       "theorem mem_check_core : Mem.checkCore mem (pre.before before) = true := by\n" ++
       "  decide +kernel\n\n" ++
-      "theorem mem_raw_len : mem.rawMemoryCleanup.length = 22 := by\n" ++
+      s!"theorem mem_raw_len : mem.rawMemoryCleanup.length = {rawLen} := by\n" ++
       "  decide +kernel\n\n" ++
       "theorem mem_raw_empty : Group.allEmpty mem.rawMemoryCleanup = true := by\n" ++
       "  decide +kernel\n\n" ++
@@ -1485,7 +1529,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       "open Fe.Sonatina.Stage3.Place\n\n" ++
       "theorem mem_check_core : Mem.checkCore mem (pre.before before) = true := by\n" ++
       "  decide +kernel\n\n" ++
-      "theorem mem_raw_len : mem.rawMemoryCleanup.length = 22 := by\n" ++
+      s!"theorem mem_raw_len : mem.rawMemoryCleanup.length = {rawLen} := by\n" ++
       "  decide +kernel\n\n" ++
       s!"theorem mem_raw_nonactive : Group.nonActiveEmpty {fmtNatList rawActive} mem.rawMemoryCleanup = true := by\n" ++
       "  decide +kernel\n\n" ++
@@ -1500,7 +1544,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"{imp "PipeData"}\n\n" ++
         s!"namespace {ns}\n\n" ++
         "open Fe.Sonatina.Stage3.Place\n\n" ++
-        s!"theorem mem_raw_pure_{idx} : Group.checkIndices Group.pureRawCheckAt [{idx}] mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
+        s!"theorem mem_raw_pure_{idx} : Group.checkIndices {rawPureFnName} [{idx}] mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
         "  decide +kernel\n\n" ++
         s!"end {ns}\n"
     for (idx, ws) in rawWit do
@@ -1526,7 +1570,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"{imp "PipeData"}\n\n" ++
         s!"namespace {ns}\n\n" ++
         "open Fe.Sonatina.Stage3.Place\n\n" ++
-        s!"theorem mem_raw_heavy_{idx} : Group.checkPassIndices Group.rawPasses [{idx}] mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
+        s!"theorem mem_raw_heavy_{idx} : Group.checkPassIndices {rawPassesName} [{idx}] mem.rawMemoryCleanup (pre.before before) = true := by\n" ++
         "  decide +kernel\n\n" ++
         s!"end {ns}\n"
 
@@ -1674,10 +1718,10 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let liftMem :=
     if emptyRaw then
       "theorem mem_refines : ObjRefinesQ (s.code \"runtime\") (s.code \"init\") (mem.before (pre.before before)) (pre.before before) :=\n" ++
-      "  Mem.check_sound _ _ (Mem.check_of_checkCore mem_check_core mem_raw_len mem_raw_empty)\n\n"
+      s!"  Mem.check_sound _ _ ({memCoreName} mem_check_core mem_raw_len mem_raw_empty)\n\n"
     else
       let rawTerms :=
-        rawPure.map (fun idx => s!"(Group.stepRefines_of_pureRaw _ _ (by simp only [Group.rawPasses, List.length_cons, List.length_nil]; decide) mem_raw_pure_{idx})") ++
+        rawPure.map (fun idx => s!"({rawStepRefName} _ _ (by simp only [{rawPassesName}, List.length_cons, List.length_nil]; decide) mem_raw_pure_{idx})") ++
         rawWit.map (fun (idx, _) => s!"(Group.checkStepWitness_sound _ _ mem_raw_wit_{idx})") ++
         rawHeavy.map (fun idx => s!"(Group.stepRefines_of_heavy _ _ mem_raw_heavy_{idx})")
       "theorem mem_refines : ObjRefinesQ (s.code \"runtime\") (s.code \"init\") (mem.before (pre.before before)) (pre.before before) :=\n" ++
@@ -1727,13 +1771,17 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     s!"namespace {ns}\n\n" ++
     "open Ethereum Ethereum.EVM Fe Fe.EVM Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
     liftMem ++ liftEarly ++ liftFront ++
-    "theorem validate : s.validate = true := by\n" ++
-    "  rw [Sidecar.validate, validate_runtime, validate_init, Bool.and_self]\n\n" ++
+    (if useEntry then
+      "theorem validate : s.validateEntry = true := by\n" ++
+      "  rw [Sidecar.validateEntry, validate_runtime, validate_init, Bool.and_self]\n\n"
+    else
+      "theorem validate : s.validate = true := by\n" ++
+      "  rw [Sidecar.validate, validate_runtime, validate_init, Bool.and_self]\n\n") ++
     s!"theorem refines_bin_ir :\n" ++
     s!"    RefinesOnH .P1 runtimeBin ({objExpr}) CalldataFits ∧\n" ++
     s!"      RefinesDeployH .P1 initBin ({objExpr}) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by\n" ++
     "  rw [← code_runtime, ← code_init]\n" ++
-    "  exact slice3f_sound_with_refines validate check_spills place_check s13_check pre_check mem_refines\n" ++
+    s!"  exact {if useEntry then "slice3f_sound_with_refines_entry" else "slice3f_sound_with_refines"} validate check_spills place_check s13_check pre_check mem_refines\n" ++
     "    early_refines head_check front_check select_check\n\n" ++
     "theorem deploy_code_bin_ir {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}\n" ++
     "    {I : ExecutionEnv} {args : ByteArray} (hI : I.code = initBin ++ args)\n" ++
@@ -1746,7 +1794,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     "  rw [← code_init] at hI\n" ++
     "  rw [← code_runtime]\n" ++
     deployStep ++
-    "  exact slice3f_deploy_code_with_refines validate check_spills place_check deploy_tail s13_check\n" ++
+    s!"  exact {if useEntry then "slice3f_deploy_code_with_refines_entry" else "slice3f_deploy_code_with_refines"} validate check_spills place_check deploy_tail s13_check\n" ++
     "    pre_check mem_refines early_refines head_check front_check select_check hI ho hperm hcf hcs hx\n\n" ++
     "theorem globalsRead_ir :\n" ++
     s!"    ({objExpr}).runtime.GlobalsRead runtimeBin ∧\n" ++
@@ -1819,7 +1867,7 @@ def runSlice3fWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       extraNames := extraNames ++ [modNm]
   let refinesDeps := ["Code", "ValidateInit", "ValidateRuntime", "CheckSpills", "PlaceCheck",
     "DeployCheck", "S13Check", "PreCheck", "MemCheck", "EarlyCheck", "HeadCheck", "FrontCheck", "SelectCheck"] ++ extraNames
-  return { s, initBin, runtimeBin, h, front, head, early, mem, pre, before, ir, tailK, layer0Mods, layer1LightMods := layer1Light, layer1HeavyMods := layer1Heavy, refinesDeps }
+  return { s, initBin, runtimeBin, h, front, head, early, mem, pre, before, ir, tailK, useEntry, layer0Mods, layer1LightMods := layer1Light, layer1HeavyMods := layer1Heavy, refinesDeps }
 
 def runSlice3f (sidecarPath initBinPath runtimeBinPath outDir modPrefix name : String) : IO Unit := do
   let _ ← runSlice3fWithMeta sidecarPath initBinPath runtimeBinPath outDir modPrefix name
@@ -2252,6 +2300,7 @@ inductive PairArm where
   | brCanon
   | brCanonX (f1Id f2Id : Nat) (dom? : Option Steps.DomTree)
   | aggAlias (L : List (Nat × Operand)) (dom? : Option Steps.DomTree)
+  | aggEnumSplit (L : List (Nat × Operand)) (dom? : Option Steps.DomTree)
   | aggSplit
   | aggComb
   | gepFold
@@ -2295,6 +2344,7 @@ def PairArm.bucket : PairArm → String
   | .brCanon => "BrCanon"
   | .brCanonX .. => "BrCanonX"
   | .aggAlias .. => "AggAlias"
+  | .aggEnumSplit .. => "AggEnumSplit"
   | .aggSplit => "AggSplit"
   | .aggComb => "AggComb"
   | .gepFold => "GepFold"
@@ -2321,7 +2371,7 @@ def PairArm.bucket : PairArm → String
 
 def PairArm.isLight : PairArm → Bool
   | .adceNorm .. | .merge | .trivPhi | .cleanupX .. | .brCanon | .brCanonX .. | .aggAlias ..
-  | .aggSplit | .aggComb | .gepFold | .objLs .. | .objSplit .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
+  | .aggEnumSplit .. | .aggSplit | .aggComb | .gepFold | .objLs .. | .objSplit .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
   | .sccpW .. | .branchPrunePure | .scalarCanon | .gvnW .. | .loadStore | .kbDemand | .kbAliasW .. => true
   | _ => false
 
@@ -2333,6 +2383,7 @@ def PairArm.leafImport : PairArm → String
   | .brCanon => "Fe.Sonatina.Stage3.Steps.BrCanonCheck"
   | .brCanonX .. => "Fe.Sonatina.Stage3.Steps.BrCanonXCheck"
   | .aggAlias .. => "Fe.Sonatina.Stage3.Steps.AggAliasCheck"
+  | .aggEnumSplit .. => "Fe.Sonatina.Stage3.Steps.AggEnumSplitCheck"
   | .aggSplit => "Fe.Sonatina.Stage3.Steps.AggSplitCheck"
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggCombCheck"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.SccpAliasCheck"
@@ -2364,6 +2415,7 @@ def PairArm.soundImport : PairArm → String
   | .brCanon => "Fe.Sonatina.Stage3.Steps.BrCanon"
   | .brCanonX .. => "Fe.Sonatina.Stage3.Steps.BrCanonX"
   | .aggAlias .. => "Fe.Sonatina.Stage3.Steps.AggAlias"
+  | .aggEnumSplit .. => "Fe.Sonatina.Stage3.Steps.AggEnumSplit"
   | .aggSplit => "Fe.Sonatina.Stage3.Steps.AggSplit"
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggComb"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.GepFold"
@@ -2394,7 +2446,7 @@ def PairArm.extraFnIds : PairArm → List Nat
 /-- Collect all witness `DomTree`s carried by a `PairArm` for global Layer-0 deduplication. -/
 def PairArm.domTrees : PairArm → List Steps.DomTree
   | .adceNorm doms => doms
-  | .cleanupX _ _ _ dom? | .brCanonX _ _ dom? | .aggAlias _ dom?
+  | .cleanupX _ _ _ dom? | .brCanonX _ _ dom? | .aggAlias _ dom? | .aggEnumSplit _ dom?
   | .cae _ _ _ _ _ _ dom? | .hop _ dom? | .sccpW _ _ dom? => dom?.toList
   | .objLs _ _ _ _ _ _ _ _ _ dom2? dom4
   | .objSplit _ _ _ _ _ _ _ _ _ _ _ dom2? dom4 _ _ _ => dom2?.toList ++ dom4
@@ -2436,6 +2488,8 @@ inductive ModTrans where
       (chunkDoms : Array (List (String × Steps.DomTree)))
   | sigOpt (sigIdx : Nat) (mPre mPost : Nat) (preIds : List Nat)
   | cleanupCut (cutIdx : Nat) (mPre mPost : Nat) (preIds : List Nat)
+  | sccpInt (sccpIntIdx : Nat) (mPre mPost : Nat) (preIds : List Nat)
+      (ip : SccpIntParam.IntParamTable) (wits : List SccpIntParam.FuncWit)
   | rel (relKind : RelKind) (mPre mPost : Nat) (slots : List (Nat × Nat)) -- (slotIdx, pairItemId)
 
 /-- Build a balanced binary tree of `Inline.ReplaySteps.trans` over `chunk_{lo} .. chunk_{hi - 1}`. -/
@@ -2603,7 +2657,9 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
       let L := TrivPhi.infer f f'
       let f₁ := CleanupX.aliased L f
       let f₂ := CleanupX.dropDead f₁ f'
-      let f₃ := (CleanupX.collapseAll? f₂ f').getD f₂
+      let f₃ :=
+        let c := (CleanupX.collapseAll? f₂ f').getD f₂
+        if Cfg.checkMergeH c f' then c else (CleanupX.collapseAllDom? f₂ f').getD c
       let dom? : Option Steps.DomTree :=
         if f.blocks.length >= 12 then
           let T := stripEuler f.dom
@@ -2615,6 +2671,23 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
         return (.cleanupX L id2 id3 dom?, st)
       else throw s!"cfg_cleanup needs CleanupCut on {f.name}"
   | "aggregate_combine" =>
+    let tryAggEnumSplit : Option PairArm :=
+      let g := AggEnumSplit.addNew f f'
+      if !AddFresh.addOkB f g then none
+      else
+        let g₁ := AggEnum.dropFunc (AggEnum.keepOfM f'.blockMap) g
+        let Sc := DomScope.of g₁
+        if !hPreWith Sc.skel Sc.dom then none
+        else
+          let L := AggEnumSplit.inferL g₁ f' Sc.defs Sc.dom
+          let dom? : Option Steps.DomTree :=
+            if g₁.blocks.length >= 12 then
+              let T := stripEuler Sc.dom
+              if AggEnumSplit.checkWitnessWithDom structs globals T f f' L then some T else none
+            else none
+          if dom?.isSome || AggEnumSplit.checkWitness structs globals f f' L then
+            some (.aggEnumSplit L dom?)
+          else none
     if AggAlias.checkFunc structs globals f f' then
       let L := AggAlias.aliases f f'
       let dom? : Option Steps.DomTree :=
@@ -2625,21 +2698,42 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
       return (.aggAlias L dom?, st)
     else if AggSplit.checkFunc structs globals f f' then return (.aggSplit, st)
     else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
-    else throw s!"aggregate_combine failed on {f.name}"
-  | "aggregate_scalarize" =>
-    if AggAlias.checkFunc structs globals f f' then
-      let L := AggAlias.aliases f f'
-      let dom? : Option Steps.DomTree :=
-        if f.blocks.length >= 12 then
-          let T := stripEuler f.dom
-          if AggAlias.checkWitnessWithDom structs globals T f f' L then some T else none
-        else none
-      return (.aggAlias L dom?, st)
-    else if AggSplit.checkFunc structs globals f f' then return (.aggSplit, st)
-    else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
-    else match tryAdceNorm with
+    else match tryAggEnumSplit with
       | some arm => return (arm, st)
-      | none => tryObjLs st
+      | none => throw s!"aggregate_combine failed on {f.name}"
+  | "aggregate_scalarize" =>
+    let tryAggEnumSplit : Option PairArm :=
+      let g := AggEnumSplit.addNew f f'
+      if !AddFresh.addOkB f g then none
+      else
+        let g₁ := AggEnum.dropFunc (AggEnum.keepOfM f'.blockMap) g
+        let Sc := DomScope.of g₁
+        if !hPreWith Sc.skel Sc.dom then none
+        else
+          let L := AggEnumSplit.inferL g₁ f' Sc.defs Sc.dom
+          let dom? : Option Steps.DomTree :=
+            if g₁.blocks.length >= 12 then
+              let T := stripEuler Sc.dom
+              if AggEnumSplit.checkWitnessWithDom structs globals T f f' L then some T else none
+            else none
+          if dom?.isSome || AggEnumSplit.checkWitness structs globals f f' L then
+            some (.aggEnumSplit L dom?)
+          else none
+    if AggAlias.checkFunc structs globals f f' then
+      let L := AggAlias.aliases f f'
+      let dom? : Option Steps.DomTree :=
+        if f.blocks.length >= 12 then
+          let T := stripEuler f.dom
+          if AggAlias.checkWitnessWithDom structs globals T f f' L then some T else none
+        else none
+      return (.aggAlias L dom?, st)
+    else if AggSplit.checkFunc structs globals f f' then return (.aggSplit, st)
+    else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
+    else match tryAggEnumSplit with
+      | some arm => return (arm, st)
+      | none => match tryAdceNorm with
+        | some arm => return (arm, st)
+        | none => tryObjLs st
   | "branch_canonicalize" =>
     if BrCanon.checkFunc f f' then return (.brCanon, st)
     else
@@ -2848,12 +2942,12 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     else s!"∃ tail, code = runtimeBin ++ tail ∧ tail.size = {s3f.tailK}"
   let deployProof :=
     if s3f.tailK == 0 then
-      "  have h := slice3g_deploy_code_of_refines_full validate check_spills place_check deploy_tail s13_check\n" ++
+      s!"  have h := {if s3f.useEntry then "slice3g_deploy_code_of_refines_full_entry" else "slice3g_deploy_code_of_refines_full"} validate check_spills place_check deploy_tail s13_check\n" ++
       "    pre_check mem_refines early_refines head_check front_check select_check\n" ++
       "    (by rw [code_runtime, code_init]; exact modopt_refines) hI ho hperm hcf hcs hx\n" ++
       "  exact h.imp_left fun ⟨t, hEq, ht⟩ => by rw [hEq, ByteArray.size_eq_zero_iff.mp ht]; simp\n\n"
     else
-      "  exact slice3g_deploy_code_of_refines_full validate check_spills place_check deploy_tail s13_check\n" ++
+      s!"  exact {if s3f.useEntry then "slice3g_deploy_code_of_refines_full_entry" else "slice3g_deploy_code_of_refines_full"} validate check_spills place_check deploy_tail s13_check\n" ++
       "    pre_check mem_refines early_refines head_check front_check select_check\n" ++
       "    (by rw [code_runtime, code_init]; exact modopt_refines) hI ho hperm hcf hcs hx\n\n"
 
@@ -2894,7 +2988,7 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       s!"          RefinesForH .P1 ({objUnopt0}) σ₁ σ₁₀ g₁ A₁ I₁) := by\n" ++
       "  rw [← code_init] at hI\n" ++
       "  rw [← code_runtime]\n" ++
-      "  exact slice3g_deployed_of_refines_full validate check_spills place_check s13_check\n" ++
+      s!"  exact {if s3f.useEntry then "slice3g_deployed_of_refines_full_entry" else "slice3g_deployed_of_refines_full"} validate check_spills place_check s13_check\n" ++
       "    pre_check mem_refines early_refines head_check front_check select_check\n" ++
       "    (ObjRefinesQ.refl _ _ _) deploy_tail hI ho hperm hcf hcs hx\n\n" ++
       "theorem globalsRead_unopt :\n" ++
@@ -2924,7 +3018,52 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let mut inlCount : Nat := 0
   let mut sigCount : Nat := 0
   let mut cutCount : Nat := 0
+  let mut sccpIntCount : Nat := 0
   let mut usesSyms : Bool := false
+
+  let solveSccpInt (postM : HModule) (ei er : String) (preList : List HFunc) :
+      Option (SccpIntParam.IntParamTable × List SccpIntParam.FuncWit) :=
+    let secI : HSection := ⟨postM, ei, []⟩
+    let secR : HSection := ⟨postM, er, []⟩
+    let fullIP := (SccpIntParam.inferIP secR preList).filter fun (nm, _) => nm != ei && nm != er
+    let minIP := fullIP.filter fun (nm, _) => preList.any (·.name == nm)
+    let tryIP (ip : SccpIntParam.IntParamTable) :
+        Option (SccpIntParam.IntParamTable × List SccpIntParam.FuncWit) :=
+      if ip.isEmpty then none
+      else
+        let mkWit (f : HFunc) : Option SccpIntParam.FuncWit :=
+          match postM.func? f.name with
+          | none => none
+          | some f' =>
+            if f' == f then none
+            else
+              let C := SccpIntParam.classOfP (SccpIntParam.ipAt ip f.name) f
+              let L := SccpIntParam.inferIntL f f' C
+              let g := if L.isEmpty then f else SccpAlias.dropLost (ImmFold.mapFuncM L f) f'
+              let dom? : Option Steps.DomTree :=
+                if !L.isEmpty && f.blocks.length >= 12 then some (stripEuler f.dom) else none
+              let tw? : Option SccpIntParam.TailWit :=
+                if f' == g then some .eq
+                else if GepFold.checkFunc postM.structs g f' then some .gepFold
+                else
+                  let L2 := SccpAlias.aliasesOf g f'
+                  let d2? : Option Steps.DomTree :=
+                    if g.blocks.length >= 12 then some (stripEuler g.dom) else none
+                  let cands : List SccpIntParam.TailWit :=
+                    (match d2? with
+                     | some T => [.sccpW false L2 (some T), .sccpW true L2 (some T)]
+                     | none => []) ++
+                    [.sccpW false L2 none, .sccpW true L2 none]
+                  cands.find? fun tw => SccpIntParam.checkTailWit postM.structs postM.globals g f' tw
+              tw?.map fun tw => { name := f.name, L, dom?, tail := tw }
+        let wits := preList.filterMap mkWit
+        if SccpIntParam.secCheckWitness ip wits secI preList &&
+           SccpIntParam.secCheckWitness ip wits secR preList then
+          some (ip, wits)
+        else none
+    match tryIP minIP with
+    | some r => some r
+    | none => tryIP fullIP
 
   let pushMod (m : HModule) (st : FnStore) (ms : Array (List Nat)) : Nat × FnStore × Array (List Nat) :=
     let (ids, st') := st.internList m.funcs
@@ -3063,6 +3202,8 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
             -- Pair changed slots
             let mut byRel : List (RelKind × List (Nat × Nat × HFunc × HFunc × PairArm)) := []
             let mut needCut := false
+            let mut sccpIntFailed : List HFunc := []
+            let mut firstSccpErr : String := ""
             for (fPre, idx) in mPrev.funcs.zipIdx do
               let fPost := curM.funcs[idx]!
               if fPre == fPost then continue
@@ -3083,6 +3224,9 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
                   byRel := byRel ++ [(rk, [(idx, itemId, fPre, fPost, arm)])]
               | .error msg =>
                 if sub.kind == "cfg_cleanup" then needCut := true
+                else if sub.kind == "sccp_fold" then
+                  sccpIntFailed := sccpIntFailed ++ [fPre]
+                  if firstSccpErr.isEmpty then firstSccpErr := msg
                 else throw (IO.userError s!"pre-flight failed in {p.name}/{sub.kind}: {msg}")
             if needCut then
               unless CleanupCut.secCheckUpdate ⟨curM, M.runtimeEntry, []⟩ preList do
@@ -3095,6 +3239,50 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
               cutCount := cutCount + 1
               curM := mPrev
               curMIdx := idxPrev
+            else if !sccpIntFailed.isEmpty then
+              -- First try applying byRel and running SccpIntParam only on sccpIntFailed; fallback to full preList on curM.
+              let mut simArr := curM.funcs.toArray
+              for (_, entries) in byRel.reverse do
+                for (slotIdx, _, fPre, _, _) in entries do
+                  simArr := simArr.set! slotIdx fPre
+              let simRunM : HModule := { curM with funcs := simArr.toList }
+              match solveSccpInt simRunM M.initEntry M.runtimeEntry sccpIntFailed with
+              | some (ip, wits) =>
+                let mut runM := curM
+                let mut runIdx := curMIdx
+                for (rk, entries) in byRel.reverse do
+                  let mut fArr := runM.funcs.toArray
+                  let mut slots : List (Nat × Nat) := []
+                  for (slotIdx, itemId, fPre, _, _) in entries do
+                    fArr := fArr.set! slotIdx fPre
+                    slots := slots ++ [(slotIdx, itemId)]
+                  let stepM : HModule := { runM with funcs := fArr.toList }
+                  let (idxStep, st', ms') := pushMod stepM st modStates
+                  st := st'; modStates := ms'
+                  transRev := (.rel rk idxStep runIdx slots) :: transRev
+                  runM := stepM
+                  runIdx := idxStep
+                let (preIds, st') := st.internList sccpIntFailed
+                st := st'
+                let (idxPrev, st', ms') := pushMod (runM.update sccpIntFailed) st modStates
+                st := st'; modStates := ms'
+                transRev := (.sccpInt sccpIntCount idxPrev runIdx preIds ip wits) :: transRev
+                sccpIntCount := sccpIntCount + 1
+                curM := runM.update sccpIntFailed
+                curMIdx := idxPrev
+              | none =>
+                match solveSccpInt curM M.initEntry M.runtimeEntry preList with
+                | some (ip, wits) =>
+                  let (preIds, st') := st.internList preList
+                  st := st'
+                  let (idxPrev, st', ms') := pushMod mPrev st modStates
+                  st := st'; modStates := ms'
+                  transRev := (.sccpInt sccpIntCount idxPrev curMIdx preIds ip wits) :: transRev
+                  sccpIntCount := sccpIntCount + 1
+                  curM := mPrev
+                  curMIdx := idxPrev
+                | none =>
+                  throw (IO.userError s!"pre-flight failed in {p.name}/{sub.kind}: {firstSccpErr} (SccpIntParam also refused)")
             else if !byRel.isEmpty then
               -- Apply each relation group cleanly (in reverse order since we walk backward)
               let mut runM := curM
@@ -3366,6 +3554,17 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
          s!"theorem p_{id} : AggAlias.checkWitness mStructs mGlobals {p} {q} {w} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg _ => FuncSim.ofEqSub (AggAlias.checkWitness_combined_sound p_{id} S.ctx I hs hg)")
+    | .aggEnumSplit L dom? =>
+      let w := s!"wL_{id}"
+      match dom? with
+      | some T =>
+        (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+         s!"theorem p_{id} : AggEnumSplit.checkWitnessWithDom mStructs mGlobals {domRef T} {p} {q} {w} = true := by\n  decide +kernel\n\n",
+         s!"fun S I hs hg _ => FuncSim.ofEqSub (AggEnumSplit.checkWitnessWithDom_sound p_{id} S.ctx I hs hg)")
+      | none =>
+        (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+         s!"theorem p_{id} : AggEnumSplit.checkWitness mStructs mGlobals {p} {q} {w} = true := by\n  decide +kernel\n\n",
+         s!"fun S I hs hg _ => FuncSim.ofEqSub (AggEnumSplit.checkWitness_sound p_{id} S.ctx I hs hg)")
     | .aggSplit =>
       (s!"theorem p_{id} : AggSplit.checkFunc mStructs mGlobals {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun S I hs hg _ => FuncSim.ofEqSub (AggSplit.checkFunc_sound p_{id} S.ctx I hs hg)")
@@ -3598,14 +3797,14 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       | .merge => 2000
       | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 1000
       | .objLs .. | .objSplit .. => 85
-      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 380
+      | .adceNorm _ | .aggAlias _ _ | .aggEnumSplit _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 380
       | _ => if firstArm.isLight then 320 else 220
     let maxCnt :=
       match firstArm with
       | .merge => 200
       | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 64
       | .objLs .. | .objSplit .. => 12
-      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 28
+      | .adceNorm _ | .aggAlias _ _ | .aggEnumSplit _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 28
       | _ => if firstArm.isLight then 24 else 12
     let mut batches : Array (Array PairItem) := #[]
     let mut curBatch : Array PairItem := #[]
@@ -3969,6 +4168,37 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"end {ns}\n"
       manifestEntries := manifestEntries.push (fmtManifestEntry mName "1" "heavy" ["ModMeta"])
       modChainDeps := modChainDeps.push mName
+    | .sccpInt siIdx mPre mPost preIds ip wits =>
+      let mName := s!"Mod_SccpInt_{siIdx}"
+      let preExpr := fmtList (fun i => s!"mfn_{i}") preIds
+      let fmtBool (b : Bool) : String := if b then "true" else "false"
+      let ipExpr := fmtList (fun (nm, bs) => s!"({fmtStr nm}, {fmtList fmtBool bs})") ip
+      let fmtTailWit : SccpIntParam.TailWit → String
+        | .eq => "SccpIntParam.TailWit.eq"
+        | .gepFold => "SccpIntParam.TailWit.gepFold"
+        | .sccpW useInt L none => s!"(SccpIntParam.TailWit.sccpW {fmtBool useInt} {fmtList rep L} none)"
+        | .sccpW useInt L (some T) => s!"(SccpIntParam.TailWit.sccpW {fmtBool useInt} {fmtList rep L} (some {fmtDomTreeCompact T}))"
+      let fmtFuncWit (w : SccpIntParam.FuncWit) : String :=
+        let dStr := match w.dom? with
+          | none => "none"
+          | some T => s!"(some {fmtDomTreeCompact T})"
+        s!"\{ name := {fmtStr w.name}, L := {fmtList rep w.L}, dom? := {dStr}, tail := {fmtTailWit w.tail} }"
+      let witsExpr := fmtList fmtFuncWit wits
+      usedSoundImports := usedSoundImports.insert "Fe.Sonatina.Stage3.Steps.SccpIntParam" ()
+      writeOut outDir s!"{mName}.lean" <|
+        "import Fe.Sonatina.Stage3.Steps.SccpIntParamCheck\n" ++
+        s!"{imp "ModMeta"}\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+        s!"noncomputable def sccpIntPre_{siIdx} : List HFunc := {preExpr}\n" ++
+        s!"noncomputable def sccpIntIP_{siIdx} : SccpIntParam.IntParamTable := {ipExpr}\n" ++
+        s!"noncomputable def sccpIntWits_{siIdx} : List SccpIntParam.FuncWit := {witsExpr}\n" ++
+        s!"theorem sccpIntEq_{siIdx} : mmod_{mPost}.update sccpIntPre_{siIdx} = mmod_{mPre} := by decide +kernel\n" ++
+        s!"theorem sccpIntI_{siIdx} : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := {fmtStr M.initEntry}, symbols := [] } sccpIntPre_{siIdx} = true := by decide +kernel\n" ++
+        s!"theorem sccpIntR_{siIdx} : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := {fmtStr M.runtimeEntry}, symbols := [] } sccpIntPre_{siIdx} = true := by decide +kernel\n\n" ++
+        s!"end {ns}\n"
+      manifestEntries := manifestEntries.push (fmtManifestEntry mName "1" "light" ["ModMeta"])
+      modChainDeps := modChainDeps.push mName
     | _ => pure ()
 
   -- Helper: compute bit-paths matching `Select.FTree.ofList` for a list of length `n`,
@@ -4123,6 +4353,13 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"  have hI : CleanupCut.secCheckUpdate \{ module := mmod_{mPost}, entry := ei, symbols := symI } cutPre_{cutIdx} = true := cutOk_{cutIdx}\n" ++
         s!"  have hR : CleanupCut.secCheckUpdate \{ module := mmod_{mPost}, entry := er, symbols := symR } cutPre_{cutIdx} = true := cutOk_{cutIdx}\n" ++
         s!"  exact (ObjRefines.of_secs (CleanupCut.secCheckUpdate_sound hI) (CleanupCut.secCheckUpdate_sound hR)).toQ\n\n"
+    | .sccpInt siIdx mPre mPost _ _ _ =>
+      chainBody := chainBody ++
+        s!"private theorem {sName} : ObjRefinesQ runtimeBin initBin (Object.ofModule mmod_{mPre} ei er symI symR) (Object.ofModule mmod_{mPost} ei er symI symR) := by\n" ++
+        s!"  rw [← sccpIntEq_{siIdx}]\n" ++
+        s!"  have hI : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := ei, symbols := symI } sccpIntPre_{siIdx} = true := sccpIntI_{siIdx}\n" ++
+        s!"  have hR : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := er, symbols := symR } sccpIntPre_{siIdx} = true := sccpIntR_{siIdx}\n" ++
+        s!"  exact (ObjRefines.of_secs (SccpIntParam.secCheckWitness_sound hI) (SccpIntParam.secCheckWitness_sound hR)).toQ\n\n"
     | .rel rk mPre mPost slots =>
       let mut slotMap : Std.HashMap Nat String := {}
       for (slotIdx, itemId) in slots do
@@ -4164,7 +4401,7 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     s!"    RefinesOnH .P1 runtimeBin ({objUnopt}) CalldataFits ∧\n" ++
     s!"      RefinesDeployH .P1 initBin ({objUnopt}) (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by\n" ++
     "  rw [← code_runtime, ← code_init]\n" ++
-    "  exact slice3g_sound_of_refines_full validate check_spills place_check s13_check pre_check mem_refines\n" ++
+    s!"  exact {if s3f.useEntry then "slice3g_sound_of_refines_full_entry" else "slice3g_sound_of_refines_full"} validate check_spills place_check s13_check pre_check mem_refines\n" ++
     "    early_refines head_check front_check select_check (by rw [code_runtime, code_init]; exact modopt_refines)\n\n" ++
     "theorem deploy_code_bin_unopt {σ σ₀ : AccountMap} {g : UInt256} {A : Substate}\n" ++
     "    {I : ExecutionEnv} {args : ByteArray} (hI : I.code = initBin ++ args)\n" ++
@@ -4191,7 +4428,7 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
     s!"          RefinesForH .P1 ({objUnopt}) σ₁ σ₁₀ g₁ A₁ I₁) := by\n" ++
     "  rw [← code_init] at hI\n" ++
     "  rw [← code_runtime]\n" ++
-    "  exact slice3g_deployed_of_refines_full validate check_spills place_check s13_check\n" ++
+    s!"  exact {if s3f.useEntry then "slice3g_deployed_of_refines_full_entry" else "slice3g_deployed_of_refines_full"} validate check_spills place_check s13_check\n" ++
     "    pre_check mem_refines early_refines head_check front_check select_check\n" ++
     "    (by rw [code_runtime, code_init]; exact modopt_refines) deploy_tail hI ho hperm hcf hcs hx\n\n" ++
     "theorem globalsRead_unopt :\n" ++

@@ -11,6 +11,7 @@ import Fe.Sonatina.Stage3.Steps.RangeRecord
 import Fe.Sonatina.Stage3.Steps.ScalarCanonCheck
 import Fe.Sonatina.Stage3.Steps.SccpAliasCheck
 import Fe.Sonatina.Stage3.Steps.SigOpt
+import Fe.Sonatina.Stage3.Steps.OrderedStorePairsCheck
 import Fe.Sonatina.Stage3.Steps.TrivPhiCheck
 
 /-!
@@ -180,7 +181,7 @@ def pureAggregateCheckAt : Nat → H.Object → Step → Bool
   | 4 => pureSubsCheck [pureScalarCanon "scalar_canonicalize"] false
   | 6 => pureSccp
   | 7 => pureCfgCleanup
-  | 8 => pureSigOptPass "uniform_const_arg"
+  | 8 => pureSubsCheck [pureSigOpt "uniform_const_arg", pureSigOpt "const_call_args"] false
   | 9 => pureSigOptPass "dead_arg_elim"
   | 10 => pureSigOptPass "forwarded_ret_elim"
   | 11 => pureSigOptPass "dead_ret_elim"
@@ -235,12 +236,27 @@ def aggregatePassNames : List String :=
     "dead_arg_elim", "cfg_cleanup", "branch_canonicalize", "load_store",
     "scalar_canonicalize", "known_bits_simplify", "sccp", "branch_canonicalize", "cfg_cleanup"]
 
-/-- Pass names of `rawPasses` in execution order (places 44 to 65). -/
+/-- Pass names of `rawPasses` in execution order (places 44 to 65, sidecar version 16). -/
 def rawPassNames : List String :=
   ["cfg_cleanup", "branch_canonicalize", "scalar_canonicalize", "gvn", "licm",
     "cfg_cleanup", "branch_canonicalize", "load_store", "checked_arith_elim",
     "merge_index_checks", "range_branch_simplify", "sccp", "loop_strength_reduce",
     "scalar_canonicalize", "load_store", "sccp", "branch_canonicalize", "cfg_cleanup",
     "dead_alloca_trees", "reuse_terminal_word_buffers", "sccp", "load_store"]
+
+/-- Pass names of `rawPassesV17` in execution order (places 44 to 66, sidecar version 17:
+    inserts `ordered_store_pairs` at index 18 / place 62). -/
+def rawPassNamesV17 : List String :=
+  rawPassNames.take 18 ++ ["ordered_store_pairs"] ++ rawPassNames.drop 18
+
+/-- Pure `OrderedStorePairs` sub-step checker. -/
+def pureOrderedStorePairs (kind : String) : PureSub := .ofUpdate kind OrderedStorePairs.checkUpdate
+
+/-- Pure subset of `rawPassesV17[i]`, returning `false` for kinds needing heavy checkers. -/
+def pureRawCheckAtV17 : Nat → H.Object → Step → Bool
+  | i =>
+    if i < 18 then pureRawCheckAt i
+    else if i == 18 then pureSubsCheck [pureOrderedStorePairs "ordered_store_pairs"] false
+    else pureRawCheckAt (i - 1)
 
 end Fe.Sonatina.Stage3.Place.Group

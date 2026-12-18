@@ -1524,4 +1524,75 @@ def deriveHintTM (sm : StepM) (T : Transfer) (f : HFunc) (pre : HintPre) (record
       let (MM, _) := pruneLoopDirtyM sm pre keys 40 dirtyM M0 cache
       if HintM.atLeastM keys MM R0M then HintM.toHint MM keys else HintM.toHint R0M keys
 
+/-- Untrusted guard-aware hint inference (checked by `hintOkG`): starts from `R0`, propagates
+    guarded differences (`exitFromG`) forward in RPO, meets with `R0`, and prunes until inductive. -/
+def deriveHintG (T : Transfer) (f : HFunc) (pre : HintPre) (R0 RW : Hint) : Hint :=
+  let entry := f.blocks.head?.map (·.id)
+  let entryIvs := T.entry f
+  let R0M : HintM := .ofList R0
+  let guards : Steps.NatMap (Option (Nat × Nat)) :=
+    f.blocks.foldl (fun m blk =>
+      if (pre.reach.find? blk.id).isSome then m.insert blk.id (guardOf f RW blk) else m) .empty
+  let (keys, RM, exits) := pre.order.foldl (fun (keys, (R : HintM), (ex : Steps.NatMap Facts)) b =>
+    match pre.blocks.find? b with
+    | none => (keys, R, ex)
+    | some blk =>
+      let live := (pre.live.find? b).getD {}
+      let claims :=
+        if entry == some b then HintM.get R0M b
+        else
+          let ps := (pre.predsAt b).filter fun p => pre.posOf p.id < pre.posOf b
+          let gs := ps.filterMap fun p => (ex.find? p.id).map fun F =>
+            enterFacts (edgeFacts F p.term b) blk p.id
+          let derived : List (Nat × Iv) := match gs with
+            | [] => []
+            | g :: gs => gs.foldl joinIv g
+          meetAll ((HintM.get R0M b ++ derived).filter fun p => live.mem p.1)
+      let g := (guards.find? b).join
+      let exitF := exitFromG T claims g blk
+      (b :: keys, R.insert b claims, ex.insert b exitF)) ([], (.empty : HintM), (.empty : Steps.NatMap Facts))
+  let exitCachedG (R : HintM) (blk : HBlock) (cache : ExitCache) : Facts × ExitCache :=
+    let claims := HintM.get R blk.id
+    match cache.find? blk.id with
+    | some (c, F) =>
+      if c == claims then (F, cache)
+      else
+        let F' := exitFromG T claims ((guards.find? blk.id).join) blk
+        (F', cache.insert blk.id (claims, F'))
+    | none =>
+      let F' := exitFromG T claims ((guards.find? blk.id).join) blk
+      (F', cache.insert blk.id (claims, F'))
+  let rec pruneG : Nat → Steps.NatMap Unit → HintM → ExitCache → HintM
+    | 0, _, R, _ => R
+    | n + 1, dirty, R, cache =>
+      let (R', cache, nd, ch) := keys.foldr (fun b (acc : HintM × ExitCache × Steps.NatMap Unit × Bool) =>
+        let (accR, cache, nd, ch) := acc
+        if (dirty.find? b).isNone && (nd.find? b).isNone then acc
+        else match pre.blocks.find? b with
+          | none => acc
+          | some blk =>
+            let cur := HintM.get accR b
+            if cur.isEmpty then acc
+            else
+              let ps := (pre.predsAt b).filter fun q => (pre.reach.find? q.id).isSome
+              let (gs, cache) := ps.foldr (fun q (gs, cache) =>
+                let (F, cache) := exitCachedG accR q cache
+                (enterFacts (edgeFacts F q.term b) blk q.id :: gs, cache)) ([], cache)
+              let gms := gs.map Steps.NatMap.ofList
+              let kept := cur.filter fun p =>
+                (entry != some b || Facts.impliesIv entryIvs [p]) &&
+                gms.all fun m => match m.find? p.1 with
+                  | some j => j.subset p.2
+                  | none => false
+              if kept.length == cur.length then (accR, cache, nd, ch)
+              else
+                let nd' := blk.term.succs.foldl (fun m s => m.insert s ()) nd
+                (accR.insert b kept, cache, nd', true)) (R, cache, .empty, false)
+      if !ch then R' else pruneG n nd R' cache
+  let initCache : ExitCache := keys.foldl (fun c b =>
+    match exits.find? b with
+    | some F => c.insert b (HintM.get RM b, F)
+    | none => c) .empty
+  HintM.toHint (pruneG 40 (natSet keys) RM initCache) keys
+
 end Fe.Sonatina.Cfg.RangeH

@@ -475,6 +475,145 @@ theorem dropSim (hP : hPre (dropFunc K g) = true) (hD : dropsOk K g = true) (c :
   · exact ⟨og, ⟨b, env, hb, hp, hx⟩, hog⟩
   · exact ⟨_, ⟨b, env, hb, hp, hx⟩, .inl ⟨.ub, rfl, Or.inl rfl⟩⟩
 
+theorem body_dropW {C : CallRel (HLang c I)} {Tr : Steps.DomTree} (hP : hPreWith (dropFunc K g).skel Tr = true)
+    {b : Nat} {blk : HBlock} (hb : g.block? b = some blk) :
+    ∀ (l : List HStmt) {k : Nat} {post : List HStmt} {e : HEnv} {st : H.State} {o : BOut H.Val H.State H.Outcome},
+      (dropBlk K blk).body.drop k = l.filter (K b) ++ post →
+      dropsOkL (dropFunc K g).decls (Steps.defsOf (dropFunc K g).skel) Tr (K b) b l k = true →
+      PointInvW (dropFunc K g) Tr c.structs b k e →
+      ExecBodyO (HLang c I) C e (l.filter (K b)) st o →
+      ExecBodyO (HLang c I) C e l st o ∨ ExecBodyO (HLang c I) C e l st (.halt .ub)
+  | [], k, post, e, st, o, hd, _, hpi, h => by
+    simp only [List.filter_nil] at h
+    exact .inl h
+  | s :: rest, k, post, e, st, o, hd, hok, hpi, h => by
+    have hb' : (dropFunc K g).block? b = some (dropBlk K blk) := by rw [block?_dropFunc, hb]; rfl
+    cases hK : K b s with
+    | true =>
+      simp only [List.filter_cons, hK, ↓reduceIte] at h hd
+      simp only [dropsOkL, hK, ↓reduceIte] at hok
+      have hsk : (dropBlk K blk).body[k]? = some s := by
+        have := congrArg (·[0]?) hd
+        simpa [List.getElem?_drop] using this
+      have hd' : (dropBlk K blk).body.drop (k + 1) = rest.filter (K b) ++ post := by
+        rw [← List.drop_drop, hd]; rfl
+      have hnext : ∀ {vs : List H.Val} {e₁ : HEnv} {st₁ : H.State}, H.bindVals c.structs e s.dsts vs = some e₁ →
+          ExecBodyO (HLang c I) C e₁ (rest.filter (K b)) st₁ o →
+          ExecBodyO (HLang c I) C e₁ rest st₁ o ∨ ExecBodyO (HLang c I) C e₁ rest st₁ (.halt .ub) :=
+        fun hbv hrr => body_dropW hP hb rest hd' hok (point_succW hP hb' hsk hpi hbv) hrr
+      rcases S11a.execBody_full h with ⟨vs, st₁, e₁, hs, hbv, hrr⟩ | ⟨x, hs, rfl⟩ |
+          ⟨g', as, vs, rs, st₁, e₁, hi, ha, hc, hbv, hrr⟩ | ⟨g', as, vs, x, hi, ha, hc, rfl⟩
+      · rcases hnext hbv hrr with hr' | hr'
+        · exact .inl (.step hs hbv hr')
+        · exact .inr (.step hs hbv hr')
+      · exact .inl (.halt hs)
+      · rcases hnext hbv hrr with hr' | hr'
+        · exact .inl (.call (hSyn_call.mpr hi) ha hc hbv hr')
+        · exact .inr (.call (hSyn_call.mpr hi) ha hc hbv hr')
+      · exact .inl (.callHalt (hSyn_call.mpr hi) ha hc)
+    | false =>
+      simp only [List.filter_cons, hK, Bool.false_eq_true, ↓reduceIte] at h hd
+      simp only [dropsOkL, hK, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hok
+      obtain ⟨hdr, hok⟩ := hok
+      cases ha : assertOf s with
+      | none => simp [ha] at hdr
+      | some t =>
+        obtain ⟨u, V⟩ := t
+        simp only [ha, Option.any_some, Bool.and_eq_true] at hdr
+        obtain ⟨hen, hu⟩ := hdr
+        cases hlk : (dropFunc K g).decls.lookup u with
+        | none => simp [hlk] at hen
+        | some ty =>
+          cases ty with
+          | enum E =>
+            obtain rfl := assertOf_inst ha
+            rcases assert_run (I := I) (st := st) (V := V) (hpi u (AggAlias.useOk_domW hP hu u rfl)) hlk with hs | hs
+            · have hbv : H.bindVals c.structs e [] [] = some e := by simp [H.bindVals]
+              rcases body_dropW hP hb rest hd hok hpi h with hr' | hr'
+              · exact .inl (.step hs hbv hr')
+              · exact .inr (.step hs hbv hr')
+            · exact .inr (.halt hs)
+          | _ => simp [hlk, isEnum] at hen
+
+theorem oneBlock_dropW {C : CallRel (HLang c I)} {Tr : Steps.DomTree} (hP : hPreWith (dropFunc K g).skel Tr = true)
+    (hD : dropsOkM (Steps.NatMap.ofList (dropFunc K g).decls) (Steps.defsOf (dropFunc K g).skel) Tr K g = true)
+    {s : (HLang c I).BState} {n : Next (HLang c I)} (hbi : BlockInvW (dropFunc K g) Tr c.structs s.1 s.2.1 s.2.2.1)
+    (h : OneBlock (HLang c I) C (dropFunc K g) s n) :
+    OneBlock (HLang c I) C g s n ∨ OneBlock (HLang c I) C g s (.done (.halt .ub)) := by
+  obtain ⟨env, prev, id, st⟩ := s
+  have core : ∀ {b' : HBlock} {env₁ : HEnv} {o : BOut H.Val H.State H.Outcome},
+      hSyn.block? (dropFunc K g) id = some b' → (HLang c I).enter env prev b' = some env₁ →
+      ExecBodyO (HLang c I) C env₁ b'.body st o →
+      ∃ b, g.block? id = some b ∧ b' = dropBlk K b ∧
+        (ExecBodyO (HLang c I) C env₁ b.body st o ∨ ExecBodyO (HLang c I) C env₁ b.body st (.halt .ub)) := by
+    intro b' env₁ o hb he hbody
+    have hb'' : (dropFunc K g).block? id = some b' := hb
+    rw [block?_dropFunc] at hb''
+    obtain ⟨b, hb₀, rfl⟩ := Option.map_eq_some_iff.mp hb''
+    have hbr : (dropFunc K g).block? id = some (dropBlk K b) := by rw [block?_dropFunc, hb₀]; rfl
+    have hid : b.id = id := by simpa using List.find?_some hb₀
+    have hok : dropsOkL (dropFunc K g).decls (Steps.defsOf (dropFunc K g).skel) Tr (K id) id b.body 0 = true := by
+      have h1 := List.all_eq_true.mp hD b (List.mem_of_find?_eq_some hb₀)
+      rw [dropsOkLM_eq, hid] at h1
+      exact h1
+    exact ⟨b, hb₀, rfl, body_dropW hP hb₀ b.body (k := 0) (post := []) (by simp [dropBlk, hid]) hok
+      (point_zeroW hP hbi hbr he) (by simpa [dropBlk, hid] using hbody)⟩
+  cases h with
+  | goto hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, hbody₀ | hbody₀⟩ := core hb he hbody
+    · exact .inl (.goto hb₀ he hbody₀ ht)
+    · exact .inr (.bodyHalt hb₀ he hbody₀)
+  | ret hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, hbody₀ | hbody₀⟩ := core hb he hbody
+    · exact .inl (.ret hb₀ he hbody₀ ht)
+    · exact .inr (.bodyHalt hb₀ he hbody₀)
+  | halt hb he hbody ht =>
+    obtain ⟨b, hb₀, rfl, hbody₀ | hbody₀⟩ := core hb he hbody
+    · exact .inl (.halt hb₀ he hbody₀ ht)
+    · exact .inr (.bodyHalt hb₀ he hbody₀)
+  | bodyHalt hb he hbody =>
+    obtain ⟨b, hb₀, rfl, hbody₀ | hbody₀⟩ := core hb he hbody
+    · exact .inl (.bodyHalt hb₀ he hbody₀)
+    · exact .inr (.bodyHalt hb₀ he hbody₀)
+
+theorem execBlocks_dropW {C : CallRel (HLang c I)} {Tr : Steps.DomTree} (hP : hPreWith (dropFunc K g).skel Tr = true)
+    (hD : dropsOkM (Steps.NatMap.ofList (dropFunc K g).decls) (Steps.defsOf (dropFunc K g).skel) Tr K g = true)
+    {s : (HLang c I).BState} {o : (HLang c I).FO} (h : ExecBlocksO (HLang c I) C (dropFunc K g) s o) :
+    BlockInvW (dropFunc K g) Tr c.structs s.1 s.2.1 s.2.2.1 →
+      ExecBlocksO (HLang c I) C g s o ∨ ExecBlocksO (HLang c I) C g s (.halt .ub) := by
+  induction h with
+  | next h₁ _ ih =>
+    intro hbi
+    rcases oneBlock_dropW hP hD hbi h₁ with h₁' | h₁'
+    · rcases ih (oneBlock_invW hP hbi h₁) with hr | hr
+      · exact .inl (.next h₁' hr)
+      · exact .inr (.next h₁' hr)
+    · exact .inr (.done h₁')
+  | done h₁ =>
+    intro hbi
+    rcases oneBlock_dropW hP hD hbi h₁ with h₁' | h₁'
+    · exact .inl (.done h₁')
+    · exact .inr (.done h₁')
+
+/-- `dropSim` with a supplied valid dominator tree `Tr`. -/
+theorem dropSimW {Tr : Steps.DomTree} (hP : hPreWith (dropFunc K g).skel Tr = true)
+    (hD : dropsOkM (Steps.NatMap.ofList (dropFunc K g).decls) (Steps.defsOf (dropFunc K g).skel) Tr K g = true)
+    (c : H.Ctx) (I : ExecutionEnv) :
+    FuncSim (HLang c I) (Rel.eqSub (HLang c I)) (dropFunc K g) g := by
+  intro C C' hC ρ args' args st' st o' ha hs h
+  obtain ⟨og, ⟨e, env, he, hp, hr⟩, hog⟩ := FuncSim.refl (fundH c I) (dropFunc K g) C C' hC ρ args' args st' st o' ha hs h
+  have he' : (g.blocks.map (dropBlk K)).head? = some e := he
+  obtain ⟨b, hb, rfl⟩ : ∃ b, g.blocks.head? = some b ∧ e = dropBlk K b := by
+    cases hf : g.blocks with
+    | nil => simp [hf] at he'
+    | cons b bs =>
+      simp only [hf, List.map_cons, List.head?_cons, Option.some.injEq] at he'
+      exact ⟨b, rfl, he'.symm⟩
+  have hp' : H.bindVals c.structs {} (dropFunc K g).params args = some env := hp
+  rcases execBlocks_dropW hP hD hr (entry_invW hP he hp') with hx | hx
+  · exact ⟨og, ⟨b, env, hb, hp, hx⟩, hog⟩
+  · exact ⟨_, ⟨b, env, hb, hp, hx⟩, .inl ⟨.ub, rfl, Or.inl rfl⟩⟩
+
 end drop
 
 end Fe.Sonatina.Stage3.Place.AggEnum

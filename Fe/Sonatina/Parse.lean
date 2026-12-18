@@ -822,12 +822,19 @@ def parseStepKind (s : String) : P StepKind :=
 /-- The sidecar version the chain's Stage 3 reads (`sidecarVersions` has the machine IR's older ones as well). -/
 def chainVersion : Nat := 16
 
+/-- The Stage 3 sidecar versions accepted (version 16 for `corpus-v25` and version 17 for `sonatina` `origin/main`). -/
+def chainVersions : List Nat := [16, 17]
+
+def isChainVersion (version : Nat) : Bool := chainVersions.contains version
+
 /-- The keys of a function step's facts in a sidecar of `version` (`SidecarStepFacts`): version 13 adds `hoists`
-    (`licm`), `strength` (`loop_strength_reduce`) and `load_store` (`load_store`) to the six of version 5, empty
-    (`[]`, `[]`, `null`) in every step that has no such fact. -/
+    (`licm`), `strength` (`loop_strength_reduce`) and `load_store` (`load_store`) to the six of version 5, and
+    version 17 adds `const_args` (`const_call_args`), empty (`[]`, `[]`, `null`, `[]`) in every step that has no
+    such fact. -/
 def factKeys (version : Nat) : List String :=
   ["known_bits", "demanded_bits", "sccp", "finite_loops", "gvn", "ranges"] ++
-    (if version ≥ 13 then ["hoists", "strength", "load_store"] else [])
+    (if version ≥ 13 then ["hoists", "strength", "load_store"] else []) ++
+    (if version ≥ 17 then ["const_args"] else [])
 
 /-- A step's facts in a sidecar of `version`, each kept as its key and its JSON, for `Schemas.readFacts` and
     `Stage3.Place.OptFacts.read`; keys whose value
@@ -927,7 +934,7 @@ def parseSectionModule (text : String) : P Module := do
     (`ModRead.readProfile`), 16 adds six more (`gvn_merges_object_reads`, `object_noalias_roots` and the four byte length
     bounds).  Versions 6 to 15 are no longer read: the chain's Stage 3 reads version 16 only
     (`chainVersion`); 4 and 5 are the machine IR's old test inputs. -/
-def sidecarVersions : List Nat := [4, 5, chainVersion]
+def sidecarVersions : List Nat := [4, 5] ++ chainVersions
 
 /-- The keys of a sidecar's JSON object in a sidecar of `version` (one of `sidecarVersions`), as `fe build --emit sidecar`
     writes them (`sidecar.rs`): every sidecar of corpus v24 and every fixture has exactly these, and the readers reject
@@ -950,6 +957,7 @@ def loweringKeys (version : Nat) : List String :=
   ["code_size", "arena_base", "dyn_base", "entry_free_ptr", "funcs", "units", "redirects",
    "source_ir", "machine_ir"] ++ (if version ≥ 5 then ["machine_steps"] else [])
     ++ (if version ≥ 12 then ["fixed_slot_spills", "pre_machine_steps"] else [])
+    ++ (if version ≥ 17 then ["roots"] else [])
 
 /-- The symbol table of a sidecar's section `s`, as `(symbol, offset, size)`: each entry has the
     keys of `symbolKeys`, and no symbol is there twice (`lookup` finds the first). -/
@@ -1014,10 +1022,13 @@ def parseLowering (version : Nat) (json : Json) : P Lowering := do
       ← u.getObjValAs? Nat "size")
   let redirects ← (← json.getObjValAs? (Array Json) "redirects").toList.mapM fun r => do
     return (← parseLabel (← r.getObjVal? "from"), ← parseLabel (← r.getObjVal? "to"))
+  let roots ← if version ≥ 17 then json.getObjValAs? (List String) "roots" else pure []
   let machineSteps ← match version, json.getObjVal? "machine_steps" with
     | 4, .error _ => pure default
     | 4, .ok _ => throw "machine_steps in a version 4 sidecar"
-    | _, r => do parseMachineSteps version (← r)
+    | _, r => do
+      let ms ← parseMachineSteps version (← r)
+      pure { ms with roots }
   Steps.Schemas.exactKeys "lowering" (loweringKeys version) json
   return { source := (parseSectionModule (← json.getObjValAs? String "source_ir")).toOption
            machine := ← parseSectionModule (← json.getObjValAs? String "machine_ir")

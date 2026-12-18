@@ -150,8 +150,32 @@ def memKinds : List String := ["legalize_edge_split", "mem_legalize", "mem_clean
 def preKinds : List String :=
   ["fold_fresh", "keccak_words", "promote_mallocs", "unit_erasure", "edge_split"]
 
-/-- All seventy-one passes of a record, in order. -/
+/-- The twenty-one passes of the aggregate cleanup in version 17 (`const_call_args` at index 8). -/
+def aggregateKindsV17 : List String := aggregateKinds.set 8 "const_call_args"
+
+/-- The twenty-three passes of the raw memory cleanup in version 17 (`ordered_store_pairs` at index 18). -/
+def rawKindsV17 : List String := Group.rawPassNamesV17
+
+/-- The early passes in version 17. -/
+def earlyKindsV17 : List String :=
+  constrefKinds ++ frontKinds ++ headObjectKinds ++ afterKinds ++ aggregateKindsV17 ++ ["post_validate_prune"]
+
+/-- The memory legalization and raw cleanup passes in version 17 (places 41 to 66). -/
+def memKindsV17 : List String := ["legalize_edge_split", "mem_legalize", "mem_cleanup"] ++ rawKindsV17
+
+/-- All seventy-one passes of a version 16 record, in order. -/
 def passKinds : List String := earlyKinds ++ memKinds ++ preKinds
+
+/-- All seventy-two passes of a version 17 record, in order. -/
+def passKindsV17 : List String := earlyKindsV17 ++ memKindsV17 ++ preKinds
+
+/-- The pass list for sidecar `version` (71 for v16, 72 for v17). -/
+def passKindsFor (version : Nat) : List String :=
+  if version ≥ 17 then passKindsV17 else passKinds
+
+/-- The raw cleanup pass list for sidecar `version` (22 for v16, 23 for v17). -/
+def rawKindsFor (version : Nat) : List String :=
+  if version ≥ 17 then rawKindsV17 else rawKinds
 
 /-- The place of `const_data`. -/
 def plConstData : Nat := constrefKinds.length
@@ -182,7 +206,8 @@ def behaviorKinds : List String :=
 
 /-- The passes that run in rounds, and have a step per round: the others have at most one step. -/
 def roundKinds : List String :=
-  ["evm_legalize_adce", "sccp", "gvn", "licm", "known_bits_simplify", "mem_cleanup", "dead_alloca_trees"]
+  ["evm_legalize_adce", "sccp", "gvn", "licm", "known_bits_simplify", "const_call_args",
+    "mem_cleanup", "dead_alloca_trees"]
 
 /-- The kinds of step the pass `kind` has: its own, but the passes that run in rounds have the steps of the machine
     pass whose rounds they are. -/
@@ -205,6 +230,7 @@ def stepFactKeys (sk : String) : List String :=
   | "loop_strength_reduce" => ["strength"]
   | "load_store" => ["load_store"]
   | "sccp_fold" | "sccp_prune" => ["known_bits", "sccp"]
+  | "const_call_args" => ["const_args"]
   | _ => []
 
 /-- What a section's record has of the memory legalization, as strings: the functions as they were before it (`lowered`,
@@ -325,7 +351,8 @@ def passKeys : List String := ["kind", "func_behavior", "decls", "added", "remov
     the function steps of each step (`OptFacts.read`: `ranges`, `hoists`, `strength` and `load_store`, the others are not kept)
     and the number of function steps with `finite_loops` facts. -/
 def parseSteps {α : Type} (read : String → Json → P α) (name : α → String) (kind : String)
-    (pass : Json) : P (List (String × List α) × List (List OptFacts.FuncFacts) × Nat) := do
+    (pass : Json) (version : Nat := chainVersion) :
+    P (List (String × List α) × List (List OptFacts.FuncFacts) × Nat) := do
   let steps := (← pass.getObjValAs? (Array Json) "steps").toList
   unless steps.length ≤ 1 || roundKinds.contains kind do
     throw s!"pre_machine_steps: the pass {kind} has more than one step"
@@ -336,7 +363,7 @@ def parseSteps {α : Type} (read : String → Json → P α) (name : α → Stri
       throw s!"pre_machine_steps: the step of the pass {kind} is {sk}"
     let outs ← (← st.getObjValAs? (Array Json) "funcs").toList.mapM fun fs => do
       Schemas.exactKeys "function step" ["out", "facts"] fs
-      let facts ← parseFacts chainVersion (← fs.getObjVal? "facts")
+      let facts ← parseFacts version (← fs.getObjVal? "facts")
       for (k, _) in facts do
         unless (stepFactKeys sk).contains k do
           throw s!"pre_machine_steps: a function step of {sk} in the pass {kind} has the fact {k}"
@@ -359,7 +386,7 @@ def parsePassHead (kind : String) (pass : Json) : P Unit := do
 /-- One pass of the last five, which must be the pass `kind`: no `func_behavior`, no `decls`, nothing added or removed, and
     its steps (`parseSteps`, which allow no facts for them). -/
 def parsePass {α : Type} (read : String → Json → P α) (name : α → String) (kind : String)
-    (pass : Json) : P (List (String × List α)) := do
+    (pass : Json) (version : Nat := chainVersion) : P (List (String × List α)) := do
   parsePassHead kind pass
   unless (← pass.getObjVal? "func_behavior") matches .null do
     throw s!"pre_machine_steps: the pass {kind} has func_behavior"
@@ -367,7 +394,7 @@ def parsePass {α : Type} (read : String → Json → P α) (name : α → Strin
     throw s!"pre_machine_steps: the pass {kind} has decls"
   unless (← pass.getObjValAs? (Array Json) "added").isEmpty && (← pass.getObjValAs? (Array Json) "removed").isEmpty do
     throw s!"pre_machine_steps: the pass {kind} adds or drops a function"
-  return (← parseSteps read name kind pass).1
+  return (← parseSteps read name kind pass version).1
 
 /-- The effects a pass records, one row per function: exactly the keys of the writer, each effect a
     boolean, no function twice. -/
@@ -383,7 +410,7 @@ def parseBehavior (kind : String) (j : Json) : P (List FuncBehavior) := do
 /-- One of the first sixty-six passes, which must be the pass `kind`: `func_behavior` null or, for the kinds of
     `behaviorKinds`, rows, `decls` null or a string, the functions it adds (whole snapshots, each once) and the names it
     drops (each once), and its steps (`parseSteps`; none for the two prunes). -/
-def parseEarlyPass (kind : String) (pass : Json) : P EarlyPass := do
+def parseEarlyPass (kind : String) (pass : Json) (version : Nat := chainVersion) : P EarlyPass := do
   parsePassHead kind pass
   let behavior ← match (← pass.getObjVal? "func_behavior") with
     | .null => pure none
@@ -398,7 +425,7 @@ def parseEarlyPass (kind : String) (pass : Json) : P EarlyPass := do
   distinctNames s!"{kind} added" (added.map (·.name))
   let removed ← pass.getObjValAs? (List String) "removed"
   distinctNames s!"{kind} removed" removed
-  let (steps, stepFacts, finiteLoops) ← parseSteps parseRawSnap (·.name) kind pass
+  let (steps, stepFacts, finiteLoops) ← parseSteps parseRawSnap (·.name) kind pass version
   if earlyNoStep.contains kind && !steps.isEmpty then
     throw s!"pre_machine_steps: the pass {kind} has a step"
   return { kind, behavior, decls, added, removed, steps, stepFacts, finiteLoops }
@@ -495,7 +522,7 @@ def hardListed (p : EarlyPass) (cur : List (RawSnap × String)) : P Listed := do
     last five passes start, and those of the functions each pass lists, as they stood before it.  A function with a
     `dead_slots` or `mem_adce` step after a `mem_cfg_cleanup` step is an error.  An error if a function a pass lists has no
     earlier text, or a text that is read is not one `RawSnap.read` reads. -/
-def parsePreSteps (j : Json) : P PreSteps := do
+def parsePreSteps (j : Json) (version : Nat := chainVersion) : P PreSteps := do
   Schemas.exactKeys "pre_machine_steps" ["profile", "start_decls", "lowered", "passes"] j
   let profile ← parseProfile "pre_machine_steps" j
   let startDecls ← j.getObjValAs? String "start_decls"
@@ -503,13 +530,15 @@ def parsePreSteps (j : Json) : P PreSteps := do
   let table := ((parseDeclsText startDecls).toOption.map (·.structs)).getD []
   let lowered ← (← j.getObjValAs? (Array Json) "lowered").toList.mapM (parseRawSnap "lowered")
   distinctNames "lowered" (lowered.map (·.name))
+  let pk := passKindsFor version
+  let plFoldV := plRaw + (rawKindsFor version).length
   let passes := (← j.getObjValAs? (Array Json) "passes").toList
-  unless passes.length == passKinds.length do
-    throw s!"pre_machine_steps: {passes.length} passes, not {passKinds.length}"
-  let (earlyPasses, prePasses) := passes.splitAt plFold
-  let ps ← ((passKinds.take plFold).zip earlyPasses).mapM fun (kind, pass) => parseEarlyPass kind pass
+  unless passes.length == pk.length do
+    throw s!"pre_machine_steps: {passes.length} passes, not {pk.length}"
+  let (earlyPasses, prePasses) := passes.splitAt plFoldV
+  let ps ← ((pk.take plFoldV).zip earlyPasses).mapM fun (kind, pass) => parseEarlyPass kind pass version
   let changed ← (preKinds.zip prePasses).mapM fun (kind, pass) => do
-    return (← parsePass parseSnap (·.name) kind pass).flatMap (·.2)
+    return (← parsePass parseSnap (·.name) kind pass version).flatMap (·.2)
   if profile == "off" then
     for p in ps.drop plRaw do
       unless p.steps.isEmpty do throw s!"pre_machine_steps: the pass {p.kind} has a step at the profile off"
@@ -655,7 +684,7 @@ def objectsOf (text : String) :
     P (Early.Front.Rec × Early.Head.Rec × Early.Rec × Mem.Rec × Pre.Rec × H.Object × H.Object) := do
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"
-  unless version == chainVersion do
+  unless isChainVersion version do
     throw s!"sidecar version {version}: no record of the {passKinds.length} passes before the edge split"
   let h' ← H.Parse.objectOfSidecar text
   let sections ← json.getObjValAs? (Array Json) "sections"
@@ -663,7 +692,7 @@ def objectsOf (text : String) :
       P (PreSteps × List (List HFunc) × HSection) := do
     let some s := sections.find? (fun s => match s.getObjValAs? String "name" with | .ok n => n == name | _ => false)
       | throw s!"no compiled section {name}"
-    let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps")
+    let pre ← parsePreSteps (← (← s.getObjVal? "lowering").getObjVal? "pre_machine_steps") version
     let (ins, S) ← (pre.before S').mapError (s!"{name}: " ++ ·)
     -- the declarations after `evm_legalize` are the section's.  A `decls` text the reader cannot read makes the step that
     -- wrote it unread (`parsePreSteps`), so none is skipped here but `start_decls`, which `checkFrontEnd` reads
@@ -718,7 +747,7 @@ def objectsOf (text : String) :
     ⟨rounds, ← hardAt (plAdce + 1), ← hardAt (plAdce + 2), group plAggregate aggregateKinds, ← hardPrune plPostPrune⟩
   let m : Mem.Rec :=
     ⟨← hardAt plEdgeSplit, ⟨preInit.memLegalize, preRuntime.memLegalize⟩,
-      ⟨preInit.memCfgCleanup, preRuntime.memCfgCleanup⟩, group plRaw rawKinds⟩
+      ⟨preInit.memCfgCleanup, preRuntime.memCfgCleanup⟩, group plRaw (rawKindsFor version)⟩
   let r : Pre.Rec :=
     { foldFresh := pass 0, keccakWords := pass 1, promoteMallocs := pass 2, unitErasure := pass 3 }
   let h : H.Object := ⟨init, runtime⟩

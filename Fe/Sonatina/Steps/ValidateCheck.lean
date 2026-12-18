@@ -9,6 +9,7 @@ import Fe.Sonatina.Steps.SchemasStep
 import Fe.Sonatina.Steps.GvnRewrite
 import Fe.Sonatina.Steps.GvnPrune
 import Fe.Sonatina.Steps.SccpPrune
+import Fe.Sonatina.Steps.ConstCallArgsCheck
 import Fe.Sonatina.Sidecar
 
 /-!
@@ -60,6 +61,8 @@ def checkFunc : StepKind → Option (List Summary) → Func → Option (List (Li
   | .adce, _, f, ids, s, F => checkAdce f ids s F
   | .gvnRewrite, _, f, ids, s, F => Schemas.checkGvnRewrite f ids s F
   | .gvnPrune, _, f, ids, s, F => Schemas.checkGvnPrune f ids s F
+  | .constCallArgs, _, _, _, _, _ => false
+  | .scheduleHashStores, _, f, _, s, F => noFacts F && decide (s.func = f)
 
 /-- `g` has the parameters and results of `f`. -/
 def sameSig (f g : Func) : Bool := decide (g.params = f.params) && decide (g.rets = f.rets)
@@ -141,7 +144,7 @@ def validateWith (allowed : List StepKind) (syms : List String) (r : MachineStep
 def StepKind.proved : List StepKind :=
   [.edgeSplit, .cfgCleanup, .branchCanonicalize, .branchConditions, .coalesceCopies, .sccpFold,
     .knownBitsSimplify, .lowerSwitches, .scalarCanonicalize, .adce, .gvnRewrite, .gvnPrune,
-    .sccpPrune]
+    .sccpPrune, .scheduleHashStores]
 
 /-- Validate a record against the final machine IR, with the proved step kinds only. -/
 def validate (syms : List String) (r : MachineSteps) (final : Module) : Bool :=
@@ -301,5 +304,166 @@ theorem validate_of_ranges {syms : List String} {r : MachineSteps} {final : Modu
     (hr : ∀ rng ∈ rs, validatePassRange syms r final.structs rng.1 rng.2 = true) :
     validate syms r final = true :=
   validateWith_of_ranges hh hcov hr
+
+/-! ## Root-preserving validation (allowing machine-stage `const_call_args`) -/
+
+/-- The proved step kinds plus machine-stage `const_call_args` (sidecar version 17). -/
+def StepKind.provedWithConstCallArgs : List StepKind :=
+  .constCallArgs :: StepKind.proved
+
+/-- One pass with protected `roots`: a non-empty pass of `const_call_args` steps is checked
+    module-wide by `ConstCallArgs.checkStep`; every other pass is checked by `validatePass`. -/
+def validatePassRoots (roots : List String) (p : Pass) (syms : List String)
+    (MI : Module × IdTab) : Option (Module × IdTab) :=
+  if p.steps.all (fun st => st.kind == .constCallArgs) && !p.steps.isEmpty then
+    p.steps.foldlM (fun mi st =>
+      if ConstCallArgs.checkStep roots syms mi.1 st.funcs then
+        some (stepOut mi.1 st.funcs, stepIds mi.2 st.funcs)
+      else none) MI
+  else
+    validatePass p syms MI
+
+/-- Validate a record against the final machine IR, allowing `const_call_args` outside `roots`. -/
+def validateWithRoots (roots : List String) (allowed : List StepKind) (syms : List String)
+    (r : MachineSteps) (final : Module) : Bool :=
+  r.kinds.all allowed.contains && (r.module final.structs).wf syms && r.lowered.all FuncSnap.idsOk &&
+    match r.passes.foldlM (fun MI p => validatePassRoots roots p syms MI)
+        (r.module final.structs, r.ids) with
+    | some MI => sameFuncs MI.1 final
+    | none => false
+
+/-- Validate a record against the final machine IR with `StepKind.provedWithConstCallArgs`,
+    protecting `roots` from signature changes. -/
+def validateRoot (roots : List String) (syms : List String) (r : MachineSteps)
+    (final : Module) : Bool :=
+  validateWithRoots roots StepKind.provedWithConstCallArgs syms r final
+
+/-- The entry function of section `name` in the sidecar's target object, if declared. -/
+def _root_.Fe.Sonatina.Sidecar.entryOf (s : Sidecar) (name : String) : Option String :=
+  (s.objects.find? (·.name == s.object)).bind fun obj =>
+    (obj.sections.find? (·.name == name)).map (·.entry)
+
+/-- Validate one section of a sidecar protecting its declared entry function (falling back to
+    `validate` when no entry is declared). -/
+def _root_.Fe.Sonatina.Sidecar.validateSecEntry (s : Sidecar) (name : String) : Bool :=
+  match s.entryOf name with
+  | some e => validateRoot [e] (s.symbolsOf name) (s.stepsOf name) (s.machineOf name)
+  | none => Fe.Sonatina.Steps.validate (s.symbolsOf name) (s.stepsOf name) (s.machineOf name)
+
+/-- Both sections' own records validate against their own machine IR, allowing machine-stage
+    `const_call_args` on non-entry helpers. -/
+def _root_.Fe.Sonatina.Sidecar.validateEntry (s : Sidecar) : Bool :=
+  s.validateSecEntry "runtime" && s.validateSecEntry "init"
+
+/-- Check passes `[lo, hi)` of `r` with protected `roots`, starting from `stateAt r structs lo`. -/
+def validatePassRangeRoot (roots : List String) (syms : List String) (r : MachineSteps)
+    (structs : List (String × List Ty)) (lo hi : Nat) : Bool :=
+  (((r.passes.drop lo).take (hi - lo)).foldlM (fun MI p => validatePassRoots roots p syms MI)
+    (stateAt r structs lo)).isSome
+
+private theorem foldlM_constCallArgs_eq (roots syms : List String) :
+    ∀ (ss : List Step) (MI MI' : Module × IdTab),
+      ss.foldlM (fun mi st =>
+        if ConstCallArgs.checkStep roots syms mi.1 st.funcs then
+          some (stepOut mi.1 st.funcs, stepIds mi.2 st.funcs)
+        else none) MI = some MI' →
+      MI' = ss.foldl (fun mi st => (stepOut mi.1 st.funcs, stepIds mi.2 st.funcs)) MI
+  | [], MI, MI', h => by simp at h; exact h.symm
+  | st :: ss, MI, MI', h => by
+    simp only [List.foldlM_cons, bind, Option.bind] at h
+    cases hc : ConstCallArgs.checkStep roots syms MI.1 st.funcs <;> simp [hc] at h
+    exact foldlM_constCallArgs_eq roots syms ss _ MI' h
+
+private theorem validatePassRoots_eq (roots : List String) (p : Pass) (syms : List String)
+    {MI MI' : Module × IdTab} (h : validatePassRoots roots p syms MI = some MI') :
+    MI' = passOut MI p := by
+  unfold validatePassRoots at h
+  split at h
+  · exact foldlM_constCallArgs_eq roots syms p.steps MI MI' h
+  · exact validatePass_eq p syms h
+
+private theorem foldlM_validatePassRoots_eq (roots syms : List String) :
+    ∀ (ps : List Pass) (MI MI' : Module × IdTab),
+      ps.foldlM (fun mi p => validatePassRoots roots p syms mi) MI = some MI' →
+      MI' = ps.foldl passOut MI
+  | [], MI, MI', h => by simp at h; exact h.symm
+  | p :: ps, MI, MI', h => by
+    simp only [List.foldlM_cons, bind, Option.bind] at h
+    cases hv : validatePassRoots roots p syms MI with
+    | none => rw [hv] at h; cases h
+    | some MI₁ =>
+      rw [hv] at h
+      have h1 := validatePassRoots_eq roots p syms hv
+      subst h1
+      exact foldlM_validatePassRoots_eq roots syms ps _ MI' h
+
+private theorem foldlM_validatePassRoots_of_ranges (roots syms : List String) (ps : List Pass)
+    (MI₀ : Module × IdTab) :
+    ∀ (lo : Nat) (rs : List (Nat × Nat)),
+      rs.foldl (fun acc (p : Nat × Nat) => if acc = some p.1 ∧ p.1 ≤ p.2 then some p.2 else none)
+        (some lo) = some ps.length →
+      (∀ r ∈ rs, (((ps.drop r.1).take (r.2 - r.1)).foldlM
+        (fun mi p => validatePassRoots roots p syms mi)
+        ((ps.take r.1).foldl passOut MI₀)).isSome = true) →
+      (ps.drop lo).foldlM (fun mi p => validatePassRoots roots p syms mi)
+        ((ps.take lo).foldl passOut MI₀) = some (ps.foldl passOut MI₀)
+  | lo, [], hcov, _ => by
+    simp only [List.foldl_nil, Option.some.injEq] at hcov
+    rw [hcov, List.drop_length, List.take_length]; rfl
+  | lo, (a, b) :: rs, hcov, hr => by
+    simp only [List.foldl_cons] at hcov
+    split at hcov
+    · next hc =>
+      obtain ⟨heq, hab⟩ := hc
+      injection heq with hlo; subst hlo
+      have hsplit : ps.drop lo = (ps.drop lo).take (b - lo) ++ ps.drop b := by
+        have := (List.take_append_drop (b - lo) (ps.drop lo)).symm
+        rwa [List.drop_drop, Nat.add_sub_of_le hab] at this
+      have htake : ps.take b = ps.take lo ++ (ps.drop lo).take (b - lo) := by
+        have h1 := List.take_append_drop lo (ps.take b)
+        rw [List.take_take, Nat.min_eq_left hab, List.drop_take] at h1
+        exact h1.symm
+      have hchunk := hr (lo, b) (List.mem_cons_self ..)
+      cases hck : ((ps.drop lo).take (b - lo)).foldlM
+          (fun mi p => validatePassRoots roots p syms mi)
+          ((ps.take lo).foldl passOut MI₀) with
+      | none => rw [hck] at hchunk; cases hchunk
+      | some MI₁ =>
+        have hMI₁ : MI₁ = (ps.take b).foldl passOut MI₀ := by
+          rw [htake, List.foldl_append]
+          exact foldlM_validatePassRoots_eq roots syms _ _ _ hck
+        rw [hsplit, foldlM_append_option, hck, Option.bind_some, hMI₁]
+        exact foldlM_validatePassRoots_of_ranges roots syms ps MI₀ b rs hcov
+          (fun r hm => hr r (List.mem_cons_of_mem _ hm))
+    · rw [foldl_range_none] at hcov; cases hcov
+
+/-- Prove `validateWithRoots roots allowed syms r final = true` from `validateHeader`,
+    `validatePassesCover`, and per-chunk `validatePassRangeRoot` proofs. -/
+theorem validateWithRoots_of_ranges {roots : List String} {allowed : List StepKind}
+    {syms : List String} {r : MachineSteps} {final : Module} {rs : List (Nat × Nat)}
+    (hh : validateHeader allowed syms r final = true)
+    (hcov : validatePassesCover r rs = true)
+    (hr : ∀ rng ∈ rs, validatePassRangeRoot roots syms r final.structs rng.1 rng.2 = true) :
+    validateWithRoots roots allowed syms r final = true := by
+  simp only [validateHeader, Bool.and_eq_true] at hh
+  obtain ⟨⟨⟨hk, hwf⟩, hids⟩, hsf⟩ := hh
+  simp only [validatePassesCover, beq_iff_eq] at hcov
+  have hfold := foldlM_validatePassRoots_of_ranges roots syms r.passes
+    (r.module final.structs, r.ids) 0 rs hcov (fun rng hm => hr rng hm)
+  simp only [List.drop_zero, List.take_zero, List.foldl_nil] at hfold
+  unfold validateWithRoots
+  rw [hfold]
+  simp only [stateAt, List.take_length] at hsf
+  simp [hk, hwf, hids, hsf]
+
+/-- Prove `validateRoot roots syms r final = true` from `validateHeader`, `validatePassesCover`,
+    and per-chunk `validatePassRangeRoot` proofs. -/
+theorem validateRoot_of_ranges {roots : List String} {syms : List String} {r : MachineSteps}
+    {final : Module} {rs : List (Nat × Nat)}
+    (hh : validateHeader StepKind.provedWithConstCallArgs syms r final = true)
+    (hcov : validatePassesCover r rs = true)
+    (hr : ∀ rng ∈ rs, validatePassRangeRoot roots syms r final.structs rng.1 rng.2 = true) :
+    validateRoot roots syms r final = true :=
+  validateWithRoots_of_ranges hh hcov hr
 
 end Fe.Sonatina.Steps

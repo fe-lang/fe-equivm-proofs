@@ -19,7 +19,7 @@ namespace Fe.Sonatina.Steps
 inductive StepKind where
   | cfgCleanup | branchCanonicalize | scalarCanonicalize | knownBitsSimplify
   | sccpPrune | sccpFold | adce | gvnPrune | gvnRewrite | lowerSwitches
-  | branchConditions | coalesceCopies | edgeSplit
+  | branchConditions | coalesceCopies | edgeSplit | constCallArgs | scheduleHashStores
   deriving Repr, DecidableEq, Inhabited, Lean.ToExpr
 
 /-- The record's name of a step kind. -/
@@ -37,11 +37,13 @@ def StepKind.name : StepKind → String
   | .branchConditions => "branch_conditions"
   | .coalesceCopies => "coalesce_copies"
   | .edgeSplit => "edge_split"
+  | .constCallArgs => "const_call_args"
+  | .scheduleHashStores => "schedule_hash_stores"
 
 def StepKind.all : List StepKind :=
   [.cfgCleanup, .branchCanonicalize, .scalarCanonicalize, .knownBitsSimplify, .sccpPrune,
    .sccpFold, .adce, .gvnPrune, .gvnRewrite, .lowerSwitches, .branchConditions,
-   .coalesceCopies, .edgeSplit]
+   .coalesceCopies, .edgeSplit, .constCallArgs, .scheduleHashStores]
 
 /-- A function of a snapshot: as parsed from its text, its `FuncRef` (a cross-check only), and
     the instruction id of each line, per block. -/
@@ -63,7 +65,7 @@ structure FuncStep where
     other key. -/
 def noFacts (F : Schemas.StepFacts) : Bool :=
   F.knownBits.isEmpty && F.demanded.isNone && F.consts.isNone && F.deadEdges.isEmpty &&
-    F.finiteLoops.isEmpty && F.gvn.isNone && F.unread.isEmpty
+    F.finiteLoops.isEmpty && F.gvn.isNone && F.constArgs.isEmpty && F.unread.isEmpty
 
 structure Step where
   kind : StepKind
@@ -90,6 +92,7 @@ structure MachineSteps where
   profile : String
   lowered : List FuncSnap
   passes : List Pass
+  roots : List String := []
   deriving Repr, Inhabited, Lean.ToExpr
 
 /-- The step kinds a record uses. -/

@@ -247,6 +247,16 @@ theorem StRelP.site (hs : StRelP ρ st' st) (k' k : H.BlockKind) (n m addr : Nat
   rw [trunc_alloc_cut k' n m addr fresh hf hm]
   exact ⟨hst.world, Nat.le_add_right_of_le hT.heapReq, hst.blocks⟩
 
+/-- A dead allocation in the input alone (removed in the output): the output state is unchanged,
+    the input appends a new block and increases `heapReq`; all existing mapped blocks are
+    preserved under the same injection `ρ`. -/
+theorem StRelP.alloc_right (hs : StRelP ρ st' st) (k : H.BlockKind) (m addr : Nat)
+    (fresh : List UInt8) :
+    StRelP ρ st' { st.alloc k m addr fresh with heapReq := st.heapReq + H.align32 m } := by
+  obtain ⟨sz, hfit, hT⟩ := hs
+  have h := hT.alloc_right k m addr fresh
+  exact ⟨sz, hfit, h.world, Nat.le_add_right_of_le hT.heapReq, h.blocks⟩
+
 end rel
 
 /-- The fundamental law of H for the injection at which the output's blocks may be larger. -/

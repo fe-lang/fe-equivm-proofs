@@ -7,6 +7,8 @@ import Fe.Sonatina.Stage3.Steps.BranchPruneX
 import Fe.Sonatina.Stage3.Steps.Hop
 import Fe.Sonatina.Stage3.Steps.ObjLs
 import Fe.Sonatina.Stage3.Steps.ObjSplit
+import Fe.Sonatina.Stage3.Steps.AggEnumSplit
+import Fe.Sonatina.Stage3.Steps.SccpIntParam
 import Fe.Sonatina.Stage3.Steps.InlineSound
 import Fe.Sonatina.Stage3.Steps.Select
 import Fe.Sonatina.Stage3.Steps.Unoptimized
@@ -88,21 +90,33 @@ def branchPruneXAs (kind : String) : SubCheck :=
   .orElse kind (branchPruneAs kind)
     (.ofUpdate kind BranchPruneX.checkUpdate BranchPruneX.checkUpdate_sound (whyBoth BranchPruneX.whyFunc))
 
-/-- `sccp` in the module optimizer: `Group.sccpPass`'s checkers, its `cfg_cleanup` steps by `cleanupXAs` and its `sccp_prune`
-    steps by `branchPruneXAs`. -/
+/-- `sccp_fold` steps of the module optimizer: `Group.sccpFoldAs` (`GepFold`/`SccpAlias`), else `SccpIntParam`
+    (interprocedural integer-parameter & phi class for `i256` algebraic identities). -/
+def sccpFoldXAs (kind : String) : SubCheck :=
+  .orElse kind (sccpFoldAs kind)
+    (.ofUpdate kind SccpIntParam.checkUpdate SccpIntParam.checkUpdate_sound SccpIntParam.whyUpdate)
+
+/-- `sccp` in the module optimizer: `Group.sccpPass`'s checkers, its `cfg_cleanup` steps by `cleanupXAs`,
+    its `sccp_fold` steps by `sccpFoldXAs`, and its `sccp_prune` steps by `branchPruneXAs`. -/
 def sccpModPass : PassCheck :=
-  .ofSubs "sccp" [adceAs "adce", cleanupXAs "cfg_cleanup", sccpFoldAs "sccp_fold", branchPruneXAs "sccp_prune"]
+  .ofSubs "sccp" [adceAs "adce", cleanupXAs "cfg_cleanup", sccpFoldXAs "sccp_fold", branchPruneXAs "sccp_prune"]
 
 /-- The checkers of the module passes the verified profile enables, by name: the one plug-in point. -/
 def table : List PassCheck :=
   [.ofSubs "dead_func_elim" [] (prune := true),
     Group.sigOptPass "dead_arg_elim",
     .ofSubs "cfg_cleanup" [cleanupXAs "cfg_cleanup"],
-    .ofSubs "aggregate_combine" [aggAliasAs "aggregate_combine"],
+    .ofSubs "aggregate_combine"
+      [.orElse "aggregate_combine" (aggAliasAs "aggregate_combine")
+        (.ofUpdate "aggregate_combine" AggEnumSplit.checkUpdate AggEnumSplit.checkUpdate_sound
+          (whyBoth AggEnumSplit.whyFunc))],
     .ofSubs "aggregate_scalarize"
       [.orElse "aggregate_scalarize" (aggAliasAs "aggregate_scalarize")
-        (.orElse "aggregate_scalarize" (adceAs "aggregate_scalarize")
-          (.ofUpdate "aggregate_scalarize" ObjLs.checkUpdate ObjLs.checkUpdate_sound (whyBoth ObjLs.whyFunc)))],
+        (.orElse "aggregate_scalarize"
+          (.ofUpdate "aggregate_scalarize" AggEnumSplit.checkUpdate AggEnumSplit.checkUpdate_sound
+            (whyBoth AggEnumSplit.whyFunc))
+          (.orElse "aggregate_scalarize" (adceAs "aggregate_scalarize")
+            (.ofUpdate "aggregate_scalarize" ObjLs.checkUpdate ObjLs.checkUpdate_sound (whyBoth ObjLs.whyFunc))))],
     .ofSubs "branch_canonicalize" [brCanonXAs "branch_canonicalize"],
     .ofSubs "load_store" [loadStoreAs "load_store"],
     .ofSubs "range_branch_simplify" [rangePruneAs "range_branch_simplify"],

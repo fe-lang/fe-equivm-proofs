@@ -520,6 +520,7 @@ inductive Exit where
   /-- A `br_table`: to the case whose value the scrutinee equals, else to the default; the
       cases already ruled out. -/
   | table (scrutinee : Expr) (default : Nat) (cases : List (Nat × Nat)) (ruled : List Nat)
+      (bound : Option Nat := none)
   /-- A halt by the opcode, on the operands. -/
   | halt (op : Operation) (args : List Expr)
   /-- A return to the function's return address with the values, top first. -/
@@ -690,6 +691,35 @@ def Expr.peel : Expr → Expr × Bool
   | .op1 .ISZERO a => (a.peel.1, !a.peel.2)
   | e => (e, false)
 
+/-- An out-of-bounds comparison `n < s` (or `s > n`, which `normalize` turns into `LT n s`)
+    against a `br_table`'s scrutinee `s`, returning `n`. -/
+def Expr.oobOf (s : Expr) : Expr → Option Nat
+  | .op2 .LT (.const n) s' => if s' == s && n < UInt256.size then some n else none
+  | _ => none
+
+/-- Target PC extracted by a packed 16-bit absolute jump table (`Abs16`) at index `k`:
+    `(tbl << (k << 4)) >> 240`. -/
+def abs16Target (tbl k : Nat) : Nat :=
+  (UInt256.shiftRight
+    (UInt256.shiftLeft (UInt256.ofNat tbl) (UInt256.shiftLeft (UInt256.ofNat k) (UInt256.ofNat 4)))
+    (UInt256.ofNat 240)).toNat
+
+/-- Target PC extracted by a packed 8-bit PC-relative jump table (`Rel8`) at index `k`:
+    `BYTE(k, tbl) + base`. -/
+def rel8Target (tbl base k : Nat) : Nat :=
+  (UInt256.byteAt (UInt256.ofNat k) (UInt256.ofNat tbl) + UInt256.ofNat base).toNat
+
+/-- Recognize a dense jump-table target expression for scrutinee `s`, returning `k ↦ targetPC`:
+    - `Abs16`: `SHR 240 (SHL (SHL 4 s) tbl)`
+    - `Rel8`:  `ADD (BYTE s tbl) base` (either operand order). -/
+def Expr.jumpTable? (s : Expr) : Expr → Option (Nat → Nat)
+  | .op2 .SHR (.const 240) (.op2 .SHL (.op2 .SHL (.const 4) s') (.const tbl)) =>
+    if s' == s then some (abs16Target tbl) else none
+  | .op2 .ADD (.op2 .BYTE s' (.const tbl)) (.const base)
+  | .op2 .ADD (.const base) (.op2 .BYTE s' (.const tbl)) =>
+    if s' == s then some (rel8Target tbl base) else none
+  | _ => none
+
 /-- What a jump's condition says of the block's exit when the jump is taken (`true`) or not:
     the successor it selects, the `br_table` with more cases ruled out, or that the jump never
     goes that way. -/
@@ -701,25 +731,33 @@ def Exit.way (e : Exit) (cond : Expr) (taken : Bool) : Option Way :=
   | .goto s, .const k => some (Way.constant s k taken)
   | .br (.const kc) nz z, .const k =>
     some (Way.constant (if kc % UInt256.size != 0 then nz else z) k taken)
-  | .table (.const sv) default cases _, .const k =>
+  | .table (.const sv) default cases _ _, .const k =>
     some (Way.constant ((cases.lookup (sv % UInt256.size)).getD default) k taken)
   | .br c nz z, _ =>
     if cond.peel.1 == c.peel.1 then
       some (.succ (if taken != (cond.peel.2 != c.peel.2) then nz else z))
     else none
-  | .table s default cases ruled, _ =>
+  | .table s default cases ruled bound, _ =>
     match s.caseOf cond with
     | some k =>
       if taken then ((cases.lookup k).filter fun _ => !ruled.contains k).map .succ
-      else some (.exit (.table s default cases (k :: ruled)))
-    | none => none
+      else some (.exit (.table s default cases (k :: ruled) bound))
+    | none =>
+      match s.oobOf cond with
+      | some n =>
+        if taken then
+          if cases.all (·.1 ≤ n) then some (.succ default) else none
+        else
+          let bound' := match bound with | some m => some (min m n) | none => some n
+          some (.exit (.table s default cases ruled bound'))
+      | none => none
   | _, _ => none
 
 /-- The successor an exit has selected, if it has: a `goto`, or a `br_table` whose cases are
     all ruled out. -/
 def Exit.selected : Exit → Option Nat
   | .goto s => some s
-  | .table _ default cases ruled => if cases.all (ruled.contains ·.1) then some default else none
+  | .table _ default cases ruled _ => if cases.all (ruled.contains ·.1) then some default else none
   | _ => none
 
 /-- Run the bytes of block `b` from `p` for at most `fuel` steps; `true` if every path matches
@@ -743,6 +781,7 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (c :
       else if let some v := arg then
         go (.const v :: p.stack) p.events
       else if op == .PUSH0 then go (.const 0 :: p.stack) p.events
+      else if op == .PC then go (.const p.pc :: p.stack) p.events
       else if op == .POP then
         match p.stack with
         | _ :: rest => go rest p.events
@@ -828,14 +867,32 @@ def run (code : ByteArray) (tree : PcTree (Operation × Option Nat × Nat)) (c :
             match p.exit with
             | .ret vals => rest == vals
             | _ => false
-        | _ => false
+        -- A dense `br_table` jump table (`Abs16` or `Rel8`) with proven upper bound `n`.
+        | target :: rest =>
+          p.events.isEmpty && p.calls.isEmpty &&
+            match p.exit with
+            | .table s default cases ruled (some n) =>
+              n < 32 &&
+              match s.jumpTable? target with
+              | some targetOf =>
+                (List.range (n + 1)).all fun k =>
+                  ruled.contains k ||
+                  let d := (cases.lookup k).getD default
+                  let t := targetOf k
+                  validJump code tree t && place d == some t &&
+                    arrives c hints b d rest && arrivesHeld c b d p.held
+              | none => false
+            | _ => false
+        | [] => false
       else if op == .JUMPI then
         match p.stack with
         | .const t :: cond :: rest =>
           p.events.isEmpty && p.calls.isEmpty && validJump code tree t &&
           (match p.exit.way cond true with
-            | some (.succ s) => place s == some t && arrives c hints b s rest &&
-              arrivesHeld c b s p.held
+            | some (.succ s) =>
+              if place s == some t then arrives c hints b s rest && arrivesHeld c b s p.held
+              else !(hints.any (place ·.block == some t)) &&
+                run code tree c hints place b fuel { p with pc := t, stack := rest, exit := .goto s }
             | some .never => true
             | _ => false) &&
           (match p.exit.way cond false with

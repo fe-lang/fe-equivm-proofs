@@ -423,18 +423,25 @@ def fwdParam (f : HFunc) (j : Nat) : Option Nat :=
     | some (.var v) => if rest.all (fun os' => os'[j]? == some (.var v)) then f.params.findIdx? (·.1 == v) else none
     | _ => none
 
+/-- Any immediate argument passed at parameter `i` in a call to `g` in `I`. -/
+def callImmAt (I : HModule) (g : String) (i : Nat) : Option Operand :=
+  I.funcs.findSome? fun fn => fn.blocks.findSome? fun b => b.body.findSome? fun s =>
+    match callOf s with
+    | some (h, as) =>
+      if h == g then match as[i]? with
+        | some (.imm b n) => some (.imm b n)
+        | _ => none
+      else none
+    | none => none
+
 def planOf (I O : HModule) (f f' : HFunc) : Plan :=
   let site := callPair I O f.name
   let pflags : List Bool := align f.params f'.params
   let params := (pflags.zipIdx).map fun (k, i) =>
-    match f.params[i]?, site with
-    | some q, some (s, _) => match callOf s with
-      | some (_, as) => match as[i]? with
-        | some (.imm b n) =>
-          if k then (if occurs f q.1 && !occurs f' q.1 then PParam.fix (.imm b n) else .keep)
-          else if occurs f q.1 then .const (.imm b n) else .drop
-        | _ => if k then .keep else .drop
-      | none => if k then .keep else .drop
+    match f.params[i]?, callImmAt I f.name i with
+    | some q, some (.imm b n) =>
+      if k then (if occurs f q.1 && !occurs f' q.1 then PParam.fix (.imm b n) else .keep)
+      else if occurs f q.1 then .const (.imm b n) else .drop
     | _, _ => if k then .keep else .drop
   let lflags : List Bool := match site with
     | some (s, s') => align (α := Nat) (s.dsts.map (·.1)) (s'.dsts.map (·.1))

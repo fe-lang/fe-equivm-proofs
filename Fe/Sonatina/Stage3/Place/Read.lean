@@ -134,7 +134,7 @@ def readPlacement (lowering : Json) : Except String Placement := do
 def placementOf (text sec : String) : Except String Placement := do
   let json ← Json.parse text
   let version ← json.getObjValAs? Nat "version"
-  unless version == Parse.chainVersion do throw s!"sidecar version {version} has no placement record"
+  unless Parse.isChainVersion version do throw s!"sidecar version {version} has no placement record"
   let some s := (← json.getObjValAs? (Array Json) "sections").find?
       (fun j => (j.getObjValAs? String "name").toOption == some sec)
     | throw s!"no section {sec}"

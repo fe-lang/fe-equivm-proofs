@@ -69,12 +69,27 @@ theorem checkFunc_sound {S : HSection} {f f' : HFunc} (h : checkFunc S f f' = tr
     FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f' f := by
   dsimp only [checkFunc] at h
   rw [hopsABWith_eq] at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨hD, hC⟩, hAB⟩ := h
-  exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
-    (E₃ := Rel.subEnv (HLang S.ctx I)) (mergeH_funcSim hD S.ctx I)
-    (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
-      (E₃ := Rel.subEnv (HLang S.ctx I)) (collapse_sound hC S.ctx I) (hopsAB_sound hAB I))
+  simp only [Bool.and_eq_true, Bool.or_eq_true] at h
+  obtain ⟨hCD, hAB⟩ := h
+  rcases hCD with ⟨hD, hC⟩ | hDom
+  · exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
+      (E₃ := Rel.subEnv (HLang S.ctx I)) (mergeH_funcSim hD S.ctx I)
+      (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
+        (E₃ := Rel.subEnv (HLang S.ctx I)) (collapse_sound hC S.ctx I) (hopsAB_sound hAB I))
+  · cases hc : collapseAllDom? (dropDead (aliased (TrivPhi.infer f f') f) f') f' with
+    | none => rw [hc] at hDom; cases hDom
+    | some f₃ =>
+      rw [hc] at hDom
+      simp only [Bool.and_eq_true] at hDom
+      obtain ⟨hD, hC⟩ := hDom
+      exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
+        (E₃ := Rel.subEnv (HLang S.ctx I)) (mergeH_funcSim hD S.ctx I)
+        (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
+          (E₃ := Rel.subEnv (HLang S.ctx I))
+          (FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang S.ctx I))
+            (E₃ := Rel.subEnv (HLang S.ctx I)) (Collapse.collapseDom_funcSim hC S.ctx I)
+            (FuncSim.refl (fundH S.ctx I) _))
+          (hopsAB_sound hAB I))
 
 /-- Soundness of `checkWitness`. -/
 theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List HGlobal}
@@ -90,10 +105,12 @@ theorem checkWitness_sound {structs : List (String × List Ty)} {globals : List 
     rw [hs, hg]
     exact hAB
   have hCsim : FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f₃ f₂ := by
-    rcases hC with rfl | hC
+    rcases hC with (rfl | hC) | hC
     · exact FuncSim.refl (fundH S.ctx I) f₃
     · exact FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang S.ctx I))
         (E₃ := Rel.subEnv (HLang S.ctx I)) (Collapse.collapse_funcSim hC S.ctx I) (FuncSim.refl (fundH S.ctx I) f₂)
+    · exact FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang S.ctx I))
+        (E₃ := Rel.subEnv (HLang S.ctx I)) (Collapse.collapseDom_funcSim hC S.ctx I) (FuncSim.refl (fundH S.ctx I) f₂)
   exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
     (E₃ := Rel.subEnv (HLang S.ctx I)) (mergeH_funcSim hD S.ctx I)
     (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
@@ -135,10 +152,12 @@ theorem checkWitnessWithDom_sound {structs : List (String × List Ty)} {globals 
     rw [hs, hg]
     exact hAB
   have hCsim : FuncSim (HLang S.ctx I) (Rel.eqSub (HLang S.ctx I)) f₃ f₂ := by
-    rcases hC with rfl | hC
+    rcases hC with (rfl | hC) | hC
     · exact FuncSim.refl (fundH S.ctx I) f₃
     · exact FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang S.ctx I))
         (E₃ := Rel.subEnv (HLang S.ctx I)) (Collapse.collapse_funcSim hC S.ctx I) (FuncSim.refl (fundH S.ctx I) f₂)
+    · exact FuncSim.trans_eqWith (E₁ := Eq) (E₂ := Rel.subEnv (HLang S.ctx I))
+        (E₃ := Rel.subEnv (HLang S.ctx I)) (Collapse.collapseDomWith_funcSim hC S.ctx I) (FuncSim.refl (fundH S.ctx I) f₂)
   exact FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
     (E₃ := Rel.subEnv (HLang S.ctx I)) (mergeH_funcSim hD S.ctx I)
     (FuncSim.trans_eqWith (E₁ := Rel.subEnv (HLang S.ctx I)) (E₂ := Rel.subEnv (HLang S.ctx I))
@@ -172,10 +191,13 @@ def whyFunc (S : HSection) (f f' : HFunc) : Option String :=
   let f₂ := dropDead f₁ f'
   let c := collapseAll? f₂ f'
   let f₃ := c.getD f₂
+  let cDomOk := match collapseAllDom? f₂ f' with
+    | some f₃d => checkMergeH f₃d f' && Collapse.checkFuncDom f₂ f₃d
+    | none => false
   let skipAB := decide (f₂ = f)
-  if !checkMergeH f₃ f' then
+  if !cDomOk && !checkMergeH f₃ f' then
     some s!"hop D: {((Merge.whyFunc f₃ f').map fun (c, d) => s!"{c} ({d})").getD ""}"
-  else if !c.all (Collapse.checkFunc f₂) then
+  else if !cDomOk && !c.all (Collapse.checkFunc f₂) then
     some s!"hop C: {(Collapse.whyFunc f₂ f₃).getD ""}"
   else if !skipAB && !L.isEmpty && (let Sc := DomScope.of f; !L.all (fun p => AliasGen.atEnterB f Sc.defs Sc.dom L p.1 p.2)) then
     some "hop A: a trivial phi is not aliased to an operand located at its block's entry"

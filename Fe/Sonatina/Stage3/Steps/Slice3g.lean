@@ -541,4 +541,118 @@ theorem slice3g_sound_with {plan : String → SpillPlan} {s : Sidecar} {h h' : H
   have hq := ModOpt.check_sound (s.code "runtime") (s.code "init") hmo
   exact ⟨hR.of_frame hq, hD.of_frame hq⟩
 
+/-! ## Entry-preserving Slice 3g (`Sidecar.validateEntry`) -/
+
+theorem slice3g_sound_of_refines_full_entry {plan : String → SpillPlan} {s : Sidecar} {h h' : H.Object}
+    {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec} {d : Early.Head.Rec} {f : Early.Front.Rec}
+    {rr ri : Record} {U M : Select.Handover}
+    (hv : s.validateEntry = true) (hc : Fe.Sonatina.Check.checkWith plan s = true)
+    (hp : s.placeCheckWith plan h' rr ri = true) (he : S13.check h h' = true)
+    (hpre : Pre.check r h = true)
+    (hmem : ObjRefinesQ (s.code "runtime") (s.code "init") (m.before (r.before h)) (r.before h))
+    (hearly : ObjRefinesQ (s.code "runtime") (s.code "init")
+      (e.before (m.before (r.before h))) (m.before (r.before h)))
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
+    (hsel : Select.check M.module M.initEntry M.runtimeEntry
+      (f.before (d.before (e.before (m.before (r.before h))))) = true)
+    (hq : ObjRefinesQ (s.code "runtime") (s.code "init")
+      (Object.ofModule U.module U.initEntry U.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
+      (Object.ofModule M.module M.initEntry M.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)) :
+    RefinesOnH .P1 (s.code "runtime")
+      (Object.ofModule U.module U.initEntry U.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols) CalldataFits ∧
+    RefinesDeployH .P1 (s.code "init")
+      (Object.ofModule U.module U.initEntry U.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
+      (fun _ => True) (fun I => CalldataFits I ∧ CodeFits I) := by
+  obtain ⟨hR, hD⟩ := slice3f_sound_with_refines_entry hv hc hp he hpre hmem hearly hhead hfront hsel
+  exact ⟨hR.of_frame hq, hD.of_frame hq⟩
+
+theorem slice3g_deploy_code_of_refines_full_entry {plan : String → SpillPlan} {s : Sidecar}
+    {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec} {d : Early.Head.Rec}
+    {f : Early.Front.Rec} {rr ri : Record} {U M : Select.Handover}
+    (hv : s.validateEntry = true) (hc : Fe.Sonatina.Check.checkWith plan s = true)
+    (hp : s.placeCheckWith plan h' rr ri = true) {K : Nat} (hd : s.deployTail h' = some K)
+    (he : S13.check h h' = true) (hpre : Pre.check r h = true)
+    (hmem : ObjRefinesQ (s.code "runtime") (s.code "init") (m.before (r.before h)) (r.before h))
+    (hearly : ObjRefinesQ (s.code "runtime") (s.code "init")
+      (e.before (m.before (r.before h))) (m.before (r.before h)))
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
+    (hsel : Select.check M.module M.initEntry M.runtimeEntry
+      (f.before (d.before (e.before (m.before (r.before h))))) = true)
+    (hq : ObjRefinesQ (s.code "runtime") (s.code "init")
+      (Object.ofModule U.module U.initEntry U.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
+      (Object.ofModule M.module M.initEntry M.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols))
+    {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
+    (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
+    (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
+    (∃ tail, code = s.code "runtime" ++ tail ∧ tail.size = K) ∨ ∃ feed, RealFeed σ σ₀ g A I feed ∧
+      ((Object.ofModule U.module U.initEntry U.runtimeEntry
+          (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+          (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).Deploy args I
+          (World.init σ A feed) .ub ∨
+        (Object.ofModule U.module U.initEntry U.runtimeEntry
+          (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+          (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).Deploy args I
+          (World.init σ A feed) .exhausted) := by
+  rcases slice3f_deploy_code_with_refines_entry hv hc hp hd he hpre hmem hearly hhead hfront hsel hI ho hperm hcf hcs hx with
+    hcode | ⟨feed, hreal, hex⟩
+  · exact .inl hcode
+  · exact .inr ⟨feed, hreal, hq.deploy_excuse hI hcf hcs hex ho⟩
+
+theorem slice3g_deployed_of_refines_full_entry {plan : String → SpillPlan} {s : Sidecar}
+    {h h' : H.Object} {r : Pre.Rec} {m : Mem.Rec} {e : Early.Rec} {d : Early.Head.Rec}
+    {f : Early.Front.Rec} {rr ri : Record} {U M : Select.Handover}
+    (hv : s.validateEntry = true) (hc : Fe.Sonatina.Check.checkWith plan s = true)
+    (hp : s.placeCheckWith plan h' rr ri = true) (he : S13.check h h' = true)
+    (hpre : Pre.check r h = true)
+    (hmem : ObjRefinesQ (s.code "runtime") (s.code "init") (m.before (r.before h)) (r.before h))
+    (hearly : ObjRefinesQ (s.code "runtime") (s.code "init")
+      (e.before (m.before (r.before h))) (m.before (r.before h)))
+    (hhead : Early.Head.check d (e.before (m.before (r.before h))) = true)
+    (hfront : Early.Front.check f (d.before (e.before (m.before (r.before h)))) = true)
+    (hsel : Select.check M.module M.initEntry M.runtimeEntry
+      (f.before (d.before (e.before (m.before (r.before h))))) = true)
+    (hq : ObjRefinesQ (s.code "runtime") (s.code "init")
+      (Object.ofModule U.module U.initEntry U.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
+      (Object.ofModule M.module M.initEntry M.runtimeEntry
+        (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+        (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols))
+    {K : Nat} (hd : s.deployTail h' = some K)
+    {σ σ₀ : AccountMap} {g : UInt256} {A : Substate} {I : ExecutionEnv} {args : ByteArray}
+    (hI : I.code = s.code "init" ++ args) (ho : OwnerExists σ I) (hperm : I.perm = true)
+    (hcf : CalldataFits I) (hcs : CodeFits I) {accounts : AccountMap} {g' : UInt256} {A' : Substate}
+    {code : ByteArray} (hx : Ξ σ σ₀ g A I = .ok (.success (accounts, g', A') code)) :
+    ∃ feed, RealFeed σ σ₀ g A I feed ∧ ∃ out,
+      (Object.ofModule U.module U.initEntry U.runtimeEntry
+          (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+          (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols).Deploy args I (World.init σ A feed) out ∧
+      (out = .ub ∨ out = .exhausted ∨
+        (∃ r, out = .ends r ∧ Agrees .P1 (Ξ σ σ₀ g A I) (some r)) ∧
+        (∃ tail, code = s.code "runtime" ++ tail ∧ tail.size = K) ∧
+        ∀ σ₁ σ₁₀ g₁ A₁ I₁, I₁.code = code → OwnerExists σ₁ I₁ → CalldataFits I₁ →
+          RefinesForH .P1
+            (Object.ofModule U.module U.initEntry U.runtimeEntry
+          (f.before (d.before (e.before (m.before (r.before h))))).init.symbols
+          (f.before (d.before (e.before (m.before (r.before h))))).runtime.symbols)
+            σ₁ σ₁₀ g₁ A₁ I₁) := by
+  have hs := slice3g_sound_of_refines_full_entry hv hc hp he hpre hmem hearly hhead hfront hsel hq
+  exact deployed_of hs.1 hs.2 (Sidecar.deployTail_size hd) hI ho hperm hcf hcs hx
+    (slice3g_deploy_code_of_refines_full_entry hv hc hp hd he hpre hmem hearly hhead hfront hsel hq hI ho hperm hcf hcs hx)
+
 end Fe.Sonatina.Stage3.Place

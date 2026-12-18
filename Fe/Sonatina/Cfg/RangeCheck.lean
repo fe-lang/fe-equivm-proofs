@@ -729,4 +729,38 @@ def gTakeP (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : Fac
 /-- The facts of the guard before statement `k` of block `t`, beside the integer claims by the transfer `T`. -/
 def gTake (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : GFacts := (gTakeP T f R RW t k).2
 
+/-- Step `(F, G)` across a statement, feeding guarded-difference intervals (`gnew`) immediately
+    into `F` so subsequent comparisons on the difference are recorded in `F.cond`. -/
+def stepG (T : Transfer) (FG : Facts × GFacts) (s : HStmt) : Facts × GFacts :=
+  let F₁ := T.step FG.1 s
+  let G₁ := gstep FG.1 FG.2 s
+  let F₂ := (gnew FG.1 FG.2 s).foldl (fun F p => F.setIv (.var p.1) p.2) F₁
+  (F₂, G₁)
+
+/-- Guard-enriched facts `(F, G)` before statement `k` of block `t`. -/
+def takeG (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) (k : Nat) : Facts × GFacts :=
+  (t.body.take k).foldl (stepG T) (⟨R.get t.id, []⟩, ⟨guardOf f RW t, []⟩)
+
+/-- Exit facts of block `p` with guarded differences fed into `F` at each statement (`takeG`). -/
+def exitFactsG (T : Transfer) (f : HFunc) (R RW : Hint) (p : HBlock) : Facts :=
+  (takeG T f R RW p p.body.length).1
+
+/-- Guard-aware inductiveness of integer claims `R` given verified word claims `RW`: like `hintOkT`,
+    using `exitFactsG` at block exits so guarded differences propagate across blocks. -/
+def hintOkG (T : Transfer) (f : HFunc) (R RW : Hint) : Bool :=
+  let P := predMap f
+  let M := Steps.NatMap.ofList R
+  let reach := f.dom.reach
+  f.blocks.all fun blk =>
+    let c := (M.find? blk.id).getD []
+    ((f.blocks.head?.map (·.id)) != some blk.id || Facts.impliesIv (T.entry f) c) &&
+    decide ((blk.phis.map (·.dst)).Nodup) &&
+    ((P.find? blk.id).getD []).all fun p =>
+      (reach.find? p.id).isNone ||
+        Facts.impliesIv (enterFacts (edgeFacts (exitFactsG T f R RW p) p.term blk.id) blk p.id) c
+
+/-- Exit facts of block `p` from explicit entry claims `claims` and precomputed guards `gs`. -/
+def exitFromG (T : Transfer) (claims : List (Nat × Iv)) (gs : Option (Nat × Nat)) (p : HBlock) : Facts :=
+  (p.body.foldl (stepG T) (⟨claims, []⟩, ⟨gs, []⟩)).1
+
 end Fe.Sonatina.Cfg.RangeH

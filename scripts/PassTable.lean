@@ -44,19 +44,20 @@ def memRefusals (m : Mem.Rec) (h₀ : H.Object) : List (Nat × Verdict) :=
   let h₃ := Group.before m.rawMemoryCleanup h₀
   let h₂ := m.memCfgCleanup.before h₃
   let h₁ := m.memLegalize.before h₂
+  let rpcs := Group.rawPassesFor m.rawMemoryCleanup.length
   [(plEdgeSplit, (Mem.whyLegalizeEdgeSplit h₁ m.legalizeEdgeSplit).map fun (s, d) => ("legalize_edge_split", s, d)),
    (plEdgeSplit + 1, (Mem.whyMemLegalize h₂ m.memLegalize).map fun (s, d) => ("mem_legalize", s, d)),
    (plEdgeSplit + 2, (Mem.whyMemCfgCleanup h₃ m.memCfgCleanup).map fun (s, d) => ("mem_cfg_cleanup", s, d))] ++
-  (Group.verdicts Group.rawPasses m.rawMemoryCleanup h₀).zipIdx.map fun (v, i) => (plRaw + i, v)
+  (Group.verdicts rpcs m.rawMemoryCleanup h₀).zipIdx.map fun (v, i) => (plRaw + i, v)
 
-def preRefusals (r : Pre.Rec) (h : H.Object) : List (Nat × Verdict) :=
+def preRefusals (plFoldV : Nat) (r : Pre.Rec) (h : H.Object) : List (Nat × Verdict) :=
   let h₃ := r.unitErasure.before h
   let h₂ := r.promoteMallocs.before h₃
   let h₁ := r.keccakWords.before h₂
-  [(plFold, Pre.whyChanged "fold_fresh" (Pre.checkFoldFresh h₁ r.foldFresh) r.foldFresh),
-   (plFold + 1, (Pre.whyKeccakWords h₂ r.keccakWords).map fun (s, d) => ("keccak_words", s, d)),
-   (plFold + 2, (Pre.whyPromoteMallocs h₃ r.promoteMallocs).map fun (s, d) => ("promote_mallocs", s, d)),
-   (plFold + 3, Pre.whyChanged "unit_erasure" (Pre.checkUnitErasure h r.unitErasure) r.unitErasure)]
+  [(plFoldV, Pre.whyChanged "fold_fresh" (Pre.checkFoldFresh h₁ r.foldFresh) r.foldFresh),
+   (plFoldV + 1, (Pre.whyKeccakWords h₂ r.keccakWords).map fun (s, d) => ("keccak_words", s, d)),
+   (plFoldV + 2, (Pre.whyPromoteMallocs h₃ r.promoteMallocs).map fun (s, d) => ("promote_mallocs", s, d)),
+   (plFoldV + 3, Pre.whyChanged "unit_erasure" (Pre.checkUnitErasure h r.unitErasure) r.unitErasure)]
 
 /-- Each function a step of a pass of a group lists, with whether the checker of the step's kind accepts it alone: the place and
     name of the pass, the step kind, the section and the function.  `pcs` and `cs` are the group's checkers and steps, `h` the
@@ -95,16 +96,18 @@ def refusalsOf (text : String) :
   let h₀ := m.before (r.before h)
   let h₁ := e.before h₀
   let h₂ := d.before h₁
+  let rpcs := Group.rawPassesFor m.rawMemoryCleanup.length
+  let plFoldV := plRaw + rpcs.length
   let edge : List (Nat × Verdict) :=
-    [(plFold + 4, (S13.why h h').map fun (s, c, x) => ("edge_split", s, s!"{c}: {x}"))]
+    [(plFoldV + 4, (S13.why h h').map fun (s, c, x) => ("edge_split", s, s!"{c}: {x}"))]
   let all := (Early.Front.verdicts f h₂).zipIdx.map (fun (v, i) => (i, v)) ++
     (Early.Head.verdicts d h₁).zipIdx.map (fun (v, i) => (plExpandAbi + i, v)) ++ earlyRefusals e h₀ ++
-    memRefusals m (r.before h) ++ preRefusals r h ++ edge
+    memRefusals m (r.before h) ++ preRefusals plFoldV r h ++ edge
   let bare (pcs : List Group.PassCheck) := pcs.map fun pc => Group.PassCheck.empty pc.name
   let unplugged : List (Nat × Verdict) :=
     (Group.verdicts (bare Group.constrefPasses) f.constref h).zipIdx.map (fun (v, i) => (i, v)) ++
     (Group.verdicts (bare Group.aggregatePasses) e.aggregateCleanup h).zipIdx.map (fun (v, i) => (plAggregate + i, v)) ++
-    (Group.verdicts (bare Group.rawPasses) m.rawMemoryCleanup h).zipIdx.map (fun (v, i) => (plRaw + i, v))
+    (Group.verdicts (bare rpcs) m.rawMemoryCleanup h).zipIdx.map (fun (v, i) => (plRaw + i, v))
   let refused (l : List (Nat × Verdict)) := l.filterMap fun (p, v) => v.map (p, ·)
   -- the objects after each group, as the verdicts of the groups have them
   let h7 := f.objLower.apply Early.Head.DChanged.before h₂
@@ -113,7 +116,7 @@ def refusalsOf (text : String) :
     (f.objOutParam.apply Pre.Changed.before (f.objByvalAbi.apply Pre.Changed.before h5)))
   let fns := functionSteps 0 Group.constrefPasses f.constref h1 ++
     functionSteps plAggregate Group.aggregatePasses e.aggregateCleanup (e.postValidatePrune.before h₀) ++
-    functionSteps plRaw Group.rawPasses m.rawMemoryCleanup (r.before h)
+    functionSteps plRaw rpcs m.rawMemoryCleanup (r.before h)
   let quiet := quietPlaces 0 f.constref ++ quietPlaces plAggregate e.aggregateCleanup ++ quietPlaces plRaw m.rawMemoryCleanup
   let gaps := (refused all).filterMap fun (p, (name, _, r)) =>
     if quiet.contains p && fns.all (fun (q, _, _, _, _, ok) => q != p || ok) then some (p, name, r) else none
@@ -130,7 +133,8 @@ def activePlaces (text : String) : List Nat :=
     let active (p : Json) : Bool :=
       !((p.getObjValD "steps").getArr?.toOption.getD #[]).isEmpty || !((p.getObjValD "added").getArr?.toOption.getD #[]).isEmpty ||
         !((p.getObjValD "removed").getArr?.toOption.getD #[]).isEmpty || (p.getObjValD "decls") != .null
-    (List.range passKinds.length).filter fun i => secs.any fun s => (passesOf s)[i]?.any active
+    let version := (json.getObjValAs? Nat "version").toOption.getD Parse.chainVersion
+    (List.range (passKindsFor version).length).filter fun i => secs.any fun s => (passesOf s)[i]?.any active
 
 /-- The text contains a word terminal. -/
 def hasWordTerminal (text : String) : Bool :=
@@ -148,6 +152,7 @@ def sidecarsUnder (root : String) : IO (Array System.FilePath) := do
   let fs ← System.FilePath.walkDir root
   return (fs.filter fun p => p.toString.endsWith ".sidecar.json").qsort (·.toString < ·.toString)
 
+def passNameFor (version i : Nat) : String := (passKindsFor version).getD i "?"
 def passName (i : Nat) : String := passKinds.getD i "?"
 
 /-- The step kind of a refusal of a pass of a group (`<step kind>: <function>: ...`), else the empty string. -/
@@ -174,7 +179,8 @@ def main (roots : List String) : IO Unit := do
     for p in paths do
       let text ← IO.FS.readFile p
       wordSecs := wordSecs + wordSections text
-      let active := ", ".intercalate ((activePlaces text).map fun i => s!"{i}:{passName i}")
+      let ver := (Lean.Json.parse text).toOption.bind (fun j => (j.getObjValAs? Nat "version").toOption) |>.getD 16
+      let active := ", ".intercalate ((activePlaces text).map fun i => s!"{i}:{passNameFor ver i}")
       match refusalsOf text with
       | .ok (after, before, fns, gaps) =>
         IO.println (tableLine "after" p.toString active after)

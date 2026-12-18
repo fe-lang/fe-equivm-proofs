@@ -763,7 +763,7 @@ theorem way_not_halt {e : Exit} {cond : Expr} {taken : Bool} {w : Way}
 /-- A conditional jump that narrows the exit narrows a `br_table`. -/
 theorem way_exit_table {e e' : Exit} {cond : Expr} {taken : Bool}
     (h : e.way cond taken = some (.exit e')) :
-    ∃ s default cases ruled, e' = .table s default cases ruled := by
+    ∃ s default cases ruled bound, e' = .table s default cases ruled bound := by
   unfold Exit.way at h
   split at h
   · unfold Way.constant at h; split_ifs at h <;> cases h
@@ -773,14 +773,18 @@ theorem way_exit_table {e e' : Exit} {cond : Expr} {taken : Bool}
   · split at h
     · split_ifs at h
       · simp at h
-      · cases h; exact ⟨_, _, _, _, rfl⟩
-    · cases h
+      · cases h; exact ⟨_, _, _, _, _, rfl⟩
+    · split at h
+      · split_ifs at h
+        · simp at h
+        · cases h; exact ⟨_, _, _, _, _, rfl⟩
+      · cases h
   · cases h
 
 theorem way_exit_not_halt {e e' : Exit} {cond : Expr} {taken : Bool}
     (h : e.way cond taken = some (.exit e')) (op : Operation) (args : List Expr) :
     e' ≠ .halt op args := by
-  obtain ⟨_, _, _, _, rfl⟩ := way_exit_table h
+  obtain ⟨_, _, _, _, _, rfl⟩ := way_exit_table h
   intro h'; cases h'
 
 theorem ne_zero_toNat (a : UInt256) : (a != ⟨0⟩) = (a.toNat != 0) := by
@@ -822,7 +826,7 @@ theorem isJump_of_way {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → U
 /-- A conditional jump's narrowed exit is a jump's. -/
 theorem way_exit_isJump {e e' : Exit} {cond : Expr} {taken : Bool}
     (h : e.way cond taken = some (.exit e')) : e'.IsJump := by
-  obtain ⟨_, _, _, _, rfl⟩ := way_exit_table h
+  obtain ⟨_, _, _, _, _, rfl⟩ := way_exit_table h
   trivial
 
 /-- The block lemma: a path of block `b`'s bytes that `run` accepts ends from a state where it
@@ -929,6 +933,13 @@ theorem run_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt25
     simp only at h
     rw [ite_eq_right (by simpa using hq)] at h
     have hone' := hone (by simpa using hnext)
+    by_cases hpc : (op == .PC) = true
+    · rw [ite_eq_left hpc] at h
+      simp only [beq_iff_eq] at hpc
+      subst hpc
+      exact cont _ _ _ (calm_of hdec (by decide)) (by decide) (pc_moves hdec) hone'
+        (hp.stack.cons (by simp [Expr.eval, ← hp.pc, Reasoning.Theory.u256_ofNat_toNat])) h
+    rw [ite_eq_right hpc] at h
     by_cases h2 : (op == .POP) = true
     · rw [ite_eq_left h2] at h
       simp only [beq_iff_eq] at h2
@@ -1239,6 +1250,60 @@ theorem run_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt25
               by show [].append (wsV ++ B) = _; simp, rfl,
               hwj⟩))⟩)
         · cases h
+      · -- A dense `br_table` jump table (`Abs16` or `Rel8`).
+        next target rest _ _ hes =>
+        simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+        obtain ⟨⟨hev, hcl0⟩, h⟩ := h
+        split at h
+        · next sc default cases ruled n hex =>
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨hn32, h⟩ := h
+          split at h
+          · next targetOf hjt =>
+            obtain ⟨ws, tl, hm, hs, hrest, -⟩ := hp.stack.split (k := 1) (by simp [hes])
+            obtain ⟨tv, htv, rfl⟩ : ∃ tv, target.eval I ρ = some tv ∧ ws = [tv] := by
+              cases ht' : target.eval I ρ with
+              | none => simp [hes, List.mapM_cons, ht'] at hm
+              | some tv => exact ⟨tv, rfl, by simpa [hes, List.mapM_cons, ht'] using hm.symm⟩
+            rw [hes, List.drop_succ_cons, List.drop_zero] at hrest
+            obtain ⟨v, hsv, rfl⟩ := jumpTable_eval hjt htv
+            have hvalid := hp.valid
+            rw [hex] at hvalid
+            obtain ⟨hcases, hvb⟩ := hvalid
+            obtain ⟨hvr, hvn⟩ := hvb v hsv
+            have hkle : v.toNat ≤ n := hvn n rfl
+            have hkmem : v.toNat ∈ List.range (n + 1) := List.mem_range.mpr (by omega)
+            have hcell := List.all_eq_true.mp h v.toNat hkmem
+            have hnotr : ruled.contains v.toNat = false := by
+              by_contra hrc
+              have hrm : v.toNat ∈ ruled := List.contains_iff_mem.mp (by simpa using hrc)
+              exact hvr v.toNat hrm (Reasoning.Theory.u256_ofNat_toNat v)
+            simp only [hnotr, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hcell
+            obtain ⟨⟨⟨hj, hpl⟩, harr⟩, hheld⟩ := hcell
+            obtain ⟨hjd, htn⟩ := hjump hj
+            have hmv := jump_moves hdec hs hjd
+            have he0_nh : ∀ op args, e0 ≠ .halt op args := fun op args => by
+              rcases hp.exit with h' | h'
+              · rw [← h', hex]; intro hc; cases hc
+              · exact (h'.2.1 op args).1
+            have he0_j : e0.IsJump := by
+              rcases hp.exit with h' | h'
+              · rw [← h', hex]; trivial
+              · exact h'.2.2.2
+            have hnext_d : p.exit.next I ρ = some ((cases.lookup v.toNat).getD default) := by
+              rw [hex]
+              simp only [Exit.next, hsv, Option.map_some, Option.some.injEq]
+              have hklt : v.toNat < UInt256.size := v.val.isLt
+              have := find_ofNat hklt hcases
+              rw [Reasoning.Theory.u256_ofNat_toNat] at this
+              rw [this]
+            refine Ends.moves hp.env (calm_of hdec (by decide)) hmv fun g hx => ?_
+            exact ⟨_, arrive _ ((cases.lookup v.toNat).getD default) (targetOf v.toNat) rest
+              hev hcl0 hp.env (hw' g _ _ (hquiet (by decide) (by decide)) hx) htn hpl
+              (fun d hd => by rw [← hp.next, hnext_d] at hd; cases hd; rfl) hrest
+              (by simp [harr, hheld]) hp.held he0_nh he0_j⟩
+          · cases h
+        · cases h
       · cases h
     rw [ite_eq_right h6] at h
     by_cases h7 : (op == .JUMPI) = true
@@ -1265,11 +1330,18 @@ theorem run_ends {code tail : ByteArray} {I : ExecutionEnv} {ρ : Nat → UInt25
           have ht : (cv.toNat != 0) = true := by rw [← ne_zero_toNat]; exact hc
           split at htk
           · next S hS =>
-            simp only [Bool.and_eq_true, beq_iff_eq] at htk
             have hn := way_sound hS hcv ht hp.valid
-            exact ⟨_, arrive _ S t rest hev (by simpa using hcl0) hp.env hw₁ htn htk.1.1
-              (fun d hd => by rw [← hp.next, hn] at hd; cases hd; rfl) hrest
-              (by simp [htk.1.2, htk.2]) hp.held (nohalt hS) (isJump_of_way hp hS)⟩
+            split_ifs at htk with hpl
+            · simp only [beq_iff_eq] at hpl
+              exact ⟨_, arrive _ S t rest hev (by simpa using hcl0) hp.env hw₁ htn hpl
+                (fun d hd => by rw [← hp.next, hn] at hd; cases hd; rfl) hrest
+                htk hp.held (nohalt hS) (isJump_of_way hp hS)⟩
+            · simp only [Bool.and_eq_true] at htk
+              exact ⟨_, run_ends hsize hretj hval fuel
+                { p with pc := t, stack := rest, exit := .goto S } _ w r B hK htk.2
+                ⟨hp.env, hp.code, htn, hrest, trivial,
+                .inr ⟨by rw [← hp.next, hn]; rfl, fun op args =>
+                  ⟨nohalt hS op args, by simp⟩, trivial, isJump_of_way hp hS⟩, hp.held⟩ hw₁ htr⟩
           · next hS => exact (way_sound hS hcv ht hp.valid).elim
           · cases htk
         · simp only [hc, Bool.false_eq_true, ite_false] at hw₁ ⊢

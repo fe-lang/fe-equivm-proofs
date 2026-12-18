@@ -278,6 +278,13 @@ theorem stepRefines_of_pureRaw (rc ic : ByteArray) {cs : List Step} {h : H.Objec
   simp only [checkIndices, List.all_cons, List.all_nil, Bool.and_true] at hp
   exact (rawPasses[i]'hi).soundIf rc ic (pureRawCheckAt_sound i hi _ _ hp)
 
+theorem stepRefines_of_pureRawV17 (rc ic : ByteArray) {cs : List Step} {h : H.Object} {i : Nat}
+    (hi : i < rawPassesV17.length)
+    (hp : checkIndices pureRawCheckAtV17 [i] cs h = true) :
+    ObjRefinesQ rc ic ((stepAt cs i).apply Changed.before (stepBefore cs i h)) (stepBefore cs i h) := by
+  simp only [checkIndices, List.all_cons, List.all_nil, Bool.and_true] at hp
+  exact (rawPassesV17[i]'hi).soundIf rc ic (pureRawCheckAtV17_sound i hi _ _ hp)
+
 /-- Derive a single step's `ObjRefinesQ` proof from a single-index `checkPassIndices`. -/
 theorem stepRefines_of_heavy (rc ic : ByteArray) {pcs : List PassCheck} {cs : List Step} {h : H.Object} {i : Nat}
     (hp : checkPassIndices pcs [i] cs h = true) :

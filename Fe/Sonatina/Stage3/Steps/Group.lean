@@ -23,6 +23,7 @@ import Fe.Sonatina.Stage3.Steps.LsrP
 import Fe.Sonatina.Stage3.Steps.Gvn
 import Fe.Sonatina.Stage3.Steps.GvnPrune
 import Fe.Sonatina.Stage3.Steps.SigOptSound
+import Fe.Sonatina.Stage3.Steps.OrderedStorePairs
 import Fe.Sonatina.Stage3.Steps.Slice3a
 import Fe.Sonatina.Stage3.Steps.Tunnel
 import Fe.Sonatina.Stage3.Steps.TrivPhi
@@ -729,7 +730,7 @@ def aggregatePasses : List PassCheck :=
     .ofSubs "known_bits_simplify" [kbAliasAs "known_bits_simplify"],
     sccpPass,
     cfgCleanupPass,
-    sigOptPass "uniform_const_arg",
+    .ofSubs "uniform_const_arg" [sigOptAs "uniform_const_arg", sigOptAs "const_call_args"],
     sigOptPass "dead_arg_elim",
     sigOptPass "forwarded_ret_elim",
     sigOptPass "dead_ret_elim",
@@ -767,6 +768,20 @@ def rawPasses : List PassCheck :=
     .ofSubs "reuse_terminal_word_buffers" [reuseAs "reuse_terminal_word_buffers"],
     sccpPass,
     .ofSubs "load_store" [adceAs "load_store"]]
+
+/-- The 23 passes of the raw memory cleanup in sidecar version 17 (places 44 to 66), inserting
+    `ordered_store_pairs` at index 18 (place 62). -/
+def orderedStorePairsAs (kind : String) : SubCheck :=
+  .ofUpdate kind OrderedStorePairs.checkUpdate OrderedStorePairs.checkUpdate_sound
+    OrderedStorePairs.whyUpdate
+
+def rawPassesV17 : List PassCheck :=
+  rawPasses.take 18 ++ [.ofSubs "ordered_store_pairs" [orderedStorePairsAs "ordered_store_pairs"]] ++
+    rawPasses.drop 18
+
+/-- The raw memory cleanup pass checkers matching `cs.length` (22 for v16, 23 for v17). -/
+def rawPassesFor (len : Nat) : List PassCheck :=
+  if len == 22 then rawPasses else rawPassesV17
 
 /-- A pass checker accepts every empty step regardless of the object. -/
 def PassCheck.acceptsEmpty (pc : PassCheck) : Prop :=
@@ -828,6 +843,19 @@ theorem check_rawPasses_of_allEmpty {cs : List Step} {h : H.Object}
     List.not_mem_nil, or_false] at hpc
   rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact PassCheck.ofSubs_acceptsEmpty _ _ _
+
+/-- `rawPassesV17` accepts any empty record of 23 steps. -/
+theorem check_rawPassesV17_of_allEmpty {cs : List Step} {h : H.Object}
+    (hlen : cs.length = 23) (he : allEmpty cs = true) :
+    check rawPassesV17 cs h = true := by
+  refine check_of_allEmpty ?_ hlen he
+  intro pc hpc
+  simp only [rawPassesV17, rawPasses, cfgCleanupPass, brCanonPass, sccpPass, PassCheck.empty,
+    List.take, List.drop, List.append_assoc, List.cons_append, List.nil_append, List.mem_cons,
+    List.not_mem_nil, or_false] at hpc
+  rcases hpc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     exact PassCheck.ofSubs_acceptsEmpty _ _ _
 
 /-- `aggregatePasses` accepts any empty record of 21 steps. -/
@@ -1137,7 +1165,21 @@ theorem pureAggregateCheckAt_sound : ∀ (i : Nat) (hi : i < aggregatePasses.len
   | 5 | 17 => simp [pureAggregateCheckAt] at hc
   | 6 => exact pureSccp_sound hc
   | 7 => exact pureCfgCleanup_sound hc
-  | 8 => exact pureSigOptPass_sound "uniform_const_arg" hc
+  | 8 =>
+    refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+    simp only [List.find?_cons, List.find?_nil, pureSigOpt, PureSub.ofUpdate] at hp
+    split at hp
+    · next heq =>
+      cases hp
+      refine ⟨sigOptAs "uniform_const_arg", ?_, fun _ _ h' => h'⟩
+      simp [sigOptAs, SubCheck.ofUpdate, heq]
+    · next hne =>
+      split at hp
+      · next heq =>
+        cases hp
+        refine ⟨sigOptAs "const_call_args", ?_, fun _ _ h' => h'⟩
+        simp [sigOptAs, SubCheck.ofUpdate, hne, heq]
+      · cases hp
   | 9 => exact pureSigOptPass_sound "dead_arg_elim" hc
   | 10 => exact pureSigOptPass_sound "forwarded_ret_elim" hc
   | 11 => exact pureSigOptPass_sound "dead_ret_elim" hc
@@ -1227,6 +1269,46 @@ theorem pureRawCheckAt_sound : ∀ (i : Nat) (hi : i < rawPasses.length) (h : H.
     · cases hp
   | 3 | 8 | 9 | 10 | 12 | 19 => simp [pureRawCheckAt] at hc
   | n + 22 => simp [rawPasses] at hi
+
+theorem pureRawCheckAtV17_sound : ∀ (i : Nat) (hi : i < rawPassesV17.length) (h : H.Object) (c : Step),
+    pureRawCheckAtV17 i h c = true → (rawPassesV17[i]'hi).check h c = true := by
+  intro i hi h c hc
+  have hlenR : rawPasses.length = 22 := by simp [rawPasses]
+  have hlenT : (rawPasses.take 18).length = 18 := by simp [hlenR]
+  have hlenP : (rawPasses.take 18 ++ [PassCheck.ofSubs "ordered_store_pairs" [orderedStorePairsAs "ordered_store_pairs"]]).length = 19 := by
+    simp [hlenT]
+  by_cases hlt : i < 18
+  · simp only [pureRawCheckAtV17, hlt, ite_true] at hc
+    have hget : rawPassesV17[i]'hi = rawPasses[i]'(by omega) := by
+      simp only [rawPassesV17]
+      rw [List.getElem_append_left (by omega), List.getElem_append_left (by omega), List.getElem_take]
+    rw [hget]
+    exact pureRawCheckAt_sound i (by omega) h c hc
+  · by_cases heq : i = 18
+    · subst heq
+      simp only [pureRawCheckAtV17, show ¬(18 < 18) by omega, ite_false, beq_self_eq_true, ite_true] at hc
+      have hget : rawPassesV17[18]'hi = PassCheck.ofSubs "ordered_store_pairs" [orderedStorePairsAs "ordered_store_pairs"] := by
+        simp only [rawPassesV17]
+        rw [List.getElem_append_left (by omega), List.getElem_append_right (by omega)]
+        simp [hlenT]
+      rw [hget]
+      refine pureSubsCheck_of_pointwise (fun k p hp => ?_) hc
+      simp only [List.find?_cons, List.find?_nil, pureOrderedStorePairs, PureSub.ofUpdate] at hp
+      split at hp
+      · next hk =>
+        cases hp
+        refine ⟨orderedStorePairsAs "ordered_store_pairs", ?_, fun _ _ h' => h'⟩
+        simp [orderedStorePairsAs, SubCheck.ofUpdate, hk]
+      · cases hp
+    · simp only [pureRawCheckAtV17, hlt, ite_false, show (i == 18) = false by simp [heq]] at hc
+      have hlen17 : rawPassesV17.length = 23 := by simp [rawPassesV17, hlenR]
+      have hlt22 : i - 1 < rawPasses.length := by omega
+      have hget : rawPassesV17[i]'hi = rawPasses[i - 1]'hlt22 := by
+        simp only [rawPassesV17]
+        rw [List.getElem_append_right (by omega), List.getElem_drop]
+        congr 1; omega
+      rw [hget]
+      exact pureRawCheckAt_sound (i - 1) hlt22 h c hc
 
 private theorem pureConstrefCheckAt_sound : ∀ (i : Nat) (hi : i < constrefPasses.length) (h : H.Object) (c : Step),
     pureConstrefCheckAt i h c = true → (constrefPasses[i]'hi).check h c = true := by

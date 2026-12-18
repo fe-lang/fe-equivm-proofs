@@ -1065,6 +1065,310 @@ def client (hP : hPre f = true) (hW : DecWf f L) :
 theorem aliasSimV (hP : hPre f = true) (hW : DecWf f L) (c : H.Ctx) (I : ExecutionEnv) : FuncSimV c I (mapFunc L f) f :=
   AliasGen.aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) (client hP hW)
 
+/-! ### Frame-invariant EVM read extension (`l2OkFI`, `DecWfFI`) -/
+
+/-- `l2Ok` extended to frame-invariant EVM reads (`Gvn.pureOrFrameInv`) and symmetric alias
+    substitution (`entryOkByBoth`). -/
+def l2OkFI (f : HFunc) (L₂ : List (Nat × Operand)) (G : Gvn.Scope := Gvn.Scope.of f) : Bool :=
+  match L₂ with
+  | [] => true
+  | p :: L => l2OkFI f L G && ((match p.2 with
+      | .var r => entryOkByBoth G L p.1 r
+      | .imm .. => false) || Gvn.ruleEntryOk G f L p.1 p.2)
+
+theorem l2_val_scope_fi (hP : hPre f = true) {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) {e : HEnv} {st : H.State}
+    (hd : DefPoint (pureSpec c) f b k e st) (hfi : DefPoint (Gvn.frameInvSpec c I) f b k e st)
+    (hfit : EnvFits c.structs f e) (hX : IntVars (intSrcs f) e) :
+    ∀ (L₂ : List (Nat × Operand)), l2OkFI f L₂ = true → ∀ (y : Nat) (t : Operand), L₂.lookup y = some t →
+      DomAt f.skel f.dom b k y → (∃ Y, e[y]? = some Y ∧ H.evalOp e t = some Y) ∧
+        (∀ x, t = .var x → DomAt f.skel f.dom b k x)
+  | [], _, _, _, hl, _ => by simp [List.lookup] at hl
+  | (w, o) :: L, hL, y, t, hl, hy => by
+    simp only [l2OkFI, Bool.and_eq_true] at hL
+    have ih := l2_val_scope_fi hP hb hr hd hfi hfit hX L hL.1
+    by_cases hyw : y = w
+    · subst hyw
+      simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at hl
+      subst hl
+      obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+      have hag : ∀ i : HInst, (∀ y', Operand.var y' ∈ i.ops → DomAt f.skel f.dom b k y') →
+          ∀ u ∈ i.ops, H.evalOp e (aliasOp L u) = H.evalOp e u := fun i hsc =>
+        agree_of_vals (fun y' t' hl' hy' => (ih y' t' hl' hy').1) hsc
+      have hsc' : ∀ i : HInst, (∀ y', Operand.var y' ∈ i.ops → DomAt f.skel f.dom b k y') →
+          ∀ y', Operand.var y' ∈ (i.mapOps (aliasOp L)).ops → DomAt f.skel f.dom b k y' := fun i hsc y' hy' => by
+        rw [RenameDef.ops_mapOps] at hy'
+        obtain ⟨u, hu, heq⟩ := List.mem_map.mp hy'
+        cases u with
+        | imm _ _ => simp [aliasOp] at heq
+        | var z =>
+          cases hlz : L.lookup z with
+          | none =>
+            simp only [aliasOp, hlz, Option.getD_none, Operand.var.injEq] at heq
+            subst heq; exact hsc z hu
+          | some t' =>
+            simp only [aliasOp, hlz, Option.getD_some] at heq
+            exact (ih z t' hlz (hsc z hu)).2 y' heq
+      rcases Bool.or_eq_true_iff.mp hL.2 with h | h
+      · cases o with
+        | imm w n => cases h
+        | var r =>
+          unfold entryOkByBoth at h
+          cases hdm1 : (Gvn.Scope.of f).stmtDefs.find? y with
+          | none => simp [hdm1] at h
+          | some q1 =>
+            cases hdm2 : (Gvn.Scope.of f).stmtDefs.find? r with
+            | none => simp [hdm1, hdm2] at h
+            | some q2 =>
+              obtain ⟨b₁, k₁, sw⟩ := q1
+              obtain ⟨bv, kv, sv⟩ := q2
+              simp only [hdm1, hdm2] at h
+              obtain ⟨blk₁, hbm₁, hbId₁, hs₁, -⟩ := HFunc.defMap_mem hdm1
+              obtain ⟨blkv, hbmv, hbIdv, hsv, -⟩ := HFunc.defMap_mem hdm2
+              have hb₁ : f.block? b₁ = some blk₁ := hbId₁ ▸ hblock?_of_mem hP hbm₁
+              have hbv : f.block? bv = some blkv := hbIdv ▸ hblock?_of_mem hP hbmv
+              cases hdw : sw.dsts with
+              | nil => simp [hdw] at h
+              | cons d₁ ds₁ =>
+                cases ds₁ with
+                | cons _ _ => simp [hdw] at h
+                | nil =>
+                  cases hdv : sv.dsts with
+                  | nil => simp [hdw, hdv] at h
+                  | cons d₂ ds₂ =>
+                    cases ds₂ with
+                    | cons _ _ => simp [hdw, hdv] at h
+                    | nil =>
+                      obtain ⟨w', tyw⟩ := d₁
+                      obtain ⟨r', tyr⟩ := d₂
+                      simp only [hdw, hdv, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+                        decide_eq_true_eq] at h
+                      obtain ⟨⟨⟨⟨⟨⟨hw', hr'⟩, hty⟩, hcw⟩, hcv⟩, huse⟩, hiv⟩ := h; subst w'; subst r'; subst tyr
+                      have hdom : DomAt f.skel f.dom b₁ k₁ r := Steps.useOk_sound (DefinedH.hPre_ids hP) huse
+                      have hSw : StmtAt f.skel b₁ k₁ y := stmtAt_of_hblock hb₁ hs₁ (by simp [hdw])
+                      have hSv : StmtAt f.skel bv kv r := stmtAt_of_hblock hbv hsv (by simp [hdv])
+                      have hrdom : DomAt f.skel f.dom b k r := AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSw hy (.inr hdom)
+                      have getVal : ∀ (bx kx : Nat) (blkx : HBlock) (sx : HStmt) (x : Nat),
+                          f.block? bx = some blkx → blkx.body[kx]? = some sx → sx.dsts = [(x, tyw)] →
+                          Gvn.pureOrFrameInv sx.inst = true → DomAt f.skel f.dom b k x →
+                          (∀ o ∈ sx.inst.ops, ∀ z, o = .var z → DomAt f.skel f.dom bx kx z) ∧
+                          ∃ V, e[x]? = some V ∧ Gvn.envVal c I e st sx.inst = some V := fun bx kx blkx sx x hbx hsx hdx hcx hdomx => by
+                        simp only [Gvn.pureOrFrameInv, Bool.or_eq_true] at hcx
+                        rcases hcx with hpc | hfc
+                        · obtain ⟨hopd, V, hV, hvV⟩ := hd bx kx blkx sx hbx hsx (Gvn.pureSupp_of hdx hpc) x (by simp [hdx]) hdomx
+                          exact ⟨hopd, V, hV, by rw [Gvn.envVal_of_pureVal (I := I) hpc]; exact hvV⟩
+                        · exact hfi bx kx blkx sx hbx hsx (Gvn.frameInvSupp_of hdx hfc) x (by simp [hdx]) hdomx
+                      obtain ⟨hopd, Y, hY, hvY⟩ := getVal b₁ k₁ blk₁ sw y hb₁ hs₁ hdw hcw hy
+                      obtain ⟨hopr, R, hR, hvR⟩ := getVal bv kv blkv sv r hbv hsv hdv hcv hrdom
+                      have hm : Gvn.envVal c I e st (sw.inst.mapOps (aliasOp L)) = Gvn.envVal c I e st sw.inst := by
+                        unfold Gvn.envVal
+                        rw [Cfg.stepInst_mapOps c I st (aliasOp L) sw.inst (hag sw.inst fun y' hy' =>
+                          AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSw hy (.inr (hopd _ hy' y' rfl)))]
+                      have hmr : Gvn.envVal c I e st (sv.inst.mapOps (aliasOp L)) = Gvn.envVal c I e st sv.inst := by
+                        unfold Gvn.envVal
+                        rw [Cfg.stepInst_mapOps c I st (aliasOp L) sv.inst (hag sv.inst fun y' hy' =>
+                          AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSv hrdom (.inr (hopr _ hy' y' rfl)))]
+                      have heqv : Gvn.envVal c I e st sv.inst = Gvn.envVal c I e st sw.inst := by
+                        rcases hiv with hiv | hiv
+                        · rw [← hiv, hm]
+                        · rw [← hmr, ← hiv, hm]
+                      rw [heqv, hvY] at hvR
+                      obtain rfl := Option.some.inj hvR
+                      exact ⟨⟨Y, hY, hR⟩, fun x hx => by cases hx; exact hrdom⟩
+      · obtain ⟨b₁, k₁, blk₁, s₁, ty, hb₁, hs₁, hd₁, hok, hdom⟩ := Gvn.ruleWf_of hP h
+        have hSw : StmtAt f.skel b₁ k₁ y := stmtAt_of_hblock hb₁ hs₁ (by simp [hd₁])
+        have hsupp : (pureSpec c).supp s₁ = true := by
+          simp only [Gvn.ruleOk, Bool.and_eq_true] at hok
+          simp [Gvn.pureSpec, Gvn.pureSupp, hd₁, hok.1]
+        obtain ⟨hopd, Y, hY, hvY⟩ := hd b₁ k₁ blk₁ s₁ hb₁ hs₁ hsupp y (by simp [hd₁]) hy
+        have hscope : ∀ y', Operand.var y' ∈ s₁.inst.ops → DomAt f.skel f.dom b k y' := fun y' hy' =>
+          AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSw hy (.inr (hopd _ hy' y' rfl))
+        have hD : DefVals c f (s₁.inst.mapOps (aliasOp L)) e st := fun y' i hy' hi hpi =>
+          def_val_at hP hd (hsc' s₁.inst hscope y' hy') hi hpi
+        exact ⟨⟨Y, hY, rule_val_at hok (hag s₁.inst hscope) hD hfit hX hvY⟩, fun x hx =>
+          AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSw hy (.inr (hdom x hx))⟩
+    · have hne : (y == w) = false := beq_false_of_ne hyw
+      simp only [List.lookup, hne] at hl
+      exact ih y t hl hy
+
+theorem l2_agree_fi (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2OkFI f L₂ = true)
+    {b k : Nat} {blk : HBlock} (hb : f.block? b = some blk) (hr : (f.dom.reach.find? b).isSome = true)
+    {e : HEnv} {st : H.State} (hd : DefPoint (pureSpec c) f b k e st)
+    (hfi : DefPoint (Gvn.frameInvSpec c I) f b k e st) (hfit : EnvFits c.structs f e)
+    (hX : IntVars (intSrcs f) e) {i : HInst}
+    (hsc : ∀ y, Operand.var y ∈ i.ops → DomAt f.skel f.dom b k y) :
+    ∀ o ∈ i.ops, H.evalOp e (aliasOp L₂ o) = H.evalOp e o :=
+  agree_of_vals (fun y t hl hy => (l2_val_scope_fi hP hb hr hd hfi hfit hX L₂ hL y t hl hy).1) hsc
+
+theorem hid_dec_fi (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2OkFI f L₂ = true)
+    {t : Operand} {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e : HEnv} {st st' : H.State} {vals : List H.Val} (hd : DefPoint (pureSpec c) f b k e st)
+    (hfi : DefPoint (Gvn.frameInvSpec c I) f b k e st) (hfit : EnvFits c.structs f e)
+    (hX : IntVars (intSrcs f) e) (hpin : PinInv f e b) (hst : HStep c I e st s (.ok vals st'))
+    (hdec : decSelf L₂ s t = true ∨ decPin f L₂ b k s t = true) :
+    ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
+  have hag := l2_agree_fi hP hL hb hr hd hfi hfit hX (i := s.inst) fun y hy =>
+    ops_domAt hP hb hr hs (.var y) (by rw [← HInst.ops_eq_args]; exact hy) y rfl
+  rcases hdec with h | h
+  · simp only [decSelf, Bool.and_eq_true, beq_iff_eq] at h
+    have hm : H.stepInst c I e st (s.inst.mapOps (aliasOp L₂)) = .ok vals st' := by
+      rw [Cfg.stepInst_mapOps c I st (aliasOp L₂) s.inst hag]
+      exact Gvn.stepInst_of_hstep h.1 hst
+    exact Gvn.const_val h.2 hm
+  · simp only [decPin, Bool.and_eq_true, List.any_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    obtain ⟨hp, ⟨T, r, v⟩, hpm, ⟨⟨ht, hanc⟩, huse⟩, B', hB', sr, hsrm, ⟨hrd, hpr⟩, hinst⟩ := h
+    simp only at ht hanc huse hrd
+    have hpv : e[r]? = some (.int 1 v) := hpin (T, r, v) hpm (Steps.DomTree.anc_sound hanc)
+    have hdomr : DomAt f.skel f.dom b k r := Steps.useOk_sound (DefinedH.hPre_ids hP) huse
+    obtain ⟨k', hk'⟩ := List.mem_iff_getElem?.mp hsrm
+    obtain ⟨ty, hty⟩ := Gvn.dsts_single hrd
+    have hsupp : (pureSpec c).supp sr = true := by simp [Gvn.pureSpec, Gvn.pureSupp, hty, hpr]
+    obtain ⟨hopd, W, hW, hvW⟩ := hd B'.id k' B' sr (hblock?_of_mem hP hB') hk' hsupp r (by simp [hty]) hdomr
+    rw [hpv] at hW
+    obtain rfl := Option.some.inj hW
+    obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+    have hSr : StmtAt f.skel B'.id k' r := stmtAt_of_hblock (hblock?_of_mem hP hB') hk' (by simp [hty])
+    have hagr := l2_agree_fi hP hL hb hr hd hfi hfit hX (i := sr.inst) fun y hy =>
+      AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSr hdomr (.inr (hopd _ hy y rfl))
+    have hsr : H.stepInst c I e st (sr.inst.mapOps (aliasOp L₂)) = .ok [.int 1 v] st := by
+      rw [Cfg.stepInst_mapOps c I st (aliasOp L₂) sr.inst hagr]
+      exact Gvn.stepInst_of_pureVal (by simp [Gvn.pureCls, hpr]) hvW
+    have hss : H.stepInst c I e st (s.inst.mapOps (aliasOp L₂)) = .ok vals st' := by
+      rw [Cfg.stepInst_mapOps c I st (aliasOp L₂) s.inst hag]
+      exact Gvn.stepInst_of_hstep hp hst
+    rw [hinst, hss] at hsr
+    injection hsr with hvals _
+    exact ⟨.int 1 v, hvals, by rw [ht]; rfl⟩
+
+theorem hid_decEq_fi (hP : hPre f = true) {L₂ : List (Nat × Operand)} (hL : l2OkFI f L₂ = true)
+    {t : Operand} {b k : Nat} {blk : HBlock} {s : HStmt} (hb : f.block? b = some blk)
+    (hr : (f.dom.reach.find? b).isSome = true) (hs : blk.body[k]? = some s)
+    {e : HEnv} {st st' : H.State} {vals : List H.Val} (hd : DefPoint (pureSpec c) f b k e st)
+    (hfi : DefPoint (Gvn.frameInvSpec c I) f b k e st) (hfit : EnvFits c.structs f e)
+    (hX : IntVars (intSrcs f) e) (hpin : PinInv f e b) (hst : HStep c I e st s (.ok vals st'))
+    (hdec : decEq f L₂ b k s t = true) :
+    ∃ x, vals = [x] ∧ H.evalOp e t = some x := by
+  have hag := l2_agree_fi hP hL hb hr hd hfi hfit hX (i := s.inst) fun y hy =>
+    ops_domAt hP hb hr hs (.var y) (by rw [← HInst.ops_eq_args]; exact hy) y rfl
+  simp only [decEq, Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hdec
+  obtain ⟨hwr, ⟨T, r, v⟩, hpm, ⟨⟨hv, hanc⟩, huse⟩, B', hB', sr, hsrm, ⟨hrd, hpr⟩, hmatch⟩ := hdec
+  simp only at hv hanc huse hrd
+  subst hv
+  cases heq : eqImmOf (sr.inst.mapOps (aliasOp L₂)) with
+  | none => rw [heq] at hmatch; cases hmatch
+  | some p =>
+    obtain ⟨a, w, n⟩ := p
+    rw [heq] at hmatch
+    have hc : Gvn.constOf s.dsts ((s.inst.mapOps (aliasOp L₂)).mapOps (aliasOp [(a, .imm w n)])) = some t :=
+      beq_iff_eq.mp hmatch
+    have hpv : e[r]? = some (.int 1 1) := hpin (T, r, 1) hpm (Steps.DomTree.anc_sound hanc)
+    have hdomr : DomAt f.skel f.dom b k r := Steps.useOk_sound (DefinedH.hPre_ids hP) huse
+    obtain ⟨k', hk'⟩ := List.mem_iff_getElem?.mp hsrm
+    obtain ⟨ty, hty⟩ := Gvn.dsts_single hrd
+    have hsupp : (pureSpec c).supp sr = true := by simp [Gvn.pureSpec, Gvn.pureSupp, hty, hpr]
+    obtain ⟨hopd, W, hW, hvW⟩ := hd B'.id k' B' sr (hblock?_of_mem hP hB') hk' hsupp r (by simp [hty]) hdomr
+    rw [hpv] at hW
+    obtain rfl := Option.some.inj hW
+    obtain ⟨e₀, hroot, hre⟩ := root_anc hP hb hr
+    have hSr : StmtAt f.skel B'.id k' r := stmtAt_of_hblock (hblock?_of_mem hP hB') hk' (by simp [hty])
+    have hagr := l2_agree_fi hP hL hb hr hd hfi hfit hX (i := sr.inst) fun y hy =>
+      AliasGen.domAt_after (uniqueDefs_of hP) hroot hre hSr hdomr (.inr (hopd _ hy y rfl))
+    have hsr : H.stepInst c I e st (sr.inst.mapOps (aliasOp L₂)) = .ok [.int 1 1] st := by
+      rw [Cfg.stepInst_mapOps c I st (aliasOp L₂) sr.inst hagr]
+      exact Gvn.stepInst_of_pureVal (by simp [Gvn.pureCls, hpr]) hvW
+    have hsrc : H.stepInst c I e st (.base (.cmp .eq (.var a) (.imm w n))) = .ok [.int 1 1] st ∨
+        H.stepInst c I e st (.base (.cmp .eq (.imm w n) (.var a))) = .ok [.int 1 1] st := by
+      rcases eqImmOf_spec heq with h1 | h1 <;> [exact .inl (h1 ▸ hsr); exact .inr (h1 ▸ hsr)]
+    obtain ⟨A, hA, -, hAb, hAw⟩ := eq_imm_one hsrc
+    have hcongr : ∀ o : Operand, ∀ X, H.evalOp e o = some X → X.isScalar = true →
+        ∃ X', H.evalOp e (aliasOp [(a, .imm w n)] o) = some X' ∧ X'.isScalar = true ∧
+          X'.bits = X.bits ∧ st.word X' = st.word X := fun o X hX' hXs => by
+      by_cases hoa : o = .var a
+      · subst hoa
+        rw [hA] at hX'; obtain rfl := Option.some.inj hX'
+        exact ⟨.int w n, by simp [aliasOp, List.lookup, H.evalOp], rfl, hAb.symm, hAw.symm⟩
+      · rw [aliasOp_one_ne hoa]
+        exact ⟨X, hX', hXs, rfl, rfl⟩
+    have hss : H.stepInst c I e st (s.inst.mapOps (aliasOp L₂)) = .ok vals st' := by
+      rw [Cfg.stepInst_mapOps c I st (aliasOp L₂) s.inst hag]
+      exact Gvn.stepInst_of_hstep (wordRead_pure hwr) hst
+    have hsc' : H.stepInst c I e st ((s.inst.mapOps (aliasOp L₂)).mapOps (aliasOp [(a, .imm w n)])) = .ok vals st' := by
+      rcases wordRead_cases hwr with ⟨op, x, y, hsi⟩ | ⟨x, hsi⟩
+      · rw [hsi] at hss ⊢
+        exact stepInst_cmp_congr (fun o _ => hcongr o) hss
+      · rw [hsi] at hss ⊢
+        exact stepInst_isZero_congr (hcongr _) hss
+    exact Gvn.const_val hc hsc'
+
+def DecWfFI (f : HFunc) (L : List (Nat × Operand)) : Prop :=
+  ∀ v t, L.lookup v = some t → ∃ L₂ b k blk s,
+    f.block? b = some blk ∧ blk.body[k]? = some s ∧ s.dsts.map (·.1) = [v] ∧ l2OkFI f L₂ = true ∧
+      ((decSelf L₂ s t = true ∨ decPin f L₂ b k s t = true) ∨ decEq f L₂ b k s t = true)
+
+theorem DecWfFI.locatedDef (hW : DecWfFI f L) : AliasGen.LocatedDef f L := fun v o hl => by
+  obtain ⟨L₂, ba, ka, bk, sv, hbl, hsv, hdv, -, hdec⟩ := hW v o hl
+  obtain ⟨w, n, rfl⟩ := dec_imm hdec
+  exact ⟨ba, ka, bk, sv, hbl, hsv, by simp [hdv], fun x hx => by cases hx⟩
+
+def clientFI (hP : hPre f = true) (hW : DecWfFI f L) :
+    AliasGen.ClientV f L c I (AliasGen.SimInv.eqSubV c I) where
+  P b k e st := EnvFits c.structs f e ∧ DefPoint (pureSpec c) f b k e st ∧
+    DefPoint (Gvn.frameInvSpec c I) f b k e st ∧ IntVars (intSrcs f) e ∧ PinInv f e b
+  stepOk hb hr hs _ hV hd hst hbv _ hadv :=
+    ⟨EnvFits.bindVals (declsNodup_of_hPre hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.1 hbv,
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.1 hV.1 hadv) hbv fun hsupp => by
+        obtain ⟨w, hw, hv⟩ := (pureSpec c).run hsupp trivial hst
+        exact ⟨w, by rw [(pureSpec c).stab hsupp hV.1 hadv]; exact hw, hv⟩,
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2.1 hV.1 hadv) hbv fun hsupp => by
+        obtain ⟨w, hw, hv⟩ := Gvn.frameInvSpec_run hsupp hst
+        exact ⟨w, by rw [(Gvn.frameInvSpec c I).stab hsupp hV.1 hadv]; exact hw, hv⟩,
+      intSrcs_step hP hb hs hd.2.2.2.1 hst hbv, pinInv_step hP hb hr hs hd.2.2.2.2 hbv⟩
+  stepCall hb hr hs _ hV hd hsi hbv _ hadv _ :=
+    ⟨EnvFits.bindVals (declsNodup_of_hPre hP)
+        (fun _ hd' => declsOf_dst (List.mem_of_find?_eq_some hb) (List.mem_of_getElem? hs) hd') hd.1 hbv,
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.1 hV.1 hadv) hbv fun hsupp =>
+        (pureSpec_not_call hsi hsupp).elim,
+      DefFacts.defPoint_succ hP hb hr hs (DefFacts.defPoint_stab hd.2.2.1 hV.1 hadv) hbv fun hsupp =>
+        (Gvn.frameInvSpec_not_call hsi hsupp).elim,
+      intSrcs_call hP hb hs hsi hd.2.2.2.1 hbv, pinInv_step hP hb hr hs hd.2.2.2.2 hbv⟩
+  hidStep hb hr hs _ _ hd hst hbv :=
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun v o hl j hj => by
+      obtain ⟨L₂, ba, ka, bk, sv, hbl, hsv, hdv, hL, hdec⟩ := hW v o hl
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hdv]) hb hs (mem_of_idx hj)
+      obtain ⟨x, rfl, hx⟩ := hdec.elim (hid_dec_fi hP hL hb hr hs hd.2.1 hd.2.2.1 hd.1 hd.2.2.2.1 hd.2.2.2.2 hst)
+        (hid_decEq_fi hP hL hb hr hs hd.2.1 hd.2.2.1 hd.1 hd.2.2.2.1 hd.2.2.2.2 hst)
+      obtain ⟨ty, hty⟩ := Gvn.dsts_single hdv
+      obtain rfl : j = 0 := by
+        rw [hty] at hj
+        cases j with
+        | zero => rfl
+        | succ j => simp at hj
+      exact ⟨x, rfl, hx⟩
+  hidCall hb hr hs _ _ _ hsi hbv :=
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv fun v o hl j hj => by
+      obtain ⟨L₂, ba, ka, bk, sv, hbl, hsv, hdv, hL, hdec⟩ := hW v o hl
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := same_stmt hP hbl hsv (by simp [hdv]) hb hs (mem_of_idx hj)
+      have := dec_pure hdec
+      rw [hsi] at this
+      simp [Gvn.pureOne] at this
+  Pb e st prev b := EnvFits c.structs f e ∧ DefBlk (pureSpec c) f e st prev ∧
+    DefBlk (Gvn.frameInvSpec c I) f e st prev ∧ IntVars (intSrcs f) e ∧ PinInv f e b
+  zero hb hi _ _ hpb he :=
+    ⟨EnvFits.enter (declsNodup_of_hPre hP) (List.mem_of_find?_eq_some hb) hpb.1 (by rw [← enter_eq c I]; exact he),
+      DefFacts.defPoint_zero hP hb hi hpb.2.1 he,
+      DefFacts.defPoint_zero hP hb hi hpb.2.2.1 he,
+      intSrcs_enter hP hb hpb.2.2.2.1 he, pinInv_enter hP hb hpb.2.2.2.2 he⟩
+  edge hb hr _ _ hd ht := ⟨hd.1, DefFacts.defPoint_edge hb hd.2.1, DefFacts.defPoint_edge hb hd.2.2.1,
+    hd.2.2.2.1, pinInv_edge hP hb hr hd.2.2.2.2 hd.1 ht⟩
+  init hb hbv _ := ⟨EnvFits.entry (I := I) (declsNodup_of_hPre hP) hbv, (fun _ hp => by cases hp),
+    (fun _ hp => by cases hp), intSrcs_init hP hbv, pinInv_init hP hb hbv⟩
+
+theorem aliasSimV_fi (hP : hPre f = true) (hW : DecWfFI f L) (c : H.Ctx) (I : ExecutionEnv) :
+    FuncSimV c I (mapFunc L f) f :=
+  AliasGen.aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) (clientFI hP hW)
+
 end sim
 
 /-! ## The inference (untrusted) -/
@@ -1100,7 +1404,7 @@ def repFor (G : Gvn.Scope) (f : HFunc) : Nat → Nat → List (Nat × Operand)
       let rs := f.blocks.flatMap fun b => b.body.filterMap fun sv => match sv.dsts with
         | [(r, _)] => if r != v && decide (sv.inst = m) then some r else none
         | _ => none
-      match rs.find? fun r => l2Ok f ((v, .var r) :: E) G with
+      match rs.find? fun r => l2OkFI f ((v, .var r) :: E) G with
       | some r => (v, .var r) :: E
       | none => E
     | none => []
@@ -1117,7 +1421,7 @@ def repsOf (G : Gvn.Scope) (f : HFunc) (i : HInst) : List (Nat × Operand) :=
     pinned `eq` of a variable and an immediate).  `S` is what the decisions read of `f`.  Untrusted: the check reads the result. -/
 def l2For (S : Scope) (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) : List (Nat × Operand) :=
   let G := S.toScope
-  let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2Ok f [e] G)
+  let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2OkFI f [e] G)
   let R := valid (byRule G f s)
   let pinned := S.pins.filterMap fun p => (stmtOf f p.2.1).bind fun sr =>
     if decide (Gvn.shape sr.inst = Gvn.shape s.inst) then some sr else none
@@ -1125,7 +1429,7 @@ def l2For (S : Scope) (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) : List (
   let cands := R :: [] :: valid (byRule G f s ++ pairs s.inst.ops s.inst.ops.reverse) ::
     (pinned.map fun sr => valid (byRule G f s ++ pairs s.inst.ops sr.inst.ops)) ++
     (R ++ repsOf G f s.inst) :: (pinned ++ eqs).map fun sr => R ++ repsOf G f s.inst ++ repsOf G f sr.inst
-  (cands.find? fun L₂ => l2Ok f L₂ G && (decSelf L₂ s t || decPin f L₂ B k s t S || decEq f L₂ B k s t S)).getD R
+  (cands.find? fun L₂ => l2OkFI f L₂ G && (decSelf L₂ s t || decPin f L₂ B k s t S || decEq f L₂ B k s t S)).getD R
 
 /-! ## The check -/
 
@@ -1133,7 +1437,7 @@ def l2For (S : Scope) (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) : List (
 def decOk (S : Scope) (f : HFunc) (p : Nat × Operand) : Bool :=
   f.blocks.any fun B => B.body.zipIdx.any fun q => q.1.dsts.map (·.1) == [p.1] &&
     (let L₂ := l2For S f B.id q.2 q.1 p.2
-     l2Ok f L₂ S.toScope && (decSelf L₂ q.1 p.2 || decPin f L₂ B.id q.2 q.1 p.2 S || decEq f L₂ B.id q.2 q.1 p.2 S))
+     l2OkFI f L₂ S.toScope && (decSelf L₂ q.1 p.2 || decPin f L₂ B.id q.2 q.1 p.2 S || decEq f L₂ B.id q.2 q.1 p.2 S))
 
 /-- Each entry of `L` is justified by the statement that defines it, with what the decisions read of `f` bound once. -/
 def decChecks (f : HFunc) (L : List (Nat × Operand)) : Bool :=
@@ -1141,7 +1445,7 @@ def decChecks (f : HFunc) (L : List (Nat × Operand)) : Bool :=
   L.all (decOk S f)
 
 theorem decWf_of_decChecks {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)} (h : decChecks f L = true) :
-    DecWf f L := by
+    DecWfFI f L := by
   intro v t hl
   have h1 : decOk (Scope.of f) f (v, t) = true := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
   unfold decOk at h1
@@ -1166,34 +1470,37 @@ def stmtOfM (G : Gvn.Scope) (v : Nat) : Option HStmt :=
   | none => none
 
 /-- Fast `repFor` using `G.stmtDefs` and pre-filtered `pureCls` statements. -/
-def repForM (G : Gvn.Scope) (f : HFunc) (pureStmts : List (Nat × HInst)) : Nat → Nat → List (Nat × Operand)
-  | 0, _ => []
-  | n + 1, v => match stmtOfM G v with
+def repForM (G : Gvn.Scope) (f : HFunc) (pureStmts : List (Nat × HInst)) :
+    Nat → List (Nat × Operand) → Nat → List (Nat × Operand)
+  | 0, base, _ => base
+  | n + 1, base, v => match stmtOfM G v with
     | some sw =>
       let E := sw.inst.ops.foldr (fun o E => match o with
-        | .var y => repForM G f pureStmts n y ++ E
-        | .imm .. => E) []
-      let m := sw.inst.mapOps (ImmFold.aliasOpM (.ofList E))
+        | .var y => repForM G f pureStmts n E y
+        | .imm .. => E) base
+      let EM := NatMap.ofList E
+      let m := sw.inst.mapOps (ImmFold.aliasOpM EM)
       let rs := pureStmts.filterMap fun (r, inst) =>
-        if r != v && decide (inst = m) then some r else none
-      match rs.find? fun r => l2Ok f ((v, .var r) :: E) G with
+        if r != v && (decide (inst = m) || decide (inst.mapOps (ImmFold.aliasOpM EM) = m)) then some r else none
+      match rs.find? fun r => l2OkFI f ((v, .var r) :: E) G with
       | some r => (v, .var r) :: E
       | none => E
-    | none => []
+    | none => base
 
 /-- Fast `repsOf` using `repForM`. -/
-def repsOfM (G : Gvn.Scope) (f : HFunc) (pureStmts : List (Nat × HInst)) (i : HInst) : List (Nat × Operand) :=
+def repsOfM (G : Gvn.Scope) (f : HFunc) (pureStmts : List (Nat × HInst)) (base : List (Nat × Operand))
+    (i : HInst) : List (Nat × Operand) :=
   i.ops.foldr (fun o E => match o with
-    | .var y => repForM G f pureStmts 3 y ++ E
-    | .imm .. => E) []
+    | .var y => repForM G f pureStmts 6 E y
+    | .imm .. => E) base
 
 /-- Lazy `l2For`: tries cheap alias candidates (`R`, `[]`, `self-pairs`, dominating pins of matching shape)
     before constructing `repForM` chains, using `G.stmtDefs` and `decPinM`/`decEqM`.  Untrusted: verified by `decOkFast`. -/
 def l2ForFast (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) (f : HFunc) (B k : Nat) (s : HStmt) (t : Operand) :
     List (Nat × Operand) :=
   let tryL (L₂ : List (Nat × Operand)) : Bool :=
-    l2Ok f L₂ G && (decSelf L₂ s t || decPinM L₂ B k s t G pins || decEqM L₂ B k s t G pins)
-  let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2Ok f [e] G)
+    l2OkFI f L₂ G && (decSelf L₂ s t || decPinM L₂ B k s t G pins || decEqM L₂ B k s t G pins)
+  let valid (L : List (Nat × Operand)) := Gvn.firstEntries (L.filter fun e => l2OkFI f [e] G)
   let rawR := byRuleM G s
   let R := valid rawR
   if tryL R then R
@@ -1214,16 +1521,17 @@ def l2ForFast (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) (f : HFunc) (B k
       | some hit => hit
       | none =>
         let pureStmts := f.blocks.flatMap fun b => b.body.filterMap fun sv => match sv.dsts with
-          | [(r, _)] => if Gvn.pureCls sv.inst then some (r, sv.inst) else none
+          | [(r, _)] => if Gvn.pureOrFrameInv sv.inst then some (r, sv.inst) else none
           | _ => none
-        let rS := repsOfM G f pureStmts s.inst
+        let rS := repsOfM G f pureStmts [] s.inst
         let candS := R ++ rS
         if tryL candS then candS
         else
           let eqs := domPins.filterMap fun p =>
             if p.2.2 == 1 then (stmtOfM G p.2.1).bind fun sr => (eqImmOf sr.inst).map fun _ => sr else none
           match (pinned ++ eqs).findSome? (fun sr =>
-              let cand := candS ++ repsOfM G f pureStmts sr.inst
+              let eR := repsOfM G f pureStmts [] sr.inst
+              let cand := R ++ repsOfM G f pureStmts eR s.inst
               if tryL cand then some cand else none) with
           | some hit => hit
           | none => R
@@ -1234,7 +1542,7 @@ def decOkFast (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) (f : HFunc) (p :
   | some (bId, k, s) =>
     s.dsts.map (·.1) == [p.1] &&
       (let L₂ := l2ForFast G pins f bId k s p.2
-       l2Ok f L₂ G && (decSelf L₂ s p.2 || decPinM L₂ bId k s p.2 G pins || decEqM L₂ bId k s p.2 G pins))
+       l2OkFI f L₂ G && (decSelf L₂ s p.2 || decPinM L₂ bId k s p.2 G pins || decEqM L₂ bId k s p.2 G pins))
   | none => false
 
 /-- Fast `decChecks` reusing precomputed `G = Gvn.Scope.of f` and `pins = pinsOfFast f G` (`decWf_of_decChecksFast`). -/
@@ -1243,7 +1551,7 @@ def decChecksFast (G : Gvn.Scope) (f : HFunc) (L : List (Nat × Operand)) : Bool
   L.all (decOkFast G pins f)
 
 theorem decWf_of_decChecksFast {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)}
-    (h : decChecksFast (Gvn.Scope.of f) f L = true) : DecWf f L := by
+    (h : decChecksFast (Gvn.Scope.of f) f L = true) : DecWfFI f L := by
   intro v t hl
   have h1 := List.all_eq_true.mp h (v, t) (Steps.mem_of_lookup hl)
   unfold decOkFast at h1
@@ -1286,7 +1594,7 @@ theorem checkFunc_sound {structs : List (String × List Ty)} {globals : List HGl
   simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
   obtain ⟨hdc, ht⟩ := h
   exact FuncSimV.trans (FuncSim.ofEqSub (BranchPrune.tail_sound ht c I hc hg))
-    (aliasSimV hP' (decWf_of_decChecksFast hP' hdc) c I)
+    (aliasSimV_fi hP' (decWf_of_decChecksFast hP' hdc) c I)
 
 private theorem constOfPure_imp {ds : List (Nat × Ty)} {m : HInst} {o : Operand}
     (h : Gvn.constOfPure ds m = some o) : Gvn.constOf ds m = some o := by
@@ -1336,11 +1644,11 @@ private theorem ruleEntryOk_of_pure {S : Gvn.Scope} {f : HFunc} {L : List (Nat �
     · exact Or.inr hr
 
 private theorem l2Ok_of_pure {f : HFunc} {G : Gvn.Scope} :
-    ∀ {L₂ : List (Nat × Operand)}, l2OkPure L₂ G = true → l2Ok f L₂ G = true
+    ∀ {L₂ : List (Nat × Operand)}, l2OkPure L₂ G = true → l2OkFI f L₂ G = true
   | [], _ => rfl
   | p :: L, h => by
     simp only [l2OkPure, Bool.and_eq_true, Bool.or_eq_true] at h
-    simp only [l2Ok, Bool.and_eq_true, Bool.or_eq_true]
+    simp only [l2OkFI, Bool.and_eq_true, Bool.or_eq_true]
     refine ⟨l2Ok_of_pure h.1, ?_⟩
     rcases h.2 with hl | hr
     · exact Or.inl hl
@@ -1407,7 +1715,7 @@ private theorem pinsOfPure_eq (f : HFunc) (G : Gvn.Scope) : pinsOfPure f G = pin
 private theorem decWf_of_witnessPure {f : HFunc} (hP : hPre f = true) {L : List (Nat × Operand)}
     {L2s : List (List (Nat × Operand))}
     (h : decChecksWitnessPure (Gvn.Scope.of f) (pinsOfPure f (Gvn.Scope.of f)) L L2s = true) :
-    DecWf f L := by
+    DecWfFI f L := by
   have hmem : ∀ p ∈ L, ∃ L₂, decOkWitnessPure (Gvn.Scope.of f) (pinsOfPure f (Gvn.Scope.of f)) p L₂ = true := by
     induction L generalizing L2s with
     | nil => intro _ hp; cases hp
@@ -1450,7 +1758,7 @@ theorem checkWitnessPure_sound {structs : List (String × List Ty)} {globals : L
   obtain ⟨⟨hP, hdc⟩, ht⟩ := h
   have hP' : hPre f = true := by simpa [Gvn.Scope.of, DomScope.hPreWith_of] using hP
   exact FuncSimV.trans (FuncSim.ofEqSub (BranchPrune.tail_sound ht c I hc hg))
-    (aliasSimV hP' (decWf_of_witnessPure hP' hdc) c I)
+    (aliasSimV_fi hP' (decWf_of_witnessPure hP' hdc) c I)
 
 /-! ## As a step -/
 
