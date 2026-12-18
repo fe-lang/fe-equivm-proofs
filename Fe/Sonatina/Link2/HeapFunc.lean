@@ -174,7 +174,7 @@ theorem specWalkOk_sound (hspecs : ∀ sp ∈ specs, SpecHolds P S fns regionLen
       by simpa [W.afterCall] using hsp, hk₀.trans hk' hG₀.2.2.2.1, ⟨fr₀, s₀, w₀, fr', henter, hsteps, hatr⟩, ?_,
       hrel.afterCall hrel' hGall.2.2.2.2.1 hGall.2.2.2.1, p, β', hpost, hβ, hf₂.world rfl rfl, hvals⟩
     rw [show r.ret = x.r.ret from (proFold_ret hfold).symm]
-    exact ValRel.worldFields (G := G') (G' := G.afterCall G') rfl rfl hGall.2.2.2.1.symm rfl _ hv
+    exact ValRel.worldFields (G := G') (G' := G.afterCall G') rfl rfl hGall.2.2.2.1.symm rfl rfl _ hv
 
 /-- Each variant of a list the checker accepts holds. -/
 theorem specsWalkOk_sound : ∀ {specs done : List HSpec},
@@ -207,7 +207,7 @@ theorem thaw_mem {id : Nat} (h : id < s.cells.size) : id ∈ (G.thaw s).frozen �
 
 theorem ValRel.thaw (c : Class) {x : Value} {h : Option Fe.Sonatina.H.Val} (hr : ValRel G s c x h) :
     ValRel (G.thaw s) s c x h :=
-  ValRel.grow (G := G) (G' := G.thaw s) (fun _ h => h) (fun _ h => h) rfl
+  ValRel.grow (G := G) (G' := G.thaw s) (fun _ h => h) (fun _ h => h) (fun _ h => h) rfl
     (fun _ _ hy hc => hc.imp (thaw_mem (Array.getElem?_eq_some_iff.mp hy).1).mpr fun h => h)
     (fun _ _ hy hc => mt (thaw_mem (Array.getElem?_eq_some_iff.mp hy).1).mp hc) c hr
 
@@ -229,7 +229,7 @@ theorem StRel.frozen {w : World} {st : Fe.Sonatina.H.State} (h : StRel G s w st)
           | some v =>
             obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
             exact ⟨n, hv, hn, hall, hld,
-              ValRel.free (G := G) (G' := { G with frozen := L }) (fun _ h => h) _ (h.objs.cellFree e he) hvr⟩ }
+              ValRel.free (G := G) (G' := { G with frozen := L }) (fun _ h => h) (fun _ _ _ _ h => h) _ (h.objs.cellFree e he) hvr⟩ }
     heap := ⟨h.heap.block, h.heap.inj, h.heap.disj, h.heap.inMem, h.heap.bytes, h.heap.size, h.heap.memGe, h.heap.memLt⟩
     writtenLt := h.writtenLt
     objWritten := h.objWritten
@@ -322,7 +322,7 @@ theorem heapFunc_sound {B : Budgets} {P : Program} {S : HSection} {fns : List Fn
     exact ⟨{ G' with frozen := G.frozen }, v, s', w', ⟨hG.1, hG.2.1, hG.2.2.1, rfl, hG.2.2.2.2⟩,
       Nat.le_trans hsp' (Nat.add_le_add_left hle _),
       ⟨hk.1, fun id hid h => hk.2.1 id hid (hfr id hid h), hk.2.2.1, hk.2.2.2⟩, hret,
-      ValRel.free (G := G') (G' := { G' with frozen := G.frozen }) (fun _ h => h) _ hcf hv, hrel'.frozen _⟩
+      ValRel.free (G := G') (G' := { G' with frozen := G.frozen }) (fun _ h => h) (fun _ _ _ _ h => h) _ hcf hv, hrel'.frozen _⟩
   · subst heq
     exact hpost hq
 

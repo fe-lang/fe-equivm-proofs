@@ -29,7 +29,7 @@ theorem le_addObj : G ≤ addObj G cid blk cs :=
 /-- A related value stays related in a ghost world that holds the objects and the heap of the first, and keeps and
     freezes the full cells the first does. -/
 theorem ValRel.grow {G G' : W} {s : InterpState} (ho : G.objs ⊆ G'.objs) (hh : G.heap ⊆ G'.heap)
-    (hst : G'.structs = G.structs)
+    (hwr : G.written ⊆ G'.written) (hst : G'.structs = G.structs)
     (hkeep : ∀ id x, s.cells[id]? = some (some x) → (id ∈ G.frozen ∨ ¬ ∃ e ∈ G.objs, e.cell = id) →
       id ∈ G'.frozen ∨ ¬ ∃ e ∈ G'.objs, e.cell = id)
     (hfr : ∀ id x, s.cells[id]? = some (some x) → id ∉ G.frozen → id ∉ G'.frozen) (c : Class) :
@@ -40,7 +40,7 @@ theorem ValRel.grow {G G' : W} {s : InterpState} (ho : G.objs ⊆ G'.objs) (hh :
       ValRel G' s c x h)
     (motive_2 := fun cs' => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs' xs hs →
       FieldsRel G' s cs' xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c x h
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -95,6 +95,23 @@ theorem ValRel.grow {G G' : W} {s : InterpState} (ho : G.objs ⊆ G'.objs) (hh :
         | _ => exact hr
       | ref r => cases r <;> cases v <;> exact hr
       | _ => cases v <;> exact hr
+  case dynString =>
+    intro x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | agg xs => cases v with
+        | agg hs =>
+          obtain ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, he, hblk, hp, hlen, henc, hsz, hfit, hlt, hwrit⟩ := hr
+          exact ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, hh he, hblk, hp, hlen, henc, hsz, hfit, hlt,
+            fun i hi => by
+              obtain ⟨lo, hi', hm, hlo, hhi⟩ := hwrit i hi
+              exact ⟨lo, hi', hwr hm, hlo, hhi⟩⟩
+        | _ => exact hr
+      | ref r => cases r <;> cases v <;> exact hr
+      | _ => cases v <;> exact hr
   case nil =>
     intro xs hs hr
     cases xs <;> cases hs <;> exact hr
@@ -122,7 +139,7 @@ theorem ValRel.grow {G G' : W} {s : InterpState} (ho : G.objs ⊆ G'.objs) (hh :
 theorem ValRel.addObj (hc : s.cells[cid]? = some none) (c : Class) {x : Value} {h : Option Fe.Sonatina.H.Val}
     (hr : ValRel G s c x h) : ValRel (addObj G cid blk cs) s c x h := by
   refine ValRel.grow (G := G) (G' := Fe.Link2.addObj G cid blk cs) (fun _ h => List.mem_cons_of_mem _ h) (fun _ h => h)
-    rfl (fun id y hy hcell => ?_) (fun _ _ _ h => h) c hr
+    (fun _ h => h) rfl (fun id y hy hcell => ?_) (fun _ _ _ h => h) c hr
   refine hcell.imp (fun h => h) fun hno ⟨e, he, hce⟩ => ?_
   rcases List.mem_cons.mp he with rfl | he
   · subst hce
@@ -312,7 +329,7 @@ theorem StRel.addFlat {s' : InterpState} {b : Nat} {x : Value} {hs : List Fe.Son
         refine (hw y (List.mem_of_getElem? hy)).load ?_
         rw [show (flatEntry cid b cs).block = b from rfl, hin (by omega)]
         exact cellsAll_slice hw hy
-      · exact ValRel.free (G := G) (G' := Fe.Link2.addObj G cid b cs) (fun _ h => h) (.agg cs)
+      · exact ValRel.free (G := G) (G' := Fe.Link2.addObj G cid b cs) (fun _ h => h) (fun _ _ _ _ h => h) (.agg cs)
           (by simpa [Class.cellFree] using flat_cellFree hf) hv
     · obtain ⟨y, hy, hrest⟩ := h.objs.cell e he
       have hlt := (Array.getElem?_eq_some_iff.mp hy).1
@@ -321,7 +338,7 @@ theorem StRel.addFlat {s' : InterpState} {b : Nat} {x : Value} {hs : List Fe.Son
       | none => exact hrest
       | some v =>
         obtain ⟨n', hv, h1, h2, h3, h4⟩ := hrest
-        exact ⟨n', hv, h1, h2, h3, ValRel.free (G := G) (G' := Fe.Link2.addObj G cid b cs) (fun _ h => h) _
+        exact ⟨n', hv, h1, h2, h3, ValRel.free (G := G) (G' := Fe.Link2.addObj G cid b cs) (fun _ h => h) (fun _ _ _ _ h => h) _
           (h.objs.cellFree e he) h4⟩
 
 end AddObj

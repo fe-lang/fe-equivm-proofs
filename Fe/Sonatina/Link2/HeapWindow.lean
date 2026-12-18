@@ -194,7 +194,7 @@ end
 
 /-- A related value of a class that says nothing of an object stays related where the full cells are kept, and those no
     object held are held by none. -/
-theorem ValRel.noObj {G G' : W} {s s' : InterpState} (hh : G.heap ⊆ G'.heap)
+theorem ValRel.noObj {G G' : W} {s s' : InterpState} (hh : G.heap ⊆ G'.heap) (hwr : G.written ⊆ G'.written)
     (hc : ∀ (id : Nat) (x : Value), s.cells[id]? = some (some x) → s'.cells[id]? = some (some x))
     (hs : ∀ (id : Nat) (x : Value), s.cells[id]? = some (some x) → (id ∈ G.frozen ∨ ¬ ∃ e ∈ G.objs, e.cell = id) →
       id ∈ G'.frozen ∨ ¬ ∃ e ∈ G'.objs, e.cell = id) (c : Class) :
@@ -204,7 +204,7 @@ theorem ValRel.noObj {G G' : W} {s s' : InterpState} (hh : G.heap ⊆ G'.heap)
       ValRel G s c x h → ValRel G' s' c x h)
     (motive_2 := fun cs => Fields.noObj cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
       FieldsRel G s cs xs hs → FieldsRel G' s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c
   case agg =>
     intro cs ih hn x h hr
     simp only [Class.noObj] at hn
@@ -246,6 +246,23 @@ theorem ValRel.noObj {G G' : W} {s s' : InterpState} (hh : G.heap ⊆ G'.heap)
         | ptr blk o =>
           obtain ⟨e, he, rest⟩ := hr
           exact ⟨e, hh he, rest⟩
+        | _ => exact hr
+      | ref r => cases r <;> cases v <;> exact hr
+      | _ => cases v <;> exact hr
+  case dynString =>
+    intro _ x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | agg xs => cases v with
+        | agg hs =>
+          obtain ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, he, hblk, hp, hlen, henc, hsz, hfit, hlt, hwrit⟩ := hr
+          exact ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, hh he, hblk, hp, hlen, henc, hsz, hfit, hlt,
+            fun i hi => by
+              obtain ⟨lo, hi', hm, hlo, hhi⟩ := hwrit i hi
+              exact ⟨lo, hi', hwr hm, hlo, hhi⟩⟩
         | _ => exact hr
       | ref r => cases r <;> cases v <;> exact hr
       | _ => cases v <;> exact hr
@@ -295,7 +312,7 @@ theorem StRel.without {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.
           | none => exact hrest
           | some v =>
             obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
-            exact ⟨n, hv, hn, hall, hld, ValRel.free (G := G) (G' := G.without blk) (fun _ h => h) _
+            exact ⟨n, hv, hn, hall, hld, ValRel.free (G := G) (G' := G.without blk) (fun _ h => h) (fun _ _ _ _ h => h) _
               (h.objs.cellFree e (mem_without.mp he).1) hvr⟩ }
     heap := ⟨h.heap.block, h.heap.inj, h.heap.disj, h.heap.inMem, h.heap.bytes, h.heap.size, h.heap.memGe, h.heap.memLt⟩
     writtenLt := h.writtenLt
@@ -325,7 +342,7 @@ theorem Inv.lend {G : W} {s s' : InterpState} {base : Nat} {P : Program} {b : Bo
     · exact h e (mem_without.mp he).1
   have hval : ∀ {c : Class}, c.noObj = true → ∀ {x h}, ValRel G s c x h →
       ValRel (addObj (G.without blk) s.cells.size blk cs) s' c x h := fun {c} hcn {x h} hv =>
-    ValRel.noObj (G := G) (G' := addObj (G.without blk) s.cells.size blk cs) (fun _ h => h) hcell
+    ValRel.noObj (G := G) (G' := addObj (G.without blk) s.cells.size blk cs) (fun _ h => h) (fun _ h => h) hcell
       (fun id x hx hcl => hcl.imp (fun h => h) fun hno ⟨e, he, hce⟩ =>
       hne (Array.getElem?_eq_some_iff.mp hx).1 (fun e he hce => hno ⟨e, he, hce⟩) e he hce) c hcn hv
   refine ⟨h.work, h.pending, h.borrows, h.sessions, fun v c hv => ?_, h.rho, ?_, h.varsIn, h.body, h.flags, h.envSize,
@@ -340,7 +357,7 @@ theorem Inv.lend {G : W} {s s' : InterpState} {base : Nat} {P : Program} {b : Bo
       refine ⟨id, h1, h2, Nat.lt_of_lt_of_le h3 hsz, hne h3 h4, fun o c hl => ?_⟩
       obtain ⟨h6, y, h7, h8⟩ := h5 o c hl
       exact ⟨h6, y, hcell id y h7, ValRel.free (G := G) (G' := addObj (G.without blk) s.cells.size blk cs)
-        (fun _ h => h) c h6 h8⟩
+        (fun _ h => h) (fun _ _ _ _ h => h) c h6 h8⟩
     · have := hr (k, .obj z) (mem_of_lookup hk)
       cases this
 
@@ -791,7 +808,7 @@ theorem window_sound {f : HFunc} {fns : List FnRec} {specs : List HSpec} {budget
   have hrel₁ := StRel.addFlat (cid := s.cells.size) (cs := sliceCs) (b := bk') (s' := s₁)
     (x := .agg #[.ptr addr, .int len]) (hs := [.ptr bk off, .int 256 len]) (hrel.without bk') rfl (by decide) hblk
     (fun e he => (mem_without.mp he).2) hcell hnew hcells
-    (ValRel.free (G := G) (G' := G.without bk') (fun _ h => h) (.agg sliceCs) rfl hR)
+    (ValRel.free (G := G) (G' := G.without bk') (fun _ h => h) (fun _ _ _ _ h => h) (.agg sliceCs) rfl hR)
   have hinv₁ := hinv.lend (s' := s₁) (blk := bk') (cs := sliceCs) hno (by omega) hcells
   have hG₁ : G₀ ≤ addObj (G.without bk') s.cells.size bk' sliceCs := lend_le hG₀ hno₀
   have hk₁ : CellsKeep base s₀ s₁ G₀ (addObj (G.without bk') s.cells.size bk' sliceCs) :=

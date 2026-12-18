@@ -3,6 +3,8 @@ import Fe.Sonatina.Link2.Entry
 import Fe.Sonatina.Link2.Obj
 import Fe.Sonatina.Link2.MapEntry
 import Fe.Sonatina.Link2.LibFunc
+import Fe.Sonatina.Link2.DynStringLit
+import Fe.Sonatina.Link2.SolSlotWrite
 
 /-!
 # The checker of one U function against one normalized body (`s4/link2/POC-PLAN.md` §3.1, tips T2c, T4c7)
@@ -75,7 +77,8 @@ def segsOf (r : FnRec) (bu : Nat) (body : List HStmt) : List Statement → Nat �
       else none
     | _ => none
 
-/-- Non-walk statement kinds (0, 1, or 2 U instructions): templates, ops, budgeted calls (`callOkB`), slots, objects. -/
+/-- Non-walk statement kinds (0, 1, or 2 U instructions): templates, ops, budgeted calls (`callOkB`), slots, objects,
+    and 0-instruction promoted `DynString` drops (`dynStringDropOk`). -/
 def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
     (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
   match seg with
@@ -91,16 +94,22 @@ def stmtNonWalkOk (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r :
         | none =>
           match slotOk P b r a st seg with
           | some a' => some a'
-          | none => objOk structs P b r a st seg
+          | none =>
+            match objOk structs P b r a st seg with
+            | some a' => some a'
+            | none => if seg.isEmpty then DynString.dynStringDropOk P b r a st else none
   | _ => none
 
 /-- Budgeted statement checker: non-walk statement kinds, then compositional `.storage`/`.transient` path walk
-    (`statePathOk`, any length `≥ 1`). -/
+    (`statePathOk`, any length `≥ 1`), then `DynString` literal allocation (`dynStringLitStmtOk`). -/
 def stmtOkB (B : Budgets) (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement)
     (seg : List HStmt) (structs : List (String × List Fe.Sonatina.Ty) := []) : Option Abs :=
   match stmtNonWalkOk B P fns b r a st seg structs with
   | some a' => some a'
-  | none => statePathOk B (budgetOf B r.symbol) P fns b r a st seg
+  | none =>
+    match statePathOk B (budgetOf B r.symbol) P fns b r a st seg with
+    | some a' => some a'
+    | none => DynString.dynStringLitStmtOk B (budgetOf B r.symbol) structs P b r a st seg
 
 /-- The checker's statement kinds at zero budget (`B := []`). -/
 def stmtOk (P : Program) (fns : List FnRec) (b : Body) (r : FnRec) (a : Abs) (st : Statement) (seg : List HStmt)

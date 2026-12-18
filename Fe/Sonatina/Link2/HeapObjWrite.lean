@@ -13,15 +13,17 @@ namespace Fe.Link2
 open Ethereum Ethereum.EVM Fe Fe.EVM Fe.IR Fe.Sem
 open Fe.Sonatina.H (MByte)
 
-/-- A value of a class that reads no cell stays related in other cells and in a ghost world that holds the heap. -/
-theorem ValRel.free {G G' : W} {s s' : InterpState} (hh : ∀ e ∈ G.heap, e ∈ G'.heap) (c : Class) :
+/-- A value of a class that reads no cell stays related in other cells and in a ghost world that holds the heap
+    and its written ranges. -/
+theorem ValRel.free {G G' : W} {s s' : InterpState} (hh : ∀ e ∈ G.heap, e ∈ G'.heap)
+    (hwr : ∀ b lo hi, (∃ e ∈ G.heap, e.block = b) → (b, lo, hi) ∈ G.written → (b, lo, hi) ∈ G'.written) (c : Class) :
     c.cellFree = true → ∀ {x : Value} {h : Option Fe.Sonatina.H.Val}, ValRel G s c x h → ValRel G' s' c x h := by
   refine Class.rec
     (motive_1 := fun c => c.cellFree = true → ∀ {x : Value} {h : Option Fe.Sonatina.H.Val},
       ValRel G s c x h → ValRel G' s' c x h)
     (motive_2 := fun cs => Fields.cellFree cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
       FieldsRel G s cs xs hs → FieldsRel G' s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c
   case agg =>
     intro cs ih hc x h hr
     simp only [Class.cellFree] at hc
@@ -52,6 +54,23 @@ theorem ValRel.free {G G' : W} {s s' : InterpState} (hh : ∀ e ∈ G.heap, e �
         | ptr blk o =>
           obtain ⟨e, he, rest⟩ := hr
           exact ⟨e, hh e he, rest⟩
+        | _ => exact hr
+      | ref r => cases r <;> cases v <;> exact hr
+      | _ => cases v <;> exact hr
+  case dynString =>
+    intro _ x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | agg xs => cases v with
+        | agg hs =>
+          obtain ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, he, hblk, hp, hlen, henc, hsz, hfit, hlt, hwrit⟩ := hr
+          exact ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, hh e he, hblk, hp, hlen, henc, hsz, hfit, hlt,
+            fun i hi => by
+              obtain ⟨lo, hi', hm, hlo, hhi⟩ := hwrit i hi
+              exact ⟨lo, hi', hwr blk lo hi' ⟨e, he, hblk⟩ hm, hlo, hhi⟩⟩
         | _ => exact hr
       | ref r => cases r <;> cases v <;> exact hr
       | _ => cases v <;> exact hr
@@ -113,8 +132,10 @@ theorem StRel.objWrite {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H
     cases hmb'
     rw [hkind] at hk'
     cases hk'
-  let G₀ : W := { G with objs := G.objs.filter (·.block != e.block), written := [] }
+  let G₀ : W := { G with objs := G.objs.filter (·.block != e.block), written := G.written.filter (·.1 != e.block) }
   have hmem₀ : ∀ e' : ObjEntry, e' ∈ G₀.objs ↔ e' ∈ G.objs ∧ e'.block ≠ e.block := fun e' => by
+    simp [G₀, List.mem_filter]
+  have hwr₀ : ∀ b lo hi, (b, lo, hi) ∈ G₀.written ↔ (b, lo, hi) ∈ G.written ∧ b ≠ e.block := fun b lo hi => by
     simp [G₀, List.mem_filter]
   have hrel₀ : StRel G₀ s w st :=
     { world := hrel.world
@@ -132,15 +153,20 @@ theorem StRel.objWrite {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H
             | some v =>
               obtain ⟨n', hv, hsz, hwr', hld, hvr⟩ := hrest
               exact ⟨n', hv, hsz, hwr', hld,
-                ValRel.free (G := G) (G' := G₀) (fun _ h => h) _ (hrel.objs.cellFree e' ((hmem₀ e').mp h).1) hvr⟩ }
+                ValRel.free (G := G) (G' := G₀) (fun _ h => h)
+                  (fun b lo hi ⟨h', hh', hbk⟩ hw => (hwr₀ b lo hi).mpr ⟨hw, hbk ▸ hheap h' hh'⟩) _
+                  (hrel.objs.cellFree e' ((hmem₀ e').mp h).1) hvr⟩ }
       heap :=
         { block := hrel.heap.block, inj := hrel.heap.inj, disj := hrel.heap.disj,
-          inMem := hrel.heap.inMem, bytes := (fun _ _ _ _ ⟨_, _, h, _⟩ => nomatch h),
+          inMem := hrel.heap.inMem,
+          bytes := fun h hh i hi ⟨lo, hi', hm, hlo, hhi⟩ =>
+            hrel.heap.bytes h hh i hi ⟨lo, hi', ((hwr₀ h.block lo hi').mp hm).1, hlo, hhi⟩,
           size := hrel.heap.size, memGe := hrel.heap.memGe, memLt := hrel.heap.memLt }
-      writtenLt := (fun _ _ _ h => nomatch h), objWritten := (fun _ _ _ h _ => nomatch h),
+      writtenLt := fun b lo hi hw => hrel.writtenLt b lo hi ((hwr₀ b lo hi).mp hw).1,
+      objWritten := fun b lo hi hw ho => hrel.objWritten b lo hi ((hwr₀ b lo hi).mp hw).1 ho,
       req := hrel.req, sum := hrel.sum }
   have hrelW := StRel.writeUnrelated (b := e.block) (o := o) (cs := cs) hrel₀
-    (fun e' h => ((hmem₀ e').mp h).2) hheap (fun _ _ _ h => nomatch h)
+    (fun e' h => ((hmem₀ e').mp h).2) hheap (fun b lo hi hw => ((hwr₀ b lo hi).mp hw).2)
   have hb_ne : ∀ b', b' ≠ e.block → (st.write (.at e.block o) cs).blocks[b']? = st.blocks[b']? := by
     intro b' hne
     rw [Fe.Sonatina.H.write_blocks_get?]
@@ -210,7 +236,7 @@ theorem StRel.objWrite {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H
               | some v =>
                 obtain ⟨n', hv, hsz, hwr', hld, hvr⟩ := hrest
                 exact ⟨n', hv, hsz, hwr', hld,
-                  ValRel.free (G := G₀) (G' := G) (fun _ h => h) _ (hrel.objs.cellFree e' he') hvr⟩ }
+                  ValRel.free (G := G₀) (G' := G) (fun _ h => h) (fun b lo hi _ hw => ((hwr₀ b lo hi).mp hw).1) _ (hrel.objs.cellFree e' he') hvr⟩ }
       heap :=
         { block := fun h hh => by
             obtain ⟨blk, hblk, rest⟩ := hrel.heap.block h hh

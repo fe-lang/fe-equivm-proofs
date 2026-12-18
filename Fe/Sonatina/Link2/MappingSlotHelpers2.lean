@@ -2474,7 +2474,7 @@ private theorem frame_setVal_work_succ (fr : Frame) (w : List Item) (v : ValueId
     ({ fr with work := w }.setVal v val).succ = (fr.setVal v val).succ := rfl
 
 /-- `fromRawPartsN_sound`, the suspended frame holding no lane copy as well. -/
-theorem fromRawPartsN_soundQ {P : Program} {regionLen : Nat}
+theorem fromRawPartsN_sound_quiet {P : Program} {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv}
     {gN : FuncId} {caller : Frame} {resV : ValueId} {addr len : Nat}
     {s : InterpState} {w : World} {rest : List Frame}
@@ -2484,7 +2484,8 @@ theorem fromRawPartsN_soundQ {P : Program} {regionLen : Nat}
     (hresV : resV < caller.env.size)
     (hflC : NoFlags caller.body)
     (hblkC : ∃ blk st, caller.body.blocks[caller.block]? = some blk ∧ blk.statements[caller.stmt]? = some st) :
-    ∃ (rt : RootInfo) (suspended : Frame), frameCopies suspended = #[] ∧
+    ∃ (rt : RootInfo) (suspended : Frame),
+      frameCopies suspended = #[] ∧
       let s1 : InterpState := { s with cells := s.cells.push (some (.agg #[.ptr addr, .int len])), tys := s.tys.push rt.ty }
       let caller' : Frame := ({ caller with pending := none, sessions := caller.sessions.push (resV, suspended, #[]) }.setVal resV (.ref (.cell s.cells.size []))).succ
       (∃ fr0, EnterOk P (specHost regionLen creations) I gN #[.ptr addr, .int len] #[] s w fr0
@@ -2585,8 +2586,7 @@ theorem fromRawPartsN_soundQ {P : Program} {regionLen : Nat}
     let fr0_3 := fr0_2.succ
     let fr0_4 := (fr0_3.setVal v4 (.ref (.cell s.cells.size []))).succ
     let suspended : Frame := fr0_4.goto 1
-    refine ⟨rt, suspended, by simp [frameCopies, workCopies, sessionsCopies, suspended, fr0_4, fr0_3, fr0_2, fr0_1, fr0,
-      frInit, frame0, Frame.setVal, Frame.goto, Frame.succ], ⟨fr0, hent, ?_⟩, ?_⟩
+    refine ⟨rt, suspended, by simp [frameCopies, workCopies, sessionsCopies, suspended, Frame.goto, fr0_4, fr0_3, fr0_2, fr0_1, fr0, frInit, frame0, Frame.succ, Frame.setVal], ⟨fr0, hent, ?_⟩, ?_⟩
     · -- bb0 -> yield
       have h0_0 : blk0.statements[0]? = some ⟨sid2, .define v2 (.aggregateMake tyAgg fields)⟩ := by simp [← Array.getElem?_toList, hs0]
       have h0_1 : blk0.statements[1]? = some ⟨sid3, .define v3 (.forward op2)⟩ := by simp [← Array.getElem?_toList, hs0]
@@ -2743,9 +2743,11 @@ theorem fromRawPartsN_sound {P : Program} {regionLen : Nat}
         (∃ blk st, cEnd.body.blocks[cEnd.block]? = some blk ∧ blk.statements[cEnd.stmt]? = some st) →
         Steps P (specHost regionLen creations) I ⟨suspended :: cEnd :: restE⟩ sE wE
           ⟨{ cEnd with pending := none, work := [] }.succ :: restE⟩ sE wE) := by
-  obtain ⟨rt, suspended, -, h⟩ := fromRawPartsN_soundQ (regionLen := regionLen) (creations := creations) (I := I)
-    (addr := addr) (len := len) (s := s) (w := w) (rest := rest) hnOk hpend hnoSess hresV hflC hblkC
-  exact ⟨rt, suspended, h⟩
+  obtain ⟨rt, susp, _, h1, h2⟩ := fromRawPartsN_sound_quiet hnOk hpend hnoSess hresV hflC hblkC
+  exact ⟨rt, susp, h1, h2⟩
+
+/-- Alias for `fromRawPartsN_sound_quiet`. -/
+abbrev fromRawPartsN_soundQ := @fromRawPartsN_sound_quiet
 
 /-! ### 9. N-only `<MemBuffer as Drop>::drop` (and `dealloc<u8>` / `cast<u8, u8>`) -/
 

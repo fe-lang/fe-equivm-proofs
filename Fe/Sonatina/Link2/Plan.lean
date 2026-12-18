@@ -51,6 +51,8 @@ inductive Class where
   | obj (target : Class)
   /-- T5d: a byte address in a heap allocation, carried as an H pointer into the block that holds it. -/
   | memWord
+  /-- M5b: `core::abi::DynString` (`{ptr, len, encoded_size}`), carried as an aggregate with tracked written heap tail. -/
+  | dynString
   deriving Repr, DecidableEq, Inhabited
 
 /-- The classes of an aggregate's fields, in order. -/

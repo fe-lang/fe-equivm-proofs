@@ -112,7 +112,7 @@ theorem stmtFacts_sound (ha : stmtNonWalkOk [] C.P C.fns C.b C.r a st seg S.modu
     cases hrun
     cases hF
     obtain ⟨G', s', w', fr', h1, h2, h3, h4, h5, h6, h7⟩ := stmt0_sound (rest := rest)
-      (host := specHost regionLen creations) (I := I) (hok := by unfold stmtOkB; rw [ha]) hinv hat hrel
+      (regionLen := regionLen) (creations := creations) (I := I) (hok := by unfold stmtOkB; rw [ha]) hinv hat hrel
     exact ⟨G', s', w', fr', β, h1, h2, h3, h4, h5, h6, h7, List.prefix_refl β,
       hf.mono h1 (Nat.le_refl _) fun _ _ => rfl⟩
   | [i], ha, hF, hrun =>

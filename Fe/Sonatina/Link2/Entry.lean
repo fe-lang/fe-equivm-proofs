@@ -1109,11 +1109,13 @@ private theorem fieldClass_ne_snap {P : Program} {n : Nat} {t : TypeId} {c : Cla
     cases P.types[t]? with
     | none => simp
     | some ti =>
-      intro h
-      dsimp only at h
-      split at h
-      case h_4 => split at h <;> cases h
-      all_goals simp at h
+      by_cases hds : ti.dynString = true
+      · simp [hds]
+      · simp only [hds, Bool.false_eq_true, ↓reduceIte]
+        intro h
+        split at h
+        case h_4 => split at h <;> cases h
+        all_goals simp at h
 
 private theorem classOf_snap_view {P : Program} {ty : TypeId} {c : Class} (h : classOf P ty = some (.snap c)) :
     ∃ target, (P.types[ty]?).map (·.kind) = some (.capability .view target) := by

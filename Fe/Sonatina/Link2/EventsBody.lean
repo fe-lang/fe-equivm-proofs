@@ -187,28 +187,6 @@ theorem StRel.writeTempObjWritten {G : W} {s : InterpState} {w : World} {st : Fe
     obtain ⟨mbH, hmbH, hkindH, _⟩ := hrel.heap.block e he
     rw [heq, hmbObj] at hmbH
     cases hmbH; rw [hkindObj] at hkindH; cases hkindH
-  have hrel0 : StRel { G with written := [] } s w st :=
-    { world := hrel.world
-      objs :=
-        { inj := hrel.objs.inj, cellFree := hrel.objs.cellFree, tyMatch := hrel.objs.tyMatch,
-          frags := hrel.objs.frags, block := hrel.objs.block,
-          cell := fun e he => by
-            obtain ⟨x, hx, hrest⟩ := hrel.objs.cell e he
-            refine ⟨x, hx, ?_⟩
-            cases x with
-            | none => exact hrest
-            | some v =>
-              obtain ⟨n', hv, hsz, hwr', hld, hvr⟩ := hrest
-              exact ⟨n', hv, hsz, hwr', hld,
-                ValRel.worldFields (G := G) (G' := { G with written := [] }) rfl rfl rfl rfl _ hvr⟩ }
-      heap :=
-        { block := hrel.heap.block, inj := hrel.heap.inj, disj := hrel.heap.disj,
-          inMem := hrel.heap.inMem, bytes := (fun _ _ _ _ h => nomatch h),
-          size := hrel.heap.size, memGe := hrel.heap.memGe, memLt := hrel.heap.memLt }
-      writtenLt := (fun _ _ _ h => nomatch h), objWritten := (fun _ _ _ h _ => nomatch h),
-      req := hrel.req, sum := hrel.sum }
-  have hrelW := StRel.writeUnrelated (b := objBlk) (o := 0) (cs := bs) hrel0
-    hobjDisj hheapDisj (fun _ _ _ h => nomatch h)
   have hblk_ne : ∀ b', b' ≠ objBlk → (st.write (.at objBlk 0) bs).blocks[b']? = st.blocks[b']? := by
     intro b' hne
     rw [Fe.Sonatina.H.write_blocks_get?]
@@ -219,20 +197,79 @@ theorem StRel.writeTempObjWritten {G : W} {s : InterpState} {w : World} {st : Fe
       (st.write (.at objBlk 0) bs).cellsAt b' o' k' = st.cellsAt b' o' k' := by
     intro b' o' k' hne
     simp only [Fe.Sonatina.H.State.cellsAt, hblk_ne b' hne]
+  have haddr_w : (st.write (.at objBlk 0) bs).addrOf = st.addrOf :=
+    Fe.Sonatina.H.addrOf_write st (.at objBlk 0) bs
+  have hsz_write : (st.write (.at objBlk 0) bs).blocks.size = st.blocks.size :=
+    Fe.Sonatina.H.write_blocks_size st objBlk 0 bs
+  have hload_ne : ∀ b', b' ≠ objBlk → ∀ o' ty, (st.write (.at objBlk 0) bs).load b' o' ty = st.load b' o' ty := by
+    intro b' hne o' ty; simp [Fe.Sonatina.H.State.load, hcells_ne b' o' _ hne, haddr_w]
+  have hfold_congr : ∀ {α β : Type} {f g : α → β → Option α} {l : List β} {a : α},
+      (∀ acc x, x ∈ l → f acc x = g acc x) → l.foldlM f a = l.foldlM g a := by
+    intro α β f g l
+    induction l with
+    | nil => intro _ _; rfl
+    | cons x xs ih =>
+      intro a hfg; simp only [List.foldlM_cons, hfg a x (.head _)]
+      cases g a x with
+      | none => rfl
+      | some a' => exact ih fun acc y hy => hfg acc y (.tail _ hy)
+  have hloadTy_ne : ∀ structs b', b' ≠ objBlk → ∀ fuel o' ty,
+      (st.write (.at objBlk 0) bs).loadTy structs b' fuel o' ty = st.loadTy structs b' fuel o' ty := by
+    intro structs b' hne fuel
+    induction fuel with
+    | zero => intro o' ty; cases ty <;> simp [Fe.Sonatina.H.State.loadTy, hload_ne b' hne]
+    | succ fuel ih =>
+      intro o' ty
+      cases ty with
+      | int _ | ptr _ | objRef _ => simp [Fe.Sonatina.H.State.loadTy, hload_ne b' hne]
+      | struct _ | array _ _ | unit | constRef _ | enum _ =>
+        unfold Fe.Sonatina.H.State.loadTy
+        congr 1; funext tys; congr 1
+        exact hfold_congr fun acc t _ => by rw [ih]
+  have hloadV_ne : ∀ structs b', b' ≠ objBlk → ∀ fuel o' ty,
+      (st.write (.at objBlk 0) bs).loadV structs b' fuel o' ty = st.loadV structs b' fuel o' ty := by
+    intro structs b' hne fuel
+    induction fuel with
+    | zero => intro o' ty; cases ty <;> simp [Fe.Sonatina.H.State.loadV, hcells_ne b' _ _ hne, hload_ne b' hne]
+    | succ fuel ih =>
+      intro o' ty
+      cases ty with
+      | int _ | ptr _ | objRef _ => simp [Fe.Sonatina.H.State.loadV, hcells_ne b' _ _ hne, hload_ne b' hne]
+      | enum name =>
+        unfold Fe.Sonatina.H.State.loadV
+        congr 1; funext ⟨tb, vs⟩; dsimp only; rw [ih]; congr 1; funext ⟨tag, _⟩
+        cases tag with
+        | int _ t =>
+          dsimp only; split
+          · congr 1; funext tys; congr 1; exact hfold_congr fun acc t' _ => by rw [ih]
+          · rfl
+        | _ => rfl
+      | struct _ | array _ _ | unit | constRef _ =>
+        unfold Fe.Sonatina.H.State.loadV
+        congr 1; funext tys; congr 1; exact hfold_congr fun acc t _ => by rw [ih]
   exact
-    { world := hrelW.world
+    { world := ⟨hrel.world.1, hrel.world.2.1, hrel.world.2.2.1, hrel.world.2.2.2.1, hrel.world.2.2.2.2⟩
       objs :=
-        { inj := hrelW.objs.inj, cellFree := hrelW.objs.cellFree, tyMatch := hrelW.objs.tyMatch,
-          frags := hrelW.objs.frags, block := hrelW.objs.block,
+        { inj := hrel.objs.inj, cellFree := hrel.objs.cellFree, tyMatch := hrel.objs.tyMatch,
+          frags := fun e he blk hblk => by
+            rw [hblk_ne e.block (hobjDisj e he)] at hblk
+            intro c hc b' o' i hfrag
+            rw [hsz_write]; exact hrel.objs.frags e he blk hblk c hc b' o' i hfrag
+          block := fun e he => by
+            obtain ⟨n', hsz', mb, hmb, hk, hmsz, hlen', hblt⟩ := hrel.objs.block e he
+            exact ⟨n', hsz', mb, by rw [hblk_ne e.block (hobjDisj e he)]; exact hmb, hk, hmsz, hlen', hblt⟩
           cell := fun e he => by
-            obtain ⟨x, hx, hrest⟩ := hrelW.objs.cell e he
+            have hne := hobjDisj e he
+            obtain ⟨x, hx, hrest⟩ := hrel.objs.cell e he
             refine ⟨x, hx, ?_⟩
             cases x with
-            | none => exact hrest
+            | none => intro n' hsz'; rw [hcells_ne e.block 0 n' hne]; exact hrest n' hsz'
             | some v =>
-              obtain ⟨n', hv, hsz, hwr', hld, hvr⟩ := hrest
-              exact ⟨n', hv, hsz, hwr', hld,
-                ValRel.worldFields (G := { G with written := [] }) (G' := G) rfl rfl rfl rfl _ hvr⟩ }
+              obtain ⟨n', hv, hsz', hwr', hld, hvr⟩ := hrest
+              refine ⟨n', hv, hsz', by rw [hcells_ne e.block 0 n' hne]; exact hwr', ?_, hvr⟩
+              unfold LoadAt at hld ⊢
+              simp only [hloadTy_ne G.structs e.block hne, hloadV_ne G.structs e.block hne]
+              exact hld }
       heap :=
         { block := fun e he => by
             obtain ⟨mb, hmb, hk, hsz⟩ := hrel.heap.block e he
@@ -247,8 +284,8 @@ theorem StRel.writeTempObjWritten {G : W} {s : InterpState} {w : World} {st : Fe
           size := hrel.heap.size
           memGe := hrel.heap.memGe
           memLt := hrel.heap.memLt }
-      req := hrelW.req
-      sum := hrelW.sum
+      req := hrel.req
+      sum := hrel.sum
       writtenLt := fun b' lo hi hm => by
         rw [Fe.Sonatina.H.write_blocks_size]; exact hrel.writtenLt b' lo hi hm
       objWritten := fun b' lo hi hm hiso => by

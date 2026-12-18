@@ -105,7 +105,7 @@ mutual
 def Class.byteSize : Class → Option Nat
   | .word _ _ | .stateRef _ | .str | .statePtr _ | .laneRef .. | .obj _ | .zeroRef | .memWord => some 32
   | .agg cs => Fields.byteSize cs
-  | .erased | .erasedCap | .snap _ => none
+  | .erased | .erasedCap | .snap _ | .dynString => none
 
 def Fields.byteSize : Fields → Option Nat
   | .nil => some 0
@@ -262,6 +262,15 @@ def ValRel (W : W) (s : InterpState) : Class → Value → Option Fe.Sonatina.H.
     ∃ e ∈ W.objs, e.cell = id ∧ e.block = blk ∧ partAt W.structs e.cls e.ty path = some (c, o)
   | .memWord, .ptr n, some (.ptr blk o) =>
     ∃ e ∈ W.heap, e.block = blk ∧ o ≤ e.len ∧ n = e.addr + o
+  | .dynString, .agg xs, some (.agg hs) =>
+    ∃ p len encSize blk off lenU encSizeU e,
+      xs = #[.ptr p, .int len, .int encSize] ∧
+      hs = [.ptr blk off, .int 256 lenU, .int 256 encSizeU] ∧
+      e ∈ W.heap ∧ e.block = blk ∧ p = e.addr + off ∧
+      len = (lenU : Int) ∧ encSize = (encSizeU : Int) ∧
+      encSizeU = 32 + ((lenU + 31) / 32) * 32 ∧
+      off + encSizeU ≤ e.len ∧ encSizeU < 2 ^ 256 ∧
+      ∀ i < encSizeU, Written W blk (off + i)
   | _, _, _ => False
 
 /-- The fields of a struct or tuple against an aggregate's, each under its class. -/
@@ -297,7 +306,7 @@ theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
       ValRel G s c x h → ValRel G s' c x h)
     (motive_2 := fun cs => Fields.cellFree cs = true → ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val),
       FieldsRel G s cs xs hs → FieldsRel G s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c
   case agg =>
     intro cs ih hc x h hr
     simp only [Class.cellFree] at hc
@@ -341,16 +350,17 @@ theorem ValRel.cells {G : W} {s s' : InterpState} (c : Class) :
         | _ => cases v <;> exact hr
       | _ => cases v <;> exact hr
 
-/-- `ValRel` depends only on `objs`, `heap`, `frozen`, and `structs` of `W`. -/
+/-- `ValRel` depends only on `objs`, `heap`, `written`, `frozen`, and `structs` of `W`. -/
 theorem ValRel.worldFields {G G' : W} {s : InterpState}
     (ho : G'.objs = G.objs) (hh : G'.heap = G.heap) (hf : G'.frozen = G.frozen) (hs : G'.structs = G.structs)
+    (hwr : G'.written = G.written)
     (c : Class) : ∀ {x : Value} {h : Option Fe.Sonatina.H.Val}, ValRel G s c x h → ValRel G' s c x h := by
   intro x h
   refine Class.rec
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G' s c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs' : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs' →
       FieldsRel G' s cs xs hs')
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c x h
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -402,6 +412,24 @@ theorem ValRel.worldFields {G G' : W} {s : InterpState}
         | ptr blk o =>
           obtain ⟨e, he, rest⟩ := hr
           exact ⟨e, by rwa [hh], rest⟩
+        | _ => exact hr
+      | ref r => cases r <;> cases v <;> exact hr
+      | _ => cases v <;> exact hr
+  case dynString =>
+    intro x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | agg xs =>
+        cases v with
+        | agg hs' =>
+          obtain ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, he, hblk, hp, hlen, henc, hsz, hfit, hlt, hwrit⟩ := hr
+          exact ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, by rwa [hh], hblk, hp, hlen, henc, hsz, hfit, hlt,
+            fun i hi => by
+              obtain ⟨lo, hi', hm, hlo, hhi⟩ := hwrit i hi
+              exact ⟨lo, hi', by rwa [hwr], hlo, hhi⟩⟩
         | _ => exact hr
       | ref r => cases r <;> cases v <;> exact hr
       | _ => cases v <;> exact hr
@@ -477,7 +505,7 @@ theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsK
     (motive_1 := fun c => ∀ (x : Value) (h : Option Fe.Sonatina.H.Val), ValRel G s c x h → ValRel G' s' c x h)
     (motive_2 := fun cs => ∀ (xs : List Value) (hs : List Fe.Sonatina.H.Val), FieldsRel G s cs xs hs →
       FieldsRel G' s' cs xs hs)
-    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?nil ?cons c x h
+    ?word ?erased ?erasedCap ?stateRef ?agg ?snap ?str ?zeroRef ?laneRef ?statePtr ?obj ?memWord ?dynString ?nil ?cons c x h
   case agg =>
     intro cs ih x h hr
     cases h with
@@ -538,6 +566,24 @@ theorem ValRel.mono {G G' : W} {s s' : InterpState} (hW : G ≤ G') (hk : CellsK
         | ptr blk o =>
           obtain ⟨e, he, rest⟩ := hr
           exact ⟨e, hW.2.1 e he, rest⟩
+        | _ => exact hr
+      | ref r => cases r <;> cases v <;> exact hr
+      | _ => cases v <;> exact hr
+  case dynString =>
+    intro x h hr
+    cases h with
+    | none => cases x with
+      | ref r => cases r <;> exact hr
+      | _ => exact hr
+    | some v => cases x with
+      | agg xs =>
+        cases v with
+        | agg hs =>
+          obtain ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, he, hblk, hp, hlen, henc, hsz, hfit, hlt, hwrit⟩ := hr
+          exact ⟨p, len, encSize, blk, off, lenU, encSizeU, e, hxs, hhs, hW.2.1 e he, hblk, hp, hlen, henc, hsz, hfit, hlt,
+            fun i hi => by
+              obtain ⟨lo, hi', hm, hlo, hhi⟩ := hwrit i hi
+              exact ⟨lo, hi', hW.2.2.1 _ hm, hlo, hhi⟩⟩
         | _ => exact hr
       | ref r => cases r <;> cases v <;> exact hr
       | _ => cases v <;> exact hr
@@ -612,7 +658,8 @@ def fieldClass (P : Program) : Nat → TypeId → Option Class
   | n + 1, ty =>
     match P.types[ty]? with
     | some info =>
-      match info.kind with
+      if info.dynString then some .dynString
+      else match info.kind with
       | .int bits signed => some (.word bits signed)
       | .bool => some (.word 1 false)
       | .string _ => some .str
@@ -1061,7 +1108,7 @@ theorem StRel.forCall {G : W} {s : InterpState} {w : World} {st : Fe.Sonatina.H.
           | some v =>
             obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
             exact ⟨n, hv, hn, hall, hld,
-              ValRel.worldFields (G := G) (G' := G.forCall G.frozen st.heapReq) rfl rfl rfl rfl _ hvr⟩ }
+              ValRel.worldFields (G := G) (G' := G.forCall G.frozen st.heapReq) rfl rfl rfl rfl rfl _ hvr⟩ }
     heap := ⟨h.heap.block, h.heap.inj, h.heap.disj, h.heap.inMem, h.heap.bytes, h.heap.size, h.heap.memGe, h.heap.memLt⟩
     writtenLt := h.writtenLt
     objWritten := h.objWritten
@@ -1088,7 +1135,7 @@ theorem StRel.afterCall {G G_out : W} {s s' : InterpState} {w w' : World} {st st
           | some v =>
             obtain ⟨n, hv, hn, hall, hld, hvr⟩ := hrest
             exact ⟨n, hv, hn, hall, hld,
-              ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hfr.symm rfl _ hvr⟩ }
+              ValRel.worldFields (G := G_out) (G' := G.afterCall G_out) rfl rfl hfr.symm rfl rfl _ hvr⟩ }
     heap := ⟨h_out.heap.block, h_out.heap.inj, h_out.heap.disj, h_out.heap.inMem, h_out.heap.bytes, h_out.heap.size, h_out.heap.memGe, h_out.heap.memLt⟩
     writtenLt := h_out.writtenLt
     objWritten := h_out.objWritten
@@ -1134,10 +1181,10 @@ theorem ArgsRel.forCall {G : W} {s : InterpState} {r : FnRec} {args : Array Valu
   cases inp with
   | param i =>
     obtain ⟨a, ha, hv⟩ := hi
-    exact ⟨a, ha, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ hv⟩
+    exact ⟨a, ha, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl rfl _ hv⟩
   | effect q =>
     obtain ⟨ref, hr, hv⟩ := hi
-    exact ⟨ref, hr, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ hv⟩
+    exact ⟨ref, hr, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl rfl _ hv⟩
 
 /-- How H's exit (left) ends against the spec's (right): the same exit; a successful halt with the same data, the
     worlds the same but for memory; a revert with `Panic(code)`'s payload against the panic. -/
@@ -1335,12 +1382,12 @@ theorem ArgsRelB.forCall {G : W} {s : InterpState} {r : FnRec} {args : Array Val
     cases cls with
     | snap c =>
       rcases hv with h1 | ⟨hnr, h2⟩
-      · exact ⟨a, ha, .inl (ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ h1)⟩
-      · exact ⟨a, ha, .inr ⟨hnr, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ h2⟩⟩
-    | _ => exact ⟨a, ha, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ hv⟩
+      · exact ⟨a, ha, .inl (ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl rfl _ h1)⟩
+      · exact ⟨a, ha, .inr ⟨hnr, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl rfl _ h2⟩⟩
+    | _ => exact ⟨a, ha, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl rfl _ hv⟩
   | effect q =>
     obtain ⟨ref, href, hv⟩ := hi
-    exact ⟨ref, href, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl _ hv⟩
+    exact ⟨ref, href, ValRel.worldFields (G := G) (G' := G.forCall G.frozen req0') rfl rfl rfl rfl rfl _ hv⟩
 
 /-- A value suitable as an erased capability argument: if it is a reference, it is a `plainRef`. -/
 def PlainErasedArg (a : Value) : Prop :=
@@ -1348,7 +1395,7 @@ def PlainErasedArg (a : Value) : Prop :=
 
 /-- Whether class `c` guarantees `PlainErasedArg` for any value related under `c`. -/
 def Class.isPlainErased : Class → Bool
-  | .erasedCap | .zeroRef | .word _ _ | .stateRef _ | .agg _ | .snap _ | .str | .statePtr _ | .obj _ | .memWord => true
+  | .erasedCap | .zeroRef | .word _ _ | .stateRef _ | .agg _ | .snap _ | .str | .statePtr _ | .obj _ | .memWord | .dynString => true
   | .erased | .laneRef .. => false
 
 theorem ValRel.plainErasedArg {W : W} {s : InterpState} {c : Class} {x : Value} {h : Option Fe.Sonatina.H.Val}
@@ -1379,7 +1426,7 @@ theorem ValRel.plainErasedArg {W : W} {s : InterpState} {c : Class} {x : Value} 
     cases ref with
     | cell _ _ => rfl
     | _ => cases h with | none => simp [ValRel] at hr | some hv => cases hv <;> simp [ValRel] at hr
-  | word _ _ | agg _ | str | statePtr _ | memWord =>
+  | word _ _ | agg _ | str | statePtr _ | memWord | dynString =>
     cases h with
     | none => simp [ValRel] at hr
     | some hv => cases hv <;> simp [ValRel] at hr

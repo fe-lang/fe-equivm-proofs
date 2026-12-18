@@ -17,10 +17,14 @@ open Fe.Sonatina.H (HStmt HInst HTerm HEnv HFunc HBlock HModule HSection stepIns
   ExecBody ExecBlocks ExecFunc BOut FOut)
 
 /-- Budgeted per-function checker: accepts a regular body (`shapeOfB`), a library function recognized whole
-    (`libFuncOk`), or a function the heap tier walks (`heapFuncOk`).  A record of `Origin.heap` is none of them. -/
+    (`libFuncOk`), a delegating `SolSlot::write<T>` (`solSlotWriteRecOk`), or a function the heap tier walks
+    (`heapFuncOk`).  A record of `Origin.heap` is none of them. -/
 def checkFnB (B : Budgets) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Bool :=
   (shapeOfB B P U fns r).isSome || mappingSlotOk P U B r || eventEmitRecOk P U B r ||
-    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r || heapFuncOk P U B fns r
+    SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r ||
+    DynString.dynStringStoreRecOk B P U r || DynString.dynStringLoadRecOk B P U r ||
+    DynString.returnValueDynRecOk B P U r || SolSlotWrite.solSlotWriteRecOk B P U fns r ||
+    heapFuncOk P U B fns r
 
 /-- Budgeted checker over a set of records: each accepted under `B`, but for those of `Origin.heap`, which say nothing
     by themselves: the heap tier reads them with the functions that call them. -/
@@ -110,6 +114,50 @@ theorem mem_recsReach {U : HModule} {fns : List FnRec} {r : FnRec} :
 theorem mem_closure (U : HModule) (fns : List FnRec) (r : FnRec) : r ∈ closure U fns r :=
   mem_recsReach List.mem_cons_self
 
+/-- Callees of `r` whose `FnRec`s must be checked in `fns`:
+    - empty for whole-function folded library functions (`libFuncOk` with max budget),
+    - `SolSlotWrite.solSlotWriteCallees U r.symbol` for `SolSlot::write<T>` (skipping `SolWord::set`),
+    - `callsFor U heap r` for all other functions. -/
+def closureCalls (P : Program) (U : HModule) (heap : List String) (r : FnRec) : List String :=
+  if mappingSlotOk P U [(r.symbol, 64)] r ||
+     eventEmitRecOk P U [(r.symbol, 32)] r ||
+     SendValue.sendValueOk P U [(r.symbol, 32)] r ||
+     RevertError.revertErrorOk P U [(r.symbol, 64)] r ||
+     DynString.dynStringStoreRecOk [(r.symbol, 64)] P U r ||
+     DynString.dynStringLoadRecOk [(r.symbol, 2 ^ 64)] P U r ||
+     DynString.returnValueDynRecOk [(r.symbol, 2 ^ 64)] P U r then
+    []
+  else
+    let ssw := SolSlotWrite.solSlotWriteCallees U r.symbol
+    if !ssw.isEmpty && (match r.params, r.ret with
+      | [⟨.param 0, .stateRef .storage⟩, ⟨.param 1, .word 256 false⟩, ⟨.param 2, .word _ false⟩], .erased => true
+      | _, _ => false) then ssw
+    else callsFor U heap r
+
+/-- Program-aware reachable closure: does not descend into internal helpers of folded whole-function recognizers. -/
+def recsReachP (P : Program) (U : HModule) (fns : List FnRec) : Nat → List String → List FnRec → List FnRec
+  | 0, _, acc => acc
+  | n + 1, todo, acc =>
+    let new := (todo.eraseDups.filterMap fun g => fns.find? (·.symbol == g)).filter fun r =>
+      !acc.any (·.symbol == r.symbol)
+    if new.isEmpty then acc
+    else recsReachP P U fns n (new.flatMap (closureCalls P U (heapSyms fns))) (acc ++ new)
+
+def closureP (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : List FnRec :=
+  recsReachP P U fns (fns.length + 1) (closureCalls P U (heapSyms fns) r) [r]
+
+theorem mem_recsReachP {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec} :
+    ∀ {n : Nat} {todo : List String} {acc : List FnRec}, r ∈ acc → r ∈ recsReachP P U fns n todo acc
+  | 0, _, _, h => h
+  | n + 1, todo, acc, h => by
+    simp only [recsReachP]
+    split
+    · exact h
+    · exact mem_recsReachP (List.mem_append_left _ h)
+
+theorem mem_closureP (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : r ∈ closureP P U fns r :=
+  mem_recsReachP List.mem_cons_self
+
 /-- Maximum aligned heap allocation across any `fail (.assert (some msg))` revert blocks in `r`. -/
 def assertMsgMaxBudget (P : Program) (U : HModule) (r : FnRec) : Nat :=
   match U.func? r.symbol, r.func?.bind (P.funcs[·]?) |>.bind (·.body?) with
@@ -142,19 +190,28 @@ def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
   let evSyms : List String := (fns.filter fun r => eventEmitRecOk P U [(r.symbol, 32)] r).map (·.symbol)
   let svSyms : List String := (fns.filter fun r => SendValue.sendValueOk P U [(r.symbol, 32)] r).map (·.symbol)
   let reSyms : List String := (fns.filter fun r => RevertError.revertErrorOk P U [(r.symbol, 64)] r).map (·.symbol)
+  let dsStoreSyms : List String := (fns.filter fun r => DynString.dynStringStoreRecOk [(r.symbol, 64)] P U r).map (·.symbol)
+  let dsLoadSyms : List String := (fns.filter fun r => DynString.dynStringLoadRecOk [(r.symbol, 2 ^ 64)] P U r).map (·.symbol)
+  let dsRetSyms : List String := (fns.filter fun r => DynString.returnValueDynRecOk [(r.symbol, 2 ^ 64)] P U r).map (·.symbol)
   let heap := heapSyms fns
   let heapMap : List (String × Nat) := (fns.filter fun r => !(msSyms.contains r.symbol || evSyms.contains r.symbol ||
-    svSyms.contains r.symbol || reSyms.contains r.symbol)).filterMap fun r => (heapBudget? U heap r).map (r.symbol, ·)
-  let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r)
+    svSyms.contains r.symbol || reSyms.contains r.symbol || dsStoreSyms.contains r.symbol ||
+    dsLoadSyms.contains r.symbol || dsRetSyms.contains r.symbol)).filterMap fun r =>
+      (heapBudget? U heap r).map (r.symbol, ·)
+  let assertMap : List (String × Nat) := fns.map fun r => (r.symbol, assertMsgMaxBudget P U r + DynString.dynStringLitBudget P r)
   let assertOf (sym : String) : Nat := (assertMap.lookup sym).getD 0
   let init : Budgets := fns.map fun r =>
-    (r.symbol, if msSyms.contains r.symbol || reSyms.contains r.symbol then 64
+    (r.symbol,
+      if dsLoadSyms.contains r.symbol || dsRetSyms.contains r.symbol then 2 ^ 64
+      else if msSyms.contains r.symbol || reSyms.contains r.symbol || dsStoreSyms.contains r.symbol then 64
       else if evSyms.contains r.symbol || svSyms.contains r.symbol then 32
       else (heapMap.lookup r.symbol).getD (assertOf r.symbol))
-  let callMap : List (String × List String) := fns.map fun r => (r.symbol, callsOf U r.symbol)
+  let callMap : List (String × List String) := fns.map fun r =>
+    (r.symbol, callsOf U r.symbol ++ SolSlotWrite.solSlotWriteCallees U r.symbol)
   let step (B : Budgets) : Budgets :=
     callMap.map fun (sym, cs) =>
-      if msSyms.contains sym || reSyms.contains sym then (sym, 64)
+      if dsLoadSyms.contains sym || dsRetSyms.contains sym then (sym, 2 ^ 64)
+      else if msSyms.contains sym || reSyms.contains sym || dsStoreSyms.contains sym then (sym, 64)
       else if evSyms.contains sym || svSyms.contains sym then (sym, 32)
       else match heapMap.lookup sym with
         | some n => (sym, n)
@@ -163,24 +220,37 @@ def computeBudgets (P : Program) (U : HModule) (fns : List FnRec) : Budgets :=
           (sym, max (budgetOf B sym) sum)
   (List.range (fns.length + 1)).foldl (fun B _ => step B) init
 
-/-- What `checkFnB` accepts: a function read statement by statement, a library function recognized whole, or a function
-    the heap tier walks. -/
+/-- What `checkFnB` accepts: a function read statement by statement, a library function recognized whole,
+    a delegating `SolSlot::write<T>`, or a function the heap tier walks. -/
 theorem checkFnB_cases {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
     (h : checkFnB B P U fns r = true) :
-    (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true ∨ heapFuncOk P U B fns r = true := by
-  simpa only [checkFnB, libFuncOk, Bool.or_assoc, Bool.or_eq_true (shapeOfB B P U fns r).isSome,
-    Option.isSome_iff_exists, Bool.or_eq_true, or_assoc] using h
+    (∃ sh, shapeOfB B P U fns r = some sh) ∨ libFuncOk P U B r = true ∨
+      SolSlotWrite.solSlotWriteRecOk B P U fns r = true ∨ heapFuncOk P U B fns r = true := by
+  unfold checkFnB at h
+  simp only [Bool.or_eq_true, Option.isSome_iff_exists] at h
+  rcases h with ((((((((h | h) | h) | h) | h) | h) | h) | h) | h) | h
+  · exact .inl h
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inl (by simp [libFuncOk, h]))
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr h))
 
 theorem checkFnB_body {B : Budgets} {P : Program} {U : HModule} {fns : List FnRec} {r : FnRec}
     (h : checkFnB B P U fns r = true) :
     ∃ f func owner proj dimpl res body,
       r.func? = some f ∧ P.funcs[f]? = some func ∧ func.kind = .body owner proj dimpl res body := by
-  rcases checkFnB_cases h with ⟨sh, hsh⟩ | hlib | hheap
+  rcases checkFnB_cases h with ⟨sh, hsh⟩ | hlib | hssw | hheap
   · have F := shapeFacts hsh
     obtain ⟨func, hfunc, hbody⟩ := F.body
     obtain ⟨owner, proj, dimpl, res, hk⟩ := body?_some hbody
     exact ⟨sh.fid, func, owner, proj, dimpl, res, sh.body, F.fid, hfunc, hk⟩
   · exact libFuncOk_body hlib
+  · exact SolSlotWrite.solSlotWriteRecOk_body hssw
   · exact heapFuncOk_body hheap
 
 /-! ## What a run of an accepted function gives -/

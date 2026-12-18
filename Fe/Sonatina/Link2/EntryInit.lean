@@ -141,7 +141,7 @@ def entryCallOk (P : Program) (M : HModule) (fns : List FnRec) (func : FuncId) (
     (g : String) (os : List Fe.Sonatina.Operand) : Bool :=
   match recOf fns g with
   | some r =>
-    let fs := closure M fns r
+    let fs := closureP P M fns r
     let B := computeBudgets P M fs
     decide (r.func? = some func) && r.arity == 0 && effectArgsOk P effects r.params os &&
       decide (budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) && checkFnsB B P M fs
@@ -579,9 +579,9 @@ theorem initAbi_sim {P : Program} {fns : List FnRec} {abi : String} {user : Bool
           simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcall
           obtain ⟨⟨⟨⟨hfid, har⟩, hargs⟩, hbud⟩, hchk⟩ := hcall
           have hsym := recOf_symbol hrec
-          have hsim := checkFn_soundB hchk (mem_closure _ fns r) S rfl _ hfid regionLen creations I
-          have hbd : budgetOf (computeBudgets P S.module (closure S.module fns r)) r.symbol > 0 →
-              ({} : W).req0 + ({} : W).spent + budgetOf (computeBudgets P S.module (closure S.module fns r)) r.symbol <
+          have hsim := checkFn_soundB hchk (mem_closureP P _ fns r) S rfl _ hfid regionLen creations I
+          have hbd : budgetOf (computeBudgets P S.module (closureP P S.module fns r)) r.symbol > 0 →
+              ({} : W).req0 + ({} : W).spent + budgetOf (computeBudgets P S.module (closureP P S.module fns r)) r.symbol <
                 Fe.Sonatina.H.heapBudget := fun _ => by simpa using hbud
           have hargsRel : ∀ {vs : List H.Val}, os.mapM (evalOp env') = some vs →
               ArgsRel ({} : W) s r #[] (effectArgs P P.contract.init.effects) vs := by

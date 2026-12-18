@@ -847,7 +847,7 @@ private theorem return_slide_steps {P : Program} {host : Fe.Host.Host Fe.EVM.Env
   exact .step hs1 (.step hs2 (.step hs3 (.refl _ _ _)))
 
 /-- `core::ptr::MemBuffer::span#ref` projection session soundness. -/
-theorem memBufferSpanRef_sound {P : Program} {regionLen : Nat}
+theorem memBufferSpanRef_sound_quiet {P : Program} {regionLen : Nat}
     {creations : List (String × ByteArray)} {I : ExecutionEnv}
     {gN : FuncId} {caller : Frame} {resV : ValueId} {c0 addr len cap : Nat}
     {s : InterpState} {w : World} {rest : List Frame}
@@ -859,6 +859,7 @@ theorem memBufferSpanRef_sound {P : Program} {regionLen : Nat}
     (hflC : NoFlags caller.body)
     (hblkC : ∃ blk st, caller.body.blocks[caller.block]? = some blk ∧ blk.statements[caller.stmt]? = some st) :
     ∃ (rt : RootInfo) (suspended : Frame),
+      frameCopies suspended = #[] ∧
       let s1 : InterpState := { s with cells := s.cells.push (some (.agg #[.ptr addr, .int len])), tys := s.tys.push rt.ty }
       let caller' : Frame := ({ caller with pending := none, sessions := caller.sessions.push (resV, suspended, #[]) }.setVal resV (.ref (.cell s.cells.size []))).succ
       (∃ fr0, EnterOk P (specHost regionLen creations) I gN #[.ref (.cell c0 [])] #[] s w fr0 s w ∧
@@ -977,8 +978,8 @@ theorem memBufferSpanRef_sound {P : Program} {regionLen : Nat}
           cases hbn : nBodyOf P frpRefN with
           | none => simp [hbn] at hfrpOk
           | some _ => simp
-        obtain ⟨rt, suspFrp, ⟨frFrp0, hentFrp, hstepsFrp⟩, hslideFrp⟩ :=
-          Fe.Link2.fromRawPartsN_sound (P := P) (regionLen := regionLen) (creations := creations) (I := I)
+        obtain ⟨rt, suspFrp, hsuspFrpCop, ⟨frFrp0, hentFrp, hstepsFrp⟩, hslideFrp⟩ :=
+          Fe.Link2.fromRawPartsN_sound_quiet (P := P) (regionLen := regionLen) (creations := creations) (I := I)
             (caller := { fr2 with work := [], pending := some ⟨.define vSl, #[]⟩ }) (resV := vSl)
             (addr := addr) (len := len) (s := s) (w := w) (rest := caller :: rest)
             hfrpOk rfl (by simp [fr2, fr1, fr0, frame0]) (by simp [fr2, fr1, fr0, frame0, hvSllt]) hfl
@@ -1000,7 +1001,7 @@ theorem memBufferSpanRef_sound {P : Program} {regionLen : Nat}
           rfl (by rw [htm0, hresTEq])
           (by rw [hyv]; simp only [fr3, succ_env]; rw [setVal_env_self _ (by simp [fr2, fr1, fr0, frame0, hvSllt])])
           h1 hp1 hpend hnoSess hresV hblkC
-        refine ⟨rt, { fr3 with block := 1, stmt := 0, work := [] },
+        refine ⟨rt, { fr3 with block := 1, stmt := 0, work := [] }, by simp [frameCopies, workCopies, sessionsCopies, fr3, fr2, fr1, fr0, frame0, Frame.setVal, Frame.succ, hsuspFrpCop],
           ⟨fr0, hent0, Steps.trans hst0 (Steps.trans hst1 (Steps.trans hst2 (.single hyield)))⟩, ?_⟩
         intro cEnd sE wE restE hpEnd hflE hblkE
         let suspSpan : Frame := { fr3 with block := 1, stmt := 0, work := [] }
@@ -1017,6 +1018,31 @@ theorem memBufferSpanRef_sound {P : Program} {regionLen : Nat}
           (by simp [suspDone, suspSpan, hstmts1]) rfl rfl (by simp [suspDone, suspSpan, fr3, fr2, fr1, fr0, frame0, Frame.setVal])
           htm1 hpEnd hblkE
         exact Steps.trans hstEnd hretSlide
+
+theorem memBufferSpanRef_sound {P : Program} {regionLen : Nat}
+    {creations : List (String × ByteArray)} {I : ExecutionEnv}
+    {gN : FuncId} {caller : Frame} {resV : ValueId} {c0 addr len cap : Nat}
+    {s : InterpState} {w : World} {rest : List Frame}
+    (hok : memBufferSpanRefOk P gN = true)
+    (hc0 : s.cells[c0]? = some (some (.agg #[.ptr addr, .int len, .int cap])))
+    (hpend : caller.pending = some ⟨.define resV, #[]⟩)
+    (hnoSess : caller.sessions.any (·.1 == resV) = false)
+    (hresV : resV < caller.env.size)
+    (hflC : NoFlags caller.body)
+    (hblkC : ∃ blk st, caller.body.blocks[caller.block]? = some blk ∧ blk.statements[caller.stmt]? = some st) :
+    ∃ (rt : RootInfo) (suspended : Frame),
+      let s1 : InterpState := { s with cells := s.cells.push (some (.agg #[.ptr addr, .int len])), tys := s.tys.push rt.ty }
+      let caller' : Frame := ({ caller with pending := none, sessions := caller.sessions.push (resV, suspended, #[]) }.setVal resV (.ref (.cell s.cells.size []))).succ
+      (∃ fr0, EnterOk P (specHost regionLen creations) I gN #[.ref (.cell c0 [])] #[] s w fr0 s w ∧
+        Steps P (specHost regionLen creations) I ⟨fr0 :: caller :: rest⟩ s w ⟨caller' :: rest⟩ s1 w) ∧
+      (∀ (cEnd : Frame) (sE : InterpState) (wE : World) (restE : List Frame),
+        cEnd.pending = some ⟨.slide, #[]⟩ →
+        NoFlags cEnd.body →
+        (∃ blk st, cEnd.body.blocks[cEnd.block]? = some blk ∧ blk.statements[cEnd.stmt]? = some st) →
+        Steps P (specHost regionLen creations) I ⟨suspended :: cEnd :: restE⟩ sE wE
+          ⟨{ cEnd with pending := none, work := [] }.succ :: restE⟩ sE wE) := by
+  obtain ⟨rt, susp, _, h1, h2⟩ := memBufferSpanRef_sound_quiet hok hc0 hpend hnoSess hresV hflC hblkC
+  exact ⟨rt, susp, h1, h2⟩
 
 /-! ## Section 5: `logK_sound` (`evm_log0..log4` for both `I.perm = true` and `I.perm = false`) -/
 

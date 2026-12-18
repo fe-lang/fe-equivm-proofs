@@ -602,7 +602,10 @@ def chainTermWhy (P : Program) (_U : HModule) (r : FnRec) (blks : List ChainSh) 
 
 /-- `checkFnB`'s first refusal but for the heap tier's check, `none` when it accepts; with `stmtOkT B folds`. -/
 def whyFnTB₀ (B : Budgets) (folds : Bool) (P : Program) (U : HModule) (fns : List FnRec) (r : FnRec) : Option String :=
-  if folds && (mappingSlotOk P U B r || eventEmitRecOk P U B r || SendValue.sendValueOk P U B r || RevertError.revertErrorOk P U B r) then none else do
+  if folds && (mappingSlotOk P U B r || eventEmitRecOk P U B r || SendValue.sendValueOk P U B r ||
+      RevertError.revertErrorOk P U B r || DynString.dynStringStoreRecOk B P U r ||
+      DynString.dynStringLoadRecOk B P U r || DynString.returnValueDynRecOk B P U r ||
+      SolSlotWrite.solSlotWriteRecOk B P U fns r) then none else do
   let some f := U.func? r.symbol | return "no U function"
   let some fid := r.func? | return "synthetic"
   let some func := P.funcs[fid]? | return "no function"
@@ -657,7 +660,7 @@ def callWhy (P : Program) (M : HModule) (fns : List FnRec) (func : FuncId) (effe
     else if r.arity != 0 then some "callee: takes arguments"
     else if !effectArgsOk P effects r.params os then some "callee: effect arguments"
     else
-      let fs := closure M fns r
+      let fs := closureP P M fns r
       let B := computeBudgets P M fs
       if !(budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) then some "callee: budget"
       else match fs.find? (fun r' => !(r'.isHeap || checkFnB B P M fs r')) with
@@ -668,7 +671,7 @@ def callWhy (P : Program) (M : HModule) (fns : List FnRec) (func : FuncId) (effe
 /-- `checkFnsB` over `r`'s closure, naming the first failing record's category under `who`. -/
 def closureWhy (P : Program) (M : HModule) (fns : List FnRec) (r : FnRec) (who : String) (used : Nat := 0) :
     Option String :=
-  let fs := closure M fns r
+  let fs := closureP P M fns r
   let B := computeBudgets P M fs
   if !(used + budgetOf B r.symbol < Fe.Sonatina.H.heapBudget) then some s!"{who} callee: budget"
   else match fs.find? (fun r' => !(r'.isHeap || checkFnB B P M fs r')) with
@@ -720,7 +723,7 @@ def recvArmAndTailWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : ArmP
       else match closureWhy P M fns rArm "arm" used with
         | some w => some w
         | none =>
-          let used' := used + budgetOf (computeBudgets P M (closure M fns rArm)) rArm.symbol
+          let used' := used + budgetOf (computeBudgets P M (closureP P M fns rArm)) rArm.symbol
           match rArm.ret, resArm with
           | .erased, [] => recvTailWhy P M fns arm vRoot? none rest term used'
           | c, [(vRes, _)] =>
@@ -747,7 +750,7 @@ def recvDecodeAndRestWhy (P : Program) (M : HModule) (fns : List FnRec) (arm : A
         else match closureWhy P M fns rDec "decode" 0 with
           | some w => some w
           | none =>
-            let used' := budgetOf (computeBudgets P M (closure M fns rDec)) rDec.symbol
+            let used' := budgetOf (computeBudgets P M (closureP P M fns rDec)) rDec.symbol
             match rDec.ret, resDec with
             | .erased, [] =>
               if !arm.argFields.isEmpty then some "recv shape: decode erased with argFields"
@@ -858,7 +861,7 @@ def initAbiArgsWhy (P : Program) (M : HModule) (fns : List FnRec) (abi : String)
                           else match closureWhy P M fns rDec "decode" 0 with
                             | some w => some w
                             | none =>
-                              let used' := budgetOf (computeBudgets P M (closure M fns rDec)) rDec.symbol
+                              let used' := budgetOf (computeBudgets P M (closureP P M fns rDec)) rDec.symbol
                               if !P.contract.init.argFields.toList.all (fun field => (cs.get? field).isSome) then
                                 some "init shape: missing decoded field"
                               else match takeExtracts none vMsg cs [] rest with
@@ -1078,7 +1081,7 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
   -- `checkFnB` per record, then per body plan whether it accepts the plan's whole closure (`checkFnsB` over it).
   let localOk : Std.HashMap String Bool := fns.foldl (fun m r => m.insert r.symbol (checkFnB B P M fns r)) {}
   let covered := fun (r : FnRec) =>
-    let fs := closure M fns r
+    let fs := closureP P M fns r
     let Bfs := computeBudgets P M fs
     decide (budgetOf Bfs r.symbol < Fe.Sonatina.H.heapBudget) && checkFnsB Bfs P M fs
   -- per plan
@@ -1134,7 +1137,7 @@ def contract (path : System.FilePath) (c : Counts) : IO Counts := do
               if let some why := v then c := { c with foldRefused := c.foldRefused.add s!"{k}: {why}" }
         if cov then c := { c with covered := c.covered + 1 }
         else if ok then
-          let fs := closure M fns r
+          let fs := closureP P M fns r
           let Bfs := computeBudgets P M fs
           let why' :=
             if !(budgetOf Bfs r.symbol < Fe.Sonatina.H.heapBudget) then "budget"

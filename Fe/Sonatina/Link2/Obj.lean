@@ -585,7 +585,7 @@ private theorem tyMatchesClass_loadTy_scalar {G : W} {s : InterpState} {st : Fe.
     cases ty₂ <;> simp [tyMatchesClass] at hm₂
     · exact ⟨rfl, by simp [Fe.Sonatina.H.State.loadTy, state_load_ptr hload (.inl ⟨_, rfl⟩)]⟩
     · exact ⟨rfl, by simp [Fe.Sonatina.H.State.loadTy, state_load_ptr hload (.inr (.inl ⟨_, rfl⟩))]⟩
-  | erased | erasedCap | snap _ =>
+  | erased | erasedCap | snap _ | dynString =>
     cases ty₁ <;> simp [tyMatchesClass] at hm₁
 
 /-- `State.loadTy` on a value satisfying `ValRel` is independent of struct names and fuel as long as `tyMatchesClass`
