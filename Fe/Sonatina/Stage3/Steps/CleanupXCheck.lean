@@ -98,6 +98,34 @@ def collapseAll? (g f' : HFunc) : Option HFunc :=
     | some x => { b with term := .base (.jump x) }
     | none => b }
 
+/-- `collapseTarget` allowing dominating value-typed conditions/keys (`Collapse.termOkDomM`). -/
+def collapseTargetDom (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (tys : Steps.NatMap Ty)
+    (B B' : Steps.NatMap HBlock) (n : Nat) (P : Steps.NatMap Nat) (b : HBlock) : Option Nat :=
+  let x? : Option Nat := match b.term with
+    | .base (.br _ nz _) => some (chainEnd B n nz)
+    | .base (.brTable _ (some d₀) _) => some (chainEnd B n d₀)
+    | _ => none
+  x?.bind fun x =>
+    if (imageIn P B' n b.id).any (fun b' => keepsBranch b.term b'.term) then none
+    else if Collapse.termOkDomM D T tys B n b (.base (.jump x)) then some x else none
+
+/-- `collapseAll?` allowing dominating value-typed conditions/keys (`Collapse.termOkDomM`). -/
+def collapseAllDom? (g f' : HFunc) : Option HFunc :=
+  let sk := g.skel
+  let T := g.dom
+  let D := Steps.defsOf sk
+  let tys := g.tyMap
+  let P := jumpPreds g
+  let B := Steps.NatMap.ofListBy (·.id) g.blocks
+  let B' := Steps.NatMap.ofListBy (·.id) f'.blocks
+  let n := g.blocks.length
+  let ts := g.blocks.map (collapseTargetDom D T tys B B' n P)
+  if ts.all Option.isNone then none
+  else some { g with blocks := (g.blocks.zip ts).map fun (b, t) =>
+    match t with
+    | some x => { b with term := .base (.jump x) }
+    | none => b }
+
 /-- `f` with the trivial phis `L` aliased (hop A); `f` itself when there is none (hop A is then skipped). -/
 def aliased (L : List (Nat × Operand)) (f : HFunc) : HFunc :=
   if L.isEmpty then f else ImmFold.mapFuncM L f
@@ -143,7 +171,11 @@ def checkFunc (S : HSection) (f f' : HFunc) : Bool :=
   let f₁ := aliased L f
   let f₂ := dropDead f₁ f'
   let c := collapseAll? f₂ f'
-  checkMergeH (c.getD f₂) f' && c.all (Collapse.checkFunc f₂) && hopsABWith S f f₁ f₂ L
+  ((checkMergeH (c.getD f₂) f' && c.all (Collapse.checkFunc f₂)) ||
+    match collapseAllDom? f₂ f' with
+    | some f₃ => checkMergeH f₃ f' && Collapse.checkFuncDom f₂ f₃
+    | none => false) &&
+  hopsABWith S f f₁ f₂ L
 
 /-- `checkFunc` reads only `S.module.structs` and `S.module.globals`. -/
 theorem checkFunc_congr {S₁ S₂ : HSection} (hs : S₁.module.structs = S₂.module.structs)
@@ -158,7 +190,7 @@ theorem checkFunc_congr {S₁ S₂ : HSection} (hs : S₁.module.structs = S₂.
 def checkWitness (structs : List (String × List Ty)) (globals : List HGlobal) (f f' : HFunc)
     (L : List (Nat × Operand)) (f₂ f₃ : HFunc) : Bool :=
   checkMergeH f₃ f' &&
-    (decide (f₃ = f₂) || Collapse.checkFunc f₂ f₃) &&
+    (decide (f₃ = f₂) || Collapse.checkFunc f₂ f₃ || Collapse.checkFuncDom f₂ f₃) &&
     hopsAB ⟨⟨structs, [], none, globals⟩, "", []⟩ f f₂ L
 
 /-- `hopsAB` reusing a supplied witness dominator tree `T` for `f`. -/
@@ -179,7 +211,7 @@ def hopsABWithDom (S : HSection) (T : Steps.DomTree) (f f₂ : HFunc) (L : List 
 def checkWitnessWithDom (structs : List (String × List Ty)) (globals : List HGlobal)
     (T : Steps.DomTree) (f f' : HFunc) (L : List (Nat × Operand)) (f₂ f₃ : HFunc) : Bool :=
   checkMergeH f₃ f' &&
-    (decide (f₃ = f₂) || Collapse.checkFunc f₂ f₃) &&
+    (decide (f₃ = f₂) || Collapse.checkFunc f₂ f₃ || Collapse.checkFuncDomWith T f₂ f₃) &&
     hopsABWithDom ⟨⟨structs, [], none, globals⟩, "", []⟩ T f f₂ L
 
 end Fe.Sonatina.Stage3.Place.CleanupX

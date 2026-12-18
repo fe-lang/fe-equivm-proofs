@@ -2300,6 +2300,7 @@ inductive PairArm where
   | brCanon
   | brCanonX (f1Id f2Id : Nat) (dom? : Option Steps.DomTree)
   | aggAlias (L : List (Nat × Operand)) (dom? : Option Steps.DomTree)
+  | aggEnumSplit (L : List (Nat × Operand)) (dom? : Option Steps.DomTree)
   | aggSplit
   | aggComb
   | gepFold
@@ -2343,6 +2344,7 @@ def PairArm.bucket : PairArm → String
   | .brCanon => "BrCanon"
   | .brCanonX .. => "BrCanonX"
   | .aggAlias .. => "AggAlias"
+  | .aggEnumSplit .. => "AggEnumSplit"
   | .aggSplit => "AggSplit"
   | .aggComb => "AggComb"
   | .gepFold => "GepFold"
@@ -2369,7 +2371,7 @@ def PairArm.bucket : PairArm → String
 
 def PairArm.isLight : PairArm → Bool
   | .adceNorm .. | .merge | .trivPhi | .cleanupX .. | .brCanon | .brCanonX .. | .aggAlias ..
-  | .aggSplit | .aggComb | .gepFold | .objLs .. | .objSplit .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
+  | .aggEnumSplit .. | .aggSplit | .aggComb | .gepFold | .objLs .. | .objSplit .. | .rangeR .. | .rangeZ .. | .cae .. | .hop ..
   | .sccpW .. | .branchPrunePure | .scalarCanon | .gvnW .. | .loadStore | .kbDemand | .kbAliasW .. => true
   | _ => false
 
@@ -2381,6 +2383,7 @@ def PairArm.leafImport : PairArm → String
   | .brCanon => "Fe.Sonatina.Stage3.Steps.BrCanonCheck"
   | .brCanonX .. => "Fe.Sonatina.Stage3.Steps.BrCanonXCheck"
   | .aggAlias .. => "Fe.Sonatina.Stage3.Steps.AggAliasCheck"
+  | .aggEnumSplit .. => "Fe.Sonatina.Stage3.Steps.AggEnumSplitCheck"
   | .aggSplit => "Fe.Sonatina.Stage3.Steps.AggSplitCheck"
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggCombCheck"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.SccpAliasCheck"
@@ -2412,6 +2415,7 @@ def PairArm.soundImport : PairArm → String
   | .brCanon => "Fe.Sonatina.Stage3.Steps.BrCanon"
   | .brCanonX .. => "Fe.Sonatina.Stage3.Steps.BrCanonX"
   | .aggAlias .. => "Fe.Sonatina.Stage3.Steps.AggAlias"
+  | .aggEnumSplit .. => "Fe.Sonatina.Stage3.Steps.AggEnumSplit"
   | .aggSplit => "Fe.Sonatina.Stage3.Steps.AggSplit"
   | .aggComb => "Fe.Sonatina.Stage3.Steps.AggComb"
   | .gepFold => "Fe.Sonatina.Stage3.Steps.GepFold"
@@ -2442,7 +2446,7 @@ def PairArm.extraFnIds : PairArm → List Nat
 /-- Collect all witness `DomTree`s carried by a `PairArm` for global Layer-0 deduplication. -/
 def PairArm.domTrees : PairArm → List Steps.DomTree
   | .adceNorm doms => doms
-  | .cleanupX _ _ _ dom? | .brCanonX _ _ dom? | .aggAlias _ dom?
+  | .cleanupX _ _ _ dom? | .brCanonX _ _ dom? | .aggAlias _ dom? | .aggEnumSplit _ dom?
   | .cae _ _ _ _ _ _ dom? | .hop _ dom? | .sccpW _ _ dom? => dom?.toList
   | .objLs _ _ _ _ _ _ _ _ _ dom2? dom4
   | .objSplit _ _ _ _ _ _ _ _ _ _ _ dom2? dom4 _ _ _ => dom2?.toList ++ dom4
@@ -2484,6 +2488,8 @@ inductive ModTrans where
       (chunkDoms : Array (List (String × Steps.DomTree)))
   | sigOpt (sigIdx : Nat) (mPre mPost : Nat) (preIds : List Nat)
   | cleanupCut (cutIdx : Nat) (mPre mPost : Nat) (preIds : List Nat)
+  | sccpInt (sccpIntIdx : Nat) (mPre mPost : Nat) (preIds : List Nat)
+      (ip : SccpIntParam.IntParamTable) (wits : List SccpIntParam.FuncWit)
   | rel (relKind : RelKind) (mPre mPost : Nat) (slots : List (Nat × Nat)) -- (slotIdx, pairItemId)
 
 /-- Build a balanced binary tree of `Inline.ReplaySteps.trans` over `chunk_{lo} .. chunk_{hi - 1}`. -/
@@ -2651,7 +2657,9 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
       let L := TrivPhi.infer f f'
       let f₁ := CleanupX.aliased L f
       let f₂ := CleanupX.dropDead f₁ f'
-      let f₃ := (CleanupX.collapseAll? f₂ f').getD f₂
+      let f₃ :=
+        let c := (CleanupX.collapseAll? f₂ f').getD f₂
+        if Cfg.checkMergeH c f' then c else (CleanupX.collapseAllDom? f₂ f').getD c
       let dom? : Option Steps.DomTree :=
         if f.blocks.length >= 12 then
           let T := stripEuler f.dom
@@ -2663,6 +2671,23 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
         return (.cleanupX L id2 id3 dom?, st)
       else throw s!"cfg_cleanup needs CleanupCut on {f.name}"
   | "aggregate_combine" =>
+    let tryAggEnumSplit : Option PairArm :=
+      let g := AggEnumSplit.addNew f f'
+      if !AddFresh.addOkB f g then none
+      else
+        let g₁ := AggEnum.dropFunc (AggEnum.keepOfM f'.blockMap) g
+        let Sc := DomScope.of g₁
+        if !hPreWith Sc.skel Sc.dom then none
+        else
+          let L := AggEnumSplit.inferL g₁ f' Sc.defs Sc.dom
+          let dom? : Option Steps.DomTree :=
+            if g₁.blocks.length >= 12 then
+              let T := stripEuler Sc.dom
+              if AggEnumSplit.checkWitnessWithDom structs globals T f f' L then some T else none
+            else none
+          if dom?.isSome || AggEnumSplit.checkWitness structs globals f f' L then
+            some (.aggEnumSplit L dom?)
+          else none
     if AggAlias.checkFunc structs globals f f' then
       let L := AggAlias.aliases f f'
       let dom? : Option Steps.DomTree :=
@@ -2673,21 +2698,42 @@ def solvePairArm (structs : List (String × List Ty)) (globals : List HGlobal) (
       return (.aggAlias L dom?, st)
     else if AggSplit.checkFunc structs globals f f' then return (.aggSplit, st)
     else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
-    else throw s!"aggregate_combine failed on {f.name}"
-  | "aggregate_scalarize" =>
-    if AggAlias.checkFunc structs globals f f' then
-      let L := AggAlias.aliases f f'
-      let dom? : Option Steps.DomTree :=
-        if f.blocks.length >= 12 then
-          let T := stripEuler f.dom
-          if AggAlias.checkWitnessWithDom structs globals T f f' L then some T else none
-        else none
-      return (.aggAlias L dom?, st)
-    else if AggSplit.checkFunc structs globals f f' then return (.aggSplit, st)
-    else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
-    else match tryAdceNorm with
+    else match tryAggEnumSplit with
       | some arm => return (arm, st)
-      | none => tryObjLs st
+      | none => throw s!"aggregate_combine failed on {f.name}"
+  | "aggregate_scalarize" =>
+    let tryAggEnumSplit : Option PairArm :=
+      let g := AggEnumSplit.addNew f f'
+      if !AddFresh.addOkB f g then none
+      else
+        let g₁ := AggEnum.dropFunc (AggEnum.keepOfM f'.blockMap) g
+        let Sc := DomScope.of g₁
+        if !hPreWith Sc.skel Sc.dom then none
+        else
+          let L := AggEnumSplit.inferL g₁ f' Sc.defs Sc.dom
+          let dom? : Option Steps.DomTree :=
+            if g₁.blocks.length >= 12 then
+              let T := stripEuler Sc.dom
+              if AggEnumSplit.checkWitnessWithDom structs globals T f f' L then some T else none
+            else none
+          if dom?.isSome || AggEnumSplit.checkWitness structs globals f f' L then
+            some (.aggEnumSplit L dom?)
+          else none
+    if AggAlias.checkFunc structs globals f f' then
+      let L := AggAlias.aliases f f'
+      let dom? : Option Steps.DomTree :=
+        if f.blocks.length >= 12 then
+          let T := stripEuler f.dom
+          if AggAlias.checkWitnessWithDom structs globals T f f' L then some T else none
+        else none
+      return (.aggAlias L dom?, st)
+    else if AggSplit.checkFunc structs globals f f' then return (.aggSplit, st)
+    else if AggComb.checkFunc structs globals f f' then return (.aggComb, st)
+    else match tryAggEnumSplit with
+      | some arm => return (arm, st)
+      | none => match tryAdceNorm with
+        | some arm => return (arm, st)
+        | none => tryObjLs st
   | "branch_canonicalize" =>
     if BrCanon.checkFunc f f' then return (.brCanon, st)
     else
@@ -2972,7 +3018,52 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
   let mut inlCount : Nat := 0
   let mut sigCount : Nat := 0
   let mut cutCount : Nat := 0
+  let mut sccpIntCount : Nat := 0
   let mut usesSyms : Bool := false
+
+  let solveSccpInt (postM : HModule) (ei er : String) (preList : List HFunc) :
+      Option (SccpIntParam.IntParamTable × List SccpIntParam.FuncWit) :=
+    let secI : HSection := ⟨postM, ei, []⟩
+    let secR : HSection := ⟨postM, er, []⟩
+    let fullIP := (SccpIntParam.inferIP secR preList).filter fun (nm, _) => nm != ei && nm != er
+    let minIP := fullIP.filter fun (nm, _) => preList.any (·.name == nm)
+    let tryIP (ip : SccpIntParam.IntParamTable) :
+        Option (SccpIntParam.IntParamTable × List SccpIntParam.FuncWit) :=
+      if ip.isEmpty then none
+      else
+        let mkWit (f : HFunc) : Option SccpIntParam.FuncWit :=
+          match postM.func? f.name with
+          | none => none
+          | some f' =>
+            if f' == f then none
+            else
+              let C := SccpIntParam.classOfP (SccpIntParam.ipAt ip f.name) f
+              let L := SccpIntParam.inferIntL f f' C
+              let g := if L.isEmpty then f else SccpAlias.dropLost (ImmFold.mapFuncM L f) f'
+              let dom? : Option Steps.DomTree :=
+                if !L.isEmpty && f.blocks.length >= 12 then some (stripEuler f.dom) else none
+              let tw? : Option SccpIntParam.TailWit :=
+                if f' == g then some .eq
+                else if GepFold.checkFunc postM.structs g f' then some .gepFold
+                else
+                  let L2 := SccpAlias.aliasesOf g f'
+                  let d2? : Option Steps.DomTree :=
+                    if g.blocks.length >= 12 then some (stripEuler g.dom) else none
+                  let cands : List SccpIntParam.TailWit :=
+                    (match d2? with
+                     | some T => [.sccpW false L2 (some T), .sccpW true L2 (some T)]
+                     | none => []) ++
+                    [.sccpW false L2 none, .sccpW true L2 none]
+                  cands.find? fun tw => SccpIntParam.checkTailWit postM.structs postM.globals g f' tw
+              tw?.map fun tw => { name := f.name, L, dom?, tail := tw }
+        let wits := preList.filterMap mkWit
+        if SccpIntParam.secCheckWitness ip wits secI preList &&
+           SccpIntParam.secCheckWitness ip wits secR preList then
+          some (ip, wits)
+        else none
+    match tryIP minIP with
+    | some r => some r
+    | none => tryIP fullIP
 
   let pushMod (m : HModule) (st : FnStore) (ms : Array (List Nat)) : Nat × FnStore × Array (List Nat) :=
     let (ids, st') := st.internList m.funcs
@@ -3111,6 +3202,8 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
             -- Pair changed slots
             let mut byRel : List (RelKind × List (Nat × Nat × HFunc × HFunc × PairArm)) := []
             let mut needCut := false
+            let mut sccpIntFailed : List HFunc := []
+            let mut firstSccpErr : String := ""
             for (fPre, idx) in mPrev.funcs.zipIdx do
               let fPost := curM.funcs[idx]!
               if fPre == fPost then continue
@@ -3131,6 +3224,9 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
                   byRel := byRel ++ [(rk, [(idx, itemId, fPre, fPost, arm)])]
               | .error msg =>
                 if sub.kind == "cfg_cleanup" then needCut := true
+                else if sub.kind == "sccp_fold" then
+                  sccpIntFailed := sccpIntFailed ++ [fPre]
+                  if firstSccpErr.isEmpty then firstSccpErr := msg
                 else throw (IO.userError s!"pre-flight failed in {p.name}/{sub.kind}: {msg}")
             if needCut then
               unless CleanupCut.secCheckUpdate ⟨curM, M.runtimeEntry, []⟩ preList do
@@ -3143,6 +3239,50 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
               cutCount := cutCount + 1
               curM := mPrev
               curMIdx := idxPrev
+            else if !sccpIntFailed.isEmpty then
+              -- First try applying byRel and running SccpIntParam only on sccpIntFailed; fallback to full preList on curM.
+              let mut simArr := curM.funcs.toArray
+              for (_, entries) in byRel.reverse do
+                for (slotIdx, _, fPre, _, _) in entries do
+                  simArr := simArr.set! slotIdx fPre
+              let simRunM : HModule := { curM with funcs := simArr.toList }
+              match solveSccpInt simRunM M.initEntry M.runtimeEntry sccpIntFailed with
+              | some (ip, wits) =>
+                let mut runM := curM
+                let mut runIdx := curMIdx
+                for (rk, entries) in byRel.reverse do
+                  let mut fArr := runM.funcs.toArray
+                  let mut slots : List (Nat × Nat) := []
+                  for (slotIdx, itemId, fPre, _, _) in entries do
+                    fArr := fArr.set! slotIdx fPre
+                    slots := slots ++ [(slotIdx, itemId)]
+                  let stepM : HModule := { runM with funcs := fArr.toList }
+                  let (idxStep, st', ms') := pushMod stepM st modStates
+                  st := st'; modStates := ms'
+                  transRev := (.rel rk idxStep runIdx slots) :: transRev
+                  runM := stepM
+                  runIdx := idxStep
+                let (preIds, st') := st.internList sccpIntFailed
+                st := st'
+                let (idxPrev, st', ms') := pushMod (runM.update sccpIntFailed) st modStates
+                st := st'; modStates := ms'
+                transRev := (.sccpInt sccpIntCount idxPrev runIdx preIds ip wits) :: transRev
+                sccpIntCount := sccpIntCount + 1
+                curM := runM.update sccpIntFailed
+                curMIdx := idxPrev
+              | none =>
+                match solveSccpInt curM M.initEntry M.runtimeEntry preList with
+                | some (ip, wits) =>
+                  let (preIds, st') := st.internList preList
+                  st := st'
+                  let (idxPrev, st', ms') := pushMod mPrev st modStates
+                  st := st'; modStates := ms'
+                  transRev := (.sccpInt sccpIntCount idxPrev curMIdx preIds ip wits) :: transRev
+                  sccpIntCount := sccpIntCount + 1
+                  curM := mPrev
+                  curMIdx := idxPrev
+                | none =>
+                  throw (IO.userError s!"pre-flight failed in {p.name}/{sub.kind}: {firstSccpErr} (SccpIntParam also refused)")
             else if !byRel.isEmpty then
               -- Apply each relation group cleanly (in reverse order since we walk backward)
               let mut runM := curM
@@ -3414,6 +3554,17 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
          s!"theorem p_{id} : AggAlias.checkWitness mStructs mGlobals {p} {q} {w} = true := by\n  decide +kernel\n\n",
          s!"fun S I hs hg _ => FuncSim.ofEqSub (AggAlias.checkWitness_combined_sound p_{id} S.ctx I hs hg)")
+    | .aggEnumSplit L dom? =>
+      let w := s!"wL_{id}"
+      match dom? with
+      | some T =>
+        (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+         s!"theorem p_{id} : AggEnumSplit.checkWitnessWithDom mStructs mGlobals {domRef T} {p} {q} {w} = true := by\n  decide +kernel\n\n",
+         s!"fun S I hs hg _ => FuncSim.ofEqSub (AggEnumSplit.checkWitnessWithDom_sound p_{id} S.ctx I hs hg)")
+      | none =>
+        (s!"noncomputable def {w} : List (Nat × Operand) :=\n  {fmtList rep L}\n\n" ++
+         s!"theorem p_{id} : AggEnumSplit.checkWitness mStructs mGlobals {p} {q} {w} = true := by\n  decide +kernel\n\n",
+         s!"fun S I hs hg _ => FuncSim.ofEqSub (AggEnumSplit.checkWitness_sound p_{id} S.ctx I hs hg)")
     | .aggSplit =>
       (s!"theorem p_{id} : AggSplit.checkFunc mStructs mGlobals {p} {q} = true := by\n  decide +kernel\n\n",
        s!"fun S I hs hg _ => FuncSim.ofEqSub (AggSplit.checkFunc_sound p_{id} S.ctx I hs hg)")
@@ -3646,14 +3797,14 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
       | .merge => 2000
       | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 1000
       | .objLs .. | .objSplit .. => 85
-      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 380
+      | .adceNorm _ | .aggAlias _ _ | .aggEnumSplit _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 380
       | _ => if firstArm.isLight then 320 else 220
     let maxCnt :=
       match firstArm with
       | .merge => 200
       | .trivPhi | .gepFold | .brCanon | .branchPrunePure => 64
       | .objLs .. | .objSplit .. => 12
-      | .adceNorm _ | .aggAlias _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 28
+      | .adceNorm _ | .aggAlias _ _ | .aggEnumSplit _ _ | .aggComb | .aggSplit | .brCanonX _ _ _ => 28
       | _ => if firstArm.isLight then 24 else 12
     let mut batches : Array (Array PairItem) := #[]
     let mut curBatch : Array PairItem := #[]
@@ -4017,6 +4168,37 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"end {ns}\n"
       manifestEntries := manifestEntries.push (fmtManifestEntry mName "1" "heavy" ["ModMeta"])
       modChainDeps := modChainDeps.push mName
+    | .sccpInt siIdx mPre mPost preIds ip wits =>
+      let mName := s!"Mod_SccpInt_{siIdx}"
+      let preExpr := fmtList (fun i => s!"mfn_{i}") preIds
+      let fmtBool (b : Bool) : String := if b then "true" else "false"
+      let ipExpr := fmtList (fun (nm, bs) => s!"({fmtStr nm}, {fmtList fmtBool bs})") ip
+      let fmtTailWit : SccpIntParam.TailWit → String
+        | .eq => "SccpIntParam.TailWit.eq"
+        | .gepFold => "SccpIntParam.TailWit.gepFold"
+        | .sccpW useInt L none => s!"(SccpIntParam.TailWit.sccpW {fmtBool useInt} {fmtList rep L} none)"
+        | .sccpW useInt L (some T) => s!"(SccpIntParam.TailWit.sccpW {fmtBool useInt} {fmtList rep L} (some {fmtDomTreeCompact T}))"
+      let fmtFuncWit (w : SccpIntParam.FuncWit) : String :=
+        let dStr := match w.dom? with
+          | none => "none"
+          | some T => s!"(some {fmtDomTreeCompact T})"
+        s!"\{ name := {fmtStr w.name}, L := {fmtList rep w.L}, dom? := {dStr}, tail := {fmtTailWit w.tail} }"
+      let witsExpr := fmtList fmtFuncWit wits
+      usedSoundImports := usedSoundImports.insert "Fe.Sonatina.Stage3.Steps.SccpIntParam" ()
+      writeOut outDir s!"{mName}.lean" <|
+        "import Fe.Sonatina.Stage3.Steps.SccpIntParamCheck\n" ++
+        s!"{imp "ModMeta"}\n\n" ++
+        s!"namespace {ns}\n\n" ++
+        "open Fe.Sonatina Fe.Sonatina.H Fe.Sonatina.Stage3.Place\n\n" ++
+        s!"noncomputable def sccpIntPre_{siIdx} : List HFunc := {preExpr}\n" ++
+        s!"noncomputable def sccpIntIP_{siIdx} : SccpIntParam.IntParamTable := {ipExpr}\n" ++
+        s!"noncomputable def sccpIntWits_{siIdx} : List SccpIntParam.FuncWit := {witsExpr}\n" ++
+        s!"theorem sccpIntEq_{siIdx} : mmod_{mPost}.update sccpIntPre_{siIdx} = mmod_{mPre} := by decide +kernel\n" ++
+        s!"theorem sccpIntI_{siIdx} : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := {fmtStr M.initEntry}, symbols := [] } sccpIntPre_{siIdx} = true := by decide +kernel\n" ++
+        s!"theorem sccpIntR_{siIdx} : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := {fmtStr M.runtimeEntry}, symbols := [] } sccpIntPre_{siIdx} = true := by decide +kernel\n\n" ++
+        s!"end {ns}\n"
+      manifestEntries := manifestEntries.push (fmtManifestEntry mName "1" "light" ["ModMeta"])
+      modChainDeps := modChainDeps.push mName
     | _ => pure ()
 
   -- Helper: compute bit-paths matching `Select.FTree.ofList` for a list of length `n`,
@@ -4171,6 +4353,13 @@ def runSlice3gWithMeta (sidecarPath initBinPath runtimeBinPath outDir modPrefix 
         s!"  have hI : CleanupCut.secCheckUpdate \{ module := mmod_{mPost}, entry := ei, symbols := symI } cutPre_{cutIdx} = true := cutOk_{cutIdx}\n" ++
         s!"  have hR : CleanupCut.secCheckUpdate \{ module := mmod_{mPost}, entry := er, symbols := symR } cutPre_{cutIdx} = true := cutOk_{cutIdx}\n" ++
         s!"  exact (ObjRefines.of_secs (CleanupCut.secCheckUpdate_sound hI) (CleanupCut.secCheckUpdate_sound hR)).toQ\n\n"
+    | .sccpInt siIdx mPre mPost _ _ _ =>
+      chainBody := chainBody ++
+        s!"private theorem {sName} : ObjRefinesQ runtimeBin initBin (Object.ofModule mmod_{mPre} ei er symI symR) (Object.ofModule mmod_{mPost} ei er symI symR) := by\n" ++
+        s!"  rw [← sccpIntEq_{siIdx}]\n" ++
+        s!"  have hI : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := ei, symbols := symI } sccpIntPre_{siIdx} = true := sccpIntI_{siIdx}\n" ++
+        s!"  have hR : SccpIntParam.secCheckWitness sccpIntIP_{siIdx} sccpIntWits_{siIdx} \{ module := mmod_{mPost}, entry := er, symbols := symR } sccpIntPre_{siIdx} = true := sccpIntR_{siIdx}\n" ++
+        s!"  exact (ObjRefines.of_secs (SccpIntParam.secCheckWitness_sound hI) (SccpIntParam.secCheckWitness_sound hR)).toQ\n\n"
     | .rel rk mPre mPost slots =>
       let mut slotMap : Std.HashMap Nat String := {}
       for (slotIdx, itemId) in slots do

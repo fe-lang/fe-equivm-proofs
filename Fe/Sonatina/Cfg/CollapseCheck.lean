@@ -1,4 +1,5 @@
 import Fe.Sonatina.Cfg.TunnelCheck
+import Fe.Sonatina.H.Skel
 
 /-!
 # Lightweight branch-collapse checker definitions
@@ -174,5 +175,46 @@ def whyFunc (g c : HFunc) : Option String :=
       | .base (.br ..), .base (.jump x) | .base (.brTable ..), .base (.jump x) =>
         some s!"block {p.2.id}: {whyBranch g p.2 x}"
       | _, _ => some s!"block {p.2.id}: the terminator differs and is not a collapse"
+
+
+/-! ## Collapsing branches whose condition or keys are defined in a dominating block -/
+
+/-- The operand is an immediate, or a value declared at a value type whose definition dominates the end of block `b`. -/
+def domOpM (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (tys : Steps.NatMap Ty) (b : HBlock) : Operand → Bool
+  | .imm _ _ => true
+  | .var v =>
+    match tys.find? v with
+    | some ty => Ty.value ty && Steps.useOk D T b.id b.body.length (.var v)
+    | none => false
+
+/-- `termOkM`, also accepting operands accepted by `domOpM` (under `hPreWith g.skel T`). -/
+def termOkDomM (D : Steps.NatMap Steps.Def) (T : Steps.DomTree) (tys : Steps.NatMap Ty)
+    (B : Steps.NatMap HBlock) (n : Nat) (b : HBlock) (t' : HTerm) : Bool :=
+  decide (t' = b.term) ||
+    match b.term, t' with
+    | .base (.br cnd nz z), .base (.jump x) =>
+      (localOp b cnd || domOpM D T tys b cnd) && reachesM B n b.id nz x && reachesM B n b.id z x
+    | .base (.brTable s (some d₀) cases), .base (.jump x) =>
+      (localOp b s || domOpM D T tys b s) && reachesM B n b.id d₀ x &&
+        cases.all fun k => (localOp b k.1 || domOpM D T tys b k.1) && reachesM B n b.id k.2 x
+    | _, _ => false
+
+/-- `c` is `g` with some branches whose targets reach one block made jumps to it, allowing dominating value-typed
+    conditions/keys under `hPreWith g.skel T`. -/
+def checkFuncDomWith (T : Steps.DomTree) (g c : HFunc) : Bool :=
+  let sk := g.skel
+  let D := Steps.defsOf sk
+  let tys := g.tyMap
+  let B := Steps.NatMap.ofListBy (·.id) g.blocks
+  let n := g.blocks.length
+  hPreWith sk T &&
+    c.name == g.name && decide (c.params = g.params) && c.blocks.length == n &&
+    (c.blocks.zip g.blocks).all fun p =>
+      p.1.id == p.2.id && decide (p.1.phis = p.2.phis) && decide (p.1.body = p.2.body) &&
+        termOkDomM D T tys B n p.2 p.1.term
+
+/-- `checkFuncDomWith` using `g.dom`. -/
+def checkFuncDom (g c : HFunc) : Bool :=
+  checkFuncDomWith g.dom g c
 
 end Fe.Sonatina.Cfg.Collapse

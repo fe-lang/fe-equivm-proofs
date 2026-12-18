@@ -218,7 +218,7 @@ func private %f(v0.i256) -> i256 {
 #guard accepts collapse collapseOut
 -- the condition removed too: it is dead only once the branch is a jump, after hop B, and is not removed
 #guard rejects "hop D" collapse (collapseOut.replace "        v1.i1 = is_zero v0;\n" "")
--- a condition defined in another block: `Collapse` refuses the jump
+-- a condition defined in a dominating block: `Collapse.checkFuncDom` accepts the jump
 def collapseFar : String := "
 func private %f(v0.i256) -> i256 {
     block0:
@@ -237,7 +237,7 @@ func private %f(v0.i256) -> i256 {
 }
 "
 
-#guard refuses collapseFar collapseOut
+#guard accepts collapseFar collapseOut
 -- the target's phi takes another operand from the block than from the empty block
 def collapsePhi : String := "
 func private %f(v0.i256) -> i256 {
