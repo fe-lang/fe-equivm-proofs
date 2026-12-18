@@ -206,15 +206,16 @@ theorem mkOp_eval {ee : ExecutionEnv} {env : Nat → UInt256} {op : Operation} {
 def Exit.next (ee : ExecutionEnv) (env : Nat → UInt256) : Exit → Option Nat
   | .goto s => some s
   | .br c nz z => (c.eval ee env).map fun v => if v.toNat != 0 then nz else z
-  | .table s d cases _ => (s.eval ee env).map fun v =>
+  | .table s d cases _ _ => (s.eval ee env).map fun v =>
     ((cases.find? (UInt256.ofNat ·.1 == v)).map (·.2)).getD d
   | .halt .. | .ret _ => none
 
-/-- What a path knows of its exit: a `br_table`'s cases are words, and those ruled out are not
-    the scrutinee's value. -/
+/-- What a path knows of its exit: a `br_table`'s cases are words, those ruled out are not
+    the scrutinee's value, and any upper bound bounds the scrutinee's value. -/
 def Exit.Valid (ee : ExecutionEnv) (env : Nat → UInt256) : Exit → Prop
-  | .table s _ cases ruled => (∀ kd ∈ cases, kd.1 < UInt256.size) ∧
-    ∀ v, s.eval ee env = some v → ∀ k ∈ ruled, UInt256.ofNat k ≠ v
+  | .table s _ cases ruled bound => (∀ kd ∈ cases, kd.1 < UInt256.size) ∧
+    ∀ v, s.eval ee env = some v →
+      (∀ k ∈ ruled, UInt256.ofNat k ≠ v) ∧ (∀ n, bound = some n → v.toNat ≤ n)
   | _ => True
 
 theorem toNat_ofNat (k : Nat) : (UInt256.ofNat k).toNat = k % UInt256.size := rfl
@@ -240,6 +241,72 @@ theorem isZero_toNat (a : UInt256) : (a.isZero.toNat != 0) = (a.toNat == 0) := b
 
 theorem eq_toNat (a b : UInt256) : ((UInt256.eq a b).toNat != 0) = decide (a = b) := by
   rw [UInt256.eq, fromBool_toNat]
+
+theorem lt_toNat (a b : UInt256) : ((UInt256.lt a b).toNat != 0) = decide (a.toNat < b.toNat) := by
+  rw [UInt256.lt, fromBool_toNat]
+  rfl
+
+/-- An out-of-bounds comparison `n < s` is true just when `n < v.toNat`. -/
+theorem oobOf_sound {ee : ExecutionEnv} {env : Nat → UInt256} {s cond : Expr} {n : Nat}
+    (h : s.oobOf cond = some n) {c : UInt256} (hc : cond.eval ee env = some c) :
+    ∃ v, s.eval ee env = some v ∧ n < UInt256.size ∧ (c.toNat != 0) = decide (n < v.toNat) := by
+  unfold Expr.oobOf at h
+  split at h
+  · next n' s' =>
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Option.ite_none_right_eq_some,
+      Option.some.injEq] at h
+    obtain ⟨⟨rfl, hn⟩, rfl⟩ := h
+    cases hs : s'.eval ee env with
+    | none => simp [Expr.eval, hs] at hc
+    | some v =>
+      simp [Expr.eval, hs, opEval, evalOp] at hc
+      subst hc
+      refine ⟨v, rfl, hn, ?_⟩
+      rw [lt_toNat, toNat_ofNat, Nat.mod_eq_of_lt hn]
+  · cases h
+
+/-- A recognized dense jump-table expression evaluates on the scrutinee's value `v` to
+    `UInt256.ofNat (targetOf v.toNat)`. -/
+theorem jumpTable_eval {ee : ExecutionEnv} {env : Nat → UInt256} {s target : Expr}
+    {targetOf : Nat → Nat} (h : s.jumpTable? target = some targetOf) {tv : UInt256}
+    (ht : target.eval ee env = some tv) :
+    ∃ v, s.eval ee env = some v ∧ tv = UInt256.ofNat (targetOf v.toNat) := by
+  unfold Expr.jumpTable? at h
+  split at h
+  · next s' tbl =>
+    simp only [beq_iff_eq, Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    cases hs : s'.eval ee env with
+    | none => simp [Expr.eval, hs] at ht
+    | some v =>
+      simp [Expr.eval, hs, opEval, evalOp] at ht
+      subst ht
+      refine ⟨v, rfl, ?_⟩
+      simp only [abs16Target, Reasoning.Theory.u256_ofNat_toNat]
+  · next s' tbl base =>
+    simp only [beq_iff_eq, Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    cases hs : s'.eval ee env with
+    | none => simp [Expr.eval, hs] at ht
+    | some v =>
+      simp [Expr.eval, hs, opEval, evalOp] at ht
+      subst ht
+      refine ⟨v, rfl, ?_⟩
+      simp only [rel8Target, Reasoning.Theory.u256_ofNat_toNat]
+  · next base s' tbl =>
+    simp only [beq_iff_eq, Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    cases hs : s'.eval ee env with
+    | none => simp [Expr.eval, hs] at ht
+    | some v =>
+      simp [Expr.eval, hs, opEval, evalOp] at ht
+      subst ht
+      refine ⟨v, rfl, ?_⟩
+      simp only [rel8Target, Reasoning.Theory.u256_ofNat_toNat]
+      apply Reasoning.Theory.u256_inj
+      show (_ + _) % _ = (_ + _) % _
+      rw [Nat.add_comm]
+  · cases h
 
 /-- The first case of a word is the first whose key is the word's, when the keys are words. -/
 theorem find_ofNat {cases : List (Nat × Nat)} {k : Nat}
@@ -387,7 +454,7 @@ theorem way_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {cond :
     cases h
     simp only [Expr.eval, Option.some.injEq] at hc
     exact Way.constant_sound (by simp [Exit.next, Expr.eval, toNat_ofNat]; rfl) hc.symm ht
-  · next sv default cases ruled k =>
+  · next sv default cases ruled bound k =>
     cases h
     simp only [Expr.eval, Option.some.injEq] at hc
     refine Way.constant_sound ?_ hc.symm ht
@@ -405,7 +472,7 @@ theorem way_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {cond :
       rw [hbv, ← ht, hcu]
       cases (u.toNat != 0) <;> cases cond.peel.2 <;> cases bc.peel.2 <;> rfl
     · rw [ite_eq_right h1] at h; cases h
-  · next sc default cases ruled _ =>
+  · next sc default cases ruled bound _ =>
     obtain ⟨hcases, hruled⟩ := hv
     split at h
     next k hk =>
@@ -413,10 +480,10 @@ theorem way_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {cond :
       cases taken
       · simp only [Bool.false_eq_true, ite_false, Option.some.injEq] at h
         subst h
-        refine ⟨rfl, hcases, fun v' hv' k' hk' => ?_⟩
+        refine ⟨rfl, hcases, fun v' hv' => ⟨fun k' hk' => ?_, (hruled v' hv').2⟩⟩
         rcases List.mem_cons.mp hk' with rfl | hk'
         · rw [hv] at hv'; cases hv'; rw [ht] at hcv; simpa using hcv.symm
-        · exact hruled v' hv' k' hk'
+        · exact (hruled v' hv').1 k' hk'
       · simp only [ite_true, Option.map_eq_some_iff, Option.filter_eq_some_iff] at h
         obtain ⟨d, ⟨hd, -⟩, rfl⟩ := h
         have hk' : k < UInt256.size := hcases (k, d) (mem_of_lookup hd)
@@ -424,7 +491,40 @@ theorem way_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {cond :
         have : UInt256.ofNat k = v := by rw [ht] at hcv; simpa using hcv.symm
         rw [← this, find_ofNat hk' hcases, hd]
         rfl
-    next => cases h
+    next =>
+      split at h
+      next n hn =>
+        obtain ⟨v, hv, hnSz, hcv⟩ := oobOf_sound hn hc
+        cases taken
+        · simp only [Bool.false_eq_true, ite_false, Option.some.injEq] at h
+          subst h
+          have hle : v.toNat ≤ n := by
+            rw [ht] at hcv
+            have : ¬ (n < v.toNat) := by simpa using hcv.symm
+            omega
+          refine ⟨rfl, hcases, fun v' hv' => ⟨(hruled v' hv').1, fun m hm => ?_⟩⟩
+          rw [hv] at hv'; cases hv'
+          cases bound with
+          | none => cases hm; exact hle
+          | some b0 =>
+            cases hm
+            exact Nat.le_min.mpr ⟨(hruled v hv).2 b0 rfl, hle⟩
+        · simp only [ite_true, Option.ite_none_right_eq_some, Option.some.injEq] at h
+          obtain ⟨hall, rfl⟩ := h
+          have hgt : n < v.toNat := by rw [ht] at hcv; simpa using hcv.symm
+          have hnone : cases.find? (UInt256.ofNat ·.1 == v) = none := by
+            simp only [List.find?_eq_none, beq_iff_eq]
+            intro kd hkd heq
+            have hle : kd.1 ≤ n := by
+              have := List.all_eq_true.mp hall kd hkd
+              simpa using this
+            have hsz := hcases kd hkd
+            have htn := congrArg UInt256.toNat heq
+            rw [toNat_ofNat, Nat.mod_eq_of_lt hsz] at htn
+            omega
+          simp only [Way.Sound, Exit.next, hv, hnone, Option.map_none, Option.getD_none,
+            Option.map_some]
+      next => cases h
   · cases h
 
 /-- The successor an exit has selected is where it goes. -/
@@ -432,13 +532,13 @@ theorem selected_sound {ee : ExecutionEnv} {env : Nat → UInt256} {e : Exit} {s
     (h : e.selected = some s) (hv : e.Valid ee env) (hn : e.next ee env = some d) : d = s := by
   cases e with
   | goto s' => simp_all [Exit.selected, Exit.next]
-  | table sc default cases ruled =>
+  | table sc default cases ruled bound =>
     simp only [Exit.selected] at h
     split_ifs at h with hall
     cases h
     simp only [Exit.next, Option.map_eq_some_iff] at hn
     obtain ⟨v, hsv, rfl⟩ := hn
-    simp [find_ruled hall (hv.2 v hsv)]
+    simp [find_ruled hall (hv.2 v hsv).1]
   | _ => simp [Exit.selected] at h
 
 /-! ## Value numbering -/

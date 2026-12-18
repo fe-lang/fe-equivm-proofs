@@ -267,4 +267,226 @@ theorem stepInst_of_pureVal {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.St
     exact hi
   · cases h
 
+/-! ## Frame-invariant EVM environment reads -/
+
+/-- The word a frame-invariant EVM read yields, as a function of `ExecutionEnv`, the op, and its
+    word arguments (independent of `World`). -/
+def frameInvWord (I : ExecutionEnv) (op : EvmOp) (args : List UInt256) : Option UInt256 :=
+  match op, args with
+  | .address, [] => some (UInt256.ofNat I.codeOwner.val)
+  | .origin, [] => some (UInt256.ofNat I.sender.val)
+  | .caller, [] => some (UInt256.ofNat I.source.val)
+  | .callValue, [] => some I.weiValue
+  | .calldataSize, [] => some (UInt256.ofNat I.calldata.size)
+  | .codeSize, [] => some (UInt256.ofNat I.code.size)
+  | .gasPrice, [] => some (UInt256.ofNat I.gasPrice)
+  | .blockHash, [n] =>
+      some (if I.header.number ≤ n.toNat ∨ n.toNat + 256 < I.header.number then ⟨0⟩
+        else (I.blocks.map ProcessedBlock.hash).getD n.toNat ⟨0⟩)
+  | .coinbase, [] => some (UInt256.ofNat I.header.beneficiary.val)
+  | .timestamp, [] => some (UInt256.ofNat I.header.timestamp)
+  | .number, [] => some (UInt256.ofNat I.header.number)
+  | .prevRandao, [] => some I.header.prevRandao
+  | .gasLimit, [] => some (UInt256.ofNat I.header.gasLimit)
+  | .chainId, [] => some (UInt256.ofNat Ethereum.chainId)
+  | .baseFee, [] => some (Ethereum.basefee I)
+  | .blobHash, [i] => some (Ethereum.blobhash I i)
+  | .blobBaseFee, [] => some I.getBlobGasprice
+  | _, _ => none
+
+theorem evmOp_frameInv_exec {op : EvmOp} (h : frameInvEvmOp op = true) {as : List UInt256}
+    (har : op.arity.map (·.1) = some as.length) (I : ExecutionEnv) :
+    ∃ v : UInt256, frameInvWord I op as = some v ∧
+      ∀ w : World, (op.run as).exec I w = some (.ok ([Fe.Sonatina.word v], w)) := by
+  rcases as with _ | ⟨a, _ | ⟨b, as⟩⟩ <;> cases op <;>
+    simp_all [frameInvEvmOp, EvmOp.arity, frameInvWord, EvmOp.run, Fe.EVM.selfAddress,
+      Fe.EVM.origin, Fe.EVM.caller, Fe.EVM.callvalue, Fe.EVM.calldatasize, Fe.EVM.codesize,
+      Fe.EVM.gasprice, Fe.EVM.coinbase, Fe.EVM.timestamp, Fe.EVM.blockNumber, Fe.EVM.prevrandao,
+      Fe.EVM.gaslimit, Fe.EVM.chainid, Fe.EVM.basefee, Fe.EVM.blobhash, Fe.EVM.blobbasefee]
+  intro w
+  by_cases hc : I.header.number ≤ a.toNat ∨ a.toNat + 256 < I.header.number <;>
+    simp [Fe.EVM.blockhash, hc]
+
+theorem evmH_frameInv_eq {I : ExecutionEnv} {st : H.State} {op : EvmOp} {vs : List H.Val}
+    (h : frameInvEvmOp op = true) (har : op.arity.map (·.1) = some vs.length) :
+    ∃ v : UInt256, frameInvWord I op (vs.map st.uword) = some v ∧
+      H.evmH I st op vs = .ok [.int 256 v.toNat] st := by
+  have hmf : op.memFree = true := by cases op <;> simp_all [frameInvEvmOp, EvmOp.memFree]
+  obtain ⟨v, hfw, hv⟩ := evmOp_frameInv_exec h (as := vs.map st.uword) (by simpa using har) I
+  refine ⟨v, hfw, ?_⟩
+  unfold H.evmH
+  simp [har, hmf, H.liftFe, hv st.world, Fe.Sonatina.word, H.ofSonatina]
+
+private theorem mapM_length_eq {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
+  | [], _, h => by cases h; rfl
+  | x :: xs, _, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind] at h
+    cases hx : f x with
+    | none => simp [hx] at h
+    | some y =>
+      simp only [hx, Option.bind_some] at h
+      cases hxs : xs.mapM f with
+      | none => simp [hxs] at h
+      | some ys =>
+        simp only [hxs, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+        subst h
+        simp [mapM_length_eq hxs]
+
+theorem stepInst_frameInv_ok {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
+    {i : HInst} {vals : List H.Val} (h : frameInvOne i = true)
+    (hi : H.stepInst c I e st i = .ok vals st') : ∃ w, vals = [w] ∧ st' = st := by
+  cases i with
+  | base bi =>
+    cases bi with
+    | evm op args =>
+      simp only [frameInvOne, Bool.and_eq_true, beq_iff_eq] at h
+      simp only [H.stepInst] at hi
+      cases hmap : args.mapM (H.evalOp e) with
+      | none => simp [hmap] at hi
+      | some vs =>
+        simp only [hmap] at hi
+        split at hi
+        · have hlen : vs.length = args.length := mapM_length_eq hmap
+          obtain ⟨v, -, hev⟩ := evmH_frameInv_eq (I := I) (st := st) h.1 (by rw [h.2, hlen])
+          rw [hev] at hi
+          cases hi
+          exact ⟨_, rfl, rfl⟩
+        · cases hi
+    | _ => simp [frameInvOne] at h
+  | _ => simp [frameInvOne] at h
+
+/-- The value `stepInst` produces at `(c, I, e, st)` when it succeeds with one value. -/
+def envVal (c : H.Ctx) (I : ExecutionEnv) (e : HEnv) (st : H.State) (i : HInst) : Option H.Val :=
+  match H.stepInst c I e st i with
+  | .ok [w] _ => some w
+  | _ => none
+
+theorem envVal_of_pureVal {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {i : HInst}
+    (hp : pureCls i = true) : envVal c I e st i = pureVal c e st i := by
+  unfold envVal pureVal
+  rw [stepInst_pureCls_env (I' := default) hp]
+
+theorem envVal_agree {c : H.Ctx} {I : ExecutionEnv} {e e' : HEnv} {st : H.State} {i : HInst}
+    (h : ∀ y, Operand.var y ∈ i.ops → e'[y]? = e[y]?) : envVal c I e' st i = envVal c I e st i := by
+  have hs := Cfg.stepInst_mapOps c I st (fun o => o) (e₁ := e') (e₂ := e) i fun o ho => by
+    cases o with
+    | imm _ _ => rfl
+    | var x => exact h x ho
+  rw [Cfg.hinst_mapOps_id] at hs
+  unfold envVal
+  rw [hs]
+
+theorem stepInst_of_envVal {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st : H.State} {i : HInst}
+    {w : H.Val} (h : frameInvOne i = true) (hv : envVal c I e st i = some w) :
+    H.stepInst c I e st i = .ok [w] st := by
+  unfold envVal at hv
+  split at hv
+  · rename_i w' st₁ hi
+    cases hv
+    obtain ⟨-, -, rfl⟩ := stepInst_frameInv_ok h hi
+    exact hi
+  · cases hv
+
+private theorem mapM_evalOp_valid {n : Nat} {e : HEnv} (hV : EnvValid n e) :
+    ∀ {args : List Operand} {vs : List H.Val}, args.mapM (H.evalOp e) = some vs →
+      ∀ v ∈ vs, v.Valid n
+  | [], _, h => by cases h; intro _ hv; cases hv
+  | o :: args, _, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind] at h
+    cases ho : H.evalOp e o with
+    | none => simp [ho] at h
+    | some v =>
+      simp only [ho, Option.bind_some] at h
+      cases hrest : args.mapM (H.evalOp e) with
+      | none => simp [hrest] at h
+      | some vs' =>
+        simp only [hrest, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+        subst h
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx'
+        · exact evalOp_valid hV ho
+        · exact mapM_evalOp_valid hV hrest x hx'
+
+theorem envVal_stab {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st₁ : H.State} {i : HInst}
+    (hf : frameInvOne i = true) (hV : EnvValid st.blocks.size e) (hext : st.Ext st₁) :
+    envVal c I e st₁ i = envVal c I e st i := by
+  cases i with
+  | base bi =>
+    cases bi with
+    | evm op args =>
+      simp only [frameInvOne, Bool.and_eq_true, beq_iff_eq] at hf
+      unfold envVal
+      simp only [H.stepInst]
+      cases hmap : args.mapM (H.evalOp e) with
+      | none => rfl
+      | some vs =>
+        cases hsc : vs.all H.Val.isScalar with
+        | false => simp [hsc]
+        | true =>
+          simp only [hsc, ↓reduceIte]
+          have hlen : vs.length = args.length := mapM_length_eq hmap
+          have hval : ∀ v ∈ vs, v.Valid st.blocks.size := mapM_evalOp_valid hV hmap
+          have huw : vs.map st₁.uword = vs.map st.uword := by
+            refine List.map_congr_left fun v hv => ?_
+            simp only [H.State.uword, word_stable hext rfl (hval v hv)]
+          obtain ⟨v, hfw, hev⟩ := evmH_frameInv_eq (I := I) (st := st) hf.1 (by rw [hf.2, hlen])
+          obtain ⟨v₁, hfw₁, hev₁⟩ := evmH_frameInv_eq (I := I) (st := st₁) hf.1 (by rw [hf.2, hlen])
+          rw [huw, hfw] at hfw₁
+          obtain rfl := Option.some.inj hfw₁
+          rw [hev, hev₁]
+    | _ => simp [frameInvOne] at hf
+  | _ => simp [frameInvOne] at hf
+
+/-- Statements of one result with a `frameInvOne` instruction. -/
+def frameInvSupp (s : HStmt) : Bool :=
+  match s.dsts with
+  | [_] => frameInvOne s.inst
+  | _ => false
+
+theorem frameInvSupp_spec {s : HStmt} (h : frameInvSupp s = true) :
+    (∃ t ty, s.dsts = [(t, ty)]) ∧ frameInvOne s.inst = true := by
+  unfold frameInvSupp at h
+  split at h
+  · next d hd =>
+    obtain ⟨t, ty⟩ := d
+    exact ⟨⟨t, ty, hd⟩, h⟩
+  · cases h
+
+theorem frameInvSupp_of {s : HStmt} {t : Nat} {ty : Ty} (hd : s.dsts = [(t, ty)])
+    (h : frameInvOne s.inst = true) : frameInvSupp s = true := by
+  simp only [frameInvSupp, hd]
+  exact h
+
+theorem frameInvSpec_run {c : H.Ctx} {I : ExecutionEnv} {e : HEnv} {st st' : H.State}
+    {s : HStmt} {vals : List H.Val} (h : frameInvSupp s = true)
+    (hs : HStep c I e st s (.ok vals st')) : ∃ w, envVal c I e st s.inst = some w ∧ vals = [w] := by
+  have hf := (frameInvSupp_spec h).2
+  cases hs with
+  | ok hi =>
+    obtain ⟨w, hw, -⟩ := stepInst_frameInv_ok hf hi
+    subst hw
+    exact ⟨w, by unfold envVal; rw [hi], rfl⟩
+  | alloca hs' => rw [hs'] at hf; simp [frameInvOne] at hf
+  | objAlloc hs' => rw [hs'] at hf; simp [frameInvOne] at hf
+  | malloc hs' => rw [hs'] at hf; simp [frameInvOne] at hf
+
+theorem frameInvSpec_not_call {s : HStmt} {g : String} {as : List Operand}
+    (hsi : s.inst = .base (.call g as)) (h : frameInvSupp s = true) : False := by
+  have := (frameInvSupp_spec h).2
+  rw [hsi] at this
+  simp [frameInvOne] at this
+
+/-- `DefSpec` for frame-invariant EVM environment reads at a fixed execution environment `I`.
+    Uses `Q := fun _ => False` so `DefPoint`/`DefBlk` and all `DefFacts` transport lemmas apply
+    directly while `stepOk` uses `frameInvSpec_run` at the fixed `I`. -/
+def frameInvSpec (c : H.Ctx) (I : ExecutionEnv) : DefSpec c where
+  supp := frameInvSupp
+  val s e st := envVal c I e st s.inst
+  Q _ := False
+  single h := (frameInvSupp_spec h).1
+  run _ hQ _ := hQ.elim
+  agree {s e e' st} _ hn := envVal_agree fun x hx => hn (.var x) hx x (by simp [Operand.ids])
+  stab h hV hext := envVal_stab (frameInvSupp_spec h).2 hV hext
+
 end Fe.Sonatina.Stage3.Place.Gvn

@@ -118,6 +118,20 @@ def tSar (s v : KB) : KB :=
       else if v.allOne signBit then norm ⟨kz, ko ||| fillMask n⟩
       else norm ⟨kz, ko⟩
 
+/-- `evm_byte_known_bits`: for a constant byte position `n`, `n ≥ 32` yields 0; otherwise bits
+    `0..7` come from `v` shifted right by `(31 - n) * 8`, and bits `8..255` are known zero.  For a
+    dynamic position, bits `8..255` are known zero. -/
+def tByte (p v : KB) : KB :=
+  match p.exactVal? with
+  | none => norm ⟨M ^^^ lowMask 8, 0⟩
+  | some n =>
+    if 32 ≤ n then exact 0
+    else
+      let shift := (31 - n) * 8
+      let bm := lowMask 8
+      norm ⟨(((v.kz &&& M) >>> shift) &&& bm) ||| (M ^^^ bm),
+            ((v.ko &&& M) >>> shift) &&& bm⟩
+
 /-- `evm_signextend_known_bits`. -/
 def tSignextend (b v : KB) : KB :=
   match b.exactVal? with
@@ -157,8 +171,7 @@ def transfer2 : Op2 → KB → KB → KB
   | .shl, s, v => tShl s v
   | .shr, s, v => tShr s v
   | .sar, s, v => tSar s v
-  -- BYTE gives at most eight bits.
-  | .byte, _, _ => norm ⟨M ^^^ lowMask 8, 0⟩
+  | .byte, p, v => tByte p v
   | .signextend, b, v => tSignextend b v
   | .lt, a, b => tCmp .lt a b
   | .gt, a, b => tCmp .gt a b
@@ -686,6 +699,37 @@ theorem tSignextend_sound {b v : KB} {x y : Nat} (hx : x < W) (hy : y < W) (hb :
             exact ⟨fun ⟨h1, h2⟩ => by rw [if_pos h2]; exact hv.zero h1,
               fun ⟨h1, h2⟩ => by rw [if_pos h2]; exact hv.one h1⟩
 
+theorem tByte_sound {p v : KB} {x y : Nat} (hx : x < W) (hp : p.Sat x)
+    (hv : v.Sat y) : (tByte p v).Sat (byteW x y) := by
+  unfold tByte
+  split
+  · apply sat_low (by decide)
+    simp only [byteW]
+    split
+    · decide
+    · exact Nat.and_lt_two_pow _ (by decide)
+  · next n hn =>
+    rw [← exactVal?_sat hn hp hx]
+    split
+    · next h =>
+      rw [byteW, if_pos (by omega)]
+      exact sat_exact (by decide)
+    · next h =>
+      apply sat_norm; intro i hi
+      rw [byteW, if_neg (by omega)]
+      have h255 : (255 : Nat) = lowMask 8 := by decide
+      rw [h255]
+      simp only [Nat.testBit_and, Nat.testBit_or, Nat.testBit_xor, Nat.testBit_shiftRight,
+        testBit_M, testBit_lowMask, hi, decide_true, Bool.or_eq_true, Bool.and_eq_true,
+        decide_eq_true_eq]
+      constructor
+      · rintro (⟨⟨h1, -⟩, h2⟩ | h1)
+        · simp [hv.zero h1]
+        · have : ¬ i < 8 := by simpa using h1
+          simp [this]
+      · rintro ⟨⟨h1, -⟩, h2⟩
+        simp [hv.one h1, h2]
+
 theorem transfer2_sound (o : Op2) {a b : KB} {x y : Nat} (hx : x < W) (hy : y < W)
     (ha : a.Sat x) (hb : b.Sat y) : (transfer2 o a b).Sat (o.eval x y) := by
   cases o
@@ -719,12 +763,7 @@ theorem transfer2_sound (o : Op2) {a b : KB} {x y : Nat} (hx : x < W) (hy : y < 
   case shl => exact tShl_sound hx hy ha hb
   case shr => exact tShr_sound hx hy ha hb
   case sar => exact tSar_sound hx hy ha hb
-  case byte =>
-    apply sat_low (by decide)
-    simp only [Op2.eval, byteW]
-    split
-    · decide
-    · exact Nat.and_lt_two_pow _ (by decide)
+  case byte => exact tByte_sound hx ha hb
   case signextend => exact tSignextend_sound hx hy ha hb
   case lt => exact tCmp_sound (by simp) hx hy ha hb
   case gt => exact tCmp_sound (by simp) hx hy ha hb

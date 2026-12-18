@@ -198,6 +198,11 @@ theorem push0_moves {s : State}
     Moves s (s.machineState.pc + ⟨1⟩) (⟨0⟩ :: s.machineState.stack) :=
   moves_of (step_push0 s hdec)
 
+theorem pc_moves {s : State}
+    (hdec : decode s.executionEnv.code s.machineState.pc = some (.PC, none)) :
+    Moves s (s.machineState.pc + ⟨1⟩) (s.machineState.pc :: s.machineState.stack) :=
+  moves_of (step_pc s hdec)
+
 theorem pop_moves {s : State} {a : UInt256} {t : List UInt256}
     (hdec : decode s.executionEnv.code s.machineState.pc = some (.POP, none))
     (hs : s.machineState.stack = a :: t) :

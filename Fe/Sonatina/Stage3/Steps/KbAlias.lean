@@ -959,6 +959,216 @@ theorem aliasSim (hP : hPre f = true) (hW : Wf T f R L) (hok : hintOkT T f R = t
   obtain ⟨RW, hokW, hW⟩ := hW
   exact AliasGen.aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP) (client hP hW hok hokW hcf hT)
 
+/-! ### Guard-propagated integer claims (`hintOkG`, `aliasSimG`) -/
+
+private theorem setIv_foldl_holds {e : HEnv} :
+    ∀ (ps : List (Nat × Iv)) {F : RangeH.Facts}, F.Holds e →
+      (∀ v i, (v, i) ∈ ps → ∃ n, e[v]? = some (.int 256 n) ∧ n < 2 ^ 256 ∧ i.Sat n) →
+      (ps.foldl (fun F p => F.setIv (.var p.1) p.2) F).Holds e
+  | [], _, hF, _ => hF
+  | (x, ix) :: ps, F, hF, hp => by
+    refine setIv_foldl_holds ps ?_ (fun v i hm => hp v i (List.mem_cons_of_mem _ hm))
+    refine ⟨fun v i hl => ?_, hF.2⟩
+    simp only [RangeH.Facts.setIv, List.lookup] at hl
+    by_cases hvx : v = x
+    · subst hvx
+      simp only [beq_self_eq_true, Option.some.injEq] at hl
+      subst hl
+      exact hp v ix (List.mem_cons_self ..)
+    · have hne : (v == x) = false := beq_false_of_ne hvx
+      simp only [hne] at hl
+      exact hF.1 v i hl
+
+private theorem takeG_zero (T : Transfer) (f : HFunc) (R RW : Hint) (t : HBlock) :
+    takeG T f R RW t 0 = (⟨R.get t.id, []⟩, ⟨guardOf f RW t, []⟩) := by
+  simp [takeG]
+
+private theorem takeG_succ {T : Transfer} {f : HFunc} {R RW : Hint} {t : HBlock} {k : Nat}
+    {s : HStmt} (hs : t.body[k]? = some s) :
+    takeG T f R RW t (k + 1) = stepG T (takeG T f R RW t k) s := by
+  unfold takeG
+  rw [List.take_add_one, hs]
+  simp only [Option.toList_some, List.foldl_append, List.foldl_cons, List.foldl_nil]
+
+private theorem stepG_holds {T : Transfer} {I : ExecutionEnv} (hT : T.IntSound I)
+    {c : H.Ctx} {e e₁ : HEnv} {st st₁ : H.State} {FG : RangeH.Facts × GFacts} {s : HStmt}
+    {vals : List H.Val} (hF : FG.1.Holds e) (hG : FG.2.Holds st e) (hV : EnvValid st.blocks.size e)
+    (hst : HStep c I e st s (.ok vals st₁)) (hbv : H.bindVals c.structs e s.dsts vals = some e₁)
+    (hadv : st.Ext st₁) :
+    (stepG T FG s).1.Holds e₁ ∧ (stepG T FG s).2.Holds st₁ e₁ := by
+  have hF₁ := hT.step hF hst hbv
+  have hG₁ := gstep_holds hF hG hV hst hbv hadv
+  refine ⟨setIv_foldl_holds _ hF₁ fun v i hm => ?_, hG₁⟩
+  unfold gnew at hm
+  split at hm
+  · rename_i a b x a' b' hrel hsub
+    split at hm
+    · rename_i heq
+      cases hia : FG.1.opIv (.var a) with
+      | none => simp [hia] at hm
+      | some ia =>
+        simp only [hia, Option.map_some, Option.toList_some, List.mem_singleton, Prod.mk.injEq] at hm
+        obtain ⟨rfl, rfl⟩ := hm
+        have hlu : (gstep FG.1 FG.2 s).iv.lookup v = some ⟨0, ia.hi⟩ := by
+          simp [gstep, gnew, hrel, hsub, heq, hia]
+        exact hG₁.2.1 v ⟨0, ia.hi⟩ hlu
+    · simp at hm
+  · simp at hm
+
+private theorem stepG_call {T : Transfer} {I : ExecutionEnv} (hT : T.IntSound I)
+    {c : H.Ctx} {e e₁ : HEnv} {st st₁ : H.State} {FG : RangeH.Facts × GFacts} {s : HStmt}
+    {g : String} {as : List Operand} {vals : List H.Val}
+    (hF : FG.1.Holds e) (hG : FG.2.Holds st e) (hV : EnvValid st.blocks.size e)
+    (hsi : s.inst = .base (.call g as)) (hbv : H.bindVals c.structs e s.dsts vals = some e₁)
+    (hadv : st.Ext st₁) :
+    (stepG T FG s).1.Holds e₁ ∧ (stepG T FG s).2.Holds st₁ e₁ := by
+  have hgn : gnew FG.1 FG.2 s = [] := by
+    simp [gnew, subOf_call hsi]
+  refine ⟨by simp only [stepG, hgn, List.foldl_nil]; exact hT.call hF hsi hbv,
+    gstep_call hG hV hsi hbv hadv⟩
+
+private theorem hintOkG_entry_nil {T : Transfer} {f : HFunc} {R RW : Hint}
+    (he : T.entry f = []) (hok : hintOkG T f R RW = true) {b : Nat} {blk : HBlock}
+    (hb : f.blocks.head? = some blk) (hid : blk.id = b) : R.get b = [] := by
+  have hmem : blk ∈ f.blocks := List.mem_of_head? hb
+  have hall := List.all_eq_true.mp hok blk hmem
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq] at hall
+  have himp : Facts.impliesIv (T.entry f) ((Steps.NatMap.ofList R).find? blk.id |>.getD []) = true :=
+    hall.1.1.resolve_left (by simp [hb])
+  rw [he] at himp
+  have hget : ((Steps.NatMap.ofList R).find? blk.id).getD [] = R.get b := by
+    rw [Steps.NatMap.find?_ofList, hid]; rfl
+  rw [hget] at himp
+  cases hR : R.get b with
+  | nil => rfl
+  | cons p ps =>
+    rw [hR] at himp
+    have hp := List.all_eq_true.mp himp p (List.mem_cons_self ..)
+    simp at hp
+
+private theorem hintOkG_nodup {T : Transfer} {f : HFunc} {R RW : Hint}
+    (hok : hintOkG T f R RW = true) {blk : HBlock} (hb : blk ∈ f.blocks) :
+    (blk.phis.map (·.dst)).Nodup := by
+  have hall := List.all_eq_true.mp hok blk hb
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hall
+  exact hall.1.2
+
+private theorem hintOkG_pred {T : Transfer} {f : HFunc} {R RW : Hint}
+    (hok : hintOkG T f R RW = true) {blk p : HBlock} (hb : blk ∈ f.blocks)
+    (hp : p ∈ predsOf f blk.id) (hr : (f.dom.reach.find? p.id).isSome = true) :
+    Facts.impliesIv (enterFacts (edgeFacts (exitFactsG T f R RW p) p.term blk.id) blk p.id) (R.get blk.id) = true := by
+  have hall := List.all_eq_true.mp hok blk hb
+  simp only [Bool.and_eq_true, List.all_eq_true] at hall
+  have hpm : p ∈ ((predMap f).find? blk.id).getD [] := by
+    rw [predMap_find]; exact hp
+  have h1 := hall.2 p hpm
+  simp only [Bool.or_eq_true, Option.isNone_iff_eq_none] at h1
+  have h2 := h1.resolve_left (by intro hn; simp [hn] at hr)
+  rw [Steps.NatMap.find?_ofList] at h2
+  exact h2
+
+def RBlkTG (T : Transfer) (f : HFunc) (R RW : Hint) (env : HEnv) (prev : Option Nat) (b : Nat) : Prop :=
+  (prev = none → R.get b = []) ∧
+    ∀ p pb, prev = some p → f.block? p = some pb → (edgeFacts (exitFactsG T f R RW pb) pb.term b).Holds env
+
+private theorem holds_enterG {T : Transfer} {f : HFunc} {R RW : Hint}
+    (hok : hintOkG T f R RW = true) {structs : List (String × List Ty)} {env env₁ : HEnv}
+    {prev : Option Nat} {b : Nat} {blk : HBlock} (hb : f.block? b = some blk)
+    (hi : BlockInv f structs env prev b) (hR : RBlkTG T f R RW env prev b)
+    (he : H.enter structs env prev blk = some env₁) : (factsTakeT T R blk 0).Holds env₁ := by
+  have hid : blk.id = b := by simpa using List.find?_some hb
+  have h0 : factsTakeT T R blk 0 = ⟨R.get b, []⟩ := by simp [factsTakeT, hid]
+  rw [h0]
+  cases prev with
+  | none =>
+    have h : R.get b = [] := hR.1 rfl
+    refine ⟨fun v i hl => ?_, fun k hk => by simp at hk⟩
+    simp [h] at hl
+  | some p =>
+    obtain ⟨hpr, hedge, -⟩ := hi.2.2
+    obtain ⟨pb, hpb, hsucc⟩ := edge_skel.mp hedge
+    have hblm : blk ∈ f.blocks := List.mem_of_find?_eq_some hb
+    have hpm : pb ∈ f.blocks := List.mem_of_find?_eq_some hpb
+    have hpid : pb.id = p := by simpa using List.find?_some hpb
+    have hpreds : pb ∈ predsOf f blk.id := by
+      simp only [predsOf, List.mem_filter, hid]
+      exact ⟨hpm, by simpa using hsucc⟩
+    have hG := hR.2 p pb rfl hpb
+    have hEF := enterFacts_holds hG (hintOkG_nodup hok hblm) he
+    have himp := hintOkG_pred hok hblm hpreds (by rw [hpid]; exact hpr)
+    rw [hid, hpid] at himp
+    exact Facts.holds_mono hEF himp
+
+def ClaimsAtG (T : Transfer) (f : HFunc) (R RW : Hint) (blk : HBlock) (k : Nat) (e : HEnv) (st : H.State) : Prop :=
+  ClaimsAt T f R RW blk k e st ∧
+    (takeG T f R RW blk k).1.Holds e ∧ (takeG T f R RW blk k).2.Holds st e
+
+def bodyClientG (hP : hPre f = true) (hW : WfW T f R RW L) (hcf : CalldataFits I) (hT : T.IntSound I) :
+    AliasGen.BodyClientV f L c I (SimInv.eqSubV c I) where
+  P b k e st := (∀ blk, f.block? b = some blk → ClaimsAtG T f R RW blk k e st) ∧ BoundFit e
+  stepOk hb _ hs _ hV hF hst hbv _ hadv := ⟨fun _ hb' => (by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    obtain ⟨⟨hFi, hFw, hFg, hFk⟩, hFG1, hFG2⟩ := hF.1 _ hb
+    refine ⟨?_, ?_⟩
+    · rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, KbBits.kTake_succ hs]
+      exact ⟨hT.step hFi hst hbv, wstep_wholds hcf hV.1 hFw hst hbv, gstep_holds hFi hFg hV.1 hst hbv hadv,
+        KbBits.kstep_holds hFk hst hbv⟩
+    · rw [takeG_succ hs]
+      exact stepG_holds hT hFG1 hFG2 hV.1 hst hbv hadv),
+    hF.2.bindVals hbv⟩
+  stepCall hb _ hs _ hV hF hsi hbv _ hadv _ := ⟨fun _ hb' => (by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    obtain ⟨⟨hFi, hFw, hFg, hFk⟩, hFG1, hFG2⟩ := hF.1 _ hb
+    refine ⟨?_, ?_⟩
+    · rw [ClaimsAt, factsTakeT_succ hs, factsTakeW_succ hs, gTake_succ hs, KbBits.kTake_succ hs]
+      exact ⟨hT.call hFi hsi hbv, wstep_wholds_call hV.1 hadv hFw hsi hbv, gstep_call hFg hV.1 hsi hbv hadv,
+        KbBits.kstep_call hFk hsi hbv⟩
+    · rw [takeG_succ hs]
+      exact stepG_call hT hFG1 hFG2 hV.1 hsi hbv hadv),
+    hF.2.bindVals hbv⟩
+  hidStep hb hr hs hα _ hF hst hbv :=
+    completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
+      (hid_alias hP hW hb hr hs hα hcf (hF.1 _ hb).1.1 (hF.1 _ hb).1.2.2.1.2 (hF.1 _ hb).1.2.2.2 hF.2 hst hbv)
+  hidCall hb hr hs _ _ _ hsi hbv := completes_of_idx hP hW.locatedDef.mix hb hr hs hbv
+    fun _ _ hl _ hj => (hid_call hP hW hb hs hsi hl (mem_of_idx hj)).elim
+
+def clientG (hP : hPre f = true) (hW : WfW T f R RW L) (hokG : hintOkG T f R RW = true)
+    (hokW : hintOkW f RW = true) (hcf : CalldataFits I) (hT : T.IntSound I) :
+    AliasGen.ClientV f L c I (SimInv.eqSubV c I) where
+  toBodyClientV := bodyClientG hP hW hcf hT
+  Pb env st prev b := RBlkTG T f R RW env prev b ∧ RBlkW f RW env st prev b ∧ RBlkG f RW env st b ∧ BoundFit env
+  zero hb hi _ _ hR he := ⟨fun _ hb' => by
+    obtain rfl := Option.some.inj (hb.symm.trans hb')
+    have h0 := holds_enterG hokG hb hi hR.1 he
+    have hg0 := guard_enter (hR.2.2.1 _ hb) he
+    refine ⟨⟨h0, holds_enter_w hokW hb hi hR.2.1 he, by rw [gTake_zero]; exact hg0,
+      by rw [KbBits.kTake_zero]; exact KbBits.holds_nil _⟩, ?_, ?_⟩
+    · rw [takeG_zero]; simpa [factsTakeT] using h0
+    · rw [takeG_zero]; exact hg0, hR.2.2.2.enter he⟩
+  edge hb _ _ _ hF ht := ⟨⟨(fun h => by cases h), fun p pb hp hpb => by
+    obtain rfl := Option.some.inj hp
+    obtain rfl := Option.some.inj (hb.symm.trans hpb)
+    exact edgeFacts_holds (hF.1 _ hb).2.1 ht⟩,
+    ⟨(fun h => by cases h), fun p pb hp hpb => by
+      obtain rfl := Option.some.inj hp
+      obtain rfl := Option.some.inj (hb.symm.trans hpb)
+      exact edgeFacts_wholds (hF.1 _ hb).1.2.1 ht⟩,
+    fun _ hd => guard_edge hb (hF.1 _ hb).1.2.1 ht hd, hF.2⟩
+  init hb hp _ := ⟨⟨fun _ => hintOkG_entry_nil (hT.entry f) hokG hb rfl, fun _ _ hp => by cases hp⟩,
+    ⟨fun _ => Facts.wholds_mono (wentry_holds _ hp) (hintOkW_entry hokW hb), fun _ _ hp => by cases hp⟩,
+    fun blk' hblk => by
+      have hid := List.find?_some hblk
+      simp only [beq_iff_eq] at hid
+      rw [guardOf_head (by rw [hb, Option.map_some, hid])]
+      exact ⟨fun _ _ h => by simp at h, fun _ _ h => by simp at h, fun _ h => by simp at h⟩,
+    BoundFit.empty.bindVals hp⟩
+
+theorem aliasSimG (hP : hPre f = true) (hW : WfW T f R RW L) (hokG : hintOkG T f R RW = true)
+    (hokW : hintOkW f RW = true) (c : H.Ctx) (I : ExecutionEnv)
+    (hcf : CalldataFits I) (hT : T.IntSound I) : FuncSimV c I (mapFunc L f) f :=
+  AliasGen.aliasSimV_gen hP hW.locatedDef.located (hW.locatedDef.covered hP)
+    (clientG hP hW hokG hokW hcf hT)
+
 end sim
 
 /-! ## The check -/
@@ -986,7 +1196,13 @@ def checkFuncTM (sm : StepM) (T : Transfer) (structs : List (String × List Ty))
             AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
           else
             let RW := wordHintWith f₁ pre record
-            aliasWfFast sm T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
+            if aliasWfFast sm T f₁ bm S.defs S.dom dm R RW L &&
+                AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂ then true
+            else
+              let RG := deriveHintG T f₁ pre R RW
+              let LG := aliasesM sm f₁ RG f₂
+              hintOkG T f₁ RG RW && aliasWfFast sm T f₁ bm S.defs S.dom dm RG RW LG &&
+                AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM LG f₁) f₂
 
 theorem checkFuncTM_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
     {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
@@ -1020,11 +1236,19 @@ theorem checkFuncTM_sound {sm : StepM} {T : Transfer} (hsm : StepM.Sound sm T)
     rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at h
     exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h c I hc hg))
       (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' hW1))⟩ hokR' c I hcf hT)
-  · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
-    have ha := h.2
-    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
-    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
-      (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' h.1))⟩ hokR' c I hcf hT)
+  · split at h
+    · rename_i h3
+      simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h3
+      have ha := h3.2
+      rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
+      exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
+        (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' h3.1))⟩ hokR' c I hcf hT)
+    · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+      obtain ⟨⟨hokG, hW4⟩, ha⟩ := h
+      rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
+      exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
+        (aliasSimG hP' (wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' (aliasWfM_of_aliasWfFast hsm hP' hW4)))
+          hokG (wordHintWith_ok hP' rfl rfl hokR') c I hcf hT)
 
 /-- `f₂` is `f₁` with the identities, fit identities, redundant masks, folds and decided comparisons it lost substituted by their
     aliases (hop A) and the dead statements removed (hop B), by the integer claims of the transfer `T`.
@@ -1051,7 +1275,13 @@ def checkFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : Li
             AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
           else
             let RW := wordHintWith f₁ pre record
-            aliasWfM T f₁ bm S.defs S.dom dm R RW L && AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂
+            if aliasWfM T f₁ bm S.defs S.dom dm R RW L &&
+                AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM L f₁) f₂ then true
+            else
+              let RG := deriveHintG T f₁ pre R RW
+              let LG := aliases T f₁ RG f₂
+              hintOkG T f₁ RG RW && aliasWfM T f₁ bm S.defs S.dom dm RG RW LG &&
+                AdceH.checkFuncWithDom structs globals S.dom (ImmFold.mapFuncM LG f₁) f₂
 
 /-- An accepted pair is a refinement at `Rel.eqSubV`, where the calldata fits and the transfer keeps its claims. -/
 theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HGlobal} {record : Hint} {f₁ f₂ : HFunc}
@@ -1085,11 +1315,19 @@ theorem checkFuncT_sound {structs : List (String × List Ty)} {globals : List HG
     rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at h
     exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound h c I hc hg))
       (aliasSim hP' ⟨[], hintOkT_of_phis_nodup hokNil, wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' hW1)⟩ hokR' c I hcf hT)
-  · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
-    have ha := h.2
-    rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
-    exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
-      (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h.1)⟩ hokR' c I hcf hT)
+  · split at h
+    · rename_i h3
+      simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h3
+      have ha := h3.2
+      rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
+      exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
+        (aliasSim hP' ⟨_, wordHintWith_ok hP' rfl rfl hokR', wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' h3.1)⟩ hokR' c I hcf hT)
+    · simp only [ImmFold.mapFuncM_eq, Bool.and_eq_true] at h
+      obtain ⟨⟨hokG, hW4⟩, ha⟩ := h
+      rw [AdceH.checkFuncWithDom_eq (ImmFold.dom_mapFunc _ _).symm] at ha
+      exact FuncSimV.trans (FuncSim.ofEqSub (AdceH.checkFunc_sound ha c I hc hg))
+        (aliasSimG hP' (wf_of_aliasWf hP' (aliasWf_of_aliasWfM hP' hW4))
+          hokG (wordHintWith_ok hP' rfl rfl hokR') c I hcf hT)
 
 /-- The check by the integer claims, or else, in a constructor (`codeFits`), the check by the integer claims with the size of the
     code below `2 ^ 64` (`Transfer.code`), or else the check of a demand round (`KbDemand.checkFunc`). -/
@@ -1680,9 +1918,11 @@ def whyFuncT (T : Transfer) (structs : List (String × List Ty)) (globals : List
     check of a demand round refuses it. -/
 def whyFunc (codeFits : Bool) (structs : List (String × List Ty)) (globals : List HGlobal) (record : Hint) (f₁ f₂ : HFunc) :
     Option String :=
-  ((whyFuncT .int structs globals record f₁ f₂).bind fun r =>
-    if codeFits then whyFuncT .code structs globals record f₁ f₂ else some r).bind fun r =>
-      (KbDemand.whyFunc structs globals f₁ f₂).map fun r' => r ++ "; as a demand round: " ++ r'
+  if checkFunc codeFits structs globals record f₁ f₂ then none
+  else
+    ((whyFuncT .int structs globals record f₁ f₂).bind fun r =>
+      if codeFits then whyFuncT .code structs globals record f₁ f₂ else some r).bind fun r =>
+        (KbDemand.whyFunc structs globals f₁ f₂).map fun r' => r ++ "; as a demand round: " ++ r'
 
 /-! ## As a step -/
 

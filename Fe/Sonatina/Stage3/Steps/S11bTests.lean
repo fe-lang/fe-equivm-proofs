@@ -535,7 +535,9 @@ def runOut (o : Oracle) (text : String) : String :=
 -- a `ptr_to_int` or a zext in place of the bitcast
 #guard rejects "site differs" one (sub oneP "v4.*i256 = bitcast v3 *i256" "v4.i256 = ptr_to_int v3 i256")
 -- a site turned into nothing, the uses renamed to a parameter
-#guard rejects "site differs" one (sub (sub (sub oneP "v3.*[i256; 1] = alloca [i256; 1];\n        v4.*i256 = bitcast v3 *i256;\n" "") "mstore v4" "mstore v0") "mload v4" "mload v0")
+#guard rejects "statements differ" one (sub (sub (sub oneP "v3.*[i256; 1] = alloca [i256; 1];\n        v4.*i256 = bitcast v3 *i256;\n" "") "mstore v4" "mstore v0") "mload v4" "mload v0")
+-- a dead evm_malloc deleted (alone in block or before other statements) is accepted
+#guard accepts (sub one "v1.*i256 = evm_malloc 32.i256;\n" "v99.*i256 = evm_malloc 32.i256;\n        v1.*i256 = evm_malloc 32.i256;\n") oneP
 -- a use not renamed
 #guard rejects "statements differ" one (sub oneP "mstore v4 v0" "mstore v1 v0")
 #guard rejects "terminator differs" loop (sub loopP "return v9" "return v2")

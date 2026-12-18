@@ -68,13 +68,27 @@ def ruleEntryOkPure (S : Gvn.Scope) (L : List (Nat × Operand)) (w : Nat) (t : O
       Steps.useOk S.defs S.dom b k t
   | none => false
 
-/-- Pure mirror of `l2Ok`: each alias entry in `L₂` is justified by later entries via `LicmHoist.entryOkBy`
-    or `ruleEntryOkPure`. -/
+/-- Like `LicmHoist.entryOkBy`, also allowing both sides' operands to be mapped through `L`. -/
+def entryOkByBoth (G : Gvn.Scope) (L : List (Nat × Operand)) (w r : Nat) : Bool :=
+  match G.stmtDefs.find? w, G.stmtDefs.find? r with
+  | some (bw, kw, sw), some (_, _, sv) =>
+    match sw.dsts, sv.dsts with
+    | [(w', tyw)], [(r', tyr)] =>
+      w' == w && r' == r && decide (tyw = tyr) &&
+        Gvn.pureOrFrameInv sw.inst && Gvn.pureOrFrameInv sv.inst &&
+        Steps.useOk G.defs G.dom bw kw (.var r) &&
+        (decide (sw.inst.mapOps (aliasOp L) = sv.inst) ||
+         decide (sw.inst.mapOps (aliasOp L) = sv.inst.mapOps (aliasOp L)))
+    | _, _ => false
+  | _, _ => false
+
+/-- Pure mirror of `l2OkFI`: each alias entry in `L₂` is justified by later entries via
+    `entryOkByBoth` or `ruleEntryOkPure`. -/
 def l2OkPure (L₂ : List (Nat × Operand)) (G : Gvn.Scope) : Bool :=
   match L₂ with
   | [] => true
   | p :: L => l2OkPure L G && ((match p.2 with
-      | .var r => LicmHoist.entryOkBy Gvn.pureCls G.stmtDefs G.defs G.dom L p.1 r
+      | .var r => entryOkByBoth G L p.1 r
       | .imm .. => false) || ruleEntryOkPure G L p.1 p.2)
 
 /-- Pure mirror of `decSelf` using `Gvn.constOfPure`. -/
@@ -159,27 +173,30 @@ private def stmtOfPure (G : Gvn.Scope) (v : Nat) : Option HStmt :=
   | some (_, _, s) => if s.dsts.map (·.1) == [v] then some s else none
   | none => none
 
-/-- Pure mirror of `repForM`. -/
-private def repForPure (G : Gvn.Scope) (pureStmts : List (Nat × HInst)) : Nat → Nat → List (Nat × Operand)
-  | 0, _ => []
-  | n + 1, v => match stmtOfPure G v with
+/-- Pure mirror of `repForM`, extending an existing alias list `base`. -/
+private def repForPure (G : Gvn.Scope) (pureStmts : List (Nat × HInst)) :
+    Nat → List (Nat × Operand) → Nat → List (Nat × Operand)
+  | 0, base, _ => base
+  | n + 1, base, v => match stmtOfPure G v with
     | some sw =>
       let E := sw.inst.ops.foldr (fun o E => match o with
-        | .var y => repForPure G pureStmts n y ++ E
-        | .imm .. => E) []
-      let m := sw.inst.mapOps (ImmFold.aliasOpM (.ofList E))
+        | .var y => repForPure G pureStmts n E y
+        | .imm .. => E) base
+      let EM := NatMap.ofList E
+      let m := sw.inst.mapOps (ImmFold.aliasOpM EM)
       let rs := pureStmts.filterMap fun (r, inst) =>
-        if r != v && decide (inst = m) then some r else none
+        if r != v && (decide (inst = m) || decide (inst.mapOps (ImmFold.aliasOpM EM) = m)) then some r else none
       match rs.find? fun r => l2OkPure ((v, .var r) :: E) G with
       | some r => (v, .var r) :: E
       | none => E
-    | none => []
+    | none => base
 
 /-- Pure mirror of `repsOfM`. -/
-private def repsOfPure (G : Gvn.Scope) (pureStmts : List (Nat × HInst)) (i : HInst) : List (Nat × Operand) :=
+private def repsOfPure (G : Gvn.Scope) (pureStmts : List (Nat × HInst)) (base : List (Nat × Operand))
+    (i : HInst) : List (Nat × Operand) :=
   i.ops.foldr (fun o E => match o with
-    | .var y => repForPure G pureStmts 3 y ++ E
-    | .imm .. => E) []
+    | .var y => repForPure G pureStmts 6 E y
+    | .imm .. => E) base
 
 /-- Pure mirror of `l2ForFast`. -/
 private def l2ForPure (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) (f : HFunc)
@@ -207,16 +224,17 @@ private def l2ForPure (G : Gvn.Scope) (pins : List (Nat × Nat × Nat)) (f : HFu
       | some hit => hit
       | none =>
         let pureStmts := f.blocks.flatMap fun b => b.body.filterMap fun sv => match sv.dsts with
-          | [(r, _)] => if Gvn.pureCls sv.inst then some (r, sv.inst) else none
+          | [(r, _)] => if Gvn.pureOrFrameInv sv.inst then some (r, sv.inst) else none
           | _ => none
-        let rS := repsOfPure G pureStmts s.inst
+        let rS := repsOfPure G pureStmts [] s.inst
         let candS := R ++ rS
         if tryL candS then candS
         else
           let eqs := domPins.filterMap fun p =>
             if p.2.2 == 1 then (stmtOfPure G p.2.1).bind fun sr => (eqImmOfPure sr.inst).map fun _ => sr else none
           match (pinned ++ eqs).findSome? (fun sr =>
-              let cand := candS ++ repsOfPure G pureStmts sr.inst
+              let eR := repsOfPure G pureStmts [] sr.inst
+              let cand := R ++ repsOfPure G pureStmts eR s.inst
               if tryL cand then some cand else none) with
           | some hit => hit
           | none => R

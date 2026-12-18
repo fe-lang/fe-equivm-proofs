@@ -34,4 +34,21 @@ def refOne : HInst → Bool
 /-- The instructions GVN numbers: `pureOne`, `aggOne` and `refOne`. -/
 def pureCls (i : HInst) : Bool := pureOne i || aggOne i || refOne i
 
+/-- Frame-invariant EVM environment reads: operations that depend only on the call-frame,
+    transaction, or block environment (`ExecutionEnv`) and their operands, never memory, storage,
+    gas, or world state, so equal operands always give the same word throughout the frame. -/
+def frameInvEvmOp : EvmOp → Bool
+  | .address | .origin | .caller | .callValue | .calldataSize | .codeSize
+  | .gasPrice | .blockHash | .coinbase | .timestamp | .number | .prevRandao
+  | .gasLimit | .chainId | .baseFee | .blobHash | .blobBaseFee => true
+  | _ => false
+
+/-- A frame-invariant EVM read with the expected operand count. -/
+def frameInvOne : HInst → Bool
+  | .base (.evm op args) => frameInvEvmOp op && (op.arity.map (·.1) == some args.length)
+  | _ => false
+
+/-- `pureCls` or `frameInvOne`: the value-numbered instructions (pure or frame-invariant read). -/
+def pureOrFrameInv (i : HInst) : Bool := pureCls i || frameInvOne i
+
 end Fe.Sonatina.Stage3.Place.Gvn
